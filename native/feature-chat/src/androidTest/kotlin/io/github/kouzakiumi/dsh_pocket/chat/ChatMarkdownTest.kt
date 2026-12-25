@@ -131,13 +131,14 @@ class ChatMarkdownTest {
 
     @Test
     fun rendersLongMarkdownWithoutBlocking() {
-        val longParagraph = "Paragraph content for async chunked markdown rendering. ".repeat(120)
+        val longParagraph = "Paragraph start " + "content for async chunked markdown rendering. ".repeat(160) + "final marker"
         rule.setContent {
             DshTheme(darkTheme = false) {
                 ChatMarkdown(text = longParagraph)
             }
         }
         rule.waitForIdle()
-        rule.onNodeWithText("Paragraph content", substring = true).assertExists()
+        rule.onNodeWithText("Paragraph start", substring = true).assertExists()
+        rule.onNodeWithText("final marker", substring = true).assertExists()
     }
 }

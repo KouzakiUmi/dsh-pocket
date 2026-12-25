@@ -115,8 +115,7 @@ class ChatTimelineTest {
                 ChatTimeline(items = listOf(item), labels = labels(), onFileChange = { opened = it })
             }
         }
-        rule.onNodeWithText("src/Main.kt").assertIsDisplayed()
-        rule.onNodeWithTag("$TIMELINE_ITEM_TAG-tedit-file-0-${change.path.hashCode()}").performClick()
+        rule.onNodeWithTag("$TIMELINE_ITEM_TAG-tedit-file-0-${change.path.hashCode()}").assertIsDisplayed().performClick()
         assertEquals(change.path, opened?.path)
     }
 
@@ -163,13 +162,13 @@ class ChatTimelineTest {
             }
         }
         rule.waitForIdle()
-        rule.onNodeWithTag(TIMELINE_TAG).performTouchInput { swipeUp() }
+        rule.onNodeWithTag(TIMELINE_TAG).performTouchInput { swipeDown() }
         rule.waitForIdle()
         assertFalse(timelineState.pinned)
 
         var attempts = 0
         while (timelineState.listState.canScrollForward && attempts < 10) {
-            rule.onNodeWithTag(TIMELINE_TAG).performTouchInput { swipeDown() }
+            rule.onNodeWithTag(TIMELINE_TAG).performTouchInput { swipeUp() }
             rule.waitForIdle()
             attempts++
         }
@@ -250,7 +249,7 @@ class ChatTimelineTest {
             visible = (1..30).map { AssistantChatItem(id = "old$it", text = "old $it", reasoning = "", seq = it) }
         }
         rule.waitForIdle()
-        rule.onNodeWithTag(TIMELINE_TAG).performTouchInput { swipeUp() }
+        rule.onNodeWithTag(TIMELINE_TAG).performTouchInput { swipeDown() }
         rule.waitForIdle()
         assertFalse(timelineState.pinned)
 

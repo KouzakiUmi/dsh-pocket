@@ -230,7 +230,11 @@ fun ChatHomeShell(
             drawerState = drawer,
             gesturesEnabled = !persistent,
             drawerContent = {
-                if (!persistent) ModalDrawerSheet(Modifier.width(drawerWidth)) { sidebar() }
+                // Keep a measured drawer width while wide. A zero-width drawer loses
+                // its closed anchor and can reappear open when shrinking the window.
+                ModalDrawerSheet(Modifier.width(drawerWidth)) {
+                    if (!persistent) sidebar()
+                }
             },
         ) {
             Row(Modifier.fillMaxSize()) {

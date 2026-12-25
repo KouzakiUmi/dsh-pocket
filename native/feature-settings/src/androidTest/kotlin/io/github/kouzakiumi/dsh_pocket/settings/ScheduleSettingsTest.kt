@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
@@ -139,13 +140,13 @@ class ScheduleSettingsTest {
             }
         }
 
-        rule.onNodeWithTag(ScheduleSettingsTags.DeleteButton).performClick()
+        rule.onNodeWithTag(ScheduleSettingsTags.DeleteButton).performScrollTo().assertIsDisplayed().performClick()
         rule.onNodeWithTag(ScheduleSettingsTags.ConfirmDialog).assertIsDisplayed()
         rule.onNodeWithTag(ScheduleSettingsTags.ConfirmCancel).performClick()
         assertEquals(0, confirmed)
         assertEquals(1, cancelled)
 
-        rule.onNodeWithTag(ScheduleSettingsTags.DeleteButton).performClick()
+        rule.onNodeWithTag(ScheduleSettingsTags.DeleteButton).performScrollTo().assertIsDisplayed().performClick()
         rule.onNodeWithTag(ScheduleSettingsTags.ConfirmAccept).performClick()
         assertEquals(1, confirmed)
     }

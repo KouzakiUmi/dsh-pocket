@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
@@ -130,7 +131,7 @@ class HiveRoomScreenTest {
 
         // Task board option click.
         rule.onNodeWithTag(HiveRoomTags.Board).assertIsDisplayed()
-        rule.onNodeWithTag(HiveRoomTags.taskOption("t1", 0)).performClick()
+        rule.onNodeWithTag(HiveRoomTags.taskOption("t1", 0)).performScrollTo().assertIsDisplayed().performClick()
         assertEquals(listOf(Triple("room-1", "t1", "Ship")), taskAnswers)
 
         // Switch to Rooms tab and pick room.

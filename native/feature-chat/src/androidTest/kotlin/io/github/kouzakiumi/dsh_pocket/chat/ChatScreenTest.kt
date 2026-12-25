@@ -67,9 +67,11 @@ class ChatScreenTest {
                 quote = "Quoted snippet",
             ),
         )
+        lateinit var focus: androidx.compose.ui.focus.FocusManager
         val submissions = mutableListOf<ChatDraftSubmission>()
 
         rule.setContent {
+            focus = androidx.compose.ui.platform.LocalFocusManager.current
             DshTheme(darkTheme = false) {
                 ChatScreen(
                     state = screenState,
@@ -92,7 +94,10 @@ class ChatScreenTest {
         assertEditableText("Follow-up")
 
         // Simulate failure -> draft remains editable and retry banner appears.
-        screenState = screenState.copy(statusError = "Network failed")
+        rule.runOnIdle {
+            focus.clearFocus()
+            screenState = screenState.copy(statusError = "Network failed")
+        }
         rule.waitForIdle()
         rule.onNodeWithTag(ChatScreenTags.StatusBanner).assertIsDisplayed()
         assertEditableText("Follow-up")
