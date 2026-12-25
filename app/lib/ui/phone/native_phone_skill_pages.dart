@@ -526,6 +526,7 @@ class _NativePhoneSkillEditPageState extends ConsumerState<NativePhoneSkillEditP
           );
         },
       );
+      if (!mounted) return;
       final overlayCurrent = dialogRoute?.isCurrent == true || ModalRoute.of(context)?.isCurrent == true;
       if (accepted != true || !overlayCurrent || !_owns(ticket, snapshot: true) || !_targetCurrent(ticket)) {
         return;

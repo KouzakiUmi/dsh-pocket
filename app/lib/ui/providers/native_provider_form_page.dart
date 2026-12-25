@@ -98,6 +98,7 @@ class _NativeProviderFormPageState extends ConsumerState<NativeProviderFormPage>
   int _generation = 0;
   int _revision = 0;
   Route<dynamic>? _route;
+  final _ownedOverlays = <Route<dynamic>>{};
 
   Map<_F, String> _errors = const {};
   String? _modelsError;
@@ -147,6 +148,8 @@ class _NativeProviderFormPageState extends ConsumerState<NativeProviderFormPage>
 
   void _retire() {
     if (!mounted) return;
+    final overlays = _ownedOverlays.toList(growable: false);
+    _ownedOverlays.clear();
     _generation++;
     _revision++;
     _overlay++;
@@ -159,17 +162,27 @@ class _NativeProviderFormPageState extends ConsumerState<NativeProviderFormPage>
     _baseUrlNote = null;
     _formError = null;
     _validationTarget = null;
-    _closeOverlays();
+    _closeOverlays(overlays);
   }
 
-  void _closeOverlays() {
-    final route = _route;
-    if (route == null) return;
+  void _closeOverlays(List<Route<dynamic>> overlays) {
+    if (overlays.isEmpty) return;
     final navigator = Navigator.of(context, rootNavigator: true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !navigator.mounted || route.isCurrent) return;
-      navigator.popUntil((candidate) => candidate == route);
+      if (!mounted || !navigator.mounted) return;
+      for (final overlay in overlays) {
+        if (overlay.isActive) navigator.removeRoute(overlay);
+      }
     });
+  }
+
+  void _ownOverlay(Route<dynamic>? route) {
+    if (!mounted || route == null || identical(route, _route)) return;
+    _ownedOverlays.add(route);
+  }
+
+  void _releaseOverlay(Route<dynamic>? route) {
+    if (route != null) _ownedOverlays.remove(route);
   }
 
   bool _routeOwns(_FormRouteTicket ticket) {
@@ -388,6 +401,9 @@ class _NativeProviderFormPageState extends ConsumerState<NativeProviderFormPage>
     try {
       final accepted = await showAppDialog<bool>(
         context: context,
+        onRouteChanged: (route, _) {
+          if (overlay == _overlay) _ownOverlay(route);
+        },
         builder: (dialog) => StatefulBuilder(
           builder: (dialog, show) {
             dialogRoute = ModalRoute.of(dialog);
@@ -461,6 +477,7 @@ class _NativeProviderFormPageState extends ConsumerState<NativeProviderFormPage>
       _edit(() => _key.text = normalizeProviderKey(editor.text));
       _clear(_F.key);
     } finally {
+      _releaseOverlay(dialogRoute);
       disposeDialogControllers(dialogRoute, [editor]);
       _endOverlay(overlay);
     }
@@ -485,6 +502,9 @@ class _NativeProviderFormPageState extends ConsumerState<NativeProviderFormPage>
     try {
       final accepted = await showAppDialog<bool>(
         context: context,
+        onRouteChanged: (route, _) {
+          if (overlay == _overlay) _ownOverlay(route);
+        },
         builder: (dialog) => StatefulBuilder(
           builder: (dialog, show) {
             dialogRoute = ModalRoute.of(dialog);
@@ -548,6 +568,7 @@ class _NativeProviderFormPageState extends ConsumerState<NativeProviderFormPage>
       });
       _clear(_F.headers);
     } finally {
+      _releaseOverlay(dialogRoute);
       disposeDialogControllers(dialogRoute, [name, value]);
       _endOverlay(overlay);
     }
@@ -591,6 +612,7 @@ class _NativeProviderFormPageState extends ConsumerState<NativeProviderFormPage>
     final url = _baseUrlForRequest(_baseUrl.text, api);
     final headers = _headersForRequest();
     var operation = _ticket(ref.read(customProvidersProvider), ref.read(providerListViewProvider).readOnly);
+    ModalRoute<dynamic>? pickerRoute;
     if (!_actionOwns(operation)) return;
     setState(() {
       _discovering = true;
@@ -625,6 +647,12 @@ class _NativeProviderFormPageState extends ConsumerState<NativeProviderFormPage>
         context,
         candidates: result.models,
         added: {for (final model in _models) model.id},
+        onRouteChanged: (route, _) {
+          if (overlay == _overlay) {
+            pickerRoute = route;
+            _ownOverlay(route);
+          }
+        },
       );
       if (!mounted) return;
       _endOverlay(overlay);
@@ -639,6 +667,7 @@ class _NativeProviderFormPageState extends ConsumerState<NativeProviderFormPage>
     } catch (error) {
       if (_baseOwns(operation)) setState(() => _modelsError = describeProviderError(error));
     } finally {
+      _releaseOverlay(pickerRoute);
       if (mounted && _routeOwns(ticket.route) && _discovering) {
         setState(() {
           _discovering = false;
@@ -651,8 +680,18 @@ class _NativeProviderFormPageState extends ConsumerState<NativeProviderFormPage>
   Future<void> _addModel(_FormTicket ticket) async {
     if (!_actionOwns(ticket)) return;
     final overlay = _beginOverlay();
+    ModalRoute<dynamic>? dialogRoute;
     try {
-      final id = await showProviderManualModel(context, taken: {for (final model in _models) model.id});
+      final id = await showProviderManualModel(
+        context,
+        taken: {for (final model in _models) model.id},
+        onRouteChanged: (route, _) {
+          if (overlay == _overlay) {
+            dialogRoute = route;
+            _ownOverlay(route);
+          }
+        },
+      );
       if (!mounted) return;
       _endOverlay(overlay);
       if (id == null || overlay != _overlay || !_resultOwns(ticket)) return;
@@ -663,6 +702,7 @@ class _NativeProviderFormPageState extends ConsumerState<NativeProviderFormPage>
         _validationTarget = null;
       });
     } finally {
+      _releaseOverlay(dialogRoute);
       _endOverlay(overlay);
     }
   }
@@ -677,12 +717,12 @@ class _NativeProviderFormPageState extends ConsumerState<NativeProviderFormPage>
     FocusManager.instance.primaryFocus?.unfocus();
     final overlay = _beginOverlay();
     setState(() => _childOpen = true);
+    final childRoute = MaterialPageRoute<ProviderModelSpec>(
+      builder: (_) => ProviderModelPage(model: model, defaults: _editing?.defaults ?? const ModelDefaults()),
+    );
+    _ownOverlay(childRoute);
     try {
-      final edited = await Navigator.of(context).push(
-        MaterialPageRoute<ProviderModelSpec>(
-          builder: (_) => ProviderModelPage(model: model, defaults: _editing?.defaults ?? const ModelDefaults()),
-        ),
-      );
+      final edited = await Navigator.of(context).push(childRoute);
       if (!mounted) return;
       if (overlay != _overlay) return;
       _endOverlay(overlay);
@@ -696,6 +736,7 @@ class _NativeProviderFormPageState extends ConsumerState<NativeProviderFormPage>
       }
       _edit(() => _models = [for (final current in _models) current.id == model.id ? edited : current]);
     } finally {
+      _releaseOverlay(childRoute);
       _endOverlay(overlay);
       if (mounted && overlay == _overlay) setState(() => _childOpen = false);
     }

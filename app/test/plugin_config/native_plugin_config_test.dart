@@ -87,10 +87,18 @@ Future<_Pumped> _pump(
 }) async {
   await tester.pumpWidget(const SizedBox.shrink());
   final views = NativePageViews(tester)..failSettings = failNative;
-  final host = _Host(HostRef.local);
+  const remoteHostId = 'plugin-config-host';
+  final host = _Host(local ? HostRef.local : HostRef.ssh(remoteHostId));
   final carrier = engine.FakeSettingsHost()..bundles = configBundles();
   final client = DshClient.withCarrier(carrier);
   addTearDown(client.close);
+  final connection = HostConnection(
+    client: client,
+    label: local ? '本机' : '电脑 · SSH',
+    isLocal: local,
+    kind: local ? HostKind.local : HostKind.ssh,
+    hostId: local ? null : remoteHostId,
+  );
   tester.view.devicePixelRatio = 2;
   tester.view.physicalSize = const Size(780, 2400);
   tester.view.padding = const FakeViewPadding(top: 48, bottom: 32);
@@ -121,7 +129,7 @@ Future<_Pumped> _pump(
         activeConnectionProvider.overrideWith((ref) => ref.watch(_connectionState)),
         pluginConfigApiProvider.overrideWith((ref) => ref.watch(_apiState)),
         _apiState.overrideWith((ref) => api),
-        _connectionState.overrideWith((ref) => AsyncData(engine.fakeConnection(client, local: local))),
+        _connectionState.overrideWith((ref) => AsyncData(connection)),
         ...extra,
       ],
     ),
@@ -404,9 +412,10 @@ void main() {
         .actions['plugin-config-save']!;
     final oldChannel = result.views.settingsChannel!;
     final oldEpoch = result.views.settings!['viewEpoch'] as int;
+    final originalHost = result.host.host;
     result.host.switchTo(const HostRef.ssh('b'));
     await _settle(tester);
-    result.host.switchTo(HostRef.local);
+    result.host.switchTo(originalHost);
     await _settle(tester);
     await oldSave(true);
     expect(api.calls.where((call) => call.$1 == 'apply'), isEmpty);

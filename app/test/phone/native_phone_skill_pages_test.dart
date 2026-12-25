@@ -292,14 +292,14 @@ void main() {
   });
 
   testWidgets('detail loading, missing and error keep retry semantics in place', (tester) async {
-    var read = Completer<Map<String, Object?>>();
+    final read = Completer<Map<String, Object?>>();
     final native = _Native()..getSkill = read.future;
     final opened = await _pump(tester, const PhoneSkillDetailPage(name: _name), native: native);
     expect(_row(opened.views, 'phone-skill-detail-loading')['title'], zh.phoneNotReadyYet);
     read.complete({'error': 'missing', 'detail': 'gone'});
     await _settle(tester);
     expect(_row(opened.views, 'phone-skill-detail-error')['title'], zh.phoneSkillErrorUnavailable);
-    getSkill = Completer<Map<String, Object?>>()..complete(native.current);
+    native.getSkill = null;
     await _tap(tester, opened.views, 'phone-skill-detail-retry');
     expect(_row(opened.views, 'phone-skill-detail-description')['title'], contains('微信'));
   });
