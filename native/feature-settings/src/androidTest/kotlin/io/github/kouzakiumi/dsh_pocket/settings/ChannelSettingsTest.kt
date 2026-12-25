@@ -4,6 +4,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelInUse
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelNeedsAddressAndKey
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonConfirm
@@ -11,11 +12,13 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonDelete
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRetry
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonSave
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelRemoveBody
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelsDshHint
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelsUnsupported
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.serialization.json.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -225,6 +228,67 @@ class ChannelSettingsTest {
         assertEquals("new-secret", save.text("key"))
     }
 
+    @Test fun lateFetchDoesNotOverwriteManualModelEdits() {
+        val fetchStarted = CompletableDeferred<Unit>()
+        val releaseFetch = CompletableDeferred<Unit>()
+        val channel = FakeAgentChannel(hasChannel = false) {
+            fetchStarted.complete(Unit)
+            releaseFetch.await()
+        }
+        show(channel)
+
+        tap("channel-add")
+        enter("channel-name", "Work")
+        enter("channel-endpoint-openai", "https://example.test/v1")
+        enter("channel-secret", "secret")
+        tapEditor("channel-fetch")
+        compose.waitUntil(5_000) { fetchStarted.isCompleted }
+
+        enter("channel-models", "manual-model")
+        releaseFetch.complete(Unit)
+
+        prepareEditorTag("channel-fetch")
+        compose.waitUntil(5_000) {
+            runCatching { compose.onNodeWithTag("channel-fetch").assertIsEnabled() }.isSuccess
+        }
+        prepareEditorTag("channel-models")
+        compose.onNodeWithTag("channel-models")
+            .assertTextContains("manual-model", substring = true)
+        assertTrue(
+            compose.onAllNodes(
+                hasTestTag("channel-models") and hasText("fetched-a", substring = true),
+            ).fetchSemanticsNodes().isEmpty(),
+        )
+        assertTrue(
+            compose.onAllNodes(
+                hasTestTag("channel-models") and hasText("fetched-b", substring = true),
+            ).fetchSemanticsNodes().isEmpty(),
+        )
+
+        saveButton().performClick()
+        awaitRequest(channel, "channel-save")
+        assertEquals(
+            listOf("manual-model"),
+            channel.requests.first { it.op == "channel-save" }.args.stringList("models"),
+        )
+    }
+
+    @Test fun dshLinkedChannelCannotBeDeleted() {
+        val channel = FakeAgentChannel(dsh = "dsh-work")
+        show(channel)
+
+        await("channel-delete-c1")
+        compose.onNodeWithTag("channel-delete-c1")
+            .assert(hasClickAction().not())
+            .performClick()
+        compose.onNodeWithText(strings.modelChannelsDshHint, substring = true).assertExists()
+        compose.onNodeWithText(strings.channelInUse, substring = true).assertExists()
+        assertTrue(
+            compose.onAllNodesWithText(strings.modelChannelRemoveBody).fetchSemanticsNodes().isEmpty(),
+        )
+        assertTrue(channel.requests.none { it.op == "channel-remove" })
+    }
+
     private fun show(channel: AgentChannel) {
         val routes = ModelRoutes(channel)
         compose.setContent { DshTheme(darkTheme = false) { ModelRouteList(routes, strings) {} } }
@@ -279,9 +343,11 @@ class ChannelSettingsTest {
     private class FakeAgentChannel(
         hasChannel: Boolean = true,
         assigned: Boolean = false,
+        dsh: String? = null,
+        private val beforeModels: (suspend () -> Unit)? = null,
     ) : AgentChannel {
         private var row: JsonObject? = if (hasChannel) {
-            channelRow(uses = if (assigned) setOf("claude") else emptySet())
+            channelRow(uses = if (assigned) setOf("claude") else emptySet(), dsh = dsh)
         } else {
             null
         }
@@ -337,8 +403,11 @@ class ChannelSettingsTest {
                     row = null
                     buildJsonObject { }
                 }
-                "channel-models" -> buildJsonObject {
-                    putJsonArray("models") { add("fetched-a"); add("fetched-b") }
+                "channel-models" -> {
+                    beforeModels?.invoke()
+                    buildJsonObject {
+                        putJsonArray("models") { add("fetched-a"); add("fetched-b") }
+                    }
                 }
                 else -> buildJsonObject { }
             }
@@ -355,6 +424,7 @@ private fun channelRow(
     note: String = "office",
     transport: String = "gateway",
     authHeader: String = "bearer",
+    dsh: String? = null,
 ): JsonObject = buildJsonObject {
     put("id", id)
     put("name", name)
@@ -367,6 +437,7 @@ private fun channelRow(
     put("note", note)
     put("transport", transport)
     put("authHeader", authHeader)
+    if (dsh != null) put("dsh", dsh)
 }
 
 private fun snapshot(row: JsonObject?): JsonObject = buildJsonObject {
