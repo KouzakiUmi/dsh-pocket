@@ -82,10 +82,20 @@ abstract final class MentionLabels {
   static void addAll(Iterable<String> labels) => labels.forEach(add);
 }
 
-// A token starts at the text start or after whitespace (an email address is
-// not a reference). Quoted paths first; an open quoted folder (`@"a b/`)
-// ends at its slash.
-final RegExp _pathToken = RegExp(r'(?<!\S)(@"[^"\n]+"|@"[^"\n]*/(?=\s|$)|@[^\s"]+)');
+// Chinese prose often has no space after a separator. Stop before it rather
+// than trimming only the last punctuation mark after swallowing the sentence.
+// Keep dots, drive letters and line numbers inside paths. Quotes escape stops.
+// l10n:keep Literal punctuation in the mention grammar.
+const _pathStops = '，。；：！？、…（）【】《》「」『』“”‘’,;!?';
+const _leaders = '$_pathStops(';
+const _tokenStart = '(?<![^\\s$_leaders])';
+const _plainUnit = '[^\\s"$_pathStops]';
+final RegExp _pathToken = RegExp('$_tokenStart(?:@"[^"\\n]+"|@"[^"\\n]*?/(?=[\\s$_pathStops]|\$)|@$_plainUnit+)');
+final RegExp _pathStop = RegExp('[$_pathStops]');
+
+/// A picker result containing a sentence separator must round-trip as one chip.
+bool mentionPathNeedsQuotes(String path) => _pathStop.hasMatch(path);
+
 // l10n:keep Mention grammar matches Chinese and ASCII punctuation.
 final RegExp _trailingPunctuation = RegExp(r'[.,;:!?，。；：！？、）)]+$');
 
@@ -95,7 +105,7 @@ final RegExp _trailingPunctuation = RegExp(r'[.,;:!?，。；：！？、）)]+$
 /// - `@label` for a conversation label in [labels] (longest wins);
 /// - quoted paths, and bare `@path` tokens that look like a path (a slash, a
 ///   dot inside the name, or `~`) — a lone `@word` stays text;
-/// - trailing punctuation is not part of a bare path.
+/// - punctuation and the prose following it stay outside a bare path.
 List<MentionToken> parseMessageMentions(String text, {Iterable<String> labels = const []}) {
   if (!text.contains('@')) return const [];
   final tokens = <MentionToken>[];
@@ -107,7 +117,10 @@ List<MentionToken> parseMessageMentions(String text, {Iterable<String> labels = 
   final known = labels.where((l) => l.isNotEmpty).toList()..sort((a, b) => b.length.compareTo(a.length));
   if (known.isNotEmpty) {
     for (var at = text.indexOf('@'); at >= 0; at = text.indexOf('@', at + 1)) {
-      if (at > 0 && !_isSpace(text.codeUnitAt(at - 1))) continue;
+      if (at > 0) {
+        final previous = text.codeUnitAt(at - 1);
+        if (!_isSpace(previous) && !_leaders.codeUnits.contains(previous)) continue;
+      }
       for (final label in known) {
         if (!text.startsWith(label, at + 1)) continue;
         final end = at + 1 + label.length;
@@ -155,9 +168,7 @@ bool _looksLikePath(String path) {
 
 bool _isSpace(int unit) => unit == 0x20 || unit == 0x0A || unit == 0x09 || unit == 0x0D || unit == 0x3000;
 
-bool _isBoundary(int unit) =>
-    // l10n:keep Mention grammar recognizes Chinese and ASCII boundaries.
-    _isSpace(unit) || '，。；：！？、,.;:!?)）'.codeUnits.contains(unit);
+bool _isBoundary(int unit) => _isSpace(unit) || _pathStops.codeUnits.contains(unit) || '.:)'.codeUnits.contains(unit);
 
 /// The `@` token being typed at the caret (`activeAtToken` in the official
 /// grammar): from its `@` to the caret. Null when the caret is not in one,
@@ -190,8 +201,11 @@ class MentionQuery {
   int get hashCode => Object.hash(start, end, query, quoted);
 }
 
-final RegExp _quotedQuery = RegExp(r'(?:^|\s)(@"([^"]*))$');
-final RegExp _plainQuery = RegExp(r'(?:^|\s)(@([^\s]*))$');
+final RegExp _quotedQuery = RegExp(
+  '$_tokenStart'
+  r'(@"([^"]*))$',
+);
+final RegExp _plainQuery = RegExp('$_tokenStart(@($_plainUnit*))\$');
 
 MentionQuery? activeMentionQuery(String text, int caret, {List<MentionToken> tokens = const []}) {
   if (caret < 1 || caret > text.length) return null;

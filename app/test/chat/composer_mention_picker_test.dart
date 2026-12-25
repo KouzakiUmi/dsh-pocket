@@ -11,6 +11,8 @@ import 'package:dsh_app/ui/chat/chat_screen.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
 import 'package:dsh_app/ui/chat/mention/mention_chip.dart';
 import 'package:dsh_app/ui/chat/mention/mention_picker.dart';
+import 'package:dsh_app/ui/chat/mention/mention_syntax.dart';
+import 'package:dsh_app/ui/chat/mention/mention_text_controller.dart';
 import 'package:dsh_app/ui/chat/slash_palette.dart';
 import 'package:dsh_app/ui/chat/voice/voice_bridge.dart';
 import 'package:dsh_app/ui/chat/widgets/whale_tail.dart';
@@ -94,6 +96,38 @@ void main() {
   setUpAll(() async {
     await loadTestFonts();
     await WhaleSprites.load();
+  });
+
+  testWidgets('a file chip stops at a Chinese comma and renders the rest as ordinary text', (tester) async {
+    const text = '查看 @GUIDE.md，接着完成剩余的工作。';
+    await tester.pumpWidget(testApp(const Scaffold(body: ReferenceText(text, style: TextStyle(fontSize: 16)))));
+    expect(tester.widget<MentionChip>(find.byType(MentionChip)).label, 'GUIDE.md');
+    expect(find.textContaining('，接着完成剩余的工作。', findRichText: true), findsOneWidget);
+    final draft = MentionTextController()..restoreDraft(text);
+    addTearDown(draft.dispose);
+    final token = draft.tokens.single;
+    expect(draft.text.substring(token.start, token.end), '@GUIDE.md');
+    expect(draft.text.substring(token.end), '，接着完成剩余的工作。');
+    expect(activeMentionQuery(text, text.length), isNull);
+  });
+
+  test('sent and restored references split adjacent files without splitting quoted paths or emails', () {
+    const text = '📎：@目录/一.md、@lib/ui/；@"我的 资料/二，三.txt"。联系 a@b.com，@四.dart,thanks';
+    final tokens = parseMessageMentions(text);
+    expect(tokens.map((t) => text.substring(t.start, t.end)), ['@目录/一.md', '@lib/ui/', '@"我的 资料/二，三.txt"', '@四.dart']);
+    expect(tokens.map((t) => t.label), ['一.md', 'ui/', '二，三.txt', '四.dart']);
+    expect(parseDraftMentions(text), tokens);
+    expect(parseMessageMentions('看 @README.md（附说明）').single.label, 'README.md');
+    expect(parseMessageMentions('看 @"我的 资料/，继续').single.label, '我的 资料/');
+    const partial = '@one.txt，@tw';
+    expect(activeMentionQuery(partial, partial.length)?.query, 'tw');
+    const name = '目录/一，二.md';
+    final picked = formatFileMention(name, preserveQuote: mentionPathNeedsQuotes(name))!;
+    expect(parseMessageMentions('$picked，继续').single.label, '一，二.md');
+    expect(parseMessageMentions('看 @a.dart:12，@会话一。', labels: ['会话一']).map((t) => t.kind), [
+      MentionKind.file,
+      MentionKind.session,
+    ]);
   });
 
   testWidgets('a bare @: files, then subagents, then conversations', (tester) async {

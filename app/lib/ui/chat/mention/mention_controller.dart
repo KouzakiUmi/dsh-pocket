@@ -258,7 +258,12 @@ class MentionPickerController extends ChangeNotifier {
 
     final fileItems = <MentionItem>[
       for (final c in files)
-        if (formatFileMention(c.path, directory: c.isDirectory, preserveQuote: q.quoted) case final mention?)
+        if (formatFileMention(
+              c.path,
+              directory: c.isDirectory,
+              preserveQuote: q.quoted || mentionPathNeedsQuotes(c.path),
+            )
+            case final mention?)
           MentionItem(
             key: 'f:${c.path}',
             kind: c.isDirectory ? MentionKind.folder : MentionKind.file,
