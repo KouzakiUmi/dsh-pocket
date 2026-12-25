@@ -134,7 +134,7 @@ class _NativeSettingsHubState extends ConsumerState<_NativeSettingsHub>
       ]),
       data.group('github', '', [
         link('settings-github-account', l.pocketGitLogin, AppIcons.link, 2, github.open, detail: github.detail),
-        if (github.retry != null) link('github-retry', l.commonRetry, AppIcons.retry, 2, github.retry),
+        if (github.check != null) link('github-retry', github.checkLabel, AppIcons.retry, 2, github.check),
       ]),
       data.group('ai', l.hubGroupAi, [
         page(SettingsPageId.models, AppIcons.providers, ai),

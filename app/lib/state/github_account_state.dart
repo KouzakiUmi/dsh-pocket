@@ -149,6 +149,11 @@ class GitHubAccountController extends Notifier<GitHubAccountState> {
   bool _disposed = false;
   Future<void>? _refreshing;
   String? _validatedToken;
+  bool _recheck = false;
+
+  /// Revalidate the current grant, not necessarily rotate it. In particular,
+  /// a tools account can be revoked even when it has no published expiry.
+  void requestValidation() => _recheck = true;
 
   static const _signedOut = GitHubAccountState(phase: GitHubAccountPhase.signedOut);
   static const _refreshRetryDelays = [
@@ -290,6 +295,7 @@ class GitHubAccountController extends Notifier<GitHubAccountState> {
             final user = await github.user(token);
             if (!_live(attempt)) return;
             _validatedToken = token;
+            _recheck = false;
             final nowMs = _now().millisecondsSinceEpoch;
             final credential = GitHubAccountCredential(
               token,
@@ -407,6 +413,7 @@ class GitHubAccountController extends Notifier<GitHubAccountState> {
     final current = state;
     final credential = current.credential;
     if (current.phase != GitHubAccountPhase.signedIn || credential == null) return null;
+    final attempt = _attempt;
     final nowMs = _now().millisecondsSinceEpoch;
     if (_refreshTokenExpired(credential, nowMs)) {
       await _forgetInvalid(credential);
@@ -418,26 +425,38 @@ class GitHubAccountController extends Notifier<GitHubAccountState> {
         if (!validate) return credential;
       } else {
         await _awaitRefresh();
-        if (_disposed || !ref.mounted) return null;
+        if (!_live(attempt)) return null;
         final after = state;
         final next = after.phase == GitHubAccountPhase.signedIn ? after.credential : null;
-        if (next == null) return null;
+        if (next == null || !identical(credential.session, next.session)) return null;
         usable = next;
       }
     }
-    if (!validate || _validatedToken == usable.token) return usable;
+    if (!validate || (!_recheck && _validatedToken == usable.token)) return usable;
+    bool stillCurrent() => _live(attempt) && identical(state.credential, usable);
     try {
-      await ref.read(githubDeviceFlowProvider).user(usable.token);
+      final user = await ref.read(githubDeviceFlowProvider).user(usable.token);
+      if (!stillCurrent()) return null;
+      if (user.id != current.id) {
+        await _forgetInvalid(usable);
+        return null;
+      }
       _validatedToken = usable.token;
+      _recheck = false;
       return usable;
     } on GitHubException catch (error) {
+      // A delayed 401 for the previous sign-in cannot revoke its replacement.
+      if (!stillCurrent()) return null;
       // Only an explicit refusal invalidates the grant. A network or service
       // failure must not sign out a credential that GitHub may still accept.
-      if (error.code != 'github_account_auth_invalid') return usable;
+      if (error.code != 'github_account_auth_invalid') {
+        if (_recheck) rethrow;
+        return usable;
+      }
       final recovered = await recoverRefusedAccount();
-      if (!recovered) return null;
+      if (!recovered || !_live(attempt)) return null;
       final next = state.credential;
-      if (next == null) return null;
+      if (next == null || !identical(usable.session, next.session)) return null;
       // A successful refresh response is already proof that GitHub issued the
       // replacement token; do not spend another API request validating it.
       _validatedToken = next.token;
@@ -577,8 +596,9 @@ class GitHubAccountController extends Notifier<GitHubAccountState> {
     });
     if (!_live(attempt)) return;
     _refreshFailures = 0;
-    state = nextState;
     _validatedToken = grant.token;
+    _recheck = false;
+    state = nextState;
     if (persisted) {
       _persistDirty = false;
       _cancelPersistTimer();

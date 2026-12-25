@@ -24,7 +24,14 @@ def check(root):
     config = root / 'gitconfig'
     config.write_text((ASSETS / 'gitconfig').read_text().replace('/usr/local/bin/gh', str(launcher)))
     stub.write_text("""#!/bin/sh
-if [ "$1 $2 $3" = "auth git-credential get" ]; then
+if [ "$1 $2 $3" = "auth status --active" ]; then
+    test -z "$GH_TOKEN" || exit 5
+    test "$LOCAL" != offline || exit 1
+    printf '%s' "$LOCAL"
+elif [ "$1 $2 $3 $4" = "api --hostname github.com user" ]; then
+    test "$GH_TOKEN" = test-grant || exit 6
+    printf '%s' "$BOUND"
+elif [ "$1 $2 $3" = "auth git-credential get" ]; then
     test "$GH_TOKEN" = test-grant || exit 4
     printf 'username=example\\npassword=test-only\\n'
 else
@@ -44,7 +51,7 @@ fi
         requests = []
 
         def serve():
-            for _ in range(3):
+            for _ in range(7):
                 conn, _ = server.accept()
                 with conn:
                     if conn.recv(128) == b'gh-v1\n':
@@ -59,6 +66,7 @@ fi
         # Authentication management belongs to the real gh binary. A temporary
         # app grant must not make `gh auth login` refuse to write hosts.yml.
         probe('', 'auth', 'login')
+        probe('', 'auth', 'status')
         for host in ('github.com', 'gist.github.com', 'github.com.test', 'example.org'):
             query = f'protocol=https\nhost={host}\n\n'.encode()
             result = subprocess.run(['git', 'credential', 'fill'], cwd=root, env=env,
@@ -70,8 +78,12 @@ fi
         local_config.mkdir(parents=True)
         (local_config / 'hosts.yml').write_text('github.com:\n    users:\n        local-user:\n            oauth_token: local-token\n')
         probe('')
+        # LOCAL is only the account selected by gh's explicit 401 filter.
+        probe('', LOCAL='offline', BOUND='local-user')
+        probe('', LOCAL='local-user', BOUND='another-user')
+        probe('test-grant', LOCAL='Local-User', BOUND='local-user')
         worker.join(3)
-        assert len(requests) == 3
+        assert len(requests) == 7
     probe('')
 
 

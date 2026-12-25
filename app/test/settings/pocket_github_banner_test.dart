@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/remote/secret_store.dart' show MemorySecretStore;
 import 'package:dsh_app/state/github_account_state.dart';
+import 'package:dsh_app/state/notify_state.dart' show appForegroundProvider;
 import 'package:dsh_app/state/pocket_git_account.dart';
 import 'package:dsh_app/state/pull_request/pull_request_state.dart' show pullRequestAccountKey;
 import 'package:dsh_app/state/stargazer_verify_state.dart' show githubStargazerAccountKey;
@@ -144,6 +145,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('已接入本机工具'), findsOneWidget);
     expect(calls, [false, true, true]);
+    await tester.tap(find.text('重新检测'));
+    await tester.pumpAndSettle();
+    expect(calls, [false, true, true, true]);
     await tester.tap(row);
     await tester.pumpAndSettle();
     await tester.tap(find.text('取消'));
@@ -159,7 +163,7 @@ void main() {
     await tester.tap(find.text('重试'));
     await tester.pumpAndSettle();
     expect(find.textContaining('绑定后'), findsOneWidget);
-    expect(calls, [false, true, true, false, false]);
+    expect(calls, [false, true, true, true, false, false]);
     expect(account.signInStarts, 1);
   });
 
@@ -365,7 +369,8 @@ void main() {
     expect(store.values.containsKey(pocketGitAccountKey), isFalse);
   });
 
-  test('a restored token is validated once before the native binding', () async {
+  test('a validated tools binding is rechecked on return and clears a later refusal', () async {
+    final timers = TestTimers();
     final store = MemorySecretStore({
       pocketGitAccountKey: jsonEncode({'token': 'fixture_valid', 'login': 'test-user', 'id': 42}),
     });
@@ -380,6 +385,7 @@ void main() {
       overrides: [
         githubAccountStoreProvider.overrideWithValue(store),
         githubHttpFactoryProvider.overrideWithValue((_) => http),
+        githubAccountTimerProvider.overrideWithValue(timers.call),
       ],
     );
     addTearDown(scope.dispose);
@@ -395,6 +401,16 @@ void main() {
     expect(await scope.read(pocketGitBridgeProvider.future), isTrue);
     expect(calls, ['fixture_valid']);
     expect(http.requests, hasLength(1));
+    scope.read(appForegroundProvider.notifier).set(false);
+    await timers.fireNext();
+    expect(http.requests, hasLength(1));
+    http.route = (method, url, headers, body) => githubJsonResponse({}, status: 401);
+    scope.read(appForegroundProvider.notifier).set(true);
+    await pumpEventQueue();
+    expect(http.requests, hasLength(2));
+    expect(scope.read(pocketGitAccountProvider).phase, GitHubAccountPhase.signedOut);
+    expect(calls, ['fixture_valid', null]);
+    expect(timers.active, isEmpty);
   });
 
   test('a revoked access token rotates before the native binding', () async {

@@ -673,7 +673,7 @@ class PocketGitHubBanner extends ConsumerWidget {
           tint: 2,
           title: l10n.pocketGitLogin,
           subtitle: github.detail,
-          trailing: github.retry == null ? null : TextButton(onPressed: github.retry, child: Text(l10n.commonRetry)),
+          trailing: github.check == null ? null : TextButton(onPressed: github.check, child: Text(github.checkLabel)),
           onTap: github.open,
         ),
       ],
@@ -681,7 +681,7 @@ class PocketGitHubBanner extends ConsumerWidget {
   }
 }
 
-({String detail, VoidCallback? retry, VoidCallback? open, String? login}) _gitAccount(
+({String detail, VoidCallback? check, String checkLabel, VoidCallback? open, String? login}) _gitAccount(
   BuildContext context,
   WidgetRef ref,
 ) {
@@ -699,7 +699,8 @@ class PocketGitHubBanner extends ConsumerWidget {
       GitHubAccountPhase.signedOut => failed ? l10n.pocketGitClearFailed : l10n.pocketGitConnect,
       GitHubAccountPhase.signedIn => '@$login · ${failed ? l10n.pocketGitSyncFailed : l10n.pocketGitConnected}',
     },
-    retry: failed ? () => ref.invalidate(pocketGitBridgeProvider) : null,
+    checkLabel: failed ? l10n.commonRetry : l10n.agentCheckAgain,
+    check: !bridge.isLoading && (signedIn || failed) ? () => recheckPocketGit(ref) : null,
     open: phase == GitHubAccountPhase.restoring || bridge.isLoading
         ? null
         : () => unawaited(

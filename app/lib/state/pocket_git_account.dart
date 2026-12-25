@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'github_account_state.dart';
+import 'notify_state.dart' show appForegroundProvider;
 
 /// The local tools binding has its own key and is independent of PR/star accounts.
 const pocketGitClientId = githubClientId;
@@ -69,6 +70,14 @@ class _PocketGitBridge {
 
 final _pocketGitBridgeProvider = Provider<_PocketGitBridge>((ref) => _PocketGitBridge());
 
+/// One explicit retry checks GitHub again and also reattaches the local
+/// listener if the runtime has restarted since the last successful delivery.
+void recheckPocketGit(WidgetRef ref) {
+  ref.read(pocketGitAccountProvider.notifier).requestValidation();
+  ref.read(_pocketGitBridgeProvider)._lastResult = null;
+  ref.invalidate(pocketGitBridgeProvider);
+}
+
 /// Mirror only this device's tools account. A restored signed-out state explicitly
 /// clears the native account, but a pending restore must not clear a valid login.
 /// Only the delivery result crosses into the UI. Never surface platform errors
@@ -81,9 +90,23 @@ final pocketGitBridgeProvider = FutureProvider<bool?>((ref) async {
   final account = ref.read(pocketGitAccountProvider);
   String? token;
   if (account.phase == GitHubAccountPhase.signedIn) {
+    // The CLI runs out of process. It cannot notify this provider of a 401.
+    // Bound the validation cache without polling while the app is backgrounded.
+    final controller = ref.read(pocketGitAccountProvider.notifier);
+    var due = false;
+    final timer = ref.read(githubAccountTimerProvider)(const Duration(minutes: 15), () {
+      if (!ref.mounted) return;
+      due = true;
+      controller.requestValidation();
+      if (ref.read(appForegroundProvider)) ref.invalidateSelf();
+    });
+    ref.onDispose(timer.cancel);
+    ref.listen(appForegroundProvider, (_, foreground) {
+      if (foreground && due) ref.invalidateSelf();
+    });
     final GitHubAccountCredential? fresh;
     try {
-      fresh = await ref.read(pocketGitAccountProvider.notifier).ensureFresh(validate: true);
+      fresh = await controller.ensureFresh(validate: true);
     } on Object {
       // A transient refresh failure must not clear a token native already has;
       // keep the existing failed UI state and let retry try again.
