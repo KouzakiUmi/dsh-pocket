@@ -153,14 +153,14 @@ class WorkspaceFeedTest {
     @Test
     fun streamErrorPropagatesTheRemoteFailureAndClosesTheDedicatedLink() = runBlocking {
         val carrier = FakeCarrier()
-        val result = async { workspaceFeed(carrier, 5L).toList() }
+        val result = async { runCatching { workspaceFeed(carrier, 5L).toList() } }
         val link = carrier.awaitLink()
         val open = link.awaitOpen()
 
         link.error(open.streamId, "workspace/not-found", "workspace stream refused")
 
         try {
-            withTimeout(TEST_TIMEOUT_MS) { result.await() }
+            withTimeout(TEST_TIMEOUT_MS) { result.await().getOrThrow() }
             fail("expected the workspace stream error")
         } catch (error: DshRemoteException) {
             assertEquals("workspace/not-found", error.code)

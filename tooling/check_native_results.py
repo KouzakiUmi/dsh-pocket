@@ -13,7 +13,7 @@ SUITES = {
             "SessionTransportTest", "SessionTransportAuthTest",
             "SessionTransportHistoryTest", "SessionTransportPingTest",
             "HttpWsCarrierTest", "LegacyDartCarrierBridgeTest",
-            "SessionInteractionTest", "SessionCommandsTest", "HostOutcomeTest", "SessionDirectoryTest", "NativeChatSessionTest", "LocalEngineLoginTest", "AgentOperationsTest", "AgentSocketChannelTest",
+            "SessionInteractionTest", "SessionCommandsTest", "HostOutcomeTest", "SessionDirectoryTest", "NativeChatSessionTest", "LocalEngineLoginTest", "AgentOperationsTest", "AgentSocketChannelTest", "WorkspaceFeedTest",
         ),
         "core-platform": ("L10nRulesTest", "GeneratedL10nTest", "FlutterPrefsCodecTest", "MemorySecretStoreTest"),
         "core-design": ("ThemePackParserTest", "PaletteAndFontsTest"),
