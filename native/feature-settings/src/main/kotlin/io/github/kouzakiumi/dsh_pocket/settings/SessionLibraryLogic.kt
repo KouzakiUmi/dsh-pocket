@@ -261,9 +261,12 @@ internal class SessionLibraryController(
                 throw c
             } catch (error: DshRemoteException) {
                 if (cancelled || gen != searchGeneration) return@launch
-                val unsupported = error.code == "METHOD_NOT_ALLOWED" ||
-                    error.code == "gateway/invocation-unavailable" ||
-                    error.message.contains("disabled", ignoreCase = true)
+                val message = error.message.lowercase()
+                val unsupported = error.code in setOf(
+                    "METHOD_NOT_ALLOWED", "gateway/invocation-unavailable", "gateway/method-unavailable",
+                    "gateway/service-unavailable", "gateway/lookup-unavailable",
+                ) || message.contains("search is disabled") || message.contains("search is unavailable") ||
+                    message.contains("search_disabled")
                 _state.update {
                     it.copy(
                         contentHits = emptyList(),

@@ -23,6 +23,10 @@ internal class SessionPeer(server: MockWebServer) : WebSocketListener() {
         server.enqueue(MockResponse().withWebSocketUpgrade(this))
     }
 
+    override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+        webSocket.close(code, reason)
+    }
+
     override fun onMessage(webSocket: WebSocket, text: String) {
         val frame = JSONObject(text)
         received.add(frame)

@@ -34,7 +34,10 @@ class HiveRoomModelTest {
         log.know(record("""{"id":"r6","at":[6],"time":150,"by":"s1","on":"r5","change":{"state":"need","question":"Deploy?","options":["Yes","No"]}}"""))
         // Branch B (shorter but done -> wins!)
         log.know(record("""{"id":"r7","at":[7],"time":160,"by":"s1","on":"r4","change":{"state":"done","result":"Built ok","made":[{"path":"out.apk","size":1024,"host":"host-a"}]}}"""))
-        // Competing finish on Branch A -> recorded in others
+        val firstFinish = log.view(hostId = { "host-a" }).tasks.getValue("t1")
+        assertEquals("Built ok", firstFinish.result)
+        assertTrue(firstFinish.made.single().here)
+        // Once both branches are done, Dart chooses the longer path and keeps the other finish.
         log.know(record("""{"id":"r8","at":[8],"time":170,"by":"s2","on":"r6","change":{"state":"done","result":"Alt ok"}}"""))
 
         val midView = log.view(until = 150)
@@ -48,10 +51,10 @@ class HiveRoomModelTest {
         assertEquals("Blueberry", now.seats.getValue("s1").displayName)
         val task = now.tasks.getValue("t1")
         assertEquals(HiveRoomTaskState.Done, task.state)
-        assertEquals("Built ok", task.result)
+        assertEquals("Alt ok", task.result)
         assertEquals(1f, task.progress, 0.0001f)
-        assertTrue(task.made.single().here)
-        assertEquals(listOf(HiveRoomOtherResult("s2", "Alt ok")), task.others)
+        assertTrue(task.made.isEmpty())
+        assertEquals(listOf(HiveRoomOtherResult("s1", "Built ok")), task.others)
         assertFalse(now.allFinished)
         assertFalse(now.settled)
 

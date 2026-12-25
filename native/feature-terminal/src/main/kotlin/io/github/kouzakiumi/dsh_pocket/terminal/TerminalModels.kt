@@ -6,7 +6,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 
-/* Models of the Host's `terminal/*` calls, ported from Dart `terminal_api.dart`. */
+/* Models of the Host's `terminal` calls, ported from Dart `terminal_api.dart`. */
 
 /** The owner of the Host's own terminals, used where a session id goes. */
 const val HOST_TERMINAL_OWNER = "@host"
