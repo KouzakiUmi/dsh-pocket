@@ -229,6 +229,7 @@ export class AgentHub {
   #stopInstall = new AbortController();
   #login = new AgentLogin({ onComplete: id => {
     if (id === 'acp:agy') this.#clearAgyOauth();
+    if (id === 'acp:kiro') this.#clearKiroOauth();
     this.#invalidateDetection(id);
     this.#catalogs.delete(id);
   }, bundledClaude: () => bundledClaude(this.#dataRoot) });
@@ -1860,9 +1861,13 @@ export class AgentHub {
   /** Signs a backend's CLI in on this host, before any session (login.js). */
   async authBackend(backend, action, loginId, force = false, code = undefined, provider = undefined, type = undefined) {
     if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
-    if (backend === 'acp:kiro' && action === 'status' && loginId === undefined) {
-      const result = await this.#readKiroOauth(true, 5000);
-      return { auth: result.status, login: false };
+    if (backend === 'acp:kiro') {
+      if (action === 'status' && loginId === undefined) {
+        if (this.#login.active('acp:kiro')) return this.#login.auth(backend, action, loginId, force, code, provider, type);
+        const result = await this.#readKiroOauth(true, 5000);
+        return this.#login.kiroStatusView(result.status);
+      }
+      if (action === 'login') this.#clearKiroOauth();
     }
     if (backend === 'acp:agy') {
       if (action === 'status' && loginId === undefined) return this.#readAgyOauth(true);

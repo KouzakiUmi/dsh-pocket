@@ -120,7 +120,7 @@ function runWhoami(file, args, { env, cwd, timeoutMs, signal }) {
 }
 
 /** Run only whoami. Proxy settings fail closed if a CLI version tries to refresh online. */
-export async function probeKiroOauth(file, { env = process.env, timeoutMs = 4000, signal } = {}) {
+export async function probeKiroOauth(file, { env = process.env, timeoutMs = 4000, signal, prefixArgs = [] } = {}) {
   const deadline = Date.now() + Math.max(1, timeoutMs);
   const probeEnv = {
     ...env,
@@ -129,7 +129,7 @@ export async function probeKiroOauth(file, { env = process.env, timeoutMs = 4000
     NO_PROXY: '', no_proxy: '', KIRO_LOG_NO_COLOR: '1', NO_COLOR: '1',
   };
   const cwd = env.HOME || env.USERPROFILE || undefined;
-  const json = await runWhoami(file, ['whoami', '--format', 'json'], {
+  const json = await runWhoami(file, [...prefixArgs, 'whoami', '--format', 'json'], {
     env: probeEnv, cwd, timeoutMs: deadline - Date.now(), signal,
   });
   if (json.failed || json.code == null) return { status: 'unknown' };
@@ -142,7 +142,7 @@ export async function probeKiroOauth(file, { env = process.env, timeoutMs = 4000
   }
   const remaining = deadline - Date.now();
   if (remaining <= 0 || !unsupportedJsonFormat(json.stdout, json.stderr)) return { status: 'unknown' };
-  const plain = await runWhoami(file, ['whoami'], {
+  const plain = await runWhoami(file, [...prefixArgs, 'whoami'], {
     env: probeEnv, cwd, timeoutMs: remaining, signal,
   });
   if (plain.failed) return { status: 'unknown' };

@@ -48,6 +48,9 @@ const Map<String, List<String>> _trustedLoginHostPaths = {
   'auth.deepseek.com': ['/oauth', '/authorize', '/login'],
   'platform.deepseek.com': ['/oauth', '/authorize', '/login'],
   'view.awsapps.com': ['/start'],
+  'app.kiro.dev': ['/signin'],
+  'app.perchai.app': ['/api/perch-terminal/cli-auth/start'],
+  'app.devin.ai': ['/auth/cli/continue'],
 };
 
 final _asciiPrintableUrl = RegExp(r'^[\x21-\x7E]+$');

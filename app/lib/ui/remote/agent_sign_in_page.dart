@@ -85,11 +85,16 @@ import 'native_agent_sign_in_page.dart';
     'ok' => (text: l10n.agentSignInAccount, tone: StatusTone.ok),
     'missing' => (text: l10n.agentSignInMissing, tone: StatusTone.warn),
     _ => (
-      text: terminalAgentSetup.containsKey(backend.id) ? l10n.agentAuthUnverified : l10n.agentSignInUnknown,
+      text: _isTerminalOnlyAgent(backend.id) ? l10n.agentAuthUnverified : l10n.agentSignInUnknown,
       tone: StatusTone.idle,
     ),
   };
 }
+
+bool _isTerminalOnlyAgent(String id) => id == 'acp:qwen' || id == 'acp:opencode';
+
+bool _isRecheckableAgent(String id) =>
+    id == 'acp:kiro' || id == 'acp:agy' || id == 'acp:perch' || id == 'acp:devin';
 
 /// Claude, Codex and agy (a Gemini key) can run on an API key instead of their account.
 bool agentTakesKeys(String backend) => backend == 'claude' || backend == 'codex' || backend == 'acp:agy';
@@ -103,10 +108,11 @@ String? agentKnownAccountAuth(
   bool keyActive = false,
   bool justSignedIn = false,
 }) {
-  if (backend.id == 'acp:agy') {
+  if (_isRecheckableAgent(backend.id)) {
     if (backend.oauth == 'ok' || checked == 'ok') return 'ok';
     if (justSignedIn) return 'unknown';
-    if (checked != null || backend.oauth != null) return checked ?? backend.oauth;
+    if (checked != null) return checked;
+    if (backend.id == 'acp:agy' && backend.oauth != null) return backend.oauth;
   }
   if (checked == 'ok' || checked == 'missing') return checked;
   return keyActive ? null : _knownAccountAuth(backend);
@@ -121,6 +127,11 @@ String? _knownAccountAuth(AgentBackendInfo backend) {
           backend.id == 'acp:kiro') &&
       backend.oauth == 'ok') {
     return 'ok';
+  }
+  if ((backend.id == 'acp:kiro' || backend.id == 'acp:perch' || backend.id == 'acp:devin') &&
+      backend.oauth == 'missing' &&
+      !backend.cliConfigured) {
+    return 'missing';
   }
   if (backend.id == 'acp:agy' && backend.oauth != null) return backend.oauth;
   return backend.auth;
@@ -144,29 +155,58 @@ String agentApiKeyHint(L10n l10n, String backend) => switch (backend) {
   _ => l10n.agentApiKeyCodexHint,
 };
 
+bool _isValidHttpsLoginUri(Uri? uri) =>
+    uri != null &&
+    uri.scheme == 'https' &&
+    uri.userInfo.isEmpty &&
+    !uri.hasPort &&
+    uri.host.split('.').every((label) => label.isNotEmpty && !label.startsWith('xn--'));
+
+bool _isValidKiroDeviceUri(Uri uri) {
+  final host = uri.host.toLowerCase();
+  final path = uri.path;
+  final awsApps =
+      (host == 'view.awsapps.com' || RegExp(r'^[a-z0-9-]+\.awsapps\.com$').hasMatch(host)) &&
+      (path == '/start' || path.startsWith('/start/'));
+  final ssoDevice = RegExp(r'^device\.sso\.[a-z0-9-]+\.amazonaws\.com$').hasMatch(host);
+  return awsApps || ssoDevice;
+}
+
 /// The sign-in page a waiting [job] of [backend] may open in the browser, or
 /// null. These are the same origins accepted by the Host's dedicated sign-in
 /// RPC; a link received from a session, tool, or arbitrary terminal is not enough.
 Uri? agentLoginPageUri(String backend, AgentBackendAuthView job) {
   final url = job.url;
   if (url == null || job.backend != backend || job.state != 'waiting') return null;
+  final uri = Uri.tryParse(url);
+  if (!_isValidHttpsLoginUri(uri)) return null;
   if (backend == 'codex') {
     return job.method == 'device-code' &&
             job.input == null &&
             job.code?.isNotEmpty == true &&
             url == 'https://auth.openai.com/codex/device'
-        ? Uri.parse(url)
+        ? uri
         : null;
   }
+  if (backend == 'acp:kiro' && job.method == 'device-code') {
+    return job.input == null && job.code?.isNotEmpty == true && _isValidKiroDeviceUri(uri!) ? uri : null;
+  }
   if (job.method != 'paste-code' || job.input != 'code') return null;
-  final uri = Uri.tryParse(url);
-  if (uri == null || uri.scheme != 'https' || uri.userInfo.isNotEmpty || uri.hasPort) return null;
+  if (backend == 'acp:kiro') {
+    return uri!.host == 'app.kiro.dev' && uri.path == '/signin' ? uri : null;
+  }
+  if (backend == 'acp:perch') {
+    return uri!.host == 'app.perchai.app' && uri.path == '/api/perch-terminal/cli-auth/start' ? uri : null;
+  }
+  if (backend == 'acp:devin') {
+    return uri!.host == 'app.devin.ai' && uri.path == '/auth/cli/continue' ? uri : null;
+  }
   final hosts = switch (backend) {
     'claude' => const {'claude.com', 'claude.ai', 'platform.claude.com'},
     'acp:agy' => const {'accounts.google.com'},
     _ => const <String>{},
   };
-  return hosts.contains(uri.host) ? uri : null;
+  return hosts.contains(uri!.host) ? uri : null;
 }
 
 /// Android mirrors the page natively; other platforms keep the Flutter page.
@@ -227,6 +267,7 @@ class _AgentSignInPageState extends ConsumerState<_FlutterAgentSignInPage> {
   AgentBackendAuthView? _job;
   String? _problem;
   List<String> _tail = const [];
+  String? _provider;
 
   /// Going back to the account from a key.
   var _busy = false;
@@ -346,17 +387,16 @@ class _AgentSignInPageState extends ConsumerState<_FlutterAgentSignInPage> {
   void _changed() {
     ref.invalidate(agentApiKeysProvider(_id));
     ref.invalidate(modelChannelsProvider);
-    ref
-        .read(agentBackendsRefreshProvider.notifier)
-        .refresh(include: _id == 'acp:kiro' || _id == 'acp:agy' ? _id : null);
+    ref.read(agentBackendsRefreshProvider.notifier).refresh(include: _isRecheckableAgent(_id) ? _id : null);
   }
 
-  Future<void> _start({bool force = false}) async {
+  Future<void> _start({bool force = false, String? provider}) async {
     if (_running) return;
     final attempt = ++_attempt;
     _timer?.cancel();
     _code.clear();
     setState(() {
+      _provider = provider;
       _job = null;
       _opened = null;
       _submitting = false;
@@ -365,7 +405,7 @@ class _AgentSignInPageState extends ConsumerState<_FlutterAgentSignInPage> {
       _tail = const [];
       _codeError = null;
     });
-    final login = _login = _channel!.loginBackend(_id, force: force);
+    final login = _login = _channel!.loginBackend(_id, force: force, provider: provider);
     try {
       final job = await login;
       if (_isCurrent(attempt)) _apply(job);
@@ -541,8 +581,8 @@ class _AgentSignInPageState extends ConsumerState<_FlutterAgentSignInPage> {
     }
   }
 
-  /// Codex signs the current account out before the new one is in.
-  Future<void> _switchAccount(String label) async {
+  /// Codex and Kiro sign the current account out before the new one is in.
+  Future<void> _switchAccount(String label, {String? provider}) async {
     final l10n = context.l10n;
     final ok = await showAppDialog<bool>(
       context: context,
@@ -555,7 +595,7 @@ class _AgentSignInPageState extends ConsumerState<_FlutterAgentSignInPage> {
         ],
       ),
     );
-    if (ok == true && mounted) await _start(force: true);
+    if (ok == true && mounted) await _start(force: true, provider: provider);
   }
 
   Future<void> _openKeys() async {
@@ -610,11 +650,28 @@ class _AgentSignInPageState extends ConsumerState<_FlutterAgentSignInPage> {
     if (!_pasting || _submitting || ref.read(operatingSystemProvider) == 'ohos') return;
     final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text?.trim() ?? '';
     final plain = text.isNotEmpty && !text.contains(RegExp(r'\s'));
-    final callback = text.contains('antigravity.google/oauth-callback') && text.length < 4096;
-    // Google's codes start 4/; Claude's page shows code#state.
+    final isKiroCallback =
+        _id == 'acp:kiro' &&
+        text.length < 4096 &&
+        RegExp(r'^https?://(?:localhost|127\.0\.0\.1):\d+/oauth/callback\?').hasMatch(text) &&
+        (Uri.tryParse(text)?.queryParameters['code']?.isNotEmpty ?? false);
+    final isPerchCallback =
+        _id == 'acp:perch' &&
+        text.length < 4096 &&
+        RegExp(r'^https?://(?:localhost|127\.0\.0\.1):\d+/callback\?').hasMatch(text) &&
+        (Uri.tryParse(text)?.queryParameters['code']?.isNotEmpty ?? false);
+    final callback =
+        isKiroCallback ||
+        isPerchCallback ||
+        (_id == 'acp:agy' && text.contains('antigravity.google/oauth-callback') && text.length < 4096);
+    // Google's codes start 4/; Claude's page shows code#state. Devin requires manual paste.
     final code =
         text.length < 512 &&
-        (_id == 'claude' ? RegExp(r'^[\w-]{16,}#[\w-]{16,}$').hasMatch(text) : text.startsWith('4/'));
+        switch (_id) {
+          'claude' => RegExp(r'^[\w-]{16,}#[\w-]{16,}$').hasMatch(text),
+          'acp:agy' => text.startsWith('4/'),
+          _ => false,
+        };
     if (!mounted || !_pasting || _submitting || !plain || !(callback || code) || text == _code.text.trim()) return;
     _code.text = text;
     setState(() => _codeError = null);
@@ -664,7 +721,7 @@ class _AgentSignInPageState extends ConsumerState<_FlutterAgentSignInPage> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final snapshot = ref.watch(agentBackendsProvider);
-    final canRecheck = _id == 'acp:kiro' || _id == 'acp:agy';
+    final canRecheck = _isRecheckableAgent(_id);
     if (canRecheck && !identical(ref.watch(activeConnectionProvider).value, _statusHost)) {
       return AppPage.list(title: l10n.agentSettingsSignIn, children: [const FeatureOffline()]);
     }
@@ -677,6 +734,13 @@ class _AgentSignInPageState extends ConsumerState<_FlutterAgentSignInPage> {
     final summary = backend == null || _checking
         ? null
         : agentSignInSummary(l10n, backend, keys: keys, auth: _auth(backend, keyActive: false));
+    final refreshKey = switch (_id) {
+      'acp:kiro' => 'kiro-refresh-login',
+      'acp:agy' => 'agy-refresh-login',
+      'acp:perch' => 'perch-refresh-login',
+      'acp:devin' => 'devin-refresh-login',
+      _ => '$_id-refresh-login',
+    };
     return AppPage.list(
       title: l10n.agentLoginTitle(label),
       subtitle: summary == null ? null : Text(summary.text),
@@ -701,7 +765,7 @@ class _AgentSignInPageState extends ConsumerState<_FlutterAgentSignInPage> {
         if (canRecheck && _channel != null && backend != null && !_checking && !_running)
           Center(
             child: TextButton(
-              key: ValueKey(_id == 'acp:kiro' ? 'kiro-refresh-login' : 'agy-refresh-login'),
+              key: ValueKey(refreshKey),
               onPressed: _busy
                   ? null
                   : () {
@@ -832,26 +896,60 @@ class _AgentSignInPageState extends ConsumerState<_FlutterAgentSignInPage> {
     }
     // agy and Claude Code read a pasted code: the App brings it back from the
     // browser, or (on a Host older than that) only a terminal on the Host will do.
+    final isKiro = _id == 'acp:kiro';
+    final isPerch = _id == 'acp:perch';
+    final isDevin = _id == 'acp:devin';
+    final kiroHasPortal = isKiro && (view?.providers.any((p) => p.id == 'portal') ?? false);
+    final isVendorPaste = _id == 'claude' || _id == 'acp:agy';
+    final isLocal = ref.watch(activeConnectionProvider).value?.isLocal == true;
     final paste = view?.method == 'paste-code';
+    final showTerminalMethod = isVendorPaste && paste;
+    final requiresLogoutToSwitch = _id == 'codex' || isKiro;
     final terminal = view?.requiresTerminal == true;
     final account = !terminal && (view?.canLogin == true || command != null);
     final idle = !_busy && !_running;
     const gap = SizedBox(height: 24);
 
+    final primaryTitle = isPerch
+        ? l10n.agentSignInGoogle
+        : !isVendorPaste
+        ? l10n.agentApiKeyUseAccount
+        : _id == 'claude'
+        ? l10n.agentSignInClaude
+        : l10n.agentSignInGoogle;
+    final primarySubtitle = accountOk
+        ? l10n.agentApiKeyAccountSignedIn
+        : view?.canLogin != true
+        ? l10n.agentSignInRunOnHost(command!)
+        : isKiro
+        ? (kiroHasPortal
+              ? (isLocal ? l10n.agentProviderBrowserHint : l10n.agentProviderPasteHint)
+              : l10n.agentProviderDeviceHint)
+        : isPerch
+        ? (isLocal ? l10n.agentProviderBrowserHint : l10n.agentProviderPasteHint)
+        : isDevin
+        ? l10n.agentSignInGoogleHint
+        : paste
+        ? l10n.agentSignInGoogleHint
+        : l10n.agentApiKeyAccountBrowser;
+    void startPrimary() {
+      if (isKiro) {
+        unawaited(_start(provider: kiroHasPortal ? 'portal' : 'device'));
+      } else if (isPerch) {
+        unawaited(_start(provider: 'google'));
+      } else if (isDevin) {
+        unawaited(_start());
+      } else {
+        unawaited(_useAccount(keyActive: keyActive));
+      }
+    }
+
     final methods = <Widget>[
       if (account)
         ListPageRow(
           icon: AppIcons.account,
-          title: !paste
-              ? l10n.agentApiKeyUseAccount
-              : _id == 'claude'
-              ? l10n.agentSignInClaude
-              : l10n.agentSignInGoogle,
-          subtitle: accountOk
-              ? l10n.agentApiKeyAccountSignedIn
-              : view?.canLogin == true
-              ? (paste ? l10n.agentSignInGoogleHint : l10n.agentApiKeyAccountBrowser)
-              : l10n.agentSignInRunOnHost(command!),
+          title: primaryTitle,
+          subtitle: primarySubtitle,
           // A check when new chats use it; 「登录」 when it is known to need one.
           trailing: _busy
               ? const AgentRowSpinner()
@@ -859,9 +957,37 @@ class _AgentSignInPageState extends ConsumerState<_FlutterAgentSignInPage> {
               ? (keyActive ? null : const SelectedMark())
               : keyActive && auth == null
               ? null
-              : LoginCapsule(onPressed: idle ? () => unawaited(_useAccount(keyActive: keyActive)) : null),
+              : LoginCapsule(onPressed: idle ? startPrimary : null),
           chevron: false,
-          onTap: idle && (keyActive || !accountOk) ? () => unawaited(_useAccount(keyActive: keyActive)) : null,
+          onTap: idle && (keyActive || !accountOk) ? startPrimary : null,
+        ),
+      if (kiroHasPortal && view?.canLogin == true)
+        ListPageRow(
+          key: const ValueKey('agent-sign-in-method-device'),
+          icon: AppIcons.account,
+          title: 'AWS Builder ID',
+          subtitle: l10n.agentProviderDeviceHint,
+          trailing: !accountOk
+              ? LoginCapsule(onPressed: idle ? () => unawaited(_start(provider: 'device')) : null)
+              : null,
+          chevron: false,
+          onTap: idle
+              ? () => unawaited(
+                  accountOk ? _switchAccount(label, provider: 'device') : _start(provider: 'device'),
+                )
+              : null,
+        ),
+      if (isPerch && view?.canLogin == true)
+        ListPageRow(
+          key: const ValueKey('agent-sign-in-method-github'),
+          icon: AppIcons.account,
+          title: l10n.githubSignInTitle,
+          subtitle: isLocal ? l10n.agentProviderBrowserHint : l10n.agentProviderPasteHint,
+          trailing: !accountOk
+              ? LoginCapsule(onPressed: idle ? () => unawaited(_start(provider: 'github')) : null)
+              : null,
+          chevron: false,
+          onTap: idle ? () => unawaited(_start(provider: 'github')) : null,
         ),
       if (channels)
         ListPageRow(
@@ -884,7 +1010,7 @@ class _AgentSignInPageState extends ConsumerState<_FlutterAgentSignInPage> {
           onTap: idle ? () => unawaited(_openKeys()) : null,
         ),
       // Last: the way that needs the Host's own terminal.
-      if (paste)
+      if (showTerminalMethod)
         ListPageRow(
           icon: AppIcons.terminal,
           title: l10n.agentSignInTerminal,
@@ -915,8 +1041,8 @@ class _AgentSignInPageState extends ConsumerState<_FlutterAgentSignInPage> {
         ),
     ];
 
-    // Switching signs Codex out first; a pasted-code sign-in keeps the
-    // account it has until the new one is in.
+    // Switching signs Codex and Kiro out first; paste-code sign-ins keep the
+    // account they have until the new one is in.
     final switchable = accountOk && (view?.canLogin == true || command != null);
     return [
       ListPageCard(title: l10n.agentSignInMethods, children: methods),
@@ -930,17 +1056,21 @@ class _AgentSignInPageState extends ConsumerState<_FlutterAgentSignInPage> {
               title: l10n.agentSignInSwitchAccount,
               subtitle: view?.canLogin != true
                   ? l10n.agentSignInRunOnHost(command!)
-                  : paste
-                  ? l10n.agentSignInSwitchPaste
-                  : l10n.agentSignInSwitchCodex,
+                  : requiresLogoutToSwitch
+                  ? l10n.agentSignInSwitchCodex
+                  : l10n.agentSignInSwitchPaste,
               chevron: false,
               onTap: !idle
                   ? null
-                  : paste && view?.canLogin == true
-                  ? () => unawaited(_start())
-                  : view?.canLogin == true
-                  ? () => unawaited(_switchAccount(label))
-                  : () => setState(() => _flow = _Flow.onHost),
+                  : view?.canLogin != true
+                  ? () => setState(() => _flow = _Flow.onHost)
+                  : requiresLogoutToSwitch
+                  ? () => unawaited(
+                      _switchAccount(label, provider: isKiro ? (kiroHasPortal ? 'portal' : 'device') : null),
+                    )
+                  : isPerch
+                  ? () => unawaited(_start(provider: 'google'))
+                  : () => unawaited(_start()),
             ),
           ],
         ),
@@ -1029,12 +1159,21 @@ class _AgentSignInPageState extends ConsumerState<_FlutterAgentSignInPage> {
             children: [
               const AnimatedStatusDot(tone: StatusTone.busy, size: 7),
               const SizedBox(width: 10),
-              Expanded(child: Text(l10n.agentSignInGooglePaste, style: message)),
+              Expanded(
+                child: Text(
+                  _id == 'acp:perch' || (_id == 'acp:kiro' && _job!.method == 'paste-code')
+                      ? (ref.watch(activeConnectionProvider).value?.isLocal == true
+                            ? l10n.agentProviderBrowserHint
+                            : l10n.agentProviderPasteHint)
+                      : l10n.agentSignInGooglePaste,
+                  style: message,
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 16),
           FormFieldBlock(
-            label: _id == 'claude' ? l10n.agentSignInCode : l10n.agentSignInGoogleCode,
+            label: _id == 'claude' || _id == 'acp:devin' ? l10n.agentSignInCode : l10n.agentSignInGoogleCode,
             error: _codeError,
             trailing: FormSmallButton(
               label: l10n.agentSignInGoogleReopen,
@@ -1051,27 +1190,36 @@ class _AgentSignInPageState extends ConsumerState<_FlutterAgentSignInPage> {
               onChanged: (_) => setState(() => _codeError = null),
               onSubmitted: (_) => unawaited(_submit()),
               decoration: InputDecoration(
-                hintText: '4/0A…',
+                hintText: switch (_id) {
+                  'acp:agy' => '4/0A…',
+                  'acp:perch' => 'http://127.0.0.1:…/callback?code=…',
+                  'acp:kiro' => 'http://localhost:…/oauth/callback?code=…',
+                  _ => null,
+                },
                 error: _codeError == null ? null : const SizedBox.shrink(),
               ),
             ),
           ),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            spacing: 8,
-            children: [
-              cancel,
-              FilledButton(
-                focusNode: _done,
-                onPressed: _submitting || _code.text.trim().isEmpty ? null : () => unawaited(_submit()),
-                child: _submitting
-                    ? SizedBox.square(
-                        dimension: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: colors.textTertiary),
-                      )
-                    : Text(l10n.commonDone),
-              ),
-            ],
+          Padding(
+            padding: const EdgeInsets.only(top: 14),
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              children: [
+                ?copyLink,
+                cancel,
+                FilledButton(
+                  focusNode: _done,
+                  onPressed: _submitting || _code.text.trim().isEmpty ? null : () => unawaited(_submit()),
+                  child: _submitting
+                      ? SizedBox.square(
+                          dimension: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: colors.textTertiary),
+                        )
+                      : Text(l10n.commonDone),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -1154,7 +1302,10 @@ class _AgentSignInPageState extends ConsumerState<_FlutterAgentSignInPage> {
           actions([
             TextButton(onPressed: () => setState(() => _flow = _Flow.none), child: Text(l10n.commonClose)),
             if (_view?.canLogin == true)
-              FilledButton(onPressed: () => unawaited(_start()), child: Text(l10n.commonRetry)),
+              FilledButton(
+                onPressed: () => unawaited(_start(provider: _provider)),
+                child: Text(l10n.commonRetry),
+              ),
           ]),
         ],
       ),

@@ -90,6 +90,7 @@ class _NativeAgentSignInPageState extends ConsumerState<NativeAgentSignInPage> {
   AgentBackendAuthView? _job;
   String? _problem;
   List<String> _tail = const [];
+  String? _provider;
 
   /// Switching between a key/channel and the account, or opening the Host terminal login.
   var _busy = false;
@@ -116,6 +117,19 @@ class _NativeAgentSignInPageState extends ConsumerState<NativeAgentSignInPage> {
   String get _id => widget.backendId;
 
   bool get _running => _flow == _Flow.starting || _flow == _Flow.waiting;
+
+  bool get _isRecheckable =>
+      _id == 'acp:kiro' || _id == 'acp:agy' || _id == 'acp:perch' || _id == 'acp:devin';
+
+  bool get _isLoopbackPaste =>
+      _id == 'acp:perch' || (_id == 'acp:kiro' && _job?.method == 'paste-code');
+
+  String get _codeHint => switch (_id) {
+    'acp:agy' => '4/0A…',
+    'acp:perch' => 'http://127.0.0.1:…/callback?code=…',
+    'acp:kiro' => 'http://localhost:…/oauth/callback?code=…',
+    _ => '',
+  };
 
   /// Waiting for the code agy's (or Claude's) page shows.
   bool get _pasting => _flow == _Flow.waiting && _job?.input == 'code';
@@ -179,6 +193,7 @@ class _NativeAgentSignInPageState extends ConsumerState<NativeAgentSignInPage> {
     _job = null;
     _problem = null;
     _tail = const [];
+    _provider = null;
     _switchOpen = false;
     _busy = false;
     _terminalBusy = false;
@@ -335,14 +350,12 @@ class _NativeAgentSignInPageState extends ConsumerState<NativeAgentSignInPage> {
   void _changed() {
     ref.invalidate(agentApiKeysProvider(_id));
     ref.invalidate(modelChannelsProvider);
-    ref
-        .read(agentBackendsRefreshProvider.notifier)
-        .refresh(include: _id == 'acp:kiro' || _id == 'acp:agy' ? _id : null);
+    ref.read(agentBackendsRefreshProvider.notifier).refresh(include: _isRecheckable ? _id : null);
   }
 
   // ---- Login -------------------------------------------------------------
 
-  Future<void> _start({bool force = false}) async {
+  Future<void> _start({bool force = false, String? provider}) async {
     final channel = _channel;
     if (!mounted || _running || channel == null) return;
     ++_attempt;
@@ -350,6 +363,7 @@ class _NativeAgentSignInPageState extends ConsumerState<NativeAgentSignInPage> {
     _timer = null;
     _code.clear();
     setState(() {
+      _provider = provider;
       _job = null;
       _opened = null;
       _submitting = false;
@@ -360,7 +374,7 @@ class _NativeAgentSignInPageState extends ConsumerState<NativeAgentSignInPage> {
       _codeRevision++;
     });
     final ticket = _ticket();
-    final login = _login = channel.loginBackend(_id, force: force);
+    final login = _login = channel.loginBackend(_id, force: force, provider: provider);
     try {
       final job = await login;
       _apply(ticket, job);
@@ -558,8 +572,8 @@ class _NativeAgentSignInPageState extends ConsumerState<NativeAgentSignInPage> {
     }
   }
 
-  /// Codex signs the current account out before the new one is in.
-  Future<void> _switchAccount(_SignInTicket ticket, String label) async {
+  /// Codex and Kiro sign the current account out before the new one is in.
+  Future<void> _switchAccount(_SignInTicket ticket, String label, {String? provider}) async {
     if (_busy || _running || !_rowOwns(ticket)) return;
     final l10n = context.l10n;
     final ok = await showAppDialog<bool>(
@@ -573,7 +587,7 @@ class _NativeAgentSignInPageState extends ConsumerState<NativeAgentSignInPage> {
         ],
       ),
     );
-    if (ok == true && _owns(ticket) && !_busy && !_running) await _start(force: true);
+    if (ok == true && _owns(ticket) && !_busy && !_running) await _start(force: true, provider: provider);
   }
 
   Future<void> _openKeys(_SignInTicket ticket) async {
@@ -641,8 +655,8 @@ class _NativeAgentSignInPageState extends ConsumerState<NativeAgentSignInPage> {
     try {
       await openTerminal(context, ref, command: command);
       if (_owns(ticket)) {
-        ref.read(agentBackendsRefreshProvider.notifier).refresh(include: _id == 'acp:agy' ? _id : null);
-        if (_id == 'acp:agy' && !_running) await _check();
+        ref.read(agentBackendsRefreshProvider.notifier).refresh(include: _isRecheckable ? _id : null);
+        if (_isRecheckable && !_running) await _check();
       }
     } finally {
       if (_owns(ticket) && _terminalBusy) setState(() => _terminalBusy = false);
@@ -694,11 +708,28 @@ class _NativeAgentSignInPageState extends ConsumerState<NativeAgentSignInPage> {
     if (!_pasting || _submitting || !_loginOwns(ticket) || ref.read(operatingSystemProvider) == 'ohos') return;
     final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text?.trim() ?? '';
     final plain = text.isNotEmpty && !text.contains(RegExp(r'\s'));
-    final callback = text.contains('antigravity.google/oauth-callback') && text.length < 4096;
-    // Google's codes start 4/; Claude's page shows code#state.
+    final isKiroCallback =
+        _id == 'acp:kiro' &&
+        text.length < 4096 &&
+        RegExp(r'^https?://(?:localhost|127\.0\.0\.1):\d+/oauth/callback\?').hasMatch(text) &&
+        (Uri.tryParse(text)?.queryParameters['code']?.isNotEmpty ?? false);
+    final isPerchCallback =
+        _id == 'acp:perch' &&
+        text.length < 4096 &&
+        RegExp(r'^https?://(?:localhost|127\.0\.0\.1):\d+/callback\?').hasMatch(text) &&
+        (Uri.tryParse(text)?.queryParameters['code']?.isNotEmpty ?? false);
+    final callback =
+        isKiroCallback ||
+        isPerchCallback ||
+        (_id == 'acp:agy' && text.contains('antigravity.google/oauth-callback') && text.length < 4096);
+    // Google's codes start 4/; Claude's page shows code#state. Devin requires manual paste.
     final code =
         text.length < 512 &&
-        (_id == 'claude' ? RegExp(r'^[\w-]{16,}#[\w-]{16,}$').hasMatch(text) : text.startsWith('4/'));
+        switch (_id) {
+          'claude' => RegExp(r'^[\w-]{16,}#[\w-]{16,}$').hasMatch(text),
+          'acp:agy' => text.startsWith('4/'),
+          _ => false,
+        };
     if (!_loginOwns(ticket) || !_pasting || _submitting || !plain || !(callback || code) || text == _code.text.trim()) {
       return;
     }
@@ -728,7 +759,12 @@ class _NativeAgentSignInPageState extends ConsumerState<NativeAgentSignInPage> {
   Future<void> _editCode(_SignInTicket ticket) async {
     if (_submitting || _dialogOpen || !_pasting || !_flowOwns(ticket)) return;
     final l10n = context.l10n;
-    final label = _id == 'claude' ? l10n.agentSignInCode : l10n.agentSignInGoogleCode;
+    final label = _id == 'claude' || _id == 'acp:devin' ? l10n.agentSignInCode : l10n.agentSignInGoogleCode;
+    final promptText = _isLoopbackPaste
+        ? (ref.read(activeConnectionProvider).value?.isLocal == true
+              ? l10n.agentProviderBrowserHint
+              : l10n.agentProviderPasteHint)
+        : l10n.agentSignInGooglePaste;
     final initial = _code.text;
     final initialError = _codeError;
     setState(() => _dialogOpen = true);
@@ -743,7 +779,7 @@ class _NativeAgentSignInPageState extends ConsumerState<NativeAgentSignInPage> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(l10n.agentSignInGooglePaste),
+                  Text(promptText),
                   const SizedBox(height: 12),
                   TextField(
                     controller: _code,
@@ -757,7 +793,10 @@ class _NativeAgentSignInPageState extends ConsumerState<NativeAgentSignInPage> {
                     onSubmitted: (value) {
                       if (value.trim().isNotEmpty) Navigator.pop(dialog, true);
                     },
-                    decoration: InputDecoration(hintText: '4/0A…', errorText: _codeError),
+                    decoration: InputDecoration(
+                      hintText: _codeHint.isEmpty ? null : _codeHint,
+                      errorText: _codeError,
+                    ),
                   ),
                   const SizedBox(height: 8),
                   Align(
@@ -867,6 +906,7 @@ class _NativeAgentSignInPageState extends ConsumerState<NativeAgentSignInPage> {
       _flow,
       _job,
       _view,
+      _provider,
       _busy,
       _terminalBusy,
       _submitting,
@@ -877,7 +917,7 @@ class _NativeAgentSignInPageState extends ConsumerState<NativeAgentSignInPage> {
       _copied,
       _switchOpen,
     );
-    if (_id == 'acp:kiro' && !identical(connection, _connection)) {
+    if (_isRecheckable && !identical(connection, _connection)) {
       groups.add(data.group('agent-sign-in-state', '', [nativeOfflineRow(ref, data)]));
       return _page(l10n.agentSettingsSignIn, null, data, groups, scope);
     }
@@ -921,8 +961,8 @@ class _NativeAgentSignInPageState extends ConsumerState<NativeAgentSignInPage> {
     } else {
       _body(data, l10n, backend, keys, _hasChannels(channelsAsync.value), ticket, groups);
     }
-    if ((_id == 'acp:kiro' || _id == 'acp:agy') && _channel != null && backend != null && !_checking && !_running) {
-      final agent = _id == 'acp:kiro' ? 'kiro' : 'agy';
+    if (_isRecheckable && _channel != null && backend != null && !_checking && !_running) {
+      final agent = _id.startsWith('acp:') ? _id.substring(4) : _id;
       groups.add(
         data.group('agent-sign-in-$agent-group', '', [
           data.link(
@@ -1054,7 +1094,14 @@ class _NativeAgentSignInPageState extends ConsumerState<NativeAgentSignInPage> {
 
     // agy and Claude Code read a pasted code: the App brings it back from the
     // browser, or (on a Host older than that) only a terminal on the Host will do.
+    final isKiro = _id == 'acp:kiro';
+    final isPerch = _id == 'acp:perch';
+    final isDevin = _id == 'acp:devin';
+    final kiroHasPortal = isKiro && (view?.providers.any((p) => p.id == 'portal') ?? false);
+    final isVendorPaste = _id == 'claude' || _id == 'acp:agy';
     final paste = view?.method == 'paste-code';
+    final showTerminalMethod = isVendorPaste && paste;
+    final requiresLogoutToSwitch = _id == 'codex' || isKiro;
     final terminal = view?.requiresTerminal == true;
     final account = !terminal && (view?.canLogin == true || command != null);
     final idle = !_busy && !_running;
@@ -1065,27 +1112,77 @@ class _NativeAgentSignInPageState extends ConsumerState<NativeAgentSignInPage> {
           }
         : null;
 
+    final primaryTitle = isPerch
+        ? l10n.agentSignInGoogle
+        : !isVendorPaste
+        ? l10n.agentApiKeyUseAccount
+        : _id == 'claude'
+        ? l10n.agentSignInClaude
+        : l10n.agentSignInGoogle;
+    final primaryDetail = _busy
+        ? l10n.commonInProgress
+        : accountOk
+        ? l10n.agentApiKeyAccountSignedIn
+        : view?.canLogin != true
+        ? l10n.agentSignInRunOnHost(command!)
+        : isKiro
+        ? (kiroHasPortal
+              ? (isLocal ? l10n.agentProviderBrowserHint : l10n.agentProviderPasteHint)
+              : l10n.agentProviderDeviceHint)
+        : isPerch
+        ? (isLocal ? l10n.agentProviderBrowserHint : l10n.agentProviderPasteHint)
+        : isDevin
+        ? l10n.agentSignInGoogleHint
+        : paste
+        ? l10n.agentSignInGoogleHint
+        : l10n.agentApiKeyAccountBrowser;
+    void startPrimary() {
+      if (isKiro) {
+        unawaited(_start(provider: kiroHasPortal ? 'portal' : 'device'));
+      } else if (isPerch) {
+        unawaited(_start(provider: 'google'));
+      } else if (isDevin) {
+        unawaited(_start());
+      } else {
+        unawaited(_useAccount(ticket, keyActive: keyActive));
+      }
+    }
+
     final methods = <NativeRow>[
       if (account)
         {
           ...data.link(
             'agent-sign-in-method-account',
-            !paste
-                ? l10n.agentApiKeyUseAccount
-                : _id == 'claude'
-                ? l10n.agentSignInClaude
-                : l10n.agentSignInGoogle,
-            keyActive || !accountOk ? method(() => unawaited(_useAccount(ticket, keyActive: keyActive))) : null,
-            detail: _busy
-                ? l10n.commonInProgress
-                : accountOk
-                ? l10n.agentApiKeyAccountSignedIn
-                : view?.canLogin == true
-                ? (paste ? l10n.agentSignInGoogleHint : l10n.agentApiKeyAccountBrowser)
-                : l10n.agentSignInRunOnHost(command!),
+            primaryTitle,
+            keyActive || !accountOk ? method(startPrimary) : null,
+            detail: primaryDetail,
           ),
           // A check when new chats use it.
           'icon': (!_busy && accountOk && !keyActive ? AppIcons.selected : AppIcons.account).codePoint,
+        },
+      if (kiroHasPortal && view?.canLogin == true)
+        {
+          ...data.link(
+            'agent-sign-in-method-device',
+            'AWS Builder ID',
+            method(
+              () => unawaited(
+                accountOk ? _switchAccount(ticket, label, provider: 'device') : _start(provider: 'device'),
+              ),
+            ),
+            detail: l10n.agentProviderDeviceHint,
+          ),
+          'icon': AppIcons.account.codePoint,
+        },
+      if (isPerch && view?.canLogin == true)
+        {
+          ...data.link(
+            'agent-sign-in-method-github',
+            l10n.githubSignInTitle,
+            method(() => unawaited(_start(provider: 'github'))),
+            detail: isLocal ? l10n.agentProviderBrowserHint : l10n.agentProviderPasteHint,
+          ),
+          'icon': AppIcons.account.codePoint,
         },
       if (channels)
         {
@@ -1108,7 +1205,7 @@ class _NativeAgentSignInPageState extends ConsumerState<NativeAgentSignInPage> {
           'icon': (keyActive ? AppIcons.selected : AppIcons.apiKey).codePoint,
         },
       // Last: the way that needs the Host's own terminal.
-      if (paste)
+      if (showTerminalMethod)
         {
           ...data.link(
             'agent-sign-in-method-terminal',
@@ -1143,8 +1240,8 @@ class _NativeAgentSignInPageState extends ConsumerState<NativeAgentSignInPage> {
       );
     }
 
-    // Switching signs Codex out first; a pasted-code sign-in keeps the
-    // account it has until the new one is in.
+    // Switching signs Codex and Kiro out first; paste-code sign-ins keep the
+    // account they have until the new one is in.
     final switchable = accountOk && (view?.canLogin == true || command != null);
     if (switchable) {
       groups.add(
@@ -1154,19 +1251,23 @@ class _NativeAgentSignInPageState extends ConsumerState<NativeAgentSignInPage> {
               'agent-sign-in-switch',
               l10n.agentSignInSwitchAccount,
               method(() {
-                if (paste && view?.canLogin == true) {
-                  unawaited(_start());
-                } else if (view?.canLogin == true) {
-                  unawaited(_switchAccount(ticket, label));
-                } else {
+                if (view?.canLogin != true) {
                   setState(() => _flow = _Flow.onHost);
+                } else if (requiresLogoutToSwitch) {
+                  unawaited(
+                    _switchAccount(ticket, label, provider: isKiro ? (kiroHasPortal ? 'portal' : 'device') : null),
+                  );
+                } else if (isPerch) {
+                  unawaited(_start(provider: 'google'));
+                } else {
+                  unawaited(_start());
                 }
               }),
               detail: view?.canLogin != true
                   ? l10n.agentSignInRunOnHost(command!)
-                  : paste
-                  ? l10n.agentSignInSwitchPaste
-                  : l10n.agentSignInSwitchCodex,
+                  : requiresLogoutToSwitch
+                  ? l10n.agentSignInSwitchCodex
+                  : l10n.agentSignInSwitchPaste,
             ),
             'icon': AppIcons.swap.codePoint,
           },
@@ -1215,19 +1316,26 @@ class _NativeAgentSignInPageState extends ConsumerState<NativeAgentSignInPage> {
         return [status(l10n.agentLoginStarting, AppIcons.inProgress), cancel];
       case _Flow.waiting when job?.input == 'code':
         final set = _code.text.trim().isNotEmpty;
+        final url = job == null ? null : agentLoginPageUri(_id, job);
+        final statusText = _isLoopbackPaste
+            ? (ref.watch(activeConnectionProvider).value?.isLocal == true
+                  ? l10n.agentProviderBrowserHint
+                  : l10n.agentProviderPasteHint)
+            : l10n.agentSignInGooglePaste;
+        final emptyHint = _codeHint.isNotEmpty ? _codeHint : l10n.commonPaste;
         return [
-          status(l10n.agentSignInGooglePaste, AppIcons.inProgress),
+          status(statusText, AppIcons.inProgress),
           {
             ...data.link(
               'agent-sign-in-code',
-              _id == 'claude' ? l10n.agentSignInCode : l10n.agentSignInGoogleCode,
+              _id == 'claude' || _id == 'acp:devin' ? l10n.agentSignInCode : l10n.agentSignInGoogleCode,
               _submitting
                   ? null
                   : () {
                       if (_flowOwns(ticket)) unawaited(_editCode(ticket));
                     },
               // Only whether a code is set ever reaches the native view.
-              detail: [set ? '••••' : '4/0A…', ?_codeError].join('\n'),
+              detail: [set ? '••••' : emptyHint, ?_codeError].join('\n'),
             ),
             'icon': AppIcons.code.codePoint,
             if (_codeError != null) 'detailColor': scheme.error.toARGB32(),
@@ -1246,6 +1354,10 @@ class _NativeAgentSignInPageState extends ConsumerState<NativeAgentSignInPage> {
             ),
             'icon': AppIcons.openExternal.codePoint,
           },
+          if (url != null)
+            data.link('agent-sign-in-copy-link', l10n.commonCopyLink, () {
+              if (_flowOwns(ticket)) _copyLink(ticket, url);
+            }),
           cancel,
           data.link(
             'agent-sign-in-done',
@@ -1315,7 +1427,7 @@ class _NativeAgentSignInPageState extends ConsumerState<NativeAgentSignInPage> {
           }),
           if (_view?.canLogin == true)
             data.link('agent-sign-in-retry', l10n.commonRetry, () {
-              if (failedOwns() && !_busy) unawaited(_start());
+              if (failedOwns() && !_busy) unawaited(_start(provider: _provider));
             }),
         ];
     }

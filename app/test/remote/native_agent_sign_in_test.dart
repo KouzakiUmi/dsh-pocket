@@ -276,6 +276,101 @@ void main() {
     final agy = AgentBackendAuthView.fromJson(_agyJob());
     expect(agentLoginPageUri('acp:agy', agy), Uri.parse(_googlePage));
     expect(agentLoginPageUri('claude', agy), isNull);
+
+    // Kiro device-code and browser portal URLs.
+    final kiroDevice = AgentBackendAuthView.fromJson({
+      'backend': 'acp:kiro',
+      'method': 'device-code',
+      'login': true,
+      'loginId': 'k1',
+      'state': 'waiting',
+      'url': 'https://view.awsapps.com/start/#/device?user_code=RHPH-FPSV',
+      'code': 'RHPH-FPSV',
+    });
+    expect(agentLoginPageUri('acp:kiro', kiroDevice)?.host, 'view.awsapps.com');
+    final kiroSso = AgentBackendAuthView.fromJson({
+      'backend': 'acp:kiro',
+      'method': 'device-code',
+      'login': true,
+      'loginId': 'k2',
+      'state': 'waiting',
+      'url': 'https://device.sso.us-east-1.amazonaws.com/?user_code=RHPH-FPSV',
+      'code': 'RHPH-FPSV',
+    });
+    expect(agentLoginPageUri('acp:kiro', kiroSso)?.host, 'device.sso.us-east-1.amazonaws.com');
+    final kiroBadDevice = AgentBackendAuthView.fromJson({
+      'backend': 'acp:kiro',
+      'method': 'device-code',
+      'login': true,
+      'loginId': 'k3',
+      'state': 'waiting',
+      'url': 'https://view.awsapps.com/start-evil/#/device',
+      'code': 'RHPH-FPSV',
+    });
+    expect(agentLoginPageUri('acp:kiro', kiroBadDevice), isNull);
+    final kiroPortal = AgentBackendAuthView.fromJson({
+      'backend': 'acp:kiro',
+      'method': 'paste-code',
+      'login': true,
+      'loginId': 'k4',
+      'state': 'waiting',
+      'url': 'https://app.kiro.dev/signin?state=s&redirect_uri=http%3A%2F%2Flocalhost%3A3128',
+      'input': 'code',
+    });
+    expect(agentLoginPageUri('acp:kiro', kiroPortal)?.host, 'app.kiro.dev');
+    final kiroBadPortal = AgentBackendAuthView.fromJson({
+      'backend': 'acp:kiro',
+      'method': 'paste-code',
+      'login': true,
+      'loginId': 'k5',
+      'state': 'waiting',
+      'url': 'https://app.kiro.dev:8443/signin?state=s',
+      'input': 'code',
+    });
+    expect(agentLoginPageUri('acp:kiro', kiroBadPortal), isNull);
+
+    // Perch and Devin URLs.
+    final perch = AgentBackendAuthView.fromJson({
+      'backend': 'acp:perch',
+      'method': 'paste-code',
+      'login': true,
+      'loginId': 'p1',
+      'state': 'waiting',
+      'url': 'https://app.perchai.app/api/perch-terminal/cli-auth/start?provider=google',
+      'input': 'code',
+    });
+    expect(agentLoginPageUri('acp:perch', perch)?.host, 'app.perchai.app');
+    final perchSpoof = AgentBackendAuthView.fromJson({
+      'backend': 'acp:perch',
+      'method': 'paste-code',
+      'login': true,
+      'loginId': 'p2',
+      'state': 'waiting',
+      'url': 'https://app.perchai.app/other',
+      'input': 'code',
+    });
+    expect(agentLoginPageUri('acp:perch', perchSpoof), isNull);
+    final devin = AgentBackendAuthView.fromJson({
+      'backend': 'acp:devin',
+      'method': 'paste-code',
+      'login': true,
+      'loginId': 'd1',
+      'state': 'waiting',
+      'url': 'https://app.devin.ai/auth/cli/continue?state=s',
+      'input': 'code',
+    });
+    expect(agentLoginPageUri('acp:devin', devin)?.host, 'app.devin.ai');
+    final devinSpoof = AgentBackendAuthView.fromJson({
+      'backend': 'acp:devin',
+      'method': 'paste-code',
+      'login': true,
+      'loginId': 'd2',
+      'state': 'waiting',
+      'url': 'https://app.devin.ai@evil.invalid/auth/cli/continue',
+      'input': 'code',
+    });
+    expect(agentLoginPageUri('acp:devin', devinSpoof), isNull);
+
     final uncertain = AgentBackendInfo.fromJson({
       'id': 'acp:agy',
       'installed': true,
@@ -548,7 +643,9 @@ void main() {
     expect(rig.container.read(agentBackendsRefreshProvider), 1);
   });
 
-  testWidgets('Kiro starts its login in the Host terminal and re-checks on return', (tester) async {
+  testWidgets('Kiro starts its login in the Host terminal and re-checks on return (legacy Host fallback)', (
+    tester,
+  ) async {
     final server = FakeAgentServer();
     const status = {'backend': 'acp:kiro', 'method': 'terminal', 'command': 'kiro-cli login', 'login': false};
     _serve(server, status: () => {...status, 'auth': 'unknown'});
@@ -876,5 +973,253 @@ void main() {
     expect(find.byType(NativeSettingsPage), findsNothing);
     expect(find.text(zh.agentLoginTitle('Codex')), findsWidgets);
     expect(find.text(zh.agentApiKeyUseAccount), findsWidgets);
+  });
+
+  testWidgets('Kiro automated sign-in uses portal/device flows with no terminal rows and force switches accounts', (
+    tester,
+  ) async {
+    final browser = _browser(tester);
+    final server = FakeAgentServer();
+    const portalUrl = 'https://app.kiro.dev/signin?state=s1&redirect_uri=http%3A%2F%2Flocalhost%3A3128';
+    const deviceUrl = 'https://view.awsapps.com/start/#/device?user_code=RHPH-FPSV';
+    var authState = 'missing';
+    final loginCalls = <Map<String, Object?>>[];
+    Map<String, Object?> kiroStatus() => {
+      'backend': 'acp:kiro',
+      'method': 'device-code',
+      'command': 'kiro-cli login --use-device-flow',
+      'login': true,
+      'auth': authState,
+      'providers': [
+        {'id': 'portal', 'name': 'Kiro', 'signIn': 'browser'},
+        {'id': 'device', 'name': 'AWS Builder ID', 'signIn': 'device-code'},
+      ],
+    };
+    _serve(
+      server,
+      status: kiroStatus,
+      onLogin: (socket, request) {
+        loginCalls.add(request);
+        if (request['provider'] == 'device') {
+          _reply(socket, request, {
+            ...kiroStatus(),
+            'loginId': 'kiro-dev-1',
+            'state': 'waiting',
+            'provider': 'device',
+            'url': deviceUrl,
+            'code': 'RHPH-FPSV',
+          });
+        } else {
+          _reply(socket, request, {
+            ...kiroStatus(),
+            'method': 'paste-code',
+            'loginId': 'kiro-portal-1',
+            'state': 'waiting',
+            'provider': 'portal',
+            'url': portalUrl,
+            'input': 'code',
+          });
+        }
+      },
+      onPoll: (socket, request) {
+        if (request['loginId'] == 'kiro-dev-1') {
+          _reply(socket, request, {
+            ...kiroStatus(),
+            'loginId': 'kiro-dev-1',
+            'state': 'waiting',
+            'provider': 'device',
+            'url': deviceUrl,
+            'code': 'RHPH-FPSV',
+          });
+        } else {
+          _reply(socket, request, {
+            ...kiroStatus(),
+            'method': 'paste-code',
+            'loginId': 'kiro-portal-1',
+            'state': 'waiting',
+            'provider': 'portal',
+            'url': portalUrl,
+            'input': 'code',
+          });
+        }
+      },
+      onSubmit: (socket, request) {
+        authState = 'ok';
+        _reply(socket, request, {
+          ...kiroStatus(),
+          'method': 'paste-code',
+          'loginId': request['loginId'],
+          'state': 'completed',
+        });
+      },
+    );
+    final rig = await _pump(
+      tester,
+      server: server,
+      backendId: 'acp:kiro',
+      backends: () => [
+        AgentBackendInfo(
+          id: 'acp:kiro',
+          label: 'Kiro CLI',
+          acp: true,
+          installed: true,
+          auth: 'unknown',
+          oauth: authState,
+        ),
+      ],
+    );
+    expect(rig.views.settingsRows.any((r) => r['id'] == 'agent-sign-in-start'), isFalse);
+    expect(rig.views.settingsRows.any((r) => r['id'] == 'agent-sign-in-method-terminal'), isFalse);
+    expect(rig.views.settingsRow('agent-sign-in-method-account')['title'], zh.agentApiKeyUseAccount);
+    expect(rig.views.settingsRow('agent-sign-in-method-device')['title'], 'AWS Builder ID');
+
+    // Portal flow launches browser and submits callback URL without leaking it to native rows.
+    await rig.views.settingsTap('agent-sign-in-method-account');
+    expect(loginCalls.last['provider'], 'portal');
+    expect(browser.last, portalUrl);
+    await rig.views.settingsTap('agent-sign-in-code');
+    await tester.enterText(find.byType(TextField), 'http://localhost:3128/oauth/callback?code=secret-kiro&state=s1');
+    await tester.pump();
+    expect(_rowsMention(rig.views, 'secret-kiro'), isFalse);
+    await tester.tap(find.widgetWithText(FilledButton, zh.commonDone));
+    await _settle(tester);
+    expect(rig.views.settingsRow('agent-sign-in-flow-status')['title'], zh.agentLoginSignedIn('Kiro CLI'));
+
+    // Switching via AWS Builder ID confirms force: true and displays the device code.
+    await rig.views.settingsTap('agent-sign-in-method-device');
+    expect(find.text(zh.agentSignInSwitchTitle), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, zh.agentSignInSwitchConfirm));
+    await _settle(tester);
+    expect(loginCalls.last['provider'], 'device');
+    expect(loginCalls.last['force'], isTrue);
+    expect(rig.views.settingsRow('agent-sign-in-copy-code')['title'], 'RHPH-FPSV');
+    expect(browser.last, deviceUrl);
+  });
+
+  testWidgets('Perch automated sign-in supports Google/GitHub and clipboard callback auto-fill', (tester) async {
+    final clipboard = _Clipboard(tester);
+    final browser = _browser(tester);
+    final server = FakeAgentServer();
+    const perchUrl = 'https://app.perchai.app/api/perch-terminal/cli-auth/start?provider=github&redirect_to=http%3A%2F%2F127.0.0.1%3A42000%2Fcallback';
+    final loginCalls = <Map<String, Object?>>[];
+    const status = {
+      'backend': 'acp:perch',
+      'method': 'paste-code',
+      'command': 'perch login',
+      'login': true,
+      'auth': 'missing',
+      'providers': [
+        {'id': 'google', 'name': 'Google', 'signIn': 'oauth'},
+        {'id': 'github', 'name': 'GitHub', 'signIn': 'oauth'},
+      ],
+    };
+    _serve(
+      server,
+      status: () => status,
+      onLogin: (socket, request) {
+        loginCalls.add(request);
+        _reply(socket, request, {
+          ...status,
+          'loginId': 'perch-1',
+          'state': 'waiting',
+          'provider': request['provider'],
+          'url': perchUrl,
+          'input': 'code',
+        });
+      },
+      onPoll: (socket, request) => _reply(socket, request, {
+        ...status,
+        'loginId': 'perch-1',
+        'state': 'waiting',
+        'url': perchUrl,
+        'input': 'code',
+      }),
+    );
+    final rig = await _pump(
+      tester,
+      server: server,
+      backendId: 'acp:perch',
+      backends: () => [
+        const AgentBackendInfo(
+          id: 'acp:perch',
+          label: 'Perch',
+          acp: true,
+          installed: true,
+          auth: 'unknown',
+          oauth: 'missing',
+        ),
+      ],
+    );
+    expect(rig.views.settingsRows.any((r) => r['id'] == 'agent-sign-in-start'), isFalse);
+    expect(rig.views.settingsRow('agent-sign-in-method-account')['title'], zh.agentSignInGoogle);
+    expect(rig.views.settingsRow('agent-sign-in-method-github')['title'], zh.githubSignInTitle);
+
+    await rig.views.settingsTap('agent-sign-in-method-github');
+    expect(loginCalls.single['provider'], 'github');
+    expect(browser, [perchUrl]);
+    clipboard.read = 'http://127.0.0.1:42000/callback?code=perch-secret-code-123456';
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await _settle(tester);
+    expect(rig.views.settingsRow('agent-sign-in-code')['detail'], '••••');
+    expect(rig.views.settingsRow('agent-sign-in-done')['enabled'], isTrue);
+    expect(_rowsMention(rig.views, 'perch-secret-code'), isFalse);
+  });
+
+  testWidgets('Devin automated sign-in opens browser and submits code via dialog without leaking to native rows', (
+    tester,
+  ) async {
+    final browser = _browser(tester);
+    final server = FakeAgentServer();
+    const devinUrl = 'https://app.devin.ai/auth/cli/continue?state=s1';
+    final submits = <Map<String, Object?>>[];
+    const status = {
+      'backend': 'acp:devin',
+      'method': 'paste-code',
+      'command': 'devin auth login --force-manual-token-flow',
+      'login': true,
+      'auth': 'missing',
+    };
+    _serve(
+      server,
+      status: () => status,
+      login: () => {
+        ...status,
+        'loginId': 'devin-1',
+        'state': 'waiting',
+        'url': devinUrl,
+        'input': 'code',
+      },
+      onSubmit: (socket, request) {
+        submits.add(request);
+        _reply(socket, request, {...status, 'loginId': 'devin-1', 'state': 'completed'});
+      },
+    );
+    final rig = await _pump(
+      tester,
+      server: server,
+      backendId: 'acp:devin',
+      backends: () => [
+        const AgentBackendInfo(
+          id: 'acp:devin',
+          label: 'Devin',
+          acp: true,
+          installed: true,
+          auth: 'unknown',
+          oauth: 'missing',
+        ),
+      ],
+    );
+    expect(rig.views.settingsRows.any((r) => r['id'] == 'agent-sign-in-start'), isFalse);
+    expect(rig.views.settingsRow('agent-sign-in-method-account')['title'], zh.agentApiKeyUseAccount);
+    await rig.views.settingsTap('agent-sign-in-method-account');
+    expect(browser, [devinUrl]);
+    await rig.views.settingsTap('agent-sign-in-code');
+    await tester.enterText(find.byType(TextField), 'devin-secret-code');
+    await tester.pump();
+    expect(_rowsMention(rig.views, 'devin-secret-code'), isFalse);
+    await tester.tap(find.widgetWithText(FilledButton, zh.commonDone));
+    await _settle(tester);
+    expect(submits.single['code'], 'devin-secret-code');
+    expect(rig.views.settingsRow('agent-sign-in-flow-status')['title'], zh.agentLoginSignedIn('Devin'));
   });
 }

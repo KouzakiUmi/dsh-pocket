@@ -143,6 +143,147 @@ if (command === 'auth' && flag === 'login') {
 }
 `;
 
+const KIRO_DEVICE_URL = 'https://view.awsapps.com/start/#/device?user_code=RHPH-FPSV';
+const FAKE_KIRO = `
+const fs = require('node:fs'), path = require('node:path'), http = require('node:http'), { execFileSync } = require('node:child_process');
+const root = process.env.FAKE_KIRO_ROOT, signedIn = path.join(root, 'kiro-signed-in');
+const args = process.argv.slice(2);
+fs.appendFileSync(path.join(root, 'kiro-calls'), JSON.stringify(args) + '\\n');
+const ready = name => {
+  const file = path.join(root, name), partial = file + '.' + process.pid;
+  fs.writeFileSync(partial, String(process.pid));
+  fs.renameSync(partial, file);
+};
+if (args[0] === 'whoami') {
+  if (fs.existsSync(path.join(root, 'kiro-failure'))) process.exit(2);
+  if (fs.existsSync(signedIn)) { console.log(JSON.stringify({ accountType: 'BuilderId', email: 'fixture@example.invalid' })); process.exit(0); }
+  console.log(JSON.stringify({ account: null })); process.exit(1);
+}
+if (args[0] === 'logout') {
+  const failure = path.join(root, 'kiro-fail-logout');
+  if (fs.existsSync(failure)) { process.stderr.write(fs.readFileSync(failure), () => process.exit(17)); return; }
+  fs.rmSync(signedIn, { force: true }); process.exit(0);
+}
+if (args[0] === 'login' && args.includes('--use-device-flow')) {
+  fs.writeFileSync(path.join(root, 'kiro-device-started'), '');
+  ready('kiro-ready');
+  const url = process.env.FAKE_KIRO_URL || ${JSON.stringify(KIRO_DEVICE_URL)};
+  process.stdout.write('\\nConfirm the following code in the browser\\nCode: RHPH-FPSV\\n\\nOpen this URL: ' + url + '\\n\\x1b[?25l\\n');
+  for (let i = 0; i < 25; i++) process.stdout.write('▰▱▱▱▱▱▱ Logging in...\\n');
+  const timer = setInterval(() => {
+    const failure = path.join(root, 'kiro-fail-device');
+    if (fs.existsSync(failure)) {
+      clearInterval(timer);
+      process.stderr.write(fs.readFileSync(failure), () => process.exit(23));
+      return;
+    }
+    if (!fs.existsSync(path.join(root, 'kiro-finish'))) return;
+    fs.writeFileSync(signedIn, '');
+    clearInterval(timer);
+    process.exit(0);
+  }, 20);
+}
+if (args[0] === 'login' && args.includes('--license')) {
+  ready('kiro-portal-ready');
+  if (process.env.BROWSER) fs.writeFileSync(path.join(root, 'kiro-shim-dir'), path.dirname(process.env.BROWSER));
+  const server = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    if (u.pathname !== '/oauth/callback') { res.writeHead(404); res.end(); return; }
+    fs.writeFileSync(path.join(root, 'kiro-callback-query'), u.search);
+    const code = u.searchParams.get('code');
+    res.writeHead(302, { location: 'https://app.kiro.dev/signin?auth_status=success' });
+    res.end(() => {
+      server.close(() => {
+        if (code === 'kiro-wrong-code') {
+          process.stderr.write('OAuth error: rejected code ' + code + '\\n', () => process.exit(1));
+          return;
+        }
+        fs.writeFileSync(signedIn, '');
+        process.exit(0);
+      });
+    });
+  });
+  server.listen(0, '127.0.0.1', () => {
+    const { port } = server.address();
+    const url = process.env.FAKE_KIRO_PORTAL_URL || ('https://app.kiro.dev/signin?state=s1&redirect_uri=' + encodeURIComponent('http://localhost:' + port) + '&redirect_from=kirocli');
+    if (process.env.BROWSER) execFileSync(process.env.BROWSER, [url], { stdio: 'ignore' });
+  });
+}
+`;
+
+const PERCH_CODE = 'good-perch-code-123456';
+const FAKE_PERCH = `
+const fs = require('node:fs'), path = require('node:path'), http = require('node:http');
+const root = process.env.FAKE_PERCH_ROOT, signedIn = path.join(root, 'perch-signed-in');
+const args = process.argv.slice(2);
+fs.appendFileSync(path.join(root, 'perch-calls'), JSON.stringify({ args, ssh: process.env.SSH_CONNECTION || null }) + '\\n');
+const ready = name => {
+  const file = path.join(root, name), partial = file + '.' + process.pid;
+  fs.writeFileSync(partial, String(process.pid));
+  fs.renameSync(partial, file);
+};
+if (args[0] === 'status') {
+  if (fs.existsSync(path.join(root, 'perch-failure'))) process.exit(2);
+  if (fs.existsSync(signedIn)) { console.log('Perch CLI 2.4.155 · Signed in · https://app.perchai.app'); process.exit(0); }
+  console.log('Perch CLI 2.4.155 · Not signed in. Run \`perch login\`.'); process.exit(2);
+}
+if (args[0] === 'login') {
+  ready('perch-ready');
+  const provider = args[1] || 'google';
+  const server = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    if (u.pathname !== '/callback') { res.writeHead(404); res.end(); return; }
+    const code = u.searchParams.get('code');
+    res.writeHead(code === ${JSON.stringify(PERCH_CODE)} ? 200 : 400, { 'content-type': 'text/plain' });
+    res.end('ok', () => {
+      server.close(() => {
+        if (code === ${JSON.stringify(PERCH_CODE)}) { fs.writeFileSync(signedIn, ''); process.exit(0); }
+        process.stderr.write('Login failed: rejected code ' + code + '\\n', () => process.exit(1));
+      });
+    });
+  });
+  server.listen(0, '127.0.0.1', () => {
+    const { port } = server.address();
+    const url = process.env.FAKE_PERCH_URL || ('https://app.perchai.app/api/perch-terminal/cli-auth/start?provider=' + provider + '&redirect_to=' + encodeURIComponent('http://127.0.0.1:' + port + '/callback') + '&code_challenge=c&code_challenge_method=s256');
+    const label = provider === 'github' ? 'GitHub' : 'Google';
+    process.stdout.write('Opening Perch ' + label + ' sign-in at https://app.perchai.app.\\nNo browser on this machine. Open this link on any device to sign in:\\n' + url + '\\n');
+  });
+}
+`;
+
+const DEVIN_URL = 'https://app.devin.ai/auth/cli/continue?state=devin-state&prompt=select_account&code_challenge=c&code_challenge_method=S256&cli_pkce_marker=1';
+const DEVIN_CODE = 'devin-good-code-123456';
+const FAKE_DEVIN = `
+const fs = require('node:fs'), path = require('node:path');
+const root = process.env.FAKE_DEVIN_ROOT, signedIn = path.join(root, 'devin-signed-in');
+const args = process.argv.slice(2);
+fs.appendFileSync(path.join(root, 'devin-calls'), JSON.stringify({ args, isTTY: Boolean(process.stdin.isTTY) }) + '\\n');
+const ready = name => {
+  const file = path.join(root, name), partial = file + '.' + process.pid;
+  fs.writeFileSync(partial, String(process.pid));
+  fs.renameSync(partial, file);
+};
+if (args[0] === 'auth' && args[1] === 'status') {
+  if (fs.existsSync(path.join(root, 'devin-failure'))) process.exit(2);
+  if (fs.existsSync(signedIn)) { console.log('Logged in (via browser).'); process.exit(0); }
+  console.log('Not logged in.\\nRun \`devin auth login\` to authenticate.'); process.exit(0);
+}
+if (args[0] === 'auth' && args[1] === 'login') {
+  ready('devin-ready');
+  const url = process.env.FAKE_DEVIN_URL || ${JSON.stringify(DEVIN_URL)};
+  process.stdout.write('\\x1b7\\r\\n\\r\\nVisit \\x1b]8;;' + url + '\\x1b\\\\' + url + '\\x1b]8;;\\x1b\\\\ to sign in, then copy the code and paste it below.\\r\\n\\r\\n\\x1b[6n\\x1b[c');
+  let input = '';
+  process.stdin.setEncoding('utf8').on('data', text => {
+    input += text;
+    if (!input.includes('\\r') && !input.includes('\\n')) return;
+    const cleaned = input.replace(/\\x1b\\[[0-9;?]*[Rc]/g, '').split(/[\\r\\n]/)[0].trim();
+    if (!cleaned) return;
+    if (cleaned === ${JSON.stringify(DEVIN_CODE)}) { fs.writeFileSync(signedIn, ''); process.exit(0); }
+    process.stderr.write('Error: Failed to exchange code ' + cleaned + '\\n', () => process.exit(1));
+  });
+}
+`;
+
 function fixture(t, { url, holdStatus = false, holdFirstStatus = false, impl, bundledClaude, load } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'agent-login-'));
   if (holdStatus) writeFileSync(join(root, 'hold-status'), '');
@@ -168,12 +309,46 @@ function fixture(t, { url, holdStatus = false, holdFirstStatus = false, impl, bu
     writeFileSync(join(root, 'agy.cjs'), FAKE_AGY);
     try { symlinkSync(join(root, 'agy.cjs'), join(bin, 'agy.exe')); } catch { agy = false; }
   } else writeFileSync(join(bin, 'agy'), `#!${process.execPath}\n${FAKE_AGY}`, { mode: 0o755 });
-  const saved = { PATH: process.env.PATH, FAKE_CODEX_ROOT: process.env.FAKE_CODEX_ROOT, FAKE_CODEX_URL: process.env.FAKE_CODEX_URL,
-    FAKE_AGY_ROOT: process.env.FAKE_AGY_ROOT, FAKE_AGY_URL: process.env.FAKE_AGY_URL,
-    FAKE_CLAUDE_ROOT: process.env.FAKE_CLAUDE_ROOT, FAKE_CLAUDE_URL: process.env.FAKE_CLAUDE_URL, OPENAI_API_KEY: process.env.OPENAI_API_KEY, CODEX_API_KEY: process.env.CODEX_API_KEY };
-  Object.assign(process.env, { PATH: bin, FAKE_CODEX_ROOT: root, FAKE_AGY_ROOT: root, FAKE_CLAUDE_ROOT: root });
+  if (process.platform !== 'win32') {
+    writeFileSync(join(bin, 'kiro-cli'), `#!${process.execPath}\n${FAKE_KIRO}`, { mode: 0o755 });
+    writeFileSync(join(bin, 'perch'), `#!${process.execPath}\n${FAKE_PERCH}`, { mode: 0o755 });
+    writeFileSync(join(bin, 'devin'), `#!${process.execPath}\n${FAKE_DEVIN}`, { mode: 0o755 });
+  }
+  const saved = {
+    PATH: process.env.PATH,
+    FAKE_CODEX_ROOT: process.env.FAKE_CODEX_ROOT,
+    FAKE_CODEX_URL: process.env.FAKE_CODEX_URL,
+    FAKE_AGY_ROOT: process.env.FAKE_AGY_ROOT,
+    FAKE_AGY_URL: process.env.FAKE_AGY_URL,
+    FAKE_CLAUDE_ROOT: process.env.FAKE_CLAUDE_ROOT,
+    FAKE_CLAUDE_URL: process.env.FAKE_CLAUDE_URL,
+    FAKE_KIRO_ROOT: process.env.FAKE_KIRO_ROOT,
+    FAKE_KIRO_URL: process.env.FAKE_KIRO_URL,
+    FAKE_KIRO_PORTAL_URL: process.env.FAKE_KIRO_PORTAL_URL,
+    FAKE_PERCH_ROOT: process.env.FAKE_PERCH_ROOT,
+    FAKE_PERCH_URL: process.env.FAKE_PERCH_URL,
+    FAKE_DEVIN_ROOT: process.env.FAKE_DEVIN_ROOT,
+    FAKE_DEVIN_URL: process.env.FAKE_DEVIN_URL,
+    DSH_LOGIN_NO_PTY: process.env.DSH_LOGIN_NO_PTY,
+    OPENAI_API_KEY: process.env.OPENAI_API_KEY,
+    CODEX_API_KEY: process.env.CODEX_API_KEY,
+  };
+  Object.assign(process.env, {
+    PATH: bin,
+    FAKE_CODEX_ROOT: root,
+    FAKE_AGY_ROOT: root,
+    FAKE_CLAUDE_ROOT: root,
+    FAKE_KIRO_ROOT: root,
+    FAKE_PERCH_ROOT: root,
+    FAKE_DEVIN_ROOT: root,
+  });
   delete process.env.FAKE_AGY_URL;
   delete process.env.FAKE_CLAUDE_URL;
+  delete process.env.FAKE_KIRO_URL;
+  delete process.env.FAKE_KIRO_PORTAL_URL;
+  delete process.env.FAKE_PERCH_URL;
+  delete process.env.FAKE_DEVIN_URL;
+  delete process.env.DSH_LOGIN_NO_PTY;
   if (url) process.env.FAKE_CODEX_URL = url;
   delete process.env.OPENAI_API_KEY;
   delete process.env.CODEX_API_KEY;
@@ -612,5 +787,206 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
     rmSync(command);
     symlinkSync(entry, command);
     assert.equal((await auth({ backend: 'codex', action: 'status' })).auth, 'missing');
+  });
+
+  test(`${name}: Kiro device-code login checks status, supports force switch, filters spinners and cancels cleanly`, {
+    skip: process.platform === 'win32',
+  }, async t => {
+    const { root, auth } = fixture(t, { impl });
+    assert.equal((await auth({ backend: 'acp:kiro', action: 'status' })).auth, 'missing');
+    writeFileSync(join(root, 'kiro-failure'), '');
+    assert.equal((await auth({ backend: 'acp:kiro', action: 'status' })).auth, 'unknown');
+    rmSync(join(root, 'kiro-failure'));
+
+    const started = await auth({ backend: 'acp:kiro', action: 'login', provider: 'device' });
+    assert.equal(started.state, 'starting');
+    assert.equal(started.method, 'device-code');
+    const waiting = await until(() => auth({ backend: 'acp:kiro', action: 'status', loginId: started.loginId }), v => v.state !== 'starting');
+    assert.deepEqual([waiting.state, waiting.url, waiting.code], ['waiting', KIRO_DEVICE_URL, 'RHPH-FPSV']);
+    const recovered = await auth({ backend: 'acp:kiro', action: 'status' });
+    assert.equal(recovered.loginId, started.loginId);
+    writeFileSync(join(root, 'kiro-finish'), '');
+    const done = await until(() => auth({ backend: 'acp:kiro', action: 'status', loginId: started.loginId }), v => v.state !== 'waiting');
+    assert.equal(done.state, 'completed');
+    assert.equal((await auth({ backend: 'acp:kiro', action: 'status' })).auth, 'ok');
+    await assert.rejects(auth({ backend: 'acp:kiro', action: 'login', provider: 'device' }), { code: 'auth-already-signed-in' });
+
+    // force: true logs out before starting a replacement device flow, and failure redacts the code & strips spinners.
+    rmSync(join(root, 'kiro-finish'), { force: true });
+    const forced = await auth({ backend: 'acp:kiro', action: 'login', provider: 'device', force: true });
+    await until(() => auth({ backend: 'acp:kiro', action: 'status', loginId: forced.loginId }), v => v.state === 'waiting');
+    assert.equal(existsSync(join(root, 'kiro-signed-in')), false);
+    const kiroCalls = readFileSync(join(root, 'kiro-calls'), 'utf8').trim().split('\n').map(JSON.parse);
+    assert.ok(kiroCalls.some(argv => argv[0] === 'logout'));
+    writeFileSync(join(root, 'kiro-fail-device'), 'failed with RHPH-FPSV\n');
+    const failed = await until(() => auth({ backend: 'acp:kiro', action: 'status', loginId: forced.loginId }), v => v.state !== 'waiting');
+    assert.equal(failed.state, 'failed');
+    assert.equal(failed.tail.some(line => line.includes('Logging in...')), false);
+    assert.equal(failed.tail.some(line => line.includes('RHPH-FPSV')), false);
+    assert.ok(failed.tail.some(line => line.includes('[redacted]')));
+
+    // Spoofed device URL is rejected without showing it.
+    rmSync(join(root, 'kiro-fail-device'));
+    process.env.FAKE_KIRO_URL = 'https://evil.example.invalid/start/#/device?user_code=RHPH-FPSV';
+    const spoofed = await auth({ backend: 'acp:kiro', action: 'login', provider: 'device' });
+    const rejected = await until(() => auth({ backend: 'acp:kiro', action: 'status', loginId: spoofed.loginId }), v => v.state !== 'starting');
+    assert.deepEqual([rejected.state, rejected.error, rejected.url], ['failed', 'auth-output-unsupported', undefined]);
+    delete process.env.FAKE_KIRO_URL;
+
+    // Cancel terminates the running Kiro process.
+    rmSync(join(root, 'kiro-ready'), { force: true });
+    const cancellable = await auth({ backend: 'acp:kiro', action: 'login', provider: 'device' });
+    await appeared(root, 'kiro-ready');
+    const pid = Number(readFileSync(join(root, 'kiro-ready'), 'utf8'));
+    assert.equal((await auth({ backend: 'acp:kiro', action: 'cancel', loginId: cancellable.loginId })).state, 'cancelled');
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+  });
+
+  test(`${name}: Kiro browser portal captures URL via shim, delivers loopback/pasted callback and cleans up`, {
+    skip: process.platform !== 'linux',
+  }, async t => {
+    const { root, auth } = fixture(t, { impl });
+    const waiting = await auth({ backend: 'acp:kiro', action: 'login', provider: 'portal' });
+    assert.equal(waiting.state, 'waiting');
+    assert.equal(waiting.method, 'paste-code');
+    assert.equal(waiting.input, 'code');
+    assert.ok(waiting.url.startsWith('https://app.kiro.dev/signin?'));
+    const shimDir = readFileSync(join(root, 'kiro-shim-dir'), 'utf8').trim();
+    assert.ok(existsSync(shimDir));
+    const redirectUri = new URL(waiting.url).searchParams.get('redirect_uri');
+    const port = new URL(redirectUri).port;
+
+    // Invalid callback is rejected while keeping the job alive.
+    await assert.rejects(auth({ backend: 'acp:kiro', action: 'submit', loginId: waiting.loginId, code: 'not-a-url' }), { code: 'bad-request' });
+    // Valid callback forwards the full query string to loopback and completes.
+    const done = await auth({
+      backend: 'acp:kiro',
+      action: 'submit',
+      loginId: waiting.loginId,
+      code: `http://localhost:${port}/oauth/callback?code=kiro-ok-123&state=s1&login_option=google`,
+    });
+    assert.equal(done.state, 'completed');
+    assert.equal(readFileSync(join(root, 'kiro-callback-query'), 'utf8'), '?code=kiro-ok-123&state=s1&login_option=google');
+    assert.equal(existsSync(shimDir), false);
+    assert.ok(existsSync(join(root, 'kiro-signed-in')));
+
+    // Wrong code fails with redacted tail.
+    const retry = await auth({ backend: 'acp:kiro', action: 'login', provider: 'portal', force: true });
+    const retryPort = new URL(new URL(retry.url).searchParams.get('redirect_uri')).port;
+    const wrong = await auth({
+      backend: 'acp:kiro',
+      action: 'submit',
+      loginId: retry.loginId,
+      code: `http://localhost:${retryPort}/oauth/callback?code=kiro-wrong-code&state=s1`,
+    });
+    assert.equal(wrong.state, 'failed');
+    assert.equal(JSON.stringify(wrong).includes('kiro-wrong-code'), false);
+
+    // Direct loopback completion works without calling submit.
+    const direct = await auth({ backend: 'acp:kiro', action: 'login', provider: 'portal' });
+    const directPort = new URL(new URL(direct.url).searchParams.get('redirect_uri')).port;
+    await fetch(`http://127.0.0.1:${directPort}/oauth/callback?code=kiro-direct-ok&state=s1`, { redirect: 'manual' });
+    const directDone = await until(() => auth({ backend: 'acp:kiro', action: 'status', loginId: direct.loginId }), v => v.state !== 'waiting');
+    assert.equal(directDone.state, 'completed');
+
+    // Spoofed portal URL is rejected and shim dir removed.
+    process.env.FAKE_KIRO_PORTAL_URL = 'https://evil.example.invalid/signin?redirect_uri=http://localhost:3128';
+    const bad = await auth({ backend: 'acp:kiro', action: 'login', provider: 'portal', force: true });
+    assert.deepEqual([bad.state, bad.error, bad.url], ['failed', 'auth-output-unsupported', undefined]);
+  });
+
+  test(`${name}: Perch signs in via Google/GitHub with loopback and pasted callback URL or code`, {
+    skip: process.platform === 'win32',
+  }, async t => {
+    const { root, auth } = fixture(t, { impl });
+    assert.equal((await auth({ backend: 'acp:perch', action: 'status' })).auth, 'missing');
+    writeFileSync(join(root, 'perch-failure'), '');
+    assert.equal((await auth({ backend: 'acp:perch', action: 'status' })).auth, 'unknown');
+    rmSync(join(root, 'perch-failure'));
+    await assert.rejects(auth({ backend: 'acp:perch', action: 'login', provider: 'invalid' }), { code: 'bad-request' });
+
+    const waiting = await auth({ backend: 'acp:perch', action: 'login', provider: 'google' });
+    assert.equal(waiting.state, 'waiting');
+    assert.equal(waiting.provider, 'google');
+    assert.ok(waiting.url.startsWith('https://app.perchai.app/api/perch-terminal/cli-auth/start?'));
+    const calls = readFileSync(join(root, 'perch-calls'), 'utf8').trim().split('\n').map(JSON.parse);
+    assert.equal(calls.at(-1).ssh, '1');
+    await assert.rejects(auth({ backend: 'acp:perch', action: 'submit', loginId: waiting.loginId, code: 'short' }), { code: 'bad-request' });
+    const done = await auth({ backend: 'acp:perch', action: 'submit', loginId: waiting.loginId, code: PERCH_CODE });
+    assert.equal(done.state, 'completed');
+    assert.equal((await auth({ backend: 'acp:perch', action: 'status' })).auth, 'ok');
+
+    // GitHub login accepts full pasted callback URL and cancels cleanly.
+    const gh = await auth({ backend: 'acp:perch', action: 'login', provider: 'github' });
+    assert.equal(gh.provider, 'github');
+    const redirectTo = new URL(gh.url).searchParams.get('redirect_to');
+    const ghDone = await auth({ backend: 'acp:perch', action: 'submit', loginId: gh.loginId, code: `${redirectTo}?code=${PERCH_CODE}` });
+    assert.equal(ghDone.state, 'completed');
+
+    // Direct loopback completion works without submit.
+    const direct = await auth({ backend: 'acp:perch', action: 'login', provider: 'google' });
+    const directRedirect = new URL(direct.url).searchParams.get('redirect_to');
+    await fetch(`${directRedirect}?code=${PERCH_CODE}`);
+    const directDone = await until(() => auth({ backend: 'acp:perch', action: 'status', loginId: direct.loginId }), v => v.state !== 'waiting');
+    assert.equal(directDone.state, 'completed');
+
+    // Spoofed URL fails cleanly.
+    process.env.FAKE_PERCH_URL = 'https://evil.example.invalid/api/perch-terminal/cli-auth/start?redirect_to=http://127.0.0.1:9999/callback';
+    const spoofed = await auth({ backend: 'acp:perch', action: 'login', provider: 'google' });
+    assert.deepEqual([spoofed.state, spoofed.error, spoofed.url], ['failed', 'auth-output-unsupported', undefined]);
+    delete process.env.FAKE_PERCH_URL;
+
+    rmSync(join(root, 'perch-ready'), { force: true });
+    const cancellable = await auth({ backend: 'acp:perch', action: 'login', provider: 'google' });
+    await appeared(root, 'perch-ready');
+    const pid = Number(readFileSync(join(root, 'perch-ready'), 'utf8'));
+    assert.equal((await auth({ backend: 'acp:perch', action: 'cancel', loginId: cancellable.loginId })).state, 'cancelled');
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+  });
+
+  test(`${name}: Devin signs in via PTY helper, redacts bad codes, cancels cleanly and falls back without PTY`, {
+    skip: process.platform === 'win32',
+  }, async t => {
+    const { root, auth } = fixture(t, { impl });
+    assert.equal((await auth({ backend: 'acp:devin', action: 'status' })).auth, 'missing');
+    writeFileSync(join(root, 'devin-failure'), '');
+    assert.equal((await auth({ backend: 'acp:devin', action: 'status' })).auth, 'unknown');
+    rmSync(join(root, 'devin-failure'));
+
+    const waiting = await auth({ backend: 'acp:devin', action: 'login' });
+    assert.deepEqual([waiting.state, waiting.url, waiting.input], ['waiting', DEVIN_URL, 'code']);
+    const devinCalls = readFileSync(join(root, 'devin-calls'), 'utf8').trim().split('\n').map(JSON.parse);
+    assert.equal(devinCalls.at(-1).isTTY, true);
+    const done = await auth({ backend: 'acp:devin', action: 'submit', loginId: waiting.loginId, code: DEVIN_CODE });
+    assert.equal(done.state, 'completed');
+    assert.equal((await auth({ backend: 'acp:devin', action: 'status' })).auth, 'ok');
+
+    // Wrong code fails with redacted tail.
+    const retry = await auth({ backend: 'acp:devin', action: 'login' });
+    const failed = await auth({ backend: 'acp:devin', action: 'submit', loginId: retry.loginId, code: 'devin-wrong-secret' });
+    assert.equal(failed.state, 'failed');
+    assert.equal(JSON.stringify(failed).includes('devin-wrong-secret'), false);
+    assert.ok(failed.tail.some(line => line.includes('[redacted]')));
+
+    // Spoofed URL is rejected.
+    process.env.FAKE_DEVIN_URL = 'https://evil.example.invalid/auth/cli/continue?state=bad';
+    const spoofed = await auth({ backend: 'acp:devin', action: 'login' });
+    assert.deepEqual([spoofed.state, spoofed.error, spoofed.url], ['failed', 'auth-output-unsupported', undefined]);
+    delete process.env.FAKE_DEVIN_URL;
+
+    // Cancel kills the PTY child process group.
+    rmSync(join(root, 'devin-ready'), { force: true });
+    const cancellable = await auth({ backend: 'acp:devin', action: 'login' });
+    await appeared(root, 'devin-ready');
+    const pid = Number(readFileSync(join(root, 'devin-ready'), 'utf8'));
+    assert.equal((await auth({ backend: 'acp:devin', action: 'cancel', loginId: cancellable.loginId })).state, 'cancelled');
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+
+    // Without PTY support, status reports requiresTerminal and login refuses cleanly.
+    process.env.DSH_LOGIN_NO_PTY = '1';
+    const fallback = await auth({ backend: 'acp:devin', action: 'status' });
+    assert.equal(fallback.login, false);
+    assert.equal(fallback.requiresTerminal, true);
+    await assert.rejects(auth({ backend: 'acp:devin', action: 'login' }), { code: 'auth-interactive-required' });
   });
 }

@@ -83,6 +83,15 @@ void main() {
         [
           '  https://opencode.ai/auth?session=cli-1',
         ],
+        [
+          '  https://app.kiro.dev/signin?state=s1&redirect_uri=http%3A%2F%2Flocalhost%3A3128',
+        ],
+        [
+          '  https://app.perchai.app/api/perch-terminal/cli-auth/start?provider=google',
+        ],
+        [
+          '  https://app.devin.ai/auth/cli/continue?state=s1',
+        ],
       ];
 
       final urls = samples.map((lines) => detectTerminalLoginLink(lines)?.toString()).toList();
@@ -93,6 +102,9 @@ void main() {
         'https://accounts.google.com/o/oauth2/v2/auth?client_id=gemini-cli&scope=openid',
         'https://github.com/login/device',
         'https://opencode.ai/auth?session=cli-1',
+        'https://app.kiro.dev/signin?state=s1&redirect_uri=http%3A%2F%2Flocalhost%3A3128',
+        'https://app.perchai.app/api/perch-terminal/cli-auth/start?provider=google',
+        'https://app.devin.ai/auth/cli/continue?state=s1',
       ]);
     });
 
@@ -132,6 +144,12 @@ void main() {
         'https://github.com/qwen-code/qwen-code',
         'https://claude.ai/pricing',
         'https://chat.qwen.ai/',
+        'https://app.kiro.dev/pricing',
+        'https://app.kiro.dev.evil.com/signin',
+        'https://app.perchai.app/other',
+        'https://app.perchai.app.evil.com/api/perch-terminal/cli-auth/start',
+        'https://app.devin.ai/settings',
+        'https://evil-app.devin.ai/auth/cli/continue',
       ];
 
       for (final candidate in rejected) {

@@ -437,12 +437,22 @@ void main() {
       expect(offerAgentSignIn(configured), id == 'acp:kiro', reason: '$id with unknown account status');
       expect(
         agentSignInSummary(appL10n, configured).text,
-        id == 'acp:kiro'
-            ? appL10n.agentAuthUnverified
-            : id == 'acp:agy'
+        id == 'acp:kiro' || id == 'acp:agy' || id == 'acp:perch' || id == 'acp:devin'
             ? appL10n.agentSignInUnknown
             : appL10n.agentCliConfigured,
       );
+    }
+
+    for (final id in ['acp:kiro', 'acp:perch', 'acp:devin']) {
+      final missing = AgentBackendInfo(
+        id: id,
+        label: id,
+        acp: true,
+        installed: true,
+        auth: 'unknown',
+        oauth: 'missing',
+      );
+      expect(agentSignInSummary(appL10n, missing).text, appL10n.agentSignInMissing);
     }
 
     for (final oauth in [null, 'unknown', 'missing']) {
@@ -456,7 +466,7 @@ void main() {
         cliConfigured: true,
       );
       expect(kiro.localCliReady, isFalse);
-      expect(agentSignInSummary(appL10n, kiro).text, appL10n.agentAuthUnverified);
+      expect(agentSignInSummary(appL10n, kiro).text, appL10n.agentSignInUnknown);
       expect(offerAgentSignIn(kiro), isTrue);
     }
     expect(agentHeadlessLoginCommand('acp:custom-kiro'), isNull);
@@ -495,7 +505,7 @@ void main() {
     const id = 'acp:kiro';
     await open(tester, AgentSettingsPage(backendId: id), id, installed: true, oauthAfterRefresh: 'ok');
     expect(find.text('登录'), findsOneWidget);
-    expect(find.text(appL10n.agentAuthUnverified), findsOneWidget);
+    expect(find.text(appL10n.agentSignInUnknown), findsOneWidget);
     await tester.tap(find.text('登录'));
     await pumpFrames(tester);
     await tester.tap(find.byKey(const ValueKey('agent-start-login')));
@@ -1189,5 +1199,120 @@ void main() {
     expect(offerAgentSignIn(agent('acp:gemini', installed: true)), isFalse);
     expect(offerAgentSignIn(agent('acp:pi', auth: 'unknown')), isTrue);
     expect(offerAgentSignIn(agent('acp:agy', auth: 'missing')), isTrue);
+  });
+
+  testWidgets('Flutter automated sign-in for Kiro, Perch and Devin never opens a terminal', (tester) async {
+    final browser = browserCalls(tester);
+    final kiroRequests = <Map>[];
+    await open(
+      tester,
+      const AgentSignInPage(backendId: 'acp:kiro'),
+      'acp:kiro',
+      label: 'Kiro CLI',
+      installed: true,
+      oauth: 'missing',
+      answer: (request) {
+        kiroRequests.add(request);
+        if (request['action'] == 'login') {
+          return {
+            'backend': 'acp:kiro',
+            'method': request['provider'] == 'portal' ? 'paste-code' : 'device-code',
+            'login': true,
+            'auth': 'missing',
+            'loginId': 'k-1',
+            'state': 'waiting',
+            'url': 'https://app.kiro.dev/signin?state=s&redirect_uri=http%3A%2F%2Flocalhost%3A3128',
+            'input': 'code',
+          };
+        }
+        return {
+          'backend': 'acp:kiro',
+          'method': 'device-code',
+          'login': true,
+          'auth': 'missing',
+          'providers': [
+            {'id': 'portal', 'name': 'Kiro', 'signIn': 'browser'},
+            {'id': 'device', 'name': 'AWS Builder ID', 'signIn': 'device-code'},
+          ],
+        };
+      },
+    );
+    expect(find.byKey(const ValueKey('agent-start-login')), findsNothing);
+    expect(find.text('AWS Builder ID'), findsOneWidget);
+    await tester.tap(find.text(appL10n.agentApiKeyUseAccount));
+    await pumpFrames(tester);
+    expect(kiroRequests.last['provider'], 'portal');
+    expect(browser.last, contains('https://app.kiro.dev/signin'));
+    expect(terminal.attaches, isEmpty);
+
+    await open(
+      tester,
+      const AgentSignInPage(backendId: 'acp:perch'),
+      'acp:perch',
+      label: 'Perch',
+      installed: true,
+      oauth: 'missing',
+      answer: (request) {
+        if (request['action'] == 'login') {
+          return {
+            'backend': 'acp:perch',
+            'method': 'paste-code',
+            'login': true,
+            'auth': 'missing',
+            'loginId': 'p-1',
+            'state': 'waiting',
+            'provider': request['provider'],
+            'url': 'https://app.perchai.app/api/perch-terminal/cli-auth/start?provider=github',
+            'input': 'code',
+          };
+        }
+        return {
+          'backend': 'acp:perch',
+          'method': 'paste-code',
+          'login': true,
+          'auth': 'missing',
+          'providers': [
+            {'id': 'google', 'name': 'Google', 'signIn': 'oauth'},
+            {'id': 'github', 'name': 'GitHub', 'signIn': 'oauth'},
+          ],
+        };
+      },
+    );
+    expect(find.byKey(const ValueKey('agent-start-login')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('agent-sign-in-method-github')));
+    await pumpFrames(tester);
+    expect(browser.last, contains('https://app.perchai.app/api/perch-terminal/cli-auth/start'));
+    expect(terminal.attaches, isEmpty);
+
+    await open(
+      tester,
+      const AgentSignInPage(backendId: 'acp:devin'),
+      'acp:devin',
+      label: 'Devin',
+      installed: true,
+      oauth: 'missing',
+      answer: (request) {
+        if (request['action'] == 'login') {
+          return {
+            'backend': 'acp:devin',
+            'method': 'paste-code',
+            'login': true,
+            'auth': 'missing',
+            'loginId': 'd-1',
+            'state': 'waiting',
+            'url': 'https://app.devin.ai/auth/cli/continue?state=s',
+            'input': 'code',
+          };
+        }
+        return {'backend': 'acp:devin', 'method': 'paste-code', 'login': true, 'auth': 'missing'};
+      },
+    );
+    expect(find.byKey(const ValueKey('agent-start-login')), findsNothing);
+    await tester.tap(find.text(appL10n.agentApiKeyUseAccount));
+    await pumpFrames(tester);
+    expect(browser.last, contains('https://app.devin.ai/auth/cli/continue'));
+    expect(terminal.attaches, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
   });
 }

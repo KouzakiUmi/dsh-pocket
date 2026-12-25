@@ -2,7 +2,12 @@
 
 ## 内置引擎（2.3.15 之后，未发布）
 
-新宿主直接提供 Kiro CLI（`acp:kiro`）、Perch（`acp:perch`）和 Devin（`acp:devin`）。在目标主机安装 CLI，分别用 `kiro-cli login`、`perch login` 或 [`devin auth login`](https://docs.devin.ai/cli/reference/commands) 登录，再到「切换主机 → Agent 引擎」重新检测。安装状态不代表登录状态。模型、思考档位、权限和历史恢复以实际会话返回的能力为准，不能套用 Codex 或 Antigravity 的渠道或默认模型。
+新宿主直接提供 Kiro CLI（`acp:kiro`）、Perch（`acp:perch`）和 Devin（`acp:devin`），并在登录页通过宿主托管的自动化登录流程完成鉴权（参考 Codex 设备码与 AGY/Claude 授权链接流程），不再要求用户手动打开终端敲命令。安装状态不代表登录状态。模型、思考档位、权限和历史恢复以实际会话返回的能力为准，不能套用 Codex 或 Antigravity 的渠道或默认模型。
+
+- **Kiro CLI（`acp:kiro`）**：支持 AWS Builder ID / IAM Identity Center 设备码登录（`kiro-cli login --use-device-flow`，校验 `*.awsapps.com/start` 与 `device.sso.*.amazonaws.com`）；Linux 宿主同时提供 Kiro 浏览器登录入口（`kiro-cli login --license free`，通过私有临时 `BROWSER`/`xdg-open` shim 捕获 `app.kiro.dev/signin`，支持本机回环自动完成或粘贴 `localhost` 回调地址转发）。切换账号会先退出原账号，重新打开登录页会恢复进行中的登录任务。
+- **Perch（`acp:perch`）**：支持 Google 与 GitHub 登录（`perch login <provider>`，以 `SSH_CONNECTION=1` 启动并提取 `app.perchai.app/api/perch-terminal/cli-auth/start`），支持本机回环自动完成或粘贴回调地址/授权码转发至本机回环端口。
+- **Devin（`acp:devin`）**：在具备 `python3` 的 POSIX 宿主上，通过 PTY 辅助脚本驱动 `devin auth login --force-manual-token-flow`，响应终端能力查询、剥离 OSC-8 超链接后提取 `app.devin.ai/auth/cli/continue`，并将用户在浏览器获得的授权码以纯文本写回 PTY。
+- **回退边界**：仅当连接旧宿主（返回 `login: false` / `unsupported`）或非 POSIX / 缺少 `python3` 的 Devin 宿主（返回 `requiresTerminal: true`）时，才保留手动终端登录回退。
 
 原有自定义条目不会自动改名、移除或合并。旧对话仍从原条目进入；内置引擎有独立设置。连接旧宿主时可继续使用下方预设。两种入口启动同一套 CLI 时仍可能共享 CLI 自己的账号和历史。
 

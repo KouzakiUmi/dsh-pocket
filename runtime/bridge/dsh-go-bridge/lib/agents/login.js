@@ -8,14 +8,16 @@
 // prompts relayed to the App and answered from there.
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs';
+import http from 'node:http';
+import { homedir, tmpdir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import { bundledClaude } from './claude-sdk.js';
 import { AgentError } from './errors.js';
 import { cleanAgentDiagnostic } from './diagnostics.js';
+import { probeKiroOauth } from './kiro-status.js';
 import { TERMINAL_ACP } from './terminal-acp.js';
 
 const DEVICE_URL = 'https://auth.openai.com/codex/device';
@@ -23,11 +25,20 @@ const LOGIN_TIMEOUT_MS = 15 * 60_000; // how long Codex 0.177.4's device code li
 const MAX_OUTPUT = 64 * 1024;
 const STOP_GRACE_MS = 1000;
 const GROUPED = process.platform !== 'win32';
+const KIRO_DEVICE_COMMAND = 'kiro-cli login --use-device-flow';
+const KIRO_PORTAL_COMMAND = 'kiro-cli login --license free';
+const PERCH_COMMAND = 'perch login';
+const DEVIN_COMMAND = 'devin auth login --force-manual-token-flow';
+const FAIL_CLOSED_PROXY_ENV = {
+  HTTP_PROXY: 'http://127.0.0.1:9', HTTPS_PROXY: 'http://127.0.0.1:9', ALL_PROXY: 'http://127.0.0.1:9',
+  http_proxy: 'http://127.0.0.1:9', https_proxy: 'http://127.0.0.1:9', all_proxy: 'http://127.0.0.1:9',
+  NO_PROXY: '', no_proxy: '', NO_COLOR: '1', PERCH_NO_UPDATE_NOTIFIER: '1',
+};
 const CODEX = { backend: 'codex', method: 'device-code', command: 'codex login --device-auth', login: true };
 const CLAUDE = { backend: 'claude', method: 'paste-code', command: 'claude auth login', login: true };
 const AGY = { backend: 'acp:agy', method: 'paste-code', command: 'agy acp --login', login: true };
 const PI = { backend: 'acp:pi', method: 'providers', command: 'pi auth login', login: true };
-const VIEWS = { codex: CODEX, claude: CLAUDE, 'acp:agy': AGY, 'acp:pi': PI };
+const SUPPORTED_BACKENDS = new Set(['codex', 'claude', 'acp:agy', 'acp:pi', 'acp:kiro', 'acp:perch', 'acp:devin']);
 const PI_HELPER = fileURLToPath(new URL('./pi-auth.js', import.meta.url));
 // Compatible endpoints api-keys.js keeps in pi's models.json; listed there, not here.
 const PI_OWNED = 'dsh-go-';
@@ -35,8 +46,153 @@ const PI_LIST_TIMEOUT_MS = 30_000;
 const PI_LINE_MAX = 1 << 20;
 // Where a paste-code CLI may send the user: its vendor's own sign-in pages.
 const SIGN_IN_HOSTS = { claude: ['claude.com', 'claude.ai', 'platform.claude.com'], 'acp:agy': ['accounts.google.com'] };
+const KIRO_SPINNER_LINE = /^[▰▱⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏\s]+(?:Logging in|Opening auth portal and logging in)\.\.\.$/;
 const outputTail = output => output.split(/\r?\n/).map(cleanAgentDiagnostic)
-  .filter(line => line.trim()).slice(-20);
+  .filter(line => {
+    const trimmed = line.trim();
+    return trimmed && !KIRO_SPINNER_LINE.test(trimmed);
+  }).slice(-20);
+
+const PTY_HELPER_PY = `
+import os, pty, select, signal, subprocess, sys, time
+cmd = sys.argv[1:]
+if not cmd:
+    sys.exit(2)
+master, slave = pty.openpty()
+proc = subprocess.Popen(cmd, stdin=slave, stdout=slave, stderr=slave, close_fds=True)
+os.close(slave)
+def terminate(_signum, _frame):
+    if proc.poll() is None:
+        try:
+            proc.terminate()
+        except ProcessLookupError:
+            pass
+signal.signal(signal.SIGTERM, terminate)
+signal.signal(signal.SIGINT, terminate)
+stdin_fd = sys.stdin.fileno()
+watch_stdin = True
+in_buf = b''
+sent = False
+def reply_queries(chunk):
+    if b'\\x1b]10;?' in chunk:
+        os.write(master, b'\\x1b]10;rgb:ffff/ffff/ffff\\x07')
+    if b'\\x1b]11;?' in chunk:
+        os.write(master, b'\\x1b]11;rgb:0000/0000/0000\\x07')
+    if b'\\x1b[6n' in chunk:
+        os.write(master, b'\\x1b[1;1R')
+    if b'\\x1b[c' in chunk:
+        os.write(master, b'\\x1b[?62;c')
+try:
+    while True:
+        fds = [master] + ([stdin_fd] if watch_stdin else [])
+        try:
+            readable, _, _ = select.select(fds, [], [], 0.1)
+        except InterruptedError:
+            continue
+        if master in readable:
+            try:
+                chunk = os.read(master, 4096)
+            except OSError:
+                break
+            if not chunk:
+                break
+            try:
+                reply_queries(chunk)
+            except OSError:
+                pass
+            sys.stdout.buffer.write(chunk)
+            sys.stdout.buffer.flush()
+        if watch_stdin and stdin_fd in readable:
+            data = os.read(stdin_fd, 4096)
+            if not data:
+                watch_stdin = False
+                if not sent:
+                    line = in_buf.rstrip(b'\\r\\n')
+                    if line:
+                        os.write(master, line)
+                        time.sleep(0.1)
+                        os.write(master, b'\\r')
+                        sent = True
+                    elif proc.poll() is None:
+                        try:
+                            proc.terminate()
+                        except ProcessLookupError:
+                            pass
+            else:
+                in_buf += data
+                if b'\\n' in in_buf:
+                    line = in_buf.split(b'\\n', 1)[0].rstrip(b'\\r')
+                    watch_stdin = False
+                    os.write(master, line)
+                    time.sleep(0.1)
+                    os.write(master, b'\\r')
+                    sent = True
+        if proc.poll() is not None:
+            break
+    end = time.time() + 0.15
+    while time.time() < end:
+        readable, _, _ = select.select([master], [], [], 0.05)
+        if not readable:
+            break
+        try:
+            chunk = os.read(master, 4096)
+        except OSError:
+            break
+        if not chunk:
+            break
+        sys.stdout.buffer.write(chunk)
+        sys.stdout.buffer.flush()
+finally:
+    try:
+        os.close(master)
+    except OSError:
+        pass
+rc = proc.wait()
+sys.exit(rc if rc >= 0 else 1)
+`.trimStart();
+
+function findPython3() {
+  if (process.platform === 'win32' || process.env.DSH_LOGIN_NO_PTY === '1') return undefined;
+  const dirs = [...(process.env.PATH ?? '').split(delimiter).filter(Boolean),
+    '/usr/local/bin', '/usr/bin', '/opt/homebrew/bin', '/bin'];
+  for (const dir of [...new Set(dirs)]) {
+    const file = join(dir, 'python3');
+    try {
+      if (!statSync(file).isFile()) continue;
+      accessSync(file, constants.X_OK);
+      return file;
+    } catch { /* Check next directory. */ }
+  }
+  return undefined;
+}
+
+function viewOf(backend) {
+  if (backend === 'codex') return CODEX;
+  if (backend === 'claude') return CLAUDE;
+  if (backend === 'acp:agy') return AGY;
+  if (backend === 'acp:pi') return PI;
+  if (backend === 'acp:kiro') {
+    const providers = process.platform === 'linux'
+      ? [{ id: 'portal', name: 'Kiro', signIn: 'browser' }, { id: 'device', name: 'AWS Builder ID', signIn: 'device-code' }]
+      : [{ id: 'device', name: 'AWS Builder ID', signIn: 'device-code' }];
+    return { backend: 'acp:kiro', method: 'device-code', command: KIRO_DEVICE_COMMAND, login: true, providers };
+  }
+  if (backend === 'acp:perch') {
+    return {
+      backend: 'acp:perch', method: 'paste-code', command: PERCH_COMMAND, login: true,
+      providers: [
+        { id: 'google', name: 'Google', signIn: 'oauth' },
+        { id: 'github', name: 'GitHub', signIn: 'oauth' },
+      ],
+    };
+  }
+  if (backend === 'acp:devin') {
+    return findPython3()
+      ? { backend: 'acp:devin', method: 'paste-code', command: DEVIN_COMMAND, login: true }
+      : { backend: 'acp:devin', method: 'paste-code', command: DEVIN_COMMAND, login: false, requiresTerminal: true };
+  }
+  return undefined;
+}
 
 // npm's CLI wrapper and its native child share a group, including inherited pipes.
 function stopOnAbort(child, signal, timeoutMs) {
@@ -117,6 +273,9 @@ function hostCommand(name, label, shimEntry) {
 function commandOf(backend, bundledClaude) {
   if (backend === 'codex') return hostCommand('codex', 'Codex', ['node_modules', '@openai', 'codex', 'bin', 'codex.js']);
   if (backend === 'acp:agy') return hostCommand('agy', 'agy');
+  if (backend === 'acp:kiro') return hostCommand('kiro-cli', 'Kiro CLI');
+  if (backend === 'acp:perch') return hostCommand('perch', 'Perch', ['node_modules', 'perchai-cli', 'bin', 'perch']);
+  if (backend === 'acp:devin') return hostCommand('devin', 'Devin', ['node_modules', 'devin', 'bin', 'devin.js']);
   if (backend === 'acp:pi') {
     const override = process.env.PI_ACP_PI_COMMAND?.trim();
     return override
@@ -175,9 +334,30 @@ function statusMeansSignedOut(backend, output) {
 async function checkStatus(backend, [file, ...args], signal, job) {
   // `login status` leaves out keys in the environment, which Codex uses too.
   if (backend === 'codex' && ['OPENAI_API_KEY', 'CODEX_API_KEY'].some(name => process.env[name]?.trim())) return 'ok';
-  const argv = backend === 'codex' ? ['login', 'status'] : backend === 'claude' ? ['auth', 'status'] : ['login', '--status'];
+  if (backend === 'acp:kiro') {
+    const controller = new AbortController();
+    const onAbort = () => controller.abort();
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+    if (job) job.stop = () => controller.abort();
+    try {
+      const result = await probeKiroOauth(file, { timeoutMs: 5000, signal: controller.signal, prefixArgs: args });
+      return result.status;
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+      if (job) delete job.stop;
+    }
+  }
+  const argv = backend === 'codex' ? ['login', 'status']
+    : backend === 'claude' ? ['auth', 'status']
+    : backend === 'acp:perch' ? ['status']
+    : backend === 'acp:devin' ? ['auth', 'status']
+    : ['login', '--status'];
+  const env = backend === 'acp:perch' || backend === 'acp:devin'
+    ? { ...process.env, ...FAIL_CLOSED_PROXY_ENV }
+    : process.env;
   return new Promise(resolve => {
-    const child = spawn(file, [...args, ...argv], { detached: GROUPED, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const child = spawn(file, [...args, ...argv], { env, detached: GROUPED, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     const stopping = stopOnAbort(child, signal, 10_000);
     if (job) { job.child = child; job.stop = stopping.stop; }
     let stdout = '', stderr = '', failed = false;
@@ -196,12 +376,130 @@ async function checkStatus(backend, [file, ...args], signal, job) {
       let auth = 'unknown';
       const output = stripVTControlCharacters(`${stdout}${stderr}`).trim();
       if (!failed && !stopping.stopped) {
-        if (code === 0) auth = 'ok';
+        if (backend === 'acp:perch') {
+          if (code === 0 && /\bSigned in\b/i.test(output)) auth = 'ok';
+          else if ((code === 1 || code === 2) && /\bNot signed in\b/i.test(output)) auth = 'missing';
+        } else if (backend === 'acp:devin') {
+          if (/^Not logged in\b/im.test(output)) auth = 'missing';
+          else if (code === 0 && /^Logged in\b/im.test(output)) auth = 'ok';
+        } else if (code === 0) auth = 'ok';
         // A non-zero exit only means signed out when the CLI says so explicitly.
         else if (code === 1 && statusMeansSignedOut(backend, output)) auth = 'missing';
       }
       resolve(auth);
     });
+  });
+}
+
+function parseSafeHttpsUrl(raw) {
+  if (typeof raw !== 'string' || !raw.startsWith('https://') || !URL.canParse(raw)) return undefined;
+  const url = new URL(raw);
+  if (url.username || url.password || url.port) return undefined;
+  if (url.hostname.split('.').some(label => !label || label.startsWith('xn--'))) return undefined;
+  return url;
+}
+
+function parseLoopbackUrl(raw, expectedPath) {
+  if (typeof raw !== 'string' || !raw.startsWith('http://') || !URL.canParse(raw)) return undefined;
+  const url = new URL(raw);
+  if (url.username || url.password) return undefined;
+  if (url.hostname !== 'localhost' && url.hostname !== '127.0.0.1') return undefined;
+  const port = Number(url.port);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return undefined;
+  if (expectedPath !== undefined && url.pathname !== expectedPath) return undefined;
+  return { port, url };
+}
+
+/** The link and code from Kiro's device-flow prompt, once both lines are complete. */
+function kiroDeviceChallenge(output) {
+  const text = stripVTControlCharacters(output);
+  const code = /(?:^|\r?\n)[ \t]*Code:[ \t]+(\S+)[ \t]*\r?\n/.exec(text)?.[1];
+  const url = /(?:^|\r?\n)[ \t]*Open this URL:[ \t]+(\S+)[ \t]*\r?\n/.exec(text)?.[1];
+  if (url === undefined || code === undefined) return undefined;
+  if (!/^[A-Za-z0-9-]{4,128}$/.test(code)) return null;
+  const parsed = parseSafeHttpsUrl(url);
+  if (!parsed) return null;
+  const host = parsed.hostname.toLowerCase();
+  const path = parsed.pathname;
+  const awsApps = (host === 'view.awsapps.com' || /^[a-z0-9-]+\.awsapps\.com$/.test(host)) &&
+    (path === '/start' || path.startsWith('/start/'));
+  const ssoDevice = /^device\.sso\.[a-z0-9-]+\.amazonaws\.com$/.test(host);
+  return awsApps || ssoDevice ? { url, code } : null;
+}
+
+/** Validates Kiro's browser sign-in URL captured via the private browser shim. */
+function parseKiroPortalUrl(raw) {
+  const url = raw.trim().split(/\r?\n/, 1)[0]?.trim();
+  const parsed = parseSafeHttpsUrl(url);
+  if (!parsed || parsed.hostname.toLowerCase() !== 'app.kiro.dev' || parsed.pathname !== '/signin') return null;
+  const loopback = parseLoopbackUrl(parsed.searchParams.get('redirect_uri') ?? '');
+  if (!loopback) return null;
+  return {
+    challenge: { url, input: 'code' },
+    callbackTarget: { port: loopback.port, path: '/oauth/callback', mode: 'kiro-portal' },
+  };
+}
+
+/** Extracts Perch's OAuth start URL (ignoring the intro line's app root URL). */
+function perchChallenge(output) {
+  const text = stripVTControlCharacters(output);
+  const url = /(?:sign in here|to sign in):\r?\n[ \t]*(https?:\/\/\S+)[ \t]*\r?\n/i.exec(text)?.[1];
+  if (url === undefined) return undefined;
+  const parsed = parseSafeHttpsUrl(url);
+  if (!parsed || parsed.hostname.toLowerCase() !== 'app.perchai.app' ||
+      parsed.pathname !== '/api/perch-terminal/cli-auth/start') return null;
+  const loopback = parseLoopbackUrl(parsed.searchParams.get('redirect_to') ?? '', '/callback');
+  if (!loopback) return null;
+  return {
+    challenge: { url, input: 'code' },
+    callbackTarget: { port: loopback.port, path: '/callback', mode: 'perch' },
+  };
+}
+
+/** Extracts Devin's manual-token sign-in URL after stripping OSC-8 hyperlinks. */
+function devinChallenge(output) {
+  const text = stripVTControlCharacters(output);
+  const url = /\bVisit[ \t]+(https?:\/\/\S+)(?=[ \t\r\n])/i.exec(text)?.[1];
+  if (url === undefined) return undefined;
+  const parsed = parseSafeHttpsUrl(url);
+  if (!parsed || parsed.hostname.toLowerCase() !== 'app.devin.ai' ||
+      parsed.pathname !== '/auth/cli/continue') return null;
+  return { url, input: 'code' };
+}
+
+function parseKiroCallbackInput(code) {
+  if (!code.startsWith('http://') || !URL.canParse(code)) return undefined;
+  const url = new URL(code);
+  if (url.username || url.password) return undefined;
+  if (url.hostname !== 'localhost' && url.hostname !== '127.0.0.1') return undefined;
+  if (url.pathname !== '/oauth/callback' && url.pathname !== '/oauth/callback/') return undefined;
+  const authCode = url.searchParams.get('code')?.trim();
+  if (!authCode) return undefined;
+  return { search: url.search, code: authCode };
+}
+
+function parsePerchCallbackInput(raw) {
+  const cleaned = raw.trim().replace(/^<|>$/g, '').replace(/^["']|["']$/g, '');
+  if (/^[A-Za-z0-9._-]{20,512}$/.test(cleaned)) return cleaned;
+  const candidate = /^(?:localhost|127\.0\.0\.1):\d+\//.test(cleaned) ? `http://${cleaned}` : cleaned;
+  if (!candidate.startsWith('http://') || !URL.canParse(candidate)) return undefined;
+  const url = new URL(candidate);
+  if (url.username || url.password) return undefined;
+  if (url.hostname !== 'localhost' && url.hostname !== '127.0.0.1') return undefined;
+  if (url.pathname !== '/callback' && url.pathname !== '/callback/') return undefined;
+  const authCode = url.searchParams.get('code')?.trim();
+  return authCode && /^[A-Za-z0-9._-]{20,512}$/.test(authCode) ? authCode : undefined;
+}
+
+function deliverLoopbackCallback(port, path, timeoutMs = 10_000) {
+  return new Promise(resolve => {
+    const req = http.get({ hostname: '127.0.0.1', port, path, timeout: timeoutMs }, res => {
+      res.resume();
+      res.once('end', () => resolve({ status: res.statusCode ?? 0 }));
+      res.once('error', error => resolve({ error }));
+    });
+    req.once('timeout', () => { req.destroy(new Error('loopback callback timed out')); });
+    req.once('error', error => resolve({ error }));
   });
 }
 
@@ -226,6 +524,7 @@ const FLOWS = {
   codex: { args: ['login', '--device-auth'], stdin: 'ignore', challenge: deviceChallenge },
   claude: { args: ['auth', 'login'], stdin: 'pipe', challenge: linkChallenge(SIGN_IN_HOSTS.claude) },
   'acp:agy': { args: ['login', '--no-browser'], stdin: 'pipe', challenge: linkChallenge(SIGN_IN_HOSTS['acp:agy']) },
+  'acp:kiro': { args: ['login', '--use-device-flow'], stdin: 'ignore', challenge: kiroDeviceChallenge },
 };
 
 /** What the CLI reads back: the code (for agy also the whole callback URL), one printable line. */
@@ -289,8 +588,17 @@ const piView = (list, job) => ({
   } : {}),
 });
 
-const view = job => ({ ...VIEWS[job.backend], loginId: job.id, state: job.state, ...job.challenge,
-  ...(job.error ? { error: job.error } : {}), ...(job.tail ? { tail: job.tail } : {}) });
+const view = job => ({
+  ...viewOf(job.backend),
+  ...(job.method ? { method: job.method } : {}),
+  ...(job.command ? { command: job.command } : {}),
+  ...(job.provider ? { provider: job.provider } : {}),
+  loginId: job.id,
+  state: job.state,
+  ...job.challenge,
+  ...(job.error ? { error: job.error } : {}),
+  ...(job.tail ? { tail: job.tail } : {}),
+});
 const unfinished = job => job?.state === 'starting' || job?.state === 'waiting';
 
 export class AgentLogin {
@@ -314,8 +622,14 @@ export class AgentLogin {
     try { return Boolean(commandOf(backend, this.#bundledClaude)); } catch { return false; }
   }
 
+  /** Status view for Kiro sharing Hub's cached whoami probe without launching a CLI when absent. */
+  kiroStatusView(auth) {
+    if (this.installed('acp:kiro')) return { ...viewOf('acp:kiro'), auth };
+    return { backend: 'acp:kiro', method: 'device-code', command: KIRO_DEVICE_COMMAND, login: false, auth: 'unknown' };
+  }
+
   async auth(backend, action, loginId, force = false, code = undefined, provider = undefined, type = undefined) {
-    if (!VIEWS[backend]) throw new AgentError('unsupported', 'this backend has no host login');
+    if (!SUPPORTED_BACKENDS.has(backend)) throw new AgentError('unsupported', 'this backend has no host login');
     if (backend === 'acp:pi') return this.#pi(action, loginId, code, provider, type);
     if (action === 'logout') throw new AgentError('unsupported', 'this backend signs out in its own CLI');
     if (loginId !== undefined || action === 'cancel' || action === 'submit') {
@@ -341,19 +655,52 @@ export class AgentLogin {
       }
       // A login may start while a standalone status check is still running.
       const active = this.#jobs.get(backend);
-      return unfinished(active) ? { ...view(active), auth: 'unknown' } : { ...VIEWS[backend], auth };
+      return unfinished(active) ? { ...view(active), auth: 'unknown' } : { ...viewOf(backend), auth };
+    }
+    let chosenProvider;
+    if (backend === 'acp:kiro') {
+      if (provider !== undefined && provider !== 'device' && provider !== 'portal') {
+        throw new AgentError('bad-request', 'provider must be device or portal');
+      }
+      chosenProvider = provider ?? 'device';
+      if (chosenProvider === 'portal' && process.platform !== 'linux') {
+        throw new AgentError('unsupported', 'Kiro browser sign-in is only supported on Linux; use device-code instead');
+      }
+    } else if (backend === 'acp:perch') {
+      if (provider !== undefined && provider !== 'google' && provider !== 'github') {
+        throw new AgentError('bad-request', 'provider must be google or github');
+      }
+      chosenProvider = provider ?? 'google';
+    }
+    const python3 = backend === 'acp:devin' ? findPython3() : undefined;
+    if (backend === 'acp:devin' && !python3) {
+      throw new AgentError('auth-interactive-required', 'Devin sign-in requires a terminal on this host');
     }
     const command = commandOf(backend, this.#bundledClaude);
     if (unfinished(current)) throw new AgentError('auth-busy', `${backend} is already signing in`);
-    const job = { id: randomUUID(), backend, state: 'starting' };
+    const job = { id: randomUUID(), backend, state: 'starting', ...(chosenProvider ? { provider: chosenProvider } : {}) };
+    if (backend === 'acp:kiro') {
+      job.method = chosenProvider === 'portal' ? 'paste-code' : 'device-code';
+      job.command = chosenProvider === 'portal' ? KIRO_PORTAL_COMMAND : KIRO_DEVICE_COMMAND;
+    }
     this.#jobs.set(backend, job);
+    if (backend === 'acp:perch') {
+      this.#startPerch(job, command, chosenProvider);
+      await Promise.race([job.prompted, job.done]);
+      return view(job);
+    }
+    if (backend === 'acp:devin') {
+      this.#startDevin(job, command, python3);
+      await Promise.race([job.prompted, job.done]);
+      return view(job);
+    }
     if (FLOWS[backend].stdin === 'pipe') {
       // The link is printed at once: answer with it rather than have the App poll for it.
       this.#start(job, command);
       await Promise.race([job.prompted, job.done]);
       return view(job);
     }
-    // A device login drops Codex's current sign-in first.
+    // A device login (or Kiro sign-in) drops the current sign-in first.
     job.checking = checkStatus(backend, command, this.#stop.signal, job);
     const auth = await job.checking;
     if (this.#stop.signal.aborted) throw new AgentError('disposed', 'agent login is closed');
@@ -361,7 +708,8 @@ export class AgentLogin {
     if (auth === 'ok') {
       if (!force) {
         this.#jobs.delete(backend);
-        throw new AgentError('auth-already-signed-in', 'Codex is already signed in on this host');
+        const label = backend === 'acp:kiro' ? 'Kiro CLI' : 'Codex';
+        throw new AgentError('auth-already-signed-in', `${label} is already signed in on this host`);
       }
       job.checking = this.#logout(job, command);
       const result = await job.checking;
@@ -374,15 +722,43 @@ export class AgentLogin {
         return view(job);
       }
     }
+    if (backend === 'acp:kiro' && chosenProvider === 'portal') {
+      this.#startKiroPortal(job, command);
+      await Promise.race([job.prompted, job.done]);
+      return view(job);
+    }
     this.#start(job, command);
     return view(job);
   }
 
-  /** Hands the CLI the pasted code once, then reports how its login ended. */
+  /** Hands the CLI the pasted code (or delivers a validated loopback callback) once, then reports how its login ended. */
   async #submit(job, value) {
-    if (FLOWS[job.backend].stdin !== 'pipe') throw new AgentError('unsupported', 'this login takes no code');
+    if (job.challenge?.input !== 'code' && !job.callbackTarget && FLOWS[job.backend]?.stdin !== 'pipe') {
+      throw new AgentError('unsupported', 'this login takes no code');
+    }
     const code = pastedCode(value);
     if (job.state !== 'waiting') return view(job);
+    if (job.callbackTarget) {
+      let path, secrets;
+      if (job.callbackTarget.mode === 'kiro-portal') {
+        const parsed = parseKiroCallbackInput(code);
+        if (!parsed) throw new AgentError('bad-request', 'paste the full localhost callback URL from your browser');
+        path = `/oauth/callback${parsed.search}`;
+        secrets = [code, parsed.code];
+      } else {
+        const extracted = parsePerchCallbackInput(code);
+        if (!extracted) throw new AgentError('bad-request', 'paste the callback URL or authorization code from your browser');
+        path = `/callback?code=${encodeURIComponent(extracted)}`;
+        secrets = [code, extracted];
+      }
+      if (!job.submitted) {
+        job.submitted = true;
+        job.secrets = [...(job.secrets ?? []), ...secrets.filter(Boolean)];
+        await deliverLoopbackCallback(job.callbackTarget.port, path);
+      }
+      await job.done;
+      return view(job);
+    }
     // A second submit waits for the first code's answer.
     if (!job.submitted) {
       job.submitted = true;
@@ -397,7 +773,8 @@ export class AgentLogin {
   }
 
   #logout(job, [file, ...args]) {
-    const child = spawn(file, [...args, 'logout'], { detached: GROUPED, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const logoutArgs = job.backend === 'acp:devin' ? ['auth', 'logout'] : ['logout'];
+    const child = spawn(file, [...args, ...logoutArgs], { detached: GROUPED, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     job.child = child;
     const stopping = stopOnAbort(child, this.#stop.signal, 10_000);
     job.stop = stopping.stop;
@@ -417,7 +794,50 @@ export class AgentLogin {
 
   #start(job, [file, ...args]) {
     const flow = FLOWS[job.backend];
-    const child = spawn(file, [...args, ...flow.args], { detached: GROUPED, stdio: [flow.stdin, 'pipe', 'pipe'], windowsHide: true });
+    const env = job.backend === 'acp:kiro'
+      ? { ...process.env, NO_COLOR: '1', KIRO_LOG_NO_COLOR: '1' }
+      : process.env;
+    this.#runProcess(job, file, [...args, ...flow.args], { stdin: flow.stdin, env, challenge: flow.challenge });
+  }
+
+  #startKiroPortal(job, [file, ...args]) {
+    const shimDir = mkdtempSync(join(tmpdir(), 'dsh-kiro-login-'));
+    const urlFile = join(shimDir, 'url');
+    const shimScript = '#!/bin/sh\nif [ -n "$DSH_LOGIN_URL_FILE" ]; then\n  printf \'%s\\n\' "$1" > "$DSH_LOGIN_URL_FILE.tmp" && PATH="${PATH:+$PATH:}/usr/bin:/bin" mv "$DSH_LOGIN_URL_FILE.tmp" "$DSH_LOGIN_URL_FILE"\nfi\n';
+    for (const name of ['xdg-open', 'sensible-browser', 'x-www-browser']) {
+      writeFileSync(join(shimDir, name), shimScript, { mode: 0o700 });
+    }
+    const env = {
+      ...process.env,
+      NO_COLOR: '1',
+      KIRO_LOG_NO_COLOR: '1',
+      BROWSER: join(shimDir, 'xdg-open'),
+      DSH_LOGIN_URL_FILE: urlFile,
+      PATH: `${shimDir}${delimiter}${process.env.PATH ?? ''}`,
+    };
+    this.#runProcess(job, file, [...args, 'login', '--license', 'free'], {
+      stdin: 'ignore', env, shimDir, urlFile, parseUrl: parseKiroPortalUrl,
+    });
+  }
+
+  #startPerch(job, [file, ...args], provider) {
+    const env = { ...process.env, SSH_CONNECTION: '1', PERCH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1' };
+    this.#runProcess(job, file, [...args, 'login', provider], {
+      stdin: 'ignore', env, challenge: perchChallenge,
+    });
+  }
+
+  #startDevin(job, [file, ...args], python3) {
+    const env = { ...process.env, NO_COLOR: '1', BROWSER: 'false', TERM: 'xterm-256color' };
+    delete env.DISPLAY;
+    delete env.WAYLAND_DISPLAY;
+    this.#runProcess(job, python3, ['-u', '-c', PTY_HELPER_PY, file, ...args, 'auth', 'login', '--force-manual-token-flow'], {
+      stdin: 'pipe', env, challenge: devinChallenge,
+    });
+  }
+
+  #runProcess(job, file, argv, { stdin, env, challenge, shimDir, urlFile, parseUrl }) {
+    const child = spawn(file, argv, { env, detached: GROUPED, stdio: [stdin, 'pipe', 'pipe'], windowsHide: true });
     job.child = child;
     const stopping = stopOnAbort(child, this.#stop.signal, LOGIN_TIMEOUT_MS);
     job.stop = stopping.stop;
@@ -426,28 +846,53 @@ export class AgentLogin {
     let output = '';
     let prompted;
     job.prompted = new Promise(resolve => { prompted = resolve; });
-    const read = text => {
-      output = (output + text).slice(-MAX_OUTPUT);
+    const applyFound = found => {
       if (job.state !== 'starting') return;
-      const found = flow.challenge(output);
       if (found === null) {
         job.error = 'auth-output-unsupported';
         job.stop();
       } else if (found) {
-        job.challenge = found;
-        if (found.code) job.secrets = [found.code];
+        if (found.challenge) {
+          job.challenge = found.challenge;
+          job.callbackTarget = found.callbackTarget;
+        } else {
+          job.challenge = found;
+        }
+        if (job.challenge.code) job.secrets = [job.challenge.code];
         job.state = 'waiting';
         prompted();
       }
     };
+    let pollTimer;
+    if (urlFile && parseUrl) {
+      pollTimer = setInterval(() => {
+        if (job.state !== 'starting') { clearInterval(pollTimer); pollTimer = undefined; return; }
+        let raw;
+        try { raw = readFileSync(urlFile, 'utf8'); } catch { return; }
+        if (!raw.trim()) return;
+        clearInterval(pollTimer);
+        pollTimer = undefined;
+        applyFound(parseUrl(raw));
+      }, 50);
+      pollTimer.unref?.();
+    }
+    const read = text => {
+      output = (output + text).slice(-MAX_OUTPUT);
+      if (challenge && job.state === 'starting') applyFound(challenge(output));
+    };
     for (const stream of [child.stdout, child.stderr]) stream.setEncoding('utf8').on('data', read);
     job.done = new Promise(resolve => {
       child.on('error', error => { job.error ??= 'auth-command-failed'; output = `${output}\n${error.message}`.slice(-MAX_OUTPUT); });
-      child.on('close', async (exitCode, signal) => {
+      child.once('close', async (exitCode, signal) => {
+        if (pollTimer) { clearInterval(pollTimer); pollTimer = undefined; }
         await stopping.done;
+        if (shimDir) {
+          try { rmSync(shimDir, { recursive: true, force: true }); } catch { /* Best effort temp dir cleanup. */ }
+        }
         delete job.child;
         delete job.stop;
         delete job.challenge;
+        delete job.callbackTarget;
         job.state = job.cancelled ? 'cancelled'
           : stopping.stopped ? (job.error ? 'failed' : 'timed-out')
           : exitCode === 0 ? 'completed'

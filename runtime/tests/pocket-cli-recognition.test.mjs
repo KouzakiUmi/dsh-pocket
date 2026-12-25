@@ -570,7 +570,16 @@ for (const { name, Hub, installed, kiro } of mirrors) {
     setMode('signed-in');
     rows = await hub.list({ only: ['acp:kiro'], cwd: root, locale: 'en', refresh: true });
     assert.equal(rowOf(rows).oauth, 'ok');
-    assert.deepEqual(await hub.authBackend('acp:kiro', 'status'), { auth: 'ok', login: false });
+    const kiroAuthView = await hub.authBackend('acp:kiro', 'status');
+    assert.equal(kiroAuthView.backend, 'acp:kiro');
+    assert.equal(kiroAuthView.method, 'device-code');
+    assert.equal(kiroAuthView.command, 'kiro-cli login --use-device-flow');
+    assert.equal(kiroAuthView.login, true);
+    assert.equal(kiroAuthView.auth, 'ok');
+    assert.ok(Array.isArray(kiroAuthView.providers) && kiroAuthView.providers.some(p => p.id === 'device'));
+    if (process.platform === 'linux') {
+      assert.ok(kiroAuthView.providers.some(p => p.id === 'portal'));
+    }
 
     // Real Kiro 3.14 under the probe proxy env redacts email/startUrl to null.
     setMode('proxy-shaped');
