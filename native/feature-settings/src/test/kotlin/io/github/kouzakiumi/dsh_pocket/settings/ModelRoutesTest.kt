@@ -9,12 +9,17 @@ import org.junit.Test
 
 class ModelRoutesTest {
     private val calls = mutableListOf<Pair<String, JsonObject>>()
+    private var directory = """{"channels":[{"id":"a","name":"Test","endpoints":{"openai":"https://example.org"},"models":["one"],"hasKey":true,"fits":["agent"]}],"targets":[{"backend":"agent"}]}"""
     private val routes = ModelRoutes(object : AgentChannel {
         override suspend fun request(op: String, args: JsonObject, timeout: Duration): JsonElement {
             calls.add(op to args)
-            return if (op == "channels") Json.parseToJsonElement(
-                """{"channels":[{"id":"a","name":"Test","endpoints":{"openai":"https://example.org"},"models":["one"],"hasKey":true,"fits":["agent"]}],"targets":[{"backend":"agent"}]}"""
-            ) else Json.parseToJsonElement("""{"channel":{"id":"a"}}""")
+            return Json.parseToJsonElement(when (op) {
+                "channels" -> directory
+                "channel-models" -> """{"models":["one","two","one",""]}"""
+                "channel-save" -> """{"channel":{"id":"a"}}"""
+                "channel-remove", "channel-use" -> "{}"
+                else -> error(op)
+            })
         }
     })
 
@@ -34,5 +39,76 @@ class ModelRoutesTest {
         assertTrue(runCatching { routes.assign(old, "agent", true) }.exceptionOrNull() is DshProtocolException)
         assertEquals(listOf("channels", "channel-use", "channels"), calls.map { it.first })
         assertEquals(JsonPrimitive(false), calls[1].second["restartLive"])
+    }
+
+    @Test fun savedModelsUseOnlyTheSavedRouteAndNewDestinationsDoNotInheritHeaders(): Unit = runBlocking {
+        val old = routes.load().rows.single()
+        val draft = mapOf("openai" to "https://new.example/v1")
+        assertTrue(runCatching { routes.models(old, draft, "", "auto") }.isFailure)
+        assertTrue(runCatching { routes.models(old, draft, "key", "invalid") }.isFailure)
+        for (url in listOf("http://example.net", "https://user@example.net", "https://example.net/?key=1")) {
+            val invalid = mapOf("openai" to url)
+            assertTrue(runCatching { routes.models(old, invalid, "key", "auto") }.isFailure)
+            assertTrue(runCatching { routes.save(old, "Test", invalid, old.models, "key") }.isFailure)
+        }
+        assertEquals(listOf("channels"), calls.map { it.first })
+        assertEquals(listOf("one", "two"), routes.models(old, emptyMap(), "", "auto"))
+        assertEquals(setOf("channelId", "authHeader"), calls.last().second.keys)
+        assertEquals(JsonPrimitive("a"), calls.last().second["channelId"])
+        routes.models(old, draft, "new-key", "x-api-key")
+        val request = calls.last().second
+        assertFalse("channelId" in request)
+        assertEquals(JsonPrimitive("new-key"), request["key"])
+        assertEquals(JsonPrimitive("x-api-key"), request["authHeader"])
+        assertEquals(JsonPrimitive(draft.getValue("openai")), request.getValue("endpoints").jsonObject["openai"])
+    }
+
+    @Test fun deleteRequiresReadbackAndNeverRetries(): Unit = runBlocking {
+        val old = routes.load().rows.single()
+        assertTrue(runCatching { routes.remove(old) }.exceptionOrNull() is DshProtocolException)
+        assertEquals(listOf("channels", "channel-remove", "channels"), calls.map { it.first })
+        assertEquals(buildJsonObject { put("channelId", "a") }, calls[1].second)
+        directory = """{"channels":[]}"""
+        assertTrue(routes.remove(old).rows.isEmpty())
+    }
+
+    @Test fun advancedSettingsStayOnTheSameRouteAndOutOfScreenState(): Unit = runBlocking {
+        directory = """{
+            "channels":[{"id":"a","name":"Test","endpoints":{"openai":"https://example.org"},
+                "models":["one"],"keyTail":"tail","note":"office","transport":"gateway","authHeader":"bearer",
+                "fits":["agent","acp:gemini"],"headers":{"X-Custom":"private-value"},"fallbackIds":["backup"]}],
+            "targets":[{"backend":"agent"},{"backend":"acp:gemini"}],
+            "gateway":{"running":true,"host":"127.0.0.1","port":1234}
+        }"""
+        val snapshot = routes.load()
+        val old = snapshot.rows.single()
+        assertEquals(ChannelGateway(true, "127.0.0.1", 1234), snapshot.gateway)
+        assertEquals(setOf("agent"), snapshot.targets.keys)
+        assertEquals(setOf("agent"), old.fits)
+        assertFalse(snapshot.toString().contains("private-value"))
+        assertFalse(snapshot.toString().contains("tail"))
+        routes.save(old, old.name, old.endpoints, old.models, "")
+        val save = calls.single { it.first == "channel-save" }.second
+        assertEquals(JsonPrimitive("office"), save["note"])
+        assertEquals(JsonPrimitive("gateway"), save["transport"])
+        assertEquals(JsonPrimitive("bearer"), save["authHeader"])
+        assertEquals(JsonPrimitive("private-value"), save.getValue("headers").jsonObject["X-Custom"])
+        assertEquals(JsonPrimitive("backup"), save.getValue("fallbackIds").jsonArray.single())
+        assertFalse("key" in save || "keyTail" in save)
+        assertTrue(runCatching {
+            routes.save(old, old.name, mapOf("openai" to "https://new.example"), old.models, "new-key")
+        }.isFailure)
+        assertEquals(1, calls.count { it.first == "channel-save" })
+    }
+
+    @Test fun ignoredSettingsAreNotReportedAsSaved(): Unit = runBlocking {
+        val old = routes.load().rows.single()
+        for ((note, transport, auth) in listOf(Triple("note", "direct", "auto"),
+            Triple("", "gateway", "auto"), Triple("", "direct", "bearer"))) {
+            assertTrue(runCatching {
+                routes.save(old, old.name, old.endpoints, old.models, "", note, transport, auth)
+            }.exceptionOrNull() is DshProtocolException)
+        }
+        assertEquals(3, calls.count { it.first == "channel-save" })
     }
 }

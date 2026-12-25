@@ -4,6 +4,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshProtocolException
 import java.net.URI
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.serialization.json.*
 
 internal data class ChannelSummary(
@@ -14,9 +15,22 @@ internal data class ChannelSummary(
     val uses: Set<String>,
     val fits: Set<String>,
     val hasKey: Boolean,
+    val note: String = "",
+    val transport: String = "direct",
+    val authHeader: String = "auto",
+    val hasAdvancedFields: Boolean = false,
 )
 
-internal data class ChannelDirectory(val rows: List<ChannelSummary>, val targets: Map<String, String>)
+internal data class ChannelGateway(val running: Boolean, val host: String, val port: Int)
+
+internal data class ChannelDirectory(
+    val rows: List<ChannelSummary>,
+    val targets: Map<String, String>,
+    val gateway: ChannelGateway? = null,
+)
+
+private val advancedFields = setOf("piProvider", "modelSlots", "headers", "extraEnv", "fallbackIds")
+private val authHeaders = setOf("auto", "bearer", "x-api-key", "x-goog-api-key")
 
 private fun JsonObject.textField(key: String) =
     (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
@@ -29,18 +43,28 @@ private fun JsonObject.names(key: String) = (this[key] as? JsonArray).orEmpty().
 internal class ModelRoutes(private val channel: AgentChannel) {
     private fun invalid(): Nothing = throw DshProtocolException("Unexpected channel response")
 
-    suspend fun load(): ChannelDirectory {
-        val data = channel.request("channels", buildJsonObject {}) as? JsonObject ?: invalid()
-        val rows = (data["channels"] as? JsonArray ?: invalid()).map { item ->
-            val row = item as? JsonObject ?: invalid()
-            val id = row.textField("id")?.takeIf { it.isNotBlank() } ?: invalid()
-            val endpoints = (row["endpoints"] as? JsonObject).orEmpty().mapValues { (_, value) ->
-                (value as? JsonPrimitive)?.takeIf { it.isString }?.content ?: invalid()
-            }
-            ChannelSummary(id, row.textField("name").orEmpty().ifBlank { id }, endpoints,
-                row.names("models"), row.names("uses").toSet(), row.names("fits").toSet(),
-                (row["hasKey"] as? JsonPrimitive)?.booleanOrNull ?: !row.textField("keyTail").isNullOrEmpty())
+    private suspend fun snapshot() = channel.request("channels", buildJsonObject {}) as? JsonObject ?: invalid()
+
+    private fun summary(row: JsonObject): ChannelSummary {
+        val id = row.textField("id")?.takeIf { it.isNotBlank() } ?: invalid()
+        val endpoints = (row["endpoints"] as? JsonObject).orEmpty().mapValues { (_, value) ->
+            (value as? JsonPrimitive)?.takeIf { it.isString }?.content ?: invalid()
         }
+        return ChannelSummary(
+            id, row.textField("name").orEmpty().ifBlank { id }, endpoints, row.names("models"),
+            uses = row.names("uses").toSet() - "acp:gemini",
+            fits = row.names("fits").toSet() - "acp:gemini",
+            hasKey = (row["hasKey"] as? JsonPrimitive)?.booleanOrNull ?: !row.textField("keyTail").isNullOrEmpty(),
+            note = row.textField("note").orEmpty(),
+            transport = row.textField("transport") ?: "direct",
+            authHeader = row.textField("authHeader") ?: "auto",
+            hasAdvancedFields = advancedFields.any { it in row },
+        )
+    }
+
+    suspend fun load(): ChannelDirectory {
+        val data = snapshot()
+        val rows = (data["channels"] as? JsonArray ?: invalid()).map { summary(it as? JsonObject ?: invalid()) }
         if (rows.distinctBy { it.id }.size != rows.size) invalid()
         val targets = buildMap {
             for (entry in (data["targets"] as? JsonArray).orEmpty()) {
@@ -51,7 +75,14 @@ internal class ModelRoutes(private val channel: AgentChannel) {
                 }
             }
         }
-        return ChannelDirectory(rows, targets)
+        val gateway = (data["gateway"] as? JsonObject)?.let {
+            ChannelGateway(
+                running = (it["running"] as? JsonPrimitive)?.booleanOrNull ?: false,
+                host = it.textField("host").orEmpty().ifBlank { "127.0.0.1" },
+                port = (it["port"] as? JsonPrimitive)?.intOrNull ?: 0,
+            )
+        }
+        return ChannelDirectory(rows, targets, gateway)
     }
 
     suspend fun assign(row: ChannelSummary, backend: String, enabled: Boolean): ChannelDirectory {
@@ -69,31 +100,81 @@ internal class ModelRoutes(private val channel: AgentChannel) {
         return result
     }
 
-    suspend fun save(old: ChannelSummary?, name: String, endpoints: Map<String, String>, models: List<String>,
-                     key: String): ChannelDirectory {
-        require(name.isNotBlank() && endpoints.isNotEmpty() && models.isNotEmpty() && models.none { it.isBlank() })
-        require(old?.hasKey == true || key.isNotBlank())
+    suspend fun remove(row: ChannelSummary): ChannelDirectory {
+        channel.request("channel-remove", buildJsonObject { put("channelId", row.id) }, 2.minutes)
+        val result = load()
+        if (result.rows.any { it.id == row.id }) invalid()
+        return result
+    }
+
+    private fun checkSource(old: ChannelSummary?, endpoints: Map<String, String>, key: String, authHeader: String) {
+        require(endpoints.isNotEmpty() && authHeader in authHeaders)
+        require(key.isNotBlank() || (old?.hasKey == true && old.endpoints == endpoints))
         for ((protocol, url) in endpoints) {
             require(protocol in setOf("openai", "anthropic", "responses", "gemini"))
-            if (protocol == "gemini" && url.isBlank()) continue
+            if (protocol == "gemini" && url.isEmpty()) continue
             val uri = URI(url)
             require(uri.host != null && uri.userInfo == null && uri.fragment == null && uri.query == null)
             require(uri.scheme == "https" || (uri.scheme == "http" && uri.host in setOf("127.0.0.1", "localhost", "[::1]")))
         }
-        // Replacing a route's address must not forward a saved credential to another origin.
-        if (old != null && old.endpoints != endpoints) require(key.isNotBlank())
+    }
+
+    suspend fun models(old: ChannelSummary?, endpoints: Map<String, String>, key: String, authHeader: String): List<String> {
+        val source = endpoints.ifEmpty { old?.endpoints.orEmpty() }
+        checkSource(old, source, key, authHeader)
+        val data = channel.request("channel-models", buildJsonObject {
+            // A channelId also inherits custom headers. Never combine it with a new destination.
+            if (old != null && old.endpoints == source) put("channelId", old.id)
+            else putJsonObject("endpoints") { source.forEach { (k, v) -> put(k, v) } }
+            if (key.isNotBlank()) put("key", key)
+            put("authHeader", authHeader)
+        }, 40.seconds) as? JsonObject ?: invalid()
+        val models = data.names("models").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        return models.ifEmpty { invalid() }
+    }
+
+    // The Host replaces the whole record. Keep other clients' advanced fields out of
+    // Compose state and read them only for the duration of the edit request.
+    private suspend fun retainedFields(old: ChannelSummary, endpoints: Map<String, String>): Map<String, JsonElement> {
+        val rows = snapshot()["channels"] as? JsonArray ?: invalid()
+        val current = rows.filterIsInstance<JsonObject>().singleOrNull { it.textField("id") == old.id } ?: invalid()
+        if (summary(current) != old) invalid()
+        val fields = current.filterKeys { it in advancedFields }
+        // Moving a channel with extra credentials needs an editor that can review them.
+        require(endpoints == old.endpoints || ("headers" !in fields && "extraEnv" !in fields))
+        return fields
+    }
+
+    suspend fun save(
+        old: ChannelSummary?, name: String, endpoints: Map<String, String>, models: List<String>, key: String,
+        note: String = old?.note.orEmpty(), transport: String = old?.transport ?: "direct",
+        authHeader: String = old?.authHeader ?: "auto",
+    ): ChannelDirectory {
+        val ids = models.map { it.trim() }.distinct()
+        require(name.isNotBlank() && ids.isNotEmpty() && ids.none { it.isBlank() })
+        require(note.trim().length <= 500 && transport in setOf("direct", "gateway"))
+        checkSource(old, endpoints, key, authHeader)
+        val retained = if (old?.hasAdvancedFields == true) retainedFields(old, endpoints) else emptyMap()
         val data = channel.request("channel-save", buildJsonObject {
             if (old != null) put("channelId", old.id)
             put("name", name.trim())
             putJsonObject("endpoints") { endpoints.forEach { (k, v) -> put(k, v) } }
-            putJsonArray("models") { models.distinct().forEach { add(it) } }
+            putJsonArray("models") { ids.forEach { add(it) } }
             if (key.isNotBlank()) put("key", key)
+            if (note.isNotBlank() || old?.note?.isNotEmpty() == true) put("note", note.trim())
+            put("transport", transport)
+            put("authHeader", authHeader)
+            retained.forEach { (field, value) -> put(field, value) }
         }, 2.minutes) as? JsonObject ?: invalid()
         val id = (data["channel"] as? JsonObject)?.textField("id") ?: invalid()
         if (old != null && id != old.id) invalid()
         val result = load()
         val stored = result.rows.singleOrNull { it.id == id } ?: invalid()
-        if (stored.name != name.trim() || stored.models != models.distinct() || stored.endpoints != endpoints) invalid()
+        // The Host removes a trailing slash from each endpoint.
+        val normalized = endpoints.mapValues { it.value.removeSuffix("/") }
+        if (stored.name != name.trim() || stored.models != ids ||
+            (stored.endpoints != endpoints && stored.endpoints != normalized) ||
+            stored.note != note.trim() || stored.transport != transport || stored.authHeader != authHeader) invalid()
         return result
     }
 }
