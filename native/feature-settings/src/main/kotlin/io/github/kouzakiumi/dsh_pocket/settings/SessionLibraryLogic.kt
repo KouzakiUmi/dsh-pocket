@@ -1,0 +1,383 @@
+package io.github.kouzakiumi.dsh_pocket.settings
+
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionDirectory
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSearchHit
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSearchPage
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
+import io.github.kouzakiumi.dsh_pocket.core.protocol.WorkspaceSnapshot
+import io.github.kouzakiumi.dsh_pocket.core.protocol.workspaceFeed
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** Narrow seam over [SessionDirectory] and [workspaceFeed] for JVM testing. */
+internal interface SessionLibraryGateway {
+    suspend fun listSessions(): List<SessionSummary>
+    suspend fun searchSessionsPage(query: String): SessionSearchPage
+    suspend fun archiveSession(sessionId: String, stopActivity: Boolean? = null): List<String>
+    suspend fun unarchiveSession(sessionId: String): List<String>
+    fun workspaceFeed(): Flow<WorkspaceSnapshot>
+}
+
+internal class CarrierSessionLibraryGateway(
+    private val carrier: DshCarrier,
+) : SessionLibraryGateway {
+    private val directory = SessionDirectory.from(carrier)
+
+    override suspend fun listSessions(): List<SessionSummary> = directory.listSessions()
+
+    override suspend fun searchSessionsPage(query: String): SessionSearchPage =
+        directory.searchSessionsPage(query)
+
+    override suspend fun archiveSession(sessionId: String, stopActivity: Boolean?): List<String> =
+        directory.archiveSession(sessionId, stopActivity = stopActivity)
+
+    override suspend fun unarchiveSession(sessionId: String): List<String> =
+        directory.unarchiveSession(sessionId)
+
+    override fun workspaceFeed(): Flow<WorkspaceSnapshot> =
+        io.github.kouzakiumi.dsh_pocket.core.protocol.workspaceFeed(carrier)
+}
+
+/** Browse mode matching Dart `SessionSearchPage`. */
+enum class SessionLibraryFilter {
+    All,
+    Archived,
+}
+
+/** Status of the Host's optional FTS content-search query. */
+enum class SessionContentSearchStatus {
+    Idle,
+    Searching,
+    Ok,
+    Unsupported,
+    Failed,
+}
+
+/** Display row combining a session summary, archive membership, and optional search snippet. */
+data class SessionLibraryRow(
+    val session: SessionSummary,
+    val archived: Boolean,
+    val snippet: String? = null,
+)
+
+/** Immutable UI state for [SessionLibrary]. */
+data class SessionLibraryState(
+    val sessions: List<SessionSummary> = emptyList(),
+    val archivedIds: Set<String> = emptySet(),
+    val query: String = "",
+    val filter: SessionLibraryFilter = SessionLibraryFilter.All,
+    val contentHits: List<SessionSearchHit> = emptyList(),
+    val contentHasMore: Boolean = false,
+    val contentSearchStatus: SessionContentSearchStatus = SessionContentSearchStatus.Idle,
+    val loading: Boolean = false,
+    val error: String? = null,
+    val actionError: String? = null,
+    val busySessionIds: Set<String> = emptySet(),
+) {
+    /** Materialized, filtered, and ordered rows with subagents excluded and archived last. */
+    val rows: List<SessionLibraryRow>
+        get() = filterAndSortSessionRows(
+            sessions = sessions,
+            archivedIds = archivedIds,
+            query = query,
+            contentHits = contentHits,
+            filter = filter,
+        )
+}
+
+/**
+ * Matches titles instantaneously, merges remote content hits with snippets, filters out
+ * subagents (preventing cross-session confusion), and orders active rows before archived rows.
+ */
+fun filterAndSortSessionRows(
+    sessions: List<SessionSummary>,
+    archivedIds: Set<String>,
+    query: String,
+    contentHits: List<SessionSearchHit> = emptyList(),
+    filter: SessionLibraryFilter = SessionLibraryFilter.All,
+): List<SessionLibraryRow> {
+    val tokens = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    val snippetById = LinkedHashMap<String, String>()
+    for (hit in contentHits) {
+        if (hit.sessionId.isNotBlank() && !snippetById.containsKey(hit.sessionId)) {
+            snippetById[hit.sessionId] = hit.snippet
+        }
+    }
+
+    val eligible = sessions.filter { !it.isSubagent }
+    val filtered = eligible.mapNotNull { session ->
+        val archived = session.sessionId in archivedIds
+        if (filter == SessionLibraryFilter.Archived && !archived) return@mapNotNull null
+        val snippet = snippetById[session.sessionId]
+        if (tokens.isEmpty()) {
+            return@mapNotNull SessionLibraryRow(session = session, archived = archived)
+        }
+        val haystack = buildString {
+            session.title?.let { append(it).append(' ') }
+            append(session.sessionId).append(' ')
+            session.cwd?.let { append(it) }
+        }.lowercase()
+        val titleMatches = tokens.all { token -> haystack.contains(token) }
+        if (titleMatches || snippet != null) {
+            SessionLibraryRow(session = session, archived = archived, snippet = snippet)
+        } else {
+            null
+        }
+    }
+
+    return filtered.sortedWith(
+        compareBy<SessionLibraryRow> { it.archived }
+            .thenByDescending { it.session.updatedAt },
+    )
+}
+
+/**
+ * Coordinates one-shot directory loads, live `workspace/follow` archive state, debounced
+ * `session/search`, and archive/restore writes (never permanent deletion).
+ *
+ * Once [cancel] is invoked (route dispose or carrier swap), every in-flight operation is
+ * cancelled and late completions are dropped.
+ */
+internal class SessionLibraryController(
+    private val gateway: SessionLibraryGateway,
+    private val scope: CoroutineScope,
+    private val searchDebounceMs: Long = 250L,
+) {
+    private val _state = MutableStateFlow(SessionLibraryState())
+    val state: StateFlow<SessionLibraryState> = _state.asStateFlow()
+
+    @Volatile
+    private var cancelled = false
+    private var feedGeneration = 0
+    private var loadGeneration = 0
+    private var searchGeneration = 0
+    private var feedJob: Job? = null
+    private var loadJob: Job? = null
+    private var searchJob: Job? = null
+
+    fun start() {
+        if (cancelled) return
+        startFeed()
+        reload()
+    }
+
+    private fun startFeed() {
+        feedJob?.cancel()
+        val gen = ++feedGeneration
+        feedJob = scope.launch {
+            try {
+                gateway.workspaceFeed().collect { snapshot ->
+                    if (cancelled || gen != feedGeneration) return@collect
+                    _state.update { it.copy(archivedIds = snapshot.archivedIds) }
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Throwable) {
+                // Keep directory usable; explicit list/action errors surface normally.
+            }
+        }
+    }
+
+    fun reload() {
+        if (cancelled) return
+        loadJob?.cancel()
+        val gen = ++loadGeneration
+        _state.update { it.copy(loading = true, error = null) }
+        loadJob = scope.launch {
+            try {
+                val items = gateway.listSessions()
+                if (cancelled || gen != loadGeneration) return@launch
+                _state.update { it.copy(sessions = items, loading = false, error = null) }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (error: Throwable) {
+                if (cancelled || gen != loadGeneration) return@launch
+                _state.update {
+                    it.copy(
+                        loading = false,
+                        error = error.message?.takeIf { m -> m.isNotBlank() } ?: error::class.simpleName,
+                    )
+                }
+            }
+        }
+        if (feedJob?.isActive != true) {
+            startFeed()
+        }
+    }
+
+    fun setFilter(filter: SessionLibraryFilter) {
+        if (cancelled) return
+        _state.update { it.copy(filter = filter) }
+    }
+
+    fun updateQuery(query: String) {
+        if (cancelled) return
+        searchJob?.cancel()
+        val gen = ++searchGeneration
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            _state.update {
+                it.copy(
+                    query = query,
+                    contentHits = emptyList(),
+                    contentHasMore = false,
+                    contentSearchStatus = SessionContentSearchStatus.Idle,
+                )
+            }
+            return
+        }
+        _state.update {
+            it.copy(
+                query = query,
+                contentHits = emptyList(),
+                contentHasMore = false,
+                contentSearchStatus = SessionContentSearchStatus.Searching,
+            )
+        }
+        searchJob = scope.launch {
+            if (searchDebounceMs > 0L) delay(searchDebounceMs)
+            if (cancelled || gen != searchGeneration) return@launch
+            try {
+                val page = gateway.searchSessionsPage(trimmed)
+                if (cancelled || gen != searchGeneration) return@launch
+                _state.update {
+                    it.copy(
+                        contentHits = page.items,
+                        contentHasMore = page.hasMore,
+                        contentSearchStatus = SessionContentSearchStatus.Ok,
+                    )
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (error: DshRemoteException) {
+                if (cancelled || gen != searchGeneration) return@launch
+                val unsupported = error.code == "METHOD_NOT_ALLOWED" ||
+                    error.code == "gateway/invocation-unavailable" ||
+                    error.message.contains("disabled", ignoreCase = true)
+                _state.update {
+                    it.copy(
+                        contentHits = emptyList(),
+                        contentHasMore = false,
+                        contentSearchStatus = if (unsupported) {
+                            SessionContentSearchStatus.Unsupported
+                        } else {
+                            SessionContentSearchStatus.Failed
+                        },
+                    )
+                }
+            } catch (_: Throwable) {
+                if (cancelled || gen != searchGeneration) return@launch
+                _state.update {
+                    it.copy(
+                        contentHits = emptyList(),
+                        contentHasMore = false,
+                        contentSearchStatus = SessionContentSearchStatus.Failed,
+                    )
+                }
+            }
+        }
+    }
+
+    /** Archives a session (never deletes). Pass [stopActivity] = true for running sessions after confirmation. */
+    fun archive(sessionId: String, stopActivity: Boolean = false) {
+        if (cancelled) return
+        if (sessionId in _state.value.busySessionIds) return
+        _state.update {
+            it.copy(
+                busySessionIds = it.busySessionIds + sessionId,
+                actionError = null,
+            )
+        }
+        scope.launch {
+            try {
+                val updated = gateway.archiveSession(
+                    sessionId = sessionId,
+                    stopActivity = if (stopActivity) true else null,
+                )
+                if (cancelled) return@launch
+                _state.update {
+                    it.copy(
+                        archivedIds = updated.toSet(),
+                        busySessionIds = it.busySessionIds - sessionId,
+                    )
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (error: Throwable) {
+                if (cancelled) return@launch
+                _state.update {
+                    it.copy(
+                        busySessionIds = it.busySessionIds - sessionId,
+                        actionError = error.message?.takeIf { m -> m.isNotBlank() } ?: "",
+                    )
+                }
+            }
+        }
+    }
+
+    /** Restores an archived session; invokes [onRestored] only after the Host confirms it is unarchived. */
+    fun restore(sessionId: String, onRestored: (() -> Unit)? = null) {
+        if (cancelled) return
+        if (sessionId in _state.value.busySessionIds) return
+        _state.update {
+            it.copy(
+                busySessionIds = it.busySessionIds + sessionId,
+                actionError = null,
+            )
+        }
+        scope.launch {
+            try {
+                val updated = gateway.unarchiveSession(sessionId).toSet()
+                if (cancelled) return@launch
+                _state.update {
+                    it.copy(
+                        archivedIds = updated,
+                        busySessionIds = it.busySessionIds - sessionId,
+                    )
+                }
+                if (sessionId !in updated) {
+                    onRestored?.invoke()
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (error: Throwable) {
+                if (cancelled) return@launch
+                _state.update {
+                    it.copy(
+                        busySessionIds = it.busySessionIds - sessionId,
+                        actionError = error.message?.takeIf { m -> m.isNotBlank() } ?: "",
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissActionError() {
+        if (cancelled) return
+        _state.update { it.copy(actionError = null) }
+    }
+
+    fun cancel() {
+        if (cancelled) return
+        cancelled = true
+        feedGeneration += 1
+        loadGeneration += 1
+        searchGeneration += 1
+        feedJob?.cancel()
+        loadJob?.cancel()
+        searchJob?.cancel()
+        feedJob = null
+        loadJob = null
+        searchJob = null
+    }
+}
