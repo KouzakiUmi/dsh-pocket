@@ -85,8 +85,6 @@ void main() {
           diagnosticsChannelProvider.overrideWithValue(ime),
           automaticDiagnosticsProvider.overrideWithValue(automatic),
           nativeSessionStatsProvider.overrideWith((ref) async => 3),
-          nativeSessionEnabledProvider.overrideWithValue(false),
-          nativeRemoteSessionEnabledProvider.overrideWithValue(false),
         ],
       ),
     );
@@ -107,8 +105,8 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('one native diagnostics page preserves redaction and next-start reading choices', (tester) async {
-    final container = await pump(tester);
+  testWidgets('one native diagnostics page preserves redaction and active native subscription stats', (tester) async {
+    await pump(tester);
     expect(find.byType(AndroidView), findsOneWidget);
     expect(model['groups'], hasLength(7));
     expect(row('abi')['kind'], 'info');
@@ -119,17 +117,9 @@ void main() {
     for (final secret in ['private-key-test', 'runtime-credential', 'hidden-diagnostic-token']) {
       expect(model.toString(), isNot(contains(secret)));
     }
-    await emit(tester, 'native-remote-session-preference', value: 'true');
-    expect(container.read(nativeRemoteSessionPreferenceProvider), isFalse);
-    await emit(tester, 'native-session-preference');
-    expect(container.read(nativeSessionPreferenceProvider), isTrue);
-    expect(container.read(nativeSessionEnabledProvider), isFalse);
-    expect(row('native-session-preference')['value'], isTrue);
-    expect(row('native-session-status')['detail'], appL10n.nativeSessionDisabled);
-    expect(model.toString(), contains(appL10n.nativeSessionRestart));
-    await emit(tester, 'native-remote-session-preference');
-    expect(container.read(nativeRemoteSessionPreferenceProvider), isTrue);
-    expect(container.read(nativeRemoteSessionEnabledProvider), isFalse);
+    final ids = (model['groups'] as List).expand((g) => g['rows'] as List).map((r) => r['id']).toSet();
+    expect(ids, isNot(contains('native-session-preference')));
+    expect(ids, isNot(contains('native-remote-session-preference')));
   });
 
   testWidgets('IME capture needs a tap and cannot outlive its route or epoch', (tester) async {

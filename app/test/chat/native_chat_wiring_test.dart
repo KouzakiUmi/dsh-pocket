@@ -7,7 +7,6 @@ import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/native_session_bridge.dart';
 import 'package:dsh_app/state/native_session_provider.dart';
-import 'package:dsh_app/state/native_session_settings.dart';
 import 'package:dsh_app/state/notify_state.dart' show appForegroundProvider, callChatProvider;
 import 'package:dsh_app/state/run_pulse.dart';
 import 'package:dsh_app/state/sessions_state.dart';
@@ -19,7 +18,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../packages/dsh_client/test/support/fake_dsh.dart';
 import 'support/session_sync_host.dart';
@@ -43,6 +41,7 @@ class _NativeChannel {
   bool rejectNextClose = false;
   bool rejectNextSync = false;
   String? historyError;
+  String? chunkedHistory;
   bool awaitingSnapshot = false;
   bool authPaused = false;
   Map<String, Object?>? _syncResult;
@@ -142,6 +141,21 @@ class _NativeChannel {
           return true;
         case 'history':
           if (historyError case final code?) throw PlatformException(code: code, message: 'History page unavailable');
+          if (chunkedHistory case final text?) {
+            final offset = args['offset'] as int? ?? 0;
+            final end = (offset + 128 * 1024).clamp(0, text.length).toInt();
+            return {
+              'generation': _generation,
+              'registration': args['registration'],
+              'session': args['session'],
+              'beforeSeq': args['beforeSeq'],
+              'transfer': 'history-a',
+              'offset': offset,
+              'chunk': text.substring(offset, end),
+              'done': end == text.length,
+              'hasMore': true,
+            };
+          }
           final result = {
             'generation': _generation,
             'registration': args['registration'],
@@ -381,8 +395,6 @@ class _Harness {
     required bool supportsNativeSession,
     bool activate = false,
     Map<String, Object?>? initialSync,
-    bool? nativeEnabled,
-    bool? remoteEnabled,
     HostRef? activeHost,
     HostKind connectionKind = HostKind.local,
     bool isLocal = true,
@@ -437,8 +449,6 @@ class _Harness {
         activeHostProvider.overrideWith(() => _LocalHost(activeHost ?? HostRef.local)),
         currentSessionProvider.overrideWith(_SelectedSession.new),
         nativeSessionBridgeProvider.overrideWithValue(bridge),
-        if (nativeEnabled != null) nativeSessionEnabledProvider.overrideWithValue(nativeEnabled),
-        if (remoteEnabled != null) nativeRemoteSessionEnabledProvider.overrideWithValue(remoteEnabled),
       ];
       final hostConnection = HostConnection(
         client: client,
@@ -468,8 +478,7 @@ class _Harness {
       if (channel.deferFirstPublication) {
         await waitSync(() => channel.hasActiveRegistration, 'native registration');
       } else {
-        final localEnabled = nativeEnabled ?? NativeSessionBridge.enabled;
-        await harness.ready(native: supportsNativeSession && (localEnabled || (remoteEnabled ?? false)));
+        await harness.ready(native: supportsNativeSession);
       }
       return harness;
     } catch (_) {
@@ -824,14 +833,11 @@ void main() {
     timeline = [];
     nativeChannel = _NativeChannel(timeline.add)..install();
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
-    NativeSessionFallbackCircuit.reset();
-    SharedPreferences.setMockInitialValues({});
   });
 
   tearDown(() {
     nativeChannel.uninstall();
     debugDefaultTargetPlatformOverride = null;
-    NativeSessionFallbackCircuit.reset();
   });
 
   Future<void> scenario(
@@ -839,8 +845,6 @@ void main() {
     bool supportsNativeSession = true,
     bool activate = false,
     Map<String, Object?>? initialSync,
-    bool? nativeEnabled,
-    bool? remoteEnabled,
     HostRef? activeHost,
     HostKind connectionKind = HostKind.local,
     bool isLocal = true,
@@ -856,8 +860,6 @@ void main() {
       supportsNativeSession: supportsNativeSession,
       activate: activate,
       initialSync: initialSync,
-      nativeEnabled: nativeEnabled,
-      remoteEnabled: remoteEnabled,
       activeHost: activeHost,
       connectionKind: connectionKind,
       isLocal: isLocal,
@@ -888,89 +890,8 @@ void main() {
     );
   });
 
-  test('the build flag selects exactly one main follow for the local engine', () async {
-    // Exercise the unoverridden provider with both build defaults.
-    await scenario((h) async {
-      final enabled = NativeSessionBridge.enabled;
-      await h.ready(native: enabled);
-      await h.settle();
-      if (enabled) {
-        expect(nativeChannel.openCalls, hasLength(1));
-        expect(h.primaryFollows, isEmpty);
-      } else {
-        expect(nativeChannel.calls, isEmpty);
-        expect(h.primaryFollows, hasLength(1));
-        expect(h.client.primarySnapshots, 1);
-      }
-    });
-  });
-
-  for (final saved in <bool?>[null, false, true]) {
-    test('local cold start selects one reader with saved preference $saved', () async {
-      SharedPreferences.setMockInitialValues({'nativeSession.enabled': ?saved});
-      final local = await loadNativeSessionEnabled();
-      final remote = await loadNativeRemoteSessionEnabled();
-      expect(local, saved ?? const bool.fromEnvironment('DSH_NATIVE_SESSION'));
-      expect(remote, isFalse);
-      await scenario(
-        (h) async {
-          expect(h.container.read(nativeSessionEnabledProvider), local);
-          expect(h.container.read(nativeRemoteSessionEnabledProvider), isFalse);
-          await h.ready(native: local);
-          await h.settle();
-          if (!local) {
-            _expectDartOnly(h, nativeChannel);
-            return;
-          }
-          expect(nativeChannel.openCalls, hasLength(1));
-          expect(nativeChannel.syncCalls.single.arguments['baseline'], isTrue);
-          expect(nativeChannel.hasActiveRegistration, isTrue);
-          expect(h.primaryFollows, isEmpty);
-          expect(h.state.usingNativeSession, isTrue);
-          _expectNoDualTransport(h);
-        },
-        nativeEnabled: local,
-        remoteEnabled: remote,
-      );
-    });
-  }
-
-  test('an SSH cold start does not inherit the local build default', () async {
-    SharedPreferences.setMockInitialValues({'nativeSession.enabled': true});
-    await scenario(
-      (h) async {
-        expect(h.container.read(nativeSessionEnabledProvider), isTrue);
-        expect(h.container.read(nativeRemoteSessionEnabledProvider), isFalse);
-        await h.ready(native: false);
-        await h.settle();
-        _expectDartOnly(h, nativeChannel);
-      },
-      activeHost: HostRef.ssh('ssh-a'),
-      connectionKind: HostKind.ssh,
-      isLocal: false,
-      hostId: 'ssh-a',
-      hostHeader: '127.0.0.1:2222',
-      nativeEnabled: await loadNativeSessionEnabled(),
-      remoteEnabled: await loadNativeRemoteSessionEnabled(),
-    );
-  });
-
-  group('user native read switch', () {
-    test('explicit off keeps the local engine on Dart in either build default', () async {
-      await scenario((h) async {
-        await h.ready(native: false);
-        await h.settle();
-        expect(nativeChannel.calls, isEmpty);
-        expect(h.primaryFollows, hasLength(1));
-        expect(h.client.primarySnapshots, 1);
-        expect(h.container.read(activeHostProvider), HostRef.local);
-        expect(h.state.usingNativeSession, isFalse);
-        expect(h.state.copyWith(notice: 'probe').usingNativeSession, isFalse);
-        _expectNoDualTransport(h);
-      }, nativeEnabled: false);
-    });
-
-    test('explicit on opens exactly one native read for an eligible local engine', () async {
+  group('default native read eligibility', () {
+    test('eligible local engine opens exactly one native read by default', () async {
       await scenario(
         (h) async {
           await h.ready(native: true);
@@ -988,11 +909,10 @@ void main() {
           _expectNoDualTransport(h);
         },
         activate: true,
-        nativeEnabled: true,
       );
     });
 
-    test('explicit on still keeps an ineligible local connection on Dart', () async {
+    test('ineligible local connection stays on Dart', () async {
       await scenario(
         (h) async {
           await h.ready(native: false);
@@ -1004,11 +924,10 @@ void main() {
           _expectNoDualTransport(h);
         },
         supportsNativeSession: false,
-        nativeEnabled: true,
       );
     });
 
-    test('explicit on outside Android keeps Dart without touching native', () async {
+    test('outside Android keeps Dart without touching native', () async {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
       await scenario((h) async {
         await h.ready(native: false);
@@ -1018,7 +937,7 @@ void main() {
         expect(h.client.primarySnapshots, 1);
         expect(h.state.usingNativeSession, isFalse);
         _expectNoDualTransport(h);
-      }, nativeEnabled: true);
+      });
     });
 
     group('host eligibility matrix', () {
@@ -1029,7 +948,7 @@ void main() {
         (label: 'relay', host: HostRef.relay('relay-a')),
       ];
       for (final entry in remoteHosts) {
-        test('explicit on keeps ${entry.label} on Dart despite claimed native capability', () async {
+        test('keeps ${entry.label} on Dart despite claimed native capability', () async {
           await scenario(
             (h) async {
               await h.ready(native: false);
@@ -1042,12 +961,11 @@ void main() {
             isLocal: false,
             hostId: entry.host.id,
             hostHeader: 'forwarded.example:2222',
-            nativeEnabled: true,
           );
         });
       }
 
-      test('explicit on keeps an agents-only computer on Dart', () async {
+      test('keeps an agents-only computer on Dart', () async {
         const host = HostRef.computer('agents-only');
         await scenario(
           (h) async {
@@ -1062,7 +980,6 @@ void main() {
           hostId: host.id,
           hasDsh: false,
           hostHeader: 'forwarded.example:2222',
-          nativeEnabled: true,
         );
       });
 
@@ -1075,7 +992,6 @@ void main() {
           },
           connectionKind: HostKind.local,
           isLocal: false,
-          nativeEnabled: true,
         );
       });
 
@@ -1089,7 +1005,6 @@ void main() {
           connectionKind: HostKind.ssh,
           isLocal: true,
           hostId: 'ssh-a',
-          nativeEnabled: true,
         );
       });
 
@@ -1102,7 +1017,6 @@ void main() {
             expect(h.container.read(activeHostProvider), const HostRef.relay('stale'));
           },
           activeHost: const HostRef.relay('stale'),
-          nativeEnabled: true,
         );
       });
 
@@ -1117,7 +1031,6 @@ void main() {
           connectionKind: HostKind.relay,
           isLocal: false,
           hostId: 'stale',
-          nativeEnabled: true,
         );
       });
 
@@ -1129,7 +1042,6 @@ void main() {
             _expectDartOnly(h, nativeChannel);
           },
           wrapCarrier: true,
-          nativeEnabled: true,
         );
       });
 
@@ -1144,7 +1056,6 @@ void main() {
               await h.ready(native: false);
               _expectDartOnly(h, nativeChannel);
             },
-            nativeEnabled: true,
             hasDsh: entry.hasDsh,
             hostId: entry.id,
             hostHeader: entry.header,
@@ -1160,7 +1071,7 @@ void main() {
         (label: 'IPv6 loopback outside the approved set', build: (base) => Uri.parse('http://[::1]:${base.port}')),
       ];
       for (final entry in disguisedUris) {
-        test('explicit on rejects ${entry.label}', () async {
+        test('rejects ${entry.label}', () async {
           await scenario(
             (h) async {
               await h.ready(native: false);
@@ -1168,12 +1079,11 @@ void main() {
               _expectDartOnly(h, nativeChannel);
             },
             baseUriOverride: entry.build,
-            nativeEnabled: true,
           );
         });
       }
 
-      test('explicit on rejects non-loopback HTTP despite local native capability', () async {
+      test('rejects non-loopback HTTP despite local native capability', () async {
         await scenario(
           (h) async {
             await h.ready(native: false);
@@ -1181,11 +1091,10 @@ void main() {
             _expectDartOnly(h, nativeChannel);
           },
           baseUriOverride: (base) => base.replace(host: 'engine.example'),
-          nativeEnabled: true,
         );
       });
 
-      test('explicit on preserves native eligibility for an HTTPS local carrier', () async {
+      test('preserves native eligibility for an HTTPS local carrier', () async {
         await scenario(
           (h) async {
             await h.ready(native: true);
@@ -1199,7 +1108,6 @@ void main() {
             _expectNoDualTransport(h);
           },
           baseUriOverride: (base) => base.replace(scheme: 'https'),
-          nativeEnabled: true,
         );
       });
     });
@@ -1211,7 +1119,7 @@ void main() {
       ];
 
       for (final entry in remoteHosts) {
-        test('${entry.label} opens native only when remoteEnabled and identity match', () async {
+        test('${entry.label} opens native by default when identity matches', () async {
           await scenario(
             (h) async {
               await h.ready(native: true);
@@ -1238,60 +1146,9 @@ void main() {
             hostId: entry.host.id,
             hostHeader: '127.0.0.1:2222',
             supportsNativeSession: true,
-            nativeEnabled: false,
-            remoteEnabled: true,
-          );
-        });
-
-        test('${entry.label} stays on Dart when remoteEnabled is off and local is on', () async {
-          await scenario(
-            (h) async {
-              await h.ready(native: false);
-              await h.settle();
-              _expectDartOnly(h, nativeChannel);
-              expect(h.container.read(activeHostProvider), entry.host);
-            },
-            activeHost: entry.host,
-            connectionKind: entry.host.kind,
-            isLocal: false,
-            hostId: entry.host.id,
-            hostHeader: '127.0.0.1:2222',
-            supportsNativeSession: true,
-            nativeEnabled: true,
-            remoteEnabled: false,
           );
         });
       }
-
-      test('local engine stays on Dart when only remoteEnabled is on', () async {
-        await scenario(
-          (h) async {
-            await h.ready(native: false);
-            await h.settle();
-            _expectDartOnly(h, nativeChannel);
-            expect(h.container.read(activeHostProvider), HostRef.local);
-          },
-          supportsNativeSession: true,
-          nativeEnabled: false,
-          remoteEnabled: true,
-        );
-      });
-
-      test('local engine stays native with remoteEnabled explicitly off', () async {
-        await scenario(
-          (h) async {
-            await h.ready(native: true);
-            await h.settle();
-            expect(nativeChannel.openCalls, hasLength(1));
-            expect(h.primaryFollows, isEmpty);
-            expect(h.state.usingNativeSession, isTrue);
-            _expectNoDualTransport(h);
-          },
-          supportsNativeSession: true,
-          nativeEnabled: true,
-          remoteEnabled: false,
-        );
-      });
 
       test('remote quiet changes wait for retirement and only matching calls restore live tokens', () async {
         const host = HostRef.ssh('ssh-a');
@@ -1347,8 +1204,6 @@ void main() {
             isLocal: false,
             hostId: host.id,
             hostHeader: '127.0.0.1:2222',
-            nativeEnabled: false,
-            remoteEnabled: true,
           ),
           zoneSpecification: ZoneSpecification(
             createTimer: (self, parent, zone, duration, callback) => parent.createTimer(
@@ -1382,8 +1237,6 @@ void main() {
           isLocal: false,
           hostId: host.id,
           hostHeader: '127.0.0.1:2222',
-          nativeEnabled: false,
-          remoteEnabled: true,
         );
       });
 
@@ -1401,8 +1254,6 @@ void main() {
           hostId: 'ssh-b',
           hostHeader: '127.0.0.1:2222',
           supportsNativeSession: true,
-          nativeEnabled: false,
-          remoteEnabled: true,
         );
       });
 
@@ -1422,12 +1273,10 @@ void main() {
           hasDsh: false,
           hostHeader: '127.0.0.1:2222',
           supportsNativeSession: true,
-          nativeEnabled: false,
-          remoteEnabled: true,
         );
       });
 
-      test('relay stays on Dart even with both flags on', () async {
+      test('relay stays on Dart', () async {
         const host = HostRef.relay('relay-a');
         await scenario(
           (h) async {
@@ -1442,12 +1291,10 @@ void main() {
           hostId: host.id,
           hostHeader: '127.0.0.1:2222',
           supportsNativeSession: true,
-          nativeEnabled: true,
-          remoteEnabled: true,
         );
       });
 
-      test('thisComputer stays on Dart even with both flags on', () async {
+      test('thisComputer stays on Dart', () async {
         const host = HostRef.thisComputer;
         await scenario(
           (h) async {
@@ -1462,8 +1309,6 @@ void main() {
           hostId: host.id,
           hostHeader: '127.0.0.1:2222',
           supportsNativeSession: true,
-          nativeEnabled: true,
-          remoteEnabled: true,
         );
       });
 
@@ -1480,8 +1325,6 @@ void main() {
             isLocal: false,
             hostId: entry.host.id,
             supportsNativeSession: true,
-            nativeEnabled: false,
-            remoteEnabled: true,
           );
         });
 
@@ -1498,8 +1341,6 @@ void main() {
             hostId: entry.host.id,
             hostHeader: 'forwarded.example:2222',
             supportsNativeSession: true,
-            nativeEnabled: false,
-            remoteEnabled: true,
           );
         });
       }
@@ -1536,7 +1377,6 @@ void main() {
             _expectNoDualTransport(h);
           },
           initialSync: baseline ? sync : null,
-          nativeEnabled: true,
         );
       });
     }
@@ -1557,12 +1397,8 @@ void main() {
           expect(h.chat.isSubagentRecipient, isTrue);
           expect(h.chat.canSendInput, isFalse);
           expect(timeline.indexOf('native:close'), lessThan(timeline.indexOf('dart:session/follow')));
-          NativeSessionFallbackCircuit.record('other-a');
-          NativeSessionFallbackCircuit.record('other-b');
-          expect(NativeSessionFallbackCircuit.open, isFalse);
           _expectNoDualTransport(h);
         },
-        nativeEnabled: true,
         initialSync: initial,
       );
     });
@@ -1580,7 +1416,6 @@ void main() {
           ..['pulse'] = [
             {'attemptId': 'fresh', 'index': 0, 'time': DateTime.now().millisecondsSinceEpoch, 'units': 60},
           ],
-        nativeEnabled: true,
       );
     });
 
@@ -1600,7 +1435,7 @@ void main() {
         expect(pulse.tokensPerSecond, lessThanOrEqualTo(12));
         expect(h.primaryFollows, isEmpty);
         _expectNoDualTransport(h);
-      }, nativeEnabled: true);
+      });
     });
 
     test('a host switch waits for delayed native close before the only Dart read', () async {
@@ -1640,28 +1475,29 @@ void main() {
         expect(h.state.usingNativeSession, isFalse);
         expect(timeline.indexOf('native:close'), lessThan(timeline.indexOf('dart:session/follow')));
         _expectNoDualTransport(h);
-      }, nativeEnabled: true);
+      });
     });
 
-    test('manual resync cannot overtake a delayed fallback close', () async {
+    test('manual resync cannot overtake a delayed failure close', () async {
       await scenario((h) async {
         await h.ready(native: true);
         await h.settle();
         final gate = nativeChannel.closeGate = Completer<void>();
         final Future<bool> pendingResync;
         try {
-          // A rejected draft triggers Dart recovery while the old registration
+          // A rejected draft triggers native failure cleanup while the old registration
           // is still live. A stopped event would already retire it on Android.
           nativeChannel.syncResult = _draftOnlySync([_draftAssistant(), _draftAssistant()]);
           await nativeChannel.publish(cursor: 0);
-          await waitSync(() => nativeChannel.closeCalls.isNotEmpty, 'fallback native close');
+          await waitSync(() => nativeChannel.closeCalls.isNotEmpty, 'failure native close');
           expect(nativeChannel.hasActiveRegistration, isTrue);
           await h.settle();
           expect(h.primaryFollows, isEmpty);
 
           pendingResync = h.chat.resync();
           await h.settle();
-          expect(h.primaryFollows, isEmpty, reason: 'Manual resync must wait for fallback close');
+          expect(nativeChannel.openCalls, hasLength(1), reason: 'Manual resync must wait for failure close');
+          expect(h.primaryFollows, isEmpty, reason: 'Manual resync must wait for failure close');
           expect(h.client.primarySnapshots, 0);
         } finally {
           gate.complete();
@@ -1670,17 +1506,18 @@ void main() {
 
         expect(await pendingResync.timeout(const Duration(seconds: 4)), isTrue);
         await waitSync(
-          () => h.primaryFollows.length == 1 && h.client.primarySnapshots == 1 && h.state.controlReady,
-          'one Dart read after fallback close',
+          () => nativeChannel.openCalls.length == 2 && h.state.controlReady,
+          'native recovery after failure close',
         );
         await h.settle();
-        expect(nativeChannel.openCalls, hasLength(1));
-        expect(nativeChannel.hasActiveRegistration, isFalse);
-        expect(h.primaryFollows, hasLength(1));
-        expect(h.state.usingNativeSession, isFalse);
-        expect(timeline.indexOf('native:close'), lessThan(timeline.indexOf('dart:session/follow')));
+        expect(nativeChannel.openCalls, hasLength(2));
+        expect(nativeChannel.closeCalls, hasLength(1));
+        expect(nativeChannel.hasActiveRegistration, isTrue);
+        expect(h.primaryFollows, isEmpty);
+        expect(h.state.usingNativeSession, isTrue);
+        expect(timeline.indexOf('native:close'), lessThan(timeline.lastIndexOf('native:open')));
         _expectNoDualTransport(h);
-      }, nativeEnabled: true);
+      });
     });
 
     test('switching hosts clears the native draft even while the new host is offline', () async {
@@ -1702,7 +1539,6 @@ void main() {
           expect(nativeChannel.closeCalls, hasLength(1));
           expect(h.primaryFollows, isEmpty);
         },
-        nativeEnabled: true,
         initialSync: _baselineSync(draftItems: [_draftAssistant()]),
       );
     });
@@ -1726,32 +1562,39 @@ void main() {
         } finally {
           listener.close();
         }
-      }, nativeEnabled: true);
+      });
     });
 
-    test('a lost open reply is retired by attempt before the Dart fallback starts', () async {
+    test('a lost open reply is retired by attempt and surfaces retry without Dart fallback', () async {
       nativeChannel.deferFirstPublication = true;
       final gate = nativeChannel.openGate = Completer<void>();
       await scenario((h) async {
         try {
           final attempt = nativeChannel.openCalls.single.arguments['attempt'];
           expect(attempt, isPositive);
-          await waitSync(() => h.primaryFollows.isNotEmpty && h.state.controlReady, 'fallback after lost open');
+          await waitSync(() => h.state.streamLost, 'failure after lost open');
           expect(nativeChannel.callsNamed('abandon').single.arguments['attempt'], attempt);
           expect(nativeChannel.hasActiveRegistration, isFalse);
-          expect(timeline.indexOf('native:abandon'), lessThan(timeline.indexOf('dart:session/follow')));
+          expect(h.state.controlReady, isFalse);
+          expect(h.state.syncError, isNotNull);
+          expect(h.primaryFollows, isEmpty);
         } finally {
           gate.complete();
           nativeChannel.openGate = null;
         }
+        nativeChannel.deferFirstPublication = false;
+        expect(await h.chat.resync().timeout(const Duration(seconds: 4)), isTrue);
         await h.settle();
-        expect(h.primaryFollows, hasLength(1));
-        expect(h.state.usingNativeSession, isFalse);
+        expect(nativeChannel.openCalls, hasLength(2));
+        expect(h.primaryFollows, isEmpty);
+        expect(h.state.usingNativeSession, isTrue);
+        expect(h.state.streamLost, isFalse);
         expect(h.state.controlReady, isTrue);
-      }, nativeEnabled: true);
+        _expectNoDualTransport(h);
+      });
     });
 
-    test('unconfirmed native cleanup blocks the Dart follow until resync can retire the old holder', () async {
+    test('unconfirmed native cleanup blocks retry until resync can retire the old holder', () async {
       await scenario((h) async {
         final attempt = nativeChannel.openCalls.single.arguments['attempt'];
         nativeChannel.rejectCleanup = true;
@@ -1762,15 +1605,22 @@ void main() {
         expect(nativeChannel.closeCalls, hasLength(2));
         expect(h.primaryFollows, isEmpty);
         expect(h.state.controlReady, isFalse);
+        expect(await h.chat.resync(), isFalse);
+        expect(nativeChannel.openCalls, hasLength(1));
+        expect(h.state.streamLost, isTrue);
+        expect(h.primaryFollows, isEmpty);
         nativeChannel.rejectCleanup = false;
         expect(await h.chat.resync(), isTrue);
         await h.settle();
         expect(nativeChannel.callsNamed('abandon').map((call) => call.arguments['attempt']), everyElement(attempt));
-        expect(nativeChannel.hasActiveRegistration, isFalse);
-        expect(h.primaryFollows, hasLength(1));
+        expect(nativeChannel.hasActiveRegistration, isTrue);
+        expect(nativeChannel.openCalls, hasLength(2));
+        expect(h.primaryFollows, isEmpty);
         expect(h.state.controlReady, isTrue);
-        expect(h.state.usingNativeSession, isFalse);
-      }, nativeEnabled: true);
+        expect(h.state.streamLost, isFalse);
+        expect(h.state.usingNativeSession, isTrue);
+        _expectNoDualTransport(h);
+      });
     });
 
     Map<String, Object?> tailWithHistory() {
@@ -1812,7 +1662,6 @@ void main() {
           expect(h.state.items.whereType<AssistantChatItem>().single.key, item.key);
           expect(h.primaryFollows, isEmpty);
         },
-        nativeEnabled: true,
         initialSync: tailWithHistory(),
       );
     });
@@ -1821,29 +1670,30 @@ void main() {
       await scenario(
         (h) async {
           final registration = nativeChannel.registrationFor('S');
-          nativeChannel.historyError = 'payload_too_large';
-          final requests = <Map<String, Object?>>[];
+          final body = '文章' * 180000;
+          final event = _assistantMessage();
+          ((event['data'] as Map)['message'] as Map)['content'] = [
+            {'type': 'text', 'text': body},
+          ];
+          nativeChannel.chunkedHistory = jsonEncode([event]);
+          var requests = 0;
           h.host.handlers['session/page'] = (args) {
-            requests.add(Map<String, Object?>.from(args['request'] as Map));
-            return {
-              'ok': true,
-              'value': {
-                'records': [
-                  {'type': 'event', 'event': _assistantMessage()},
-                ],
-                'hasMore': true,
-              },
-            };
+            requests++;
+            throw StateError('Dart must not refetch native history');
           };
           await h.chat.loadOlder();
           expect(h.state.error, isNull);
           expect(h.state.loadingOlder, isFalse);
-          expect(h.state.items.whereType<AssistantChatItem>().single.text, 'durable answer');
+          expect(h.state.items.whereType<AssistantChatItem>().single.text, body);
           expect(h.state.hasMoreHistory, isTrue);
-          final request = requests.single;
-          expect((request['beforeSeq'], request['throughSeq'], request['maxMessages']), (2, 2, 1));
+          final parts = nativeChannel.callsNamed('history').map((call) => call.arguments as Map).toList();
+          expect(parts, hasLength(3));
+          expect(parts.first.containsKey('transfer'), isFalse);
+          expect(parts.skip(1).map((part) => part['transfer']), everyElement('history-a'));
+          expect(parts.skip(1).map((part) => part['offset']), [131072, 262144]);
+          expect(parts.map((part) => (part['beforeSeq'], part['throughSeq'])), everyElement((2, 2)));
 
-          nativeChannel.historyError = null;
+          nativeChannel.chunkedHistory = null;
           nativeChannel.historyResult = {
             'events': [_turnStart()['event']],
           };
@@ -1852,10 +1702,9 @@ void main() {
           expect(h.state.hasMoreHistory, isFalse);
           expect(h.state.usingNativeSession, isTrue);
           expect(nativeChannel.registrationFor('S'), registration);
-          expect(requests, hasLength(1));
+          expect(requests, 0);
           expect(h.primaryFollows, isEmpty);
         },
-        nativeEnabled: true,
         initialSync: tailWithHistory(),
       );
     });
@@ -1886,7 +1735,6 @@ void main() {
           expect(h.state.usingNativeSession, isTrue);
           _expectNoDualTransport(h);
         },
-        nativeEnabled: true,
         initialSync: tailWithHistory(),
       );
     });
@@ -1917,7 +1765,6 @@ void main() {
             expect(h.state.usingNativeSession, isTrue);
             _expectNoDualTransport(h);
           },
-          nativeEnabled: true,
           initialSync: tailWithHistory(),
         );
       });
@@ -1941,7 +1788,6 @@ void main() {
           expect(h.state.error, isNull);
           expect(h.state.controlReady, isTrue);
         },
-        nativeEnabled: true,
         initialSync: tailWithHistory(),
       );
     });
@@ -1974,7 +1820,6 @@ void main() {
           expect(nativeChannel.openCalls, hasLength(1));
           expect(h.primaryFollows, isEmpty);
         },
-        nativeEnabled: true,
         initialSync: tailWithHistory(),
       );
     });
@@ -2040,7 +1885,6 @@ void main() {
         expect(nativeChannel.openCalls, hasLength(1));
         expect(nativeChannel.closeCalls, isEmpty);
         expect(nativeChannel.hasActiveRegistration, isTrue);
-        expect(NativeSessionFallbackCircuit.open, isFalse);
         _expectNoDualTransport(h);
       }
 
@@ -2089,7 +1933,6 @@ void main() {
                 await waitSync(() => h.state.items.whereType<AssistantChatItem>().isNotEmpty, 'rendered rows');
                 expectLayoutRendered(h, mode);
               },
-              nativeEnabled: true,
               initialSync: initial,
             );
           });
@@ -2116,7 +1959,6 @@ void main() {
             expect(nativeChannel.closeCalls, isEmpty);
             expect(h.primaryFollows, isEmpty);
           },
-          nativeEnabled: true,
           initialSync: _baselineSync(
             cursor: 4,
             records: [
@@ -2171,7 +2013,6 @@ void main() {
           expect(_rpcCount(h, 'session/prompt'), 1);
           _expectNoDualTransport(h);
         },
-        nativeEnabled: true,
         initialSync: tailWithHistory(),
       );
     });
@@ -2261,7 +2102,6 @@ void main() {
           expect(h.state.usingNativeSession, isTrue);
           _expectNoDualTransport(h);
         },
-        nativeEnabled: true,
         initialSync: initial,
       );
     });
@@ -2286,7 +2126,6 @@ void main() {
         await body(h, prompt, forks);
         expect(_rpcCount(h, 'session/page'), pages, reason: 'A native lookup must not also read the page via Dart');
       },
-      nativeEnabled: true,
       initialSync: _promptFirstBaseline(),
     );
 
@@ -2413,7 +2252,7 @@ void main() {
         expect(h.state.usingNativeSession, isTrue);
         expect(h.primaryFollows, isEmpty);
         _expectNoDualTransport(h);
-      }, nativeEnabled: true);
+      });
     });
 
     test('manual resync retires a native registration waiting for a replacement snapshot', () async {
@@ -2432,7 +2271,7 @@ void main() {
         expect(h.state.usingNativeSession, isTrue);
         expect(h.primaryFollows, isEmpty);
         _expectNoDualTransport(h);
-      }, nativeEnabled: true);
+      });
     });
 
     test('resync may replace a registration that has not published its first snapshot', () async {
@@ -2448,7 +2287,7 @@ void main() {
         expect(nativeChannel.syncCalls.single.arguments['baseline'], isTrue);
         expect(h.state.usingNativeSession, isTrue);
         expect(h.primaryFollows, isEmpty);
-      }, nativeEnabled: true);
+      });
     });
 
     test('reopening waits for a failed sync to finish closing its registration', () async {
@@ -2476,7 +2315,7 @@ void main() {
         expect(nativeChannel.closeCalls, hasLength(1));
         expect(h.state.usingNativeSession, isTrue);
         expect(h.primaryFollows, isEmpty);
-      }, nativeEnabled: true);
+      });
     });
 
     test('a failed old tail cannot cancel the fresh baseline queued by a rebuild', () async {
@@ -2497,22 +2336,28 @@ void main() {
         expect(nativeChannel.openCalls, hasLength(1));
         expect(nativeChannel.syncCalls.last.arguments['baseline'], isTrue);
         expect(h.state.usingNativeSession, isTrue);
-      }, nativeEnabled: true);
+      });
     });
 
-    test('a transient close failure retries only the retired registration before Dart fallback', () async {
+    test('a transient close failure retries only the retired registration before reporting streamLost', () async {
       await scenario((h) async {
         final old = nativeChannel.registrationFor('S');
         nativeChannel.rejectNextClose = true;
         nativeChannel.syncResult = _draftOnlySync([_draftAssistant(), _draftAssistant()]);
         await nativeChannel.publish(cursor: 0);
-        await waitSync(() => h.primaryFollows.isNotEmpty && h.state.controlReady, 'Dart after close retry');
+        await waitSync(() => h.state.streamLost, 'streamLost after close retry');
         expect(nativeChannel.closeCalls.map((call) => call.arguments['registration']), [old, old]);
         expect(nativeChannel.hasActiveRegistration, isFalse);
-        expect(h.primaryFollows, hasLength(1));
-        expect(timeline.lastIndexOf('native:close'), lessThan(timeline.indexOf('dart:session/follow')));
+        expect(h.primaryFollows, isEmpty);
+        expect(await h.chat.resync(), isTrue);
+        await h.settle();
+        expect(nativeChannel.openCalls, hasLength(2));
+        expect(h.state.usingNativeSession, isTrue);
+        expect(h.state.controlReady, isTrue);
+        expect(h.primaryFollows, isEmpty);
+        expect(timeline.lastIndexOf('native:close'), lessThan(timeline.lastIndexOf('native:open')));
         _expectNoDualTransport(h);
-      }, nativeEnabled: true);
+      });
     });
 
     for (final opening in [false, true]) {
@@ -2546,7 +2391,7 @@ void main() {
           expect(h.state.controlReady, isTrue);
           expect(h.state.usingNativeSession, isTrue);
           expect(nativeChannel.openCalls, hasLength(2));
-        }, nativeEnabled: true);
+        });
       });
     }
 
@@ -2575,32 +2420,33 @@ void main() {
           () => h.state.items.whereType<AssistantChatItem>().any((row) => row.text == 'new registration'),
           'new registration still delivers drafts',
         );
-      }, nativeEnabled: true);
+      });
     });
 
-    test('explicit on closes native before the one Dart fallback on REFUSED', () async {
+    test('native stopped REFUSED closes native and surfaces retry without Dart fallback', () async {
       await scenario((h) async {
         await h.ready(native: true);
         await h.settle();
         expect(h.state.usingNativeSession, isTrue);
         await nativeChannel.stop(reason: 'REFUSED');
-        await waitSync(
-          () => h.primaryFollows.length == 1 && h.client.primarySnapshots == 1 && h.state.controlReady,
-          'Dart primary fallback',
-        );
+        await waitSync(() => h.state.streamLost, 'streamLost after REFUSED');
         await h.settle();
         expect(nativeChannel.openCalls, hasLength(1));
         expect(nativeChannel.closeCalls, hasLength(1));
         expect(nativeChannel.hasActiveRegistration, isFalse);
-        expect(h.primaryFollows, hasLength(1));
-        expect(h.client.primarySnapshots, 1);
-        expect(h.state.usingNativeSession, isFalse);
-        final closeAt = timeline.indexOf('native:close');
-        final followAt = timeline.indexOf('dart:session/follow');
-        expect(closeAt, greaterThanOrEqualTo(0));
-        expect(followAt, greaterThan(closeAt));
+        expect(h.state.syncError, isNotNull);
+        expect(h.state.controlReady, isFalse);
+        expect(h.primaryFollows, isEmpty);
+        expect(h.client.primarySnapshots, 0);
+        expect(await h.chat.resync(), isTrue);
+        await h.settle();
+        expect(nativeChannel.openCalls, hasLength(2));
+        expect(h.state.streamLost, isFalse);
+        expect(h.state.controlReady, isTrue);
+        expect(h.state.usingNativeSession, isTrue);
+        expect(h.primaryFollows, isEmpty);
         _expectNoDualTransport(h);
-      }, nativeEnabled: true);
+      });
     });
   });
 
@@ -2660,7 +2506,6 @@ void main() {
           expect(_rpcCount(h, 'session/prompt'), 1, reason: 'The echo must not trigger another send');
           expectNativeOnly(h);
         },
-        nativeEnabled: true,
         initialSync: _idleBaseline(),
       );
     });
@@ -2699,7 +2544,6 @@ void main() {
           expect(_rpcCount(h, 'session/prompt'), 2);
           expectNativeOnly(h);
         },
-        nativeEnabled: true,
         initialSync: _idleBaseline(),
       );
     });
@@ -2733,7 +2577,6 @@ void main() {
           expect(_rpcCount(h, 'session/prompt'), 1, reason: 'The accepted prompt is never replayed');
           expectNativeOnly(h);
         },
-        nativeEnabled: true,
         initialSync: _idleBaseline(),
       );
     });
@@ -2779,7 +2622,6 @@ void main() {
           expect(_rpcCount(h, 'session/prompt'), 1);
           expectNativeOnly(h);
         },
-        nativeEnabled: true,
         initialSync: _idleBaseline(cursor: 4, hasMore: true),
       );
     });
@@ -2825,7 +2667,6 @@ void main() {
           expect(_rpcCount(h, 'session/prompt'), 1);
           expectNativeOnly(h);
         },
-        nativeEnabled: true,
         initialSync: _idleBaseline(cursor: 4, hasMore: true),
       );
     });
@@ -2901,7 +2742,6 @@ void main() {
           expect(h.state.usingNativeSession, isTrue);
           _expectNoDualTransport(h);
         },
-        nativeEnabled: true,
         initialSync: tail(),
       );
     });
@@ -2946,7 +2786,6 @@ void main() {
           expect(_rpcCount(h, 'session/page'), 0);
           _expectNoDualTransport(h);
         },
-        nativeEnabled: true,
         initialSync: tail(),
       );
     });
@@ -2988,7 +2827,6 @@ void main() {
           expect(h.primaryFollows, isEmpty);
           _expectNoDualTransport(h);
         },
-        nativeEnabled: true,
         initialSync: tail(),
       );
     });
@@ -3021,7 +2859,6 @@ void main() {
           expect(h.primaryFollows, isEmpty);
           expect(nativeChannel.hasActiveRegistration, isFalse);
         },
-        nativeEnabled: true,
         initialSync: tail(),
       );
     });
@@ -3049,11 +2886,11 @@ void main() {
         expect(nativeChannel.calls, isEmpty);
         expect(h.state.usingNativeSession, isFalse);
         _expectNoDualTransport(h);
-      }, nativeEnabled: false);
+      }, supportsNativeSession: false);
     });
   });
 
-  group('multi-session auth fallback', () {
+  group('multi-session auth failure', () {
     test('rotating one shared cookie rebinds all native chats to the same new generation', () async {
       await scenario((h) async {
         h.container.listen(chatProvider('A'), (_, _) {});
@@ -3079,10 +2916,10 @@ void main() {
         expect(nativeChannel.closeCalls, hasLength(2));
         expect(h.primaryFollows, isEmpty);
         _expectNoDualTransport(h);
-      }, nativeEnabled: true);
+      });
     });
 
-    test('one connection-wide authRequired falls back every active session without opening the circuit', () async {
+    test('one connection-wide authRequired pauses every active session with retry and recovers on cookie rotation', () async {
       await scenario((h) async {
         const sessions = ['S', 'A', 'B'];
         for (final id in ['A', 'B']) {
@@ -3096,26 +2933,35 @@ void main() {
           'three active native sessions',
         );
         expect(nativeChannel.openCalls.map((call) => call.arguments['binding']).toSet(), hasLength(1));
-        expect(NativeSessionFallbackCircuit.open, isFalse);
 
         await nativeChannel.authRequired();
         await waitSync(
-          () =>
-              sessions.every((id) {
-                final state = h.container.read(chatProvider(id));
-                return !state.usingNativeSession && state.controlReady;
-              }) &&
-              h.primaryFollows.length == 3,
-          'three Dart fallbacks after one authRequired',
+          () => sessions.every((id) {
+            final state = h.container.read(chatProvider(id));
+            return state.streamLost && !state.controlReady;
+          }),
+          'three streamLost states after one authRequired',
         );
         await h.settle();
-        expect(NativeSessionFallbackCircuit.open, isFalse);
         expect(nativeChannel.hasActiveRegistration, isFalse);
         expect(nativeChannel.closeCalls, hasLength(3));
-        expect(h.client.primarySnapshots, 3);
-        expect(h.primaryFollows, hasLength(3));
+        expect(h.client.primarySnapshots, 0);
+        expect(h.primaryFollows, isEmpty);
+
+        final http = (h.client.carrier as DshHttpCarrier).connection;
+        http.cookie = DshCookie(name: http.cookie!.name, value: 'recovered', authority: http.authority);
+        await waitSync(
+          () =>
+              nativeChannel.openCalls.length == 6 &&
+              sessions.every((id) {
+                final state = h.container.read(chatProvider(id));
+                return state.usingNativeSession && state.controlReady && !state.streamLost;
+              }),
+          'three native recoveries after cookie rotation',
+        );
+        expect(h.primaryFollows, isEmpty);
         _expectNoDualTransport(h);
-      }, nativeEnabled: true);
+      });
     });
 
     test('replacing the client resets binding and ignores late auth from the old generation', () async {
@@ -3133,18 +2979,11 @@ void main() {
 
           await nativeChannel.authRequired();
           await waitSync(
-            () =>
-                !h.state.usingNativeSession &&
-                h.state.controlReady &&
-                h.primaryFollows.length == 1 &&
-                h.client.primarySnapshots == 1 &&
-                nativeChannel.closeCalls.length == 1,
-            'Dart fallback after authRequired',
+            () => h.state.streamLost && !h.state.controlReady && nativeChannel.closeCalls.length == 1,
+            'streamLost after authRequired',
           );
           await h.settle();
-          final oldDartFollow = h.primaryFollows.single;
-          expect(_followActive(oldDartFollow), isTrue);
-          expect(NativeSessionFallbackCircuit.open, isFalse);
+          expect(h.primaryFollows, isEmpty);
           expect(nativeChannel.hasActiveRegistration, isFalse);
 
           final connection = DshConnection(h.host.baseUri);
@@ -3172,10 +3011,10 @@ void main() {
                 nativeChannel.openCalls.length == 2 &&
                 nativeChannel.syncCalls.length == 2 &&
                 h.state.controlReady &&
+                !h.state.streamLost &&
                 h.state.usingNativeSession,
             'native baseline on replacement client',
           );
-          await waitSync(() => !_followActive(oldDartFollow), 'old Dart follow cancelled');
           await h.settle();
 
           expect(h.chat, same(oldChat));
@@ -3186,8 +3025,7 @@ void main() {
           expect(replacementOpen.arguments['cookie'], isNot(oldCookie));
           expect(nativeChannel.registrationFor('S'), isNot(oldRegistration));
           expect(nativeChannel.hasActiveRegistration, isTrue);
-          expect(h.primaryFollows.where(_followActive), isEmpty);
-          expect(NativeSessionFallbackCircuit.open, isFalse);
+          expect(h.primaryFollows, isEmpty);
           final closeAt = timeline.indexOf('native:close');
           final secondOpenAt = timeline.lastIndexOf('native:open');
           expect(closeAt, greaterThanOrEqualTo(0));
@@ -3198,35 +3036,29 @@ void main() {
           expect(nativeChannel.closeCalls, hasLength(1));
           expect(h.state.usingNativeSession, isTrue);
           expect(h.state.controlReady, isTrue);
-          expect(h.primaryFollows.where(_followActive), isEmpty);
-          expect(NativeSessionFallbackCircuit.open, isFalse);
+          expect(h.primaryFollows, isEmpty);
           _expectNoDualTransport(h);
-        }, nativeEnabled: true);
+        });
       } finally {
         await replacement?.close();
       }
     });
 
-    test('sync and late joins during the same auth pause count once before the broadcast', () async {
+    test('sync and late joins during auth pause surface retry without opening Dart follows', () async {
       await scenario((h) async {
         nativeChannel.authPaused = true;
         await nativeChannel.publish(cursor: 0);
-        await waitSync(() => !h.state.usingNativeSession && h.state.controlReady, 'sync auth fallback');
+        await waitSync(() => h.state.streamLost && !h.state.controlReady, 'sync auth failure');
         for (final id in ['A', 'B']) {
           final sub = h.container.listen(chatProvider(id), (_, _) {});
-          await waitSync(() => !sub.read().usingNativeSession && sub.read().controlReady, 'paused open fallback');
+          await waitSync(() => sub.read().streamLost && !sub.read().controlReady, 'paused open failure');
         }
-        expect(h.primaryFollows, hasLength(3));
+        expect(h.primaryFollows, isEmpty);
         expect(nativeChannel.hasActiveRegistration, isFalse);
-        expect(NativeSessionFallbackCircuit.open, isFalse);
-        NativeSessionFallbackCircuit.record('unrelated');
-        expect(NativeSessionFallbackCircuit.open, isFalse);
-        NativeSessionFallbackCircuit.record('another');
-        expect(NativeSessionFallbackCircuit.open, isTrue);
-      }, nativeEnabled: true);
+      });
     });
 
-    test('auth during the first publication wait is still one shared failure', () async {
+    test('auth during the first publication wait surfaces retry without opening Dart follows', () async {
       nativeChannel.deferFirstPublication = true;
       await scenario((h) async {
         for (final id in ['A', 'B']) {
@@ -3235,40 +3067,13 @@ void main() {
         await waitSync(() => nativeChannel.openCalls.length == 3, 'all three opens');
         await h.settle();
         await nativeChannel.authRequired();
-        await waitSync(() => h.client.primarySnapshots == 3, 'three Dart baselines');
-        expect(NativeSessionFallbackCircuit.open, isFalse);
-        expect(nativeChannel.hasActiveRegistration, isFalse);
-      }, nativeEnabled: true);
-    });
-
-    test('three independent session failures still open the fallback circuit', () async {
-      await scenario((h) async {
-        const sessions = ['S', 'A', 'B'];
-        for (final id in ['A', 'B']) {
-          h.container.listen(chatProvider(id), (_, _) {});
-        }
         await waitSync(
-          () => sessions.every((id) => h.container.read(chatProvider(id)).usingNativeSession),
-          'three active native sessions',
+          () => ['S', 'A', 'B'].every((id) => h.container.read(chatProvider(id)).streamLost),
+          'three streamLost states',
         );
-        expect(NativeSessionFallbackCircuit.open, isFalse);
-
-        for (var i = 0; i < sessions.length; i++) {
-          final id = sessions[i];
-          await nativeChannel.stop(reason: 'REFUSED', session: id);
-          await waitSync(() {
-            final state = h.container.read(chatProvider(id));
-            return !state.usingNativeSession && state.controlReady;
-          }, 'Dart fallback for $id');
-          expect(NativeSessionFallbackCircuit.open, i == sessions.length - 1);
-        }
-        await h.settle();
-        expect(NativeSessionFallbackCircuit.open, isTrue);
+        expect(h.primaryFollows, isEmpty);
         expect(nativeChannel.hasActiveRegistration, isFalse);
-        expect(h.client.primarySnapshots, 3);
-        expect(h.primaryFollows, hasLength(3));
-        _expectNoDualTransport(h);
-      }, nativeEnabled: true);
+      });
     });
   });
 
@@ -3328,7 +3133,6 @@ void main() {
         ],
         draftItems: [draft],
       ),
-      nativeEnabled: true,
     );
   });
 
@@ -3490,7 +3294,6 @@ void main() {
           expect(nativeChannel.openCalls, hasLength(1));
           expect(nativeChannel.closeCalls, isEmpty);
           expect(nativeChannel.hasActiveRegistration, isTrue);
-          expect(NativeSessionFallbackCircuit.open, isFalse);
           _expectNoDualTransport(h);
         },
         initialSync: _baselineSync(
@@ -3500,37 +3303,10 @@ void main() {
             {'type': 'event', 'event': _assistantMessage()},
           ],
         ),
-        nativeEnabled: true,
       );
     });
 
-    test('native stopped REFUSED closes native before one Dart primary fallback', () async {
-      await scenario((h) async {
-        await h.ready(native: true);
-        await h.settle();
-        expect(h.state.usingNativeSession, isTrue);
-        await nativeChannel.stop(reason: 'REFUSED');
-        await waitSync(
-          () => h.primaryFollows.length == 1 && h.client.primarySnapshots == 1 && h.state.controlReady,
-          'Dart primary fallback',
-        );
-        await h.settle();
-        expect(nativeChannel.closeCalls, hasLength(1));
-        expect(nativeChannel.hasActiveRegistration, isFalse);
-        expect(h.primaryFollows, hasLength(1));
-        expect(h.client.primarySnapshots, 1);
-        expect(h.state.usingNativeSession, isFalse);
-        final closeAt = timeline.indexOf('native:close');
-        final followAt = timeline.indexOf('dart:session/follow');
-        expect(closeAt, greaterThanOrEqualTo(0));
-        expect(followAt, greaterThan(closeAt));
-        expect(_rpcCount(h, 'session/prompt'), 0);
-        expect(_rpcCount(h, r'$events/result'), 0);
-        _expectNoDualTransport(h);
-      });
-    });
-
-    test('a send in flight during fallback is not replayed', () async {
+    test('a send in flight during native failure is not replayed', () async {
       await scenario((h) async {
         await h.ready(native: true);
         final received = Completer<void>();
@@ -3547,21 +3323,22 @@ void main() {
           await received.future.timeout(const Duration(seconds: 4));
           expect(_rpcCount(h, 'session/prompt'), 1);
           await nativeChannel.stop(reason: 'REFUSED');
-          await waitSync(
-            () => h.primaryFollows.length == 1 && h.client.primarySnapshots == 1 && h.state.controlReady,
-            'Dart fallback while prompt is in flight',
-          );
+          await waitSync(() => h.state.streamLost, 'streamLost while prompt is in flight');
           await h.settle();
-          expect(_rpcCount(h, 'session/prompt'), 1, reason: 'Fallback must not replay an accepted user action');
+          expect(h.primaryFollows, isEmpty);
+          expect(_rpcCount(h, 'session/prompt'), 1, reason: 'Failure must not replay an accepted user action');
         } finally {
           if (!release.isCompleted) release.complete();
         }
         await send.timeout(const Duration(seconds: 4));
         await h.settle();
+        expect(await h.chat.resync(), isTrue);
+        await h.settle();
         expect(_rpcCount(h, 'session/prompt'), 1);
         expect(_rpcCount(h, r'$events/result'), 0);
-        expect(nativeChannel.openCalls, hasLength(1));
+        expect(nativeChannel.openCalls, hasLength(2));
         expect(nativeChannel.closeCalls, hasLength(1));
+        expect(h.primaryFollows, isEmpty);
         _expectNoDualTransport(h);
       });
     });
@@ -3672,5 +3449,5 @@ void main() {
         _expectNoDualTransport(h);
       }, initialSync: _baselineSync(draftItems: [_draftAssistant()]));
     });
-  }, skip: !NativeSessionBridge.enabled);
+  });
 }

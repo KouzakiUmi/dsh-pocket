@@ -1,11 +1,10 @@
+import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/native_session_provider.dart';
 import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  setUp(NativeSessionFallbackCircuit.reset);
-  tearDown(NativeSessionFallbackCircuit.reset);
-
   test('cookie changes invalidate all transport readers without exposing credentials', () async {
     final http = DshConnection(Uri.parse('http://127.0.0.1:1234'));
     DshCookie cookie({String value = 'a', DateTime? expiry, String? authority}) =>
@@ -22,21 +21,23 @@ void main() {
     expect(await http.cookieChanges.isEmpty, isTrue);
   });
 
-  test('deduplicates a connection-wide failure across active sessions', () {
-    NativeSessionFallbackCircuit.recordConnection(4, 2);
-    NativeSessionFallbackCircuit.recordConnection(4, 2);
-    expect(NativeSessionFallbackCircuit.open, isFalse);
-    NativeSessionFallbackCircuit.record('one');
-    expect(NativeSessionFallbackCircuit.open, isFalse);
-    NativeSessionFallbackCircuit.record('two');
-    expect(NativeSessionFallbackCircuit.open, isTrue);
-  });
+  test('bindings stay stable for one host, client and cookie and rotate on change', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final bindings = container.read(nativeSessionBindingsProvider);
+    final httpA = DshConnection(Uri.parse('http://127.0.0.1:1234'));
+    final httpB = DshConnection(Uri.parse('http://127.0.0.1:1234'));
+    addTearDown(httpA.close);
+    addTearDown(httpB.close);
+    final clientA = DshClient(httpA);
+    final clientB = DshClient(httpB);
+    addTearDown(clientA.close);
+    addTearDown(clientB.close);
 
-  test('three independent session failures still open the circuit', () {
-    NativeSessionFallbackCircuit.record('one');
-    NativeSessionFallbackCircuit.record('two');
-    expect(NativeSessionFallbackCircuit.open, isFalse);
-    NativeSessionFallbackCircuit.record('three');
-    expect(NativeSessionFallbackCircuit.open, isTrue);
+    final first = bindings.of(HostRef.local, clientA, cookie: 'session=one');
+    expect(bindings.of(HostRef.local, clientA, cookie: 'session=one'), first);
+    expect(bindings.of(const HostRef.ssh('other'), clientA, cookie: 'session=one'), isNot(first));
+    expect(bindings.of(HostRef.local, clientB, cookie: 'session=one'), isNot(first));
+    expect(bindings.of(HostRef.local, clientA, cookie: 'session=two'), isNot(first));
   });
 }

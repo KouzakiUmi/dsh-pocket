@@ -17,6 +17,7 @@ class _BridgeChannel {
   Map<String, Object?>? rowsResult;
   Map<String, Object?>? syncResult;
   Map<String, Object?>? historyResult;
+  Map<String, Object?> Function(Map)? historyReply;
   Completer<void>? attachGate;
   Completer<void>? openGate;
   Completer<void>? statsGate;
@@ -82,7 +83,7 @@ class _BridgeChannel {
         case 'sync':
           return syncResult;
         case 'history':
-          return historyResult;
+          return historyReply?.call(args!) ?? historyResult;
       }
       return null;
     });
@@ -104,10 +105,6 @@ void main() {
 
   setUp(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(_channel, null);
-  });
-
-  test('native session bridge follows the compile-time switch', () {
-    expect(NativeSessionBridge.enabled, const bool.fromEnvironment('DSH_NATIVE_SESSION'));
   });
 
   test('forwards every method with the probe-compatible arguments', () async {
@@ -1476,6 +1473,40 @@ void main() {
     final outside = await page(3);
     expect((outside.events.last as AssistantMessageEvent).displayParts, isNull);
   });
+
+  for (final invalid in ['offset', 'transfer', 'registration', 'owner', 'truncated']) {
+    test('rejects a changed or incomplete history continuation ($invalid)', () async {
+      final channel = _BridgeChannel()..install();
+      final bridge = NativeSessionBridge();
+      addTearDown(bridge.dispose);
+      await bridge.attach();
+      final opened = await bridge.open(binding: 1, host: 'https://example.com', session: 'a');
+      var current = true;
+      var calls = 0;
+      channel.historyReply = (args) {
+        final last = ++calls == 2;
+        if (last && invalid == 'owner') current = false;
+        return {
+          'session': 'a',
+          'generation': opened.generation,
+          'registration': last && invalid == 'registration' ? 999 : opened.registration,
+          'beforeSeq': 4,
+          'transfer': last && invalid == 'transfer' ? 'other' : 'original',
+          'offset': last && invalid != 'offset' ? 131072 : 0,
+          'chunk': last ? (invalid == 'truncated' ? ' ' : ']') : '[${' ' * 131071}',
+          'done': last,
+          'hasMore': false,
+        };
+      };
+      await expectLater(
+        bridge.history('a', opened.registration, before: 4, through: 3, receiptLookup: true, stillCurrent: () => current),
+        invalid == 'registration' || invalid == 'owner' ? throwsStateError : throwsFormatException,
+      );
+      expect(calls, 2);
+      final args = channel.calls.last.arguments as Map;
+      expect((args['throughSeq'], args['receiptLookup'], args['transfer'], args['offset']), (3, true, 'original', 131072));
+    });
+  }
 
   test('receipt pages pin the snapshot cursor even with no records in the initial window', () async {
     final channel = _BridgeChannel()..install();

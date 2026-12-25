@@ -120,7 +120,7 @@ class NativeSessionPlugin : FlutterPlugin {
                     return
                 }
                 "history" -> {
-                    only("lifetime", "session", "registration", "beforeSeq", "throughSeq", "lookupOnly", "receiptLookup")
+                    only("lifetime", "session", "registration", "beforeSeq", "throughSeq", "lookupOnly", "receiptLookup", "transfer", "offset")
                     fun flag(key: String) = if (args?.containsKey(key) == true) {
                         requireNotNull(args[key] as? Boolean)
                     } else false
@@ -137,7 +137,8 @@ class NativeSessionPlugin : FlutterPlugin {
                         sessionOwner.history(
                             int("lifetime"), string("session"), int("registration"), int("beforeSeq"), int("throughSeq"),
                             mode = mode,
-                            onTooLarge = { if (pendingRows.remove(result)) payloadTooLarge(result) },
+                            transfer = optionalString("transfer"),
+                            offset = args?.get("offset")?.let { int("offset") } ?: 0,
                         ) { page ->
                             if (!pendingRows.remove(result)) return@history
                             if (page == null) result.error("history_unavailable", "History page unavailable", null)

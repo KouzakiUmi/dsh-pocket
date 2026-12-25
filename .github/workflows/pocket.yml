@@ -105,7 +105,7 @@ jobs:
             --name 'rapid changes|Pocket optional surfaces|work only from first frame|Android interface settings|Android search|ModeHome'
           run_suite update flutter test --no-pub --concurrency=2 -r expanded test/update/checker_test.dart test/update/update_delta_test.dart \
             test/update/update_http_lifecycle_test.dart test/update/update_http_redirect_timeout_test.dart
-          # Use the same session contracts with and without native reads.
+          # Session contracts run with Android native reads enabled by default.
           session_tests=(
             test/chat/native_message_menu_test.dart test/chat/dsh_ui/dsh_ui_actions_test.dart
             test/state/drawer_delete_test.dart test/plugins/native/session_drawer_actions_test.dart test/plugins/native/message_menu_plugins_test.dart
@@ -129,7 +129,7 @@ jobs:
             test/state/run_pulse_test.dart test/state/run_pulse_background_test.dart test/state/run_pulse_sampling_test.dart
             test/remote/ssh_recovery_ownership_test.dart test/remote/hosts_state_test.dart
             test/desktop/computer_link_test.dart test/desktop/paired_computer_test.dart
-            test/state/native_session_settings_test.dart test/state/native_session_stats_test.dart test/state/native_session_provider_test.dart
+            test/state/native_session_stats_test.dart test/state/native_session_provider_test.dart
             test/settings/native_session_section_test.dart test/settings/native_diagnostics_page_test.dart test/chat/native_activity_strip_test.dart
             test/chat/activation_discovery_test.dart test/chat/chat_host_approval_test.dart
             test/chat/session_sync_draft_test.dart test/chat/session_sync_network_test.dart
@@ -200,18 +200,7 @@ jobs:
             test/providers/native_model_context_test.dart
           )
           # The share panel and message menu suites also include untracked golden images.
-          run_session_tests() {
-            local label=$1
-            local -a mode=()
-            if [[ "$1" == native ]]; then mode+=(--dart-define=DSH_NATIVE_SESSION=true); fi
-            shift
-            run_suite "sessions-$label" flutter test --no-pub --concurrency=2 -r expanded "${mode[@]}" "${session_tests[@]}" "$@"
-            run_suite "message-menu-$label" flutter test --no-pub -r expanded "${mode[@]}" test/chat/message_menu_test.dart \
-              --name '^(?!.*golden:)'
-            run_suite "share-$label" flutter test --no-pub -r expanded "${mode[@]}" test/share/share_panel_test.dart \
-              --name '\[(share-history-key|share-new-selection|link-undo)\]|whole export remains usable'
-          }
-          run_session_tests default "${single_mode_tests[@]}" \
+          run_suite sessions flutter test --no-pub --concurrency=2 -r expanded "${session_tests[@]}" "${single_mode_tests[@]}" \
             test/terminal/terminal_login_link_test.dart test/agents/dsh_credential_picker_test.dart \
             test/agents/agent_uninstall_test.dart test/remote/pi_reasoning_test.dart \
             test/chat/agent_item_filter_test.dart \
@@ -254,7 +243,10 @@ jobs:
             test/runtime/runtime_logs_test.dart test/hive/hive_map_perf_test.dart \
             test/hive/hive_relay_keep_alive_test.dart test/hive/hive_permissions_test.dart test/hive/hive_permissions_ui_test.dart \
             test/hive/hive_model_test.dart test/hive/hive_idle_refresh_test.dart test/hive/hive_private_chat_test.dart test/hive/hive_timeline_test.dart
-          run_session_tests native
+          run_suite message-menu flutter test --no-pub -r expanded test/chat/message_menu_test.dart \
+            --name '^(?!.*golden:)'
+          run_suite share flutter test --no-pub -r expanded test/share/share_panel_test.dart \
+            --name '\[(share-history-key|share-new-selection|link-undo)\]|whole export remains usable'
           run_suite mcp-form flutter test --no-pub --concurrency=2 -r expanded \
             test/plugins/mcp/native_mcp_server_form_test.dart test/plugins/mcp/native_mcp_advanced_test.dart
           run_suite github flutter test --no-pub --concurrency=2 -r expanded \

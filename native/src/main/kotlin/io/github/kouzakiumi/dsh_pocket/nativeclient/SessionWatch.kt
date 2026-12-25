@@ -32,6 +32,7 @@ class SessionWatch @JvmOverloads constructor(
     private val follow = SessionFollow(sessionId)
     val transcript get() = follow.transcript
     internal val revision get() = follow.revision ?: 0
+    internal val sync get() = follow.sync
     internal val awaitingSnapshot get() = follow.sync.awaitingSnapshot
     internal val ready get() = follow.ready
     // Set on the transport queue before removal, visible to a simultaneous

@@ -1,10 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:dsh_client/dsh_client.dart'
     show AssistantDisplay, AssistantMessageEvent, HistoryPage, MessageDisplayParts, SessionLogEvent, UserMessageEvent;
 import 'package:flutter/services.dart';
 
-/// Passive native session transport for eligible local or forwarded chats. Disabled by default.
+/// Passive native session transport. Used by default for eligible Android local and forwarded main chats.
 ///
 /// Call [attach] first: it starts a fresh native lifetime, retiring whatever an
 /// earlier bridge instance (or isolate) left open. Every later call carries
@@ -15,9 +16,6 @@ class NativeSessionBridge {
   NativeSessionBridge({MethodChannel? channel}) : _channel = channel ?? const MethodChannel('dsh/native/session') {
     _channel.setMethodCallHandler(_onMethod);
   }
-
-  /// Default only for launches without an explicit device preference.
-  static const enabled = bool.fromEnvironment('DSH_NATIVE_SESSION');
 
   final MethodChannel _channel;
   final _published = StreamController<NativeSessionPublished>.broadcast();
@@ -284,6 +282,7 @@ class NativeSessionBridge {
     required int through,
     bool lookupOnly = false,
     bool receiptLookup = false,
+    bool Function()? stillCurrent,
   }) async {
     if (lookupOnly && (receiptLookup || before <= 0 || through != before)) {
       throw ArgumentError('Invalid native prompt boundary');
@@ -294,25 +293,63 @@ class NativeSessionBridge {
     }
     final life = _lifetime;
     final generation = _generation;
-    final page = await _invoke('history', {
+    final request = <String, Object?>{
       'session': session,
       'registration': registration,
       'beforeSeq': before,
       'throughSeq': through,
       if (lookupOnly) 'lookupOnly': true,
       if (receiptLookup) 'receiptLookup': true,
-    });
-    if (life != _lifetime ||
-        generation != _generation ||
-        page is! Map ||
-        page['session'] != session ||
-        _field<int>(page, 'generation') != generation ||
-        _field<int>(page, 'registration') != registration ||
-        _field<int>(page, 'beforeSeq') != before) {
-      throw StateError('Native history page changed ownership');
+    };
+    late final Map page;
+    late final List records;
+    String? transfer;
+    var offset = 0;
+    // Decode incrementally. Only the final event graph survives the transfer.
+    late final decoder = json.decoder.startChunkedConversion(
+      ChunkedConversionSink<dynamic>.withCallback((values) {
+        if (values.length != 1 || values.single is! List) throw const FormatException('Invalid history records');
+        records = values.single as List;
+      }),
+    );
+    while (true) {
+      final reply = await _invoke('history', request);
+      if (life != _lifetime ||
+          generation != _generation ||
+          stillCurrent?.call() == false ||
+          reply is! Map ||
+          reply['session'] != session ||
+          _field<int>(reply, 'generation') != generation ||
+          _field<int>(reply, 'registration') != registration ||
+          _field<int>(reply, 'beforeSeq') != before) {
+        throw StateError('Native history page changed ownership');
+      }
+      if (transfer == null && !reply.containsKey('transfer')) {
+        records = _field<List>(reply, 'events');
+        page = reply;
+        break;
+      }
+      final id = _field<String>(reply, 'transfer');
+      final chunk = _field<String>(reply, 'chunk');
+      final done = _field<bool>(reply, 'done');
+      if (id.isEmpty || id.length > 64 || (transfer != null && transfer != id) ||
+          _field<int>(reply, 'offset') != offset || reply.containsKey('events') ||
+          chunk.isEmpty || chunk.length > 192 * 1024 || offset + chunk.length > 64 * 1024 * 1024 ||
+          (!done && chunk.length < 128 * 1024)) {
+        throw const FormatException('Invalid native history continuation');
+      }
+      decoder.add(chunk);
+      if (done) {
+        decoder.close();
+        page = reply;
+        break;
+      }
+      transfer = id;
+      offset += chunk.length;
+      request['transfer'] = id;
+      request['offset'] = offset;
     }
     final more = _field<bool>(page, 'hasMore');
-    final records = _field<List>(page, 'events');
     final first = before - records.length;
     if (first < 0 || ((lookupOnly || more) && records.isEmpty)) {
       throw const FormatException('Invalid native history page sequence');
@@ -323,7 +360,9 @@ class NativeSessionBridge {
     final layouts = _messageLayout(page['messageLayout'], first: first, cursor: before - 1);
     final events = List<SessionLogEvent>.generate(records.length, (index) {
       final event = SessionLogEvent.fromJson(_eventFromMap(records[index]));
-      if (event.seq != first + index) throw const FormatException('Invalid native history page sequence');
+      if (event.seq != first + index || event.type.isEmpty) {
+        throw const FormatException('Invalid native history page sequence');
+      }
       return _projectMessage(event, display, layouts);
     }, growable: false);
     return HistoryPage(events, more);

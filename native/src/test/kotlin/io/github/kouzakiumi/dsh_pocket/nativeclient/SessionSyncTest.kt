@@ -713,6 +713,49 @@ class SessionSyncTest {
     }
 
     @Test
+    fun largeHistoryTransfersKeepLookupBoundariesAndRejectReplayedOffsets() {
+        val text = "文".repeat(8191) + "🙂" + "\"\\\n\t".repeat(85_000)
+        val wire = event(1, JSONObject().put("text", text).put("extra", JSONArray().put(JSONObject.NULL)))
+        val events = listOf(event(0), wire).map { SessionLogEvent.fromJson(it.getJSONObject("event")) }
+        val full = HistoryPage(events, hasMore = false)
+        for (mode in HistoryMode.values()) {
+            val sync = SessionSync().apply { snapshot(JSONObject()) }
+            val through = if (mode == HistoryMode.RECEIPTS) 1 else 2
+            fun next(id: String?, offset: Int, registration: Int = 3, cut: Int = through) =
+                sync.historyPart(if (id == null) full else null, mode, registration, 2, cut, id, offset)
+            val encoded = StringBuilder()
+            var part = checkNotNull(next(null, 0))
+            val id = part.first["transfer"] as String
+            while (true) {
+                assertTrue(CodecPayloadBudget.fits(part.first))
+                assertEquals(id, part.first["transfer"])
+                assertEquals(encoded.length, part.first["offset"])
+                encoded.append(part.first["chunk"] as String)
+                if (part.first["done"] == true) break
+                assertNull(part.second)
+                assertNull(next(id, encoded.length - 1))
+                assertNull(next(id, encoded.length, registration = 4))
+                assertNull(next(id, encoded.length, cut = through + 1))
+                assertNull(next("other", encoded.length))
+                part = checkNotNull(next(id, encoded.length))
+            }
+            val result = JSONArray(encoded.toString())
+            val scroll = mode == HistoryMode.SCROLLBACK
+            assertEquals(if (scroll) 1 else 2, result.length())
+            assertEquals(scroll, part.first["hasMore"])
+            assertEquals(if (scroll) events.takeLast(1) else events, checkNotNull(part.second).events)
+            val last = result.getJSONObject(result.length() - 1)
+            assertEquals(1, last.getInt("seq"))
+            assertEquals(text, last.getJSONObject("data").getString("text"))
+            assertTrue(last.getJSONObject("data").getJSONArray("extra").isNull(0))
+            assertNull(next(id, encoded.length))
+            val stale = checkNotNull(next(null, 0)).first
+            sync.snapshot(JSONObject())
+            assertNull(next(stale["transfer"] as String, (stale["chunk"] as String).length))
+        }
+    }
+
+    @Test
     fun historyCapsAssistantDisplayWhileKeepingAllRawEvents() {
         val whitelist = setOf("seq", "time", "screenLine", "isFinalAnswer")
         val events = (0..500).map { seq ->

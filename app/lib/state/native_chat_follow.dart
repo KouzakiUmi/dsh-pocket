@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:dsh_client/dsh_client.dart';
-import 'package:flutter/services.dart' show PlatformException;
 
 import 'native_session_bridge.dart';
 
@@ -45,7 +44,7 @@ class NativeChatFollow {
 
   int Function() sinceSeq = () => -1;
   void Function(NativeSessionDraft?)? onDraft;
-  void Function(Object error, StackTrace stack)? onFallback;
+  void Function(Object error, StackTrace stack)? onFailure;
 
   bool _paused = false;
   bool get paused => _paused;
@@ -69,7 +68,7 @@ class NativeChatFollow {
   NativeSessionStopped? _earlyStopped;
   Completer<void>? _ready;
   var _isOpen = false;
-  var _fallbackReported = false;
+  var _failureReported = false;
   var _lifecycle = 0;
   var _epochFresh = false;
   var _baselineReceived = false;
@@ -146,7 +145,7 @@ class NativeChatFollow {
 
     final token = Object();
     _owner = token;
-    _fallbackReported = false;
+    _failureReported = false;
     _isOpen = true;
     paused = false;
     _earlyPublished = null;
@@ -216,9 +215,9 @@ class NativeChatFollow {
     } on Object catch (error, stack) {
       if (identical(_owner, token)) {
         await _fail(token, error, stack);
-      } else if (_fallbackReported && epoch == _lifecycle) {
+      } else if (_failureReported && epoch == _lifecycle) {
         // A transport failure wakes the first-publication waiter as it shuts
-        // down. Let the original error reach onFallback before this open
+        // down. Let the original error reach onFailure before this open
         // reports that its registration was retired.
         await _retiring;
       }
@@ -249,39 +248,17 @@ class NativeChatFollow {
         bridge.generation == _generation &&
         bridge.lifetime == _lifetime;
     if (registration == null || !current()) throw StateError('Native history is not ready');
-    try {
-      final page = await bridge.history(
-        sessionId,
-        registration,
-        before: before,
-        through: through,
-        lookupOnly: lookupOnly,
-        receiptLookup: receiptLookup,
-      );
-      if (!current()) throw StateError('Native history request was retired');
-      return page;
-    } on PlatformException catch (error) {
-      if (error.code != 'payload_too_large' || !current() || client.subagentRoute(sessionId) != null) rethrow;
-      // A single large record cannot be split. Read just that message over
-      // the existing RPC connection, without restarting the live subscription.
-      // Read-only lookups must retain their original fork/receipt boundaries.
-      final page = lookupOnly
-          ? await client.history(sessionId, throughSeq: before - 1, turnWindow: const TurnWindow(4, 2))
-          : await client.history(
-              sessionId,
-              throughSeq: through,
-              beforeSeq: before,
-              maxMessages: receiptLookup ? 500 : 1,
-            );
-      if (!current() || client.subagentRoute(sessionId) != null) throw StateError('History owner changed');
-      final first = before - page.events.length;
-      if (first < 0 || page.events.isEmpty) throw const FormatException('Missing history prefix');
-      for (var i = 0; i < page.events.length; i++) {
-        final event = page.events[i];
-        if (event.seq != first + i || event.type.isEmpty) throw const FormatException('Invalid history sequence');
-      }
-      return page;
-    }
+    bool ownsHistory() => current() && client.subagentRoute(sessionId) == null;
+    if (!ownsHistory()) throw StateError('History owner changed');
+    return bridge.history(
+      sessionId,
+      registration,
+      before: before,
+      through: through,
+      lookupOnly: lookupOnly,
+      receiptLookup: receiptLookup,
+      stillCurrent: ownsHistory,
+    );
   }
 
   Future<void> rebaseline({bool immediate = true}) async {
@@ -544,15 +521,15 @@ class NativeChatFollow {
   }
 
   Future<void> _fail(Object token, Object error, StackTrace stack) async {
-    if (!identical(_owner, token) || _fallbackReported) return;
-    _fallbackReported = true;
+    if (!identical(_owner, token) || _failureReported) return;
+    _failureReported = true;
     final lifecycle = _lifecycle;
     await _shutdown(completeSync: false);
     if (lifecycle != _lifecycle) return;
     try {
-      onFallback?.call(error, stack);
+      onFailure?.call(error, stack);
     } on Object {
-      // Fallback is diagnostic; cleanup and the original failure remain primary.
+      // Failure reporting is diagnostic; cleanup and the original failure remain primary.
     }
   }
 

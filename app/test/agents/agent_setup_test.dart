@@ -437,7 +437,7 @@ void main() {
       expect(offerAgentSignIn(configured), id == 'acp:kiro', reason: '$id with unknown account status');
       expect(
         agentSignInSummary(appL10n, configured).text,
-        id == 'acp:kiro' || id == 'acp:agy' || id == 'acp:perch' || id == 'acp:devin'
+        id == 'acp:kiro' || id == 'acp:agy'
             ? appL10n.agentSignInUnknown
             : appL10n.agentCliConfigured,
       );

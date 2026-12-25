@@ -264,10 +264,11 @@ class SessionOwner(
     fun history(
         life: Int, session: String, registration: Int, before: Int, through: Int,
         mode: HistoryMode = HistoryMode.SCROLLBACK,
-        onTooLarge: (() -> Unit)? = null,
+        transfer: String? = null, offset: Int = 0,
         onHistory: (Map<String, Any?>?) -> Unit,
     ) {
         require(session.isNotBlank() && registration > 0)
+        require(if (transfer == null) offset == 0 else transfer.isNotBlank() && offset > 0)
         when (mode) {
             HistoryMode.SCROLLBACK -> require(before >= 0 && through >= before)
             HistoryMode.FORK -> require(before > 0 && before == through)
@@ -285,26 +286,33 @@ class SessionOwner(
                     live(life, source) && foreground && !paused && subscription == epoch &&
                         sessions[session] === holder && holder.id == registration
                 }
-                reader.history(watch, before, through, mode) { received ->
-                    val accepted = received?.takeIf { current() }
-                    val page = accepted?.let { SessionSync.historyWindow(it, mode, session) }
-                    val result = if (page != null) {
+                fun project(received: HistoryPage?) {
+                    if (!current() || watch.awaitingSnapshot || (received == null && transfer == null)) {
+                        deliver { onHistory(null) }
+                        return
+                    }
+                    if (transfer == null) watch.sync.clearHistory(mode)
+                    val window = received?.let { SessionSync.historyWindow(it, mode, session) }
+                    val response = if (window != null) SessionSync.history(window) to window
+                    else watch.sync.historyPart(received, mode, registration, before, through, transfer, offset)
+                    val result = response?.first?.let {
                         linkedMapOf<String, Any?>(
                             "generation" to source, "session" to session, "registration" to registration,
                             "beforeSeq" to before,
-                        ).apply { putAll(SessionSync.history(page)) }
-                    } else null
+                        ).apply { putAll(it) }
+                    }
+                    // Commit once, after the last part, only on the transport queue.
+                    val page = response?.second
                     if (page != null && mode == HistoryMode.SCROLLBACK && current() && watch.transcript.oldestSeq == before) {
                         watch.transcript.prependHistory(page)
                     }
-                    // Do not retain the discarded prefix in the queued UI callback.
-                    val tooLarge = accepted != null && page == null
-                    deliver {
-                        when {
-                            !current() -> onHistory(null)
-                            tooLarge && onTooLarge != null -> onTooLarge()
-                            else -> onHistory(result)
-                        }
+                    deliver { onHistory(if (current()) result else null) }
+                }
+                if (transfer == null) {
+                    reader.history(watch, before, through, mode, ::project)
+                } else {
+                    reader.readRows(watch) { readable ->
+                        if (readable === watch) project(null) else deliver { onHistory(null) }
                     }
                 }
                 return

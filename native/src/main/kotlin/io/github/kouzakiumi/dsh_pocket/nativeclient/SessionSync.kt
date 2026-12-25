@@ -13,6 +13,7 @@ internal class SessionSync {
 
     private val entries = ArrayDeque<Entry>()
     private val pulse = SessionPulse()
+    private val transfers = mutableMapOf<HistoryMode, HistoryTransfer>()
     private var bytes = 0L
     private var template: SnapshotTemplate? = null
     val awaitingSnapshot: Boolean get() = template == null
@@ -60,6 +61,7 @@ internal class SessionSync {
     }
 
     fun snapshot(frame: JSONObject) {
+        transfers.clear()
         entries.clear()
         pulse.clear()
         bytes = 0
@@ -68,6 +70,7 @@ internal class SessionSync {
     }
 
     fun retire() {
+        transfers.clear()
         entries.clear()
         pulse.clear()
         bytes = 0
@@ -175,7 +178,7 @@ internal class SessionSync {
             val wire = wire(events[index])
             val size = wire.toString().sizeWithin(remaining)
             // Keep the newest event even when it alone is oversized. The channel
-            // budget then rejects the response and Dart falls back safely.
+            // budget then rejects the response so the UI can surface an error and retry.
             if (records.isNotEmpty() && size > remaining) {
                 truncated = true
                 break
@@ -202,6 +205,37 @@ internal class SessionSync {
         .put("time", event.time)
         .put("type", event.type)
         .put("data", event.rawData ?: event.data)
+
+    /** One independent cursor per purpose. Never trim the prompt or receipt
+     * boundary. Ordinary paging only needs the newest oversized record. */
+    fun historyPart(
+        received: HistoryPage?, mode: HistoryMode, registration: Int, before: Int, through: Int,
+        transfer: String?, offset: Int,
+    ): Pair<Map<String, Any?>, HistoryPage?>? {
+        if (awaitingSnapshot) return null
+        val cursor = if (transfer == null) {
+            val full = received ?: return null
+            val page = if (mode == HistoryMode.SCROLLBACK && full.events.size > 1) {
+                HistoryPage(listOf(full.events.last()), hasMore = true)
+            } else full
+            HistoryTransfer(page, registration, before, through)
+        } else {
+            transfers[mode]?.takeIf { it.matches(registration, before, through, transfer, offset) } ?: return null
+        }
+        transfers.remove(mode)
+        val part = try {
+            cursor.next()
+        } catch (_: IllegalArgumentException) {
+            return null
+        } catch (_: org.json.JSONException) {
+            return null
+        }
+        if (part["done"] == true) return part to cursor.page
+        transfers[mode] = cursor
+        return part to null
+    }
+
+    fun clearHistory(mode: HistoryMode) { transfers.remove(mode) }
 
     companion object {
         const val MAX_EVENTS = 2048
@@ -250,10 +284,11 @@ internal class SessionSync {
 
         /** Reusable projection of one history page (`hasMore`, raw `events`,
          * and bounded optional display metadata) without folding loaded history. */
-        fun history(page: HistoryPage): Map<String, Any?> = linkedMapOf<String, Any?>(
-            "hasMore" to page.hasMore,
-            "events" to page.events.map { javaValue(it.wire) },
-        ).apply {
+        fun history(page: HistoryPage): Map<String, Any?> = historyMetadata(page).apply {
+            put("events", page.events.map { javaValue(it.wire) })
+        }
+
+        fun historyMetadata(page: HistoryPage) = linkedMapOf<String, Any?>("hasMore" to page.hasMore).apply {
             val display = assistantDisplay(page.events)
             if (display.isNotEmpty()) put("assistantDisplay", display)
             addMessageLayout(page.events, ::messageLayoutRow)

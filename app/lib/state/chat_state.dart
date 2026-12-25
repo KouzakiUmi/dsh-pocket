@@ -25,7 +25,6 @@ import 'native_draft_replay.dart';
 import 'native_live_draft.dart';
 import 'native_session_bridge.dart';
 import 'native_session_provider.dart';
-import 'native_session_settings.dart';
 import 'notify_state.dart' show appForegroundProvider, callChatProvider, chatAlertsProvider;
 import 'run_pulse.dart';
 import 'sessions_state.dart';
@@ -592,9 +591,9 @@ class ChatController extends Notifier<ChatState> {
   Future<void>? _cancelFuture;
   Future<void>? _retiringNative;
   _FollowSource? _source;
-  bool _nativeDisabled = false;
+  bool _nativeFailed = false;
+  Object? _failingNative;
   bool _nativeChildDetected = false;
-  bool _fallingBack = false;
   DshClient? _nativeClient;
   HostRef? _nativeHost;
   Timer? _flush;
@@ -695,9 +694,8 @@ class ChatController extends Notifier<ChatState> {
 
   bool _nativeEligible(DshClient client) {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return false;
-    if (_nativeDisabled || NativeSessionFallbackCircuit.open || isSubagentRecipient) return false;
+    if (isSubagentRecipient) return false;
     final active = ref.read(activeHostProvider);
-    if (!ref.read(active.isLocal ? nativeSessionEnabledProvider : nativeRemoteSessionEnabledProvider)) return false;
     final connection = _liveConnection(ref.read(activeConnectionProvider));
     if (connection == null || !connection.supportsNativeSession || !connection.hasDsh) return false;
     if (connection.kind != active.kind ||
@@ -793,22 +791,12 @@ class ChatController extends Notifier<ChatState> {
     ]);
   }
 
-  Future<void> _fallbackToDart(DshClient client, RunPulse pulse, Object error, StackTrace stack) async {
+  Future<void> _handoffSubagentToDart(DshClient client, RunPulse pulse, NativeChatFollow follow) async {
     final source = _source;
-    if (source is! _NativeSource || _fallingBack) return;
-    _fallingBack = true;
+    if (source is! _NativeSource || !identical(source.follow, follow) || _failingNative != null) return;
+    final token = _failingNative = Object();
     try {
-      _nativeDisabled = true;
-      // Authentication and a retired native lifetime are connection-wide
-      // failures. Every active follow can observe the same event, so counting
-      // each session would open the circuit after one host failure.
-      if (error is NativeSubagentSession) {
-        _nativeChildDetected = true;
-      } else if (error is NativeSessionAuthorizationRequired) {
-        NativeSessionFallbackCircuit.recordConnection(error.lifetime, error.generation);
-      } else if (error is! NativeSessionStaleLifetime) {
-        NativeSessionFallbackCircuit.record(sessionId);
-      }
+      _nativeChildDetected = true;
       _source = const _DartSource();
       final listener = _listenOwner = Object();
       _watchEnded = true;
@@ -816,16 +804,40 @@ class ChatController extends Notifier<ChatState> {
       _flush = null;
       final previousReady = _syncReady;
       _markSyncing();
-      if (error is! NativeSubagentSession) appErrorLog.record(AppErrorSource.session, error, stack);
-      await Future.wait([_cancelFollow(), _retireNative(source.follow)]);
+      await Future.wait([_cancelFollow(), _retireNative(follow)]);
       if (ref.mounted && identical(listener, _listenOwner) && identical(client, _client)) {
-        _listen(client, pulse, forceDart: true);
+        _listen(client, pulse);
       }
-      // Wake old waiters only after the replacement Dart listener and its
-      // readiness future exist; waitForSync follows the listener change.
       if (!previousReady.isCompleted) previousReady.complete(false);
     } finally {
-      _fallingBack = false;
+      if (identical(_failingNative, token)) _failingNative = null;
+    }
+  }
+
+  Future<void> _failNative(DshClient client, NativeChatFollow follow, Object error, StackTrace stack) async {
+    if (error is NativeSubagentSession) {
+      await _handoffSubagentToDart(client, ref.read(runPulseProvider(sessionId)), follow);
+      return;
+    }
+    final source = _source;
+    if (source is! _NativeSource || !identical(source.follow, follow) || _failingNative != null) return;
+    final token = _failingNative = Object();
+    try {
+      _nativeFailed = true;
+      _watchEnded = true;
+      final listener = _listenOwner = Object();
+      _flush?.cancel();
+      _flush = null;
+      _markSyncing();
+      if (!_syncReady.isCompleted) _syncReady.complete(false);
+      appErrorLog.record(AppErrorSource.session, error, stack);
+      await Future.wait([_cancelFollow(), _retireNative(follow)]);
+      if (ref.mounted && identical(listener, _listenOwner) && identical(client, _client)) {
+        final message = chatErrorText(error, action: appL10n.stateChatSyncInterrupted);
+        state = state.copyWith(error: message, syncError: message, streamLost: true, loading: false);
+      }
+    } finally {
+      if (identical(_failingNative, token)) _failingNative = null;
     }
   }
 
@@ -836,19 +848,19 @@ class ChatController extends Notifier<ChatState> {
     NativeSessionStopped stopped,
   ) async {
     final source = _source;
-    if (source is! _NativeSource || !identical(source.follow, follow) || _fallingBack) return;
+    if (source is! _NativeSource || !identical(source.follow, follow) || _failingNative != null) return;
     if (stopped.code == 'session/not-found') {
       await _leaveMissingNativeSession(follow);
       return;
     }
-    await _fallbackToDart(client, pulse, StateError('Native session stopped: ${stopped.reason}'), StackTrace.current);
+    await _failNative(client, follow, StateError('Native session stopped: ${stopped.reason}'), StackTrace.current);
   }
 
   Future<void> _leaveMissingNativeSession(NativeChatFollow follow) async {
     final owner = ref;
     final selection = owner.read(currentSessionProvider.notifier).selectionRevision;
-    _nativeDisabled = true;
-    _source = const _DartSource();
+    _nativeFailed = true;
+    _source = null;
     final listener = _listenOwner = Object();
     _markSyncing();
     if (!_syncReady.isCompleted) _syncReady.complete(false);
@@ -862,17 +874,17 @@ class ChatController extends Notifier<ChatState> {
 
   List<ChatItem> _chatItems() {
     final source = _source;
-    if (source is! _NativeSource) return _transcript.items;
+    if (source is! _NativeSource || _nativeFailed) return _transcript.items;
     List<ChatItem> draft;
     try {
       draft = source.follow.draftItems;
     } on StateError catch (error, stack) {
       final client = _client;
-      if (ref.mounted && client != null && !_nativeDisabled) {
-        _nativeDisabled = true;
+      if (ref.mounted && client != null && !_nativeFailed) {
+        _nativeFailed = true;
         scheduleMicrotask(() {
           if (ref.mounted && identical(client, _client)) {
-            unawaited(_fallbackToDart(client, ref.read(runPulseProvider(sessionId)), error, stack));
+            unawaited(_failNative(client, source.follow, error, stack));
           }
         });
       }
@@ -1021,7 +1033,8 @@ class ChatController extends Notifier<ChatState> {
       }),
     );
     if (!identical(_nativeClient, client) || _nativeHost != host) {
-      _nativeDisabled = false;
+      _nativeFailed = false;
+      _failingNative = null;
       _nativeChildDetected = false;
       _nativeClient = client;
       _nativeHost = host;
@@ -1123,12 +1136,11 @@ class ChatController extends Notifier<ChatState> {
     if (client.carrier case DshHttpCarrier(:final connection)
         when !kIsWeb &&
             defaultTargetPlatform == TargetPlatform.android &&
-            ref.read(host.isLocal ? nativeSessionEnabledProvider : nativeRemoteSessionEnabledProvider) &&
             ref.read(activeConnectionProvider).value!.supportsNativeSession) {
       final owner = ref;
       final changes = connection.cookieChanges.listen((_) {
         if (!owner.mounted) return;
-        _nativeDisabled = false;
+        _nativeFailed = false;
         owner.invalidateSelf();
       });
       owner.onDispose(() => unawaited(changes.cancel()));
@@ -1143,16 +1155,18 @@ class ChatController extends Notifier<ChatState> {
       final source = _source;
       if (source is _NativeSource) {
         _transcript.apply(ConnectionStateEvent(connection));
-        if (connection != DshConnectionState.connected) {
-          source.follow.paused = true;
-          _markSyncing();
-          _schedule();
-        } else {
-          source.follow.paused = false;
-          // The native subscription is independent of the Dart mux. Rebind
-          // control to a fresh baseline without opening a second native follow.
-          unawaited(source.follow.rebaseline());
-          _schedule();
+        if (!_nativeFailed) {
+          if (connection != DshConnectionState.connected) {
+            source.follow.paused = true;
+            _markSyncing();
+            _schedule();
+          } else {
+            source.follow.paused = false;
+            // The native subscription is independent of the Dart mux. Rebind
+            // control to a fresh baseline without opening a second native follow.
+            unawaited(source.follow.rebaseline());
+            _schedule();
+          }
         }
       } else if (connection != DshConnectionState.connected) {
         _markSyncing();
@@ -1269,6 +1283,10 @@ class ChatController extends Notifier<ChatState> {
     while (true) {
       if (!owner.mounted || !identical(client, _client) || isCurrent?.call() == false) return false;
       if (_canControl) return true;
+      if (_nativeFailed) {
+        state = state.copyWith(notice: appL10n.stateChatSyncRequired);
+        return false;
+      }
       final listener = _listenOwner;
       final remaining = deadline.difference(DateTime.now());
       if (remaining <= Duration.zero) {
@@ -1296,7 +1314,9 @@ class ChatController extends Notifier<ChatState> {
     final attempt = _resyncOwner = Object();
     final pulse = ref.read(runPulseProvider(sessionId));
     final source = _source;
-    final nativeFollow = source is _NativeSource && _nativeEligible(client) ? source.follow : null;
+    final nativeFollow = _nativeEligible(client)
+        ? (source is _NativeSource ? source.follow : ref.read(nativeChatFollowProvider(_nativeKey(client))))
+        : null;
     final native = nativeFollow != null;
     state = state.copyWith(resyncing: true);
     _listen(client, pulse, nativeFollow: nativeFollow, forceNativeReopen: nativeFollow != null);
@@ -1311,7 +1331,12 @@ class ChatController extends Notifier<ChatState> {
                 if (owner.mounted && identical(client, _client) && identical(listener, _listenOwner)) {
                   if (native) {
                     unawaited(
-                      _fallbackToDart(client, pulse, StateError('Native session resync timed out'), StackTrace.current),
+                      _failNative(
+                        client,
+                        nativeFollow,
+                        StateError('Native session resync timed out'),
+                        StackTrace.current,
+                      ),
                     );
                   } else {
                     _listenOwner = Object();
@@ -1348,20 +1373,21 @@ class ChatController extends Notifier<ChatState> {
     DshClient client,
     RunPulse pulse, {
     bool building = false,
-    bool forceDart = false,
     bool forceNativeReopen = false,
     NativeChatFollow? nativeFollow,
   }) {
     final listener = _listenOwner = Object();
+    _nativeFailed = false;
+    _failingNative = null;
     final follow = nativeFollow;
     // The host fixes assistantStream when the subscription opens. A quiet
     // transition must retire that holder before requesting a new baseline.
     if (follow != null && follow.quiet != _quiet) forceNativeReopen = true;
     final previous = _source;
     final _FollowSource source;
-    final reuseNative = follow != null && !forceDart && previous is _NativeSource && identical(previous.follow, follow);
-    if (follow != null && !forceDart) {
-      source = previous is _NativeSource && identical(previous.follow, follow) ? previous : _NativeSource(follow);
+    final reuseNative = follow != null && previous is _NativeSource && identical(previous.follow, follow);
+    if (follow != null) {
+      source = reuseNative ? previous : _NativeSource(follow);
     } else {
       source = const _DartSource();
     }
@@ -1510,7 +1536,7 @@ class ChatController extends Notifier<ChatState> {
           unawaited(_leaveMissingNativeSession(follow));
           return;
         }
-        unawaited(_fallbackToDart(client, pulse, e, stack));
+        unawaited(_failNative(client, follow, e, stack));
         return;
       }
       _watchEnded = true;
@@ -1531,7 +1557,7 @@ class ChatController extends Notifier<ChatState> {
     void onDone() {
       if (!current()) return;
       if (source is _NativeSource) {
-        unawaited(_fallbackToDart(client, pulse, StateError('Native chat follow ended'), StackTrace.current));
+        unawaited(_failNative(client, source.follow, StateError('Native chat follow ended'), StackTrace.current));
         return;
       }
       _watchEnded = true;
@@ -1635,8 +1661,8 @@ class ChatController extends Notifier<ChatState> {
       }
     }
 
-    follow.onFallback = (error, stack) {
-      if (current()) unawaited(_fallbackToDart(client, pulse, error, stack));
+    follow.onFailure = (error, stack) {
+      if (current()) unawaited(_failNative(client, follow, error, stack));
     };
 
     Future<void> open() async {
@@ -1653,7 +1679,7 @@ class ChatController extends Notifier<ChatState> {
         if (!current()) return;
         if (rebaselineNative) await follow.rebaseline();
       } on Object catch (error, stack) {
-        if (current()) unawaited(_fallbackToDart(client, pulse, error, stack));
+        if (current()) unawaited(_failNative(client, follow, error, stack));
       }
     }
 

@@ -15,20 +15,13 @@ void main() {
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
   test('visiting diagnostics never creates a bridge or attaches a lifetime', () async {
-    for (final (enabled, remoteEnabled) in [(false, false), (true, false), (false, true), (true, true)]) {
-      final container = ProviderContainer(
-        overrides: [
-          nativeSessionEnabledProvider.overrideWithValue(enabled),
-          nativeRemoteSessionEnabledProvider.overrideWithValue(remoteEnabled),
-        ],
-      );
-      addTearDown(container.dispose);
-      expect(await container.read(nativeSessionStatsProvider.future), 0);
-      expect(container.exists(nativeSessionBridgeProvider), isFalse);
-    }
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    expect(await container.read(nativeSessionStatsProvider.future), 0);
+    expect(container.exists(nativeSessionBridgeProvider), isFalse);
   });
 
-  test('remote-only launches share the existing bridge subscription count', () async {
+  test('reads the live subscription count from the existing bridge', () async {
     messenger.setMockMethodCallHandler(channel, (call) async {
       if (call.method == 'attach') return {'lifetime': 1, 'generation': 2};
       if (call.method == 'stats') {
@@ -37,12 +30,7 @@ void main() {
       }
       return null;
     });
-    final container = ProviderContainer(
-      overrides: [
-        nativeSessionEnabledProvider.overrideWithValue(false),
-        nativeRemoteSessionEnabledProvider.overrideWithValue(true),
-      ],
-    );
+    final container = ProviderContainer();
     addTearDown(container.dispose);
     final bridge = container.read(nativeSessionBridgeProvider);
     await bridge.attach();
@@ -63,7 +51,7 @@ void main() {
       }
       return null;
     });
-    final container = ProviderContainer(overrides: [nativeSessionEnabledProvider.overrideWithValue(true)]);
+    final container = ProviderContainer();
     addTearDown(container.dispose);
     final bridge = container.read(nativeSessionBridgeProvider);
     Future<int?> sample(Object? reply) {
