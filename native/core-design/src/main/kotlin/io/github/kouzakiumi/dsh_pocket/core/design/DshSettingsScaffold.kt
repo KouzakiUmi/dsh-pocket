@@ -126,8 +126,8 @@ fun DshSettingsScaffold(
         ) {
             LazyColumn(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = DshSpace.readingWidth),
+                    .widthIn(max = DshSpace.readingWidth)
+                    .fillMaxWidth(),
                 contentPadding = contentPadding,
                 verticalArrangement = Arrangement.spacedBy(DshSettingsMetrics.groupGap),
                 content = content,

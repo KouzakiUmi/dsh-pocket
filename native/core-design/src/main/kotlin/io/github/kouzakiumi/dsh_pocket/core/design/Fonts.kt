@@ -250,10 +250,10 @@ object FontResolver {
 
 /** Loads bundled app fonts and theme-pack disk font files safely across API 26+. */
 object DshBundledFontLoader {
-    private const val NOTO_SANS_SC_FILE = "assets/fonts/NotoSansSC-VF.ttf"
-    private const val DSH_ICONS_FILE = "assets/fonts/DshIcons.ttf"
-    private const val JETBRAINS_MONO_FILE = "assets/fonts/JetBrainsMono-Regular.ttf"
-    private const val MAPLE_MONO_FILE = "assets/fonts/MapleMono-NF-CN-Regular.ttf"
+    private const val NOTO_SANS_SC_FILE = "NotoSansSC-VF.ttf"
+    private const val DSH_ICONS_FILE = "DshIcons.ttf"
+    private const val JETBRAINS_MONO_FILE = "JetBrainsMono-Regular.ttf"
+    private const val MAPLE_MONO_FILE = "MapleMono-NF-CN-Regular.ttf"
 
     private val familyCache = HashMap<String, FontFamily>()
 
@@ -289,7 +289,7 @@ object DshBundledFontLoader {
         if (!file.isFile || !file.canRead()) return null
         return try {
             val typeface = AndroidTypeface.createFromFile(file) ?: return null
-            FontFamily(androidx.compose.ui.text.font.Typeface(typeface))
+            FontFamily(typeface)
         } catch (_: RuntimeException) {
             null
         }
@@ -304,10 +304,8 @@ object DshBundledFontLoader {
         familyCache[family]?.let { return it }
         return try {
             val typeface = loadBundledTypeface(assets, family, assetPath)
-            FontFamily(androidx.compose.ui.text.font.Typeface(typeface)).also { familyCache[family] = it }
+            FontFamily(typeface).also { familyCache[family] = it }
         } catch (_: RuntimeException) {
-            null
-        } catch (_: IllegalArgumentException) {
             null
         }
     }

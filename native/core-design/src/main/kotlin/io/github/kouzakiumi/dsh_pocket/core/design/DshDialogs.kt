@@ -1,8 +1,5 @@
 package io.github.kouzakiumi.dsh_pocket.core.design
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -33,6 +30,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -54,6 +54,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 
 @Composable
 private fun dialogContainerColor() =
@@ -149,30 +151,27 @@ fun DshHoldToConfirmDialog(
     val scheme = MaterialTheme.colorScheme
     val colors = DshThemeTokens.colors
     val haptic = LocalHapticFeedback.current
-    val progress = remember { Animatable(0f) }
-    var holding by remember { mutableStateOf(false) }
+    var progress by remember { mutableFloatStateOf(0f) }
+    var press by remember { mutableStateOf<Any?>(null) }
+    val holding = press != null
     var fired by remember { mutableStateOf(false) }
+    val confirm by rememberUpdatedState(onConfirm)
 
-    val safeDuration = holdDurationMs.coerceAtLeast(100L)
-    LaunchedEffect(holding, enabled, safeDuration) {
-        if (holding && enabled && !fired) {
-            val remaining = ((1f - progress.value) * safeDuration).toInt().coerceAtLeast(1)
-            progress.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = remaining, easing = LinearEasing),
-            )
-            if (holding && !fired) {
+    // Every press needs the full interval, even with animations disabled or a
+    // second gesture starting before the next frame after release.
+    val gesture = press
+    LaunchedEffect(gesture, enabled, holdDurationMs) {
+        progress = 0f
+        if (gesture == null || !enabled) return@LaunchedEffect
+        val start = withFrameNanos { it }
+        val duration = holdDurationMs.coerceAtLeast(100L)
+        while (gesture === press && !fired) {
+            val elapsed = (withFrameNanos { it } - start) / 1_000_000L
+            progress = (elapsed.toFloat() / duration).coerceIn(0f, 1f)
+            if (elapsed >= duration && gesture === press && !fired) {
                 fired = true
                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                onConfirm()
-            }
-        } else if (!holding) {
-            fired = false
-            if (progress.value > 0f) {
-                progress.animateTo(
-                    targetValue = 0f,
-                    animationSpec = tween(durationMillis = 150, easing = LinearEasing),
-                )
+                confirm()
             }
         }
     }
@@ -186,7 +185,7 @@ fun DshHoldToConfirmDialog(
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            modifier = modifier.fillMaxWidth().widthIn(max = 420.dp),
+            modifier = modifier.widthIn(max = 420.dp).fillMaxWidth(),
             shape = DshThemeTokens.style.groupShape(),
             color = dialogContainerColor(),
             border = BorderStroke(DshThemeTokens.style.borderWidth, scheme.outlineVariant),
@@ -241,7 +240,7 @@ fun DshHoldToConfirmDialog(
                             .semantics(mergeDescendants = true) {
                                 role = Role.Button
                                 progressBarRangeInfo = ProgressBarRangeInfo(
-                                    current = progress.value,
+                                    current = progress,
                                     range = 0f..1f,
                                 )
                                 if (enabled) {
@@ -258,11 +257,12 @@ fun DshHoldToConfirmDialog(
                                 if (!enabled) return@pointerInput
                                 detectTapGestures(
                                     onPress = {
-                                        holding = true
+                                        fired = false
+                                        press = Any()
                                         try {
                                             tryAwaitRelease()
                                         } finally {
-                                            holding = false
+                                            press = null
                                         }
                                     },
                                 )
@@ -272,14 +272,14 @@ fun DshHoldToConfirmDialog(
                         Box(
                             modifier = Modifier
                                 .align(Alignment.CenterStart)
-                                .fillMaxWidth(progress.value.coerceIn(0f, 1f))
+                                .fillMaxWidth(progress.coerceIn(0f, 1f))
                                 .fillMaxHeight()
                                 .background(accentFill),
                         )
                         Text(
                             text = currentText,
                             style = MaterialTheme.typography.labelLarge,
-                            color = if (progress.value > 0.55f) filledContent else accentContent,
+                            color = if (progress > 0.55f) filledContent else accentContent,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = DshSpace.md),
@@ -315,11 +315,13 @@ fun DshSecretInputDialog(
     toggleVisibilityTag: String = "dsh_secret_toggle",
 ) {
     val scheme = MaterialTheme.colorScheme
-    var value by rememberSaveable(initialValue) { mutableStateOf(initialValue) }
-    var revealed by rememberSaveable { mutableStateOf(false) }
+    // Neither the secret nor its visibility belongs in saved instance state.
+    var value by remember(initialValue) { mutableStateOf(initialValue) }
+    var revealed by remember(initialValue) { mutableStateOf(false) }
     val canConfirm = allowEmpty || value.isNotEmpty()
 
     AlertDialog(
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
         onDismissRequest = onDismiss,
         modifier = modifier,
         title = {

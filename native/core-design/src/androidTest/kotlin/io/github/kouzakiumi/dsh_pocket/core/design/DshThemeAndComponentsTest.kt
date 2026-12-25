@@ -11,7 +11,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -126,6 +128,28 @@ class DshThemeAndComponentsTest {
         rule.mainClock.advanceTimeBy(200L)
         assertEquals(1, confirmed)
         rule.mainClock.autoAdvance = true
+    }
+
+    @Test
+    fun bundledFontUsesTheStandaloneAssetPath() {
+        val assets = InstrumentationRegistry.getInstrumentation().targetContext.assets
+        val font = DshBundledFontLoader.loadBundledTypeface(assets, FontResolver.FAMILY_NOTO_SANS_SC)
+        if (android.os.Build.VERSION.SDK_INT >= 28) assertEquals(400, font.weight)
+    }
+
+    @Test
+    fun secretInputIsMaskedAndEmptyAfterStateRestoration() {
+        val state = StateRestorationTester(rule)
+        state.setContent {
+            DshTheme(darkTheme = false) {
+                DshSecretInputDialog("Key", "Save", "Cancel", "Show", "Hide", {}, {})
+            }
+        }
+        rule.onNodeWithContentDescription("Show").performClick()
+        rule.onNodeWithTag("dsh_secret_input").performTextInput("temporary")
+        state.emulateSavedInstanceStateRestore()
+        rule.onNodeWithContentDescription("Show").assertIsDisplayed()
+        rule.onNodeWithText("Save").assertIsNotEnabled()
     }
 
     @Test
