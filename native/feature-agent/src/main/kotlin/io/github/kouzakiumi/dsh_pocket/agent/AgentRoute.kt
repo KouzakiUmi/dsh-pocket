@@ -45,10 +45,7 @@ internal class AgentRouteModel : ViewModel() {
             if (it.carrier === carrier && it.lang == lang) return it.controller
             it.close()
         }
-        return AgentBinding(carrier, lang, viewModelScope).also {
-            binding = it
-            it.controller.refresh()
-        }.controller
+        return AgentBinding(carrier, lang, viewModelScope).also { binding = it }.controller
     }
 
     override fun onCleared() {
@@ -83,17 +80,17 @@ fun AgentRoute(carrier: DshCarrier, strings: L10n, onBack: () -> Unit) {
 
 private fun AgentController.actions(onBack: () -> Unit) = AgentScreenActions(
     onBack = onBack,
-    onRefresh = ::refresh,
-    onNew = ::startNew,
-    onHistory = ::openHistory,
-    onCloseHistory = ::closeHistory,
-    onResume = ::resume,
-    onAttach = ::attach,
-    onLeaveChat = ::leaveChat,
-    onReconnect = ::reconnect,
-    onSend = ::send,
-    onStop = ::stop,
-    onRespond = ::respond,
-    onAnswer = ::answerQuestion,
-    onDismissNotice = ::dismissNotice,
+    onRefresh = this::refresh,
+    onNew = this::startNew,
+    onHistory = this::openHistory,
+    onCloseHistory = this::closeHistory,
+    onResume = this::resume,
+    onAttach = this::attach,
+    onLeaveChat = this::leaveChat,
+    onReconnect = this::reconnect,
+    onSend = this::send,
+    onStop = this::stop,
+    onRespond = this::respond,
+    onAnswer = this::answerQuestion,
+    onDismissNotice = this::dismissNotice,
 )
