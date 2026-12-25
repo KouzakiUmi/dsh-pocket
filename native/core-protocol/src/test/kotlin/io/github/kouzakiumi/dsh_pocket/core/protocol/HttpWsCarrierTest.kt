@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -21,7 +22,7 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
-import okio.ByteString
+import okio.ByteString.Companion.encodeUtf8
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -149,6 +150,26 @@ class HttpWsCarrierTest {
         }
     }
 
+    @Test fun forwardedHostIsPreservedAndUnavailableWritesAreNotReplayed() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0"))
+            server.enqueue(MockResponse().setResponseCode(500))
+            val carrier = HttpWsCarrier(server.url("/mount").toString(), hostHeader = "host.example:8080")
+            try {
+                carrier.call("session/send")
+                fail("expected service unavailable")
+            } catch (error: DshHttpException) {
+                assertEquals(503, error.statusCode)
+                assertEquals(1, server.requestCount)
+                val sent = server.takeRequest(5, TimeUnit.SECONDS)!!
+                assertEquals("host.example:8080", sent.getHeader("Host"))
+                assertEquals("/mount/api/session/send", sent.path)
+            } finally {
+                carrier.close()
+            }
+        }
+    }
+
     @Test fun rpcIdMismatchIsAProtocolFailure() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setBody("""
@@ -236,7 +257,7 @@ class HttpWsCarrierTest {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
-                    webSocket.send(ByteString.encodeUtf8("not-json"))
+                    webSocket.send("not-json".encodeUtf8())
                 }
             }))
             val carrier = HttpWsCarrier(server.url("/").toString())

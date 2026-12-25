@@ -1,21 +1,17 @@
 package io.github.kouzakiumi.dsh_pocket.core.protocol
 
-import java.math.BigDecimal
-import java.math.BigInteger
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 
-/**
- * Narrow boundary implemented by the legacy Dart host while native features
- * migrate. It intentionally uses ordinary maps so the app-side MethodChannel
- * codec can implement it without making `:core-protocol` depend on Flutter.
- */
+/** The app owns Dart interop. No platform codec, credentials or host selection leak into the mux. */
 interface LegacyDartGateway {
     val kind: String get() = "legacy-dart"
     val hostVersion: String? get() = null
@@ -25,7 +21,7 @@ interface LegacyDartGateway {
 
     suspend fun call(
         endpoint: String,
-        args: Map<String, Any?>,
+        args: JsonObject,
         timeout: Duration?,
     ): DshRpcResult
 
@@ -34,7 +30,7 @@ interface LegacyDartGateway {
 }
 
 /**
- * Map-framed logical link supplied by the legacy Dart side.
+ * JSON logical link supplied by the legacy Dart side.
  *
  * The gateway owns buffering between [openLink][LegacyDartGateway.openLink]
  * and [start]: any frame or loss raised in that interval must be replayed when
@@ -42,12 +38,12 @@ interface LegacyDartGateway {
  */
 interface LegacyDartMuxLink {
     fun start(
-        onFrame: (Map<String, Any?>) -> Unit,
+        onFrame: (JsonObject) -> Unit,
         onLost: (String, Throwable?) -> Unit,
     )
 
-    fun open(streamId: String, endpoint: String, payload: Map<String, Any?>)
-    fun sendItem(streamId: String, value: Any?)
+    fun open(streamId: String, endpoint: String, payload: JsonObject)
+    fun sendItem(streamId: String, value: JsonElement?)
     fun endUplink(streamId: String)
     fun cancel(streamId: String)
     suspend fun close(code: Int, reason: String)
@@ -73,12 +69,12 @@ class LegacyDartCarrierBridge(private val gateway: LegacyDartGateway) : DshCarri
         if (!allowsEndpoint(endpoint)) {
             return DshRpcResult.Error(DshRemoteException("METHOD_NOT_ALLOWED", "not on the allow-list"))
         }
-        return gateway.call(endpoint, args.toKotlinMap(), timeout)
+        return gateway.call(endpoint, args.also { it.checkDartNumbers() }, timeout)
     }
 
     override suspend fun openLink(options: DshMuxOptions): DshMuxLink {
         checkOpen()
-        val link = LegacyDartMuxLinkBridge(gateway.openLink(options), supportsUplink) { links.remove(it) }
+        val link = LegacyDartMuxLinkBridge(gateway.openLink(options), supportsUplink, gateway::allowsEndpoint) { links.remove(it) }
         links.add(link)
         if (closed.get()) {
             link.close(1001, "carrier closed")
@@ -119,23 +115,27 @@ class LegacyDartCarrierBridge(private val gateway: LegacyDartGateway) : DshCarri
 private class LegacyDartMuxLinkBridge(
     private val delegate: LegacyDartMuxLink,
     private val supportsUplink: Boolean,
+    private val allowed: (String) -> Boolean,
     private val onClosed: (LegacyDartMuxLinkBridge) -> Unit,
 ) : DshMuxLink {
     private val lock = Any()
     private var started = false
     private var closed = false
     private var lost = false
+    private var receive: DshMuxFrameHandler? = null
 
     override fun start(onFrame: DshMuxFrameHandler, onLost: DshMuxLossHandler) {
         synchronized(lock) {
             check(!started) { "DshMuxLink already started" }
             check(!closed) { "DshMuxLink is closed" }
             started = true
+            receive = onFrame
         }
         delegate.start(
             onFrame = { frame ->
-                val deliver = synchronized(lock) { !closed && !lost }
-                if (deliver) onFrame(frame.toJsonObject())
+                synchronized(lock) {
+                    if (!closed && !lost) onFrame(frame)
+                }
             },
             onLost = { message, cause ->
                 val failure = DshCarrierLostException(message.ifBlank { "legacy Dart link lost" })
@@ -157,14 +157,28 @@ private class LegacyDartMuxLinkBridge(
         checkStarted()
         require(streamId.isNotBlank())
         requireRemoteEndpoint(endpoint)
-        delegate.open(streamId, endpoint, payload.toKotlinMap())
+        if (!allowed(endpoint)) {
+            // As with the Dart mux, refuse this stream without dropping its neighbors.
+            synchronized(lock) {
+                if (!lost && !closed) receive?.invoke(buildJsonObject {
+                    put("type", "error")
+                    put("streamId", streamId)
+                    putJsonObject("error") {
+                        put("code", "METHOD_NOT_ALLOWED")
+                        put("message", "not on the allow-list")
+                    }
+                })
+            }
+            return
+        }
+        delegate.open(streamId, endpoint, payload.also { it.checkDartNumbers() })
     }
 
     override fun sendItem(streamId: String, value: JsonElement?) {
         checkStarted()
         require(streamId.isNotBlank())
         if (!supportsUplink) throw UnsupportedOperationException("carrier does not support uplink")
-        delegate.sendItem(streamId, value.toKotlinValue())
+        delegate.sendItem(streamId, value?.also { it.checkDartNumbers() })
     }
 
     override fun endUplink(streamId: String) {
@@ -183,6 +197,7 @@ private class LegacyDartMuxLinkBridge(
         val shouldClose = synchronized(lock) {
             if (closed) false else {
                 closed = true
+                receive = null
                 true
             }
         }
@@ -200,51 +215,17 @@ private class LegacyDartMuxLinkBridge(
     }
 }
 
-private fun JsonObject.toKotlinMap(): Map<String, Any?> = mapValues { (_, value) -> value.toKotlinValue() }
-
-private fun JsonElement?.toKotlinValue(): Any? = when (this) {
-    null, JsonNull -> null
-    is JsonObject -> toKotlinMap()
-    is JsonArray -> map { it.toKotlinValue() }
-    is JsonPrimitive -> when {
-        isString -> content
-        content == "true" -> true
-        content == "false" -> false
-        else -> content.toBigIntegerOrNull()?.let { number ->
-            when {
-                number >= BigInteger.valueOf(Int.MIN_VALUE.toLong()) &&
-                    number <= BigInteger.valueOf(Int.MAX_VALUE.toLong()) -> number.intValue()
-                number >= BigInteger.valueOf(Long.MIN_VALUE) &&
-                    number <= BigInteger.valueOf(Long.MAX_VALUE) -> number.longValue()
-                else -> throw DshProtocolException("legacy Dart JSON integer out of range: $content")
-            }
-        } ?: content.toDoubleOrNull()?.takeIf { it.isFinite() }
-            ?: throw DshProtocolException("invalid legacy Dart JSON number: $content")
+// Dart VM integers on this transport are signed 64-bit. Reject oversized integers
+// before serialization can round them into an apparently valid host or record id.
+private fun JsonElement.checkDartNumbers() {
+    when (this) {
+        is JsonObject -> values.forEach { it.checkDartNumbers() }
+        is JsonArray -> forEach { it.checkDartNumbers() }
+        is JsonPrimitive -> {
+            if (isString || content in setOf("true", "false", "null")) return
+            val fraction = content.any { it == '.' || it == 'e' || it == 'E' }
+            val valid = if (fraction) content.toDoubleOrNull()?.isFinite() == true else content.toLongOrNull() != null
+            if (!valid) throw DshProtocolException("Number outside the Dart transport range")
+        }
     }
-}
-
-private fun Map<String, Any?>.toJsonObject(): JsonObject = JsonObject(mapValues { (_, value) -> value.toJsonElement() })
-
-private fun Any?.toJsonElement(): JsonElement = when (this) {
-    null -> JsonNull
-    is JsonElement -> this
-    is String -> JsonPrimitive(this)
-    is Boolean -> JsonPrimitive(this)
-    is Byte -> JsonPrimitive(this)
-    is Short -> JsonPrimitive(this)
-    is Int -> JsonPrimitive(this)
-    is Long -> JsonPrimitive(this)
-    is Float -> require(isFinite()) { "JSON does not support non-finite numbers" }.let { JsonPrimitive(it) }
-    is Double -> require(isFinite()) { "JSON does not support non-finite numbers" }.let { JsonPrimitive(it) }
-    is BigInteger -> JsonPrimitive(this)
-    is BigDecimal -> JsonPrimitive(this)
-    is Map<*, *> -> {
-        val objectValue = this
-        JsonObject(objectValue.entries.associate { (key, value) ->
-            require(key is String) { "JSON object keys must be strings" }
-            key to value.toJsonElement()
-        })
-    }
-    is List<*> -> JsonArray(map { it.toJsonElement() })
-    else -> throw IllegalArgumentException("Unsupported legacy Dart JSON value: ${javaClass.name}")
 }

@@ -5,6 +5,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -36,15 +37,15 @@ class LegacyDartCarrierBridgeTest {
         assertEquals("session/list", gateway.lastEndpoint)
         assertEquals(Duration.parse("2s"), gateway.lastTimeout)
         assertEquals("1", gateway.lastArgs["limit"].toString())
-        assertEquals(true, gateway.lastArgs["enabled"])
-        assertEquals(mapOf("name" to "lemon"), gateway.lastArgs["nested"])
+        assertEquals(JsonPrimitive(true), gateway.lastArgs["enabled"])
+        assertEquals(buildJsonObject { put("name", "lemon") }, gateway.lastArgs["nested"])
 
         val link = bridge.openLink()
         val frames = LinkedBlockingQueue<JsonObject>()
         val losses = LinkedBlockingQueue<Pair<DshCarrierLostException, Throwable?>>()
         link.start({ frames.add(it) }, { failure, cause -> losses.add(failure to cause) })
 
-        gateway.link.emit(mapOf("type" to "item", "streamId" to "s1", "value" to mapOf("n" to 2)))
+        gateway.link.emit(DshWire.item("s1", buildJsonObject { put("n", 2) }))
         val frame = frames.poll(5, TimeUnit.SECONDS)!!
         assertEquals("item", frame.string("type"))
         assertEquals(2, frame["value"]!!.jsonObject["n"]!!.jsonPrimitive.content.toInt())
@@ -78,7 +79,11 @@ class LegacyDartCarrierBridgeTest {
         assertNull(gateway.lastEndpoint)
 
         val link = bridge.openLink()
-        link.start({}, { _, _ -> })
+        val refusals = mutableListOf<JsonObject>()
+        link.start({ refusals.add(it) }, { _, _ -> })
+        link.open("denied", "session/follow", buildJsonObject {})
+        assertEquals("error", refusals.single().string("type"))
+        assertEquals("denied", refusals.single().string("streamId"))
         try {
             link.sendItem("s1", JsonPrimitive(1))
             throw AssertionError("expected unsupported uplink")
@@ -114,17 +119,17 @@ class LegacyDartCarrierBridgeTest {
             put("longMax", Long.MAX_VALUE)
             put("longMin", Long.MIN_VALUE)
         })
-        assertEquals(Int.MAX_VALUE, gateway.lastArgs["intMax"])
-        assertEquals(Int.MIN_VALUE, gateway.lastArgs["intMin"])
-        assertEquals(Long.MAX_VALUE, gateway.lastArgs["longMax"])
-        assertEquals(Long.MIN_VALUE, gateway.lastArgs["longMin"])
+        assertEquals(JsonPrimitive(Int.MAX_VALUE), gateway.lastArgs["intMax"])
+        assertEquals(JsonPrimitive(Int.MIN_VALUE), gateway.lastArgs["intMin"])
+        assertEquals(JsonPrimitive(Long.MAX_VALUE), gateway.lastArgs["longMax"])
+        assertEquals(JsonPrimitive(Long.MIN_VALUE), gateway.lastArgs["longMin"])
     }
 
     @Test fun bridgeForwardsSynchronousStartEvents() = runBlocking {
         val gateway = FakeGateway()
         val bridge = LegacyDartCarrierBridge(gateway)
         val link = bridge.openLink()
-        gateway.link.frameOnStart = mapOf("type" to "item", "streamId" to "s1", "value" to 1)
+        gateway.link.frameOnStart = DshWire.item("s1", JsonPrimitive(1))
         gateway.link.lossOnStart = "early loss" to null
 
         val frames = LinkedBlockingQueue<JsonObject>()
@@ -188,7 +193,7 @@ class LegacyDartCarrierBridgeTest {
         var uplink = true
         var allowed: Set<String>? = null
         var lastEndpoint: String? = null
-        var lastArgs: Map<String, Any?> = emptyMap()
+        var lastArgs: JsonObject = buildJsonObject {}
         var lastTimeout: Duration? = null
         var closed = false
         var closeError: Throwable? = null
@@ -199,7 +204,7 @@ class LegacyDartCarrierBridgeTest {
 
         override suspend fun call(
             endpoint: String,
-            args: Map<String, Any?>,
+            args: JsonObject,
             timeout: Duration?,
         ): DshRpcResult {
             lastEndpoint = endpoint
@@ -217,18 +222,18 @@ class LegacyDartCarrierBridgeTest {
 
     private class FakeLink : LegacyDartMuxLink {
         val sent = mutableListOf<Map<String, Any?>>()
-        var frameOnStart: Map<String, Any?>? = null
+        var frameOnStart: JsonObject? = null
         var lossOnStart: Pair<String, Throwable?>? = null
         var closeCode: Int? = null
             private set
         var closeCount = 0
             private set
         var closeError: Throwable? = null
-        private var onFrame: ((Map<String, Any?>) -> Unit)? = null
+        private var onFrame: ((JsonObject) -> Unit)? = null
         private var onLost: ((String, Throwable?) -> Unit)? = null
 
         override fun start(
-            onFrame: (Map<String, Any?>) -> Unit,
+            onFrame: (JsonObject) -> Unit,
             onLost: (String, Throwable?) -> Unit,
         ) {
             this.onFrame = onFrame
@@ -237,7 +242,7 @@ class LegacyDartCarrierBridgeTest {
             lossOnStart?.let { (message, cause) -> onLost(message, cause) }
         }
 
-        fun emit(frame: Map<String, Any?>) {
+        fun emit(frame: JsonObject) {
             onFrame!!.invoke(frame)
         }
 
@@ -245,11 +250,11 @@ class LegacyDartCarrierBridgeTest {
             onLost!!.invoke(message, cause)
         }
 
-        override fun open(streamId: String, endpoint: String, payload: Map<String, Any?>) {
+        override fun open(streamId: String, endpoint: String, payload: JsonObject) {
             sent.add(mapOf("type" to "open", "streamId" to streamId, "endpoint" to endpoint, "payload" to payload))
         }
 
-        override fun sendItem(streamId: String, value: Any?) {
+        override fun sendItem(streamId: String, value: JsonElement?) {
             sent.add(mapOf("type" to "item", "streamId" to streamId, "value" to value))
         }
 

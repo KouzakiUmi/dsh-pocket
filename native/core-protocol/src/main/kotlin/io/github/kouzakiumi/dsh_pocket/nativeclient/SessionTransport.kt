@@ -1,10 +1,10 @@
 package io.github.kouzakiumi.dsh_pocket.nativeclient
 
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHost
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionWatch.Action
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionWatch.Reason
 import java.io.Closeable
 import java.io.IOException
-import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledFuture
@@ -15,7 +15,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.Call
 import okhttp3.Callback
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -43,24 +42,15 @@ class SessionTransport(
     private val onConnectionStarted: () -> Unit = {},
     private val onPageStarted: () -> Unit = {},
     private val onPageCanceled: () -> Unit = {},
-    private val hostHeader: String? = null,
+    hostHeader: String? = null,
     remotePingIntervalMs: Long = 15_000,
     remotePageTimeoutMs: Long = 120_000,
     private val onPublish: (SessionWatch) -> Unit,
 ) : Closeable {
-    private val base = baseUrl.toHttpUrl().apply {
-        require(username.isEmpty() && password.isEmpty() && query == null && fragment == null)
-        require(isHttps || host in LOOPBACK)
-        // The socket still connects to the local forwarder. Only the original
-        // login authority belongs in the HTTP and WebSocket Host headers.
-        if (hostHeader != null) {
-            require(host in LOOPBACK)
-            validateAuthority(hostHeader)
-        }
-    }
-    private var credential = cookie?.also(::validateCookie)
+    private val host = DshHost(baseUrl, hostHeader)
+    private var credential = cookie?.also(DshHost.Companion::validateCookie)
     // A loopback forwarder can lose the remote engine while remaining up locally.
-    private val directLoopback = base.host in LOOPBACK && hostHeader == null
+    private val directLoopback = host.directLoopback
     private val client = OkHttpClient.Builder()
         .followRedirects(false)
         .followSslRedirects(false)
@@ -183,7 +173,7 @@ class SessionTransport(
 
     /** Only an explicit credential refresh may restart an auth-refused connection. */
     fun resume(cookie: String) {
-        validateCookie(cookie)
+        DshHost.validateCookie(cookie)
         post {
             if (!needsAuth) return@post
             credential = cookie
@@ -243,13 +233,7 @@ class SessionTransport(
         subscriptions.values.forEach { it.clearTimers() }
     }
 
-    private fun request(path: String): Request.Builder {
-        val url = base.newBuilder().addPathSegments(path).build()
-        return Request.Builder().url(url).apply {
-            hostHeader?.let { header("Host", it) }
-            credential?.let { header("Cookie", it) }
-        }
-    }
+    private fun request(path: String): Request.Builder = host.request(path, credential)
 
     // Scrollback, forks and receipt scans must be able to progress independently.
     private data class HistoryKey(val watch: SessionWatch, val mode: HistoryMode)
@@ -499,19 +483,7 @@ class SessionTransport(
     }
 
     private companion object {
-        val LOOPBACK = setOf("127.0.0.1", "::1", "localhost")
         val JSON = "application/json; charset=utf-8".toMediaType()
         val FRAME_TYPES = setOf("item", "end", "error")
-
-        fun validateAuthority(value: String) {
-            require(value.isNotEmpty() && value.all { it in '!'..'~' && it != '%' } && !value.endsWith(':'))
-            val uri = URI.create("http://$value")
-            require(uri.rawAuthority == value && uri.rawUserInfo == null && uri.host != null)
-            require(uri.port == -1 || uri.port in 1..65535)
-        }
-
-        fun validateCookie(value: String) {
-            require(value.isNotBlank() && value.all { it in ' '..'~' }) { "Invalid session cookie header" }
-        }
     }
 }

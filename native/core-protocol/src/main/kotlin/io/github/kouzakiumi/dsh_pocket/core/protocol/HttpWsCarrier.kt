@@ -1,23 +1,20 @@
 package io.github.kouzakiumi.dsh_pocket.core.protocol
 
-import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.coroutines.resumeWith
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import okhttp3.Call
 import okhttp3.Callback
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.RequestBody
+import okio.BufferedSink
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -48,23 +45,18 @@ class HttpWsCarrier(
     override val kind: String = "http"
     override val supportsUplink: Boolean = true
 
-    private val base = baseUrl.toHttpUrl().apply {
-        require(username.isEmpty() && password.isEmpty() && query == null && fragment == null)
-        require(isHttps || host in LOOPBACK)
-        if (hostHeader != null) {
-            require(host in LOOPBACK)
-            validateAuthority(hostHeader)
-        }
-    }
-    private val credential = cookie?.also(::validateCookie)
-    private val directLoopback = base.host in LOOPBACK && hostHeader == null
+    private val host = DshHost(baseUrl, hostHeader)
+    private val credential = cookie?.also(DshHost.Companion::validateCookie)
+    private val directLoopback = host.directLoopback
     private val closed = AtomicBoolean()
     private val links = ConcurrentHashMap.newKeySet<OkHttpMuxLink>()
 
     private val client = OkHttpClient.Builder()
+        .retryOnConnectionFailure(false)
         .followRedirects(false)
         .followSslRedirects(false)
         .connectTimeout(connectTimeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)
+        .readTimeout(0L, TimeUnit.MILLISECONDS)
         .callTimeout(callTimeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)
         .build()
 
@@ -82,9 +74,14 @@ class HttpWsCarrier(
         requireRemoteEndpoint(endpoint)
         require(timeout == null || timeout > Duration.ZERO)
         val rpcId = newRpcId()
-        val request = request("api/$endpoint")
-            .post(DshWire.rpcRequest(rpcId, endpoint, args).toString().toRequestBody(DshWire.JSON))
-            .build()
+        // A 503 Retry-After response must never replay a write.
+        val bytes = DshWire.rpcRequest(rpcId, endpoint, args).toString().encodeToByteArray()
+        val request = request("api/$endpoint").post(object : RequestBody() {
+            override fun contentType() = DshWire.JSON
+            override fun contentLength() = bytes.size.toLong()
+            override fun isOneShot() = true
+            override fun writeTo(sink: BufferedSink) { sink.write(bytes) }
+        }).build()
         return withOptionalTimeout(timeout, endpoint) {
             suspendCancellableCoroutine<DshRpcResult> { continuation ->
                 val call = try {
@@ -141,7 +138,7 @@ class HttpWsCarrier(
         }
         link.attach(socket)
         return try {
-            opened.await()
+            withOptionalTimeout(options.readyTimeout, "remote.mux") { opened.await() }
             link
         } catch (e: kotlinx.coroutines.CancellationException) {
             links.remove(link)
@@ -184,12 +181,7 @@ class HttpWsCarrier(
         throw DshClosedException("HttpWsCarrier is closed")
     }
 
-    private fun request(path: String): Request.Builder = Request.Builder()
-        .url(base.newBuilder().addPathSegments(path).build())
-        .apply {
-            hostHeader?.let { header("Host", it) }
-            credential?.let { header("Cookie", it) }
-        }
+    private fun request(path: String): Request.Builder = host.request(path, credential)
 
     private fun readRpcResponse(response: Response, rpcId: String, endpoint: String): DshRpcResult =
         response.use {
@@ -200,17 +192,14 @@ class HttpWsCarrier(
             DshWire.decodeRpcResponse(body, rpcId, endpoint)
         }
 
-    private suspend fun <T> withOptionalTimeout(
+    private suspend fun <T : Any> withOptionalTimeout(
         timeout: Duration?,
         endpoint: String,
         block: suspend () -> T,
     ): T {
         if (timeout == null) return block()
-        return try {
-            withTimeout(timeout.inWholeMilliseconds) { block() }
-        } catch (_: TimeoutCancellationException) {
-            throw DshTransportException("$endpoint: timed out after $timeout")
-        }
+        return withTimeoutOrNull(timeout) { block() }
+            ?: throw DshTransportException("$endpoint: timed out after $timeout")
     }
 
     private class OkHttpMuxLink(
@@ -274,7 +263,11 @@ class HttpWsCarrier(
             }
             synchronized(lock) {
                 if (closed || lost) return
-                if (started) frameHandler?.onFrame(frame) else pendingFrames.add(frame)
+                when {
+                    started -> frameHandler?.invoke(frame)
+                    pendingFrames.size < 32 -> pendingFrames.add(frame)
+                    else -> protocolFailure(DshProtocolException("too many frames before start"))
+                }
             }
         }
 
@@ -293,8 +286,12 @@ class HttpWsCarrier(
             started = true
             frameHandler = onFrame
             lossHandler = onLost
-            pendingFrames.forEach(onFrame)
+            val queued = pendingFrames.toList()
             pendingFrames.clear()
+            for (frame in queued) {
+                if (closed) break
+                onFrame(frame)
+            }
             pendingLoss?.let { (failure, cause) -> onLost(failure, cause) }
             pendingLoss = null
         }
@@ -356,24 +353,9 @@ class HttpWsCarrier(
             synchronized(lock) {
                 if (closed || lost) return
                 lost = true
-                if (started) lossHandler?.onLost(failure, cause) else pendingLoss = failure to cause
+                if (started) lossHandler?.invoke(failure, cause) else pendingLoss = failure to cause
             }
             onClosed(this)
-        }
-    }
-
-    private companion object {
-        val LOOPBACK = setOf("127.0.0.1", "::1", "localhost")
-
-        fun validateAuthority(value: String) {
-            require(value.isNotEmpty() && value.all { it in '!'..'~' && it != '%' } && !value.endsWith(':'))
-            val uri = URI.create("http://$value")
-            require(uri.rawAuthority == value && uri.rawUserInfo == null && uri.host != null)
-            require(uri.port == -1 || uri.port in 1..65535)
-        }
-
-        fun validateCookie(value: String) {
-            require(value.isNotBlank() && value.all { it in ' '..'~' }) { "Invalid session cookie header" }
         }
     }
 }

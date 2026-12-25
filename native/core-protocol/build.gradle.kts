@@ -29,7 +29,6 @@ dependencies {
 // Keep its Flutter jar out of production and out of the standalone UI build.
 providers.gradleProperty("draftFlutterJar").orNull?.let { jar ->
     dependencies { testImplementation(files(jar)) }
-    android.sourceSets.getByName("test").java.srcDir("../../tooling/protocol-replay")
     tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
         if (name == "compileDebugUnitTestKotlin") {
             source(file("../../tooling/protocol-replay/SessionSyncReplay.kt"))
