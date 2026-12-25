@@ -18,6 +18,7 @@ import 'attachments.dart';
 import 'chat_error_text.dart';
 import 'connection_state.dart';
 import 'hosts_state.dart';
+import 'initial_permission_notices.dart';
 import 'models_state.dart';
 import 'native_chat_follow.dart';
 import 'native_draft_replay.dart';
@@ -1006,6 +1007,17 @@ class ChatController extends Notifier<ChatState> {
       _autoApprove = false;
       _autoAnswered = const {};
     }
+    final permissionOwner = ref;
+    unawaited(initialPermissionNotices.ensureLoaded().then((_) {
+      if (!permissionOwner.mounted ||
+          permissionOwner.read(activeHostProvider) != host ||
+          !identical(_client, client)) {
+        return;
+      }
+      if (_syncHiddenInitialPermissionCommands()) {
+        state = state.copyWith(commands: _commandList());
+      }
+    }));
     if (!identical(_nativeClient, client) || _nativeHost != host) {
       _nativeDisabled = false;
       _nativeChildDetected = false;
@@ -1785,7 +1797,15 @@ class ChatController extends Notifier<ChatState> {
     }
   }
 
-  List<CommandNotice> _commandList() => _commands.view;
+  bool _syncHiddenInitialPermissionCommands() {
+    final local = _liveConnection(ref.read(activeConnectionProvider))?.isLocal ?? _approvalHost?.isLocal == true;
+    return _commands.setHidden(local ? initialPermissionNotices.commandIds(sessionId) : const <String>{});
+  }
+
+  List<CommandNotice> _commandList() {
+    _syncHiddenInitialPermissionCommands();
+    return _commands.view;
+  }
 
   /// Only a bare `/compact` on an opted-in Remote Host bypasses
   /// `commands/execute`; either path reports inline as a [CommandNotice].
@@ -3270,6 +3290,7 @@ class ChatController extends Notifier<ChatState> {
 /// inputs by identity).
 class CommandLog {
   final _byId = <String, CommandNotice>{};
+  Set<String> _hidden = const {};
   // A page can start between run and done. Retain only unmatched results
   // until the corresponding run arrives, without rescanning the whole log.
   final _unmatched = <String, SessionLogEvent>{};
@@ -3281,6 +3302,16 @@ class CommandLog {
   }
 
   CommandNotice? operator [](String id) => _byId[id];
+
+  /// Hides only presentation rows; the folded command and raw Host events stay.
+  bool setHidden(Iterable<String> ids) {
+    final next = ids.isEmpty ? const <String>{} : Set<String>.unmodifiable(ids);
+    if (next.length == _hidden.length && next.containsAll(_hidden)) return false;
+    final visibleChange = _byId.keys.any((id) => next.contains(id) != _hidden.contains(id));
+    _hidden = next;
+    if (visibleChange) _view = null;
+    return visibleChange;
+  }
 
   void operator []=(String id, CommandNotice notice) {
     _byId[id] = notice;
@@ -3345,12 +3376,12 @@ class CommandLog {
     if (_byId.isEmpty) return _view = const [];
     final durable = [
       for (final c in _byId.values)
-        if (c.seq != null) c,
+        if (c.seq != null && !_hidden.contains(c.id)) c,
     ]..sort((a, b) => a.seq!.compareTo(b.seq!));
     return _view = List.unmodifiable([
       ...durable,
       for (final c in _byId.values)
-        if (c.seq == null) c,
+        if (c.seq == null && !_hidden.contains(c.id)) c,
     ]);
   }
 }
