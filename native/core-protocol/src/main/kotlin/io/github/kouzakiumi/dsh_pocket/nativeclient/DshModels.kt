@@ -441,6 +441,14 @@ class UserQuestionRequest(
     val timed: Boolean = false,
     val raw: JSONObject = JSONObject(),
 ) {
+    /** Host-owned blocking deadline id; a tool `wait` never uses watchTimeout or local rejection. */
+    val timeoutId: String?
+        get() {
+            if (!raw.isNull("wait")) return null
+            val id = jStr(jObj(raw, "timeout"), "id")
+            return id?.takeIf { it.isNotEmpty() }
+        }
+
     companion object {
         fun fromWaterfall(eventId: String, agentId: String, request: Any?): UserQuestionRequest {
             val map = jsonObject(request) ?: JSONObject()

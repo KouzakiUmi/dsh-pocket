@@ -19,6 +19,9 @@ class SessionMux {
     private val readers = mutableMapOf<SessionWatch, SessionWatch.Link>()
     private val streams = mutableMapOf<String, SessionWatch>()
     private val pages = mutableMapOf<String, SessionWatch>()
+    private class RawStream(val open: JSONObject, val listener: MuxStreamListener)
+    private val rawStreams = linkedMapOf<String, RawStream>()
+    private val rawOutbound = ArrayDeque<JSONObject>()
     internal var ready = false
         private set
     var closed = false
@@ -38,11 +41,35 @@ class SessionMux {
         return remove(watch, link.stop(Reason.CANCELLED))
     }
 
+    /** Open one generic Remote stream on this mux. Must run on the serial transport queue. */
+    fun openRaw(streamId: String, endpoint: String, args: JSONObject, listener: MuxStreamListener) {
+        check(!closed) { "SessionMux is closed" }
+        require(streamId.isNotBlank() && streamId !in rawStreams && streamId !in streams) { "Duplicate streamId" }
+        val stream = RawStream(SessionWire.open(streamId, endpoint, args), listener)
+        rawStreams[streamId] = stream
+        if (ready) rawOutbound.add(stream.open)
+    }
+
+    fun cancelRaw(streamId: String) {
+        val removed = rawStreams.remove(streamId) ?: return
+        // Drop a still-unsent open so a pre-ready cancel never opens a dead stream.
+        rawOutbound.removeAll { it.optString("streamId") == streamId }
+        if (ready) rawOutbound.add(SessionWire.cancel(streamId))
+    }
+
+    fun takeRawOutbound(): List<JSONObject> {
+        if (rawOutbound.isEmpty()) return emptyList()
+        val frames = rawOutbound.toList()
+        rawOutbound.clear()
+        return frames
+    }
+
     fun receive(frame: JSONObject): List<Delivery> {
         if (closed) return emptyList()
         val id = jStr(frame, "streamId") ?: return close(Reason.PROTOCOL)
         val watch = streams[id]
-        if (id != events && watch == null) return emptyList()
+        val raw = rawStreams[id]
+        if (id != events && watch == null && raw == null) return emptyList()
         var code: String? = null
         val reason = when (jStr(frame, "type")) {
             "item" -> if (jObj(frame, "value") == null) Reason.PROTOCOL else null
@@ -68,7 +95,29 @@ class SessionMux {
             }
             ready = true
             onHostEvent?.invoke(event)
+            for (stream in rawStreams.values) rawOutbound.add(stream.open)
             return readers.map { (owner, link) -> Delivery(owner, link.open()) }
+        }
+        if (raw != null) {
+            if (!ready) return emptyList()
+            when (jStr(frame, "type")) {
+                "item" -> {
+                    val value = frame.opt("value")
+                    if (value == null || value == JSONObject.NULL) {
+                        rawStreams.remove(id)
+                        raw.listener.onError()
+                    } else raw.listener.onItem(value)
+                }
+                "end" -> {
+                    rawStreams.remove(id)
+                    raw.listener.onEnd()
+                }
+                else -> {
+                    rawStreams.remove(id)
+                    raw.listener.onError()
+                }
+            }
+            return emptyList()
         }
         if (!ready || watch == null) return emptyList()
         val link = readers.getValue(watch)
@@ -124,8 +173,13 @@ class SessionMux {
     fun close(reason: Reason = Reason.LOST): List<Delivery> {
         if (closed) return emptyList()
         closed = true
+        val lostRaw = rawStreams.values.toList()
+        rawStreams.clear()
+        rawOutbound.clear()
         val stops = readers.keys.toList().map { Delivery(it, remove(it, readers.getValue(it).stop(reason))) }
         val cancels = if (reason == Reason.LOST) emptyList() else listOf(SessionWire.cancel(events))
-        return stops + Delivery(null, Action.Stop(reason, cancels, null))
+        val result = stops + Delivery(null, Action.Stop(reason, cancels, null))
+        for (stream in lostRaw) stream.listener.onLost()
+        return result
     }
 }

@@ -527,10 +527,10 @@ class SessionOwner(
         onStopped = { watch, reason, code -> stopped(life, source, watch, reason, code) },
     ).also { reader ->
         val control = controls ?: return@also
-        reader.onHostEvent = { event, unary ->
+        reader.onHostEvent = { event, unary, opener ->
             synchronized(this) {
                 if (live(life, source) && foreground && !paused && connectionEpoch == epoch) {
-                    control.host(event, unary) { it in sessions }
+                    control.host(event, unary, opener) { it in sessions }
                     if (event == null) onInterrupted?.invoke()
                     if (event is SessionStatusEvent && onFrame != null) {
                         val watch = sessions[event.sessionId]?.watch
@@ -584,6 +584,7 @@ class SessionOwner(
         }
         if (controls != null && !watch.awaitingSnapshot && !watch.terminal) {
             controls?.snapshot(session, watch.transcript.header)
+            controls?.projections(session, watch.transcript.projections)
             publishFrame(session, watch)
         }
         deliver {

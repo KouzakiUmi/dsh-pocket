@@ -37,4 +37,5 @@ dependencies {
     implementation(libs.coil.gif)
     testImplementation(libs.junit)
     testImplementation(libs.json)
+    testImplementation(libs.mockwebserver)
 }

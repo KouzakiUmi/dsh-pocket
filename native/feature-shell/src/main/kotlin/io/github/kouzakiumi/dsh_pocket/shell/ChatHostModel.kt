@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import io.github.kouzakiumi.dsh_pocket.chat.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
+import java.io.Closeable
 import java.util.UUID
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -14,10 +15,13 @@ import kotlinx.coroutines.flow.first
 interface StandaloneChatHost
 
 internal class ChatHostModel : ViewModel() {
-    private class Host(val url: String, val cookie: String) {
+    private val bindings = SessionBindings()
+
+    private inner class Host(val url: String, val cookie: String, val identity: Any = Any()) {
         val carrier = HttpWsCarrier(url, cookie)
         val directory = SessionDirectory.from(carrier)
         val key = UUID.randomUUID().toString()
+        val binding: Int = bindings.of(identity, cookie)
         val drafts = SessionDrafts()
         val approvalAttempts = ApprovalAttempts()
     }
@@ -211,7 +215,7 @@ internal class ChatHostModel : ViewModel() {
         error = null
         val saved = source.drafts.take(id)
         val next = Conversation(id, source.url, source.cookie, source.key,
-            draft ?: saved?.text.orEmpty(), if (draft == null) saved?.retry else null)
+            draft ?: saved?.text.orEmpty(), if (draft == null) saved?.retry else null, binding = source.binding)
         selection = next
     }
 
@@ -231,7 +235,9 @@ internal class ChatHostModel : ViewModel() {
         val source = checkNotNull(host)
         check(scheduleVisible && !visible && scheduledOwner == null)
         check(sessions.any { it.sessionId == id && !it.isSubagent } && id !in workspace?.archivedIds.orEmpty())
-        val reader = NativeChatSession(id, source.url, source.cookie) { it == id && scheduleVisible }
+        val reader = NativeChatSession(id, source.url, source.cookie, binding = source.binding) {
+            it == id && scheduleVisible && host === source
+        }
         scheduledOwner = reader
         try {
             val frame = withTimeoutOrNull(15_000) {
@@ -307,6 +313,40 @@ internal class ChatHostModel : ViewModel() {
         return true
     }
 
+    suspend fun holdQuestion(chat: Conversation, actions: SessionActions, ticket: PendingHostRequest): Boolean {
+        if (!current(chat, actions) || ticket !in actions.pending.value) return false
+        return try {
+            actions.holdQuestion(ticket) && current(chat, actions)
+        } catch (_: RetiredSessionOperation) {
+            false
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: DshException) {
+            false
+        }
+    }
+
+    fun watchQuestionTimeout(chat: Conversation, actions: SessionActions, ticket: PendingHostRequest,
+                             listener: QuestionTimeoutListener): Closeable? {
+        if (!current(chat, actions)) return null
+        return actions.watchQuestionTimeout(ticket, listener)
+    }
+
+    fun replyContinued(chat: Conversation, actions: SessionActions, question: ContinuedQuestion,
+                       answers: List<QuestionAnswer>, failure: String): Boolean {
+        if (!current(chat, actions)) return false
+        if (actions.continuedQuestions.value.none { it.callId == question.callId }) return false
+        if (!chat.replyingContinued.add(question.callId)) return false
+        chat.runOperation(actions, failure, { chat.replyingContinued.remove(question.callId) }) {
+            try {
+                actions.answerContinued(question, answers)
+            } finally {
+                checkCurrent(chat, actions)
+            }
+        }
+        return true
+    }
+
     fun approveGranted(chat: Conversation, actions: SessionActions, pending: List<PendingHostRequest>, failure: String) {
         val source = host ?: return
         if (!current(chat, actions)) return
@@ -349,7 +389,7 @@ internal class ChatHostModel : ViewModel() {
     }
 
     private fun current(chat: Conversation, actions: SessionActions) =
-        visible && selection === chat && chat.session.state.value.actions === actions
+        visible && selection === chat && host?.key == chat.hostKey && chat.session.state.value.actions === actions
 
     private fun checkCurrent(chat: Conversation, actions: SessionActions) {
         if (!current(chat, actions)) throw RetiredSessionOperation()
@@ -458,10 +498,13 @@ internal class ApprovalAttempts {
 internal class Conversation(
     val id: String, url: String, cookie: String, val hostKey: String,
     var draft: String = "", var retry: Attempt? = null,
+    val binding: Int = 1,
 ) {
     @Volatile private var active = true
-    val session = NativeChatSession(id, url, cookie) { active && it == id }
+    val session = NativeChatSession(id, url, cookie, binding = binding) { active && it == id }
     val key = "$hostKey/$id"
+    val questionDrafts = QuestionDraftStore()
+    val replyingContinued = mutableSetOf<String>()
     var commandResult by mutableStateOf<String?>(null)
     var draftVersion by mutableIntStateOf(0)
     var clearToken by mutableIntStateOf(0)
@@ -480,7 +523,30 @@ internal class Conversation(
     fun close() {
         active = false
         grant = null
+        questionDrafts.clearAll()
+        replyingContinued.clear()
         session.close()
+    }
+}
+
+/**
+ * Port of Dart `NativeSessionBindings`: allocates one increasing positive `binding` Int per
+ * host identity and credential pair. Re-logins, new engine instances on the same URL, or a new
+ * cookie always receive a fresh binding rather than sharing a hardcoded `1`.
+ */
+internal class SessionBindings {
+    private var nextId = 0
+    private var identity: Any? = null
+    private var cookie: String? = null
+
+    @Synchronized
+    fun of(hostIdentity: Any, hostCookie: String?): Int {
+        if (nextId == 0 || hostIdentity !== identity || hostCookie != cookie) {
+            nextId = if (nextId == Int.MAX_VALUE) 1 else nextId + 1
+            identity = hostIdentity
+            cookie = hostCookie
+        }
+        return nextId
     }
 }
 

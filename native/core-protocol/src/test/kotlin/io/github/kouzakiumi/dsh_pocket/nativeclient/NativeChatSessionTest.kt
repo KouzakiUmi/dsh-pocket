@@ -1,9 +1,11 @@
 package io.github.kouzakiumi.dsh_pocket.nativeclient
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.RetiredSessionOperation
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -50,6 +52,137 @@ class NativeChatSessionTest {
                 assertNull(chat.state.value.actions)
                 assertTrue(runCatching { actions.commands.cancel() }.exceptionOrNull() is RetiredSessionOperation)
                 assertEquals(2, server.requestCount)
+            }
+        }
+    }
+
+    private suspend fun awaitCondition(condition: () -> Boolean) = withTimeout(5_000) {
+        while (!condition()) delay(10)
+    }
+
+    private class PeerSocket : okhttp3.WebSocketListener() {
+        private val opens = CopyOnWriteArrayList<JSONObject>()
+        @Volatile private var socket: okhttp3.WebSocket? = null
+
+        override fun onOpen(webSocket: okhttp3.WebSocket, response: okhttp3.Response) {
+            socket = webSocket
+        }
+
+        override fun onMessage(webSocket: okhttp3.WebSocket, text: String) {
+            val frame = JSONObject(text)
+            if (frame.optString("type") == "open") opens.add(frame)
+        }
+
+        fun openFrame(endpoint: String): JSONObject {
+            val deadline = System.currentTimeMillis() + 5_000
+            while (System.currentTimeMillis() < deadline) {
+                opens.firstOrNull { it.getString("endpoint") == endpoint }?.let { return it }
+                Thread.sleep(10)
+            }
+            error("missing client open frame for $endpoint")
+        }
+
+        fun send(streamId: String, value: JSONObject) {
+            check(socket?.send(JSONObject().put("type", "item").put("streamId", streamId).put("value", value).toString()) == true)
+        }
+    }
+
+    @Test(timeout = 30_000) fun sameUrlNewBindingRetiresOldPendingWatchAndLatePromptReply() = runBlocking {
+        assertTrue(runCatching { NativeChatSession("s", "http://127.0.0.1:1/", "c=1", binding = 0) { true } }
+            .exceptionOrNull() is IllegalArgumentException)
+        MockWebServer().use { server ->
+            // Separate queues for mux upgrades and unary RPCs so the in-flight old prompt never
+            // steals the next WS upgrade response and its late 200 arrives strictly after rebind.
+            val upgrades = java.util.concurrent.LinkedBlockingQueue<PeerSocket>()
+            val unary = java.util.concurrent.LinkedBlockingQueue<MockResponse>()
+            server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+                override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse =
+                    if (request.path.orEmpty().endsWith("/api/remote.mux")) {
+                        MockResponse().withWebSocketUpgrade(checkNotNull(upgrades.poll(5, TimeUnit.SECONDS)))
+                    } else {
+                        unary.poll(5, TimeUnit.SECONDS) ?: error("missing unary response")
+                    }
+            }
+
+            fun newPeer(): PeerSocket = PeerSocket().also { upgrades.offer(it) }
+
+            val peer1 = newPeer()
+            NativeChatSession("s", server.url("/").toString(), "cookie=old", binding = 4) { it == "s" }.use { chat ->
+                val ws1 = withContext(Dispatchers.IO) { checkNotNull(server.takeRequest(5, TimeUnit.SECONDS)) }
+                assertEquals("cookie=old", ws1.getHeader("Cookie"))
+                val eventsId1 = peer1.openFrame("\$events").getString("streamId")
+                val followId1 = peer1.openFrame("session/follow").getString("streamId")
+                peer1.send(eventsId1, JSONObject().put("type", "ready").put("clientId", "client-1"))
+                peer1.send(followId1, JSONObject().put("type", "snapshot").put("header", JSONObject().put("id", "s"))
+                    .put("cursor", 1).put("records", JSONArray().put(message(1, "hello"))))
+                val first = withTimeout(5_000) { chat.state.first { it.phase == NativeChatFrame.Phase.READY && it.actions != null } }
+                val oldActions = checkNotNull(first.actions)
+                assertEquals(4, chat.currentBinding())
+
+                val questionBody = JSONObject()
+                    .put("questions", JSONArray().put(JSONObject().put("id", "q1").put("question", "Pick")
+                        .put("options", JSONArray().put(JSONObject().put("label", "Yes")))))
+                    .put("timeout", JSONObject().put("id", "to-old"))
+                peer1.send(eventsId1, JSONObject().put("type", "waterfall").put("eventId", "ev-old")
+                    .put("agentId", "s").put("event", "user-questions/request").put("request", questionBody))
+                val oldTicket = withTimeout(5_000) {
+                    oldActions.pending.first { list -> list.any { it.eventId == "ev-old" } }.single { it.eventId == "ev-old" }
+                }
+                val seen = CopyOnWriteArrayList<String>()
+                val listener = object : io.github.kouzakiumi.dsh_pocket.core.protocol.QuestionTimeoutListener {
+                    override fun onRemaining(remainingMs: Long) { seen.add("ms:$remainingMs") }
+                    override fun onHeld() { seen.add("held") }
+                    override fun onEnd() { seen.add("end") }
+                    override fun onError() { seen.add("error") }
+                }
+                checkNotNull(oldActions.watchQuestionTimeout(oldTicket, listener))
+                peer1.openFrame("session/control")
+                val watchOpen = peer1.openFrame("userQuestions/watchTimeout")
+                val watchStreamId = watchOpen.getString("streamId")
+                assertEquals("to-old", watchOpen.getJSONObject("payload").getJSONObject("args").getString("id"))
+                peer1.send(watchStreamId, JSONObject().put("remainingMs", 8_000))
+                awaitCondition { "ms:8000" in seen }
+
+                // Same binding on the same URL is not a host switch and keeps the holder.
+                chat.rebind(4, nextCookie = "cookie-ignored")
+                assertSame(oldActions, chat.state.value.actions)
+
+                // Prompt stays blocked on the server while identity switches on the same URL.
+                val late = async(start = CoroutineStart.UNDISPATCHED) {
+                    runCatching { oldActions.commands.prompt("old", requestId = "req-old") }
+                }
+                val promptHttp = withContext(Dispatchers.IO) { checkNotNull(server.takeRequest(5, TimeUnit.SECONDS)) }
+                assertEquals("/api/session/prompt", promptHttp.path)
+                val rpcId = JSONObject(promptHttp.body.readUtf8()).getString("rpcId")
+
+                val peer2 = newPeer()
+                chat.rebind(9, nextCookie = "cookie=new")
+                assertEquals(9, chat.currentBinding())
+                assertEquals(NativeChatFrame.Phase.RECONNECTING, chat.state.value.phase)
+                assertNull(chat.state.value.actions)
+                val ws2 = withContext(Dispatchers.IO) { checkNotNull(server.takeRequest(5, TimeUnit.SECONDS)) }
+                assertEquals("cookie=new", ws2.getHeader("Cookie"))
+                val eventsId2 = peer2.openFrame("\$events").getString("streamId")
+                val followId2 = peer2.openFrame("session/follow").getString("streamId")
+                peer2.send(eventsId2, JSONObject().put("type", "ready").put("clientId", "client-2"))
+                peer2.send(followId2, JSONObject().put("type", "snapshot").put("header", JSONObject().put("id", "s"))
+                    .put("cursor", 1).put("records", JSONArray().put(message(1, "hello"))))
+                val next = withTimeout(5_000) {
+                    chat.state.first { it.phase == NativeChatFrame.Phase.READY && it.actions != null && it.actions !== oldActions }
+                }
+                val newActions = checkNotNull(next.actions)
+
+                // Deliver the late 200 only after the new binding is live.
+                unary.offer(MockResponse().setBody(JSONObject().put("type", "server-response").put("rpcId", rpcId)
+                    .put("result", JSONObject().put("ok", true).put("value", JSONObject())).toString()))
+                assertTrue(late.await().exceptionOrNull() is RetiredSessionOperation)
+
+                assertTrue(oldActions.pending.value.isEmpty())
+                assertTrue(newActions.pending.value.isEmpty())
+                assertTrue(runCatching { oldActions.commands.cancel() }.exceptionOrNull() is RetiredSessionOperation)
+                assertTrue(runCatching { oldActions.watchQuestionTimeout(oldTicket, listener) }
+                    .exceptionOrNull() is RetiredSessionOperation)
+                assertNull(newActions.watchQuestionTimeout(oldTicket, listener))
             }
         }
     }

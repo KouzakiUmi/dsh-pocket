@@ -39,6 +39,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.featuresScheduleCreate
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatSynchronizing
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateEngineDisconnected
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateQuestionPending
+import io.github.kouzakiumi.dsh_pocket.core.protocol.ContinuedQuestion
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PendingHostRequest
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequestedEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
@@ -113,6 +114,8 @@ data class ChatScreenState(
     val initialDraft: String = "",
     val requestsEnabled: Boolean = true,
     val draftRevision: Int = 0,
+    val continuedQuestions: List<ContinuedQuestion> = emptyList(),
+    val questionDrafts: QuestionDraftStore? = null,
 ) {
     /** Maps screen state to [ChatComposerStatus] using the same readiness rules as the composer. */
     fun composerStatus(): ChatComposerStatus = ChatComposerStatus(

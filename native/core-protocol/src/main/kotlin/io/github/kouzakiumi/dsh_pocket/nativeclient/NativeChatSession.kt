@@ -30,9 +30,10 @@ class NativeChatFrame internal constructor(
  */
 class NativeChatSession(
     private val session: String,
-    baseUrl: String,
-    cookie: String,
-    hostHeader: String? = null,
+    private val baseUrl: String,
+    private var cookie: String,
+    private var hostHeader: String? = null,
+    binding: Int = 1,
     eligible: (String) -> Boolean,
 ) : Closeable {
     private val frames = MutableStateFlow(
@@ -49,20 +50,52 @@ class NativeChatSession(
     private val life = owner.attach().lifetime
     private var closed = false
     private var background = false
+    @Volatile private var binding = binding
 
     init {
+        require(binding > 0) { "binding must be positive" }
         require(eligible(session)) { "Session is not eligible for a native owner" }
         owner.onFrame = { frame -> if (!closed && !background) frames.value = frame }
         owner.onInterrupted = {
             if (!closed && !background) unavailable(NativeChatFrame.Phase.RECONNECTING)
         }
         try {
-            owner.open(life, 1, baseUrl, hostHeader, cookie, session)
+            owner.open(life, binding, baseUrl, hostHeader, cookie, session)
         } catch (failure: Exception) {
             owner.close()
             throw failure
         }
     }
+
+    internal fun currentBinding(): Int = binding
+
+    /**
+     * Re-opens on the same URL with a new Host/engine binding or credential. A changed binding
+     * switches transport generation, retiring old actions, pending requests and late replies.
+     */
+    fun rebind(nextBinding: Int, nextCookie: String = cookie, nextHostHeader: String? = hostHeader) =
+        synchronized(owner) {
+            require(nextBinding > 0) { "binding must be positive" }
+            if (closed) return@synchronized
+            if (nextBinding == binding && nextHostHeader == hostHeader) return@synchronized
+            val previousBinding = binding
+            val previousCookie = cookie
+            val previousHeader = hostHeader
+            binding = nextBinding
+            cookie = nextCookie
+            hostHeader = nextHostHeader
+            try {
+                owner.open(life, nextBinding, baseUrl, nextHostHeader, nextCookie, session)
+                if (!background && (nextBinding != previousBinding || nextHostHeader != previousHeader)) {
+                    unavailable(NativeChatFrame.Phase.RECONNECTING)
+                }
+            } catch (failure: Exception) {
+                binding = previousBinding
+                cookie = previousCookie
+                hostHeader = previousHeader
+                throw failure
+            }
+        }
 
     private fun unavailable(phase: NativeChatFrame.Phase) {
         if (!closed) frames.value = frames.value.unavailable(phase)

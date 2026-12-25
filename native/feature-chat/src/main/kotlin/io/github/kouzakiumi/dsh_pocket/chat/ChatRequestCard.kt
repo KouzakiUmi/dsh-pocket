@@ -30,10 +30,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -66,13 +68,23 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatOneQuestion
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatQuestionsTitle
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSubmit
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonLater
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewTimerAlarmSeconds
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewUiTimerPause
+import io.github.kouzakiumi.dsh_pocket.core.protocol.ContinuedQuestion
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HostOutcome
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PendingHostRequest
+import io.github.kouzakiumi.dsh_pocket.core.protocol.QuestionAnswer
+import io.github.kouzakiumi.dsh_pocket.core.protocol.QuestionTimeoutListener
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequest
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequestedEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestion
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestionRequest
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestionRequestedEvent
+import java.io.Closeable
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Pure Compose approval / user-question card styled with [DshThemeTokens].
@@ -81,6 +93,8 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestionRequestedEvent
  * - State is keyed by [PendingHostRequest] object identity so a redelivery (even with the
  *   same `eventId`) always resets selections and free-text drafts cleanly.
  * - Question submissions always validate through [HostOutcome.Answers.of].
+ * - [onHold] when non-null performs holds for both edit gestures and the pause button; when null,
+ *   edit gestures fall back to [onQuestionEdit].
  * - Zero `PlatformView`, zero hardcoded UI prose.
  */
 @Composable
@@ -92,6 +106,9 @@ fun ChatRequestCard(
     enabled: Boolean = true,
     passLabel: String = strings.commonLater,
     onQuestionEdit: () -> Unit = {},
+    draftStore: QuestionDraftStore? = null,
+    onHold: (suspend () -> Boolean)? = null,
+    watchTimeout: ((QuestionTimeoutListener) -> Closeable?)? = null,
 ) {
     val currentOnRespond by rememberUpdatedState(onRespond)
     key(request) {
@@ -112,6 +129,9 @@ fun ChatRequestCard(
                 enabled = enabled,
                 onRespond = { outcome -> if (enabled) currentOnRespond(outcome) },
                 modifier = modifier,
+                draftStore = draftStore,
+                onHold = onHold,
+                watchTimeout = watchTimeout,
             )
             else -> Unit
         }
@@ -259,11 +279,82 @@ private fun QuestionRequestCardBody(
     enabled: Boolean,
     onRespond: (HostOutcome) -> Unit,
     modifier: Modifier = Modifier,
+    draftStore: QuestionDraftStore?,
+    onHold: (suspend () -> Boolean)?,
+    watchTimeout: ((QuestionTimeoutListener) -> Closeable?)?,
 ) {
     val style = DshThemeTokens.style
     val scheme = MaterialTheme.colorScheme
-    var drafts by remember(identityKey) { mutableStateOf(ChatRequestLogic.initialDrafts(request)) }
+    val scope = rememberCoroutineScope()
+    var drafts by remember(identityKey, draftStore) {
+        mutableStateOf(draftStore?.initial(identityKey, request) ?: ChatRequestLogic.initialDrafts(request))
+    }
+    var deadlineState by remember(identityKey) { mutableStateOf(QuestionDeadlineState()) }
+    var nowMs by remember(identityKey) { mutableStateOf(System.nanoTime() / 1_000_000L) }
+    val currentOnHold by rememberUpdatedState(onHold)
+    val currentWatch by rememberUpdatedState(watchTimeout)
     val complete = ChatRequestLogic.isComplete(request, drafts)
+
+    LaunchedEffect(identityKey, request.timeoutId) {
+        val watch = currentWatch ?: return@LaunchedEffect
+        if (request.timeoutId == null) return@LaunchedEffect
+        val handle = try {
+            watch(object : QuestionTimeoutListener {
+                override fun onRemaining(remainingMs: Long) {
+                    deadlineState = QuestionDeadlineLogic.apply(
+                        deadlineState, QuestionTimeoutEvent.Remaining(remainingMs), System.nanoTime() / 1_000_000L,
+                    )
+                }
+
+                override fun onHeld() {
+                    deadlineState = QuestionDeadlineLogic.apply(deadlineState, QuestionTimeoutEvent.Held, 0L)
+                }
+
+                override fun onEnd() {
+                    deadlineState = QuestionDeadlineLogic.apply(deadlineState, QuestionTimeoutEvent.Ended, 0L)
+                }
+
+                override fun onError() {
+                    deadlineState = QuestionDeadlineLogic.apply(deadlineState, QuestionTimeoutEvent.Failed, 0L)
+                }
+            })
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        try {
+            awaitCancellation()
+        } finally {
+            runCatching { handle?.close() }
+        }
+    }
+
+    LaunchedEffect(deadlineState.remainingMs != null, deadlineState.held, identityKey) {
+        if (deadlineState.remainingMs != null && !deadlineState.held) {
+            while (true) {
+                delay(1_000L)
+                nowMs = System.nanoTime() / 1_000_000L
+            }
+        }
+    }
+
+    fun launchHold() {
+        val hold = currentOnHold ?: return
+        val started = QuestionDeadlineLogic.beginHold(deadlineState) ?: return
+        deadlineState = started
+        scope.launch {
+            val confirmed = try {
+                hold()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            }
+            deadlineState = QuestionDeadlineLogic.finishHold(deadlineState, confirmed)
+        }
+    }
+
     val headerTitle = if (request.questions.size > 1) {
         strings.chatQuestionsTitle(request.questions.size.toLong())
     } else {
@@ -299,6 +390,20 @@ private fun QuestionRequestCardBody(
                     color = scheme.onSurface,
                     modifier = Modifier.weight(1f),
                 )
+                val left = deadlineState.remainingAt(nowMs)
+                if (left != null && left > 0L) {
+                    TextButton(
+                        onClick = { launchHold() },
+                        enabled = onHold != null && !deadlineState.holding,
+                        modifier = Modifier.testTag("chat_request_question_pause"),
+                    ) {
+                        Text(
+                            text = "${strings.viewUiTimerPause} · ${strings.viewTimerAlarmSeconds((left + 999L) / 1000L)}",
+                            maxLines = 1,
+                            modifier = Modifier.testTag("chat_request_question_countdown"),
+                        )
+                    }
+                }
             }
 
             request.questions.forEachIndexed { qIndex, question ->
@@ -312,10 +417,14 @@ private fun QuestionRequestCardBody(
                     enabled = enabled,
                     strings = strings,
                     onUpdate = { next ->
-                        if (enabled && next != draft) onEdit()
-                        drafts = drafts.toMutableList().also { list ->
+                        if (enabled && next != draft) {
+                            if (onHold != null) launchHold() else onEdit()
+                        }
+                        val updated = drafts.toMutableList().also { list ->
                             if (qIndex in list.indices) list[qIndex] = next
                         }
+                        drafts = updated
+                        draftStore?.save(identityKey, updated)
                     },
                 )
             }
@@ -351,6 +460,83 @@ private fun QuestionRequestCardBody(
                 ) {
                     Text(text = strings.chatSubmit, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Late-reply card for one `continued` timed question from `userQuestions` projection.
+ * Has no decline button and never touches a retired waterfall `$events/result` ticket: its
+ * only submit goes to `userQuestions/answer` with the projected `callId` and validated answers.
+ */
+@Composable
+fun ContinuedQuestionCard(
+    question: ContinuedQuestion,
+    strings: L10n,
+    onAnswer: (List<QuestionAnswer>) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val currentOnAnswer by rememberUpdatedState(onAnswer)
+    val style = DshThemeTokens.style
+    val scheme = MaterialTheme.colorScheme
+    val request = remember(question) { question.draftRequest() }
+    var drafts by remember(question) { mutableStateOf(ChatRequestLogic.initialDrafts(request)) }
+    val complete = ChatRequestLogic.isComplete(request, drafts)
+    val headerTitle = if (request.questions.size > 1) {
+        strings.chatQuestionsTitle(request.questions.size.toLong())
+    } else {
+        strings.chatOneQuestion
+    }
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("chat_continued_question_card"),
+        shape = style.cardShape(),
+        color = DshThemeTokens.surfaces.card.effectiveFill(DshThemeTokens.surfaces.blurEnabled),
+        border = BorderStroke(1.dp, scheme.primary.copy(alpha = 0.45f)),
+        tonalElevation = 0.dp,
+    ) {
+        Column(
+            modifier = Modifier.padding(DshSpace.lg),
+            verticalArrangement = Arrangement.spacedBy(DshSpace.md),
+        ) {
+            Text(
+                text = headerTitle,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = scheme.onSurface,
+            )
+            request.questions.forEachIndexed { qIndex, item ->
+                val draft = drafts.getOrElse(qIndex) { QuestionDraft() }
+                QuestionSection(
+                    questionIndex = qIndex,
+                    question = item,
+                    draft = draft,
+                    allowCustom = !ChatRequestLogic.isScheduleAuthorization(request, item),
+                    enabled = enabled,
+                    strings = strings,
+                    onUpdate = { next ->
+                        drafts = drafts.toMutableList().also { list ->
+                            if (qIndex in list.indices) list[qIndex] = next
+                        }
+                    },
+                )
+            }
+            Button(
+                onClick = {
+                    val items = ChatRequestLogic.answerItems(request, drafts)
+                    if (enabled && items != null) currentOnAnswer(items)
+                },
+                enabled = enabled && complete,
+                shape = DshShapeTokens.radiusMd,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp)
+                    .testTag("chat_continued_question_submit"),
+            ) {
+                Text(text = strings.chatSubmit, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }

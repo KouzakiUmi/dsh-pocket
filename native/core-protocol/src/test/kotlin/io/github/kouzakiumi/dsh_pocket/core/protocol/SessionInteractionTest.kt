@@ -75,6 +75,22 @@ class SessionInteractionTest {
             peer.item(events, JSONObject().put("type", "cancel").put("eventId", id))
         }
 
+        suspend fun nextWs(): JSONObject = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { peer.next() }
+
+        fun sendWs(streamId: String, value: JSONObject) = peer.item(streamId, value)
+
+        fun endWs(streamId: String) = peer.end(streamId)
+
+        fun errorWs(streamId: String) = peer.refuse(streamId)
+
+        fun peerOpenFrames(endpoint: String): List<JSONObject> =
+            peer.receivedFrames.filter { it.optString("type") == "open" && it.optString("endpoint") == endpoint }
+
+        fun pushQuestion(id: String, body: JSONObject) {
+            peer.item(events, JSONObject().put("type", "waterfall").put("eventId", id)
+                .put("agentId", "s").put("request", body).put("event", "user-questions/request"))
+        }
+
         suspend fun take(endpoint: String): JSONObject = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val request = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
             assertEquals("/mount/api/$endpoint", request.path)
@@ -302,6 +318,243 @@ class SessionInteractionTest {
             assertNull(host.actions())
             assertTrue(runCatching { active.commands.prompt("late") }.exceptionOrNull() is RetiredSessionOperation)
             assertEquals(2, host.server.requestCount)
+        }
+    }
+
+    private class TimeoutEvents {
+        val queue = java.util.concurrent.LinkedBlockingQueue<String>()
+        val listener = object : QuestionTimeoutListener {
+            override fun onRemaining(remainingMs: Long) { queue.offer("ms:$remainingMs") }
+            override fun onHeld() { queue.offer("held") }
+            override fun onEnd() { queue.offer("end") }
+            override fun onError() { queue.offer("error") }
+        }
+
+        suspend fun take(): String = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            checkNotNull(queue.poll(5, TimeUnit.SECONDS)) { "missing timeout event" }
+        }
+
+        suspend fun pollBriefly(): String? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            queue.poll(200, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    private fun timedQuestions(callIds: List<Pair<String, String>>): JSONArray = JSONArray().apply {
+        for ((id, text) in callIds) put(JSONObject().put("id", id).put("question", text)
+            .put("options", JSONArray().put(JSONObject().put("label", "A")).put(JSONObject().put("label", "B"))))
+    }
+
+    @Test(timeout = 30_000) fun watchTimeoutSharesMuxDropsClosedStreamFramesAndNeverRejectsLocally() = runBlocking {
+        Host().use { host ->
+            host.connect("client")
+            host.snapshot()
+            val actions = checkNotNull(host.actions())
+
+            host.pushQuestion("q1", JSONObject().put("questions", timedQuestions(listOf("q1" to "One?")))
+                .put("timeout", JSONObject().put("id", "to-1")))
+            val ticket1 = pending(actions, "q1")
+            val first = TimeoutEvents()
+            checkNotNull(actions.watchQuestionTimeout(ticket1, first.listener))
+
+            val controlOpen = host.nextWs()
+            assertEquals("session/control", controlOpen.getString("endpoint"))
+            val controlArgs = controlOpen.getJSONObject("payload").getJSONObject("args")
+            assertEquals(0, controlArgs.length())
+            val watchOpen = host.nextWs()
+            assertEquals("userQuestions/watchTimeout", watchOpen.getString("endpoint"))
+            val watchId = watchOpen.getString("streamId")
+            val watchArgs = watchOpen.getJSONObject("payload").getJSONObject("args")
+            assertEquals(2, watchArgs.length())
+            assertEquals("s", watchArgs.getString("agentId"))
+            assertEquals("to-1", watchArgs.getString("id"))
+            assertEquals(1, host.server.requestCount)
+
+            host.sendWs(watchId, JSONObject().put("remainingMs", 5_000))
+            assertEquals("ms:5000", first.take())
+            // Malformed negative remainingMs fails the stream without touching the socket.
+            host.sendWs(watchId, JSONObject().put("remainingMs", -1))
+            assertEquals("error", first.take())
+            val cancelFrame = host.nextWs()
+            assertEquals("cancel", cancelFrame.getString("type"))
+            assertEquals(watchId, cancelFrame.getString("streamId"))
+            host.sendWs(watchId, JSONObject().put("remainingMs", 4_000))
+            assertEquals(null, first.pollBriefly())
+            assertEquals(1, host.server.requestCount)
+
+            // A stream error on watchTimeout leaves $events and session/follow intact.
+            host.pushQuestion("q4", JSONObject().put("questions", timedQuestions(listOf("q1" to "Four?")))
+                .put("timeout", JSONObject().put("id", "to-4")))
+            val ticket4 = pending(actions, "q4")
+            val fourth = TimeoutEvents()
+            checkNotNull(actions.watchQuestionTimeout(ticket4, fourth.listener))
+            val watch4 = host.nextWs()
+            assertEquals("userQuestions/watchTimeout", watch4.getString("endpoint"))
+            host.errorWs(watch4.getString("streamId"))
+            assertEquals("error", fourth.take())
+            host.request("after-error", question = true)
+            assertEquals("after-error", pending(actions, "after-error").eventId)
+            assertSame(actions, host.actions())
+            assertEquals(1, host.server.requestCount)
+
+            // Normal end never reopens and never sends a cancel or local timeout rejection.
+            host.pushQuestion("q2", JSONObject().put("questions", timedQuestions(listOf("q1" to "Two?")))
+                .put("timeout", JSONObject().put("id", "to-2")))
+            val ticket2 = pending(actions, "q2")
+            val second = TimeoutEvents()
+            checkNotNull(actions.watchQuestionTimeout(ticket2, second.listener))
+            val watch2 = host.nextWs()
+            assertEquals("userQuestions/watchTimeout", watch2.getString("endpoint"))
+            host.sendWs(watch2.getString("streamId"), JSONObject().put("remainingMs", 2_500))
+            assertEquals("ms:2500", second.take())
+            host.endWs(watch2.getString("streamId"))
+            assertEquals("end", second.take())
+            host.sendWs(watch2.getString("streamId"), JSONObject().put("remainingMs", 100))
+            assertEquals(null, second.pollBriefly())
+
+            // Host cancelling the request closes the observer stream and drops the ticket.
+            host.pushQuestion("q3", JSONObject().put("questions", timedQuestions(listOf("q1" to "Three?")))
+                .put("timeout", JSONObject().put("id", "to-3")))
+            val ticket3 = pending(actions, "q3")
+            checkNotNull(actions.watchQuestionTimeout(ticket3, TimeoutEvents().listener))
+            val watch3 = host.nextWs()
+            assertEquals("userQuestions/watchTimeout", watch3.getString("endpoint"))
+            host.cancel("q3")
+            val cancel3 = host.nextWs()
+            assertEquals("cancel", cancel3.getString("type"))
+            assertEquals(watch3.getString("streamId"), cancel3.getString("streamId"))
+            withTimeout(5_000) { actions.pending.first { list -> list.none { it.eventId == "q3" } } }
+            assertEquals(1, host.server.requestCount)
+        }
+    }
+
+    @Test(timeout = 30_000) fun explicitPauseHoldRetriesAfterRefusalAndNeverHoldsTimedToolWaits() = runBlocking {
+        Host().use { host ->
+            host.connect("client")
+            host.snapshot()
+            val actions = checkNotNull(host.actions())
+
+            host.pushQuestion("wait-q", JSONObject().put("questions", timedQuestions(listOf("q1" to "Timed?")))
+                .put("wait", JSONObject().put("callId", "tool-call-1").put("timed", true)))
+            val waitTicket = pending(actions, "wait-q")
+            assertFalse(actions.holdQuestionTimeout(waitTicket))
+            assertNull(actions.watchQuestionTimeout(waitTicket, TimeoutEvents().listener))
+            assertEquals(1, host.server.requestCount)
+
+            host.pushQuestion("b-q", JSONObject().put("questions", timedQuestions(listOf("q1" to "Blocking?")))
+                .put("timeout", JSONObject().put("id", "to-hold")))
+            val ticket = pending(actions, "b-q")
+            val first = async(start = CoroutineStart.UNDISPATCHED) { actions.holdQuestionTimeout(ticket) }
+            val req1 = host.take("userQuestions/holdTimeout")
+            host.server.enqueue(MockResponse().setBody(JSONObject().put("type", "server-response")
+                .put("rpcId", req1.getString("rpcId"))
+                .put("result", JSONObject().put("ok", false)
+                    .put("error", JSONObject().put("code", "userQuestions/refused"))).toString()))
+            assertFalse(first.await())
+
+            // Refusal permits the next gesture to retry.
+            val second = async(start = CoroutineStart.UNDISPATCHED) { actions.holdQuestionTimeout(ticket) }
+            val req2 = host.take("userQuestions/holdTimeout")
+            val args2 = host.reply(req2, value = true)
+            assertEquals("s", args2.getString("agentId"))
+            assertEquals("to-hold", args2.getString("id"))
+            assertTrue(second.await())
+
+            // Confirmed hold is not repeated; subsequent calls short-circuit without HTTP.
+            assertFalse(actions.holdQuestionTimeout(ticket))
+            assertEquals(3, host.server.requestCount)
+            assertTrue(host.peerOpenFrames("userQuestions/watchTimeout").isEmpty())
+        }
+    }
+
+    @Test(timeout = 30_000) fun continuedProjectionAnswersViaCallIdAndRetiresWithBinding() = runBlocking {
+        Host().use { host ->
+            host.connect("client")
+            host.snapshot()
+            val actions = checkNotNull(host.actions())
+            val controlId = host.nextWs().getString("streamId")
+
+            fun continuedItem(callId: String, questionId: String) = JSONObject()
+                .put("callId", callId).put("state", "continued")
+                .put("questions", JSONArray().put(JSONObject().put("id", questionId).put("question", "Pick?")
+                    .put("options", JSONArray().put(JSONObject().put("label", "A")).put(JSONObject().put("label", "B")))))
+
+            fun openItem(callId: String) = JSONObject()
+                .put("callId", callId).put("state", "open")
+                .put("questions", timedQuestions(listOf("q1" to "Open?")))
+
+            fun userQuestionsView(active: JSONArray) = JSONObject().put("active", active).put("settled", JSONArray())
+
+            host.sendWs(controlId, JSONObject().put("type", "baseline").put("value", JSONObject()
+                .put("projections", JSONObject().put("s", JSONObject().put("asOfSeq", 10)
+                    .put("values", JSONObject().put("userQuestions",
+                        userQuestionsView(JSONArray().put(openItem("c-open")).put(continuedItem("c-cont", "q1")))))))))
+
+            val firstList = withTimeout(5_000) { actions.continuedQuestions.first { it.isNotEmpty() } }
+            assertEquals(listOf("c-cont"), firstList.map { it.callId })
+
+            // Batched changes update and stale seq cannot overwrite newer state.
+            host.sendWs(controlId, JSONObject().put("type", "projection").put("sessionId", "s").put("seq", 11)
+                .put("changes", JSONArray().put(JSONObject().put("key", "userQuestions")
+                    .put("val", userQuestionsView(JSONArray().put(continuedItem("c-cont", "q1"))
+                        .put(continuedItem("c-two", "q1")))))))
+            withTimeout(5_000) { actions.continuedQuestions.first { it.size == 2 } }
+            host.sendWs(controlId, JSONObject().put("type", "projection").put("sessionId", "s").put("seq", 10)
+                .put("changes", JSONArray().put(JSONObject().put("key", "userQuestions")
+                    .put("val", userQuestionsView(JSONArray())))))
+            kotlinx.coroutines.delay(100)
+            assertEquals(listOf("c-cont", "c-two"), actions.continuedQuestions.value.map { it.callId })
+
+            val q = actions.continuedQuestions.value.first { it.callId == "c-cont" }
+            val answersA = listOf(QuestionAnswer("q1", listOf("A")))
+            assertTrue(runCatching { actions.answerContinued(q, listOf(QuestionAnswer("wrong", listOf("A")))) }
+                .exceptionOrNull() is IllegalArgumentException)
+            assertTrue(runCatching { actions.answerContinued(q, listOf(QuestionAnswer("q1", listOf("Z")))) }
+                .exceptionOrNull() is IllegalArgumentException)
+            assertTrue(runCatching {
+                actions.answerContinued(ContinuedQuestion("other", q.callId, q.questions), answersA)
+            }.exceptionOrNull() is IllegalArgumentException)
+            assertEquals(1, host.server.requestCount)
+
+            val call = async(start = CoroutineStart.UNDISPATCHED) {
+                runCatching { actions.answerContinued(q, answersA) }
+            }
+            val posted = host.take("userQuestions/answer")
+            val args = posted.getJSONObject("payload").getJSONObject("args")
+            assertEquals(3, args.length())
+            assertEquals("s", args.getString("agentId"))
+            assertEquals("c-cont", args.getString("callId"))
+            val batch = args.getJSONObject("answer").getJSONArray("answers")
+            assertEquals(1, batch.length())
+            assertEquals("q1", batch.getJSONObject(0).getString("id"))
+            assertEquals("A", batch.getJSONObject(0).getJSONArray("selected").getString(0))
+
+            // Concurrent double submit for the same callId never dispatches twice.
+            val duplicate = runCatching { actions.answerContinued(q, listOf(QuestionAnswer("q1", listOf("B")))) }
+            assertTrue(duplicate.exceptionOrNull() is DshProtocolException)
+            host.reply(posted, value = true)
+            assertEquals(true, call.await().getOrThrow())
+
+            val customCall = async(start = CoroutineStart.UNDISPATCHED) {
+                actions.answerContinued(q, listOf(QuestionAnswer("q1", custom = "later reply")))
+            }
+            val posted2 = host.take("userQuestions/answer")
+            val customAnswers = host.reply(posted2, value = false)
+                .getJSONObject("answer").getJSONArray("answers")
+            assertEquals("later reply", customAnswers.getJSONObject(0).getString("custom"))
+            assertFalse(customCall.await())
+
+            // Waterfall tickets are untouched by continued replies.
+            host.request("wf-live", question = true)
+            pending(actions, "wf-live")
+            assertTrue(actions.pending.value.any { it.eventId == "wf-live" })
+
+            val before = host.server.requestCount
+            host.connect("client-2", binding = 2)
+            assertTrue(actions.continuedQuestions.value.isEmpty())
+            assertTrue(runCatching { actions.answerContinued(q, answersA) }.exceptionOrNull() is RetiredSessionOperation)
+            assertEquals(before + 1, host.server.requestCount)
+            host.snapshot()
+            assertNotSame(actions, host.actions())
         }
     }
 }

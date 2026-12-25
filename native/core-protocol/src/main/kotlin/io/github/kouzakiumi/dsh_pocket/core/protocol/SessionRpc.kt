@@ -4,11 +4,21 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequestedEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.HostEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.HostReadyEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.HostRequestCancelledEvent
+import io.github.kouzakiumi.dsh_pocket.nativeclient.MuxStreamListener
+import io.github.kouzakiumi.dsh_pocket.nativeclient.MuxStreamOpener
+import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionProjections as WireProjections
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionHeader
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestionRequestedEvent
+import io.github.kouzakiumi.dsh_pocket.nativeclient.jArr
+import io.github.kouzakiumi.dsh_pocket.nativeclient.jInt
+import io.github.kouzakiumi.dsh_pocket.nativeclient.jObj
+import io.github.kouzakiumi.dsh_pocket.nativeclient.jStr
+import io.github.kouzakiumi.dsh_pocket.nativeclient.objectList
+import java.io.Closeable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONObject
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -44,13 +54,50 @@ class SessionActions internal constructor(
     val pending = requests.asStateFlow()
     internal fun publish(values: List<PendingHostRequest>) { requests.value = values }
 
+    /** Timed questions from the Host's `userQuestions` projection that only accept a late reply. */
+    private val continued = MutableStateFlow<List<ContinuedQuestion>>(emptyList())
+    val continuedQuestions = continued.asStateFlow()
+    internal fun publishContinued(values: List<ContinuedQuestion>) { continued.value = values }
+
     /** A first edit can hold a blocking question, never a timed tool wait or an approval. */
     suspend fun holdQuestion(request: PendingHostRequest): Boolean {
         val question = (request.event as? UserQuestionRequestedEvent)?.request ?: return false
-        if (!question.raw.isNull("wait")) return false
-        val id = question.raw.optJSONObject("timeout")?.opt("id") as? String ?: return false
-        if (id.isEmpty()) return false
-        return owner.hold(this, request, id)
+        val id = question.timeoutId ?: return false
+        return try {
+            owner.hold(this, request, id)
+        } catch (_: DshException) {
+            // A failed or refused hold settles nothing; the next edit or pause tap may retry.
+            false
+        }
+    }
+
+    /** Explicit pause button or user gesture asking the Host to stop this blocking deadline. */
+    suspend fun holdQuestionTimeout(request: PendingHostRequest): Boolean = holdQuestion(request)
+
+    /**
+     * Observes `userQuestions/watchTimeout` on the existing socket for a still-pending ticket.
+     * Never rejects locally on expiry and never reopens after normal completion. Returns null
+     * when the ticket is not a pending blocking timeout question on this registration.
+     */
+    fun watchQuestionTimeout(request: PendingHostRequest, listener: QuestionTimeoutListener): Closeable? =
+        owner.watchTimeout(this, request, listener)
+
+    /**
+     * Answers one `continued` question from [continuedQuestions] via `userQuestions/answer`.
+     * Validates the full batch against the projected questions and binds the call to this
+     * session's current actions and Host binding. Never reuses a waterfall eventId.
+     */
+    suspend fun answerContinued(question: ContinuedQuestion, answers: List<QuestionAnswer>): Boolean {
+        require(question.sessionId == sessionId) { "Continued question belongs to another session" }
+        val current = continued.value.firstOrNull { it.callId == question.callId } ?: throw RetiredSessionOperation()
+        val batch = HostOutcome.Answers.of(current.draftRequest(), answers)
+        val value = batch.toJson()["value"] as JsonObject
+        val result = owner.execute(this, "userQuestions/answer", buildJsonObject {
+            put("agentId", sessionId)
+            put("callId", current.callId)
+            put("answer", value)
+        })
+        return result == JsonPrimitive(true)
     }
 
     suspend fun respond(request: PendingHostRequest, outcome: HostOutcome) {
@@ -83,6 +130,11 @@ internal class SessionControls(
     private val submitting = mutableMapOf<String, PendingHostRequest>()
     private val running = mutableMapOf<Call, SessionActions>()
     private val inFlight = mutableSetOf<Pair<SessionActions, String>>()
+    private var streamOpener: MuxStreamOpener? = null
+    private var controlStream: Closeable? = null
+    private class TimeoutWatch(val handle: Closeable, val sessionId: String, val eventId: String)
+    private val timeoutStreams = mutableMapOf<Closeable, TimeoutWatch>()
+    private val continuedProjections = mutableMapOf<String, WireProjections>()
 
     fun actions(session: String): SessionActions? {
         if (session !in ready || sender == null || !eligible(session)) return null
@@ -90,6 +142,7 @@ internal class SessionControls(
         return SessionActions(session, this).also {
             active[session] = it
             refresh(session)
+            publishContinuedFor(session)
         }
     }
 
@@ -103,13 +156,20 @@ internal class SessionControls(
 
     fun retire(session: String, keepSnapshot: Boolean = false) {
         if (!keepSnapshot) ready.remove(session)
-        val previous = active.remove(session) ?: return
-        running.filterValues { it === previous }.keys.forEach { it.cancel() }
-        previous.publish(emptyList())
+        timeoutStreams.values.filter { it.sessionId == session }.map { it.handle }.toList()
+            .forEach { closeTimeoutStream(it) }
+        if (!keepSnapshot) continuedProjections.remove(session)
+        val previous = active.remove(session)
+        if (previous != null) {
+            running.filterValues { it === previous }.keys.forEach { it.cancel() }
+            previous.publish(emptyList())
+            previous.publishContinued(emptyList())
+        }
     }
 
     fun forget(session: String) {
         retire(session)
+        continuedProjections.remove(session)
         held.removeAll { it.sessionId == session }
         requests.entries.removeAll { it.value.sessionId == session }
     }
@@ -117,6 +177,12 @@ internal class SessionControls(
     fun disconnect() {
         sender = null
         clientId = null
+        streamOpener = null
+        controlStream?.let { runCatching { it.close() } }
+        controlStream = null
+        timeoutStreams.values.map { it.handle }.toList().forEach { runCatching { it.close() } }
+        timeoutStreams.clear()
+        continuedProjections.clear()
         ready.clear()
         requests.clear()
         answered.clear()
@@ -125,22 +191,172 @@ internal class SessionControls(
         active.keys.toList().forEach { retire(it) }
     }
 
-    fun host(event: HostEvent?, unary: HttpUnary?, subscribed: (String) -> Boolean) {
+    fun host(event: HostEvent?, unary: HttpUnary?, opener: MuxStreamOpener? = null, subscribed: (String) -> Boolean) {
         when (event) {
             null -> disconnect()
             is HostReadyEvent -> {
                 disconnect()
                 clientId = event.clientId
                 sender = unary
+                streamOpener = opener
+                if (opener != null) openControlStream(opener)
             }
             is HostRequestCancelledEvent -> {
                 submitting.remove(event.eventId)
-                requests.remove(event.eventId)?.let { held.remove(it); refresh(it.sessionId) }
+                requests.remove(event.eventId)?.let {
+                    held.remove(it)
+                    closeTimeoutWatch(event.eventId)
+                    refresh(it.sessionId)
+                }
             }
             is ApprovalRequestedEvent -> receive(event.request.sessionId, event.request.eventId, event, subscribed)
             is UserQuestionRequestedEvent -> receive(event.request.sessionId, event.request.eventId, event, subscribed)
             else -> Unit
         }
+    }
+
+    /** Seeds or updates `userQuestions` projections from a follow snapshot. */
+    fun projections(session: String, projections: WireProjections) {
+        synchronized(lock) {
+            if (sender == null || session !in ready) return
+            val previous = continuedProjections[session]
+            if (previous == null || projections.asOfSeq >= previous.asOfSeq) {
+                continuedProjections[session] = projections
+                publishContinuedFor(session)
+            }
+        }
+    }
+
+    private fun openControlStream(opener: MuxStreamOpener) {
+        val handle = opener("session/control", JSONObject(), object : MuxStreamListener {
+            override fun onItem(value: Any?) {
+                val map = value as? JSONObject ?: return
+                synchronized(lock) {
+                    if (sender == null) return
+                    when (map.optString("type")) {
+                        "baseline" -> {
+                            val blocks = jObj(jObj(map, "value"), "projections") ?: return
+                            for (key in blocks.keys()) {
+                                val block = blocks.opt(key) ?: continue
+                                val parsed = WireProjections.fromJson(block)
+                                val previous = continuedProjections[key]
+                                if (previous == null || parsed.asOfSeq >= previous.asOfSeq) {
+                                    continuedProjections[key] = parsed
+                                    publishContinuedFor(key)
+                                }
+                            }
+                        }
+                        else -> {
+                            val sessionId = jStr(map, "sessionId") ?: return
+                            val seq = jInt(map, "seq") ?: -1
+                            val changes = jArr(map, "changes")
+                            val entries: List<Pair<String, Any?>> = if (changes != null) {
+                                objectList(changes).mapNotNull { entry ->
+                                    val name = jStr(entry, "key")?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                                    name to entry.opt("val")
+                                }
+                            } else {
+                                val name = jStr(map, "key")?.takeIf { it.isNotEmpty() } ?: return
+                                listOf(name to map.opt("value"))
+                            }
+                            if (entries.isEmpty()) return
+                            var next = continuedProjections[sessionId] ?: WireProjections(-1, JSONObject(), null)
+                            for ((name, value) in entries) next = next.withValue(name, value, seq)
+                            continuedProjections[sessionId] = next
+                            publishContinuedFor(sessionId)
+                        }
+                    }
+                }
+            }
+
+            override fun onEnd() {
+                synchronized(lock) { controlStream = null }
+            }
+
+            override fun onError() {
+                // Socket failure also reaches host(null) -> disconnect().
+                synchronized(lock) { controlStream = null }
+            }
+
+            override fun onLost() {
+                synchronized(lock) { controlStream = null }
+            }
+        })
+        controlStream = handle
+    }
+
+    private fun publishContinuedFor(session: String) {
+        val action = active[session] ?: return
+        val raw = continuedProjections[session]?.let { jObj(it.values, "userQuestions") }
+        action.publishContinued(ContinuedQuestion.fromProjection(session, raw))
+    }
+
+    fun watchTimeout(actions: SessionActions, ticket: PendingHostRequest, listener: QuestionTimeoutListener): Closeable? {
+        return synchronized(lock) {
+            current(actions)
+            if (ticket.sessionId != actions.sessionId || requests[ticket.eventId] !== ticket) return null
+            val question = (ticket.event as? UserQuestionRequestedEvent)?.request ?: return null
+            val timeoutId = question.timeoutId ?: return null
+            val opener = streamOpener ?: return null
+            var opened: Closeable? = null
+            val handle = opener("userQuestions/watchTimeout", JSONObject()
+                .put("agentId", actions.sessionId).put("id", timeoutId), object : MuxStreamListener {
+                private fun live(): Boolean = synchronized(lock) {
+                    sender != null && active[actions.sessionId] === actions && requests[ticket.eventId] === ticket
+                }
+
+                override fun onItem(value: Any?) {
+                    if (!live()) return
+                    val frame = value as? JSONObject
+                    if (frame != null && frame.optBoolean("held", false)) {
+                        listener.onHeld()
+                        return
+                    }
+                    val rawMs = frame?.opt("remainingMs")
+                    val ms = when (rawMs) {
+                        is Int -> rawMs.toLong().takeIf { it >= 0 }
+                        is Long -> rawMs.takeIf { it >= 0 }
+                        else -> null
+                    }
+                    if (ms == null) {
+                        opened?.let { closeTimeoutStream(it) }
+                        listener.onError()
+                    } else {
+                        listener.onRemaining(ms)
+                    }
+                }
+
+                override fun onEnd() {
+                    opened?.let { closeTimeoutStream(it) }
+                    if (live()) {
+                        listener.onEnd()
+                    }
+                }
+
+                override fun onError() {
+                    opened?.let { closeTimeoutStream(it) }
+                    if (live()) listener.onError()
+                }
+
+                override fun onLost() {
+                    opened?.let { closeTimeoutStream(it) }
+                    if (live()) listener.onError()
+                }
+            })
+            opened = handle
+            timeoutStreams[handle] = TimeoutWatch(handle, actions.sessionId, ticket.eventId)
+            handle
+        }
+    }
+
+    private fun closeTimeoutWatch(eventId: String) {
+        timeoutStreams.values.filter { it.eventId == eventId }.map { it.handle }.toList()
+            .forEach { closeTimeoutStream(it) }
+    }
+
+    private fun closeTimeoutStream(handle: Closeable) {
+        timeoutStreams.remove(handle)
+        runCatching { handle.close() }
     }
 
     private fun receive(session: String, id: String, event: HostEvent, subscribed: (String) -> Boolean) {
@@ -213,6 +429,9 @@ internal class SessionControls(
         if (endpoint == "commands/execute" || endpoint == "commands/list") {
             require(args["agentId"] == JsonPrimitive(actions.sessionId))
         }
+        if (endpoint == "userQuestions/answer" || endpoint == "userQuestions/holdTimeout") {
+            require(args["agentId"] == JsonPrimitive(actions.sessionId))
+        }
         val line = (args["line"] as? JsonPrimitive)?.content.orEmpty()
         val timeout = if (endpoint == "commands/execute" && line.takeWhile { !it.isWhitespace() } == "/compact") {
             30.minutes
@@ -222,6 +441,7 @@ internal class SessionControls(
             "session/prompt" -> "prompt:" + field("requestId")
             "session/cancel", "session/fork", "session/selectModel" -> endpoint
             "session/updateQueue" -> "queue:" + field("sessionId") + ":" + field("itemId")
+            "userQuestions/answer" -> "continued:" + (args["callId"] as? JsonPrimitive)?.content.orEmpty()
             else -> null
         }?.let { actions to it }
         var dispatched: Call? = null
@@ -238,6 +458,7 @@ internal class SessionControls(
                         held.remove(ticket)
                         // Claim exactly once on this connection, including ambiguous network failures.
                         requests.remove(ticket.eventId)
+                        closeTimeoutWatch(ticket.eventId)
                         answered.add(ticket.eventId)
                         submitting[ticket.eventId] = ticket
                         refresh(actions.sessionId)

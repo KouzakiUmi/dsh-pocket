@@ -8,10 +8,12 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatApproveTool
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatApproveWebpage
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatApproveWrite
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HostOutcome
+import io.github.kouzakiumi.dsh_pocket.core.protocol.PendingHostRequest
 import io.github.kouzakiumi.dsh_pocket.core.protocol.QuestionAnswer
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequest
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestion
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestionRequest
+import java.util.IdentityHashMap
 
 /** UI draft for one question inside a [UserQuestionRequest]. */
 data class QuestionDraft(
@@ -39,6 +41,26 @@ object ChatRequestLogic {
                 customOpen = question.options.isEmpty() && !isScheduleAuthorization(request, question),
             )
         }
+
+    /**
+     * Restores a saved draft for the same question card, dropping out-of-range indices and
+     * never restoring schedule-authorization custom text as an implicit permission choice.
+     */
+    fun restoreDrafts(request: UserQuestionRequest, saved: List<QuestionDraft>): List<QuestionDraft> {
+        if (saved.size != request.questions.size) return initialDrafts(request)
+        val defaults = initialDrafts(request)
+        return request.questions.mapIndexed { index, question ->
+            val candidate = saved[index]
+            if (isScheduleAuthorization(request, question) &&
+                candidate.customOpen && candidate.customText.trim().isNotEmpty()
+            ) return@mapIndexed defaults[index]
+            QuestionDraft(
+                selected = candidate.selected.filter { it in question.options.indices }.toSet(),
+                customOpen = candidate.customOpen && !isScheduleAuthorization(request, question),
+                customText = candidate.customText,
+            )
+        }
+    }
 
     fun toggleOption(draft: QuestionDraft, optionIndex: Int, multiSelect: Boolean): QuestionDraft {
         val next = if (multiSelect) {
@@ -83,6 +105,16 @@ object ChatRequestLogic {
 
     /** Builds a validated [HostOutcome.Answers], or returns `null` when incomplete or rejected by contract. */
     fun buildAnswers(request: UserQuestionRequest, drafts: List<QuestionDraft>): HostOutcome.Answers? {
+        val items = answerItems(request, drafts) ?: return null
+        return try {
+            HostOutcome.Answers.of(request, items)
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+
+    /** Validates completeness and option labels, returning plain [QuestionAnswer] items for `userQuestions/answer`. */
+    fun answerItems(request: UserQuestionRequest, drafts: List<QuestionDraft>): List<QuestionAnswer>? {
         if (!isComplete(request, drafts)) return null
         val answers = request.questions.mapIndexed { index, question ->
             val draft = drafts[index]
@@ -97,6 +129,7 @@ object ChatRequestLogic {
         }
         return try {
             HostOutcome.Answers.of(request, answers)
+            answers
         } catch (_: IllegalArgumentException) {
             null
         }
@@ -134,4 +167,86 @@ object ChatRequestLogic {
         if (argCmd.isNotEmpty()) return argCmd
         return args.optString("path").trim().takeIf { it.isNotEmpty() }
     }
+}
+
+/**
+ * Cross-remount drafts for live pending question tickets, owned by one session/host selection.
+ * Keyed by [PendingHostRequest] object identity (`===`): a redelivered ticket (new object, same
+ * eventId) starts clean, while a card that scrolls offscreen and remounts with the same ticket
+ * restores its selections and custom text. Only memory; never cookies or approval grants.
+ */
+class QuestionDraftStore {
+    private val drafts = IdentityHashMap<PendingHostRequest, List<QuestionDraft>>()
+
+    @Synchronized
+    fun initial(ticket: PendingHostRequest, request: UserQuestionRequest): List<QuestionDraft> {
+        val saved = drafts[ticket] ?: return ChatRequestLogic.initialDrafts(request)
+        return ChatRequestLogic.restoreDrafts(request, saved)
+    }
+
+    @Synchronized
+    fun save(ticket: PendingHostRequest, value: List<QuestionDraft>) {
+        drafts[ticket] = value.map { it.copy(selected = it.selected.toSet()) }
+    }
+
+    @Synchronized
+    fun retainOnly(tickets: Collection<PendingHostRequest>) {
+        val keep = IdentityHashMap<PendingHostRequest, Boolean>()
+        tickets.forEach { keep[it] = true }
+        val stale = drafts.keys.filter { !keep.containsKey(it) }
+        for (ticket in stale) drafts.remove(ticket)
+    }
+
+    @Synchronized
+    fun clear(ticket: PendingHostRequest) {
+        drafts.remove(ticket)
+    }
+
+    @Synchronized
+    fun clearAll() {
+        drafts.clear()
+    }
+
+    @Synchronized
+    internal fun size(): Int = drafts.size
+}
+
+/** Pure countdown state of one blocking question (mirrors Dart `question_card.dart`). */
+data class QuestionDeadlineState(
+    val remainingMs: Long? = null,
+    val anchoredAtMs: Long = 0L,
+    val held: Boolean = false,
+    val holding: Boolean = false,
+) {
+    /** Remaining ms on the device clock at [nowMs], or null when held or no deadline is known. */
+    fun remainingAt(nowMs: Long): Long? =
+        if (held || remainingMs == null) null else (remainingMs - (nowMs - anchoredAtMs)).coerceAtLeast(0L)
+}
+
+sealed interface QuestionTimeoutEvent {
+    data class Remaining(val ms: Long) : QuestionTimeoutEvent
+    data object Held : QuestionTimeoutEvent
+    data object Ended : QuestionTimeoutEvent
+    data object Failed : QuestionTimeoutEvent
+}
+
+object QuestionDeadlineLogic {
+    fun apply(state: QuestionDeadlineState, event: QuestionTimeoutEvent, nowMs: Long): QuestionDeadlineState =
+        when (event) {
+            is QuestionTimeoutEvent.Remaining ->
+                if (state.held) state else state.copy(remainingMs = event.ms.coerceAtLeast(0L), anchoredAtMs = nowMs)
+            QuestionTimeoutEvent.Held -> state.copy(remainingMs = null, held = true)
+            QuestionTimeoutEvent.Ended ->
+                if (state.held) state else state.copy(remainingMs = null)
+            // A failed stream can no longer broadcast a hold; keep the last deadline on the device clock.
+            QuestionTimeoutEvent.Failed -> state
+        }
+
+    fun beginHold(state: QuestionDeadlineState): QuestionDeadlineState? =
+        if (state.held || state.holding) null else state.copy(holding = true)
+
+    /** Confirmed hold stops the countdown at once; a failure re-arms the next edit/pause gesture. */
+    fun finishHold(state: QuestionDeadlineState, confirmed: Boolean): QuestionDeadlineState =
+        if (confirmed) state.copy(remainingMs = null, held = true, holding = false)
+        else state.copy(holding = false)
 }

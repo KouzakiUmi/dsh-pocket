@@ -13,6 +13,7 @@ import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.Semaphore
 import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.TimeUnit
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.Call
 import okhttp3.Callback
@@ -76,7 +77,7 @@ class SessionTransport(
     }.build()
 
     // Installed before the first subscribe only by a native interactive owner.
-    internal var onHostEvent: ((HostEvent?, HttpUnary?) -> Unit)? = null
+    internal var onHostEvent: ((HostEvent?, HttpUnary?, MuxStreamOpener?) -> Unit)? = null
     internal var onFollowLost: ((SessionWatch) -> Unit)? = null
 
     private val closed = AtomicBoolean()
@@ -189,6 +190,26 @@ class SessionTransport(
         }
     }
 
+    /**
+     * Opens one generic Remote stream on the current socket. If no socket is active at
+     * execution time the listener gets [MuxStreamListener.onLost] asynchronously. Raw
+     * streams never reopen on another socket; the owning connection reports `onLost` on dispose.
+     */
+    internal fun openStream(endpoint: String, args: JSONObject, listener: MuxStreamListener): Closeable {
+        val streamId = UUID.randomUUID().toString()
+        val done = AtomicBoolean(false)
+        val openArgs = JSONObject(args.toString())
+        post {
+            if (done.get()) return@post
+            val conn = active
+            if (closed.get() || conn == null) listener.onLost()
+            else conn.openMux(streamId, endpoint, openArgs, listener)
+        }
+        return Closeable {
+            if (done.compareAndSet(false, true)) post { active?.cancelMux(streamId) }
+        }
+    }
+
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         queue.execute {
@@ -246,6 +267,9 @@ class SessionTransport(
 
     /** Every socket, page call and timer belongs to exactly one generation. */
     private inner class Connection : WebSocketListener() {
+        private val rawOpener: MuxStreamOpener = { endpoint, args, listener ->
+            openStream(endpoint, args, listener)
+        }
         private val mux = SessionMux().also { reader ->
             onHostEvent?.let { observe ->
                 // Share the connection pool and dispatcher with this reader. Credentials
@@ -253,7 +277,7 @@ class SessionTransport(
                 val unary = HttpUnary(client.newBuilder().retryOnConnectionFailure(false)
                     .readTimeout(0, TimeUnit.MILLISECONDS).callTimeout(120, TimeUnit.SECONDS)
                     .build(), host, credential)
-                reader.onHostEvent = { event -> observe(event, unary) }
+                reader.onHostEvent = { event -> observe(event, unary, if (event == null) null else rawOpener) }
             }
         }
         // OkHttp calls onMessage serially on its reader. Backpressure here
@@ -283,9 +307,30 @@ class SessionTransport(
             mux.cancel(watch)?.let { stop(it) }
         }
 
+        fun openMux(streamId: String, endpoint: String, args: JSONObject, listener: MuxStreamListener) {
+            if (disposed) listener.onLost() else {
+                mux.openRaw(streamId, endpoint, args, listener)
+                flushRawOutbound()
+            }
+        }
+
+        fun cancelMux(streamId: String) {
+            if (disposed) return
+            mux.cancelRaw(streamId)
+            flushRawOutbound()
+        }
+
+        private fun flushRawOutbound() {
+            val frames = mux.takeRawOutbound()
+            for (frame in frames) {
+                if (active !== this || closed.get() || disposed) break
+                send(frame)
+            }
+        }
+
         fun dispose(idle: Boolean) {
             disposed = true
-            onHostEvent?.invoke(null, null)
+            onHostEvent?.invoke(null, null, null)
             incoming.release() // Wake a reader even when shutdown skips queued work.
             deadline?.cancel(false)
             mux.close()
@@ -371,6 +416,7 @@ class SessionTransport(
                 deadline = null
             }
             deliveries.forEach(::dispatch)
+            flushRawOutbound()
         }
 
         private fun stop(action: Action.Stop) {

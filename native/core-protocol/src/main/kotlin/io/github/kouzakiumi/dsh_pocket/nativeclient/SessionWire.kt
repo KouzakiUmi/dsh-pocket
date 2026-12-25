@@ -45,6 +45,13 @@ object SessionWire {
             ),
         )
 
+    /** Generic business Remote stream open; [args] is sent verbatim under `payload.args`. */
+    fun open(streamId: String, endpoint: String, args: JSONObject): JSONObject = JSONObject()
+        .put("type", "open")
+        .put("streamId", streamId)
+        .put("endpoint", endpoint)
+        .put("payload", JSONObject().put("args", JSONObject(args.toString())))
+
     fun cancel(streamId: String): JSONObject = JSONObject()
         .put("type", "cancel")
         .put("streamId", streamId)

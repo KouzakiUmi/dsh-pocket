@@ -298,6 +298,9 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     val requests = if (actions == null) emptyList() else key(actions) {
         actions.pending.collectAsStateWithLifecycle().value
     }
+    val continued = if (actions == null) emptyList() else key(actions) {
+        actions.continuedQuestions.collectAsStateWithLifecycle().value
+    }
     val images = rememberChatImageInput(chat.key) { model.error = strings.stateChatAttachmentInvalid }
     var chooseModel by remember(actions) { mutableStateOf(false) }
     var confirmGrant by remember(actions) { mutableStateOf(false) }
@@ -338,6 +341,8 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         title = frame.title ?: model.sessions.firstOrNull { it.sessionId == chat.id }?.title.orEmpty(),
         items = frame.items,
         pendingRequests = requests,
+        continuedQuestions = continued,
+        questionDrafts = chat.questionDrafts,
         connection = when (frame.phase) {
             Phase.READY -> ChatConnectionState.Connected
             Phase.LOADING -> ChatConnectionState.Connecting
@@ -445,14 +450,17 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         onStop = { model.stop(chat, frame, strings.stateChatStopFailed) },
         onQuestionEdit = { ticket ->
             if (actions != null) editScope.launch {
-                try {
-                    actions.holdQuestion(ticket)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: DshException) {
-                    // The question is still open. Another edit may request a hold.
-                }
+                model.holdQuestion(chat, actions, ticket)
             }
+        },
+        onHoldQuestion = actions?.let { current ->
+            { ticket -> model.holdQuestion(chat, current, ticket) }
+        },
+        onWatchQuestionTimeout = actions?.let { current ->
+            { ticket, listener -> model.watchQuestionTimeout(chat, current, ticket, listener) }
+        },
+        onAnswerContinued = { question, answers ->
+            if (actions != null) model.replyContinued(chat, actions, question, answers, strings.stateChatAnswerFailed)
         },
         onRespond = { ticket, outcome ->
             if (actions != null) model.reply(chat, actions, ticket, outcome,

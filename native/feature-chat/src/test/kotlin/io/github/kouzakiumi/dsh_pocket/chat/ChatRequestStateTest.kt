@@ -8,10 +8,15 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatApproveSearch
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatApproveTool
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatApproveWebpage
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatApproveWrite
+import io.github.kouzakiumi.dsh_pocket.core.protocol.ContinuedQuestion
+import io.github.kouzakiumi.dsh_pocket.core.protocol.PendingHostRequest
+import io.github.kouzakiumi.dsh_pocket.core.protocol.QuestionAnswer
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequest
+import io.github.kouzakiumi.dsh_pocket.nativeclient.HostEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.QuestionOption
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestion
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestionRequest
+import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestionRequestedEvent
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -144,5 +149,118 @@ class ChatRequestStateTest {
         assertEquals("中文原因", ChatRequestLogic.approvalReason(localized, "zh-CN"))
         assertEquals("English reason", ChatRequestLogic.approvalReason(localized, "ja-JP"))
         assertEquals("fallback", ChatRequestLogic.approvalReason(ApprovalRequest("e3", "s", "bash", reason = "fallback"), "en"))
+    }
+
+    private fun ticket(eventId: String, question: UserQuestionRequest): PendingHostRequest {
+        val ctor = PendingHostRequest::class.java.getDeclaredConstructor(
+            String::class.java, String::class.java, HostEvent::class.java,
+        )
+        ctor.isAccessible = true
+        return ctor.newInstance("s-main", eventId, UserQuestionRequestedEvent(question))
+    }
+
+    @Test
+    fun questionDraftStoreSurvivesRemountButNeverReusesRedeliveredTicketDraft() {
+        val question = sampleQuestionRequest(eventId = "ev-9")
+        val first = ticket("ev-9", question)
+        val redelivered = ticket("ev-9", question)
+        val store = QuestionDraftStore()
+        val edited = listOf(
+            ChatRequestLogic.updateCustomText(
+                ChatRequestLogic.toggleOption(ChatRequestLogic.initialDrafts(question)[0], 0, multiSelect = false), "note",
+            ),
+            ChatRequestLogic.initialDrafts(question)[1],
+        )
+        store.save(first, edited)
+
+        val restored = store.initial(first, question)
+        assertTrue(ChatRequestLogic.isComplete(question, restored))
+        assertEquals("note", restored[0].customText)
+        assertTrue(restored[0].customOpen)
+
+        // Same eventId on a new ticket object starts clean; eviction drops the old ticket's draft.
+        val fresh = store.initial(redelivered, question)
+        assertFalse(ChatRequestLogic.isComplete(question, fresh))
+        assertEquals("", fresh[0].customText)
+        assertEquals(2, store.size())
+        store.retainOnly(listOf(redelivered))
+        assertEquals(1, store.size())
+        assertFalse(ChatRequestLogic.isComplete(question, store.initial(first, question)))
+        store.clearAll()
+        assertEquals(0, store.size())
+
+        // Schedule authorization never restores free text as permission custom text.
+        val scheduleQuestion = UserQuestion(
+            id = "dsh-go-schedule-authorization-1", question = "Allow schedule?",
+            options = listOf(QuestionOption("Allow"), QuestionOption("Deny")),
+        )
+        val schedule = sampleQuestionRequest(
+            purpose = "schedule-authorization",
+            questions = listOf(scheduleQuestion),
+        )
+        val unsafe = listOf(QuestionDraft(selected = setOf(0), customOpen = true, customText = "always"))
+        val clean = ChatRequestLogic.restoreDrafts(schedule, unsafe)
+        assertFalse(clean[0].customOpen)
+        assertNull(ChatRequestLogic.customAnswer(schedule, scheduleQuestion, clean[0]))
+    }
+
+    @Test
+    fun questionDeadlineLogicUsesDeviceClockHoldConfirmationAndNeverLocalTimeoutRejection() {
+        val t0 = 100_000L
+        var state = QuestionDeadlineLogic.apply(QuestionDeadlineState(), QuestionTimeoutEvent.Remaining(10_000L), t0)
+        assertEquals(10_000L, state.remainingAt(t0))
+        assertEquals(7_000L, state.remainingAt(t0 + 3_000L))
+        assertEquals(0L, state.remainingAt(t0 + 20_000L))
+
+        // Lost/failed stream keeps the last frame ticking on the device clock.
+        state = QuestionDeadlineLogic.apply(state, QuestionTimeoutEvent.Failed, t0 + 3_000L)
+        assertEquals(6_000L, state.remainingAt(t0 + 4_000L))
+
+        // Hold failure re-arms the next edit or pause tap; only one hold is in flight at a time.
+        val holding = QuestionDeadlineLogic.beginHold(state)!!
+        assertEquals(null, QuestionDeadlineLogic.beginHold(holding))
+        val failedHold = QuestionDeadlineLogic.finishHold(holding, confirmed = false)
+        assertFalse(failedHold.held)
+        assertFalse(failedHold.holding)
+        assertEquals(5_000L, failedHold.remainingAt(t0 + 5_000L))
+
+        // Host-confirmed hold removes the countdown permanently even if late frames arrive.
+        val confirmed = QuestionDeadlineLogic.finishHold(QuestionDeadlineLogic.beginHold(failedHold)!!, confirmed = true)
+        assertTrue(confirmed.held)
+        assertEquals(null, confirmed.remainingAt(t0 + 500_000L))
+        val afterLateFrame = QuestionDeadlineLogic.apply(confirmed, QuestionTimeoutEvent.Remaining(99_000L), t0 + 6_000L)
+        assertEquals(null, afterLateFrame.remainingAt(t0 + 6_000L))
+        assertEquals(null, QuestionDeadlineLogic.beginHold(afterLateFrame))
+
+        // Host push `{held: true}` then `end` keeps held; normal end without hold clears countdown.
+        var pushed = QuestionDeadlineLogic.apply(state, QuestionTimeoutEvent.Held, t0)
+        pushed = QuestionDeadlineLogic.apply(pushed, QuestionTimeoutEvent.Ended, t0)
+        assertTrue(pushed.held)
+        assertEquals(null, pushed.remainingAt(t0))
+        val ended = QuestionDeadlineLogic.apply(state, QuestionTimeoutEvent.Ended, t0)
+        assertFalse(ended.held)
+        assertEquals(null, ended.remainingAt(t0))
+    }
+
+    @Test
+    fun continuedQuestionProducesPlainAnswerItemsAndStableContentIdentity() {
+        val continued = ContinuedQuestion(
+            "s-main", "call-7",
+            listOf(UserQuestion("q1", "Pick?", options = listOf(QuestionOption("Alpha"), QuestionOption("Beta")))),
+        )
+        val copy = ContinuedQuestion(
+            "s-main", "call-7",
+            listOf(UserQuestion("q1", "Pick?", options = listOf(QuestionOption("Alpha"), QuestionOption("Beta")))),
+        )
+        assertEquals(continued, copy)
+        assertEquals(continued.contentKey, copy.contentKey)
+        val other = ContinuedQuestion(continued.sessionId, "call-8", continued.questions)
+        assertFalse(continued == other)
+
+        val draftRequest = continued.draftRequest()
+        var drafts = ChatRequestLogic.initialDrafts(draftRequest)
+        assertNull(ChatRequestLogic.answerItems(draftRequest, drafts))
+        drafts = listOf(ChatRequestLogic.toggleOption(drafts[0], 0, multiSelect = false))
+        assertEquals(listOf(QuestionAnswer("q1", selected = listOf("Alpha"))), ChatRequestLogic.answerItems(draftRequest, drafts))
     }
 }

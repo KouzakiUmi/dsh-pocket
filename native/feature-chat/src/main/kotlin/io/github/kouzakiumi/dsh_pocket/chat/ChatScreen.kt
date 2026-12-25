@@ -75,6 +75,10 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatEarlierHistor
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateLoading
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HostOutcome
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PendingHostRequest
+import io.github.kouzakiumi.dsh_pocket.core.protocol.ContinuedQuestion
+import io.github.kouzakiumi.dsh_pocket.core.protocol.QuestionAnswer
+import io.github.kouzakiumi.dsh_pocket.core.protocol.QuestionTimeoutListener
+import java.io.Closeable
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.FileAttachment
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
@@ -88,6 +92,9 @@ import kotlinx.coroutines.launch
 data class ChatScreenCallbacks(
     val onSend: (ChatDraftSubmission) -> Unit,
     val onQuestionEdit: (PendingHostRequest) -> Unit = {},
+    val onHoldQuestion: (suspend (PendingHostRequest) -> Boolean)? = null,
+    val onWatchQuestionTimeout: ((PendingHostRequest, QuestionTimeoutListener) -> Closeable?)? = null,
+    val onAnswerContinued: (ContinuedQuestion, List<QuestionAnswer>) -> Unit = { _, _ -> },
     val onDraftChanged: (String) -> Unit = {},
     val onStop: () -> Unit = {},
     val onRespond: (PendingHostRequest, HostOutcome) -> Unit = { _, _ -> },
@@ -343,7 +350,12 @@ fun ChatScreen(
                     .navigationBarsPadding()
                     .imePadding(),
             ) {
-                if (state.pendingRequests.isNotEmpty()) {
+                val localDrafts = remember(state.sessionKey) { QuestionDraftStore() }
+                val draftStore = state.questionDrafts ?: localDrafts
+                LaunchedEffect(draftStore, state.pendingRequests) {
+                    draftStore.retainOnly(state.pendingRequests)
+                }
+                if (state.pendingRequests.isNotEmpty() || state.continuedQuestions.isNotEmpty()) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -355,12 +367,29 @@ fun ChatScreen(
                     ) {
                         for (request in state.pendingRequests) {
                             key(request) {
+                                val holdAction = currentCallbacks.onHoldQuestion
+                                val watchAction = currentCallbacks.onWatchQuestionTimeout
                                 ChatRequestCard(
                                     request = request,
                                     strings = strings,
                                     enabled = state.canRespondRequests,
                                     onQuestionEdit = { currentCallbacks.onQuestionEdit(request) },
                                     onRespond = { outcome -> currentCallbacks.onRespond(request, outcome) },
+                                    draftStore = draftStore,
+                                    onHold = if (holdAction != null) ({ holdAction(request) }) else null,
+                                    watchTimeout = if (watchAction != null) ({ listener -> watchAction(request, listener) }) else null,
+                                )
+                            }
+                        }
+                        for (continued in state.continuedQuestions) {
+                            key("continued:${continued.callId}") {
+                                ContinuedQuestionCard(
+                                    question = continued,
+                                    strings = strings,
+                                    enabled = state.canRespondRequests,
+                                    onAnswer = { answers: List<QuestionAnswer> ->
+                                        currentCallbacks.onAnswerContinued(continued, answers)
+                                    },
                                 )
                             }
                         }

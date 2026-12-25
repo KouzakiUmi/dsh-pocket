@@ -1,16 +1,34 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import io.github.kouzakiumi.dsh_pocket.chat.QuestionDraft
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AutoAllowGrant
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HostOutcome
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionCreated
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequest
+import io.github.kouzakiumi.dsh_pocket.core.protocol.PendingHostRequest
+import io.github.kouzakiumi.dsh_pocket.core.protocol.RetiredSessionOperation
+import io.github.kouzakiumi.dsh_pocket.core.protocol.autoAllowOutcome
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequestedEvent
+import io.github.kouzakiumi.dsh_pocket.nativeclient.HostEvent
+import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatFrame
+import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestion
+import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestionRequest
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -173,5 +191,108 @@ class ChatHostModelTest {
         // A different Host (or reconnect that replaces Host) does not inherit attempted eventIds.
         assertTrue(secondHost.attempted("s1").isEmpty())
         assertEquals(1, secondHost.claimAutoAllow("s1", AutoAllowGrant("host-2", "s1"), "host-2", listOf(inS1)).size)
+    }
+
+    @Test fun sessionBindingsAllocateIncreasingIntPerHostIdentityAndCredential() {
+        val bindings = SessionBindings()
+        val hostA = Any()
+        val first = bindings.of(hostA, "cookie=1")
+        assertTrue(first > 0)
+        assertEquals(first, bindings.of(hostA, "cookie=1"))
+        val secondHost = bindings.of(Any(), "cookie=1")
+        assertNotEquals(first, secondHost)
+        val newCredential = bindings.of(hostA, "cookie=2")
+        assertNotEquals(first, newCredential)
+        assertTrue(bindings.of(Any(), null) > 0)
+    }
+
+    private class ShellPeer : WebSocketListener() {
+        @Volatile private var socket: WebSocket? = null
+        @Volatile private var eventsStreamId: String? = null
+
+        override fun onOpen(webSocket: WebSocket, response: okhttp3.Response) {
+            socket = webSocket
+        }
+
+        override fun onMessage(webSocket: WebSocket, text: String) {
+            val frame = JSONObject(text)
+            if (frame.optString("type") != "open") return
+            val streamId = frame.getString("streamId")
+            when (frame.getString("endpoint")) {
+                "\$events" -> {
+                    eventsStreamId = streamId
+                    webSocket.send(JSONObject().put("type", "item").put("streamId", streamId)
+                        .put("value", JSONObject().put("type", "ready").put("clientId", "client-fixture")).toString())
+                }
+                "session/follow" -> {
+                    webSocket.send(JSONObject().put("type", "item").put("streamId", streamId)
+                        .put("value", JSONObject().put("type", "snapshot").put("header", JSONObject().put("id", "s"))
+                            .put("cursor", 0).put("records", JSONArray())).toString())
+                }
+            }
+        }
+
+        fun pushApproval(eventId: String) {
+            val target = checkNotNull(eventsStreamId)
+            checkNotNull(socket).send(JSONObject().put("type", "item").put("streamId", target)
+                .put("value", JSONObject().put("type", "waterfall").put("eventId", eventId)
+                    .put("agentId", "s").put("event", "approval/request")
+                    .put("request", JSONObject().put("toolName", "bash"))).toString())
+        }
+    }
+
+    @Test fun sameUrlNewHostIdentityRetiresGrantPendingDraftsAndLateCommands(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            val url = server.url("/").toString()
+            val bindings = SessionBindings()
+            val peerA = ShellPeer()
+            server.enqueue(MockResponse().withWebSocketUpgrade(peerA))
+            val convA = Conversation("s", url, "cookie=a", "host-key-A", binding = bindings.of(Any(), "cookie=a"))
+            var convB: Conversation? = null
+            try {
+                val frameA = withTimeout(5_000) {
+                    convA.session.state.first { it.phase == NativeChatFrame.Phase.READY && it.actions != null }
+                }
+                val oldActions = checkNotNull(frameA.actions)
+                convA.grant = AutoAllowGrant(convA.hostKey, convA.id)
+                peerA.pushApproval("ap-old")
+                withTimeout(5_000) { oldActions.pending.first { it.isNotEmpty() } }
+
+                val question = UserQuestionRequest(
+                    eventId = "q1", sessionId = "s",
+                    questions = listOf(UserQuestion("q1", "Pick?", options = listOf())),
+                )
+                val ticketCtor = PendingHostRequest::class.java.getDeclaredConstructor(
+                    String::class.java, String::class.java, HostEvent::class.java,
+                ).apply { isAccessible = true }
+                val ticket = ticketCtor.newInstance("s", "q-ticket", ApprovalRequestedEvent(ApprovalRequest("q-ticket", "s", "bash")))
+                convA.questionDrafts.save(ticket, listOf(QuestionDraft(selected = setOf(0))))
+
+                // Same URL, new Host/engine identity: previous holder is retired first.
+                convA.close()
+                assertNull(convA.grant)
+                assertEquals(NativeChatFrame.Phase.CLOSED, convA.session.state.value.phase)
+                assertNull(convA.session.state.value.actions)
+                assertTrue(oldActions.pending.value.isEmpty())
+                assertTrue(runCatching { oldActions.commands.prompt("late", requestId = "late-1") }
+                    .exceptionOrNull() is RetiredSessionOperation)
+                assertTrue(convA.questionDrafts.initial(ticket, question).first().selected.isEmpty())
+
+                server.enqueue(MockResponse().withWebSocketUpgrade(ShellPeer()))
+                val next = Conversation("s", url, "cookie=b", "host-key-B", binding = bindings.of(Any(), "cookie=b"))
+                convB = next
+                withTimeout(5_000) { next.session.state.first { it.phase == NativeChatFrame.Phase.READY } }
+                assertNotEquals(convA.binding, next.binding)
+                assertTrue(next.binding > 0)
+                assertNotEquals(convA.hostKey, next.hostKey)
+                // Old host's grant must never match the new Host key even if passed explicitly.
+                assertNull(autoAllowOutcome(AutoAllowGrant(convA.hostKey, next.id), next.hostKey, ApprovalRequest("e", "s", "bash")))
+                assertEquals(HostOutcome.AllowOnce,
+                    autoAllowOutcome(AutoAllowGrant(next.hostKey, next.id), next.hostKey, ApprovalRequest("e", "s", "bash")))
+            } finally {
+                convB?.close()
+                convA.close()
+            }
+        }
     }
 }
