@@ -23432,7 +23432,7 @@ class L10nZh extends L10n {
   String get searchNeedsSlimShown => '已在精简模式里收起';
 
   @override
-  String get searchKwSlimMode => '精简,简洁,收起,隐藏,功能太多,臃肿,伙伴,小屋,酒馆,桌宠,宠物,创意工坊,社区,论坛';
+  String get searchKwSlimMode => '精简,简洁,收起,隐藏,功能太多,臃肿,伙伴,小屋,伙伴小屋,酒馆,桌宠,宠物,创意工坊,社区,论坛';
 
   @override
   String get searchKwUiFont => '字体,界面字体,正文字体,字形';

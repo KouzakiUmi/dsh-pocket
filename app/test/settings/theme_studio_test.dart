@@ -440,6 +440,10 @@ void main() {
     addTearDown(tester.view.reset);
     final c = ThemeStudioController(initial: ThemePack.paper);
     addTearDown(c.dispose);
+    for (final key in ThemeColorOverrides.tokenKeys) {
+      expect(studioColorName(key, english: false), isNotNull, reason: 'Chinese name for $key');
+      expect(studioColorName(key, english: true), isNotNull, reason: 'English name for $key');
+    }
     await tester.pumpWidget(_app(ThemeStudioColorsSheet(controller: c)));
     expect(find.text('其它'), findsNothing);
     // The long colour list is lazy: the final status rows are not built until scrolled into view.
@@ -456,7 +460,18 @@ void main() {
     expect(c.pack.palette.light.link, 0xFF112233);
     expect(c.pack.palette.dark.link, isNull);
 
-    await tester.tap(find.byKey(const ValueKey('theme-color-clear-light-link')));
+    // Typing opens the keyboard and can move the row's trailing action out of
+    // view. Dismiss it and bring the action into the visible list before tapping.
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    final clear = find.byKey(const ValueKey('theme-color-clear-light-link'));
+    await tester.scrollUntilVisible(
+      clear,
+      120,
+      scrollable: find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first,
+    );
+    expect(clear.hitTestable(), findsOneWidget);
+    await tester.tap(clear);
     await tester.pump();
     expect(c.pack.palette.light.link, isNull);
     expect(
