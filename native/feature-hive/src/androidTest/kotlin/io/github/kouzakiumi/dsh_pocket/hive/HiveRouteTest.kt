@@ -1,0 +1,114 @@
+package io.github.kouzakiumi.dsh_pocket.hive
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxFrameHandler
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLink
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLossHandler
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxOptions
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
+import kotlin.time.Duration
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+
+class HiveRouteTest {
+
+    @get:Rule
+    val rule = createComposeRule()
+
+    private val en = L10n.of(L10nLocale.En)
+
+    private class StubCarrier : DshCarrier {
+        override val kind: String = "stub"
+        override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult =
+            DshRpcResult.Ok(JsonObject(emptyMap()))
+
+        override suspend fun openLink(options: DshMuxOptions): DshMuxLink = object : DshMuxLink {
+            override fun start(onFrame: DshMuxFrameHandler, onLost: DshMuxLossHandler) = Unit
+            override fun open(streamId: String, endpoint: String, payload: JsonObject) = Unit
+            override fun sendItem(streamId: String, value: JsonElement?) = Unit
+            override fun endUplink(streamId: String) = Unit
+            override fun cancel(streamId: String) = Unit
+            override suspend fun close(code: Int, reason: String) = Unit
+        }
+    }
+
+    @Test
+    fun hiveRouteMountsAndDisposesCleanly() {
+        var visible by mutableStateOf(true)
+        val carrier = StubCarrier()
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                if (visible) {
+                    HiveRoute(
+                        carrier = carrier,
+                        strings = en,
+                        onBack = { visible = false },
+                    )
+                }
+            }
+        }
+        rule.onNodeWithTag(HiveRoomTags.Root).assertIsDisplayed()
+        rule.onNodeWithTag(HiveRoomTags.Back).performClick()
+        rule.waitForIdle()
+    }
+
+    @Test
+    fun roomComposerEmitsDraftAndDisablesWhileSending() {
+        val log = HiveRoomLog().apply {
+            know(
+                HiveRoomRecord.fromJson(
+                    Json.parseToJsonElement("""{"id":"r1","at":[1],"time":1,"by":"you","open":{"title":"Ops"},"say":"hi"}"""),
+                )!!,
+            )
+        }
+        val host = HiveHostView.fromJson(
+            here = Json.parseToJsonElement("""{"id":"h1","name":"Phone","sessions":[]}""").jsonObject,
+            rooms = mapOf("room-1" to log),
+        )
+        val sent = mutableListOf<Pair<String, String>>()
+        var state by mutableStateOf(
+            HiveRoomScreenState(host = host, selectedRoomId = "room-1"),
+        )
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                HiveRoomScreen(
+                    state = state,
+                    strings = en,
+                    callbacks = HiveRoomCallbacks(
+                        onMessageDraftChange = { _, text -> state = state.copy(messageDraft = text) },
+                        onSendMessage = { roomId, text -> sent.add(roomId to text) },
+                    ),
+                )
+            }
+        }
+
+        rule.onNodeWithTag(HiveRoomTags.Composer).assertIsDisplayed()
+        rule.onNodeWithTag(HiveRoomTags.ComposerSend).assertIsNotEnabled()
+        rule.onNodeWithTag(HiveRoomTags.ComposerInput).performTextInput("Check CI")
+        rule.waitForIdle()
+        rule.onNodeWithTag(HiveRoomTags.ComposerSend).assertIsEnabled().performClick()
+        assertEquals(listOf("room-1" to "Check CI"), sent)
+
+        state = state.copy(sending = true)
+        rule.waitForIdle()
+        rule.onNodeWithTag(HiveRoomTags.ComposerSend).assertIsNotEnabled()
+    }
+}

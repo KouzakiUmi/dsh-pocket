@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -74,7 +76,9 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveBusy
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveEmptyTitle
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveEverybody
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveIdle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveNewRoomHint
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveNobodyYet
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveSend
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveTitle
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveWaitsForYou
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveYou
@@ -108,6 +112,8 @@ data class HiveRoomScreenState(
     val showCanvas: Boolean = true,
     val loading: Boolean = false,
     val error: String? = null,
+    val messageDraft: String = "",
+    val sending: Boolean = false,
 )
 
 /** Callbacks owned by the room/transport integration layer. */
@@ -122,6 +128,8 @@ data class HiveRoomCallbacks(
     val onStopMember: ((sessionKey: String) -> Unit)? = null,
     val onStopRoom: ((roomId: String) -> Unit)? = null,
     val onAnswerTask: ((roomId: String, taskId: String, answer: String) -> Unit)? = null,
+    val onMessageDraftChange: (roomId: String, text: String) -> Unit = { _, _ -> },
+    val onSendMessage: ((roomId: String, text: String) -> Unit)? = null,
     val onRetry: (() -> Unit)? = null,
     val onBack: (() -> Unit)? = null,
 )
@@ -143,6 +151,9 @@ object HiveRoomTags {
     const val RoomList = "hive-room-list"
     const val Board = "hive-room-board"
     const val Timeline = "hive-room-timeline"
+    const val Composer = "hive-room-composer"
+    const val ComposerInput = "hive-room-composer-input"
+    const val ComposerSend = "hive-room-composer-send"
 
     fun roomItem(roomId: String): String = "hive-room-item:$roomId"
     fun member(sessionKey: String): String = "hive-member:$sessionKey"
@@ -352,6 +363,38 @@ fun HiveRoomScreen(
                     roomView = roomView,
                     strings = strings,
                 )
+            }
+        }
+
+        if (effectiveRoomId != null && callbacks.onSendMessage != null) {
+            HorizontalDivider(thickness = 1.dp, color = DshThemeTokens.surfaces.chrome.hairline)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(DshThemeTokens.surfaces.chrome.fallbackFill)
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = DshSpace.gutter, vertical = DshSpace.sm)
+                    .testTag(HiveRoomTags.Composer),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(DshSpace.sm),
+            ) {
+                OutlinedTextField(
+                    value = state.messageDraft,
+                    onValueChange = { text -> currentCallbacks.onMessageDraftChange(effectiveRoomId, text) },
+                    singleLine = true,
+                    placeholder = { Text(strings.hiveNewRoomHint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag(HiveRoomTags.ComposerInput),
+                )
+                Button(
+                    onClick = { currentCallbacks.onSendMessage?.invoke(effectiveRoomId, state.messageDraft) },
+                    enabled = !state.sending && state.messageDraft.isNotBlank(),
+                    modifier = Modifier.testTag(HiveRoomTags.ComposerSend),
+                ) {
+                    Text(strings.hiveSend)
+                }
             }
         }
     }
