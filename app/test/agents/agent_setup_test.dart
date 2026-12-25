@@ -408,7 +408,7 @@ void main() {
     });
   }
 
-  test('known oauth accounts override stale missing auth; cliConfigured alone does not prove Kiro login', () {
+  test('verified accounts override stale auth and unknown AGY and Kiro accounts keep distinct shortcuts', () {
     for (final id in ['acp:agy', 'acp:qwen', 'acp:pi', 'acp:opencode', 'acp:perch', 'acp:devin', 'acp:kiro']) {
       final ok = AgentBackendInfo(
         id: id,
@@ -434,11 +434,7 @@ void main() {
         cliConfigured: true,
       );
       expect(configured.localCliReady, id != 'acp:agy' && id != 'acp:kiro');
-      expect(
-        offerAgentSignIn(configured),
-        id == 'acp:agy' || id == 'acp:kiro',
-        reason: 'A generic CLI configuration is not proof of a Kiro account login',
-      );
+      expect(offerAgentSignIn(configured), id == 'acp:kiro', reason: '$id with unknown account status');
       expect(
         agentSignInSummary(appL10n, configured).text,
         id == 'acp:kiro'
@@ -657,6 +653,7 @@ void main() {
         id,
         label: label,
         installVersion: '1.2.3',
+        oauthAfterRefresh: id == 'acp:agy' ? 'missing' : null,
         answer: (request) {
           requests.add(request);
           return {'ok': true};
@@ -669,11 +666,19 @@ void main() {
       expect(requests, hasLength(1), reason: '$id must issue exactly one install request');
       expect(requests.single['op'], 'install');
       expect(requests.single['backend'], id);
-      expect(find.text('登录'), findsOneWidget, reason: '$id must be detected again after installation');
+      expect(refreshes, 1, reason: '$id must be detected again after installation');
+      expect(find.text('登录'), findsOneWidget, reason: '$id must offer sign-in after detection');
       expect(terminal.attaches, isEmpty);
       expect(terminal.created, isEmpty);
       ScaffoldMessenger.maybeOf(tester.element(find.byType(AgentsPage)))?.clearSnackBars();
     }
+  });
+
+  testWidgets('AGY with an inconclusive account check remains usable despite stale missing auth', (tester) async {
+    await open(tester, const AgentsPage(), 'acp:agy', installed: true, auth: 'missing', oauth: 'unknown');
+    expect(find.byKey(const ValueKey('agent-use-acp:agy')), findsOneWidget);
+    expect(find.text(appL10n.commonSignIn), findsNothing);
+    expect(find.text(appL10n.agentSignInAccount), findsNothing);
   });
 
   testWidgets('a legacy agent without a host install capability keeps manual guidance instead of an install action', (
