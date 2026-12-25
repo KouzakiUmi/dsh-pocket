@@ -1,0 +1,541 @@
+package io.github.kouzakiumi.dsh_pocket.settings
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsDivider
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsScaffold
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
+import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.botsPetRestore
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonBack
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClear
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClose
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRetry
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRunning
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellAll
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellArchive
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellArchiveFailed
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellArchiveStopsTurn
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellArchived
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellChatsLoadFailed
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellContentSearchFailed
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellContentSearchLimit
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellHostTitleSearchOnly
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellLoadingChats
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellNoChatsYet
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellNoMatchingChats
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellRestoreAndOpen
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellRestoreBeforeOpening
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellSearchChats
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellSearchContentHint
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellSearchingMessages
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
+
+/** Stable test tags for [SessionLibrary] Compose UI regressions. */
+object SessionLibraryTags {
+    const val Root = "session-library"
+    const val Search = "session-library-search"
+    const val SearchClear = "session-library-search-clear"
+    const val FilterAll = "session-library-filter-all"
+    const val FilterArchived = "session-library-filter-archived"
+    const val Loading = "session-library-loading"
+    const val Error = "session-library-error"
+    const val Retry = "session-library-retry"
+    const val ActionError = "session-library-action-error"
+    const val ContentNotice = "session-library-content-notice"
+    const val Empty = "session-library-empty"
+    const val ArchiveConfirmDialog = "session-library-archive-confirm"
+    const val ArchiveConfirmButton = "session-library-archive-confirm-btn"
+    const val RestoreOpenDialog = "session-library-restore-open-dialog"
+    const val RestoreOpenButton = "session-library-restore-open-btn"
+
+    fun row(sessionId: String): String = "session-library-row:$sessionId"
+    fun action(sessionId: String): String = "session-library-action:$sessionId"
+}
+
+/**
+ * Pure Compose session search, archive, and restore screen built on [DshSettingsScaffold].
+ *
+ * - Reads via [SessionDirectory.from] and subscribes to [workspaceFeed] only while mounted
+ *   (the host shell pauses its own subscription before entering this screen).
+ * - Never permanently deletes sessions: only archives (with confirmation when running) and restores.
+ * - Excludes subagent rows and prevents opening archived sessions before restore completes.
+ */
+@Composable
+fun SessionLibrary(
+    carrier: DshCarrier,
+    strings: L10n,
+    onBack: () -> Unit,
+    onOpenSession: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scope = rememberCoroutineScope()
+    val controller = remember(carrier, scope) {
+        SessionLibraryController(CarrierSessionLibraryGateway(carrier), scope)
+    }
+    val state by controller.state.collectAsState()
+    val currentOnOpenSession by rememberUpdatedState(onOpenSession)
+
+    LaunchedEffect(controller) {
+        controller.start()
+    }
+    DisposableEffect(controller) {
+        onDispose { controller.cancel() }
+    }
+
+    SessionLibraryContent(
+        state = state,
+        strings = strings,
+        onBack = onBack,
+        onQueryChange = controller::updateQuery,
+        onFilterChange = controller::setFilter,
+        onRetry = controller::reload,
+        onOpenActiveSession = { sessionId -> currentOnOpenSession(sessionId) },
+        onArchive = { sessionId, stopActivity -> controller.archive(sessionId, stopActivity) },
+        onRestore = { sessionId, openAfter ->
+            controller.restore(
+                sessionId = sessionId,
+                onRestored = if (openAfter) ({ currentOnOpenSession(sessionId) }) else null,
+            )
+        },
+        onDismissActionError = controller::dismissActionError,
+        modifier = modifier,
+    )
+}
+
+@Composable
+internal fun SessionLibraryContent(
+    state: SessionLibraryState,
+    strings: L10n,
+    onBack: () -> Unit,
+    onQueryChange: (String) -> Unit,
+    onFilterChange: (SessionLibraryFilter) -> Unit,
+    onRetry: () -> Unit,
+    onOpenActiveSession: (String) -> Unit,
+    onArchive: (sessionId: String, stopActivity: Boolean) -> Unit,
+    onRestore: (sessionId: String, openAfter: Boolean) -> Unit,
+    onDismissActionError: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val dshColors = DshThemeTokens.colors
+    var confirmArchive by remember { mutableStateOf<SessionSummary?>(null) }
+    var confirmRestoreOpen by remember { mutableStateOf<SessionSummary?>(null) }
+    val rows = remember(state.sessions, state.archivedIds, state.query, state.contentHits, state.filter) {
+        state.rows
+    }
+    val activeRows = remember(rows) { rows.filter { !it.archived } }
+    val archivedRows = remember(rows) { rows.filter { it.archived } }
+
+    DshSettingsScaffold(
+        title = strings.shellSearchChats,
+        modifier = modifier.testTag(SessionLibraryTags.Root),
+        onNavigateBack = onBack,
+        backContentDescription = strings.commonBack,
+        contentPadding = PaddingValues(top = DshSpace.sm, bottom = DshSpace.xxxl),
+    ) {
+        item(key = "controls") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = DshSpace.gutter),
+                verticalArrangement = Arrangement.spacedBy(DshSpace.sm),
+            ) {
+                OutlinedTextField(
+                    value = state.query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    placeholder = {
+                        Text(
+                            text = strings.shellSearchContentHint,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    trailingIcon = if (state.query.isNotEmpty()) {
+                        {
+                            IconButton(
+                                onClick = { onQueryChange("") },
+                                modifier = Modifier.testTag(SessionLibraryTags.SearchClear),
+                            ) {
+                                Icon(
+                                    imageVector = DshIcons.Close,
+                                    contentDescription = strings.commonClear,
+                                )
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                    shape = DshShapeTokens.radiusMd,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag(SessionLibraryTags.Search),
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(DshSpace.sm)) {
+                    FilterChip(
+                        selected = state.filter == SessionLibraryFilter.All,
+                        onClick = { onFilterChange(SessionLibraryFilter.All) },
+                        label = { Text(strings.shellAll) },
+                        modifier = Modifier.testTag(SessionLibraryTags.FilterAll),
+                    )
+                    FilterChip(
+                        selected = state.filter == SessionLibraryFilter.Archived,
+                        onClick = { onFilterChange(SessionLibraryFilter.Archived) },
+                        label = { Text(strings.shellArchived) },
+                        modifier = Modifier.testTag(SessionLibraryTags.FilterArchived),
+                    )
+                }
+
+                val notice = when {
+                    state.contentSearchStatus == SessionContentSearchStatus.Searching -> strings.shellSearchingMessages
+                    state.contentSearchStatus == SessionContentSearchStatus.Unsupported -> strings.shellHostTitleSearchOnly
+                    state.contentSearchStatus == SessionContentSearchStatus.Failed -> strings.shellContentSearchFailed
+                    state.contentSearchStatus == SessionContentSearchStatus.Ok && state.contentHasMore ->
+                        strings.shellContentSearchLimit
+                    else -> null
+                }
+                if (notice != null) {
+                    Text(
+                        text = notice,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (state.contentSearchStatus == SessionContentSearchStatus.Failed) {
+                            dshColors.warning
+                        } else {
+                            colors.onSurfaceVariant
+                        },
+                        modifier = Modifier.testTag(SessionLibraryTags.ContentNotice),
+                    )
+                }
+            }
+        }
+
+        if (state.actionError != null) {
+            item(key = "action-error") {
+                Surface(
+                    shape = DshShapeTokens.radiusMd,
+                    color = colors.errorContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = DshSpace.gutter)
+                        .testTag(SessionLibraryTags.ActionError),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = DshSpace.md, vertical = DshSpace.sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(DshSpace.sm),
+                    ) {
+                        Icon(
+                            imageVector = DshIcons.Warning,
+                            contentDescription = null,
+                            tint = colors.error,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = state.actionError.ifBlank { strings.shellArchiveFailed },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onErrorContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IconButton(
+                            onClick = onDismissActionError,
+                            modifier = Modifier.size(28.dp),
+                        ) {
+                            Icon(
+                                imageVector = DshIcons.Close,
+                                contentDescription = strings.commonClose,
+                                tint = colors.onErrorContainer,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        when {
+            state.loading && state.sessions.isEmpty() -> item(key = "loading") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = DshSpace.gutter, vertical = DshSpace.xxl)
+                        .testTag(SessionLibraryTags.Loading),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Text(
+                        text = strings.shellLoadingChats,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.padding(start = DshSpace.sm),
+                    )
+                }
+            }
+
+            state.error != null && state.sessions.isEmpty() -> item(key = "error") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = DshSpace.gutter, vertical = DshSpace.xxl)
+                        .testTag(SessionLibraryTags.Error),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(DshSpace.sm),
+                ) {
+                    Text(
+                        text = state.error.ifBlank { strings.shellChatsLoadFailed },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.error,
+                    )
+                    TextButton(
+                        onClick = onRetry,
+                        modifier = Modifier.testTag(SessionLibraryTags.Retry),
+                    ) {
+                        Text(strings.commonRetry)
+                    }
+                }
+            }
+
+            rows.isEmpty() -> item(key = "empty") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = DshSpace.gutter, vertical = DshSpace.xxl)
+                        .testTag(SessionLibraryTags.Empty),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (state.query.isNotBlank()) {
+                            strings.shellNoMatchingChats
+                        } else {
+                            strings.shellNoChatsYet
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+            }
+
+            else -> {
+                if (activeRows.isNotEmpty()) {
+                    item(key = "section-active") {
+                        DshSettingsSection(title = strings.shellAll) {
+                            activeRows.forEachIndexed { index, row ->
+                                if (index > 0) DshSettingsDivider()
+                                SessionLibraryRowItem(
+                                    row = row,
+                                    busy = row.session.sessionId in state.busySessionIds,
+                                    strings = strings,
+                                    onClick = { onOpenActiveSession(row.session.sessionId) },
+                                    onAction = {
+                                        if (row.session.running) {
+                                            confirmArchive = row.session
+                                        } else {
+                                            onArchive(row.session.sessionId, false)
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (archivedRows.isNotEmpty()) {
+                    item(key = "section-archived") {
+                        DshSettingsSection(title = strings.shellArchived) {
+                            archivedRows.forEachIndexed { index, row ->
+                                if (index > 0) DshSettingsDivider()
+                                SessionLibraryRowItem(
+                                    row = row,
+                                    busy = row.session.sessionId in state.busySessionIds,
+                                    strings = strings,
+                                    onClick = { confirmRestoreOpen = row.session },
+                                    onAction = { onRestore(row.session.sessionId, false) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    confirmArchive?.let { session ->
+        AlertDialog(
+            onDismissRequest = { confirmArchive = null },
+            modifier = Modifier.testTag(SessionLibraryTags.ArchiveConfirmDialog),
+            title = { Text(session.title?.takeIf { it.isNotBlank() } ?: session.sessionId) },
+            text = { Text(strings.shellArchiveStopsTurn) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmArchive = null
+                        onArchive(session.sessionId, true)
+                    },
+                    modifier = Modifier.testTag(SessionLibraryTags.ArchiveConfirmButton),
+                ) {
+                    Text(strings.shellArchive)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmArchive = null }) {
+                    Text(strings.commonCancel)
+                }
+            },
+        )
+    }
+
+    confirmRestoreOpen?.let { session ->
+        AlertDialog(
+            onDismissRequest = { confirmRestoreOpen = null },
+            modifier = Modifier.testTag(SessionLibraryTags.RestoreOpenDialog),
+            title = { Text(session.title?.takeIf { it.isNotBlank() } ?: session.sessionId) },
+            text = { Text(strings.shellRestoreBeforeOpening) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmRestoreOpen = null
+                        onRestore(session.sessionId, true)
+                    },
+                    modifier = Modifier.testTag(SessionLibraryTags.RestoreOpenButton),
+                ) {
+                    Text(strings.shellRestoreAndOpen)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRestoreOpen = null }) {
+                    Text(strings.commonCancel)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun SessionLibraryRowItem(
+    row: SessionLibraryRow,
+    busy: Boolean,
+    strings: L10n,
+    onClick: () -> Unit,
+    onAction: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val dshColors = DshThemeTokens.colors
+    val title = row.session.title?.takeIf { it.isNotBlank() } ?: row.session.sessionId
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = DshSpace.md, vertical = DshSpace.sm),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(DshSpace.sm),
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .clickable(enabled = !busy, onClick = onClick)
+                .testTag(SessionLibraryTags.row(row.session.sessionId)),
+            verticalArrangement = Arrangement.spacedBy(DshSpace.xxs),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(DshSpace.xs),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                    color = colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (row.session.running && !row.archived) {
+                    Text(
+                        text = strings.commonRunning,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = dshColors.warning,
+                    )
+                }
+                if (row.archived) {
+                    Text(
+                        text = strings.shellArchived,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = dshColors.textTertiary,
+                    )
+                }
+            }
+            val snippet = row.snippet?.takeIf { it.isNotBlank() }
+            if (snippet != null) {
+                Text(
+                    text = snippet,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            } else if (!row.session.cwd.isNullOrBlank()) {
+                Text(
+                    text = row.session.cwd!!,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = dshColors.textTertiary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        if (busy) {
+            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+        } else {
+            TextButton(
+                onClick = onAction,
+                contentPadding = PaddingValues(horizontal = DshSpace.sm, vertical = 0.dp),
+                modifier = Modifier.testTag(SessionLibraryTags.action(row.session.sessionId)),
+            ) {
+                Text(
+                    text = if (row.archived) strings.botsPetRestore else strings.shellArchive,
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        }
+    }
+}
