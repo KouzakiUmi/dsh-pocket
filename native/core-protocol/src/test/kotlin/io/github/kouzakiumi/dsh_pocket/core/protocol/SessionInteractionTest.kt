@@ -161,6 +161,39 @@ class SessionInteractionTest {
         }
     }
 
+    @Test fun explicitFailureRestoresANewTicketUnlessCancelledWhileInFlight(): Unit = runBlocking {
+        Host().use { host ->
+            host.connect("client")
+            host.snapshot()
+            val actions = checkNotNull(host.actions())
+            host.request("a")
+            val first = pending(actions, "a")
+            suspend fun refuse(ticket: PendingHostRequest, cancel: Boolean) {
+                val operation = async(start = CoroutineStart.UNDISPATCHED) {
+                    runCatching { actions.respond(ticket, HostOutcome.AllowOnce) }.exceptionOrNull()
+                }
+                val request = host.take("\$events/result")
+                if (cancel) {
+                    host.cancel("a")
+                    host.request("barrier")
+                    pending(actions, "barrier")
+                }
+                val response = JSONObject().put("type", "server-response").put("rpcId", request.getString("rpcId"))
+                    .put("result", JSONObject().put("ok", false).put("error", JSONObject().put("code", "refused")))
+                host.server.enqueue(MockResponse().setBody(response.toString()))
+                assertTrue(operation.await() is DshRemoteException)
+            }
+            refuse(first, false)
+            val replacement = pending(actions, "a")
+            assertNotSame(first, replacement)
+            assertTrue(runCatching { actions.respond(first, HostOutcome.AllowOnce) }.isFailure)
+            assertEquals(2, host.server.requestCount)
+            refuse(replacement, true)
+            assertEquals(listOf("barrier"), actions.pending.value.map { it.eventId })
+            assertEquals(3, host.server.requestCount)
+        }
+    }
+
     @Test fun cancelledQuestionsAndAnswersFromAnotherRequestCannotBeReused() = runBlocking {
         Host().use { host ->
             host.connect("client")

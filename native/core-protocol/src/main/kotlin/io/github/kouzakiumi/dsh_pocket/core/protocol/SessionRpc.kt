@@ -69,12 +69,17 @@ internal class SessionControls(
     private val ready = mutableSetOf<String>()
     private val requests = linkedMapOf<String, PendingHostRequest>()
     private val answered = mutableSetOf<String>()
+    private val submitting = mutableMapOf<String, PendingHostRequest>()
     private val running = mutableMapOf<Call, SessionActions>()
     private val inFlight = mutableSetOf<Pair<SessionActions, String>>()
 
     fun actions(session: String): SessionActions? {
         if (session !in ready || sender == null || !eligible(session)) return null
-        return active.getOrPut(session) { SessionActions(session, this) }.also { refresh(session) }
+        active[session]?.let { return it }
+        return SessionActions(session, this).also {
+            active[session] = it
+            refresh(session)
+        }
     }
 
     fun snapshot(session: String, header: SessionHeader?) {
@@ -103,6 +108,7 @@ internal class SessionControls(
         ready.clear()
         requests.clear()
         answered.clear()
+        submitting.clear()
         active.keys.toList().forEach { retire(it) }
     }
 
@@ -114,7 +120,10 @@ internal class SessionControls(
                 clientId = event.clientId
                 sender = unary
             }
-            is HostRequestCancelledEvent -> requests.remove(event.eventId)?.let { refresh(it.sessionId) }
+            is HostRequestCancelledEvent -> {
+                submitting.remove(event.eventId)
+                requests.remove(event.eventId)?.let { refresh(it.sessionId) }
+            }
             is ApprovalRequestedEvent -> receive(event.request.sessionId, event.request.eventId, event, subscribed)
             is UserQuestionRequestedEvent -> receive(event.request.sessionId, event.request.eventId, event, subscribed)
             else -> Unit
@@ -189,16 +198,31 @@ internal class SessionControls(
                         // Claim exactly once on this connection, including ambiguous network failures.
                         requests.remove(ticket.eventId)
                         answered.add(ticket.eventId)
+                        submitting[ticket.eventId] = ticket
                         refresh(actions.sessionId)
                     }
                 }
             }
             return when (result) {
                 is DshRpcResult.Ok -> result.value
-                is DshRpcResult.Error -> throw result.error
+                is DshRpcResult.Error -> {
+                    // Only an explicit refusal can reopen a card. An ambiguous network
+                    // failure, cancellation or new registration must never replay a write.
+                    synchronized(lock) {
+                        if (ticket != null && submitting[ticket.eventId] === ticket &&
+                            active[ticket.sessionId] === actions && eligible(ticket.sessionId)
+                        ) {
+                            answered.remove(ticket.eventId)
+                            requests[ticket.eventId] = PendingHostRequest(ticket.sessionId, ticket.eventId, ticket.event)
+                            refresh(ticket.sessionId)
+                        }
+                    }
+                    throw result.error
+                }
             }
         } finally {
             synchronized(lock) {
+                if (ticket != null && submitting[ticket.eventId] === ticket) submitting.remove(ticket.eventId)
                 dispatched?.let {
                     running.remove(it)
                     if (key != null) inFlight.remove(key)
