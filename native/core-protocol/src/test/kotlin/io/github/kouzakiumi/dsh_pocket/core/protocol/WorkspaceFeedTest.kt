@@ -257,9 +257,9 @@ class WorkspaceFeedTest {
     }
 
     @Test(timeout = 30_000)
-    fun httpRefusalBeforeTheFirstBaselineIsFatal(): Unit = runBlocking {
+    fun unauthorizedHttpRefusalBeforeTheFirstBaselineIsFatal(): Unit = runBlocking {
         val carrier = FakeCarrier()
-        val refusal = DshHttpException(404, "remote.mux missing")
+        val refusal = DshHttpException(401, "unauthorized")
         carrier.openFailures += refusal
         val result = async { runCatching { workspaceFeedWithResubscribeDelay(carrier, 5L).toList() } }
 
@@ -271,6 +271,23 @@ class WorkspaceFeedTest {
         }
         assertEquals(1, carrier.openAttempts)
         assertEquals(0, carrier.links.size)
+    }
+
+    @Test(timeout = 30_000)
+    fun nonAuthHttpOpenFailuresResubscribeUntilALinkConnects(): Unit = runBlocking {
+        val carrier = FakeCarrier()
+        carrier.openFailures += DshHttpException(404, "remote.mux missing")
+        val result = async { workspaceFeedWithResubscribeDelay(carrier, 5L).take(1).toList() }
+
+        val link = carrier.awaitLink()
+        val open = link.awaitOpen()
+        assertEquals(2, carrier.openAttempts)
+
+        link.item(open.streamId, json("""
+            {"type":"baseline","value":{"items":[],"archivedSessionIds":[],"pinnedSessionIds":[]}}
+        """))
+        val snapshots = withTimeout(TEST_TIMEOUT_MS) { result.await() }
+        assertEquals(1, snapshots.size)
     }
 
     @Test(timeout = 30_000)

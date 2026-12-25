@@ -29,8 +29,9 @@ data class WorkspaceSnapshot(
  * opens `$events` or `session/follow`, performs no writes, and therefore has no
  * write retry or replay path. As in Dart, a stream end, physical link loss, or
  * transport failure resubscribes after a short delay; the next baseline is the
- * authoritative fresh generation. Host business errors, HTTP refusal, and
- * carrier/link closure still propagate to the collector.
+ * authoritative fresh generation. Host business errors, unauthorized or
+ * forbidden HTTP refusal, carrier refusal, and closure still propagate to the
+ * collector; other connection and protocol transport failures are retried.
  * Cancelling collection cancels the current logical stream, closes its link,
  * and stops any pending resubscription.
  *
@@ -54,7 +55,7 @@ internal fun workspaceFeedWithResubscribeDelay(carrier: DshCarrier, resubscribeD
             try {
                 followWorkspaceLink(carrier, reducer) { emit(it) }
             } catch (failure: DshException) {
-                if (failure !is DshCarrierLostException && failure !is DshTransportException) throw failure
+                if (failure.isFatalWorkspaceFeedFailure()) throw failure
             }
             delay(resubscribeDelayMillis)
         }
@@ -100,6 +101,14 @@ private suspend fun followWorkspaceLink(
             runCatching { link.close(1000, "workspace feed closed") }
         }
     }
+}
+
+private fun DshException.isFatalWorkspaceFeedFailure(): Boolean = when {
+    this is DshRemoteException -> true
+    this is DshCarrierRefusedException -> true
+    this is DshClosedException -> true
+    this is DshHttpException && (statusCode == 401 || statusCode == 403) -> true
+    else -> false
 }
 
 private const val ENDPOINT_WORKSPACE_FOLLOW = "workspace/follow"
