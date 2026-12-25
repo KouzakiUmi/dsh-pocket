@@ -1,0 +1,241 @@
+package io.github.kouzakiumi.dsh_pocket.shell
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.kouzakiumi.dsh_pocket.chat.*
+import io.github.kouzakiumi.dsh_pocket.core.design.DshHoldToConfirmDialog
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import io.github.kouzakiumi.dsh_pocket.nativeclient.*
+import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatFrame.Phase
+import java.net.URI
+
+@Composable
+internal fun NativeConversations(strings: L10n, onSettings: () -> Unit, model: ChatHostModel = viewModel()) {
+    LifecycleStartEffect(model) {
+        model.foreground(true)
+        onStopOrDispose { model.foreground(false) }
+    }
+    Surface(Modifier.fillMaxSize()) {
+        if (!model.connected) {
+            LocalSignIn(model, strings)
+            return@Surface
+        }
+        val workspace = model.workspace
+        val chat = model.selection
+        val shell = rememberChatHomeShellState()
+        var editing by remember { mutableStateOf<SessionSummary?>(null) }
+        val labels = remember(strings) { ChatHomeLabels.from(strings) }
+        ChatHomeShell(
+            sessions = model.sessions,
+            labels = labels,
+            state = shell,
+            onOpenSession = model::open,
+            onNewSession = model::create,
+            onOpenSettings = onSettings,
+            currentSessionId = chat?.id,
+            workspaces = workspace?.workspaces.orEmpty(),
+            pinnedIds = workspace?.pinnedIds.orEmpty(),
+            archivedIds = workspace?.archivedIds.orEmpty(),
+            status = model.status,
+            onRetry = model::refresh,
+            onSessionLongPress = { editing = it },
+            modifier = Modifier.safeDrawingPadding(),
+        ) { drawer ->
+            Column(Modifier.fillMaxSize()) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(onClick = model::disconnect, modifier = Modifier.testTag("disconnect")) {
+                        Text(strings.commonClose)
+                    }
+                    if (model.status == ChatHomeStatus.Failed) {
+                        TextButton(onClick = model::refresh) { Text(strings.shellChatsLoadFailed + " · " + strings.commonRetry) }
+                    } else if (model.workspaceFailed) {
+                        TextButton(onClick = model::followWorkspace) { Text(strings.remoteWorkspace + " · " + strings.commonRetry) }
+                    } else if (model.status == ChatHomeStatus.Loading) {
+                        CircularProgressIndicator(Modifier.padding(12.dp).size(22.dp))
+                    } else {
+                        TextButton(onClick = model::refresh) { Text(strings.commonRetry) }
+                    }
+                }
+                if (chat == null) {
+                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        if (!shell.sidebarPersistent) {
+                            Button(onClick = drawer, modifier = Modifier.testTag("open-session-list")) {
+                                Text(labels.chatList)
+                            }
+                        }
+                        TextButton(onClick = { model.create(shell.workspaceId) },
+                            enabled = model.status == ChatHomeStatus.Ready) { Text(labels.newChat) }
+                    }
+                } else {
+                    ActiveChat(model, chat, strings, if (shell.sidebarPersistent) null else drawer) {
+                        model.create(shell.workspaceId)
+                    }
+                }
+            }
+        }
+        editing?.let { row ->
+            var title by remember(row) { mutableStateOf(row.title.orEmpty()) }
+            AlertDialog(
+                onDismissRequest = { editing = null },
+                title = { Text(strings.shellChatTitle) },
+                text = {
+                    Column {
+                        OutlinedTextField(title, { title = it }, singleLine = true)
+                        TextButton(onClick = { model.archive(row.sessionId, false); editing = null },
+                            enabled = !row.running && model.status == ChatHomeStatus.Ready) { Text(strings.shellArchive) }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { model.rename(row.sessionId, title.trim()); editing = null },
+                        enabled = title.isNotBlank() && model.status == ChatHomeStatus.Ready) { Text(strings.commonRename) }
+                },
+                dismissButton = { TextButton(onClick = { editing = null }) { Text(strings.commonCancel) } },
+            )
+        }
+    }
+}
+
+@Composable
+private fun LocalSignIn(model: ChatHostModel, strings: L10n) {
+    // Deliberately not saveable. Neither Intent extras nor saved state may supply credentials.
+    var port by remember { mutableStateOf("") }
+    var token by remember { mutableStateOf("") }
+    val number = port.toIntOrNull() ?: 0
+    Column(Modifier.safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text(strings.catalogEngine, style = MaterialTheme.typography.headlineSmall)
+        Text("127.0.0.1")
+        OutlinedTextField(port, { port = it.filter { ch -> ch in '0'..'9' }.take(5) },
+            Modifier.fillMaxWidth().testTag("engine-port"), label = { Text(strings.remotePort) },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
+        OutlinedTextField(token, { token = it }, Modifier.fillMaxWidth().testTag("engine-token"),
+            label = { Text(strings.engineFieldToken) }, visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), singleLine = true)
+        if (model.loginFailed) Text(strings.remoteErrSignIn, Modifier.testTag("login-error"),
+            color = MaterialTheme.colorScheme.error)
+        Button(onClick = { model.connect(number, token); token = "" },
+            enabled = !model.connecting && number in 1..65535 && token.isNotBlank(),
+            modifier = Modifier.testTag("engine-login")) {
+            Text(if (model.connecting) strings.chatConnecting else strings.commonSignIn)
+        }
+    }
+}
+
+@Composable
+private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
+                       drawer: (() -> Unit)?, create: () -> Unit) {
+    val frame by key(chat) { chat.session.state.collectAsStateWithLifecycle() }
+    val actions = frame.actions
+    val requests = if (actions == null) emptyList() else key(actions) {
+        actions.pending.collectAsStateWithLifecycle().value
+    }
+    val images = rememberChatImageInput(chat.key) { model.error = strings.stateChatAttachmentInvalid }
+    var chooseModel by remember(actions) { mutableStateOf(false) }
+    var confirmGrant by remember(actions) { mutableStateOf(false) }
+    var currentModel by remember(chat) { mutableStateOf<String?>(null) }
+    val uriHandler = LocalUriHandler.current
+    LaunchedEffect(chat, actions, requests, chat.grant) {
+        if (actions != null) model.approveGranted(chat, actions, requests, strings.stateChatAutoApproveFailed)
+    }
+    if (actions != null) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { chooseModel = true }, modifier = Modifier.weight(1f)) {
+                Text(currentModel ?: strings.activityModel, maxLines = 1)
+            }
+            Text(strings.chatAllowSessionBypass, style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.weight(1f))
+            Switch(checked = chat.grant != null, onCheckedChange = { enabled ->
+                if (enabled) confirmGrant = true else chat.grant = null
+            })
+        }
+        if (chooseModel) ChatModelSheet(actions, strings, onDismiss = { chooseModel = false },
+            onSelected = { selected -> currentModel = selected.model; chooseModel = false })
+        if (confirmGrant) DshHoldToConfirmDialog(
+            strings.riskAllowForChatTitle, strings.riskAllowForChatBody,
+            strings.riskAllowForChatAction, strings.riskAllowForChatAction, strings.commonCancel,
+            onConfirm = {
+                if (chat.session.state.value.actions === actions) chat.grant = AutoAllowGrant(chat.hostKey, chat.id)
+                confirmGrant = false
+            }, onDismiss = { confirmGrant = false },
+        )
+    }
+    val reconnect = {
+        if (frame.phase == Phase.SIGN_IN_REQUIRED) model.disconnect() else model.retry(chat)
+    }
+    val state = ChatScreenState(
+        sessionKey = chat.key,
+        title = frame.title ?: model.sessions.firstOrNull { it.sessionId == chat.id }?.title.orEmpty(),
+        items = frame.items,
+        pendingRequests = requests,
+        connection = when (frame.phase) {
+            Phase.READY -> ChatConnectionState.Connected
+            Phase.LOADING -> ChatConnectionState.Connecting
+            Phase.RECONNECTING, Phase.PAUSED -> ChatConnectionState.Reconnecting
+            else -> ChatConnectionState.Disconnected
+        },
+        sessionReady = actions != null,
+        running = frame.running,
+        busy = chat.busy,
+        stopping = chat.stopping,
+        statusError = model.error ?: when (frame.phase) {
+            Phase.SIGN_IN_REQUIRED -> strings.remoteSignInAgain
+            Phase.REFUSED, Phase.CHILD -> strings.stateChatSyncRequired
+            else -> null
+        },
+        history = ChatHistoryState(frame.hasMore, chat.loading),
+        sendAllowed = !images.busy,
+        attachments = images.attachments,
+        initialDraft = chat.draft,
+        draftClearToken = chat.clearToken,
+    )
+    ChatScreen(state, strings, ChatScreenCallbacks(
+        onSend = { draft ->
+            if (actions != null && !images.busy && images.attachments == draft.attachments) {
+                model.send(chat, actions, draft, images.images, strings.stateSendFailed) {
+                    draft.attachments.forEach { images.remove(it.id) }
+                }
+            }
+        },
+        onDraftChanged = { chat.draft = it },
+        onStop = { model.stop(chat, frame, strings.stateChatStopFailed) },
+        onRespond = { ticket, outcome ->
+            if (actions != null) model.reply(chat, actions, ticket, outcome,
+                if (ticket.event is ApprovalRequestedEvent) strings.stateChatApprovalFailed else strings.stateChatAnswerFailed)
+        },
+        onRetry = reconnect, onReconnect = reconnect, onDismissError = { model.error = null },
+        onLoadHistory = { model.history(chat, frame, strings.stateChatHistoryFailed) },
+        onOpenDrawer = drawer, onNewChat = create,
+        onAddAttachment = images::pick, onRemoveAttachment = images::remove, onReceiveImages = images::receive,
+        onFork = actions?.let { available -> { item ->
+            item.seq?.let { model.fork(chat, available, it, null, strings.stateChatForkUnavailable) }
+        } },
+        onEdit = actions?.let { available -> { item ->
+            if (item.files.isEmpty() && item.images.isEmpty()) {
+                model.fork(chat, available, item.seq, item.text, strings.stateChatForkUnavailable)
+            } else model.error = strings.stateChatAttachmentInvalid
+        } },
+        onLink = { link ->
+            runCatching {
+                val uri = URI(link)
+                require(uri.scheme in setOf("http", "https") && uri.host != null && uri.userInfo == null)
+                uriHandler.openUri(link)
+            }.onFailure { model.error = strings.remoteHostedCannotOpen }
+        },
+    ), Modifier.imePadding())
+}

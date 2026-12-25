@@ -23,6 +23,7 @@ dependencies {
     implementation(project(":core-platform"))
     implementation(project(":core-protocol"))
     implementation(project(":feature-chat"))
+    implementation(project(":feature-hive"))
     api(libs.activity)
     implementation(libs.lifecycle.runtime)
     implementation(libs.lifecycle.viewmodel)

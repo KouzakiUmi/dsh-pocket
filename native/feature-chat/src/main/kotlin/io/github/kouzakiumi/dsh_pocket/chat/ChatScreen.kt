@@ -86,6 +86,7 @@ import kotlinx.coroutines.launch
 @Immutable
 data class ChatScreenCallbacks(
     val onSend: (ChatDraftSubmission) -> Unit,
+    val onDraftChanged: (String) -> Unit = {},
     val onStop: () -> Unit = {},
     val onRespond: (PendingHostRequest, HostOutcome) -> Unit = { _, _ -> },
     val onRetry: (() -> Unit)? = null,
@@ -161,6 +162,11 @@ fun ChatScreen(
 
     key(state.sessionKey) {
         val draftState = rememberTextFieldState(initialText = state.initialDraft)
+        LaunchedEffect(draftState) {
+            androidx.compose.runtime.snapshotFlow { draftState.text.toString() }.collect {
+                currentCallbacks.onDraftChanged(it)
+            }
+        }
         val timelineState = rememberChatTimelineState()
         var localQuote by remember { mutableStateOf(state.quote) }
         var lastSubmittedDraft by remember { mutableStateOf<String?>(null) }

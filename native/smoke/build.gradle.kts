@@ -31,6 +31,7 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.15.1")
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.mockwebserver)
     androidTestImplementation(libs.androidx.runner)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.compose.test)

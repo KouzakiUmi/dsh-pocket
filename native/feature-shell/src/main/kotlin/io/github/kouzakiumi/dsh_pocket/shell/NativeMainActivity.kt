@@ -57,6 +57,7 @@ class NativeMainActivity : ComponentActivity() {
 
 @Serializable internal object Home
 @Serializable internal object Appearance
+@Serializable internal object Conversations
 
 private fun Mode.label(strings: L10n) = when (this) {
     Mode.SYSTEM -> strings.commonFollowSystem
@@ -129,6 +130,7 @@ private fun NativeShell(model: ShellModel = viewModel()) {
         ),
     ) {
         val nav = rememberNavController()
+        val standalone = model.getApplication<Application>() is StandaloneChatHost
         NavHost(navController = nav, startDestination = Home) {
             composable<Home> {
                 DshSettingsScaffold(title = strings.commonSettings) {
@@ -140,9 +142,17 @@ private fun NativeShell(model: ShellModel = viewModel()) {
                                 modifier = Modifier.testTag("theme-mode"),
                                 onClick = { nav.navigate(Appearance) { launchSingleTop = true } },
                             )
+                            if (standalone) DshSettingsRow(
+                                title = strings.shellChatList,
+                                modifier = Modifier.testTag("open-chats"),
+                                onClick = { nav.navigate(Conversations) { launchSingleTop = true } },
+                            )
                         }
                     }
                 }
+            }
+            composable<Conversations> {
+                if (standalone) NativeConversations(strings, onSettings = { nav.navigate(Appearance) })
             }
             composable<Appearance> {
                 DshSettingsScaffold(

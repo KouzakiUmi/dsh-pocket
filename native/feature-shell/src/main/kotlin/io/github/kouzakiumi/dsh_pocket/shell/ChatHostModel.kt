@@ -1,0 +1,311 @@
+package io.github.kouzakiumi.dsh_pocket.shell
+
+import androidx.compose.runtime.*
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import io.github.kouzakiumi.dsh_pocket.chat.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import io.github.kouzakiumi.dsh_pocket.nativeclient.*
+import java.util.UUID
+import kotlinx.coroutines.*
+
+/** Only the standalone application owns writes. The Flutter application's debug preview does not. */
+interface StandaloneChatHost
+
+internal class ChatHostModel : ViewModel() {
+    private class Host(val url: String, val cookie: String) {
+        val carrier = HttpWsCarrier(url, cookie)
+        val directory = SessionDirectory.from(carrier)
+        val key = UUID.randomUUID().toString()
+        val attemptedApprovals = mutableSetOf<String>()
+    }
+
+    private var host by mutableStateOf<Host?>(null)
+    private var login: Job? = null
+    private var directoryTask: Job? = null
+    private var workspaceTask: Job? = null
+    private var visible = false
+    val connected get() = host != null
+    var connecting by mutableStateOf(false)
+        private set
+    var loginFailed by mutableStateOf(false)
+        private set
+    var status by mutableStateOf(ChatHomeStatus.Loading)
+        private set
+    var sessions by mutableStateOf(emptyList<SessionSummary>())
+        private set
+    var workspace by mutableStateOf<WorkspaceSnapshot?>(null)
+        private set
+    var workspaceFailed by mutableStateOf(false)
+        private set
+    var selection by mutableStateOf<Conversation?>(null)
+        private set
+    var error by mutableStateOf<String?>(null)
+
+    fun connect(port: Int, token: String) {
+        if (!visible || connecting || connected) return
+        connecting = true
+        loginFailed = false
+        login = viewModelScope.launch {
+            try {
+                val cookie = withContext(Dispatchers.IO) { loginLocalEngine(port, token) }
+                ensureActive()
+                host = Host("http://127.0.0.1:$port/", cookie)
+                refresh()
+                followWorkspace()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                loginFailed = true
+            } finally {
+                connecting = false
+            }
+        }
+    }
+
+    fun foreground(started: Boolean) {
+        if (visible == started) return
+        visible = started
+        selection?.foreground(started)
+        if (started) {
+            refresh()
+            followWorkspace()
+        } else {
+            login?.cancel()
+            directoryTask?.cancel()
+            workspaceTask?.cancel()
+        }
+    }
+
+    fun disconnect() {
+        login?.cancel()
+        directoryTask?.cancel()
+        workspaceTask?.cancel()
+        selection?.close()
+        selection = null
+        val previous = host
+        host = null
+        workspace = null
+        workspaceFailed = false
+        sessions = emptyList()
+        error = null
+        loginFailed = false
+        // onCleared also calls here after the ViewModel scope has been cancelled.
+        if (previous != null) viewModelScope.launch(NonCancellable + Dispatchers.IO) {
+            runCatching { previous.carrier.close() }
+        }
+    }
+
+    override fun onCleared() = disconnect()
+
+    fun followWorkspace() {
+        val source = host ?: return
+        workspaceTask?.cancel()
+        workspaceFailed = false
+        workspaceTask = viewModelScope.launch {
+            try {
+                workspaceFeed(source.carrier).collect {
+                    ensureActive()
+                    if (source === host && visible) workspace = it
+                }
+                workspaceFailed = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (source === host && visible) workspaceFailed = true
+            }
+        }
+    }
+
+    fun refresh() = directory { null }
+
+    fun create(workspaceId: String?) = directory { createSession(workspaceId = workspaceId).sessionId }
+
+    fun rename(id: String, title: String) = directory {
+        renameSession(id, title)
+        null
+    }
+
+    fun archive(id: String, restore: Boolean) = directory {
+        if (restore) unarchiveSession(id) else archiveSession(id, stopActivity = false)
+        if (currentCoroutineContext().isActive && !restore && selection?.id == id) {
+            selection?.close()
+            selection = null
+        }
+        null
+    }
+
+    private fun directory(operation: suspend SessionDirectory.() -> String?) {
+        val source = host ?: return
+        if (!visible || directoryTask?.isActive == true) return
+        status = ChatHomeStatus.Loading
+        val original = selection
+        directoryTask = viewModelScope.launch {
+            try {
+                val created = source.directory.operation()
+                ensureActive()
+                val rows = source.directory.listSessions().filterNot { it.isSubagent }
+                ensureActive()
+                if (source !== host || !visible) return@launch
+                sessions = rows
+                status = ChatHomeStatus.Ready
+                if (created != null && original === selection) open(created)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (source === host) status = ChatHomeStatus.Failed
+            }
+        }
+    }
+
+    fun open(id: String) {
+        if (sessions.none { it.sessionId == id } || id in workspace?.archivedIds.orEmpty()) return
+        if (selection?.id != id) select(id)
+    }
+
+    fun retry(previous: Conversation) {
+        if (previous === selection) select(previous.id, previous.draft, previous.retry)
+    }
+
+    private fun select(id: String, draft: String = "", retry: Attempt? = null) {
+        val source = host ?: return
+        if (!visible || id.isBlank()) return
+        selection?.close()
+        selection = null
+        error = null
+        val next = Conversation(id, source.url, source.cookie, source.key, draft, retry)
+        selection = next
+    }
+
+    fun send(chat: Conversation, actions: SessionActions, submission: ChatDraftSubmission,
+             images: List<PromptImage>, failure: String, accepted: () -> Unit) {
+        if (!current(chat, actions) || chat.busy || images.size != submission.attachments.size) return
+        val text = withQuote(submission.quote, submission.text)
+        val ids = submission.attachments.map { it.id }
+        val attempt = chat.retry.forSubmission(text, ids)
+        chat.retry = attempt
+        chat.busy = true
+        chat.runOperation(actions, failure, { chat.busy = false }) {
+            withContext(Dispatchers.Default) {
+                actions.commands.prompt(text, images = images, requestId = attempt.requestId,
+                    timeZone = java.util.TimeZone.getDefault().id)
+            }
+            checkCurrent(chat, actions)
+            chat.retry = null
+            chat.clearToken++
+            if (chat.draft == submission.text) chat.draft = ""
+            accepted()
+        }
+    }
+
+    fun stop(chat: Conversation, frame: NativeChatFrame, failure: String) {
+        val actions = frame.actions ?: return
+        if (!current(chat, actions) || chat.stopping || !frame.running || chat.session.state.value !== frame) return
+        chat.stopping = true
+        chat.runOperation(actions, failure, { chat.stopping = false }) { actions.commands.cancel() }
+    }
+
+    fun reply(chat: Conversation, actions: SessionActions, request: PendingHostRequest,
+              outcome: HostOutcome, failure: String) {
+        if (!current(chat, actions) || request !in actions.pending.value || !chat.replying.add(request)) return
+        chat.runOperation(actions, failure, { chat.replying.remove(request) }) {
+            actions.respond(request, outcome)
+        }
+    }
+
+    fun approveGranted(chat: Conversation, actions: SessionActions, pending: List<PendingHostRequest>, failure: String) {
+        val source = host ?: return
+        if (!current(chat, actions)) return
+        for (ticket in pending) {
+            val request = (ticket.event as? ApprovalRequestedEvent)?.request ?: continue
+            val outcome = autoAllowOutcome(chat.grant, source.key, request, source.attemptedApprovals) ?: continue
+            source.attemptedApprovals.add(request.eventId)
+            reply(chat, actions, ticket, outcome, failure)
+        }
+    }
+
+    fun history(chat: Conversation, frame: NativeChatFrame, failure: String) {
+        val actions = frame.actions ?: return
+        val before = frame.oldestSeq ?: return
+        if (!current(chat, actions) || !frame.hasMore || chat.loading) return
+        chat.loading = true
+        chat.runOperation(actions, failure, { chat.loading = false }) {
+            check(chat.session.loadEarlier(actions, before))
+        }
+    }
+
+    fun fork(chat: Conversation, actions: SessionActions, seq: Int, draft: String?, failure: String) {
+        if (!current(chat, actions) || chat.busy) return
+        chat.busy = true
+        chat.runOperation(actions, failure, { chat.busy = false }) {
+            val result = checkNotNull(chat.session.forkFrom(actions, seq))
+            checkCurrent(chat, actions)
+            check(!result.queueStateUnknown && result.leftQueued == 0)
+            select(result.sessionId, draft.orEmpty())
+            refresh()
+        }
+    }
+
+    private fun current(chat: Conversation, actions: SessionActions) =
+        visible && selection === chat && chat.session.state.value.actions === actions
+
+    private fun checkCurrent(chat: Conversation, actions: SessionActions) {
+        if (!current(chat, actions)) throw RetiredSessionOperation()
+    }
+
+    private fun Conversation.runOperation(actions: SessionActions, failure: String, finish: () -> Unit,
+                                    work: suspend () -> Unit) {
+        error = null
+        viewModelScope.launch {
+            try {
+                checkCurrent(this@runOperation, actions)
+                work()
+            } catch (_: RetiredSessionOperation) {
+                if (selection === this@runOperation) error = failure
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (current(this@runOperation, actions)) error = failure
+            } finally {
+                finish()
+            }
+        }
+    }
+}
+
+internal class Attempt(val text: String, val attachments: List<String>, val requestId: String = UUID.randomUUID().toString())
+internal fun Attempt?.forSubmission(text: String, ids: List<String>): Attempt =
+    this?.takeIf { it.text == text && it.attachments == ids } ?: Attempt(text, ids)
+
+internal class Conversation(
+    val id: String, url: String, cookie: String, val hostKey: String,
+    var draft: String = "", var retry: Attempt? = null,
+) {
+    @Volatile private var active = true
+    val session = NativeChatSession(id, url, cookie) { active && it == id }
+    val key = "$hostKey/$id"
+    var clearToken by mutableIntStateOf(0)
+    var busy by mutableStateOf(false)
+    var stopping by mutableStateOf(false)
+    var loading by mutableStateOf(false)
+    var grant by mutableStateOf<AutoAllowGrant?>(null)
+    val replying = mutableSetOf<PendingHostRequest>()
+
+    fun foreground(visible: Boolean) = session.foreground(visible)
+    fun close() {
+        active = false
+        grant = null
+        session.close()
+    }
+}
+
+internal fun withQuote(quote: String?, draft: String): String {
+    val body = draft.trim()
+    val passage = quote?.replace("\r\n", "\n")?.replace('\r', '\n')
+        ?.replace(Regex("[ \\t]+\n"), "\n")?.replace(Regex("\n{3,}"), "\n\n")?.trim().orEmpty()
+    if (passage.isEmpty()) return body
+    val clipped = if (passage.codePointCount(0, passage.length) > 1200)
+        passage.substring(0, passage.offsetByCodePoints(0, 1200)).trimEnd() + "…" else passage
+    val block = clipped.lines().joinToString("\n") { if (it.isEmpty()) ">" else "> $it" }
+    return if (body.isEmpty()) block else "$block\n\n$body"
+}

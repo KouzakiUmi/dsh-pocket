@@ -475,10 +475,11 @@ private fun ModelRowCard(
                             )
                         }
                     }
-                    if (!model.description.isNullOrBlank()) {
+                    val description = model.description
+                    if (!description.isNullOrBlank()) {
                         Spacer(modifier = Modifier.height(DshSpace.xxs))
                         Text(
-                            text = model.description,
+                            text = description,
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant,
                             maxLines = 2,

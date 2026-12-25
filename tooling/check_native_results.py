@@ -17,14 +17,17 @@ SUITES = {
         ),
         "core-platform": ("L10nRulesTest", "GeneratedL10nTest", "FlutterPrefsCodecTest", "MemorySecretStoreTest"),
         "core-design": ("ThemePackParserTest", "PaletteAndFontsTest"),
-        "feature-chat": ("ChatMarkdownParserTest", "ChatComposerModelTest", "ChatRequestStateTest", "ChatTimelineModelTest", "ChatScreenStateTest", "ChatHomeShellModelTest", "ChatModelSheetLogicTest"),
+        "feature-chat": ("ChatMarkdownParserTest", "ChatComposerModelTest", "ChatRequestStateTest", "ChatTimelineModelTest", "ChatScreenStateTest", "ChatHomeShellModelTest", "ChatModelSheetLogicTest", "ChatImageRulesTest"),
+        "feature-hive": ("HiveCanvasLayoutTest",),
+        "feature-shell": ("ChatHostModelTest",),
         "smoke": ("NativeMainActivityTest",),
     }),
     "device": ("outputs/androidTest-results/connected", {
         "core-design": ("DshThemeAndComponentsTest",),
-        "feature-chat": ("ChatMarkdownTest", "ChatComposerTest", "ChatRequestCardTest", "ChatTimelineTest", "ChatScreenTest", "ChatHomeShellTest", "ChatModelSheetTest"),
+        "feature-chat": ("ChatMarkdownTest", "ChatComposerTest", "ChatRequestCardTest", "ChatTimelineTest", "ChatScreenTest", "ChatHomeShellTest", "ChatModelSheetTest", "ChatImageInputTest"),
         "core-platform": ("FlutterSharedPrefsStoreInstrumentedTest", "FlutterSecureSecretStoreInstrumentedTest", "SecretStoreRecoveryTest"),
-        "smoke": ("NativeShellDeviceTest",),
+        "feature-hive": ("HiveCanvasTest",),
+        "smoke": ("NativeShellDeviceTest", "NativeChatDeviceTest"),
     }),
 }
 

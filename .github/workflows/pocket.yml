@@ -332,7 +332,7 @@ jobs:
           done
           if [[ "${{ matrix.suite }}" == compose ]]; then
             ./gradlew --continue --max-workers=2 :core-design:connectedDebugAndroidTest \
-              :core-platform:connectedDebugAndroidTest :feature-chat:connectedDebugAndroidTest :smoke:connectedDebugAndroidTest
+              :core-platform:connectedDebugAndroidTest :feature-chat:connectedDebugAndroidTest :feature-hive:connectedDebugAndroidTest :smoke:connectedDebugAndroidTest
             python3 -I ../tooling/check_native_results.py device
             exit 0
           fi

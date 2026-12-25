@@ -153,7 +153,7 @@ class ChatModelSheetLogicTest {
     }
 
     @Test
-    fun loadSelectAndReadbackConfirmNormalizedSelectionAndDefaultSaveWarning() = runBlocking {
+    fun loadSelectAndReadbackConfirmNormalizedSelectionAndDefaultSaveWarning(): Unit = runBlocking {
         val supervisor = SupervisorJob(coroutineContext.job)
         val scope = CoroutineScope(coroutineContext + supervisor)
         try {
@@ -196,7 +196,7 @@ class ChatModelSheetLogicTest {
     }
 
     @Test
-    fun loadFailureAndSelectFailureOrMismatchOfferExplicitRetryWithoutAutoRetry() = runBlocking {
+    fun loadFailureAndSelectFailureOrMismatchOfferExplicitRetryWithoutAutoRetry(): Unit = runBlocking {
         val supervisor = SupervisorJob(coroutineContext.job)
         val scope = CoroutineScope(coroutineContext + supervisor)
         try {
@@ -267,7 +267,7 @@ class ChatModelSheetLogicTest {
     }
 
     @Test
-    fun readbackErrorAndDoubleTapAreSafelyGuarded() = runBlocking {
+    fun readbackErrorAndDoubleTapAreSafelyGuarded(): Unit = runBlocking {
         val supervisor = SupervisorJob(coroutineContext.job)
         val scope = CoroutineScope(coroutineContext + supervisor)
         try {
@@ -306,7 +306,7 @@ class ChatModelSheetLogicTest {
     }
 
     @Test
-    fun cancelOnDismissOrRotationAbortsInFlightCallsAndDropsLateConfirmations() = runBlocking {
+    fun cancelOnDismissOrRotationAbortsInFlightCallsAndDropsLateConfirmations(): Unit = runBlocking {
         val supervisor = SupervisorJob(coroutineContext.job)
         val scope = CoroutineScope(coroutineContext + supervisor)
         try {
