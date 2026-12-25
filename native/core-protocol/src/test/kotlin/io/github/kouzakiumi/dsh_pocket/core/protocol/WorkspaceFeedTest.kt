@@ -22,6 +22,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -30,7 +31,7 @@ private const val TEST_TIMEOUT_MS = 2_000L
 
 class WorkspaceFeedTest {
     @Test(timeout = 30_000)
-    fun collectionIsColdAndOpensOnlyWorkspaceFollowWithExactEmptyArgs() = runBlocking {
+    fun collectionIsColdAndOpensOnlyWorkspaceFollowWithExactEmptyArgs(): Unit = runBlocking {
         val carrier = FakeCarrier()
         val feed = workspaceFeed(carrier)
         assertTrue(carrier.links.isEmpty())
@@ -56,9 +57,9 @@ class WorkspaceFeedTest {
     }
 
     @Test(timeout = 30_000)
-    fun baselineAndIncrementsMirrorDartOrderingAndCompleteSetReplacement() = runBlocking {
+    fun baselineAndIncrementsMirrorDartOrderingAndCompleteSetReplacement(): Unit = runBlocking {
         val carrier = FakeCarrier()
-        val result = async { workspaceFeed(carrier, 5L).take(7).toList() }
+        val result = async { workspaceFeedWithResubscribeDelay(carrier, 5L).take(7).toList() }
         val link = carrier.awaitLink()
         val open = link.awaitOpen()
 
@@ -78,6 +79,7 @@ class WorkspaceFeedTest {
         link.item(open.streamId, json("""{"type":"archived","archivedSessionIds":["a9"]}"""))
         link.item(open.streamId, json("""{"type":"remove","workspaceId":"w2"}"""))
         link.item(open.streamId, json("""{"type":"upsert","workspace":$w2}"""))
+        link.item(open.streamId, json("""{"type":"pinned","pinnedSessionIds":["after-late-upsert"]}"""))
 
         val snapshots = withTimeout(TEST_TIMEOUT_MS) { result.await() }
         assertEquals(7, snapshots.size)
@@ -96,12 +98,13 @@ class WorkspaceFeedTest {
         assertEquals(setOf("a9"), snapshots[4].archivedIds)
         assertEquals(listOf("w3", "w1"), snapshots[5].workspaces.map { it.workspaceId })
         assertEquals(listOf("w3", "w1"), snapshots[6].workspaces.map { it.workspaceId })
+        assertEquals(listOf("after-late-upsert"), snapshots[6].pinnedIds)
     }
 
     @Test(timeout = 30_000)
-    fun replaceFrameSwapsTheEntireSnapshot() = runBlocking {
+    fun replaceFrameSwapsTheEntireSnapshot(): Unit = runBlocking {
         val carrier = FakeCarrier()
-        val result = async { workspaceFeed(carrier, 5L).take(2).toList() }
+        val result = async { workspaceFeedWithResubscribeDelay(carrier, 5L).take(2).toList() }
         val link = carrier.awaitLink()
         val open = link.awaitOpen()
 
@@ -129,9 +132,9 @@ class WorkspaceFeedTest {
     }
 
     @Test(timeout = 30_000)
-    fun foreignUnknownAndMalformedItemsAreIgnored() = runBlocking {
+    fun foreignUnknownAndMalformedItemsAreIgnored(): Unit = runBlocking {
         val carrier = FakeCarrier()
-        val result = async { workspaceFeed(carrier, 5L).take(1).toList() }
+        val result = async { workspaceFeedWithResubscribeDelay(carrier, 5L).take(1).toList() }
         val link = carrier.awaitLink()
         val open = link.awaitOpen()
 
@@ -151,9 +154,9 @@ class WorkspaceFeedTest {
     }
 
     @Test(timeout = 30_000)
-    fun streamErrorPropagatesTheRemoteFailureAndClosesTheDedicatedLink() = runBlocking {
+    fun streamErrorPropagatesTheRemoteFailureAndClosesTheDedicatedLink(): Unit = runBlocking {
         val carrier = FakeCarrier()
-        val result = async { runCatching { workspaceFeed(carrier, 5L).toList() } }
+        val result = async { runCatching { workspaceFeedWithResubscribeDelay(carrier, 5L).toList() } }
         val link = carrier.awaitLink()
         val open = link.awaitOpen()
 
@@ -171,12 +174,19 @@ class WorkspaceFeedTest {
     }
 
     @Test(timeout = 30_000)
-    fun streamEndResubscribesAndTreatsTheNextBaselineAsAFreshGeneration() = runBlocking {
+    fun streamEndResubscribesAndTreatsTheNextBaselineAsAFreshGeneration(): Unit = runBlocking {
         val carrier = FakeCarrier()
-        val result = async { workspaceFeed(carrier, 5L).take(1).toList() }
+        val result = async { workspaceFeedWithResubscribeDelay(carrier, 5L).take(2).toList() }
         val first = carrier.awaitLink()
         val firstOpen = first.awaitOpen()
 
+        first.item(firstOpen.streamId, json("""
+            {"type":"baseline","value":{
+              "items":[${workspace("old", "old")}],
+              "archivedSessionIds":["old-archived"],
+              "pinnedSessionIds":["old-pinned"]
+            }}
+        """))
         first.end(firstOpen.streamId)
         val second = carrier.awaitLink()
         val secondOpen = second.awaitOpen()
@@ -185,20 +195,27 @@ class WorkspaceFeedTest {
         assertEquals(0, carrier.calls)
 
         second.item(secondOpen.streamId, json("""
-            {"type":"baseline","value":{"items":[${workspace("fresh", "fresh")}]}}
+            {"type":"baseline","value":{
+              "items":[${workspace("fresh", "fresh")}],
+              "archivedSessionIds":[],
+              "pinnedSessionIds":[]
+            }}
         """))
         val snapshots = withTimeout(TEST_TIMEOUT_MS) { result.await() }
 
-        assertEquals(1, snapshots.size)
-        assertEquals(listOf("fresh"), snapshots.single().workspaces.map { it.workspaceId })
+        assertEquals(2, snapshots.size)
+        assertEquals(listOf("old"), snapshots[0].workspaces.map { it.workspaceId })
+        assertEquals(listOf("fresh"), snapshots[1].workspaces.map { it.workspaceId })
+        assertEquals(emptyList<String>(), snapshots[1].pinnedIds)
+        assertEquals(emptySet<String>(), snapshots[1].archivedIds)
         assertEquals(2, carrier.links.size)
         assertEquals(listOf(secondOpen.streamId), second.cancelled)
     }
 
     @Test(timeout = 30_000)
-    fun linkLossResubscribesWithoutCallingUnaryRpcOrReplayingWrites() = runBlocking {
+    fun linkLossResubscribesWithoutCallingUnaryRpcOrReplayingWrites(): Unit = runBlocking {
         val carrier = FakeCarrier()
-        val result = async { workspaceFeed(carrier, 5L).take(1).toList() }
+        val result = async { workspaceFeedWithResubscribeDelay(carrier, 5L).take(1).toList() }
         val first = carrier.awaitLink()
         val firstOpen = first.awaitOpen()
 
@@ -221,10 +238,10 @@ class WorkspaceFeedTest {
     }
 
     @Test(timeout = 30_000)
-    fun transportOpenFailuresResubscribeUntilALinkConnects() = runBlocking {
+    fun transportOpenFailuresResubscribeUntilALinkConnects(): Unit = runBlocking {
         val carrier = FakeCarrier()
         carrier.transportFailuresBeforeSuccess = 2
-        val result = async { workspaceFeed(carrier, 5L).take(1).toList() }
+        val result = async { workspaceFeedWithResubscribeDelay(carrier, 5L).take(1).toList() }
 
         val link = carrier.awaitLink()
         val open = link.awaitOpen()
@@ -240,10 +257,27 @@ class WorkspaceFeedTest {
     }
 
     @Test(timeout = 30_000)
-    fun cancellingDuringResubscribeDoesNotOpenAnotherLink() = runBlocking {
+    fun httpRefusalBeforeTheFirstBaselineIsFatal(): Unit = runBlocking {
+        val carrier = FakeCarrier()
+        val refusal = DshHttpException(404, "remote.mux missing")
+        carrier.openFailures += refusal
+        val result = async { runCatching { workspaceFeedWithResubscribeDelay(carrier, 5L).toList() } }
+
+        try {
+            withTimeout(TEST_TIMEOUT_MS) { result.await() }
+            fail("expected the HTTP refusal")
+        } catch (error: DshHttpException) {
+            assertSame(refusal, error)
+        }
+        assertEquals(1, carrier.openAttempts)
+        assertEquals(0, carrier.links.size)
+    }
+
+    @Test(timeout = 30_000)
+    fun cancellingDuringResubscribeDoesNotOpenAnotherLink(): Unit = runBlocking {
         val carrier = FakeCarrier()
         val job = launch {
-            workspaceFeed(carrier, 50L).collect { }
+            workspaceFeedWithResubscribeDelay(carrier, 50L).collect { }
         }
         val link = carrier.awaitLink()
         val open = link.awaitOpen()
@@ -257,10 +291,10 @@ class WorkspaceFeedTest {
     }
 
     @Test(timeout = 30_000)
-    fun cancellingCollectionCancelsTheStreamAndClosesTheLink() = runBlocking {
+    fun cancellingCollectionCancelsTheStreamAndClosesTheLink(): Unit = runBlocking {
         val carrier = FakeCarrier()
         val job = launch {
-            workspaceFeed(carrier, 5L).collect { }
+            workspaceFeedWithResubscribeDelay(carrier, 5L).collect { }
         }
         val link = carrier.awaitLink()
         val open = link.awaitOpen()
@@ -270,6 +304,7 @@ class WorkspaceFeedTest {
         assertEquals(listOf(open.streamId), link.cancelled)
         assertEquals(listOf(1000 to "workspace feed closed"), link.closed)
         assertEquals(1, carrier.links.size)
+        assertEquals(0, carrier.closeCalls)
     }
 
     private class FakeCarrier : DshCarrier {
@@ -277,7 +312,9 @@ class WorkspaceFeedTest {
         val links = mutableListOf<FakeLink>()
         var calls = 0
         var openAttempts = 0
+        var closeCalls = 0
         var transportFailuresBeforeSuccess = 0
+        val openFailures = mutableListOf<Throwable>()
         private val openedLinks = Channel<FakeLink>(Channel.UNLIMITED)
 
         override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
@@ -285,8 +322,13 @@ class WorkspaceFeedTest {
             return DshRpcResult.Ok(null)
         }
 
+        override suspend fun close() {
+            closeCalls++
+        }
+
         override suspend fun openLink(options: DshMuxOptions): DshMuxLink {
             openAttempts++
+            if (openFailures.isNotEmpty()) throw openFailures.removeAt(0)
             if (transportFailuresBeforeSuccess > 0) {
                 transportFailuresBeforeSuccess--
                 throw DshTransportException("offline")

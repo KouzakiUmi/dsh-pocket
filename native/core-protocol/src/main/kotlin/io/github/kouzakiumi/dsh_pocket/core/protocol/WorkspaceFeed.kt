@@ -39,14 +39,14 @@ data class WorkspaceSnapshot(
  * an `order` frame arrives, `pinned`/`archived` replace their complete sets,
  * and a removed workspace cannot be resurrected by a later upsert on the same
  * collection. Workspace membership remains the Host's `sessionIds` list. In
- * particular, a session created with a bare `cwd` inside a workspace folder is
- * not grouped locally; Dart only attaches it when `session/create` carries the
- * workspace id (falling back to `cwd` after `workspace/not-found`).
+ * particular, a live session created with a bare `cwd` inside a workspace folder
+ * is not grouped locally; Dart only attaches it when `session/create` carries
+ * the workspace id (falling back to `cwd` after `workspace/not-found`).
  */
 fun workspaceFeed(carrier: DshCarrier): Flow<WorkspaceSnapshot> =
-    workspaceFeed(carrier, DEFAULT_RESUBSCRIBE_DELAY_MS)
+    workspaceFeedWithResubscribeDelay(carrier, DEFAULT_RESUBSCRIBE_DELAY_MS)
 
-internal fun workspaceFeed(carrier: DshCarrier, resubscribeDelayMillis: Long): Flow<WorkspaceSnapshot> {
+internal fun workspaceFeedWithResubscribeDelay(carrier: DshCarrier, resubscribeDelayMillis: Long): Flow<WorkspaceSnapshot> {
     require(resubscribeDelayMillis > 0) { "resubscribeDelayMillis must be positive" }
     return flow {
         val reducer = WorkspaceFeedReducer()
@@ -126,11 +126,10 @@ private class WorkspaceFeedReducer {
             }
             "upsert" -> {
                 val workspace = Workspace.fromJson(frame["workspace"])
-                if (workspace.workspaceId.isNotEmpty() && workspace.workspaceId !in removed) {
-                    rows[workspace.workspaceId] = workspace
-                    if (!order.contains(workspace.workspaceId)) {
-                        order = listOf(workspace.workspaceId) + order
-                    }
+                if (workspace.workspaceId.isEmpty() || workspace.workspaceId in removed) return null
+                rows[workspace.workspaceId] = workspace
+                if (!order.contains(workspace.workspaceId)) {
+                    order = listOf(workspace.workspaceId) + order
                 }
             }
             "remove" -> {
