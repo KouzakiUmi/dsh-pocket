@@ -58,7 +58,7 @@ void main() {
     final flow = GitHubDeviceFlow(
       (_) => FakeGitHubHttp((method, url, headers, body) => githubJsonResponse(answers.removeAt(0))),
     );
-    const code = GitHubDeviceCode(
+    final code = GitHubDeviceCode(
       deviceCode: 'device_secret',
       userCode: 'WDJB-MJHT',
       verificationUri: Uri.parse('https://github.com/login/device'),

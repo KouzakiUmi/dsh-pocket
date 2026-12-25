@@ -377,7 +377,7 @@ Future<NativePageViews> _pump(
       ],
     ),
   );
-  fixture.container = ProviderScope.containerOf(tester.element(find.byType(ProviderScope)));
+  fixture.container = ProviderScope.containerOf(tester.element(find.byType(MaterialApp)));
   if (pushed) {
     unawaited(
       tester
