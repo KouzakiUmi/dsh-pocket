@@ -1,0 +1,164 @@
+package io.github.kouzakiumi.dsh_pocket.hive
+
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class HiveRoomModelTest {
+    private fun record(json: String, host: String? = "host-a"): HiveRoomRecord =
+        HiveRoomRecord.fromJson(Json.parseToJsonElement(json)) { host }!!
+
+    @Test
+    fun roomLogMaterializesSeatsModesBranchingTasksFilesAndSettledState() {
+        val log = HiveRoomLog()
+        val rOpen = record(
+            """{"id":"r1","at":[1],"time":100,"by":"you","open":{"title":"Release","cwd":"/repo","each":false},"say":"Ship it","files":[{"id":"f1","name":"spec.png","mediaType":"image/png","size":42,"width":10,"height":20,"host":"host-a"},{"id":"f2","name":"other.txt","host":"host-b"}]}""",
+        )
+        assertTrue(log.know(rOpen))
+        assertFalse(log.know(rOpen)) // deduplicated by id
+        assertTrue(rOpen.files[0].here)
+        assertFalse(rOpen.files[1].here)
+
+        log.know(record("""{"id":"r2","at":[2],"time":110,"by":"host","seat":{"id":"s1","agent":"codex","node":"n1","label":"Codex","name":"Blueberry","mode":"ask"}}"""))
+        log.know(record("""{"id":"r3","at":[3],"time":120,"by":"host","seatMode":{"seat":"s1","mode":"auto"}}"""))
+        log.know(record("""{"id":"r4","at":[4],"time":130,"by":"s1","add":{"id":"t1","title":"Build","steps":["a","b","c"],"needs":[]}}"""))
+        // Branch A (longer but not done)
+        log.know(record("""{"id":"r5","at":[5],"time":140,"by":"s1","on":"r4","change":{"state":"doing","who":"s1","step":1}}"""))
+        log.know(record("""{"id":"r6","at":[6],"time":150,"by":"s1","on":"r5","change":{"state":"need","question":"Deploy?","options":["Yes","No"]}}"""))
+        // Branch B (shorter but done -> wins!)
+        log.know(record("""{"id":"r7","at":[7],"time":160,"by":"s1","on":"r4","change":{"state":"done","result":"Built ok","made":[{"path":"out.apk","size":1024,"host":"host-a"}]}}"""))
+        // Competing finish on Branch A -> recorded in others
+        log.know(record("""{"id":"r8","at":[8],"time":170,"by":"s2","on":"r6","change":{"state":"done","result":"Alt ok"}}"""))
+
+        val midView = log.view(until = 150)
+        assertEquals(HiveRoomTaskState.Need, midView.tasks.getValue("t1").state)
+        assertEquals("Deploy?", midView.tasks.getValue("t1").question)
+        assertEquals("s1", midView.held("s1")?.who)
+
+        val now = log.view(hostId = { "host-a" })
+        assertEquals("Release", now.title)
+        assertEquals("auto", now.seats.getValue("s1").mode)
+        assertEquals("Blueberry", now.seats.getValue("s1").displayName)
+        val task = now.tasks.getValue("t1")
+        assertEquals(HiveRoomTaskState.Done, task.state)
+        assertEquals("Built ok", task.result)
+        assertEquals(1f, task.progress, 0.0001f)
+        assertTrue(task.made.single().here)
+        assertEquals(listOf(HiveRoomOtherResult("s2", "Alt ok")), task.others)
+        assertFalse(now.allFinished)
+        assertFalse(now.settled)
+
+        log.know(record("""{"id":"r9","at":[9],"time":180,"by":"s1","finished":1}"""))
+        assertTrue(log.view().allFinished)
+        assertFalse(log.view().settled)
+
+        log.know(record("""{"id":"r10","at":[10],"time":190,"by":"s1","to":["you"],"say":"All done"}"""))
+        assertTrue(log.view().settled)
+
+        val extra = HiveRoomLog()
+        extra.know(record("""{"id":"r11","at":[11],"time":200,"by":"you","paused":true}"""))
+        val merged = HiveRoomLog.merged(listOf(log, extra))
+        assertTrue(merged.view().paused)
+        assertEquals(11, merged.size)
+    }
+
+    @Test
+    fun hostViewFromJsonFiltersRetiredAgentsSortsRoomsAndBuildsCanvasState() {
+        val olderRoom = HiveRoomLog().apply {
+            know(record("""{"id":"o1","at":[1],"time":100,"by":"you","open":{"title":"Old"},"say":"hi"}"""))
+        }
+        val newerRoom = HiveRoomLog().apply {
+            know(record("""{"id":"n1","at":[1],"time":500,"by":"you","open":{"title":"Active"},"say":"go"}"""))
+            know(record("""{"id":"n2","at":[2],"time":510,"by":"s1","add":{"id":"t1","title":"Check","steps":["1","2"]}}"""))
+            know(record("""{"id":"n3","at":[3],"time":520,"by":"s1","on":"n2","change":{"state":"doing","who":"s1","step":1}}"""))
+        }
+        val here = Json.parseToJsonElement(
+            """
+            {
+              "id": "host-a",
+              "name": "Phone",
+              "phone": true,
+              "disabled": ["acp:codex"],
+              "agents": [
+                {"id": "acp:gemini", "label": "Retired"},
+                {"id": "dsh", "label": "DSH"}
+              ],
+              "files": {"maxFiles": 4, "maxFileBytes": 1000, "maxMessageBytes": 2000},
+              "sessions": [
+                {
+                  "key": "dsh/1",
+                  "agent": "dsh",
+                  "label": "Lemon",
+                  "title": "Main",
+                  "cwd": "/repo",
+                  "busy": true,
+                  "waiting": true,
+                  "room": "room-new",
+                  "seat": "s1",
+                  "asks": [
+                    {
+                      "id": "ask-1",
+                      "kind": "permission",
+                      "title": "Run tests",
+                      "text": "pytest",
+                      "free": true,
+                      "options": [{"id": "allow", "label": "Allow", "kind": "allow-once"}]
+                    }
+                  ],
+                  "doing": {"name": "bash", "args": {"command": "ls"}, "title": "List files"}
+                }
+              ]
+            }
+            """.trimIndent(),
+        ).jsonObject
+        val peer = HiveHostView.fromJson(
+            Json.parseToJsonElement("""{"id":"host-b","name":"Desktop","sessions":[{"key":"dsh/2","label":"Pear","busy":false}]}""").jsonObject,
+        )
+        val host = HiveHostView.fromJson(
+            here = here,
+            rooms = mapOf("room-old" to olderRoom, "room-new" to newerRoom),
+            neighbours = listOf(peer),
+        )
+
+        assertEquals(listOf(HiveHostAgent("dsh", "DSH")), host.agents)
+        assertTrue(host.isPhone)
+        assertTrue(host.hasAvailability)
+        assertEquals(setOf("acp:codex"), host.disabled)
+        assertEquals(4, host.attachments?.maxFiles)
+        assertEquals(listOf("room-new", "room-old"), host.rooms.keys.toList())
+
+        val summaries = host.roomSummaries()
+        assertEquals("Active", summaries.first().title)
+        assertEquals(1, summaries.first().activeTaskCount)
+
+        val canvas = host.toCanvasState(selectedRoomId = "room-new", selectedCellId = "dsh/1")
+        assertEquals(2, canvas.devices.size)
+        assertEquals(1, canvas.links.size)
+        assertTrue(canvas.links.single().active)
+        val cell = canvas.cells.first { it.id == "dsh/1" }
+        assertEquals(HiveCellStatus.Waiting, cell.status)
+        assertEquals(0.5f, cell.progress, 0.0001f)
+
+        val talk = HiveHostView.parseTalk(
+            Json.parseToJsonElement("""{"time":12,"from":"dsh/1","to":"dsh/2","kind":"ask","text":"ping","ask":"a1"}"""),
+        )
+        assertNotNull(talk)
+        assertNull(HiveHostView.parseTalk(Json.parseToJsonElement("""{"from":"only"}""")))
+
+        for (locale in L10nLocale.entries) {
+            val labels = hiveCanvasLabels(L10n.of(locale))
+            assertTrue(labels.emptyTitle.isNotBlank())
+            assertTrue(labels.canvasDescription.isNotBlank())
+            for (status in HiveCellStatus.entries) {
+                assertTrue(labels.statusLabel(status).isNotBlank())
+            }
+        }
+    }
+}
