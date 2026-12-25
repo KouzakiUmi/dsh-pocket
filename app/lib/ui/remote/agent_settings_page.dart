@@ -88,17 +88,27 @@ import 'native_agent_settings_page.dart';
     ? (StatusTone.warn, l10n.agentBackendNeedsLogin)
     : (StatusTone.ok, l10n.agentBackendReady);
 
-/// The agents the Host can install (again) itself; agy only on Linux, which
-/// the Host says when asked.
+/// Legacy Hosts omit `install` for an already-installed agent. Keep their
+/// update and Pi repair actions, but never infer that a missing agent can be
+/// installed: the Host must advertise `install.version` for that.
 const _installable = {'claude', 'codex', 'acp:pi', 'acp:agy'};
 
 /// Installs [backend] on the active Host and says how it went, if whoever
 /// asked is still on screen (the install itself carries on either way).
 Future<void> installAgentWithNotice(BuildContext context, WidgetRef ref, AgentBackendInfo backend) async {
+  final host = ref.read(activeHostProvider);
+  final connection = ref.read(activeConnectionProvider).value;
+  if (connection == null || ref.read(agentInstallsProvider).containsKey(backend.id)) return;
+  bool current() =>
+      context.mounted &&
+      ref.read(activeHostProvider) == host &&
+      identical(connection, ref.read(activeConnectionProvider).value);
   final messenger = ScaffoldMessenger.maybeOf(context);
   final l10n = context.l10n;
   final failure = await ref.read(agentInstallsProvider.notifier).install(backend);
-  if (!context.mounted) return;
+  // The install may outlive this route, but its result must never be announced
+  // as belonging to a Host the person switched to while it was running.
+  if (!current()) return;
   if (failure == null) Feel.finished();
   messenger?.showSnackBar(
     SnackBar(
@@ -238,7 +248,7 @@ class _FlutterAgentSettingsPage extends ConsumerWidget {
       }
     }
 
-    final canInstall = _installable.contains(_id) || backend.installVersion != null;
+    final canInstall = backend.installVersion != null;
     final timedOut = agentDetectionTimedOut(backend);
     const gap = SizedBox(height: 24);
 
@@ -333,6 +343,7 @@ class _FlutterAgentSettingsPage extends ConsumerWidget {
                 ListPageCard(
                   children: [
                     ListPageRow(
+                      key: const ValueKey('agent-settings-install'),
                       icon: AppIcons.download,
                       title: installing ? state : l10n.agentSettingsInstall,
                       subtitle: installing && progress.isNotEmpty ? progress : l10n.agentsInstallHint(backend.label),

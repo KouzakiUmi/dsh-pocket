@@ -107,7 +107,7 @@ class AgentBackendSection extends ConsumerWidget {
         if (!disabled.contains(b.id) &&
             (!showNativeDsh || b.id != acpDshBackendId) &&
             (!b.acp ||
-                agentAlwaysListed(b.id) ||
+                agentAlwaysListed(b.id, installVersion: b.installVersion) ||
                 b.installed ||
                 b.id == choice ||
                 (agentDetectionTimedOut(b) && terminalAgentSetup.containsKey(b.id))))
@@ -229,8 +229,8 @@ class AgentBackendSection extends ConsumerWidget {
   Future<void> _tap(BuildContext context, WidgetRef ref, AgentBackendInfo backend) async {
     // A timed-out probe decides nothing: its page offers 重新检测 and, for the
     // bundled presets, the manual install instructions.
-    if (agentDetectionTimedOut(backend)) return _open(context, AgentSettingsPage.route(backend.id));
-    if (backend.installVersion != null) return installAgentWithNotice(context, ref, backend);
+    if (backend.unchecked || agentDetectionTimedOut(backend)) return _open(context, AgentSettingsPage.route(backend.id));
+    if (!backend.installed && backend.installVersion != null) return installAgentWithNotice(context, ref, backend);
     // How to get it, on its own page.
     if (!backend.installed) return _open(context, AgentSettingsPage.route(backend.id));
     // Signing in first; the page chooses it once it can run, or on 「仍然使用」.
