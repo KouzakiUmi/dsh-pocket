@@ -1,0 +1,552 @@
+package io.github.kouzakiumi.dsh_pocket.settings
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsDivider
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsScaffold
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSwitchRow
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsValueRow
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentBackendDetectFailed
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentBackendDetecting
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentBackendInstallComponent
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentBackendNeedsLogin
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentBackendNotInstalled
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentBackendReady
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentBackendRunning
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentBackendStale
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentCliConfigured
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentCodexExtendedContextHint
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentCodexExtendedContextTitle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentDetectionTimeout
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLimitsFailed
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLimitsIdle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLimitsIdleMinutes
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLimitsIdleNow
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLimitsMax
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLimitsNote
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLimitsTitle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLiveEnd
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLiveEndAll
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLiveEndAllTitle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLiveEndBody
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLiveEndFailed
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLiveEndTitle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLiveIdle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLiveIdleFor
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLiveNote
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLiveTitle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLiveWaiting
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentMcpDisabled
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentNotChecked
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentSettingsUnavailable
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentSignInAccount
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentSignInMissing
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentsTitle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonBack
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonNewChat
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRetry
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonSaveFailedRetry
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hostCardUnconfirmed
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelsRunsOn
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsRefresh
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSocketChannel
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import java.time.Instant
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+
+object AgentSettingsTags {
+    const val Unsupported = "agent-settings-unsupported"
+    const val Loading = "agent-settings-loading"
+    const val Retry = "agent-settings-retry"
+    const val Refresh = "agent-settings-refresh"
+    const val Notice = "agent-settings-notice"
+    const val Idle = "agent-settings-idle"
+    const val MaxLive = "agent-settings-max-live"
+    const val CodexContext = "agent-settings-codex-context"
+    const val EndAll = "agent-settings-end-all"
+    const val EndConfirm = "agent-settings-end-confirm"
+
+    fun backend(id: String): String = "agent-settings-backend:$id"
+    fun end(key: String): String = "agent-settings-end:$key"
+    fun choice(value: Int): String = "agent-settings-choice:$value"
+}
+
+/** One carrier's channel and controller. Closing releases the channel; the carrier stays open. */
+private class AgentSettingsBinding(
+    val carrier: DshCarrier,
+    val lang: String,
+    val availability: AgentAvailability?,
+    parent: CoroutineScope,
+) {
+    private val channel = AgentSocketChannel(carrier)
+    private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext.job))
+    val controller = AgentSettingsController(channel, lang, availability, scope)
+
+    fun close() {
+        scope.cancel()
+        // Outlives the view model so the Host observers are released.
+        CoroutineScope(Dispatchers.Default).launch { channel.close() }
+    }
+}
+
+internal class AgentSettingsModel : ViewModel() {
+    private var binding: AgentSettingsBinding? = null
+
+    fun bind(carrier: DshCarrier, lang: String, availability: AgentAvailability?): AgentSettingsController {
+        binding?.let {
+            if (it.carrier === carrier && it.lang == lang && it.availability?.key == availability?.key) {
+                return it.controller
+            }
+            it.close()
+        }
+        return AgentSettingsBinding(carrier, lang, availability, viewModelScope).also { binding = it }.controller
+    }
+
+    fun release() {
+        binding?.close()
+        binding = null
+    }
+
+    override fun onCleared() = release()
+}
+
+/**
+ * Agent settings of the Host behind [carrier]: installed agents and their state, running
+ * sessions, idle and concurrency limits, and Codex extended context. Without [availability]
+ * the per-Host enable switches are not shown. The caller keeps owning the carrier.
+ */
+@Composable
+fun AgentSettings(
+    carrier: DshCarrier,
+    strings: L10n,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    availability: AgentAvailability? = null,
+) {
+    val model: AgentSettingsModel = viewModel { AgentSettingsModel() }
+    val lang = if (strings.locale.tag.startsWith("zh")) "zh" else "en"
+    val controller = remember(model, carrier, lang, availability?.key) { model.bind(carrier, lang, availability) }
+    val state by controller.state.collectAsState()
+    LaunchedEffect(controller) { controller.load() }
+    val leave = {
+        model.release()
+        onBack()
+    }
+    BackHandler(onBack = leave)
+    AgentSettingsScreen(
+        state,
+        strings,
+        AgentSettingsActions(
+            onBack = leave,
+            onReload = { controller.load(refresh = false) },
+            onRefresh = { controller.load(refresh = true) },
+            onEnabled = controller::setEnabled,
+            onRequestEnd = controller::requestEnd,
+            onConfirmEnd = controller::confirmEnd,
+            onCancelEnd = controller::cancelEnd,
+            onIdleMinutes = controller::setIdleMinutes,
+            onMaxLive = controller::setMaxLive,
+            onCodexExtendedContext = controller::setCodexExtendedContext,
+            onDismissNotice = controller::dismissNotice,
+        ),
+        modifier,
+    )
+}
+
+internal class AgentSettingsActions(
+    val onBack: () -> Unit,
+    val onReload: () -> Unit,
+    val onRefresh: () -> Unit,
+    val onEnabled: (String, Boolean) -> Unit,
+    val onRequestEnd: (Set<String>) -> Unit,
+    val onConfirmEnd: () -> Unit,
+    val onCancelEnd: () -> Unit,
+    val onIdleMinutes: (Int) -> Unit,
+    val onMaxLive: (Int) -> Unit,
+    val onCodexExtendedContext: (Boolean) -> Unit,
+    val onDismissNotice: () -> Unit,
+)
+
+private enum class AgentPicker { Idle, MaxLive }
+
+@Composable
+internal fun AgentSettingsScreen(
+    state: AgentSettingsState,
+    strings: L10n,
+    actions: AgentSettingsActions,
+    modifier: Modifier = Modifier,
+    now: Instant = Instant.now(),
+) {
+    var picker by remember { mutableStateOf<AgentPicker?>(null) }
+    // Featured engines and anything present come first; other ACP agents follow.
+    val (main, more) = state.backends.partition {
+        !it.acp || it.installed || it.unchecked || it.detectionTimedOut || it.installVersion != null
+    }
+
+    DshSettingsScaffold(
+        title = strings.agentsTitle,
+        modifier = modifier,
+        onNavigateBack = actions.onBack,
+        backContentDescription = strings.commonBack,
+        actions = {
+            TextButton(
+                onClick = actions.onRefresh,
+                enabled = !state.refreshing && state.phase != AgentSettingsPhase.Unsupported,
+                modifier = Modifier.testTag(AgentSettingsTags.Refresh),
+            ) { Text(strings.pluginsRefresh) }
+        },
+    ) {
+        when (state.phase) {
+            AgentSettingsPhase.Unsupported -> item {
+                Message(strings.agentSettingsUnavailable, Modifier.testTag(AgentSettingsTags.Unsupported))
+            }
+            AgentSettingsPhase.Loading -> item {
+                Column(
+                    Modifier.fillMaxWidth().padding(DshSpace.xl).testTag(AgentSettingsTags.Loading),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    CircularProgressIndicator()
+                    Message(strings.agentBackendDetecting)
+                }
+            }
+            AgentSettingsPhase.Failed -> item {
+                DshSettingsSection {
+                    DshSettingsRow(
+                        title = strings.agentBackendDetectFailed,
+                        subtitle = state.loadError?.takeIf { it.isNotEmpty() },
+                        value = strings.commonRetry,
+                        onClick = actions.onReload,
+                        modifier = Modifier.testTag(AgentSettingsTags.Retry),
+                    )
+                }
+            }
+            AgentSettingsPhase.Ready -> {
+                state.notice?.let { notice ->
+                    item(key = "notice") {
+                        Message(
+                            noticeText(strings, notice),
+                            Modifier.testTag(AgentSettingsTags.Notice).clickable(onClick = actions.onDismissNotice),
+                            MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+                if (state.loadError != null) {
+                    item(key = "stale") {
+                        DshSettingsSection {
+                            DshSettingsRow(
+                                title = strings.agentBackendDetectFailed,
+                                subtitle = state.loadError.takeIf { it.isNotEmpty() },
+                                value = strings.commonRetry,
+                                onClick = actions.onReload,
+                                modifier = Modifier.testTag(AgentSettingsTags.Retry),
+                            )
+                        }
+                    }
+                }
+                for ((key, group) in listOf("backends" to main, "more" to more)) {
+                    if (group.isEmpty()) continue
+                    item(key = key) {
+                        DshSettingsSection {
+                            group.forEachIndexed { index, backend ->
+                                if (index > 0) DshSettingsDivider()
+                                BackendRow(state, backend, strings, actions)
+                            }
+                        }
+                    }
+                }
+                if (state.live.isNotEmpty()) {
+                    item(key = "live") {
+                        DshSettingsSection(title = strings.agentLiveTitle, footer = strings.agentLiveNote) {
+                            state.live.forEachIndexed { index, session ->
+                                if (index > 0) DshSettingsDivider()
+                                LiveRow(state, session, strings, actions, now)
+                            }
+                            if (state.live.size > 1) {
+                                DshSettingsDivider()
+                                DshSettingsRow(
+                                    title = strings.agentLiveEndAll,
+                                    enabled = state.ending.isEmpty(),
+                                    onClick = { actions.onRequestEnd(state.live.mapTo(mutableSetOf()) { it.key }) },
+                                    showChevron = false,
+                                    modifier = Modifier.testTag(AgentSettingsTags.EndAll),
+                                )
+                            }
+                        }
+                    }
+                }
+                state.limits?.let { limits ->
+                    val editable = state.saving == null
+                    item(key = "limits") {
+                        DshSettingsSection(title = strings.agentLimitsTitle, footer = strings.agentLimitsNote) {
+                            DshSettingsValueRow(
+                                title = strings.agentLimitsIdle,
+                                value = idleLabel(strings, limits.idleMinutes),
+                                enabled = editable,
+                                onClick = { picker = AgentPicker.Idle },
+                                modifier = Modifier.testTag(AgentSettingsTags.Idle),
+                            )
+                            DshSettingsDivider()
+                            DshSettingsValueRow(
+                                title = strings.agentLimitsMax,
+                                value = limits.maxLive.toString(),
+                                enabled = editable,
+                                onClick = { picker = AgentPicker.MaxLive },
+                                modifier = Modifier.testTag(AgentSettingsTags.MaxLive),
+                            )
+                        }
+                    }
+                    limits.codexExtendedContext?.let { extended ->
+                        item(key = "codex-context") {
+                            DshSettingsSection(footer = strings.agentCodexExtendedContextHint) {
+                                DshSettingsSwitchRow(
+                                    title = strings.agentCodexExtendedContextTitle,
+                                    checked = extended,
+                                    onCheckedChange = actions.onCodexExtendedContext,
+                                    enabled = editable,
+                                    modifier = Modifier.testTag(AgentSettingsTags.CodexContext),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val limits = state.limits
+    if (limits != null) {
+        when (picker) {
+            AgentPicker.Idle -> ChoiceDialog(
+                strings.agentLimitsIdle,
+                AGENT_IDLE_CHOICES,
+                limits.idleMinutes,
+                { idleLabel(strings, it) },
+                strings.commonCancel,
+                onPick = { picker = null; actions.onIdleMinutes(it) },
+                onDismiss = { picker = null },
+            )
+            AgentPicker.MaxLive -> ChoiceDialog(
+                strings.agentLimitsMax,
+                AGENT_MAX_LIVE_CHOICES,
+                limits.maxLive,
+                Int::toString,
+                strings.commonCancel,
+                onPick = { picker = null; actions.onMaxLive(it) },
+                onDismiss = { picker = null },
+            )
+            null -> Unit
+        }
+    }
+
+    state.confirmEnd?.let { targets ->
+        AlertDialog(
+            onDismissRequest = actions.onCancelEnd,
+            title = {
+                Text(
+                    if (targets.size == 1) strings.agentLiveEndTitle
+                    else strings.agentLiveEndAllTitle(targets.size.toLong()),
+                )
+            },
+            text = { Text(strings.agentLiveEndBody) },
+            confirmButton = {
+                Button(onClick = actions.onConfirmEnd, modifier = Modifier.testTag(AgentSettingsTags.EndConfirm)) {
+                    Text(strings.agentLiveEnd)
+                }
+            },
+            dismissButton = { TextButton(onClick = actions.onCancelEnd) { Text(strings.commonCancel) } },
+        )
+    }
+}
+
+@Composable
+private fun Message(
+    text: String,
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+) {
+    Text(
+        text,
+        modifier = modifier.fillMaxWidth().padding(horizontal = DshSpace.xl, vertical = DshSpace.md),
+        style = MaterialTheme.typography.bodyMedium,
+        color = color,
+    )
+}
+
+@Composable
+private fun BackendRow(state: AgentSettingsState, backend: AgentBackendInfo, strings: L10n, actions: AgentSettingsActions) {
+    val disabled = state.disabled?.contains(backend.id) == true
+    val detail = agentBackendDetail(strings, backend, disabled)
+    val tag = Modifier.testTag(AgentSettingsTags.backend(backend.id))
+    if (state.canToggle(backend)) {
+        DshSettingsSwitchRow(
+            title = backend.label,
+            subtitle = detail,
+            checked = !disabled,
+            onCheckedChange = { actions.onEnabled(backend.id, it) },
+            enabled = state.toggling == null,
+            modifier = tag,
+        )
+    } else {
+        DshSettingsRow(title = backend.label, subtitle = detail, modifier = tag)
+    }
+}
+
+@Composable
+private fun LiveRow(
+    state: AgentSettingsState,
+    session: AgentLiveSession,
+    strings: L10n,
+    actions: AgentSettingsActions,
+    now: Instant,
+) {
+    val label = state.backends.firstOrNull { it.id == session.backendId }?.label ?: session.backendId
+    DshSettingsRow(
+        title = session.title?.takeIf { it.isNotEmpty() } ?: strings.commonNewChat,
+        subtitle = listOfNotNull(label, folderName(session.cwd), agentLiveStatus(strings, session, now))
+            .joinToString(" · "),
+        trailing = {
+            TextButton(
+                onClick = { actions.onRequestEnd(setOf(session.key)) },
+                enabled = state.ending.isEmpty(),
+                modifier = Modifier.testTag(AgentSettingsTags.end(session.key)),
+            ) { Text(strings.agentLiveEnd) }
+        },
+    )
+}
+
+@Composable
+private fun ChoiceDialog(
+    title: String,
+    choices: List<Int>,
+    selected: Int,
+    label: (Int) -> String,
+    cancel: String,
+    onPick: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                for (choice in choices) {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .testTag(AgentSettingsTags.choice(choice))
+                            .selectable(selected = choice == selected, role = Role.RadioButton) { onPick(choice) }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = choice == selected, onClick = null)
+                        Text(label(choice), modifier = Modifier.padding(start = DshSpace.md))
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(cancel) } },
+    )
+}
+
+private fun idleLabel(strings: L10n, minutes: Int): String =
+    if (minutes == 0) strings.agentLimitsIdleNow else strings.agentLimitsIdleMinutes(minutes.toLong())
+
+private fun noticeText(strings: L10n, notice: AgentNotice): String = when (notice) {
+    is AgentNotice.LimitFailed ->
+        if (notice.detail.isEmpty()) strings.commonSaveFailedRetry else strings.agentLimitsFailed(notice.detail)
+    is AgentNotice.EndFailed -> strings.agentLiveEndFailed(notice.detail)
+    AgentNotice.SaveFailed -> strings.commonSaveFailedRetry
+    AgentNotice.Unconfirmed -> strings.hostCardUnconfirmed
+}
+
+/** The version, then what stands in the way or how a ready agent signs in. */
+internal fun agentBackendDetail(strings: L10n, backend: AgentBackendInfo, disabled: Boolean): String {
+    if (disabled && backend.installed) return strings.agentMcpDisabled
+    val problem = when {
+        backend.unchecked -> strings.agentNotChecked
+        backend.detectionTimedOut -> strings.agentDetectionTimeout
+        !backend.installed -> strings.agentBackendNotInstalled
+        backend.installVersion != null -> strings.agentBackendInstallComponent
+        backend.stale -> strings.agentBackendStale
+        backend.signInMissing -> strings.agentBackendNeedsLogin
+        else -> null
+    }
+    if (!backend.installed) return problem ?: strings.agentBackendNotInstalled
+    val about = problem ?: agentSignIn(strings, backend)
+    return listOfNotNull(backend.version, about).joinToString(" · ").ifEmpty { strings.agentBackendReady }
+}
+
+/** What new chats sign in with; null when detection cannot tell. */
+private fun agentSignIn(strings: L10n, backend: AgentBackendInfo): String? {
+    backend.activeChannel?.let { return strings.modelChannelsRunsOn(it.text("name").orEmpty()) }
+    if (backend.apiKey != null) {
+        return listOfNotNull("API Key", (backend.apiKey as? JsonObject)?.text("name")).joinToString(" · ")
+    }
+    if (backend.localCliReady && backend.oauth != "ok" && backend.auth != "ok") return strings.agentCliConfigured
+    // AGY's own probe supersedes generic ACP detection.
+    val auth = if (backend.id == "acp:agy" && backend.oauth != null) backend.oauth else backend.auth
+    return when {
+        backend.oauth == "ok" || auth == "ok" -> strings.agentSignInAccount
+        auth == "missing" -> strings.agentSignInMissing
+        else -> null
+    }
+}
+
+private fun JsonObject.text(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
+
+internal fun agentLiveStatus(strings: L10n, session: AgentLiveSession, now: Instant): String = when (session.status) {
+    "running" -> strings.agentBackendRunning
+    "requires-action" -> strings.agentLiveWaiting
+    else -> {
+        val minutes = session.lastActive?.let { java.time.Duration.between(it, now).toMinutes() } ?: 0
+        if (minutes >= 1) strings.agentLiveIdleFor(minutes) else strings.agentLiveIdle
+    }
+}
+
+/** The last folder of a Host path, POSIX or Windows. */
+internal fun folderName(path: String): String? =
+    path.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\').ifEmpty { null }
