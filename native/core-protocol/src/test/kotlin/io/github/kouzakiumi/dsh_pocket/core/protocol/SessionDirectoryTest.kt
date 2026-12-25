@@ -190,6 +190,78 @@ class SessionDirectoryTest {
     }
 
     @Test
+    fun archiveStopActivityFalseIsExplicitlySent() = runBlocking {
+        val rpc = FakeRpc { _, _ -> json("""{"archivedSessionIds":["s1"]}""") }
+        val directory = SessionDirectory(rpc)
+
+        assertEquals(listOf("s1"), directory.archiveSession("s1", stopActivity = false))
+
+        assertEquals(
+            requestArgs(
+                "sessionId" to kotlinx.serialization.json.JsonPrimitive("s1"),
+                "stopActivity" to kotlinx.serialization.json.JsonPrimitive(false),
+            ),
+            rpc.calls.single().args,
+        )
+    }
+
+    @Test
+    fun renameSessionSendsExactRequestAndUsesReturnedOrRequestedTitle() = runBlocking {
+        val responses = ArrayDeque(
+            listOf(
+                json("""{"title":"normalized title"}"""),
+                json("""{}"""),
+            ),
+        )
+        val rpc = FakeRpc { _, _ -> responses.removeFirst() }
+        val directory = SessionDirectory(rpc)
+
+        assertEquals("normalized title", directory.renameSession("s1", "requested"))
+        assertEquals(
+            requestArgs(
+                "sessionId" to kotlinx.serialization.json.JsonPrimitive("s1"),
+                "title" to kotlinx.serialization.json.JsonPrimitive("requested"),
+            ),
+            rpc.calls[0].args,
+        )
+        assertEquals("fallback", directory.renameSession("s1", "fallback"))
+        assertEquals(listOf("session/rename", "session/rename"), rpc.endpoints)
+    }
+
+    @Test
+    fun sessionSearchSendsExactQueryAndParsesRankedHits() = runBlocking {
+        val rpc = FakeRpc { _, _ ->
+            json(
+                """
+                {
+                  "items": [
+                    {"sessionId": "s-best", "snippet": "best match"},
+                    {"sessionId": "s-next", "snippet": "next match"}
+                  ],
+                  "hasMore": true
+                }
+                """.trimIndent(),
+            )
+        }
+        val directory = SessionDirectory(rpc)
+
+        val page = directory.searchSessionsPage("needle")
+        assertTrue(page.hasMore)
+        assertEquals(2, page.items.size)
+        assertEquals("s-best", page.items[0].sessionId)
+        assertEquals("best match", page.items[0].snippet)
+        assertEquals("s-next", page.items[1].sessionId)
+        assertEquals(
+            requestArgs("query" to kotlinx.serialization.json.JsonPrimitive("needle")),
+            rpc.calls[0].args,
+        )
+
+        val hits = directory.searchSessions("needle")
+        assertEquals(page.items, hits)
+        assertEquals(listOf("session/search", "session/search"), rpc.endpoints)
+    }
+
+    @Test
     fun projectionsReadbackParsesEffectiveModelAndUnknownSessionIsNull() = runBlocking {
         val projectionResponse = json(
             """
@@ -316,6 +388,21 @@ class SessionDirectoryTest {
         assertEquals("DeepSeek Pro", catalog.models[1].name)
         assertEquals("pi-ai", catalog.failures.single().provider)
         assertEquals("missing key", catalog.failures.single().message)
+    }
+
+    @Test
+    fun modelCatalogFailureDoesNotRetryLegacyEndpoint() = runBlocking {
+        val failure = DshRemoteException("remote/method-not-found", "models/catalog is unavailable")
+        val rpc = FakeRpc { _, _ -> throw failure }
+        val directory = SessionDirectory(rpc)
+
+        try {
+            directory.listModels()
+            fail("expected the catalog failure")
+        } catch (error: DshRemoteException) {
+            assertSame(failure, error)
+        }
+        assertEquals(listOf("models/catalog"), rpc.endpoints)
     }
 
     @Test
@@ -558,6 +645,9 @@ class SessionDirectoryTest {
         }
         assertThrows(IllegalArgumentException::class.java) {
             runBlocking { directory.moveWorkspace("w", beforeId = "") }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking { directory.renameSession("s", " ") }
         }
         assertTrue(rpc.calls.isEmpty())
     }

@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.core.protocol
 
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection
+import java.math.BigDecimal
 import java.time.Instant
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -101,6 +102,12 @@ data class SessionSummary(
 
 /** Result of `session/create`. */
 data class SessionCreated(val sessionId: String, val agentPreset: String? = null)
+
+/** One ranked `session/search` hit. */
+data class SessionSearchHit(val sessionId: String, val snippet: String)
+
+/** One page of `session/search`; [hasMore] means the Host cut the ranked list. */
+data class SessionSearchPage(val items: List<SessionSearchHit>, val hasMore: Boolean)
 
 /** One selectable reasoning effort of a model. */
 data class ReasoningEffort(val id: String, val name: String, val description: String? = null)
@@ -325,6 +332,48 @@ class SessionDirectory internal constructor(private val rpc: SessionRpc) {
         return requiredStringList(result, "archivedSessionIds", ENDPOINT_UNARCHIVE_SESSION)
     }
 
+    /** `session/rename`; pins the title, stopping automatic titling. */
+    suspend fun renameSession(sessionId: String, title: String): String {
+        requireNonBlank(sessionId, "sessionId")
+        requireNonBlank(title, "title")
+        val result = callObject(
+            ENDPOINT_SESSION_RENAME,
+            buildJsonObject {
+                putJsonObject("request") {
+                    put("sessionId", sessionId)
+                    put("title", title)
+                }
+            },
+        )
+        return result.stringValue("title") ?: title
+    }
+
+    /** `session/search` convenience returning only the hit list. */
+    suspend fun searchSessions(query: String): List<SessionSearchHit> = searchSessionsPage(query).items
+
+    /**
+     * `session/search`: ranked current user/assistant text hits. The Host owns
+     * query validation and may refuse when its opt-in index is disabled.
+     */
+    suspend fun searchSessionsPage(query: String): SessionSearchPage {
+        val result = callObject(
+            ENDPOINT_SESSION_SEARCH,
+            buildJsonObject {
+                putJsonObject("request") {
+                    put("query", query)
+                }
+            },
+        )
+        val items = result.arrayValue("items")?.map { item ->
+            val map = item as? JsonObject ?: JsonObject(emptyMap())
+            SessionSearchHit(
+                sessionId = map.stringValue("sessionId") ?: "",
+                snippet = map.stringValue("snippet") ?: "",
+            )
+        } ?: emptyList()
+        return SessionSearchPage(items, result.booleanValue("hasMore") == true)
+    }
+
     /** `session/projections`: non-activating read; `null` means the session is unknown. */
     suspend fun projections(sessionId: String): SessionProjections? {
         requireNonBlank(sessionId, "sessionId")
@@ -497,6 +546,8 @@ class SessionDirectory internal constructor(private val rpc: SessionRpc) {
         const val ENDPOINT_SESSION_CREATE = "session/create"
         const val ENDPOINT_ARCHIVE_SESSION = "workspace/archiveSession"
         const val ENDPOINT_UNARCHIVE_SESSION = "workspace/unarchiveSession"
+        const val ENDPOINT_SESSION_RENAME = "session/rename"
+        const val ENDPOINT_SESSION_SEARCH = "session/search"
         const val ENDPOINT_SESSION_PROJECTIONS = "session/projections"
         const val ENDPOINT_MODELS_CATALOG = "models/catalog"
         const val ENDPOINT_SELECT_MODEL = "session/selectModel"
@@ -569,18 +620,13 @@ private fun JsonObject.booleanValue(key: String): Boolean? =
     (this[key] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
 
 private fun JsonObject.intValue(key: String): Int? =
-    longValue(key)?.takeIf { it >= Int.MIN_VALUE && it <= Int.MAX_VALUE }?.toInt()
+    longValue(key)?.takeIf { it in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong() }?.toInt()
 
 private fun JsonObject.longValue(key: String): Long? {
     val primitive = (this[key] as? JsonPrimitive)?.takeIf { !it.isString } ?: return null
     primitive.content.toLongOrNull()?.let { return it }
-    val number = primitive.content.toDoubleOrNull() ?: return null
-    if (!number.isFinite() || number % 1.0 != 0.0 ||
-        number < Long.MIN_VALUE.toDouble() || number > Long.MAX_VALUE.toDouble()
-    ) {
-        return null
-    }
-    return number.toLong()
+    val decimal = runCatching { BigDecimal(primitive.content) }.getOrNull() ?: return null
+    return runCatching { decimal.toBigIntegerExact().longValueExact() }.getOrNull()
 }
 
 private fun JsonObject.epochMillisValue(key: String): Long? = longValue(key)
