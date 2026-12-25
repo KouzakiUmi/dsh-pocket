@@ -25,6 +25,7 @@ dependencies {
     implementation(project(":feature-chat"))
     implementation(project(":feature-hive"))
     implementation(project(":feature-settings"))
+    implementation(project(":feature-agent"))
     api(libs.activity)
     implementation(libs.lifecycle.runtime)
     implementation(libs.lifecycle.viewmodel)

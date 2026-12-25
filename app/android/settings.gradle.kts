@@ -39,7 +39,7 @@ dependencyResolutionManagement {
         create("libs") { from(files("../../native/gradle/libs.versions.toml")) }
     }
 }
-for (module in listOf("core-protocol", "core-platform", "core-design", "feature-chat", "feature-hive", "feature-settings", "feature-shell")) {
+for (module in listOf("core-protocol", "core-platform", "core-design", "feature-chat", "feature-hive", "feature-settings", "feature-agent", "feature-shell")) {
     include(":$module")
     project(":$module").projectDir = file("../../native/$module")
 }

@@ -20,7 +20,8 @@ SUITES = {
         "feature-chat": ("ChatMarkdownParserTest", "ChatComposerModelTest", "ChatRequestStateTest", "ChatTimelineModelTest", "ChatScreenStateTest", "ChatHomeShellModelTest", "ChatModelSheetLogicTest", "ChatImageRulesTest"),
         "feature-hive": ("HiveCanvasLayoutTest", "HiveRoomModelTest", "HiveWatchClientTest"),
         "feature-shell": ("ChatHostModelTest",),
-        "feature-settings": ("SessionLibraryLogicTest",),
+        "feature-settings": ("SessionLibraryLogicTest", "PluginSettingsLogicTest"),
+        "feature-agent": ("AgentTimelineTest", "AgentControllerTest",),
         "smoke": ("NativeMainActivityTest",),
     }),
     "device": ("outputs/androidTest-results/connected", {
@@ -28,7 +29,8 @@ SUITES = {
         "feature-chat": ("ChatMarkdownTest", "ChatComposerTest", "ChatRequestCardTest", "ChatTimelineTest", "ChatScreenTest", "ChatHomeShellTest", "ChatModelSheetTest", "ChatImageInputTest"),
         "core-platform": ("FlutterSharedPrefsStoreInstrumentedTest", "FlutterSecureSecretStoreInstrumentedTest", "SecretStoreRecoveryTest"),
         "feature-hive": ("HiveCanvasTest", "HiveRoomScreenTest", "HiveRouteTest"),
-        "feature-settings": ("SessionLibraryTest",),
+        "feature-settings": ("SessionLibraryTest", "PluginSettingsTest"),
+        "feature-agent": ("AgentScreenTest",),
         "smoke": ("NativeShellDeviceTest", "NativeChatDeviceTest"),
     }),
 }
