@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../runtime/runtime_state.dart';
 import 'connection_state.dart';
 import 'hosts_state.dart';
+import 'initial_permission_notices.dart';
 import '../runtime/local_paths.dart';
 import 'read_list_cache.dart';
 import 'read_list_identity.dart';
@@ -727,7 +728,8 @@ class SessionsController extends AsyncNotifier<List<SessionSummary>> {
     final safeMode = ref.read(localRuntimeProvider).status.inSafeMode;
     if (autoApprove && conn.isLocal && !safeMode && ref.read(settingsProvider).autoApproveCommands) {
       try {
-        await conn.client.setPermissionPreset(created.sessionId, 'danger-full-access');
+        final result = await conn.client.setPermissionPreset(created.sessionId, 'danger-full-access');
+        initialPermissionNotices.remember(created.sessionId, result);
       } catch (_) {
         // Keep the default preset if the command is unavailable.
       }
