@@ -106,7 +106,7 @@ void main() {
 
   test('network failures become stable transport errors', () async {
     final flow = GitHubDeviceFlow(
-      (_) => FakeGitHubHttp((method, url, headers, body) => throw const SocketException('offline')),
+      (_) => FakeGitHubHttp((method, url, headers, body) => throw SocketException('offline')),
     );
     await expectLater(flow.requestCode('client-id'), _githubError('github_network'));
   });

@@ -59,7 +59,7 @@ class GitHubTestAccountController extends GitHubAccountController {
   @override
   Future<void> startSignIn() async {
     signInStarts++;
-    state = const GitHubAccountState(
+    state = GitHubAccountState(
       phase: GitHubAccountPhase.awaitingCode,
       userCode: 'TEST-CODE',
       verificationUri: Uri.parse('https://github.com/login/device'),

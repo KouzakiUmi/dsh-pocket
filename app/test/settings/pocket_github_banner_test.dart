@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/remote/secret_store.dart' show MemorySecretStore;
+import 'package:dsh_app/state/github_account_state.dart';
 import 'package:dsh_app/state/pocket_git_account.dart';
 import 'package:dsh_app/state/pull_request/pull_request_state.dart' show pullRequestAccountKey;
 import 'package:dsh_app/state/stargazer_verify_state.dart' show githubStargazerAccountKey;
@@ -252,7 +253,7 @@ void main() {
     });
     var fail = true;
     final http = FakeGitHubHttp((method, url, headers, body) {
-      if (fail) throw const SocketException('offline');
+      if (fail) throw SocketException('offline');
       if (url.path == '/user') return githubJsonResponse({'id': 42, 'login': 'test-user'});
       return githubJsonResponse({
         'access_token': 'fixture_new',
@@ -460,7 +461,7 @@ void main() {
       calls.add(call.arguments);
       return true;
     });
-    final http = FakeGitHubHttp((method, url, headers, body) => throw const SocketException('offline'));
+    final http = FakeGitHubHttp((method, url, headers, body) => throw SocketException('offline'));
     final scope = ProviderContainer(
       overrides: [
         githubAccountStoreProvider.overrideWithValue(store),

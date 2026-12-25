@@ -4,7 +4,8 @@ import 'package:dsh_app/github/github_client.dart';
 import 'package:dsh_app/remote/secret_store.dart' show MemorySecretStore;
 import 'package:dsh_app/state/github_account_state.dart';
 import 'package:dsh_app/state/pocket_git_account.dart';
-import 'package:dsh_app/state/pull_request/pull_request_state.dart';
+import 'package:dsh_app/state/pull_request/pull_request_state.dart'
+    show pullRequestAccountKey, pullRequestAccountProvider;
 import 'package:dsh_app/state/stargazer_verify_state.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
