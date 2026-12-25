@@ -1,0 +1,251 @@
+package io.github.kouzakiumi.dsh_pocket.chat
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.withKeyDown
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.dp
+import androidx.test.platform.app.InstrumentationRegistry
+import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+@OptIn(ExperimentalTestApi::class)
+class ChatComposerTest {
+    @get:Rule val compose = createComposeRule()
+
+    private val labels = ChatComposerLabels.from(L10n.of(L10nLocale.Zh))
+    private val draft = TextFieldState()
+    private val events = mutableListOf<String>()
+    private lateinit var view: View
+
+    @Composable
+    private fun Composer(
+        state: TextFieldState = draft,
+        status: ChatComposerStatus = ChatComposerStatus(),
+        attachments: List<ChatComposerAttachment> = emptyList(),
+        quote: String? = null,
+        voice: ChatComposerVoice? = null,
+        width: Int = 360,
+    ) {
+        view = LocalView.current
+        DshTheme(darkTheme = false) {
+            Box(Modifier.width(width.dp)) {
+                ChatComposer(
+                    draft = state,
+                    labels = labels,
+                    onSend = { events += "send" },
+                    onStop = { events += "stop" },
+                    status = status,
+                    attachments = attachments,
+                    onRemoveAttachment = { events += "remove:$it" },
+                    quote = quote,
+                    onRemoveQuote = { events += "removeQuote" },
+                    onPlus = { events += "plus" },
+                    voice = voice,
+                    onSlashQuery = { events += "slash:$it" },
+                )
+            }
+        }
+    }
+
+    private fun field() = compose.onNodeWithTag(ChatComposerTags.Field)
+    private fun primary() = compose.onNodeWithTag(ChatComposerTags.Primary)
+    private fun focus() {
+        field().performClick()
+        field().assertIsFocused()
+    }
+    private fun text() = compose.runOnIdle { draft.text.toString() }
+    private fun userEvents() = compose.runOnIdle { events.filterNot { it.startsWith("slash:") } }
+
+    @Test fun sendKeepsTheDraftForTheCaller() {
+        compose.setContent { Composer() }
+        primary().assertIsNotEnabled()
+        field().performTextInput("你好")
+        primary().assertIsEnabled().assertContentDescriptionEquals(labels.send).performClick()
+        assertEquals(listOf("send"), userEvents())
+        assertEquals("你好", text())
+    }
+
+    @Test fun disconnectedComposerTypesButCannotSend() {
+        compose.setContent { Composer(status = ChatComposerStatus(connected = false)) }
+        compose.onNodeWithText(labels.connectToSend).assertExists()
+        field().performTextInput("draft")
+        primary().assertIsNotEnabled()
+        assertEquals("draft", text())
+    }
+
+    @Test fun enterIsANewlineUnlessOptedIn() {
+        compose.setContent { Composer() }
+        focus()
+        field().performTextInput("a")
+        field().performKeyInput { pressKey(Key.Enter) }
+        assertEquals("a\n", text())
+        field().performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Enter) } }
+        assertEquals(listOf("send"), userEvents())
+    }
+
+    @Test fun hardwareEnterSendsAndShiftEnterBreaks() {
+        compose.setContent { Composer(status = ChatComposerStatus(hardwareEnterSends = true)) }
+        focus()
+        field().performTextInput("a")
+        field().performKeyInput { pressKey(Key.Enter) }
+        field().performKeyInput { withKeyDown(Key.ShiftLeft) { pressKey(Key.Enter) } }
+        assertEquals(listOf("send"), userEvents())
+        assertEquals("a\n", text())
+    }
+
+    @Test fun runningStopsByKeyOrDoubleEscape() {
+        compose.setContent { Composer(status = ChatComposerStatus(running = true)) }
+        primary().assertContentDescriptionEquals(labels.stop).performClick()
+        focus()
+        field().performKeyInput {
+            pressKey(Key.Escape)
+            pressKey(Key.Escape)
+        }
+        assertEquals(listOf("stop", "stop"), userEvents())
+    }
+
+    @Test fun imeCompositionSurvivesAndDoesNotSend() {
+        compose.setContent { Composer(status = ChatComposerStatus(hardwareEnterSends = true)) }
+        focus()
+        compose.waitForIdle()
+        lateinit var input: InputConnection
+        compose.runOnUiThread {
+            val connection = view.onCreateInputConnection(EditorInfo())
+            assertNotNull(connection)
+            input = connection!!
+            input.setComposingText("nihao", 1)
+        }
+        compose.runOnIdle { assertNotNull(draft.composition) }
+        field().performKeyInput { pressKey(Key.Enter) }
+        assertTrue("send" !in userEvents())
+        compose.runOnUiThread {
+            input.setComposingText("nihao", 1)
+            input.commitText("你好", 1)
+        }
+        compose.runOnIdle { assertNull(draft.composition) }
+        assertTrue(text().startsWith("你好"))
+    }
+
+    @Test fun selectionIsReplacedAndPasteInserts() {
+        compose.setContent { Composer() }
+        focus()
+        field().performTextInput("old text")
+        compose.runOnIdle { draft.edit { selection = TextRange(0, 3) } }
+        field().performTextInput("new")
+        assertEquals("new text", text())
+
+        compose.runOnUiThread {
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            context.getSystemService(ClipboardManager::class.java)
+                .setPrimaryClip(ClipData.newPlainText("test", "第一行\n第二行"))
+        }
+        compose.runOnIdle { draft.edit { selection = TextRange(0, length) } }
+        field().performSemanticsAction(SemanticsActions.PasteText)
+        assertEquals("第一行\n第二行", text())
+    }
+
+    @Test fun narrowComposerMovesKeysBelowAWrappedDraft() {
+        compose.setContent { Composer(width = 260) }
+        focus()
+        field().performTextInput("hi")
+        val oneLine = field().getUnclippedBoundsInRoot()
+        assertTrue(oneLine.right <= primary().getUnclippedBoundsInRoot().left)
+
+        field().performTextInput(" and a sentence long enough to wrap on a narrow phone screen")
+        val wrapped = field().getUnclippedBoundsInRoot()
+        assertTrue(wrapped.bottom <= primary().getUnclippedBoundsInRoot().top)
+        assertTrue(wrapped.right - wrapped.left > oneLine.right - oneLine.left)
+        field().assertIsFocused()
+    }
+
+    @Test fun draftSurvivesRecreation() {
+        val restoration = StateRestorationTester(compose)
+        lateinit var state: TextFieldState
+        restoration.setContent {
+            state = rememberTextFieldState()
+            Composer(state = state)
+        }
+        field().performTextInput("保留\n草稿")
+        restoration.emulateSavedInstanceStateRestore()
+        compose.runOnIdle { assertEquals("保留\n草稿", state.text.toString()) }
+    }
+
+    @Test fun plusQuoteAttachmentAndSlashCallbacks() {
+        compose.setContent {
+            Composer(
+                quote = "quoted",
+                attachments = listOf(ChatComposerAttachment("1", "a.txt")),
+            )
+        }
+        compose.onNodeWithTag(ChatComposerTags.Plus).performClick()
+        compose.onNodeWithContentDescription(labels.removeQuote).performClick()
+        compose.onNodeWithContentDescription(labels.removeAttachment("a.txt")).performClick()
+        assertEquals(listOf("plus", "removeQuote", "remove:1"), userEvents())
+        primary().assertIsEnabled()
+        field().performTextInput("/mo")
+        compose.runOnIdle { assertEquals("slash:mo", events.last()) }
+        compose.runOnIdle { draft.applySlashCommand("model") }
+        assertEquals("/model ", text())
+    }
+
+    private fun voice(state: ComposerVoiceState) = ChatComposerVoice(
+        state = state,
+        onStart = { events += "voice:$it" },
+        onRelease = { events += "release:$it" },
+        onStop = { events += "voiceStop" },
+        onCancel = { events += "voiceCancel" },
+    )
+
+    @Test fun micTapAndHold() {
+        compose.setContent { Composer(voice = voice(ComposerVoiceState.Idle)) }
+        primary().assertContentDescriptionEquals(labels.voiceInput).performClick()
+        primary().performTouchInput { longClick() }
+        assertEquals(listOf("voice:false", "voice:true", "release:false"), userEvents())
+    }
+
+    @Test fun dictationOffersStopAndCancel() {
+        compose.setContent { Composer(voice = voice(ComposerVoiceState.Listening)) }
+        compose.onNodeWithText(labels.listening).assertExists()
+        primary().assertContentDescriptionEquals(labels.stopVoiceInput).performClick()
+        compose.onNodeWithTag(ChatComposerTags.CancelVoice).performClick()
+        assertEquals(listOf("voiceStop", "voiceCancel"), userEvents())
+    }
+}
