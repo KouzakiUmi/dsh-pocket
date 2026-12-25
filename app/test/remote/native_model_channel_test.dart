@@ -432,12 +432,66 @@ Future<void> _confirmDialog(WidgetTester tester) async {
   await pumpFrames(tester, 10);
 }
 
-Future<void> _pumpUntil(WidgetTester tester, bool Function() ready, [int frames = 40]) async {
-  for (var i = 0; i < frames && !ready(); i++) {
-    await tester.pump(const Duration(milliseconds: 100));
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1)));
-  }
-  expect(ready(), isTrue);
+const _importTicket = '0123456789abcdef0123456789abcdef';
+
+typedef _ImportRig = ({
+  NativePageViews views,
+  _FakeActions actions,
+  _Host host,
+  List<MethodCall> calls,
+  Completer<String> approval,
+});
+
+Future<_ImportRig> _openImport(WidgetTester tester) async {
+  const channel = MethodChannel('dsh/native/credential_import');
+  final calls = <MethodCall>[];
+  final approval = Completer<String>();
+  final messenger = tester.binding.defaultBinaryMessenger;
+  // Record first. Flutter test assertions inside a channel handler can throw
+  // during pump and be encoded as a platform failure instead of a test failure.
+  messenger.setMockMethodCallHandler(channel, (call) {
+    calls.add(call);
+    return switch (call.method) {
+      'names' => Future.value(['WORK_API_KEY']),
+      'approve' => approval.future,
+      _ => throw MissingPluginException(call.method),
+    };
+  });
+  addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  final box = _Box();
+  final host = _Host(HostRef.local);
+  late final _FakeActions actions;
+  final views = await _pump(tester, box, (ref) => actions = _FakeActions(ref, box), host: host, forBackend: 'claude');
+  actions.saveFits = {'claude'};
+  await views.settingsTap('model-channel-import');
+  await pumpFrames(tester, 10);
+  await tester.tap(find.byKey(const ValueKey('dsh-credential-ref-WORK_API_KEY')));
+  await pumpFrames(tester, 6);
+  await tester.tap(find.byKey(const ValueKey('dsh-credential-preset-deepseek')));
+  await pumpFrames(tester, 12);
+  expect(calls.map((call) => call.method), ['names']);
+  expect(views.settingsRows.any((row) => row['id'] == 'model-channel-key'), isFalse);
+  expect(_row(views, 'model-channel-import')['detail'], 'WORK_API_KEY');
+  expect(_row(views, 'model-channel-user-claude')['value'], isFalse);
+  await views.settingsTap('model-channel-user-claude');
+  expect(_row(views, 'model-channel-user-claude')['value'], isTrue);
+  return (views: views, host: host, actions: actions, calls: calls, approval: approval);
+}
+
+Future<void> _requestApproval(WidgetTester tester, _ImportRig rig) async {
+  await rig.views.settingsTap('model-channel-save');
+  await pumpFrames(tester, 10);
+  expect(find.byKey(const ValueKey('dsh-credential-confirm-dialog')), findsOneWidget);
+  expect(find.text('WORK_API_KEY'), findsOneWidget);
+  expect(find.text('Claude Code'), findsOneWidget);
+  expect(rig.calls.map((call) => call.method), ['names']);
+  await tester.tap(find.byKey(const ValueKey('dsh-credential-confirm-ok')));
+  await pumpFrames(tester, 10);
+  expect(find.byKey(const ValueKey('dsh-credential-confirm-dialog')), findsNothing);
+  expect(rig.calls.map((call) => call.method), ['names', 'approve']);
+  expect(rig.calls.last.arguments, {'ref': 'WORK_API_KEY', 'name': _ds.name, 'endpoints': _ds.endpoints});
+  expect(_row(rig.views, 'model-channel-save')['enabled'], isFalse);
+  expect(rig.actions.saves, isEmpty, reason: 'Consent alone is not a native import ticket');
 }
 
 void main() {
@@ -1013,77 +1067,48 @@ void main() {
     expect(jsonEncode(views.settings), isNot(contains('sk-too-late')));
   });
 
-  testWidgets('DSH credential import confirms, sends only a ticket and rejects approval after the host changes', (
-    tester,
-  ) async {
-    const channel = MethodChannel('dsh/native/credential_import');
-    const ticket = '0123456789abcdef0123456789abcdef';
-    final box = _Box();
-    late final _FakeActions actions;
-    _Host? changeHostDuringApprove;
-    final approved = <Map>[];
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
-      if (call.method == 'names') return ['WORK_API_KEY'];
-      expect(call.method, 'approve');
-      approved.add(Map<String, Object?>.from(call.arguments as Map));
-      changeHostDuringApprove?.switchTo(const HostRef.ssh('other'));
-      return ticket;
-    });
-    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
-    final views = await _pump(tester, box, (ref) => actions = _FakeActions(ref, box), forBackend: 'claude');
-    await views.settingsTap('model-channel-import');
-    await pumpFrames(tester, 10);
-    await tester.tap(find.byKey(const ValueKey('dsh-credential-ref-WORK_API_KEY')));
-    await pumpFrames(tester, 6);
-    await tester.tap(find.byKey(const ValueKey('dsh-credential-preset-deepseek')));
-    await pumpFrames(tester, 12);
-    expect(views.settingsRows.any((row) => row['id'] == 'model-channel-key'), isFalse);
-    expect(_row(views, 'model-channel-import')['detail'], 'WORK_API_KEY');
-    expect(_row(views, 'model-channel-user-claude')['value'], isFalse);
-    await views.settingsTap('model-channel-user-claude');
-    await views.settingsTap('model-channel-save');
+  testWidgets('DSH credential import can cancel, then confirm and save only the approved ticket', (tester) async {
+    final rig = await _openImport(tester);
+    await rig.views.settingsTap('model-channel-save');
     await pumpFrames(tester, 10);
     await tester.tap(find.byKey(const ValueKey('dsh-credential-confirm-cancel')));
     await pumpFrames(tester, 10);
     expect(find.byKey(const ValueKey('dsh-credential-confirm-dialog')), findsNothing);
-    expect(actions.saves, isEmpty);
-    expect(approved, isEmpty);
-    await views.settingsTap('model-channel-save');
-    await pumpFrames(tester, 10);
-    await tester.tap(find.byKey(const ValueKey('dsh-credential-confirm-ok')));
-    await pumpFrames(tester, 20);
-    await _pumpUntil(tester, () => approved.isNotEmpty);
-    expect(approved.single['ref'], 'WORK_API_KEY');
-    await _pumpUntil(tester, () => actions.saves.isNotEmpty);
-    expect(actions.saves.single['dshImport'], ticket);
-    expect(actions.saves.single['key'], isNull);
+    expect(rig.actions.saves, isEmpty);
+    expect(rig.calls.map((call) => call.method), ['names']);
+    expect(_row(rig.views, 'model-channel-save')['enabled'], isTrue);
 
-    await tester.pumpWidget(const SizedBox.shrink());
-    final nextBox = _Box();
-    late final _FakeActions nextActions;
-    changeHostDuringApprove = _Host(HostRef.local);
-    final nextViews = await _pump(
-      tester,
-      nextBox,
-      (ref) => nextActions = _FakeActions(ref, nextBox),
-      host: changeHostDuringApprove,
-      forBackend: 'claude',
-    );
-    await nextViews.settingsTap('model-channel-import');
-    await pumpFrames(tester, 10);
-    await tester.tap(find.byKey(const ValueKey('dsh-credential-ref-WORK_API_KEY')));
-    await pumpFrames(tester, 6);
-    await tester.tap(find.byKey(const ValueKey('dsh-credential-preset-deepseek')));
-    await pumpFrames(tester, 12);
-    await nextViews.settingsTap('model-channel-user-claude');
-    await nextViews.settingsTap('model-channel-save');
-    await pumpFrames(tester, 10);
-    await tester.tap(find.byKey(const ValueKey('dsh-credential-confirm-ok')));
+    await _requestApproval(tester, rig);
+    rig.approval.complete(_importTicket);
     await pumpFrames(tester, 20);
-    expect(approved, hasLength(2));
-    expect(nextActions.saves, isEmpty);
+    expect(rig.actions.saves.single['dshImport'], _importTicket);
+    expect(rig.actions.saves.single['key'], isNull);
+    expect(rig.actions.saves.single['endpoints'], _ds.endpoints);
+    expect(rig.actions.switches, [('claude', 'new')]);
+    expect(rig.calls.map((call) => call.method), ['names', 'approve']);
+    expect(find.byType(ModelChannelPage), findsNothing);
+  });
+
+  testWidgets('DSH credential import rejects approval after the host changes', (tester) async {
+    final rig = await _openImport(tester);
+    await _requestApproval(tester, rig);
+    rig.host.switchTo(const HostRef.ssh('other'));
+    await pumpFrames(tester, 6);
+    rig.approval.complete(_importTicket);
+    await pumpFrames(tester, 20);
+    expect(rig.actions.calls, isEmpty);
     expect(find.byType(ModelChannelPage), findsOneWidget);
-    expect(_row(nextViews, 'model-channel-unavailable')['title'], zh.commonEngineUnreachable);
+    expect(_row(rig.views, 'model-channel-unavailable')['title'], zh.commonEngineUnreachable);
+  });
+
+  testWidgets('DSH credential import rejects malformed tickets without saving or switching', (tester) async {
+    final rig = await _openImport(tester);
+    await _requestApproval(tester, rig);
+    rig.approval.complete('invalid-ticket');
+    await pumpFrames(tester, 10);
+    expect(rig.actions.calls, isEmpty);
+    expect(_row(rig.views, 'model-channel-error')['title'], zh.dshCredentialFailed);
+    expect(_row(rig.views, 'model-channel-save')['enabled'], isTrue);
   });
 
   testWidgets('native render failure retries in place and cancel keeps the original back semantics', (tester) async {
