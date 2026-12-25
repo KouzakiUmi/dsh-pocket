@@ -7,13 +7,13 @@ NATIVE = Path(__file__).resolve().parents[1] / "native"
 SUITES = {
     "unit": ("test-results/testDebugUnitTest", {
         "core-protocol": ("SessionTransportTest", "HttpWsCarrierTest", "LegacyDartCarrierBridgeTest"),
-        "core-platform": ("L10nRulesTest", "GeneratedL10nTest", "FlutterPrefsCodecTest"),
+        "core-platform": ("L10nRulesTest", "GeneratedL10nTest", "FlutterPrefsCodecTest", "MemorySecretStoreTest"),
         "core-design": ("ThemePackParserTest", "PaletteAndFontsTest"),
         "smoke": ("NativeMainActivityTest",),
     }),
     "device": ("outputs/androidTest-results/connected", {
         "core-design": ("DshThemeAndComponentsTest",),
-        "core-platform": ("FlutterSharedPrefsStoreInstrumentedTest",),
+        "core-platform": ("FlutterSharedPrefsStoreInstrumentedTest", "FlutterSecureSecretStoreInstrumentedTest", "SecretStoreRecoveryTest"),
         "smoke": ("NativeShellDeviceTest",),
     }),
 }
