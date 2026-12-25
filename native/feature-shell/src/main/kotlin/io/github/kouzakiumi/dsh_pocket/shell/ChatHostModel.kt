@@ -337,6 +337,7 @@ internal class Conversation(
     @Volatile private var active = true
     val session = NativeChatSession(id, url, cookie) { active && it == id }
     val key = "$hostKey/$id"
+    var draftVersion by mutableIntStateOf(0)
     var clearToken by mutableIntStateOf(0)
     var busy by mutableStateOf(false)
     var stopping by mutableStateOf(false)

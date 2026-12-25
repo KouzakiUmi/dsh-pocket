@@ -20,6 +20,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import kotlinx.serialization.Serializable
+import io.github.kouzakiumi.dsh_pocket.settings.SkillSettings
 import io.github.kouzakiumi.dsh_pocket.terminal.TerminalRoute
 import io.github.kouzakiumi.dsh_pocket.settings.ScheduleSettings
 import io.github.kouzakiumi.dsh_pocket.settings.McpSettings
@@ -41,6 +42,7 @@ import kotlinx.coroutines.CancellationException
 
 @Serializable private object ChatListRoute
 @Serializable private object RoomsRoute
+@Serializable private object SkillSettingsPage
 @Serializable private object TerminalRoutePage
 @Serializable private object ScheduleSettingsPage
 @Serializable private object McpSettingsPage
@@ -87,6 +89,19 @@ internal fun NativeConversations(strings: L10n, onSettings: () -> Unit, model: C
             val selected = model.selection
             if (selected != null) TerminalRoute(carrier, selected.id, strings, back)
             else LaunchedEffect(Unit) { back() }
+        }
+        composable<SkillSettingsPage> {
+            val selected = model.selection
+            SkillSettings(carrier, strings, back, initialSessionId = selected?.id,
+                onUseHostSkill = { sessionId, skill ->
+                    if (selected != null && selected === model.selection && sessionId == selected.id &&
+                        skill.isNotBlank() && skill.none { it.isWhitespace() || it.isISOControl() }
+                    ) {
+                        selected.draft = "/$skill " + selected.draft
+                        selected.draftVersion++
+                        back()
+                    }
+                })
         }
         composable<RoomsRoute> { HiveRoute(carrier, strings, back) }
         composable<LibraryRoute> {
@@ -142,6 +157,8 @@ private fun ChatListContent(model: ChatHostModel, strings: L10n, onSettings: () 
                                 onClick = { expanded = false; navigate(ScheduleSettingsPage) }, modifier = Modifier.testTag("open-schedules"))
                             if (chat != null) DropdownMenuItem(text = { Text(strings.catalogTerminal) },
                                 onClick = { expanded = false; navigate(TerminalRoutePage) }, modifier = Modifier.testTag("open-terminal"))
+                            DropdownMenuItem(text = { Text(strings.catalogSkills) },
+                                onClick = { expanded = false; navigate(SkillSettingsPage) }, modifier = Modifier.testTag("open-skills"))
                             DropdownMenuItem(text = { Text(strings.hiveTitle) },
                                 onClick = { expanded = false; navigate(RoomsRoute) }, modifier = Modifier.testTag("open-hive"))
                         }
@@ -265,7 +282,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         if (frame.phase == Phase.SIGN_IN_REQUIRED) model.disconnect() else model.retry(chat)
     }
     val state = ChatScreenState(
-        sessionKey = chat.key,
+        sessionKey = chat.key + "#" + chat.draftVersion,
         title = frame.title ?: model.sessions.firstOrNull { it.sessionId == chat.id }?.title.orEmpty(),
         items = frame.items,
         pendingRequests = requests,
