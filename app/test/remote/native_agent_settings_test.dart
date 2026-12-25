@@ -267,7 +267,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
 
     final offline = await _pump(tester, connectionOverride: null, backends: () async => null);
-    offline.container.read(connection.notifier).state = const AsyncData<HostConnection?>(null);
+    offline.container.read(offline.connection.notifier).state = const AsyncData<HostConnection?>(null);
     await _settle(tester);
     expect(offline.views.settingsRows.single['id'], 'offline');
   });

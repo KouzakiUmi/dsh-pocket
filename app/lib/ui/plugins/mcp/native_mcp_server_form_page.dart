@@ -557,37 +557,41 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
     final l10n = context.l10n;
     final editor = MaskedTextController(text: _token.text);
     var masked = true;
+    ModalRoute<dynamic>? dialogRoute;
     final overlay = _beginOverlay();
     try {
       final accepted = await showAppDialog<bool>(
         context: context,
         builder: (dialog) => StatefulBuilder(
-          builder: (dialog, show) => AlertDialog(
-            title: Text(l10n.mcpToken),
-            content: TextField(
-              controller: editor,
-              autofocus: true,
-              autocorrect: false,
-              enableSuggestions: false,
-              enableIMEPersonalizedLearning: false,
-              keyboardType: TextInputType.visiblePassword,
-              decoration: InputDecoration(
-                hintText: _initial.tokenRef == null ? 'Bearer …' : '••••••••',
-                suffixIcon: IconButton(
-                  tooltip: masked ? l10n.engineFieldShow : l10n.commonHide,
-                  icon: Icon(masked ? AppIcons.showSecret : AppIcons.hideSecret, size: 20),
-                  onPressed: () => show(() {
-                    masked = !masked;
-                    editor.masked = masked;
-                  }),
+          builder: (dialog, show) {
+            dialogRoute = ModalRoute.of(dialog);
+            return AlertDialog(
+              title: Text(l10n.mcpToken),
+              content: TextField(
+                controller: editor,
+                autofocus: true,
+                autocorrect: false,
+                enableSuggestions: false,
+                enableIMEPersonalizedLearning: false,
+                keyboardType: TextInputType.visiblePassword,
+                decoration: InputDecoration(
+                  hintText: _initial.tokenRef == null ? 'Bearer …' : '••••••••',
+                  suffixIcon: IconButton(
+                    tooltip: masked ? l10n.engineFieldShow : l10n.commonHide,
+                    icon: Icon(masked ? AppIcons.showSecret : AppIcons.hideSecret, size: 20),
+                    onPressed: () => show(() {
+                      masked = !masked;
+                      editor.masked = masked;
+                    }),
+                  ),
                 ),
               ),
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(dialog), child: Text(l10n.commonCancel)),
-              FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(l10n.commonSave)),
-            ],
-          ),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(dialog), child: Text(l10n.commonCancel)),
+                FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(l10n.commonSave)),
+              ],
+            );
+          },
         ),
       );
       if (!_dialogResultOwns(ticket, overlay) || accepted != true) return;
@@ -602,7 +606,7 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
         _validationTarget = null;
       });
     } finally {
-      editor.dispose();
+      disposeDialogControllers(dialogRoute, [editor]);
       _endOverlay(overlay);
     }
   }
@@ -616,68 +620,72 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
     var secret = pair.secret;
     var autoSecret = pair.autoSecret;
     var masked = secret;
+    ModalRoute<dynamic>? dialogRoute;
     final overlay = _beginOverlay();
     try {
       final accepted = await showAppDialog<bool>(
         context: context,
         builder: (dialog) => StatefulBuilder(
-          builder: (dialog, show) => AlertDialog(
-            title: Text(identical(pairs, _headers) ? l10n.mcpHeaders : l10n.mcpEnv),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  TextField(
-                    controller: name,
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    decoration: InputDecoration(labelText: l10n.commonName),
-                    onChanged: (text) {
-                      if (autoSecret && pair.ref == null && _secretName.hasMatch(text) != secret) {
-                        show(() => secret = !secret);
-                      }
-                    },
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: value,
-                    autocorrect: false,
-                    enableSuggestions: !secret,
-                    enableIMEPersonalizedLearning: !secret,
-                    keyboardType: secret ? TextInputType.visiblePassword : TextInputType.text,
-                    decoration: InputDecoration(
-                      labelText: l10n.mcpRowValue,
-                      suffixIcon: IconButton(
-                        tooltip: masked ? l10n.engineFieldShow : l10n.commonHide,
-                        icon: Icon(masked ? AppIcons.showSecret : AppIcons.hideSecret, size: 20),
-                        onPressed: () => show(() {
-                          masked = !masked;
-                          value.masked = masked;
-                        }),
+          builder: (dialog, show) {
+            dialogRoute = ModalRoute.of(dialog);
+            return AlertDialog(
+              title: Text(identical(pairs, _headers) ? l10n.mcpHeaders : l10n.mcpEnv),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextField(
+                      controller: name,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      decoration: InputDecoration(labelText: l10n.commonName),
+                      onChanged: (text) {
+                        if (autoSecret && pair.ref == null && _secretName.hasMatch(text) != secret) {
+                          show(() => secret = !secret);
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: value,
+                      autocorrect: false,
+                      enableSuggestions: !secret,
+                      enableIMEPersonalizedLearning: !secret,
+                      keyboardType: secret ? TextInputType.visiblePassword : TextInputType.text,
+                      decoration: InputDecoration(
+                        labelText: l10n.mcpRowValue,
+                        suffixIcon: IconButton(
+                          tooltip: masked ? l10n.engineFieldShow : l10n.commonHide,
+                          icon: Icon(masked ? AppIcons.showSecret : AppIcons.hideSecret, size: 20),
+                          onPressed: () => show(() {
+                            masked = !masked;
+                            value.masked = masked;
+                          }),
+                        ),
                       ),
                     ),
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(l10n.mcpRowSecret),
-                    value: secret,
-                    onChanged: (on) => show(() {
-                      secret = on;
-                      autoSecret = false;
-                      masked = on;
-                      value.masked = masked;
-                    }),
-                  ),
-                  if (secret && pair.ref != null) Text(l10n.mcpSecretKept),
-                ],
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(l10n.mcpRowSecret),
+                      value: secret,
+                      onChanged: (on) => show(() {
+                        secret = on;
+                        autoSecret = false;
+                        masked = on;
+                        value.masked = masked;
+                      }),
+                    ),
+                    if (secret && pair.ref != null) Text(l10n.mcpSecretKept),
+                  ],
+                ),
               ),
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(dialog), child: Text(l10n.commonCancel)),
-              FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(l10n.commonSave)),
-            ],
-          ),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(dialog), child: Text(l10n.commonCancel)),
+                FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(l10n.commonSave)),
+              ],
+            );
+          },
         ),
       );
       if (!_dialogResultOwns(ticket, overlay) || accepted != true) return;
@@ -695,8 +703,7 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
       });
       _rows.value++;
     } finally {
-      name.dispose();
-      value.dispose();
+      disposeDialogControllers(dialogRoute, [name, value]);
       _endOverlay(overlay);
     }
   }

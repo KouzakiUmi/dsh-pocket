@@ -49,7 +49,7 @@ typedef _SocketHandler = void Function(_DeferredSocket socket, Map<String, Objec
 /// A socket whose close is a no-op, so a reply can arrive after a page
 /// retired its old channel and the stale-result guard is really exercised.
 class _DeferredSocket extends StreamView<dynamic> implements WebSocket {
-  _DeferredSocket(this.onRequest) : this._(StreamController<dynamic>(), onRequest);
+  factory _DeferredSocket(_SocketHandler onRequest) => _DeferredSocket._(StreamController<dynamic>(), onRequest);
   _DeferredSocket._(this._controller, this.onRequest) : super(_controller.stream);
 
   final StreamController<dynamic> _controller;
@@ -462,7 +462,7 @@ void main() {
     expect(logins.single['provider'], 'github-copilot');
     expect(logins.single['type'], 'oauth');
     expect(find.byType(NativeAgentProviderLoginPage), findsOneWidget);
-    expect(views.settings!['title'], zh.agentProviderLoginTitle('GitHub Copilot'));
+    expect(rig.views.settings!['title'], zh.agentProviderLoginTitle('GitHub Copilot'));
 
     Navigator.of(tester.element(find.byType(AgentProvidersPage, skipOffstage: false))).pop(true);
     await _settle(tester, 16);
@@ -574,7 +574,7 @@ void main() {
     expect(find.byType(NativeAgentProviderLoginPage), findsOneWidget);
     expect(rig.views.settings!['title'], zh.agentProviderLoginTitle('GitHub Copilot'));
 
-    rig.connection.notifier.state = AsyncData<HostConnection?>(
+    rig.container.read(rig.connection.notifier).state = AsyncData<HostConnection?>(
       HostConnection(client: second.client(), isLocal: false, kind: HostKind.ssh, hostId: 'other'),
     );
     await _settle(tester);
@@ -741,8 +741,8 @@ void main() {
     expect(find.byType(AgentApiKeysPage), findsNothing);
 
     final second = _actions(tester);
-    final oldConnection = rig.connection.state.value!;
-    rig.connection.notifier.state = AsyncData<HostConnection?>(
+    final oldConnection = rig.container.read(rig.connection).value!;
+    rig.container.read(rig.connection.notifier).state = AsyncData<HostConnection?>(
       HostConnection(client: oldConnection.client, isLocal: oldConnection.isLocal),
     );
     await _settle(tester);
@@ -788,7 +788,9 @@ void main() {
         socket.shutdown();
       }
     });
-    rig.connection.notifier.state = AsyncData<HostConnection?>(HostConnection(client: DshClient(next), isLocal: true));
+    rig.container.read(rig.connection.notifier).state = AsyncData<HostConnection?>(
+      HostConnection(client: DshClient(next), isLocal: true),
+    );
     await _settle(tester);
     expect(rig.views.settings!['subtitle'], zh.agentProvidersReadyCount(1));
     expect(rig.views.settingsRow('agent-providers-connected-0')['title'], 'OpenAI');

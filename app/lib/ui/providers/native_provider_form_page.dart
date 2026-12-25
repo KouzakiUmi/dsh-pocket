@@ -383,70 +383,74 @@ class _NativeProviderFormPageState extends ConsumerState<NativeProviderFormPage>
     final editor = TextEditingController(text: _key.text);
     var masked = _obscure;
     String? error;
+    ModalRoute<dynamic>? dialogRoute;
     final overlay = _beginOverlay();
     try {
       final accepted = await showAppDialog<bool>(
         context: context,
         builder: (dialog) => StatefulBuilder(
-          builder: (dialog, show) => AlertDialog(
-            title: const Text('API Key'),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  TextField(
-                    controller: editor,
-                    autofocus: true,
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    enableIMEPersonalizedLearning: false,
-                    keyboardType: TextInputType.visiblePassword,
-                    obscureText: masked,
-                    obscuringCharacter: '•',
-                    onChanged: (_) {
-                      if (error != null) show(() => error = null);
-                    },
-                    decoration: InputDecoration(
-                      hintText: _storedKey(ticket) ? '••••••••' : 'sk-…',
-                      errorText: error,
-                      suffixIcon: IconButton(
-                        tooltip: masked ? l10n.engineFieldShow : l10n.commonHide,
-                        icon: Icon(masked ? AppIcons.showSecret : AppIcons.hideSecret, size: 20),
-                        onPressed: () => show(() {
-                          masked = !masked;
-                          _obscure = masked;
-                        }),
+          builder: (dialog, show) {
+            dialogRoute = ModalRoute.of(dialog);
+            return AlertDialog(
+              title: const Text('API Key'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextField(
+                      controller: editor,
+                      autofocus: true,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      enableIMEPersonalizedLearning: false,
+                      keyboardType: TextInputType.visiblePassword,
+                      obscureText: masked,
+                      obscuringCharacter: '•',
+                      onChanged: (_) {
+                        if (error != null) show(() => error = null);
+                      },
+                      decoration: InputDecoration(
+                        hintText: _storedKey(ticket) ? '••••••••' : 'sk-…',
+                        errorText: error,
+                        suffixIcon: IconButton(
+                          tooltip: masked ? l10n.engineFieldShow : l10n.commonHide,
+                          icon: Icon(masked ? AppIcons.showSecret : AppIcons.hideSecret, size: 20),
+                          onPressed: () => show(() {
+                            masked = !masked;
+                            _obscure = masked;
+                          }),
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton(
-                      onPressed: () => unawaited(_paste(editor, ticket, overlay)),
-                      child: Text(l10n.commonPaste),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: () => unawaited(_paste(editor, ticket, overlay)),
+                        child: Text(l10n.commonPaste),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(dialog), child: Text(l10n.commonCancel)),
-              FilledButton(
-                onPressed: () {
-                  final value = normalizeProviderKey(editor.text);
-                  final invalid = providerKeyError(value, required: false);
-                  if (invalid != null) {
-                    show(() => error = invalid);
-                    return;
-                  }
-                  Navigator.pop(dialog, true);
-                },
-                child: Text(l10n.commonSave),
-              ),
-            ],
-          ),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(dialog), child: Text(l10n.commonCancel)),
+                FilledButton(
+                  onPressed: () {
+                    final value = normalizeProviderKey(editor.text);
+                    final invalid = providerKeyError(value, required: false);
+                    if (invalid != null) {
+                      show(() => error = invalid);
+                      return;
+                    }
+                    Navigator.pop(dialog, true);
+                  },
+                  child: Text(l10n.commonSave),
+                ),
+              ],
+            );
+          },
         ),
       );
       if (!mounted) return;
@@ -461,7 +465,7 @@ class _NativeProviderFormPageState extends ConsumerState<NativeProviderFormPage>
       _edit(() => _key.text = normalizeProviderKey(editor.text));
       _clear(_F.key);
     } finally {
-      editor.dispose();
+      disposeDialogControllers(dialogRoute, [editor]);
       _endOverlay(overlay);
     }
   }
@@ -480,58 +484,62 @@ class _NativeProviderFormPageState extends ConsumerState<NativeProviderFormPage>
     final name = TextEditingController(text: header.name);
     final value = TextEditingController(text: header.value);
     String? error;
+    ModalRoute<dynamic>? dialogRoute;
     final overlay = _beginOverlay();
     try {
       final accepted = await showAppDialog<bool>(
         context: context,
         builder: (dialog) => StatefulBuilder(
-          builder: (dialog, show) => AlertDialog(
-            title: Text(l10n.engineProviderHeaders),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(l10n.engineProviderHeadersWarning),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: name,
-                    autocorrect: false,
-                    enableSuggestions: true,
-                    decoration: InputDecoration(
-                      hintText: 'x-opencode-session',
-                      labelText: l10n.engineProviderHeaderName,
-                      errorText: error,
+          builder: (dialog, show) {
+            dialogRoute = ModalRoute.of(dialog);
+            return AlertDialog(
+              title: Text(l10n.engineProviderHeaders),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(l10n.engineProviderHeadersWarning),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: name,
+                      autocorrect: false,
+                      enableSuggestions: true,
+                      decoration: InputDecoration(
+                        hintText: 'x-opencode-session',
+                        labelText: l10n.engineProviderHeaderName,
+                        errorText: error,
+                      ),
+                      onChanged: (_) {
+                        if (error != null) show(() => error = null);
+                      },
                     ),
-                    onChanged: (_) {
-                      if (error != null) show(() => error = null);
-                    },
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: value,
-                    autocorrect: false,
-                    enableSuggestions: true,
-                    decoration: InputDecoration(labelText: l10n.engineProviderHeaderValue),
-                  ),
-                ],
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: value,
+                      autocorrect: false,
+                      enableSuggestions: true,
+                      decoration: InputDecoration(labelText: l10n.engineProviderHeaderValue),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(dialog), child: Text(l10n.commonCancel)),
-              FilledButton(
-                onPressed: () {
-                  final invalid = providerHeadersError([MapEntry(name.text, value.text)]);
-                  if (invalid != null) {
-                    show(() => error = invalid);
-                    return;
-                  }
-                  Navigator.pop(dialog, true);
-                },
-                child: Text(l10n.commonSave),
-              ),
-            ],
-          ),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(dialog), child: Text(l10n.commonCancel)),
+                FilledButton(
+                  onPressed: () {
+                    final invalid = providerHeadersError([MapEntry(name.text, value.text)]);
+                    if (invalid != null) {
+                      show(() => error = invalid);
+                      return;
+                    }
+                    Navigator.pop(dialog, true);
+                  },
+                  child: Text(l10n.commonSave),
+                ),
+              ],
+            );
+          },
         ),
       );
       if (!mounted) return;
@@ -545,8 +553,7 @@ class _NativeProviderFormPageState extends ConsumerState<NativeProviderFormPage>
       });
       _clear(_F.headers);
     } finally {
-      name.dispose();
-      value.dispose();
+      disposeDialogControllers(dialogRoute, [name, value]);
       _endOverlay(overlay);
     }
   }

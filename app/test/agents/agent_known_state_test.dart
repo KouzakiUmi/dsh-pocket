@@ -26,6 +26,9 @@ void main() {
     final container = ProviderContainer(overrides: [activeHostProvider.overrideWith(() => _FixedHost(HostRef.local))]);
     addTearDown(container.dispose);
 
+    container.read(knownAgentsProvider);
+    await SharedPreferences.getInstance();
+    await container.pump();
     await Future<void>.delayed(Duration.zero);
 
     expect(container.read(knownAgentsProvider).single.id, 'acp:agy');

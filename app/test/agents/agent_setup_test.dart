@@ -410,7 +410,11 @@ void main() {
       );
       expect(
         agentSignInSummary(appL10n, configured).text,
-        id == 'acp:agy' || id == 'acp:kiro' ? appL10n.agentAuthUnverified : appL10n.agentCliConfigured,
+        id == 'acp:kiro'
+            ? appL10n.agentAuthUnverified
+            : id == 'acp:agy'
+            ? appL10n.agentSignInUnknown
+            : appL10n.agentCliConfigured,
       );
     }
 

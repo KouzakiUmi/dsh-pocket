@@ -72,7 +72,7 @@ class _NativeAgentInstructionFilePageState extends ConsumerState<NativeAgentInst
   var _started = false;
   var _routeCurrent = true;
   Route<dynamic>? _route;
-  Route<dynamic>? _dialogRoute;
+  ModalRoute<dynamic>? _dialogRoute;
   ProviderSubscription<Object?>? _ownerSubscription;
 
   bool get _owned =>
@@ -270,7 +270,7 @@ class _NativeAgentInstructionFilePageState extends ConsumerState<NativeAgentInst
     final l10n = context.l10n;
     final editor = TextEditingController(text: _text.text);
     final overlay = ++_overlay;
-    Route<dynamic>? dialogRoute;
+    ModalRoute<dynamic>? dialogRoute;
     setState(() => _dialogOpen = true);
     try {
       final accepted = await showAppDialog<bool>(
@@ -309,7 +309,7 @@ class _NativeAgentInstructionFilePageState extends ConsumerState<NativeAgentInst
         _revision++;
       });
     } finally {
-      editor.dispose();
+      disposeDialogControllers(dialogRoute, [editor]);
       if (identical(_dialogRoute, dialogRoute)) _dialogRoute = null;
       if (mounted && overlay == _overlay) setState(() => _dialogOpen = false);
     }

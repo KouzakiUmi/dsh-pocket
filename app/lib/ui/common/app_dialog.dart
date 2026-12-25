@@ -1,6 +1,28 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../theme/motion.dart';
+
+/// [showDialog] resolves when the route is popped, before its reverse
+/// transition has removed the TextFields. Keep their controllers alive until
+/// the overlay entries are gone instead of disposing them during that rebuild.
+void disposeDialogControllers(ModalRoute<dynamic>? route, Iterable<TextEditingController> controllers) {
+  final pending = controllers.toList(growable: false);
+  if (route == null) {
+    for (final controller in pending) {
+      controller.dispose();
+    }
+    return;
+  }
+  unawaited(
+    route.completed.then((_) {
+      for (final controller in pending) {
+        controller.dispose();
+      }
+    }),
+  );
+}
 
 /// 全 App 弹对话框的唯一入口,用法和 [showDialog] 一样。
 ///

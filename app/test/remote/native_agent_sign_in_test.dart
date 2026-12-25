@@ -708,7 +708,9 @@ void main() {
 
     final next = FakeAgentServer();
     _serve(next, status: _codex);
-    rig.connection.notifier.state = AsyncData(HostConnection(client: next.client(), isLocal: false));
+    rig.container.read(rig.connection.notifier).state = AsyncData(
+      HostConnection(client: next.client(), isLocal: false),
+    );
     await _settle(tester);
     expect(_checks(next), hasLength(1));
     expect(rig.views.settingsRows.any((r) => r['id'] == 'agent-sign-in-flow-status'), isFalse);

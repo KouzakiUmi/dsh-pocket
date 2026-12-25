@@ -172,7 +172,8 @@ void main() {
 
   testWidgets('Android defaults replace a provider while open, even when the model name is reused', (tester) async {
     final renders = <Map>[];
-    mockNativePicker(tester, renders);
+    final getChannel = mockNativePicker(tester, renders);
+    final bus = tester.binding.defaultBinaryMessenger;
     ModelChannels source(String id) => ModelChannels(
       channels: [
         ModelChannel(id: id, name: id, models: const ['same'], uses: const {'acp:pi'}),
@@ -194,8 +195,15 @@ void main() {
     container.invalidate(modelChannelsProvider);
     await pumpFrames(tester);
     expect(renders.last['models'].single['id'], 'dsh-go-second/same');
-    final picker = tester.widget<SessionModelPicker>(find.byType(SessionModelPicker));
-    picker.onPick!('dsh-go-second/same');
+    expect(find.byType(SessionModelPicker), findsOneWidget);
+    final channel = getChannel();
+    await bus.handlePlatformMessage(
+      channel.name,
+      channel.codec.encodeMethodCall(
+        MethodCall('pick', {'revision': renders.last['revision'], 'id': 'dsh-go-second/same'}),
+      ),
+      (_) {},
+    );
     await pumpFrames(tester);
     expect(container.read(agentChatDefaultsProvider('acp:pi')).model, 'dsh-go-second/same');
   });
@@ -458,7 +466,7 @@ void main() {
     await pumpFrames(tester);
 
     expect(find.byType(SessionModelPicker), findsOneWidget);
-    expect(find.byType(AndroidView), findsOneWidget);
+    expect(find.byType(AndroidView), findsNWidgets(2));
     expect(find.byKey(const ValueKey('agent-default-model-clear')), findsOneWidget);
     expect(renders.last['models'], hasLength(12));
     expect(renders.last['agentCards'], isTrue);
@@ -588,7 +596,7 @@ void main() {
     await pumpFrames(tester);
 
     expect(find.byType(SessionModelPicker), findsOneWidget);
-    expect(find.byType(AndroidView), findsOneWidget);
+    expect(find.byType(AndroidView), findsNWidgets(2));
     expect(renders.last['textScale'], 1.5);
     expect(find.byKey(const ValueKey('agent-default-model-clear')), findsOneWidget);
 
@@ -653,7 +661,7 @@ void main() {
     await openModel(tester);
     await pumpFrames(tester);
 
-    expect(find.byType(AndroidView), findsOneWidget);
+    expect(find.byType(AndroidView), findsNWidgets(2));
     expect(find.byType(TextField), findsNothing);
     expect(find.byKey(const ValueKey('agent-default-model-clear')), findsOneWidget);
     expect(renders.last['models'], hasLength(3));

@@ -266,7 +266,7 @@ class _NativeModelContextPageState extends ConsumerState<NativeModelContextPage>
     final l10n = context.l10n;
     final editor = TextEditingController(text: _text.text);
     final overlay = ++_overlay;
-    Route<dynamic>? dialogRoute;
+    ModalRoute<dynamic>? dialogRoute;
     NavigatorState? dialogNavigator;
     var closing = false;
     setState(() => _dialogOpen = true);
@@ -328,7 +328,7 @@ class _NativeModelContextPageState extends ConsumerState<NativeModelContextPage>
         _revision++;
       });
     } finally {
-      editor.dispose();
+      disposeDialogControllers(dialogRoute, [editor]);
       if (identical(_dialogRoute, dialogRoute)) {
         final finished = dialogRoute;
         // Keep the identity through the returning frame so didChangeDependencies

@@ -392,7 +392,7 @@ Future<NativePageViews> _pump(
   return views;
 }
 
-String? _rowText(NativePageViews views, String id) {
+String _rowText(NativePageViews views, String id) {
   final Map<String, Object?> row;
   try {
     row = views.settingsRow(id);

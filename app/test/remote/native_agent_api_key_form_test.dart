@@ -498,7 +498,9 @@ void main() {
     final other = FakeAgentServer();
     final client = other.client();
     addTearDown(client.close);
-    replacement.connection.state = AsyncData(HostConnection(client: client, isLocal: true));
+    replacement.container.read(replacement.connection.notifier).state = AsyncData(
+      HostConnection(client: client, isLocal: true),
+    );
     await tester.pumpAndSettle();
     _reply(socket, replacement.server.requests.last, _keys('claude'));
     await tester.pumpAndSettle();

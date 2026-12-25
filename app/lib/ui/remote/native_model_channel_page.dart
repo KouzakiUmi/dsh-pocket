@@ -580,57 +580,61 @@ class _NativeModelChannelPageState extends ConsumerState<NativeModelChannelPage>
     final editor = MaskedTextController(text: _draft.key.text);
     var masked = _draft.key.masked;
     String? error;
+    ModalRoute<dynamic>? dialogRoute;
     final overlay = _beginOverlay();
     try {
       final accepted = await showAppDialog<bool>(
         context: context,
         builder: (dialog) => StatefulBuilder(
-          builder: (dialog, show) => AlertDialog(
-            title: const Text('API Key'),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  TextField(
-                    controller: editor,
-                    autofocus: true,
-                    autocorrect: false,
-                    enableIMEPersonalizedLearning: false,
-                    keyboardType: TextInputType.text,
-                    onChanged: (_) {
-                      if (error != null) show(() => error = null);
-                    },
-                    decoration: InputDecoration(
-                      hintText: 'sk-…',
-                      errorText: error,
-                      suffixIcon: IconButton(
-                        tooltip: masked ? l10n.engineFieldShow : l10n.commonHide,
-                        icon: Icon(masked ? AppIcons.showSecret : AppIcons.hideSecret, size: 20),
-                        onPressed: () => show(() {
-                          masked = !masked;
-                          editor.masked = masked;
-                        }),
+          builder: (dialog, show) {
+            dialogRoute = ModalRoute.of(dialog);
+            return AlertDialog(
+              title: const Text('API Key'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextField(
+                      controller: editor,
+                      autofocus: true,
+                      autocorrect: false,
+                      enableIMEPersonalizedLearning: false,
+                      keyboardType: TextInputType.text,
+                      onChanged: (_) {
+                        if (error != null) show(() => error = null);
+                      },
+                      decoration: InputDecoration(
+                        hintText: 'sk-…',
+                        errorText: error,
+                        suffixIcon: IconButton(
+                          tooltip: masked ? l10n.engineFieldShow : l10n.commonHide,
+                          icon: Icon(masked ? AppIcons.showSecret : AppIcons.hideSecret, size: 20),
+                          onPressed: () => show(() {
+                            masked = !masked;
+                            editor.masked = masked;
+                          }),
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton(
-                      onPressed: () =>
-                          unawaited(_pasteKey(dialog, editor, ticket, overlay, (value) => show(() => error = value))),
-                      child: Text(l10n.commonPaste),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: () =>
+                            unawaited(_pasteKey(dialog, editor, ticket, overlay, (value) => show(() => error = value))),
+                        child: Text(l10n.commonPaste),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(dialog), child: Text(l10n.commonCancel)),
-              FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(l10n.commonSave)),
-            ],
-          ),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(dialog), child: Text(l10n.commonCancel)),
+                FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(l10n.commonSave)),
+              ],
+            );
+          },
         ),
       );
       if (!mounted) return;
@@ -645,7 +649,7 @@ class _NativeModelChannelPageState extends ConsumerState<NativeModelChannelPage>
       );
       setState(() => _keyError = null);
     } finally {
-      editor.dispose();
+      disposeDialogControllers(dialogRoute, [editor]);
       _endOverlay(overlay);
     }
   }
@@ -760,30 +764,34 @@ class _NativeModelChannelPageState extends ConsumerState<NativeModelChannelPage>
     if (!_actionOwns(ticket)) return;
     final l10n = context.l10n;
     final editor = TextEditingController();
+    ModalRoute<dynamic>? dialogRoute;
     final overlay = _beginOverlay();
     try {
       final raw = await showAppDialog<String>(
         context: context,
-        builder: (dialog) => AlertDialog(
-          title: Text(l10n.channelModelAdd),
-          content: TextField(
-            controller: editor,
-            autofocus: true,
-            autocorrect: false,
-            textInputAction: TextInputAction.done,
-            onSubmitted: (value) => Navigator.pop(dialog, value),
-            decoration: InputDecoration(hintText: l10n.channelModelTypeHint),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(dialog), child: Text(l10n.commonCancel)),
-            FilledButton(
-              onPressed: () {
-                if (editor.text.trim().isNotEmpty) Navigator.pop(dialog, editor.text);
-              },
-              child: Text(l10n.commonSave),
+        builder: (dialog) {
+          dialogRoute = ModalRoute.of(dialog);
+          return AlertDialog(
+            title: Text(l10n.channelModelAdd),
+            content: TextField(
+              controller: editor,
+              autofocus: true,
+              autocorrect: false,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (value) => Navigator.pop(dialog, value),
+              decoration: InputDecoration(hintText: l10n.channelModelTypeHint),
             ),
-          ],
-        ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialog), child: Text(l10n.commonCancel)),
+              FilledButton(
+                onPressed: () {
+                  if (editor.text.trim().isNotEmpty) Navigator.pop(dialog, editor.text);
+                },
+                child: Text(l10n.commonSave),
+              ),
+            ],
+          );
+        },
       );
       if (!mounted) return;
       _endOverlay(overlay);
@@ -797,7 +805,7 @@ class _NativeModelChannelPageState extends ConsumerState<NativeModelChannelPage>
       _editDraft(() => _draft.models = [..._draft.models, ...names]);
       setState(() => _modelError = null);
     } finally {
-      editor.dispose();
+      disposeDialogControllers(dialogRoute, [editor]);
       _endOverlay(overlay);
     }
   }
@@ -890,6 +898,7 @@ class _NativeModelChannelPageState extends ConsumerState<NativeModelChannelPage>
     if (!_actionOwns(ticket)) return;
     final l10n = context.l10n;
     final filter = TextEditingController();
+    ModalRoute<dynamic>? dialogRoute;
     final selected = {..._draft.piReasoningModels};
     final models = {..._draft.models}.toList();
     final focus = widget.focusPiModel;
@@ -901,6 +910,7 @@ class _NativeModelChannelPageState extends ConsumerState<NativeModelChannelPage>
         context: context,
         builder: (dialog) => StatefulBuilder(
           builder: (dialog, show) {
+            dialogRoute = ModalRoute.of(dialog);
             final visible = models.length <= 8 || query.isEmpty
                 ? models
                 : [
@@ -965,7 +975,7 @@ class _NativeModelChannelPageState extends ConsumerState<NativeModelChannelPage>
           ..addAll(accepted);
       });
     } finally {
-      filter.dispose();
+      disposeDialogControllers(dialogRoute, [filter]);
       _endOverlay(overlay);
     }
   }
@@ -977,36 +987,40 @@ class _NativeModelChannelPageState extends ConsumerState<NativeModelChannelPage>
     final headers = identical(pairs, _draft.headers);
     final name = TextEditingController(text: pair.name.text);
     final value = TextEditingController(text: pair.value.text);
+    ModalRoute<dynamic>? dialogRoute;
     final overlay = _beginOverlay();
     try {
       final accepted = await showAppDialog<bool>(
         context: context,
-        builder: (dialog) => AlertDialog(
-          title: Text(headers ? l10n.channelHeaders : l10n.channelExtraEnv),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (headers) Text(l10n.channelHeadersHint),
-                TextField(
-                  controller: name,
-                  autocorrect: false,
-                  decoration: InputDecoration(hintText: headers ? 'x-custom-header' : 'ENV_NAME'),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: value,
-                  autocorrect: false,
-                  decoration: InputDecoration(hintText: l10n.channelPairValue),
-                ),
-              ],
+        builder: (dialog) {
+          dialogRoute = ModalRoute.of(dialog);
+          return AlertDialog(
+            title: Text(headers ? l10n.channelHeaders : l10n.channelExtraEnv),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (headers) Text(l10n.channelHeadersHint),
+                  TextField(
+                    controller: name,
+                    autocorrect: false,
+                    decoration: InputDecoration(hintText: headers ? 'x-custom-header' : 'ENV_NAME'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: value,
+                    autocorrect: false,
+                    decoration: InputDecoration(hintText: l10n.channelPairValue),
+                  ),
+                ],
+              ),
             ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(dialog), child: Text(l10n.commonCancel)),
-            FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(l10n.commonSave)),
-          ],
-        ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialog), child: Text(l10n.commonCancel)),
+              FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(l10n.commonSave)),
+            ],
+          );
+        },
       );
       if (!mounted) return;
       _endOverlay(overlay);
@@ -1024,8 +1038,7 @@ class _NativeModelChannelPageState extends ConsumerState<NativeModelChannelPage>
         pair.value.text = value.text;
       });
     } finally {
-      name.dispose();
-      value.dispose();
+      disposeDialogControllers(dialogRoute, [name, value]);
       _endOverlay(overlay);
     }
   }

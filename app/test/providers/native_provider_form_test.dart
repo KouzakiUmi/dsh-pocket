@@ -12,6 +12,7 @@ import 'package:dsh_app/state/providers_state.dart';
 import 'package:dsh_app/state/read_list_cache.dart';
 import 'package:dsh_app/state/read_list_identity.dart';
 import 'package:dsh_app/ui/providers/native_provider_form_page.dart';
+import 'package:dsh_app/ui/providers/native_provider_model_page.dart';
 import 'package:dsh_app/ui/providers/provider_form_page.dart';
 import 'package:dsh_app/ui/providers/provider_model_page.dart';
 import 'package:dsh_app/ui/settings/native_settings_page.dart';
@@ -467,10 +468,8 @@ void main() {
   });
 
   testWidgets('discovery fallback records the completed /v1 URL and saving does not strip it twice', (tester) async {
-    final backend = FakeProviderBackend(
-      isLocal: false,
-      discoverFor: (url) => url == 'https://fallback.example.com/v1' ? discovered : listingRefused(url!, 404),
-    );
+    final backend = FakeProviderBackend(isLocal: false)
+      ..discoverFor = (url) => url == 'https://fallback.example.com/v1' ? discovered : listingRefused(url!, 404);
     final result = await _pump(tester, backend: backend, pushed: true);
     await _edit(tester, result.views, 'provider-form-url', 'https://fallback.example.com');
     await _tap(tester, result.views, 'provider-form-key');

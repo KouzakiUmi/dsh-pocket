@@ -252,88 +252,92 @@ class _NativeAgentApiKeyFormPageState extends ConsumerState<NativeAgentApiKeyFor
     final editor = secret ? MaskedTextController(text: controller.text) : TextEditingController(text: controller.text);
     var masked = true;
     String? error;
+    ModalRoute<dynamic>? dialogRoute;
     setState(() => _dialogOpen = true);
     try {
       final accepted = await showAppDialog<bool>(
         context: context,
         builder: (dialog) => StatefulBuilder(
-          builder: (dialog, show) => AlertDialog(
-            title: Text(title),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (helper != null) Text(helper),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: editor,
-                    autofocus: true,
-                    autocorrect: false,
-                    enableSuggestions: !secret,
-                    enableIMEPersonalizedLearning: !secret,
-                    keyboardType: url
-                        ? TextInputType.url
-                        : secret
-                        ? TextInputType.visiblePassword
-                        : TextInputType.text,
-                    style: secret
-                        ? null
-                        : AppType.mono(size: 15, color: Theme.of(dialog).colorScheme.onSurface, height: 1.4),
-                    onChanged: (_) {
-                      if (error != null) show(() => error = null);
-                    },
-                    decoration: InputDecoration(
-                      hintText: hint,
-                      errorText: error,
-                      suffixIcon: secret
-                          ? IconButton(
-                              tooltip: masked ? l10n.engineFieldShow : l10n.commonHide,
-                              icon: Icon(masked ? AppIcons.showSecret : AppIcons.hideSecret, size: 20),
-                              onPressed: () => show(() {
-                                masked = !masked;
-                                (editor as MaskedTextController).masked = masked;
-                              }),
-                            )
-                          : null,
-                    ),
-                  ),
-                  if (secret) ...[
+          builder: (dialog, show) {
+            dialogRoute = ModalRoute.of(dialog);
+            return AlertDialog(
+              title: Text(title),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (helper != null) Text(helper),
                     const SizedBox(height: 8),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton(
-                        onPressed: () => unawaited(_paste(editor, ticket)),
-                        child: Text(l10n.commonPaste),
+                    TextField(
+                      controller: editor,
+                      autofocus: true,
+                      autocorrect: false,
+                      enableSuggestions: !secret,
+                      enableIMEPersonalizedLearning: !secret,
+                      keyboardType: url
+                          ? TextInputType.url
+                          : secret
+                          ? TextInputType.visiblePassword
+                          : TextInputType.text,
+                      style: secret
+                          ? null
+                          : AppType.mono(size: 15, color: Theme.of(dialog).colorScheme.onSurface, height: 1.4),
+                      onChanged: (_) {
+                        if (error != null) show(() => error = null);
+                      },
+                      decoration: InputDecoration(
+                        hintText: hint,
+                        errorText: error,
+                        suffixIcon: secret
+                            ? IconButton(
+                                tooltip: masked ? l10n.engineFieldShow : l10n.commonHide,
+                                icon: Icon(masked ? AppIcons.showSecret : AppIcons.hideSecret, size: 20),
+                                onPressed: () => show(() {
+                                  masked = !masked;
+                                  (editor as MaskedTextController).masked = masked;
+                                }),
+                              )
+                            : null,
                       ),
                     ),
+                    if (secret) ...[
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton(
+                          onPressed: () => unawaited(_paste(editor, ticket)),
+                          child: Text(l10n.commonPaste),
+                        ),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(dialog), child: Text(l10n.commonCancel)),
-              FilledButton(
-                onPressed: () {
-                  final value = editor.text.trim();
-                  String? invalid;
-                  if (secret) {
-                    if (normalizeProviderKey(value).isEmpty) invalid = l10n.agentApiKeyMissing;
-                  } else if (url) {
-                    if (value.isEmpty) invalid = l10n.agentApiKeyUrlInvalid;
-                  } else if (title == l10n.agentEndpointModels) {
-                    if (value.isEmpty) invalid = l10n.agentEndpointModelsMissing;
-                  }
-                  if (invalid != null) {
-                    show(() => error = invalid);
-                    return;
-                  }
-                  Navigator.pop(dialog, true);
-                },
-                child: Text(l10n.commonSave),
-              ),
-            ],
-          ),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(dialog), child: Text(l10n.commonCancel)),
+                FilledButton(
+                  onPressed: () {
+                    final value = editor.text.trim();
+                    String? invalid;
+                    if (secret) {
+                      if (normalizeProviderKey(value).isEmpty) invalid = l10n.agentApiKeyMissing;
+                    } else if (url) {
+                      if (value.isEmpty) invalid = l10n.agentApiKeyUrlInvalid;
+                    } else if (title == l10n.agentEndpointModels) {
+                      if (value.isEmpty) invalid = l10n.agentEndpointModelsMissing;
+                    }
+                    if (invalid != null) {
+                      show(() => error = invalid);
+                      return;
+                    }
+                    Navigator.pop(dialog, true);
+                  },
+                  child: Text(l10n.commonSave),
+                ),
+              ],
+            );
+          },
         ),
       );
       if (accepted != true || !mounted || !_dialogOpen || !_owns(ticket) || ModalRoute.of(context)?.isCurrent != true) {
@@ -352,7 +356,7 @@ class _NativeAgentApiKeyFormPageState extends ConsumerState<NativeAgentApiKeyFor
         _revision++;
       });
     } finally {
-      editor.dispose();
+      disposeDialogControllers(dialogRoute, [editor]);
       if (mounted) setState(() => _dialogOpen = false);
     }
   }

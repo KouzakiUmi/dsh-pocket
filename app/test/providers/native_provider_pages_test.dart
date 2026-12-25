@@ -9,7 +9,7 @@ import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/models_state.dart';
-import 'package:dsh_app/state/plugins/installed_plugins.dart';
+import 'package:dsh_app/state/plugins_state.dart';
 import 'package:dsh_app/state/providers_state.dart';
 import 'package:dsh_app/state/read_list_cache.dart';
 import 'package:dsh_app/state/read_list_identity.dart';
@@ -409,7 +409,7 @@ void main() {
       expect(backend.calls.lastWhere((call) => call.$1 == 'discover').$2, {
         'provider': 'custom-mygw',
         'baseURL': gateway.baseUrl,
-        'api': gateway.api.wire,
+        'api': gateway.api,
       });
 
       backend.discoverError = DshRemoteException(

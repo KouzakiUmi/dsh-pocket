@@ -100,22 +100,20 @@ class _Launcher extends ConsumerWidget {
   final bool exists;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => Scaffold(
-    body: Center(
-      child: TextButton(
-        key: const ValueKey('open-instruction'),
-        onPressed: () => Navigator.of(context).push<void>(
-          AgentInstructionFilePage.route(
-            backendId: 'acp:pi',
-            path: path,
-            exists: exists,
-            owner: ref.read(agentInventoryOwnerProvider('acp:pi'))!,
-          ),
+  Widget build(BuildContext context, WidgetRef ref) {
+    final owner = ref.watch(agentInventoryOwnerProvider('acp:pi'));
+    return Scaffold(
+      body: Center(
+        child: TextButton(
+          key: const ValueKey('open-instruction'),
+          onPressed: () => Navigator.of(
+            context,
+          ).push<void>(AgentInstructionFilePage.route(backendId: 'acp:pi', path: path, exists: exists, owner: owner!)),
+          child: const Text('open'),
         ),
-        child: const Text('open'),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _Rig {

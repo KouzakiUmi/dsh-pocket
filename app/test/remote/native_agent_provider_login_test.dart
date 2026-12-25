@@ -195,7 +195,7 @@ List<Map<String, Object?>> _requests(FakeAgentServer server, String action) => [
     if (request['op'] == 'auth' && request['action'] == action) request,
 ];
 
-Map<String, Object?> _actions(WidgetTester tester) =>
+Map<String, FutureOr<void> Function(Object?)> _actions(WidgetTester tester) =>
     Map.of(tester.widget<NativeSettingsPage>(find.byType(NativeSettingsPage)).data.actions);
 
 class _Clipboard {
@@ -362,7 +362,7 @@ void main() {
     await tester.tap(find.text(zh.commonPaste));
     await _settle(tester);
     expect((field.controller as MaskedTextController).text, 'pasted-key');
-    expect(rig.views.settingsRows.any((r) => (r['detail'] as String?).contains('pasted-key') == true), isFalse);
+    expect(rig.views.settingsRows.any((r) => ((r['detail'] as String?) ?? '').contains('pasted-key')), isFalse);
     await tester.tap(find.byIcon(AppIcons.showSecret));
     await _settle(tester);
     expect((field.controller as MaskedTextController).masked, isFalse);
@@ -570,7 +570,8 @@ void main() {
 
     final next = FakeAgentServer();
     _serve(next, () => _view(message: 'new host', url: 'https://example.com/new'));
-    rig.connection.notifier.state = AsyncData(HostConnection(client: next.client(), isLocal: false));
+    final container = ProviderScope.containerOf(tester.element(find.byType(NativeAgentProviderLoginPage)));
+    container.read(rig.connection.notifier).state = AsyncData(HostConnection(client: next.client(), isLocal: false));
     await _settle(tester);
     expect(rig.views.settingsRow('agent-provider-login-hint')['title'], 'new host');
     _reply(pending.single.socket, pending.single.request, _view(state: 'done'));

@@ -302,29 +302,33 @@ class _NativeMcpServerAdvancedPageState extends ConsumerState<NativeMcpServerAdv
   }) async {
     if (!_actionOwns(ticket)) return;
     final editor = TextEditingController(text: controller.text);
+    ModalRoute<dynamic>? dialogRoute;
     final overlay = _beginOverlay();
     try {
       final accepted = await showAppDialog<bool>(
         context: context,
-        builder: (dialog) => AlertDialog(
-          title: Text(label),
-          content: TextField(
-            controller: editor,
-            autofocus: true,
-            keyboardType: integer ? TextInputType.number : const TextInputType.numberWithOptions(decimal: true),
-            inputFormatters: [
-              if (integer)
-                FilteringTextInputFormatter.digitsOnly
-              else
-                FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+        builder: (dialog) {
+          dialogRoute = ModalRoute.of(dialog);
+          return AlertDialog(
+            title: Text(label),
+            content: TextField(
+              controller: editor,
+              autofocus: true,
+              keyboardType: integer ? TextInputType.number : const TextInputType.numberWithOptions(decimal: true),
+              inputFormatters: [
+                if (integer)
+                  FilteringTextInputFormatter.digitsOnly
+                else
+                  FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+              ],
+              decoration: InputDecoration(hintText: hint),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialog), child: Text(context.l10n.commonCancel)),
+              FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(context.l10n.commonSave)),
             ],
-            decoration: InputDecoration(hintText: hint),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(dialog), child: Text(context.l10n.commonCancel)),
-            FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(context.l10n.commonSave)),
-          ],
-        ),
+          );
+        },
       );
       if (!_dialogResultOwns(ticket, overlay) || accepted != true) return;
       _endOverlay(overlay);
@@ -337,7 +341,7 @@ class _NativeMcpServerAdvancedPageState extends ConsumerState<NativeMcpServerAdv
         _validationTarget = null;
       });
     } finally {
-      editor.dispose();
+      disposeDialogControllers(dialogRoute, [editor]);
       _endOverlay(overlay);
     }
   }
