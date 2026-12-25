@@ -19,7 +19,7 @@ import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_riverpod/flutter_riverpod';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -87,7 +87,7 @@ const _saved = AgentApiKeys(
 );
 const _existing = AgentApiKey(
   id: 'old',
-  name: '日报',
+  name: 'Anthropic',
   keyTail: 'wxyz',
   baseUrl: 'https://api.anthropic.com',
   model: 'claude-opus',
@@ -134,6 +134,8 @@ Future<_Rig> _pump(
   bool pushRoute = false,
   bool failSettings = false,
 }) async {
+  // Each invocation gets its own provider container, route stack and platform view.
+  await tester.pumpWidget(const SizedBox.shrink());
   final host = _Host(HostRef.local);
   final fake = server ?? FakeAgentServer();
   final client = fake.client();
@@ -225,12 +227,17 @@ void main() {
   });
 
   testWidgets('existing keys prefill non-secret fields and show the replacement hint', (tester) async {
-    final rig = await _pump(tester, existing: _existing);
+    final rig = await _pump(
+      tester,
+      saved: const AgentApiKeys(backend: 'claude', active: 'old', keys: [_existing]),
+      existing: _existing,
+    );
     expect(rig.views.settings!['title'], zh.agentApiKeysEdit);
     expect(rig.views.settingsRow('agent-key-model')['detail'], contains('claude-opus'));
     expect(rig.views.settingsRow('agent-key-url')['detail'], contains('https://api.anthropic.com'));
     expect(rig.views.settingsRow('agent-key-secret')['detail'], contains(zh.agentApiKeyReplaces('…wxyz')));
-    expect(rig.views.settings.toString(), isNot(contains('sk-')));
+    expect(rig.views.settingsRow('agent-key-secret')['detail'], 'sk-…\n${zh.agentApiKeyReplaces('…wxyz')}');
+    expect(rig.views.settingsRow('agent-key-secret'), isNot(contains('value')));
 
     final pi = await _pump(
       tester,
@@ -435,9 +442,12 @@ void main() {
     await tester.pumpAndSettle();
     _reply(socket, rig.server.requests.last, _keys('claude'));
     await tester.pumpAndSettle();
-    expect(find.text('cover'), findsNothing);
-    expect(find.byType(NativeAgentApiKeyFormPage), findsNothing);
+    expect(find.text('cover'), findsOneWidget);
+    expect(find.byType(NativeAgentApiKeyFormPage, skipOffstage: false), findsNothing);
     expect(rig.onResult.value?.backend, 'claude');
+    navigator.pop();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('open-form')), findsOneWidget);
   });
 
   testWidgets('save errors map to fields, clear busy and reject a duplicate save', (tester) async {
@@ -484,7 +494,8 @@ void main() {
     rig.host.switchTo(HostRef.local);
     await tester.pumpAndSettle();
     expect(rig.views.settingsRow('agent-key-error')['title'], zh.voiceScribeHostChanged);
-    expect(rig.views.settingsRow('agent-key-secret')['detail'], isNot(contains('sk-stale-dialog')));
+    expect(rig.views.settingsRows.map((row) => row['id']), ['agent-key-error']);
+    expect(rig.views.settings.toString(), isNot(contains('sk-stale-dialog')));
     oldSave(true);
     await tester.pumpAndSettle();
     expect(rig.server.requests, isEmpty);

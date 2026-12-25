@@ -21,7 +21,10 @@ const implementations = [
 function fixture(t, implementation, { discardTokens = false } = {}) {
   const [, Hub, commandsOf, runCommand, vendor] = implementation;
   const root = mkdtempSync(join(tmpdir(), 'agy-api-keys-'));
-  const saved = { DSH_HOME: process.env.DSH_HOME, GEMINI_API_KEY: process.env.GEMINI_API_KEY };
+  const saved = { DSH_HOME: process.env.DSH_HOME, GEMINI_API_KEY: process.env.GEMINI_API_KEY,
+    AGY_ACP_ENABLE_OAUTH: process.env.AGY_ACP_ENABLE_OAUTH, AGY_ADC_AUTH: process.env.AGY_ADC_AUTH };
+  delete process.env.AGY_ACP_ENABLE_OAUTH;
+  delete process.env.AGY_ADC_AUTH;
   process.env.DSH_HOME = join(root, 'dsh');
   process.env.GEMINI_API_KEY = PARENT_KEY;
   const dataRoot = join(root, 'agents');
@@ -30,7 +33,8 @@ function fixture(t, implementation, { discardTokens = false } = {}) {
   const script = join(root, 'agent.cjs');
   writeFileSync(script, [
     "const fs = require('node:fs');",
-    "const record = method => fs.appendFileSync(process.argv[2], JSON.stringify({method, tag:process.argv[3], pid:process.pid, key:process.env.GEMINI_API_KEY ?? null, present:Object.hasOwn(process.env,'GEMINI_API_KEY')}) + '\\n');",
+    "const oauth = process.env.AGY_ACP_ENABLE_OAUTH;",
+    "const record = method => fs.appendFileSync(process.argv[2], JSON.stringify({method, tag:process.argv[3], pid:process.pid, oauth, key:process.env.GEMINI_API_KEY ?? null, present:Object.hasOwn(process.env,'GEMINI_API_KEY')}) + '\\n');",
     "if (process.argv[3] === 'version') { record('version'); console.log('agy 0.1.0'); process.exit(0); }",
     "const rl = require('node:readline').createInterface({input:process.stdin});",
     "const send = (id,result) => process.stdout.write(JSON.stringify({jsonrpc:'2.0',id,result}) + '\\n');",
@@ -39,6 +43,9 @@ function fixture(t, implementation, { discardTokens = false } = {}) {
     "  if (message.method === 'initialize') send(message.id,{protocolVersion:1,agentCapabilities:{sessionCapabilities:{list:{}}},authMethods:[{id:'gemini-api-key',name:'Gemini API key'}]});",
     "  if (message.method === 'authenticate') send(message.id,{});",
     "  if (message.method === 'session/list') send(message.id,{sessions:[{sessionId:'saved',cwd:process.cwd(),title:'Saved'}]});",
+    "  if (message.method === 'session/new' && !process.env.GEMINI_API_KEY && (oauth !== '1' || fs.existsSync('signed-out'))) {",
+    "    console.log(JSON.stringify({jsonrpc:'2.0',id:message.id,error:{code:-32000,message:'Authentication required'}})); return;",
+    "  }",
     "  if (message.method === 'session/new') send(message.id,{sessionId:'session-' + process.pid});",
     "  if (message.method === 'session/prompt') send(message.id,{stopReason:'end_turn'});",
     "});",
@@ -84,6 +91,26 @@ function fixture(t, implementation, { discardTokens = false } = {}) {
 
 for (const implementation of implementations) {
   const [name] = implementation;
+  test(name + ': a new agy session and catalog reuse the CLI account without starting a login', async t => {
+    const f = fixture(t, implementation);
+    delete process.env.GEMINI_API_KEY;
+    await f.detect();
+    await f.hub.sessions('acp:agy');
+    assert.equal(f.last('session/list').oauth, '1');
+    await f.open();
+    assert.equal(f.last('session/new').oauth, '1');
+    assert.equal(f.last('authenticate'), undefined);
+    assert.equal(process.env.AGY_ACP_ENABLE_OAUTH, undefined);
+    writeFileSync(join(f.root, 'signed-out'), '');
+    await assert.rejects(f.open(), { code: 'login-required' });
+    assert.equal(f.last('authenticate'), undefined);
+    assert.equal((await f.save('Gemini A', KEY_A)).ok, true);
+    process.env.AGY_ACP_ENABLE_OAUTH = '1';
+    await f.open();
+    assert.equal(f.last('session/new').oauth, undefined);
+    assert.equal(f.last('session/new').key, KEY_A);
+  });
+
   test(name + ': the local ACP fixture lists and opens with only the inherited synthetic key', { timeout: 20_000 }, async t => {
     const f = fixture(t, implementation);
     assert.equal((await f.detect()).find(row => row.id === 'acp:agy').resumable, true);

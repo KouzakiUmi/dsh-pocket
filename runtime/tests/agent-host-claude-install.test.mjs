@@ -48,6 +48,11 @@ const target = path.join(root, 'node_modules/@anthropic-ai/claude-agent-sdk');
 fs.mkdirSync(target, {recursive:true});
 fs.writeFileSync(path.join(target, 'package.json'), JSON.stringify({name:'@anthropic-ai/claude-agent-sdk', version:process.env.INSTALLED_VERSION || '${VERSION}', type:'module', exports:'./index.js'}));
 fs.writeFileSync(path.join(target, 'index.js'), 'export const installed = true;');
+if (!process.env.SKIP_RUNTIME) {
+  const runtime = target + '-' + process.platform + '-' + process.arch;
+  fs.mkdirSync(runtime, {recursive:true});
+  fs.writeFileSync(path.join(runtime, process.platform === 'win32' ? 'claude.exe' : 'claude'), '', {mode:0o755});
+}
 `;
 
 async function installFixture(options = {}) {
@@ -114,7 +119,12 @@ async function installFixture(options = {}) {
     `;
     const { stdout } = await run(process.execPath, ['--input-type=module', '-e', script], {
       // Only the fake managers are on PATH (Windows spells the variable Path).
-      env: { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== 'PATH')), PATH: bin, CALLS: join(root, 'calls.jsonl'), REGISTRY: options.registry ?? '', SCOPE_REGISTRY: options.scope ?? '', FAILURE: options.failure ?? '', LIFECYCLE: options.lifecycle ? '1' : '', INSTALLED_VERSION: options.version ?? '', EXTRA_OUTPUT: options.output ?? '', STUBBORN: options.disposeProbe ? '1' : '', PID_FILE: join(root, 'installer.pid') },
+      env: { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== 'PATH')),
+        PATH: bin, HOME: root, DSH_HOME: join(root, 'dsh'), DSH_GO_DIRECT_ROOTFS: '', DSH_GO_CHROOT: '',
+        CALLS: join(root, 'calls.jsonl'), REGISTRY: options.registry ?? '', SCOPE_REGISTRY: options.scope ?? '',
+        FAILURE: options.failure ?? '', LIFECYCLE: options.lifecycle ? '1' : '', INSTALLED_VERSION: options.version ?? '',
+        SKIP_RUNTIME: options.skipRuntime ? '1' : '', EXTRA_OUTPUT: options.output ?? '',
+        STUBBORN: options.disposeProbe ? '1' : '', PID_FILE: join(root, 'installer.pid') },
     });
     const calls = readFileSync(join(root, 'calls.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
     return { ...JSON.parse(stdout.trim()), calls: calls.filter(call => call.args[0] !== 'config') };
@@ -125,9 +135,18 @@ test('SDK install finds bundled npm without PATH npm and publishes real progress
   const { result, progress, calls } = await installFixture();
   assert.equal(result.ok, true);
   assert.equal(calls.length, 1);
+  assert.ok(calls[0].args.includes('--include=optional'));
   assert.equal(progress[0].stage, 'starting');
   assert.ok(progress.some(event => event.stage === 'output' && event.text.includes('downloading')));
   assert.equal(progress.at(-1).stage, 'complete');
+});
+
+test('a matching SDK without its platform executable is not a successful installation', async () => {
+  const { result, progress, bindings } = await installFixture({ hub: true, skipRuntime: true });
+  assert.equal(result.ok, false);
+  assert.match(result.tail.at(-1), /platform executable/);
+  assert.equal(progress.at(-1).stage, 'failed');
+  assert.equal(bindings, 0);
 });
 
 test('SDK install uses pnpm only when npm is absent', async () => {

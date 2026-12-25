@@ -20859,6 +20859,20 @@ function spawnablePath(path) {
 }
 function whichAll2(name) {
   const win = process.platform === "win32";
+  // Pocket Direct: guest `which` drops the wrapper directory and returns
+  // guest paths that the outer Node process may not be able to stat. Use
+  // physical PATH entries for both discovery and launch, including old installs.
+  if (!win && process.env.DSH_GO_DIRECT_ROOTFS) {
+    const candidates = (process.env.PATH ?? "").split(":").filter((dir) => dir.startsWith("/")).map((dir) => join17(dir, name));
+    return Promise.resolve([...new Set(candidates)].filter((file) => {
+      try {
+        accessSync(file, constants2.X_OK);
+        return statSync5(file).isFile();
+      } catch {
+        return false;
+      }
+    }));
+  }
   return new Promise((resolve5) => {
     try {
       execFile2(win ? "where" : "which", win ? [name] : ["-a", name], { timeout: 5e3, windowsHide: true }, (error, stdout) => {
@@ -26010,6 +26024,7 @@ function createAcpCatalog(backendId, getContext) {
       if (context === void 0) return Promise.reject(new Error(`${backendId}: session catalog is unavailable`));
       const { launch, host, discovery } = context;
       const env = { ...process.env, ...launch.env };
+      if (backendId === "acp:agy") env.AGY_ACP_ENABLE_OAUTH = agyAccountOptIn(env, selectedAgyAuth(host, launch));
       let borrowed;
       let live2 = false;
       for (const [connection, { init, host: owner, env: started }] of discovery.connections ?? []) {
@@ -27199,10 +27214,19 @@ function selectMethod(host, methodId) {
   else writeFileAtomic(host.dataDir, "agy-auth.json", `${JSON.stringify({ methodId })}
 `);
 }
+// A signed-in CLI is not enough for recent agy ACP servers: allow silent
+// reuse of the user's account without launching interactive authenticate.
+// A key, enterprise login or explicit opt-out must never select personal OAuth.
+function agyAccountOptIn(env, methodId) {
+  if (methodId !== void 0 && methodId !== "oauth-personal" || env.GEMINI_API_KEY || /^(1|true)$/i.test(env.AGY_ADC_AUTH ?? "")) return void 0;
+  return env.AGY_ACP_ENABLE_OAUTH ?? "1";
+}
 function agyAuthLaunch(launch, host, methodId) {
   const key = methodId === void 0 || methodId === "gemini-api-key" ? launch.env?.GEMINI_API_KEY ?? process.env.GEMINI_API_KEY ?? "" : "";
   if (methodId === "gemini-api-key" && key === "") throw new Error(acpText(host.locale(), "agy-key-missing"));
-  return { ...launch, env: { ...launch.env, GEMINI_API_KEY: key } };
+  const env = { ...launch.env, GEMINI_API_KEY: key };
+  env.AGY_ACP_ENABLE_OAUTH = agyAccountOptIn({ ...process.env, ...env }, methodId);
+  return { ...launch, env };
 }
 function agyAuthStderr(launch, line) {
   const key = launch.env?.GEMINI_API_KEY;

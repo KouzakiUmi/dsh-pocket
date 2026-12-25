@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
@@ -31,8 +31,10 @@ if (args[0] === 'config') {
 if (args[0] === 'root') { console.log(path.join(root, 'global', 'node_modules')); return; }
 const native = '@openai/codex-' + process.env.FIXTURE_PLATFORM + '-' + process.env.FIXTURE_ARCH;
 const nativeSpec = native + '@npm:@openai/codex@0.179.0-' + process.env.FIXTURE_PLATFORM + '-' + process.env.FIXTURE_ARCH;
-const packages = args.filter(arg => ['@openai/codex@', '@earendil-works/pi-coding-agent@', 'pi-acp@'].some(prefix => arg.startsWith(prefix)));
-const id = packages.some(p => p.startsWith('@openai/')) ? 'codex' : 'pi';
+const commands = { '@openai/codex':'codex', '@earendil-works/pi-coding-agent':'pi', 'pi-acp':'pi-acp',
+  'perchai-cli':'perch', 'opencode-ai':'opencode', '@qwen-code/qwen-code':'qwen', devin:'devin' };
+const packages = args.filter(arg => Object.keys(commands).some(pkg => arg.startsWith(pkg + '@')));
+const id = commands[packages[0]?.slice(0, packages[0].lastIndexOf('@'))];
 if (process.env.STUBBORN) {
   process.on('SIGTERM', () => {});
   fs.writeFileSync(path.join(root, id + '.pid'), String(process.pid));
@@ -60,7 +62,7 @@ for (const spec of packages) {
   const dir = path.join(root, 'global', 'node_modules', pkg);
   fs.mkdirSync(dir, {recursive:true});
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({name:pkg,version}));
-  const command = pkg === '@openai/codex' ? 'codex' : pkg === 'pi-acp' ? 'pi-acp' : 'pi';
+  const command = commands[pkg];
   if (process.env.SKIP_COMMAND === command) continue;
   fs.writeFileSync(path.join(root, 'bin', command + (process.platform === 'win32' ? '.cmd' : '')), '', {mode:0o755});
 }
@@ -103,10 +105,12 @@ async function fixture(body, options = {}) {
             firstCodex = false;
             return new Promise(resolve => { releaseOld = resolve; enteredOld(); });
           }
-          const name = id.startsWith('acp:') ? id === 'acp:pi' ? 'pi-acp' : 'agy' : id;
+          const name = id === 'acp:pi' ? 'pi-acp' : id === 'acp:kiro' ? 'kiro-cli' : id.replace(/^acp:/,'');
           const nativeInstalled = id !== 'codex' || !process.env.REQUIRE_NATIVE || fs.existsSync(join(
             root, 'global', 'node_modules', '@openai/codex-' + process.platform + '-' + process.arch, 'package.json'));
-          return {installed:nativeInstalled && fs.existsSync(name === 'agy' ? join(agyDir,'agy') : command(name)), ...(id === 'codex' ? {version:'0.179.0'} : {})};
+          const installed = nativeInstalled && fs.existsSync(name === 'agy' ? join(agyDir,'agy') : command(name));
+          const version = !installed || process.env.BROKEN_LAUNCHER === name ? undefined : id === 'codex' ? '0.179.0' : '1.2.3';
+          return {installed, version};
         },
         async open() {throw new Error('installation must not open a session');},
       });
@@ -116,7 +120,9 @@ async function fixture(body, options = {}) {
       const diagnosticLog = createDiagnosticLog(dataRoot,{debug:line=>diagnostics.push(line),warn:line=>diagnostics.push(line)});
       const hub = new AgentHub({dataRoot,logger:diagnosticLog,load:async()=>({
         CLAUDE_SDK_VERSION:'0.3.346',claudeBackend:backend('claude'),codexBackend:backend('codex'),
-        ACP_PRESETS:[{key:'pi',label:'Pi',command:'pi-acp'},{key:'agy',label:'Antigravity'}],createAcpBackend:spec=>{specs.push(spec);return backend('acp:'+spec.key);},
+        ACP_PRESETS:[{key:'pi',label:'Pi',command:'pi-acp'},{key:'agy',label:'Antigravity'},
+          ...['perch','opencode','qwen','devin','kiro'].map(key=>({key,label:key,command:key === 'kiro' ? 'kiro-cli' : key, versionArgs:['--version']}))],
+        createAcpBackend:spec=>{specs.push(spec);return backend('acp:'+spec.key);},
         useClaudeSdkModule(){},
       })});
       try {${body}} finally {await hub.dispose();await diagnosticLog.close();}
@@ -125,7 +131,8 @@ async function fixture(body, options = {}) {
       timeout: 20_000,
       env: {
         ...Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'PATH')),
-        PI_ACP_PI_COMMAND: '', DSH_GO_DIRECT_ROOTFS: '', DSH_GO_CHROOT: '',
+        HOME: root, DSH_HOME: join(root, 'dsh'), CODEX_HOME: join(root, 'codex'), CODEX_EXECUTABLE: '',
+        PI_ACP_PI_COMMAND: '', DSH_GO_DIRECT_ROOTFS: options.direct ? root : '', DSH_GO_CHROOT: '',
         PATH: bin, FIXTURE_ROOT: root, FIXTURE_PLATFORM: process.platform, FIXTURE_ARCH: process.arch,
         NATIVE_NETWORK_ERROR: options.nativeNetworkError ? '1' : '', REQUIRE_NATIVE: options.requireNative ? '1' : '',
         SKIP_PACKAGE: options.skipPackage ?? '', SKIP_COMMAND: options.skipCommand ?? '',
@@ -147,6 +154,101 @@ test('missing Codex and Pi advertise their fixed installation versions', async (
 
 const officialCodexTarget = ['linux', 'darwin', 'win32'].includes(process.platform) && ['x64', 'arm64'].includes(process.arch);
 for (const bridge of [false, true]) {
+  const host = bridge ? bridgeHubUrl : hubUrl;
+  const label = bridge ? 'bridge' : 'agent host';
+  test(`Direct installs in the guest prefix and discovers an existing Codex without which (${label})`,
+    { skip: process.platform !== 'linux' }, async () => {
+      const result = await fixture(`
+        const installed = await hub.install('codex');
+        const legacy = join(root, 'opt/dsh-app/direct/bin');
+        fs.mkdirSync(legacy, {recursive:true});
+        process.env.PATH = legacy;
+        const {codexBackend} = await import(${JSON.stringify(new URL('../vendor/agent-backends/agent-backends.mjs', host).href)});
+        const detect = () => codexBackend.detect({cwd:root,debug(){},locale:()=> 'en'});
+        const file = join(legacy,'codex');
+        fs.writeFileSync(file, "#!/bin/sh\\necho 'codex-cli 0.179.0'\\n", {mode:0o644});
+        const before = await detect();
+        fs.chmodSync(file,0o755);
+        console.log(JSON.stringify({root,installed,before,after:await detect()}));
+      `, { bridge, direct: true });
+      assert.equal(result.installed.ok, true);
+      const args = result.calls.find(call => call.args[0] === 'install').args;
+      assert.ok(args.includes('--prefix'));
+      assert.equal(args[args.indexOf('--prefix') + 1], join(result.root, 'usr/local'));
+      assert.equal(result.before.installed, false);
+      assert.equal(result.after.installed, true);
+      assert.equal(result.after.version, '0.179.0');
+    });
+
+  test(`bundled ACP packages install at the advertised pins and failed probes stay retryable (${label})`,
+    { skip: !officialCodexTarget }, async () => {
+      const specs = { perch: ['perchai-cli','2.4.155'], opencode: ['opencode-ai','1.19.6'],
+        qwen: ['@qwen-code/qwen-code','0.31.1'], devin: ['devin','3000.18.2'] };
+      const result = await fixture(`
+        const before = await hub.list();
+        const stages = {}, results = {};
+        for (const name of ${JSON.stringify(Object.keys(specs))}) {
+          const events = stages[name] = [];
+          results[name] = await hub.install('acp:'+name,e => events.push(e.stage));
+        }
+        const after = await hub.list();
+        process.env.BROKEN_LAUNCHER = 'devin';
+        const broken = await hub.install('acp:devin');
+        const retry = (await hub.list()).find(b => b.id === 'acp:devin');
+        delete process.env.BROKEN_LAUNCHER;
+        const recovered = (await hub.list({refresh:true})).find(b => b.id === 'acp:devin');
+        const {installationOf} = await import(${JSON.stringify(new URL('agent-install.js', host).href)});
+        console.log(JSON.stringify({before,after,results,stages,broken,retry,recovered,custom:installationOf('acp:custom-devin',{})}));
+      `, { bridge });
+      for (const [name, [pkg,version]] of Object.entries(specs)) {
+        const id = 'acp:' + name;
+        assert.deepEqual(result.before.find(row => row.id === id).install, {kind:'npm-global',version});
+        assert.ok(result.calls.some(call => call.args[0] === 'install' && call.args.includes(`${pkg}@${version}`)));
+        assert.equal(result.results[name].ok, true, JSON.stringify(result.results[name]));
+        assert.equal(result.stages[name].at(-1), 'complete');
+        const row = result.after.find(row => row.id === id);
+        assert.equal(row.installed, true);
+        assert.equal(row.install, undefined);
+      }
+      assert.equal(result.custom, undefined);
+      assert.equal(result.broken.ok, false);
+      assert.equal(result.retry.installed, false);
+      assert.equal(result.retry.install.version, specs.devin[1]);
+      assert.equal(result.recovered.installed, true);
+      const target = `${process.platform}-${process.arch}`;
+      assert.ok(result.calls.some(call => call.args.includes(`devin-${target}@npm:devin@${specs.devin[1]}-${target}`)));
+    });
+
+  test(`Kiro verifies the local archive and executable before publishing without overwrite (${label})`,
+    { skip: process.platform !== 'linux' }, async t => {
+      const { installKiro, installationOf } = await import(new URL('agent-install.js', host));
+      const root = mkdtempSync(join(tmpdir(), 'kiro-install-'));
+      t.after(() => rmSync(root, {recursive:true,force:true}));
+      const dir = join(root, 'bin');
+      const archive = join(root, 'test.zip');
+      const { version } = installationOf('acp:kiro', {});
+      const release = value => {
+        execFileSync('python3', ['-I', '-c', [
+          'import sys, zipfile',
+          'with zipfile.ZipFile(sys.argv[1], "w") as z:',
+          '    z.writestr("kirocli/bin/kiro-cli", sys.argv[2])',
+          '    z.writestr("kirocli/install.sh", "exit 1")',
+        ].join('\n'), archive, `#!/bin/sh\necho "kiro-cli ${value}"\n`]);
+        const bytes = readFileSync(archive);
+        return {dir, url:'data:application/zip;base64,' + bytes.toString('base64'),
+          size:bytes.length, sha256:createHash('sha256').update(bytes).digest('hex')};
+      };
+      const good = release(version);
+      await assert.rejects(installKiro({...good,sha256:'0'.repeat(64)}, {}), /checksum mismatch/);
+      await assert.rejects(installKiro({...good,size:good.size - 1}, {}), /exceeds/);
+      await assert.rejects(installKiro(release('0.0.1'), {}), /version check/);
+      assert.deepEqual(readdirSync(dir), []);
+      assert.equal((await installKiro(good, {})).code, 0);
+      await assert.rejects(installKiro(good, {}), /existing kiro-cli/);
+      assert.deepEqual(readdirSync(dir), ['kiro-cli']);
+      assert.equal(execFileSync(join(dir,'kiro-cli'), ['--version'], {encoding:'utf8'}).trim(), `kiro-cli ${version}`);
+    });
+
   test(`Codex repairs a skipped native dependency and retries its download (${bridge ? 'bridge' : 'agent host'})`,
     { skip: !officialCodexTarget }, async () => {
       const result = await fixture(`

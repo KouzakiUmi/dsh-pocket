@@ -14,7 +14,7 @@ import 'package:dsh_app/ui/providers/provider_model_page.dart';
 import 'package:dsh_app/ui/settings/native_settings_page.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
@@ -115,7 +115,6 @@ Future<_Pumped> _pump(
   WidgetTester tester, {
   Widget? page,
   String os = 'android',
-  bool pushRoute = false,
   bool failNative = false,
   List<Override> extra = const [],
 }) async {
@@ -126,22 +125,9 @@ Future<_Pumped> _pump(
   tester.view.padding = const FakeViewPadding(top: 48, bottom: 32);
   addTearDown(tester.view.reset);
   final host = _Host(HostRef.local);
-  final target = page ?? const ProviderModelPage(model: _qwen);
-  final home = pushRoute
-      ? Builder(
-          builder: (context) => Scaffold(
-            body: Center(
-              child: TextButton(
-                onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => target)),
-                child: const Text('open-page'),
-              ),
-            ),
-          ),
-        )
-      : target;
   await tester.pumpWidget(
     goldenApp(
-      home: home,
+      home: page ?? const ProviderModelPage(model: _qwen),
       brightness: Brightness.light,
       overrides: [
         operatingSystemProvider.overrideWithValue(os),
@@ -177,7 +163,7 @@ Future<void> _edit(WidgetTester tester, NativePageViews views, String id, String
 }
 
 Future<void> _openPushed(WidgetTester tester) async {
-  await tester.tap(find.text('open-page'));
+  await tester.tap(find.widgetWithText(TextButton, 'open'));
   await _settle(tester);
 }
 
@@ -291,15 +277,20 @@ void main() {
       await _edit(tester, result.views, 'provider-model-context', '12k3');
       await _edit(tester, result.views, 'provider-model-max-output', '12k3');
       await _tap(tester, result.views, 'provider-model-save');
-      expect(result.views.settingsRow('provider-model-max-output')['detail'], '填写数字，如 128K');
+      expect(result.views.settingsRow('provider-model-context')['detail'], zh.stateProviderTokenCountInvalid);
+      expect(result.views.settingsRow('provider-model-context')['detailColor'], isA<int>());
+      expect(result.views.settingsRow('provider-model-max-output')['detail'], zh.stateProviderTokenCountInvalid);
       await _edit(tester, result.views, 'provider-model-context', '1.5M');
+      expect(result.views.settingsRow('provider-model-context')['value'], '1.5M');
+      expect(result.views.settingsRow('provider-model-context')['detail'], isNull);
       await _tap(tester, result.views, 'provider-model-save');
       expect(tester.state<_OpenerState>(find.byType(_Opener, skipOffstage: false)).returned, isFalse);
-      expect(result.views.settingsRow('provider-model-max-output')['detail'], '填写数字，如 128K');
+      expect(result.views.settingsRow('provider-model-max-output')['detail'], zh.stateProviderTokenCountInvalid);
+      await _edit(tester, result.views, 'provider-model-context', '12k3');
       await _edit(tester, result.views, 'provider-model-max-output', '16000');
       await _tap(tester, result.views, 'provider-model-save');
       expect(tester.state<_OpenerState>(find.byType(_Opener, skipOffstage: false)).returned, isFalse);
-      expect(result.views.settingsRow('provider-model-context')['detail'], '填写数字，如 128K');
+      expect(result.views.settingsRow('provider-model-context')['detail'], zh.stateProviderTokenCountInvalid);
       expect(result.views.settingsRow('provider-model-context')['detailColor'], isA<int>());
       expect(result.views.settingsRow('provider-model-max-output')['detail'], isNull);
       await _edit(tester, result.views, 'provider-model-context', '1.5M');
@@ -500,7 +491,10 @@ void main() {
         expect(result.views.settingsRow('provider-model-save')['enabled'], isFalse);
         expect(result.views.settingsRow('provider-model-name')['enabled'], isFalse);
         expect(result.views.settingsRow('provider-model-thinking')['enabled'], isFalse);
+        expect(result.views.settingsRow('provider-model-context-preset-262144')['enabled'], isFalse);
+        expect(_actions(tester), isNot(contains('provider-model-name')));
         await Future<void>.sync(() => oldName('busy edit'));
+        await _settle(tester);
         expect(result.views.settingsRow('provider-model-name')['value'], 'Qwen Pending');
         await Future<void>.sync(() => oldSave(true));
         expect(calls, 1);
@@ -666,6 +660,21 @@ void main() {
       expect(calls, 0);
       expect(result.views.settingsRow('provider-model-context')['hint'], '默认 128K');
       expect(result.views.settingsRow('provider-model-max-output')['hint'], '默认 8K');
+    });
+
+    testWidgets('retiring a covered model leaves an unrelated page on top', (tester) async {
+      final result = await _pump(tester, page: const _Opener(model: _qwen));
+      await _openPushed(tester);
+      final navigator = Navigator.of(tester.element(find.byType(NativeProviderModelPage)));
+      final cover = navigator.push<void>(MaterialPageRoute(builder: (_) => const Scaffold(body: Text('cover'))));
+      await _settle(tester);
+      result.host.switchTo(const HostRef.ssh('other'));
+      await _settle(tester);
+      expect(find.text('cover'), findsOneWidget);
+      navigator.pop();
+      await _settle(tester);
+      await cover;
+      expect(find.byType(NativeProviderModelPage), findsOneWidget);
     });
 
     testWidgets('a host change closes an old discard dialog and cannot pop the current page', (tester) async {

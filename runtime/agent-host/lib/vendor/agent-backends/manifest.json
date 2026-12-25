@@ -8,14 +8,15 @@
     "pocket-remove-gemini-cli",
     "pocket-pi-compaction",
     "pocket-terminal-acp",
-    "pocket-perch-models"
+    "pocket-perch-models",
+    "pocket-direct-codex-and-agy-oauth"
   ],
   "version": "0.21.2",
   "commit": "ede33a9878c0a011468fdf54b2f699169f7e8ecf",
   "files": {
     "agent-backends.mjs": {
-      "bytes": 1193202,
-      "sha256": "45e800c580cc1795c2d4d897297ce8acffbbcbbe8fdafcb468560ee6cc053772"
+      "bytes": 1194509,
+      "sha256": "fc3963b9e5d2cccf1bc214a700518d5aef5cf73b08a138768783e278adc5c21c"
     }
   }
 }

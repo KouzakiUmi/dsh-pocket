@@ -44,6 +44,7 @@ jobs:
             runtime/tests/bridge-http-errors.test.mjs runtime/tests/bridge-agent-remote.test.mjs \
             runtime/tests/agent-host-channels.test.mjs runtime/tests/agent-host-all-backends-channels.test.mjs runtime/tests/agent-host-gateway-server.test.mjs runtime/tests/agent-host-selective-detection.test.mjs \
             runtime/tests/agent-host-install.test.mjs runtime/tests/agent-host-login.test.mjs runtime/tests/agent-host-settings.test.mjs \
+            runtime/tests/agent-host-agy-api-keys.test.mjs runtime/tests/agent-host-claude-install.test.mjs runtime/tests/agent-host-install-group.test.mjs \
             runtime/tests/agent-permissions-hive.test.mjs runtime/tests/pocket-dsh-mode.test.mjs runtime/tests/pocket-proot-pid.test.mjs runtime/tests/boot-cache.test.mjs \
             runtime/tests/pocket-agent-uninstall.test.mjs runtime/tests/agent-peer-hub.test.mjs runtime/tests/agent-peer-pi-pending.test.mjs runtime/tests/pocket-codex-context.test.mjs
       - name: Test standalone Kotlin module

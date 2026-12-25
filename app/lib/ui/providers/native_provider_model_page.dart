@@ -162,8 +162,9 @@ class _NativeProviderModelPageState extends ConsumerState<NativeProviderModelPag
     if (route == null) return;
     final navigator = Navigator.of(context, rootNavigator: true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !navigator.mounted || route.isCurrent) return;
-      navigator.popUntil((candidate) => candidate == route);
+      if (!mounted || !navigator.mounted || !route.isActive || route.isCurrent) return;
+      // A discard confirmation may be dismissed, but not a page opened above us.
+      navigator.popUntil((candidate) => candidate == route || candidate is! PopupRoute<dynamic>);
     });
   }
 
@@ -201,6 +202,9 @@ class _NativeProviderModelPageState extends ConsumerState<NativeProviderModelPag
 
   bool _targetOwns(_ModelTicket ticket) =>
       _routeOwns(ticket.route) && _operationOwns(ticket) && _saving == ticket.saving;
+
+  // A pending save still owns its completion, but not a new input or save.
+  bool _editable(_ModelTicket ticket) => !_busy && _targetOwns(ticket);
 
   _ModelRouteTicket _routeTicket() => (
     generation: _generation,
@@ -378,9 +382,8 @@ class _NativeProviderModelPageState extends ConsumerState<NativeProviderModelPag
     _F? field, {
     String? hint,
     int? limit,
-    bool editable = true,
   }) {
-    final enabled = editable && _targetOwns(ticket);
+    final enabled = _editable(ticket);
     final targetField = field;
     if (enabled) {
       data.actions[id] = (value) {
@@ -408,7 +411,7 @@ class _NativeProviderModelPageState extends ConsumerState<NativeProviderModelPag
 
   NativeRow _preset(NativeSettingsData data, _ModelTicket ticket, String id, int preset, int? current, _F field) {
     final selected = current != null && formatTokens(current) == formatTokens(preset);
-    final enabled = _targetOwns(ticket);
+    final enabled = _editable(ticket);
     // A selected radio is intentionally inert in the shared native row. Quick
     // picks therefore use toggles: tapping the chosen one emits false and
     // clears it back to the route default, exactly like the original capsule.
@@ -436,7 +439,7 @@ class _NativeProviderModelPageState extends ConsumerState<NativeProviderModelPag
     ref.watch(activeConnectionProvider);
     ref.watch(readListLiveConnectionProvider);
     final ticket = _ticket();
-    final editable = _targetOwns(ticket);
+    final editable = _editable(ticket);
     final data = NativeSettingsData(l10n);
     final groups = <NativeRow>[];
     final danger = DshColors.of(context).danger.toARGB32();

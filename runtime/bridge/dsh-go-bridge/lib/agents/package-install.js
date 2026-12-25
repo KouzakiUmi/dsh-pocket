@@ -131,10 +131,14 @@ export async function installPackages(packages, { directory, global = false, sig
   const options = { cwd: directory, signal };
   const mirror = await canUseMirror(manager, packages, options);
   const specs = packages.map(pkg => `${pkg.name}@${pkg.version}`);
+  // On Pocket Direct, process.execPath points into a private shim directory
+  // which guest shells deliberately omit. Install in the shared guest prefix.
+  const root = process.env.DSH_GO_DIRECT_ROOTFS;
+  const prefix = root ? ['--prefix', join(root, 'usr/local')] : [];
   const args = global
-    ? ['install', '--global', '--no-audit', '--no-fund', '--save-exact', '--include=optional', ...specs]
+    ? ['install', '--global', ...prefix, '--no-audit', '--no-fund', '--save-exact', '--include=optional', ...specs]
     : manager.name === 'npm'
-      ? ['install', '--prefix', directory, '--no-audit', '--no-fund', '--omit=dev', '--save-exact', ...specs]
+      ? ['install', '--prefix', directory, '--no-audit', '--no-fund', '--omit=dev', '--include=optional', '--save-exact', ...specs]
       : ['add', '--dir', directory, '--prod', '--save-exact', '--reporter=append-only', ...specs];
   const run = extra => runManager(manager, [...args, ...extra], { ...options, onLine: text => progress('output', { text }) });
   let result = await run([]);

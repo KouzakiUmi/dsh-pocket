@@ -2,7 +2,7 @@
 // weighs far more than everything else here): it is installed on the host the
 // first time someone picks Claude Code, into the bridge's own data directory,
 // and the bundled backend is pointed at it.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { installPackages } from './package-install.js';
@@ -26,7 +26,12 @@ export function bundledClaude(dataRoot) {
   const scope = join(claudeSdkDir(dataRoot), 'node_modules', '@anthropic-ai');
   return ['', '-musl']
     .map(libc => join(scope, `claude-agent-sdk-${process.platform}-${process.arch}${libc}`, process.platform === 'win32' ? 'claude.exe' : 'claude'))
-    .find(existsSync);
+    .find(file => {
+      try {
+        accessSync(file, constants.X_OK);
+        return statSync(file).isFile();
+      } catch { return false; }
+    });
 }
 
 /** Point the bundled backend at an installed SDK; false when none is installed. */
@@ -42,14 +47,20 @@ export function useInstalledClaudeSdk(module, dataRoot) {
   return true;
 }
 
-export async function installClaudeSdk(dataRoot, version, { signal, onProgress } = {}) {
+export async function installClaudeSdk(dataRoot, version, { signal, onProgress, verify } = {}) {
   const dir = claudeSdkDir(dataRoot);
   mkdirSync(dir, { recursive: true });
   if (!existsSync(join(dir, 'package.json'))) writeFileSync(join(dir, 'package.json'), '{"private":true}\n');
   const result = await installPackages([{ name: PACKAGE, version }], { directory: dir, signal, onProgress });
-  const ok = result.code === 0 && !signal?.aborted && installedVersion(dir) === version;
+  let ok = result.code === 0 && !signal?.aborted && installedVersion(dir) === version;
+  if (ok && !bundledClaude(dataRoot)) {
+    ok = false;
+    result.tail.push('The Claude SDK platform executable was not installed.');
+  } else if (ok && verify) {
+    ok = (await verify())?.installed === true && !signal?.aborted;
+    if (!ok) result.tail.push('The installed Claude SDK could not be loaded.');
+  } else if (!ok && result.code === 0) result.tail.push(`Expected ${PACKAGE}@${version} was not installed.`);
   if (signal?.aborted) result.tail.push('SDK installation was cancelled.');
-  else if (result.code === 0 && !ok) result.tail.push(`Expected ${PACKAGE}@${version} was not installed.`);
   onProgress?.({ stage: ok ? 'complete' : 'failed', manager: result.manager?.name });
   return ok ? { ok: true } : { ok: false, tail: result.tail.slice(-20) };
 }

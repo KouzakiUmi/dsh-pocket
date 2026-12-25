@@ -224,6 +224,8 @@ export class AgentHub {
   #waitingRequesters = new Map(); // requesterKey -> count of in-flight slot waits (breaks mutual peer slot deadlock)
   #uncleaned = new Set(); // StagedImages of retired sessions whose removal failed
   #installing = new Map();
+  // Keep the retry action when npm left a launcher without a working binary.
+  #unverifiedLaunchers = new Set();
   #stopInstall = new AbortController();
   #login = new AgentLogin({ onComplete: id => {
     if (id === 'acp:agy') this.#clearAgyOauth();
@@ -645,6 +647,9 @@ export class AgentHub {
   #acpDetection(id, detection) {
     if (!detection || detection.installed !== true) return detection;
     const spec = this.#specs.get(id);
+    if (this.#unverifiedLaunchers.has(id) && !detection.version) {
+      return { installed: false, hint: 'The installed command could not report its version.' };
+    }
     if (id === 'acp:pi' && spec?.command === 'pi-acp' &&
         !(commandExistsOnPath('pi-acp') && commandExistsOnPath(piCommand()))) {
       return {
@@ -973,16 +978,33 @@ export class AgentHub {
   }
 
   async #installBackend(backend, module, job) {
+    // The client waits ten minutes. Stop the actual child/download first so
+    // that retrying cannot join an indefinitely stuck installation.
+    const deadline = AbortSignal.timeout(9 * 60_000);
+    const signal = AbortSignal.any([this.#stopInstall.signal, deadline]);
     const result = await installAgent(backend.id, module, this.#dataRoot, {
-      signal: this.#stopInstall.signal,
-      verify: () => this.#probe(backend, this.#host(backend.id, process.cwd())),
+      signal,
+      verify: async () => {
+        if (backend.id === 'claude') useInstalledClaudeSdk(module, this.#dataRoot);
+        const found = await this.#probe(backend, this.#host(backend.id, process.cwd()));
+        // ACP detection can find a launcher even if its native dependency is
+        // missing. Do not report the wrapper alone as a working installation.
+        if (found.installed && this.#specs.get(backend.id)?.versionArgs) {
+          if (!found.version) {
+            this.#unverifiedLaunchers.add(backend.id);
+            return this.#acpDetection(backend.id, found);
+          }
+          this.#unverifiedLaunchers.delete(backend.id);
+        }
+        return found;
+      },
       onProgress: progress => {
         if (progress.stage === 'output') this.#logger?.debug?.(`agents[${backend.id}] install: ${progress.text}`);
         job.progress = progress;
         for (const listener of job.listeners) listener(progress);
       },
     });
-    if (result.ok && !this.#disposed && backend.id === 'claude') useInstalledClaudeSdk(module, this.#dataRoot);
+    if (deadline.aborted) return { ok: false, tail: ['Agent installation timed out. Please retry.'] };
     return result;
   }
 
