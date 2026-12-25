@@ -210,6 +210,7 @@ class DshThemeAndComponentsTest {
     }
 
     @Test
+    @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
     fun bottomSheetAndSettingsScaffoldRenderAndToggle() {
         var toggled by mutableStateOf(false)
         var sheetVisible by mutableStateOf(false)
