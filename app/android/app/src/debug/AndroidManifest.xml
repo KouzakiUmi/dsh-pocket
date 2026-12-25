@@ -5,5 +5,8 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
-    <application android:label="DSH Go Root Test" tools:replace="android:label"/>
+    <application android:label="DSH Go Root Test" tools:replace="android:label">
+        <activity android:name="io.github.kouzakiumi.dsh_pocket.shell.NativeMainActivity"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" android:exported="false"/>
+    </application>
 </manifest>

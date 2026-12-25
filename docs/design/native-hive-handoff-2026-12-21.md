@@ -26,10 +26,10 @@ git diff --check 6e4b6bbd..HEAD
 | 改动与集成节点 | 代码入口 | 维护时要保留的行为 |
 | --- | --- | --- |
 | 提示词回显 `66fdcf16` | [客户端索引](../../packages/dsh_client/lib/src/transcript.dart) → [主聊天](../../app/lib/state/chat_state.dart) | 已加载日志按请求 ID 查找最早的人类输入。停止和伙伴回复额外排除含 `principal` 的来源。伙伴同一步的多条回复按轮次和步骤归属，不依赖共享行键 |
-| 伙伴回执 `b2a848a6` | [伙伴会话](../../app/lib/companion/companion_agent_full_session.dart) → [原生历史查询](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwner.kt) | `receiptLookup` 固定当前快照游标，不前插历史。只有普通上翻能扩大原生日志。旧快照过期时丢弃迟到的结果 |
+| 伙伴回执 `b2a848a6` | [伙伴会话](../../app/lib/companion/companion_agent_full_session.dart) → [原生历史查询](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwner.kt) | `receiptLookup` 固定当前快照游标，不前插历史。只有普通上翻能扩大原生日志。旧快照过期时丢弃迟到的结果 |
 | 阅读器定位 `93929597` | [Dart 行投影](../../app/lib/ui/chat/native_chat_projection.dart) → [Android 阅读器](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeChatReader.kt) | `anchorId` 只在实时阅读窗口内有效。前插同文回复时按原消息定位，目标离开窗口后不跳到同文消息。单次快照不带编号 |
-| 分叉与命令 `789b6c18` | [主聊天](../../app/lib/state/chat_state.dart) → [原生历史查询](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt) | 先倒查已有事件。缺页时 `lookupOnly` 只读到提示词前一条，空页或断档停止分叉，不改可见历史。先收到的命令结果等到上翻加载执行记录后再配对 |
-| 消息分组 `766c9fd9` | [原生同步](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionSync.kt) → [Dart 桥](../../app/lib/state/native_session_bridge.dart) → [持久行](../../packages/dsh_client/lib/src/transcript.dart) | `messageLayout` 只含序号与类型，限本批最后 500 个事件、合计 8,192 个内容块。缺省、超限或类型不符时从原始事件解析 |
+| 分叉与命令 `789b6c18` | [主聊天](../../app/lib/state/chat_state.dart) → [原生历史查询](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt) | 先倒查已有事件。缺页时 `lookupOnly` 只读到提示词前一条，空页或断档停止分叉，不改可见历史。先收到的命令结果等到上翻加载执行记录后再配对 |
+| 消息分组 `766c9fd9` | [原生同步](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionSync.kt) → [Dart 桥](../../app/lib/state/native_session_bridge.dart) → [持久行](../../packages/dsh_client/lib/src/transcript.dart) | `messageLayout` 只含序号与类型，限本批最后 500 个事件、合计 8,192 个内容块。缺省、超限或类型不符时从原始事件解析 |
 
 表中节点均在本机集成分支。阅读器的 500 条可见文本和同步时的 500 个事件是两个独立范围，都不能代替完整历史。
 

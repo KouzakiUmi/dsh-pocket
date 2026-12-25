@@ -28,7 +28,8 @@ kotlin {
 }
 
 dependencies {
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    testImplementation(project(":core-protocol"))
+    testImplementation(libs.okhttp)
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
@@ -44,14 +45,17 @@ providers.gradleProperty("draftFlutterJar").orNull?.let { jar ->
             source(fileTree("../app/android/app/src/main/kotlin") {
                 include("**/NativeDraftPlugin.kt", "**/NativeSessionProbePlugin.kt", "**/NativeSessionPlugin.kt", "**/NativeDiffPlugin.kt", "**/NativeChatPlugin.kt")
             })
+            source(file("core-protocol/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionPeer.kt"))
             source(fileTree("../tooling/draft-replay") { include("**/*.kt") })
         }
     }
     dependencies { testImplementation(files(jar)) }
     tasks.register("draftBridgeClasspath") {
         val classes = tasks.named<Test>("testDebugUnitTest").get().classpath
-        dependsOn(classes)
+        val replay = project(":core-protocol").layout.buildDirectory.file("protocol-replay.classpath")
+        dependsOn(classes, ":core-protocol:protocolReplayClasspath")
+        inputs.file(replay)
         val output = layout.buildDirectory.file("draft-bridge.classpath")
-        doLast { output.get().asFile.writeText(classes.asPath) }
+        doLast { output.get().asFile.writeText(classes.asPath + File.pathSeparator + replay.get().asFile.readText()) }
     }
 }

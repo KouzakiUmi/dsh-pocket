@@ -67,7 +67,7 @@ git log -5 --oneline
 
 ## 已完成的底层链路
 
-从开发分支的 `native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/` 进入。以下约定决定了 Android 接线时如何处理连接、界面和会话的生命周期。
+从开发分支的 `native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/` 进入。以下约定决定了 Android 接线时如何处理连接、界面和会话的生命周期。
 
 - `SessionTransport` 对应一个宿主。它通过 OkHttp 打开 `/api/remote.mux`，按需请求 `/api/session/page`。调用方提供与该宿主匹配的 Cookie。握手或补页遇到 401、403 时暂停整条连接，凭据更新后调用 `resume`。目前只测过临时凭据，登录和凭据存储仍由应用负责。
 - `SessionMux` 让多个会话共用一次 `$events` 握手。`SessionWatch` 只管理自身订阅。退出单个会话调用 `cancel(watch)`，只有连接拥有者才能关闭整个传输。补页返回 404 或明确的永久拒绝时只停对应会话，408、429 和服务端临时错误可重试。收到有效快照会清除普通失败计数，后续连续帧才清除丢帧重试计数。
@@ -123,10 +123,10 @@ flutter test --no-pub --concurrency=2 -r expanded \
 
 ### 接线与边界
 
-- [SessionOwner](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwner.kt) 是探针专用生命周期宿主，仅接受回环地址。一次一个主机代次：同主机同会话 open 幂等；切主机先关旧传输、清空旧注册、代次加一，每代次新建 SessionWatch，绝不跨传输队列复用 watch。后台取消全部订阅但保留注册与 transcript，前台重订并由新快照修复历史。401、403 暂停后 resume 只重开仍注册会话。dispose 终态，之后合法调用 no-op、非法参数仍报错。
+- [SessionOwner](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionOwner.kt) 是探针专用生命周期宿主，仅接受回环地址。一次一个主机代次：同主机同会话 open 幂等；切主机先关旧传输、清空旧注册、代次加一，每代次新建 SessionWatch，绝不跨传输队列复用 watch。后台取消全部订阅但保留注册与 transcript，前台重订并由新快照修复历史。401、403 暂停后 resume 只重开仍注册会话。dispose 终态，之后合法调用 no-op、非法参数仍报错。
 - 发布门控两层：传输串行线程复制 cursor，主线程消费前在 owner 监视器内再查代次、订阅 epoch 与 watch 身份，过期计入 staleDrops；Dart 侧再忽略非当前代次事件。
 - [NativeSessionProbePlugin](../../app/android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeSessionProbePlugin.kt) 在主线程注册 `dsh/native/session_probe` 通道，attach 新建 owner、detach 关闭；引擎注册但启动不打开任何原生会话。正式聊天路径未改。
-- [SessionTransport](../../native/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt) 仅经批准的最小扩展：建连、补页开始、补页取消三个无内容聚合钩子（只计当前代次）；最后订阅主动取消且已 ready 时先分离 active 再 close(1000)，1 秒兜底硬取消，定时器在正常关闭、失败、dispose 时撤销；建连钩子返回后复查 closed/disposed，杜绝滞留握手。失败重连、切主机、dispose 仍硬取消。
+- [SessionTransport](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/SessionTransport.kt) 仅经批准的最小扩展：建连、补页开始、补页取消三个无内容聚合钩子（只计当前代次）；最后订阅主动取消且已 ready 时先分离 active 再 close(1000)，1 秒兜底硬取消，定时器在正常关闭、失败、dispose 时撤销；建连钩子返回后复查 closed/disposed，杜绝滞留握手。失败重连、切主机、dispose 仍硬取消。
 - [探针入口](../../app/integration_test/support/native_session_probe.dart) 按「当前主机 + 多会话」建模：两台[合成回环主机](../../app/integration_test/support/probe_session_server.dart)懒绑端口，打开/关闭会话、前后台、切主机（同名重开全部已打开会话）、延迟补页与 401 开关、恢复凭据、销毁；显示订阅/连接/补页/取消/发布/丢弃/鉴权计数与每主机连接/跟随/取消/补页计数，事件日志 50 行。凭据为合成值，不显示不记录。
 
 ### 验证与未覆盖

@@ -33,3 +33,13 @@ include(":app")
 
 include(":native")
 project(":native").projectDir = file("../../native")
+
+dependencyResolutionManagement {
+    versionCatalogs {
+        create("libs") { from(files("../../native/gradle/libs.versions.toml")) }
+    }
+}
+for (module in listOf("core-protocol", "core-platform", "core-design", "feature-shell")) {
+    include(":$module")
+    project(":$module").projectDir = file("../../native/$module")
+}

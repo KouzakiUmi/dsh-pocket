@@ -49,7 +49,9 @@ jobs:
             runtime/tests/agent-host-agy-api-keys.test.mjs runtime/tests/agent-host-claude-install.test.mjs runtime/tests/agent-host-install-group.test.mjs \
             runtime/tests/agent-permissions-hive.test.mjs runtime/tests/pocket-dsh-mode.test.mjs runtime/tests/pocket-proot-pid.test.mjs runtime/tests/boot-cache.test.mjs \
             runtime/tests/pocket-agent-uninstall.test.mjs runtime/tests/agent-peer-hub.test.mjs runtime/tests/agent-peer-pi-pending.test.mjs runtime/tests/pocket-codex-context.test.mjs
-      - name: Test standalone Kotlin module
+      - name: Check Android localization generator
+        run: python3 -I -m unittest discover -s tooling/pocket-l10n/tests
+      - name: Test standalone Kotlin modules and Compose shell
         working-directory: native
         run: |
           install -Dm644 "$GITHUB_WORKSPACE/tooling/pocket-ci-central.gradle" "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/pocket-ci-central.gradle"
@@ -61,7 +63,9 @@ jobs:
           prepare_gradle || (sleep 10 && prepare_gradle --refresh-dependencies) || (sleep 30 && prepare_gradle --refresh-dependencies)
           flutter precache --android
           ./gradlew --max-workers=2 -PdraftFlutterJar="$FLUTTER_ROOT/bin/cache/artifacts/engine/android-arm64/flutter.jar" \
-            testDebugUnitTest assembleDebug draftBridgeClasspath
+            testDebugUnitTest assembleDebug draftBridgeClasspath :core-platform:checkL10n
+          # Unqualified Gradle tasks cover the root and all feature/core subprojects.
+          python3 -I ../tooling/check_native_results.py unit
           test -s build/draft-bridge.classpath
       - name: Verify release notes and session logic
         run: |
@@ -278,7 +282,11 @@ jobs:
   settings-ui:
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/ci/pocket-')
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [legacy, compose]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -287,7 +295,7 @@ jobs:
         with:
           java-version: '17'
           distribution: temurin
-      - name: Check native settings, change viewer and phone records on Android
+      - name: Check ${{ matrix.suite }} UI on Android 11
         working-directory: native
         run: |
           install -Dm644 "$GITHUB_WORKSPACE/tooling/pocket-ci-central.gradle" "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/pocket-ci-central.gradle"
@@ -317,7 +325,14 @@ jobs:
             fi
             sleep 2
           done
-          ./gradlew --max-workers=2 connectedDebugAndroidTest \
+          if [[ "${{ matrix.suite }}" == compose ]]; then
+            ./gradlew --max-workers=2 :core-design:connectedDebugAndroidTest \
+              :core-platform:connectedDebugAndroidTest :smoke:connectedDebugAndroidTest
+            python3 -I ../tooling/check_native_results.py device
+            exit 0
+          fi
+          # Scope the old class filter to the platform runner in the root project.
+          ./gradlew --max-workers=2 :connectedDebugAndroidTest \
             -Pandroid.testInstrumentationRunnerArguments.class=io.github.kouzakiumi.dsh_pocket.nativeui.NativeScheduleWheelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeScheduleDaysTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSchedulePickerTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeChatHeaderTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeComposerKeyTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativePlusGridTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeComposerPaletteTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeCardStyleAndroidTest,io.github.kouzakiumi.dsh_pocket.nativeui.SettingsIndicatorTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeReplyPrefsPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeLanguagePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSlimModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeTableTintPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeUiModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeStartupModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeQuickPanelItemsTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeBundledFontTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeFontPickerPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeChatTextSizePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeDiffViewTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativePhoneRecordsTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeStepDetailPageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeMessageBodyTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeMessageCodeTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeMessageImageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeMessageMathTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeMessageAlertTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeMessageTableTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeMessageSelectionTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeTrajectoryPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeTurnFootnoteTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeReplyActionsTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeChangeCardTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeProcessRowTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeActionPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSessionSearchPageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsSearchPageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsPageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsRowTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeModelPickerViewTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSessionListTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeComposerEditorTest
           # A platform runner that discovers zero tests can still exit successfully.
           for method in testComposerTrayPreviewScrollRemovalQuoteAndLevels testComposerTrayRejectsMalformedModelsAndStaleRevisions \
