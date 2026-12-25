@@ -22,6 +22,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -201,9 +205,10 @@ fun HiveRoomScreen(
             state.host.sessions
         } else {
             state.host.sessions.filter { it.room == effectiveRoomId }
-                .ifEmpty { state.host.sessions }
+
         }
     }
+    val focus = LocalFocusManager.current
     val pendingAsks = remember(roomSessions) {
         roomSessions.flatMap { session -> session.asks.map { ask -> session to ask } }
     }
@@ -286,55 +291,61 @@ fun HiveRoomScreen(
             }
         }
 
-        if (state.showCanvas) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = DshSpace.gutter, vertical = DshSpace.xs)
-                    .height(160.dp)
-                    .testTag(HiveRoomTags.Canvas),
-                shape = DshThemeTokens.style.cardShape(),
-                color = DshThemeTokens.surfaces.card.effectiveFill(DshThemeTokens.surfaces.blurEnabled),
-                border = BorderStroke(DshThemeTokens.style.borderWidth, DshThemeTokens.surfaces.card.hairline),
-            ) {
-                HiveCanvas(
-                    state = canvasState,
-                    labels = canvasLabels,
-                    onSelectCell = callbacks.onSelectCell,
-                    onSelectDevice = callbacks.onSelectDevice,
+        // A room may have several blocking questions. Keep the board and its
+        // controls reachable even when all of the question cards are expanded.
+        Column(Modifier.fillMaxWidth()
+            .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.53f).dp)
+            .verticalScroll(rememberScrollState())) {
+            if (state.showCanvas) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = DshSpace.gutter, vertical = DshSpace.xs)
+                        .height(160.dp)
+                        .testTag(HiveRoomTags.Canvas),
+                    shape = DshThemeTokens.style.cardShape(),
+                    color = DshThemeTokens.surfaces.card.effectiveFill(DshThemeTokens.surfaces.blurEnabled),
+                    border = BorderStroke(DshThemeTokens.style.borderWidth, DshThemeTokens.surfaces.card.hairline),
+                ) {
+                    HiveCanvas(
+                        state = canvasState,
+                        labels = canvasLabels,
+                        onSelectCell = callbacks.onSelectCell,
+                        onSelectDevice = callbacks.onSelectDevice,
+                    )
+                }
+            }
+
+            if (roomSessions.isNotEmpty()) {
+                HiveMemberStrip(
+                    sessions = roomSessions,
+                    selectedCellId = state.selectedCellId,
+                    strings = strings,
+                    onOpenMemberChat = callbacks.onOpenMemberChat,
+                    onStopMember = callbacks.onStopMember,
                 )
             }
-        }
 
-        if (roomSessions.isNotEmpty()) {
-            HiveMemberStrip(
-                sessions = roomSessions,
-                selectedCellId = state.selectedCellId,
-                strings = strings,
-                onOpenMemberChat = callbacks.onOpenMemberChat,
-                onStopMember = callbacks.onStopMember,
-            )
-        }
-
-        if (pendingAsks.isNotEmpty()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = DshSpace.gutter, vertical = DshSpace.xs),
-                verticalArrangement = Arrangement.spacedBy(DshSpace.xs),
-            ) {
-                Text(
-                    text = strings.hiveAsksTitle,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = colors.primary,
-                )
-                for ((session, ask) in pendingAsks) {
-                    HiveAskCard(
-                        session = session,
-                        ask = ask,
-                        strings = strings,
-                        onAnswer = callbacks.onAnswerAsk,
+            if (pendingAsks.isNotEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = DshSpace.gutter, vertical = DshSpace.xs),
+                    verticalArrangement = Arrangement.spacedBy(DshSpace.xs),
+                ) {
+                    Text(
+                        text = strings.hiveAsksTitle,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.primary,
                     )
+                    for ((session, ask) in pendingAsks) {
+                        HiveAskCard(
+                            session = session,
+                            ask = ask,
+                            strings = strings,
+                            onAnswer = { answer -> focus.clearFocus(); currentCallbacks.onAnswerAsk(answer) },
+                        )
+                    }
                 }
             }
         }

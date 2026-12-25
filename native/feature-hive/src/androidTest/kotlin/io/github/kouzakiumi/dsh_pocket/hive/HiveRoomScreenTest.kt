@@ -118,9 +118,9 @@ class HiveRoomScreenTest {
         assertEquals(listOf("dsh/1"), stoppedMembers)
 
         // Answer ask via option and via free text.
-        rule.onNodeWithTag(HiveRoomTags.askOption("ask-1", "yes")).performClick()
-        rule.onNodeWithTag(HiveRoomTags.askFreeText("ask-1")).performTextInput("Custom")
-        rule.onNodeWithTag(HiveRoomTags.askSubmit("ask-1")).performClick()
+        rule.onNodeWithTag(HiveRoomTags.askOption("ask-1", "yes")).performScrollTo().performClick()
+        rule.onNodeWithTag(HiveRoomTags.askFreeText("ask-1")).performScrollTo().performTextInput("Custom")
+        rule.onNodeWithTag(HiveRoomTags.askSubmit("ask-1")).performScrollTo().performClick()
         assertEquals(
             listOf(
                 HiveRoomAskAnswer("dsh/1", "ask-1", optionId = "yes", deny = false),

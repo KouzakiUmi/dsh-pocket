@@ -63,6 +63,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -223,7 +224,13 @@ fun ChatHomeShell(
         val persistent = chatHomeSidebarFits(maxWidth.value, maxHeight.value)
         val drawerWidth = min(SidebarWidth, maxWidth - 56.dp)
         SideEffect { state.sidebarPersistent = persistent }
-        LaunchedEffect(persistent) { if (persistent) drawer.snapTo(DrawerValue.Closed) }
+        val density = LocalDensity.current
+        var previousLayout by remember { mutableStateOf(persistent to density.density) }
+        LaunchedEffect(persistent, density.density) {
+            val layout = persistent to density.density
+            if (previousLayout != layout) drawer.snapTo(DrawerValue.Closed)
+            previousLayout = layout
+        }
         // Keep the editor at the same composition position on both sides of the
         // breakpoint. Moving it between subcompositions can invalidate the slot table.
         ModalNavigationDrawer(
@@ -233,7 +240,9 @@ fun ChatHomeShell(
                 // Keep a measured drawer width while wide. A zero-width drawer loses
                 // its closed anchor and can reappear open when shrinking the window.
                 ModalDrawerSheet(Modifier.width(drawerWidth)) {
-                    if (!persistent) sidebar()
+                    if (!persistent && (drawer.isOpen || drawer.targetValue == DrawerValue.Open ||
+                        drawer.isAnimationRunning)
+                    ) sidebar()
                 }
             },
         ) {
