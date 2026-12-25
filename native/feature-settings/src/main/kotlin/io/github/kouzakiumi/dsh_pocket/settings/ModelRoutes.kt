@@ -19,6 +19,7 @@ internal data class ChannelSummary(
     val transport: String = "direct",
     val authHeader: String = "auto",
     val hasAdvancedFields: Boolean = false,
+    val hasPrivateOptions: Boolean = false,
 )
 
 internal data class ChannelGateway(val running: Boolean, val host: String, val port: Int)
@@ -59,6 +60,7 @@ internal class ModelRoutes(private val channel: AgentChannel) {
             transport = row.textField("transport") ?: "direct",
             authHeader = row.textField("authHeader") ?: "auto",
             hasAdvancedFields = advancedFields.any { it in row },
+            hasPrivateOptions = "headers" in row || "extraEnv" in row,
         )
     }
 

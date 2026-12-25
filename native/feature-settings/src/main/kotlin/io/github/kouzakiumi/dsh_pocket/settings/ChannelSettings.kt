@@ -46,6 +46,8 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelsTitle
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.webRefresh
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSocketChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelsUnsupported
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -86,6 +88,10 @@ internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, onBack: () -> Un
                 if (closeEditor) editor = false
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: DshRemoteException) {
+                error = if (e.code == "agent-backends/unknown-op" || e.code == "agent-backends/unsupported") {
+                    strings.modelChannelsUnsupported
+                } else failure
             } catch (_: Exception) {
                 // Never display a provider response or a URL that could contain a secret.
                 error = failure
@@ -130,7 +136,7 @@ internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, onBack: () -> Un
                 }
             }
         }
-        items(snapshot.rows.size, key = { snapshot.rows[it].id }) { index ->
+        items(snapshot.rows.size, key = { "row-" + snapshot.rows[it].id }) { index ->
             val row = snapshot.rows[index]
             val transportLabel = if (row.transport == "gateway") {
                 strings.channelTransportGateway

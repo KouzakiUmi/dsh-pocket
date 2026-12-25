@@ -10,6 +10,9 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonDelete
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonSave
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelRemoveBody
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRetry
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelsUnsupported
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
 import kotlinx.serialization.json.*
@@ -37,6 +40,21 @@ class ChannelSettingsTest {
         compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithTag("channel-add").performClick()
         compose.onNodeWithTag("channel-secret").assert(hasText("fixture").not())
+    }
+
+    @Test fun unsupportedHostCanBeRetriedWithoutExposingTheReply() {
+        var attempts = 0
+        show(object : AgentChannel {
+            override suspend fun request(op: String, args: JsonObject, timeout: Duration): JsonElement {
+                check(op == "channels")
+                if (++attempts == 1) throw DshRemoteException("agent-backends/unknown-op", "private reply")
+                return snapshot(channelRow())
+            }
+        })
+        compose.onNodeWithText(strings.modelChannelsUnsupported).assertExists()
+        compose.onNodeWithText("private reply").assertDoesNotExist()
+        compose.onNodeWithText(strings.commonRetry).performClick()
+        await("channel-edit-c1")
     }
 
     @Test fun listShowsChannelsTargetsAndGateway() {

@@ -38,7 +38,8 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelAuthAuto
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelAuthHeader
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelEndpointOf
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelKeyLost
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelModelsEmpty
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelEndpoints
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginConfigReadOnly
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelModelsFetch
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelNeedsAddressAndKey
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelNote
@@ -133,6 +134,9 @@ internal fun ChannelSettingsForm(
                     label = { Text(strings.commonName) },
                     singleLine = true,
                 )
+                if (old?.hasPrivateOptions == true) {
+                    Text(strings.channelEndpoints + " · " + strings.pluginConfigReadOnly)
+                }
                 for (protocol in CHANNEL_PROTOCOLS) {
                     OutlinedTextField(
                         value = endpoints[protocol].orEmpty(),
@@ -145,7 +149,7 @@ internal fun ChannelSettingsForm(
                             modelsError = null
                         },
                         modifier = Modifier.fillMaxWidth().testTag("channel-endpoint-$protocol"),
-                        enabled = !busy,
+                        enabled = !busy && old?.hasPrivateOptions != true,
                         label = { Text(strings.channelEndpointOf(protocol)) },
                         placeholder = {
                             Text(
@@ -190,6 +194,9 @@ internal fun ChannelSettingsForm(
                             val requestEndpoints = endpoints
                             val requestKey = secret
                             val requestAuth = authHeader
+                            val requestModels = models
+                            fun stillCurrent() = endpoints == requestEndpoints && secret == requestKey &&
+                                authHeader == requestAuth && models == requestModels
                             scope.launch {
                                 try {
                                     val fetched = routes.models(
@@ -197,20 +204,14 @@ internal fun ChannelSettingsForm(
                                         endpoints = requestEndpoints,
                                         key = requestKey,
                                         authHeader = requestAuth,
-                                    ).map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                                    )
                                     ensureActive()
-                                    if (endpoints == requestEndpoints && secret == requestKey && authHeader == requestAuth) {
-                                        if (fetched.isEmpty()) {
-                                            modelsError = strings.channelModelsEmpty
-                                        } else {
-                                            models = fetched.joinToString("\n")
-                                        }
-                                    }
+                                    if (stillCurrent()) models = fetched.joinToString("\n")
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (_: Exception) {
                                     // Never display a provider response or a URL that could contain a secret.
-                                    if (endpoints == requestEndpoints && secret == requestKey && authHeader == requestAuth) {
+                                    if (stillCurrent()) {
                                         modelsError = strings.modelChannelModelsManual(strings.channelProbeFailed)
                                     }
                                 } finally {
@@ -247,7 +248,7 @@ internal fun ChannelSettingsForm(
                 )
                 OutlinedTextField(
                     value = note,
-                    onValueChange = { note = it },
+                    onValueChange = { if (it.length <= 500) note = it },
                     modifier = Modifier.fillMaxWidth().testTag("channel-note"),
                     enabled = !busy,
                     label = { Text(strings.channelNote) },
