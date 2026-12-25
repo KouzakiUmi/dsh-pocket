@@ -15,6 +15,9 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.jObj
 import io.github.kouzakiumi.dsh_pocket.nativeclient.jStr
 import io.github.kouzakiumi.dsh_pocket.nativeclient.objectList
 import java.io.Closeable
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -119,7 +122,11 @@ class SessionActions internal constructor(
 internal class SessionControls(
     private val lock: Any,
     private val eligible: (String) -> Boolean,
+    private val controlRetryBaseMs: Long = DEFAULT_CONTROL_RETRY_BASE_MS,
 ) {
+    init {
+        require(controlRetryBaseMs > 0) { "controlRetryBaseMs must be positive" }
+    }
     private var clientId: String? = null
     private var sender: HttpUnary? = null
     private val active = mutableMapOf<String, SessionActions>()
@@ -132,9 +139,14 @@ internal class SessionControls(
     private val inFlight = mutableSetOf<Pair<SessionActions, String>>()
     private var streamOpener: MuxStreamOpener? = null
     private var controlStream: Closeable? = null
+    private var controlListenerToken: Any? = null
+    private var controlRetry: ScheduledFuture<*>? = null
+    private var controlRetryAttempt = 0
+    private var controlHasBaseline = false
+    private val controlCut = mutableMapOf<String, WireProjections>()
+    private val followProjections = mutableMapOf<String, WireProjections>()
     private class TimeoutWatch(val handle: Closeable, val sessionId: String, val eventId: String)
     private val timeoutStreams = mutableMapOf<Closeable, TimeoutWatch>()
-    private val continuedProjections = mutableMapOf<String, WireProjections>()
 
     fun actions(session: String): SessionActions? {
         if (session !in ready || sender == null || !eligible(session)) return null
@@ -158,7 +170,10 @@ internal class SessionControls(
         if (!keepSnapshot) ready.remove(session)
         timeoutStreams.values.filter { it.sessionId == session }.map { it.handle }.toList()
             .forEach { closeTimeoutStream(it) }
-        if (!keepSnapshot) continuedProjections.remove(session)
+        if (!keepSnapshot) {
+            controlCut.remove(session)
+            followProjections.remove(session)
+        }
         val previous = active.remove(session)
         if (previous != null) {
             running.filterValues { it === previous }.keys.forEach { it.cancel() }
@@ -169,20 +184,33 @@ internal class SessionControls(
 
     fun forget(session: String) {
         retire(session)
-        continuedProjections.remove(session)
+        controlCut.remove(session)
+        followProjections.remove(session)
         held.removeAll { it.sessionId == session }
         requests.entries.removeAll { it.value.sessionId == session }
     }
 
     fun disconnect() {
+        synchronized(lock) {
+            disconnectLocked()
+        }
+    }
+
+    private fun disconnectLocked() {
         sender = null
         clientId = null
         streamOpener = null
+        controlListenerToken = null
+        controlRetry?.cancel(false)
+        controlRetry = null
+        controlRetryAttempt = 0
         controlStream?.let { runCatching { it.close() } }
         controlStream = null
+        controlCut.clear()
+        followProjections.clear()
+        controlHasBaseline = false
         timeoutStreams.values.map { it.handle }.toList().forEach { runCatching { it.close() } }
         timeoutStreams.clear()
-        continuedProjections.clear()
         ready.clear()
         requests.clear()
         answered.clear()
@@ -199,7 +227,7 @@ internal class SessionControls(
                 clientId = event.clientId
                 sender = unary
                 streamOpener = opener
-                if (opener != null) openControlStream(opener)
+                if (opener != null) attachControlStream(opener)
             }
             is HostRequestCancelledEvent -> {
                 submitting.remove(event.eventId)
@@ -215,80 +243,132 @@ internal class SessionControls(
         }
     }
 
-    /** Seeds or updates `userQuestions` projections from a follow snapshot. */
+    /** Seeds or updates follow-snapshot projections; never opens or replaces `session/control`. */
     fun projections(session: String, projections: WireProjections) {
         synchronized(lock) {
             if (sender == null || session !in ready) return
-            val previous = continuedProjections[session]
+            val previous = followProjections[session]
             if (previous == null || projections.asOfSeq >= previous.asOfSeq) {
-                continuedProjections[session] = projections
+                followProjections[session] = projections
                 publishContinuedFor(session)
             }
         }
     }
 
-    private fun openControlStream(opener: MuxStreamOpener) {
-        val handle = opener("session/control", JSONObject(), object : MuxStreamListener {
-            override fun onItem(value: Any?) {
-                val map = value as? JSONObject ?: return
-                synchronized(lock) {
-                    if (sender == null) return
-                    when (map.optString("type")) {
-                        "baseline" -> {
-                            val blocks = jObj(jObj(map, "value"), "projections") ?: return
-                            for (key in blocks.keys()) {
-                                val block = blocks.opt(key) ?: continue
-                                val parsed = WireProjections.fromJson(block)
-                                val previous = continuedProjections[key]
-                                if (previous == null || parsed.asOfSeq >= previous.asOfSeq) {
-                                    continuedProjections[key] = parsed
-                                    publishContinuedFor(key)
+    /**
+     * Attaches one `session/control` stream on the current socket. Mirrors Dart `SessionControlHub`:
+     * an end/error detaches only the current stream, clears the cut and retries with capped exponential
+     * backoff on the same socket; `onLost` (physical socket loss) never schedules a retry because
+     * `host(null)`/`disconnect()` and the next `HostReadyEvent` own socket generation changes.
+     */
+    private fun attachControlStream(opener: MuxStreamOpener) {
+        synchronized(lock) {
+            if (sender == null || streamOpener !== opener || controlStream != null) return
+            controlRetry?.cancel(false)
+            controlRetry = null
+            controlListenerToken = null
+            val token = Any()
+            controlListenerToken = token
+            val handle = opener("session/control", JSONObject(), object : MuxStreamListener {
+                override fun onItem(value: Any?) {
+                    val map = value as? JSONObject ?: return
+                    synchronized(lock) {
+                        if (token !== controlListenerToken || sender == null) return
+                        controlRetryAttempt = 0
+                        when (map.optString("type")) {
+                            "baseline" -> {
+                                val blocks = jObj(jObj(map, "value"), "projections") ?: return
+                                // A baseline starts a fresh cut; it never merges against the previous cut.
+                                val next = HashMap<String, WireProjections>()
+                                for (key in blocks.keys()) {
+                                    val block = blocks.opt(key) ?: continue
+                                    next[key] = WireProjections.fromJson(block)
                                 }
+                                controlCut.clear()
+                                controlCut.putAll(next)
+                                controlHasBaseline = true
+                                active.keys.toList().forEach { publishContinuedFor(it) }
                             }
-                        }
-                        else -> {
-                            val sessionId = jStr(map, "sessionId") ?: return
-                            val seq = jInt(map, "seq") ?: -1
-                            val changes = jArr(map, "changes")
-                            val entries: List<Pair<String, Any?>> = if (changes != null) {
-                                objectList(changes).mapNotNull { entry ->
-                                    val name = jStr(entry, "key")?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-                                    name to entry.opt("val")
+                            else -> {
+                                // Deltas before the fresh baseline cannot seed or block a cut.
+                                if (!controlHasBaseline) return
+                                val sessionId = jStr(map, "sessionId") ?: return
+                                val seq = jInt(map, "seq") ?: -1
+                                val changes = jArr(map, "changes")
+                                val entries: List<Pair<String, Any?>> = if (changes != null) {
+                                    objectList(changes).mapNotNull { entry ->
+                                        val name = jStr(entry, "key")?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                                        name to entry.opt("val")
+                                    }
+                                } else {
+                                    val name = jStr(map, "key")?.takeIf { it.isNotEmpty() } ?: return
+                                    listOf(name to map.opt("value"))
                                 }
-                            } else {
-                                val name = jStr(map, "key")?.takeIf { it.isNotEmpty() } ?: return
-                                listOf(name to map.opt("value"))
+                                if (entries.isEmpty()) return
+                                var next = controlCut[sessionId] ?: WireProjections(-1, JSONObject(), null)
+                                for ((name, value) in entries) next = next.withValue(name, value, seq)
+                                controlCut[sessionId] = next
+                                publishContinuedFor(sessionId)
                             }
-                            if (entries.isEmpty()) return
-                            var next = continuedProjections[sessionId] ?: WireProjections(-1, JSONObject(), null)
-                            for ((name, value) in entries) next = next.withValue(name, value, seq)
-                            continuedProjections[sessionId] = next
-                            publishContinuedFor(sessionId)
                         }
                     }
                 }
-            }
 
-            override fun onEnd() {
-                synchronized(lock) { controlStream = null }
-            }
+                override fun onEnd() = onControlDetached(token, opener, retry = true)
 
-            override fun onError() {
-                // Socket failure also reaches host(null) -> disconnect().
-                synchronized(lock) { controlStream = null }
-            }
+                override fun onError() = onControlDetached(token, opener, retry = true)
 
-            override fun onLost() {
-                synchronized(lock) { controlStream = null }
+                override fun onLost() = onControlDetached(token, opener, retry = false)
+            })
+            if (token === controlListenerToken && sender != null) controlStream = handle
+            else runCatching { handle.close() }
+        }
+    }
+
+    private fun onControlDetached(token: Any, opener: MuxStreamOpener, retry: Boolean) {
+        synchronized(lock) {
+            if (token !== controlListenerToken) return
+            controlListenerToken = null
+            val previous = controlStream
+            controlStream = null
+            previous?.let { runCatching { it.close() } }
+            controlCut.clear()
+            controlHasBaseline = false
+            active.keys.toList().forEach { publishContinuedFor(it) }
+            if (retry && sender != null && streamOpener === opener) scheduleControlRetryLocked(opener)
+        }
+    }
+
+    private fun scheduleControlRetryLocked(opener: MuxStreamOpener) {
+        if (controlRetry != null || controlStream != null || sender == null || streamOpener !== opener) return
+        val shift = controlRetryAttempt.coerceIn(0, 4)
+        controlRetryAttempt++
+        val delayMs = (controlRetryBaseMs * (1L shl shift)).coerceAtMost(60_000L)
+        controlRetry = CONTROL_RETRY_EXECUTOR.schedule({
+            synchronized(lock) {
+                controlRetry = null
+                // Still the same socket and no stream attached in the meantime: never open a duplicate.
+                if (sender == null || streamOpener !== opener || controlStream != null) return@synchronized
+                attachControlStream(opener)
             }
-        })
-        controlStream = handle
+        }, delayMs, TimeUnit.MILLISECONDS)
     }
 
     private fun publishContinuedFor(session: String) {
         val action = active[session] ?: return
-        val raw = continuedProjections[session]?.let { jObj(it.values, "userQuestions") }
+        val effective = controlCut[session] ?: followProjections[session]
+        val raw = effective?.let { jObj(it.values, "userQuestions") }
         action.publishContinued(ContinuedQuestion.fromProjection(session, raw))
+    }
+
+    companion object {
+        internal const val DEFAULT_CONTROL_RETRY_BASE_MS: Long = 250L
+        private val CONTROL_RETRY_EXECUTOR = ScheduledThreadPoolExecutor(1) { task ->
+            Thread(task, "session-control-retry").apply { isDaemon = true }
+        }.apply {
+            removeOnCancelPolicy = true
+            setExecuteExistingDelayedTasksAfterShutdownPolicy(false)
+        }
     }
 
     fun watchTimeout(actions: SessionActions, ticket: PendingHostRequest, listener: QuestionTimeoutListener): Closeable? {

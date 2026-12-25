@@ -87,19 +87,28 @@ class NativeChatSessionTest {
         }
     }
 
-    @Test(timeout = 30_000) fun sameUrlNewBindingRetiresOldPendingWatchAndLatePromptReply() = runBlocking {
+    private fun openedOwnerBinding(chat: NativeChatSession): Int? {
+        val ownerField = NativeChatSession::class.java.getDeclaredField("owner").apply { isAccessible = true }
+        val owner = ownerField.get(chat)
+        val bindingField = SessionOwner::class.java.getDeclaredField("binding").apply { isAccessible = true }
+        return bindingField.get(owner) as? Int
+    }
+
+    @Test(timeout = 30_000) fun sameUrlCloseAndNewBindingRetireOldPendingWatchAndLatePromptReply() = runBlocking {
         assertTrue(runCatching { NativeChatSession("s", "http://127.0.0.1:1/", "c=1", binding = 0) { true } }
             .exceptionOrNull() is IllegalArgumentException)
         MockWebServer().use { server ->
             // Separate queues for mux upgrades and unary RPCs so the in-flight old prompt never
-            // steals the next WS upgrade response and its late 200 arrives strictly after rebind.
+            // steals the next WS upgrade response and its late 200 arrives after close + new open.
             val upgrades = java.util.concurrent.LinkedBlockingQueue<PeerSocket>()
             val unary = java.util.concurrent.LinkedBlockingQueue<MockResponse>()
+            val promptRequests = java.util.concurrent.atomic.AtomicInteger()
             server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
                 override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse =
                     if (request.path.orEmpty().endsWith("/api/remote.mux")) {
                         MockResponse().withWebSocketUpgrade(checkNotNull(upgrades.poll(5, TimeUnit.SECONDS)))
                     } else {
+                        if (request.path.orEmpty().endsWith("/api/session/prompt")) promptRequests.incrementAndGet()
                         unary.poll(5, TimeUnit.SECONDS) ?: error("missing unary response")
                     }
             }
@@ -107,7 +116,9 @@ class NativeChatSessionTest {
             fun newPeer(): PeerSocket = PeerSocket().also { upgrades.offer(it) }
 
             val peer1 = newPeer()
-            NativeChatSession("s", server.url("/").toString(), "cookie=old", binding = 4) { it == "s" }.use { chat ->
+            val chat1 = NativeChatSession("s", server.url("/").toString(), "cookie=old", binding = 4) { it == "s" }
+            var chat2: NativeChatSession? = null
+            try {
                 val ws1 = withContext(Dispatchers.IO) { checkNotNull(server.takeRequest(5, TimeUnit.SECONDS)) }
                 assertEquals("cookie=old", ws1.getHeader("Cookie"))
                 val eventsId1 = peer1.openFrame("\$events").getString("streamId")
@@ -115,9 +126,10 @@ class NativeChatSessionTest {
                 peer1.send(eventsId1, JSONObject().put("type", "ready").put("clientId", "client-1"))
                 peer1.send(followId1, JSONObject().put("type", "snapshot").put("header", JSONObject().put("id", "s"))
                     .put("cursor", 1).put("records", JSONArray().put(message(1, "hello"))))
-                val first = withTimeout(5_000) { chat.state.first { it.phase == NativeChatFrame.Phase.READY && it.actions != null } }
+                val first = withTimeout(5_000) { chat1.state.first { it.phase == NativeChatFrame.Phase.READY && it.actions != null } }
                 val oldActions = checkNotNull(first.actions)
-                assertEquals(4, chat.currentBinding())
+                // Real SessionOwner field proves owner.open received the constructor binding (not hardcoded 1).
+                assertEquals(4, openedOwnerBinding(chat1))
 
                 val questionBody = JSONObject()
                     .put("questions", JSONArray().put(JSONObject().put("id", "q1").put("question", "Pick")
@@ -136,18 +148,13 @@ class NativeChatSessionTest {
                     override fun onError() { seen.add("error") }
                 }
                 checkNotNull(oldActions.watchQuestionTimeout(oldTicket, listener))
-                peer1.openFrame("session/control")
                 val watchOpen = peer1.openFrame("userQuestions/watchTimeout")
                 val watchStreamId = watchOpen.getString("streamId")
                 assertEquals("to-old", watchOpen.getJSONObject("payload").getJSONObject("args").getString("id"))
                 peer1.send(watchStreamId, JSONObject().put("remainingMs", 8_000))
                 awaitCondition { "ms:8000" in seen }
 
-                // Same binding on the same URL is not a host switch and keeps the holder.
-                chat.rebind(4, nextCookie = "cookie-ignored")
-                assertSame(oldActions, chat.state.value.actions)
-
-                // Prompt stays blocked on the server while identity switches on the same URL.
+                // Prompt stays blocked on the server while identity switches on the same URL via close + new.
                 val late = async(start = CoroutineStart.UNDISPATCHED) {
                     runCatching { oldActions.commands.prompt("old", requestId = "req-old") }
                 }
@@ -155,11 +162,16 @@ class NativeChatSessionTest {
                 assertEquals("/api/session/prompt", promptHttp.path)
                 val rpcId = JSONObject(promptHttp.body.readUtf8()).getString("rpcId")
 
+                chat1.close()
+                assertEquals(NativeChatFrame.Phase.CLOSED, chat1.state.value.phase)
+                assertNull(chat1.state.value.actions)
+                assertTrue(oldActions.pending.value.isEmpty())
+                assertNull(openedOwnerBinding(chat1))
+
                 val peer2 = newPeer()
-                chat.rebind(9, nextCookie = "cookie=new")
-                assertEquals(9, chat.currentBinding())
-                assertEquals(NativeChatFrame.Phase.RECONNECTING, chat.state.value.phase)
-                assertNull(chat.state.value.actions)
+                val nextChat = NativeChatSession("s", server.url("/").toString(), "cookie=new", binding = 9) { it == "s" }
+                chat2 = nextChat
+                assertEquals(9, openedOwnerBinding(nextChat))
                 val ws2 = withContext(Dispatchers.IO) { checkNotNull(server.takeRequest(5, TimeUnit.SECONDS)) }
                 assertEquals("cookie=new", ws2.getHeader("Cookie"))
                 val eventsId2 = peer2.openFrame("\$events").getString("streamId")
@@ -168,21 +180,59 @@ class NativeChatSessionTest {
                 peer2.send(followId2, JSONObject().put("type", "snapshot").put("header", JSONObject().put("id", "s"))
                     .put("cursor", 1).put("records", JSONArray().put(message(1, "hello"))))
                 val next = withTimeout(5_000) {
-                    chat.state.first { it.phase == NativeChatFrame.Phase.READY && it.actions != null && it.actions !== oldActions }
+                    nextChat.state.first { it.phase == NativeChatFrame.Phase.READY && it.actions != null && it.actions !== oldActions }
                 }
                 val newActions = checkNotNull(next.actions)
 
-                // Deliver the late 200 only after the new binding is live.
+                // Same eventId redelivered on the new socket creates a new ticket object; old ticket is unusable.
+                peer2.send(eventsId2, JSONObject().put("type", "waterfall").put("eventId", "ev-old")
+                    .put("agentId", "s").put("event", "user-questions/request").put("request", questionBody))
+                val newTicket = withTimeout(5_000) {
+                    newActions.pending.first { list -> list.any { it.eventId == "ev-old" } }.single { it.eventId == "ev-old" }
+                }
+                assertNotSame(oldTicket, newTicket)
+
+                // Deliver the late 200 only after the new identity is live.
                 unary.offer(MockResponse().setBody(JSONObject().put("type", "server-response").put("rpcId", rpcId)
                     .put("result", JSONObject().put("ok", true).put("value", JSONObject())).toString()))
                 assertTrue(late.await().exceptionOrNull() is RetiredSessionOperation)
+                assertEquals(1, promptRequests.get())
 
                 assertTrue(oldActions.pending.value.isEmpty())
-                assertTrue(newActions.pending.value.isEmpty())
+                assertEquals(listOf(newTicket), newActions.pending.value)
                 assertTrue(runCatching { oldActions.commands.cancel() }.exceptionOrNull() is RetiredSessionOperation)
                 assertTrue(runCatching { oldActions.watchQuestionTimeout(oldTicket, listener) }
                     .exceptionOrNull() is RetiredSessionOperation)
                 assertNull(newActions.watchQuestionTimeout(oldTicket, listener))
+                assertEquals(NativeChatFrame.Phase.READY, nextChat.state.value.phase)
+                assertSame(newActions, nextChat.state.value.actions)
+            } finally {
+                chat2?.close()
+                chat1.close()
+            }
+        }
+    }
+
+    @Test(timeout = 30_000) fun sessionOwnerSameBindingNewCookieIsIgnoredCounterexample() = runBlocking {
+        // Counterexample: SessionOwner.open ignores a changed cookie under the same binding. Therefore
+        // callers must never rely on a same-binding in-place cookie update; SessionBindings allocates a
+        // fresh binding for a changed cookie and Conversation close/new rebuilds the holder.
+        MockWebServer().use { server ->
+            val peer = SessionPeer(server)
+            val owner = SessionOwner.interactive({ true }, {})
+            try {
+                val life = owner.attach().lifetime
+                owner.open(life, 7, server.url("/").toString(), null, "cookie=old", "s")
+                peer.ready()
+                val ws = withContext(Dispatchers.IO) { checkNotNull(server.takeRequest(5, TimeUnit.SECONDS)) }
+                assertEquals("cookie=old", ws.getHeader("Cookie"))
+                val connections = owner.stats()["connections"]
+                assertEquals(SessionOwner.Opened(1, 2), owner.open(life, 7, server.url("/").toString(), null, "cookie=new", "s"))
+                assertEquals(1, owner.stats()["connections"])
+                assertEquals(connections, owner.stats()["connections"])
+                assertEquals(1, server.requestCount)
+            } finally {
+                owner.close()
             }
         }
     }

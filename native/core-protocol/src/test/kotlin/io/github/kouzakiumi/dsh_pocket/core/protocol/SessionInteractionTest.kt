@@ -20,11 +20,15 @@ import org.junit.Test
 
 /** The same socket carries the ready handshake, follow, approvals and questions. */
 class SessionInteractionTest {
-    private class Host : Closeable {
+    private class Host(
+        controlRetryBaseMs: Long = SessionControls.DEFAULT_CONTROL_RETRY_BASE_MS,
+    ) : Closeable {
         val server = MockWebServer()
         private val publications = LinkedBlockingQueue<SessionOwner.Published>()
         var eligible = true
-        val owner = SessionOwner.interactive({ eligible }, { publications.add(it) })
+        val owner = SessionOwner.interactive(
+            { eligible }, { publications.add(it) }, controlRetryBaseMs = controlRetryBaseMs,
+        )
         val life = owner.attach().lifetime
         private var registration = 0
         private lateinit var peer: SessionPeer
@@ -555,6 +559,103 @@ class SessionInteractionTest {
             assertEquals(before + 1, host.server.requestCount)
             host.snapshot()
             assertNotSame(actions, host.actions())
+        }
+    }
+
+    @Test(timeout = 30_000) fun sessionControlErrorAndEndClearCutAndReopenWithBackoffOnSameSocket() = runBlocking {
+        Host(controlRetryBaseMs = 600L).use { host ->
+            host.connect("client")
+            host.snapshot()
+            val actions = checkNotNull(host.actions())
+            val connections = host.owner.stats()["connections"]
+
+            fun continuedItem(callId: String) = JSONObject()
+                .put("callId", callId).put("state", "continued")
+                .put("questions", JSONArray().put(JSONObject().put("id", "q1").put("question", "Pick?")
+                    .put("options", JSONArray().put(JSONObject().put("label", "A")).put(JSONObject().put("label", "B")))))
+
+            fun view(vararg ids: String) = JSONObject()
+                .put("active", JSONArray().apply { ids.forEach { put(continuedItem(it)) } })
+                .put("settled", JSONArray())
+
+            fun baseline(seq: Int, vararg ids: String) = JSONObject()
+                .put("type", "baseline")
+                .put("value", JSONObject().put("projections", JSONObject().put("s",
+                    JSONObject().put("asOfSeq", seq).put("values", JSONObject().put("userQuestions", view(*ids))))))
+
+            fun delta(seq: Int, vararg ids: String) = JSONObject()
+                .put("type", "projection").put("sessionId", "s").put("seq", seq)
+                .put("changes", JSONArray().put(JSONObject().put("key", "userQuestions").put("val", view(*ids))))
+
+            val open1 = host.nextWs()
+            assertEquals("session/control", open1.getString("endpoint"))
+            assertEquals(0, open1.getJSONObject("payload").getJSONObject("args").length())
+            val control1 = open1.getString("streamId")
+            assertEquals(1, host.peerOpenFrames("session/control").size)
+
+            host.sendWs(control1, baseline(10, "c-old"))
+            host.sendWs(control1, delta(11, "c-old", "c-delta"))
+            withTimeout(5_000) {
+                actions.continuedQuestions.first { list -> list.map { it.callId } == listOf("c-old", "c-delta") }
+            }
+
+            // Ordinary stream error detaches and clears the cut, then backs off before reopening.
+            host.errorWs(control1)
+            withTimeout(5_000) { actions.continuedQuestions.first { it.isEmpty() } }
+            host.sendWs(control1, delta(12, "c-zombie")) // late frame on the dead stream is ignored
+            val afterCutLoss = System.nanoTime()
+            val open2 = host.nextWs()
+            val backoffMs = (System.nanoTime() - afterCutLoss) / 1_000_000L
+            assertTrue("control retry must wait backoff, was ${backoffMs}ms", backoffMs >= 400L)
+            assertEquals("session/control", open2.getString("endpoint"))
+            val control2 = open2.getString("streamId")
+            assertNotEquals(control1, control2)
+            assertEquals(2, host.peerOpenFrames("session/control").size)
+            assertEquals(1, host.peerOpenFrames("session/follow").size)
+            assertEquals(connections, host.owner.stats()["connections"])
+            assertSame(actions, host.actions())
+
+            // A pre-baseline delta on the new stream cannot seed or block the fresh cut.
+            host.sendWs(control2, delta(12, "c-zombie"))
+            kotlinx.coroutines.delay(150)
+            assertTrue(actions.continuedQuestions.value.isEmpty())
+
+            // Fresh baseline has a lower asOfSeq than the old cut (5 < 10) and still replaces it.
+            host.sendWs(control2, baseline(5, "c-new"))
+            withTimeout(5_000) {
+                actions.continuedQuestions.first { list -> list.map { it.callId } == listOf("c-new") }
+            }
+
+            // Normal `end` is also retryable on the same socket and clears its cut before reseeding.
+            host.endWs(control2)
+            withTimeout(5_000) { actions.continuedQuestions.first { it.isEmpty() } }
+            val open3 = host.nextWs()
+            assertEquals("session/control", open3.getString("endpoint"))
+            val control3 = open3.getString("streamId")
+            assertNotEquals(control2, control3)
+            assertEquals(3, host.peerOpenFrames("session/control").size)
+            assertEquals(1, host.peerOpenFrames("session/follow").size)
+            assertEquals(connections, host.owner.stats()["connections"])
+            assertEquals(1, host.server.requestCount) // no HTTP seed/retry and no new socket
+
+            host.sendWs(control3, baseline(6, "c-final"))
+            withTimeout(5_000) {
+                actions.continuedQuestions.first { list -> list.map { it.callId } == listOf("c-final") }
+            }
+
+            // Waterfall interactions on the same connection survive control stream retries.
+            host.pushQuestion("wf-after-control", JSONObject().put("questions", JSONArray().put(
+                JSONObject().put("id", "q").put("question", "Still alive?"))))
+            pending(actions, "wf-after-control")
+            assertSame(actions, host.actions())
+
+            // Switching binding/socket cancels control retries; no leftover retry duplicates the new open.
+            host.connect("client-2", binding = 2)
+            val socket2Control = host.nextWs()
+            assertEquals("session/control", socket2Control.getString("endpoint"))
+            kotlinx.coroutines.delay(700)
+            assertEquals(1, host.peerOpenFrames("session/control").size)
+            assertEquals(1, host.peerOpenFrames("session/follow").size)
         }
     }
 }

@@ -206,6 +206,41 @@ class ChatHostModelTest {
         assertTrue(bindings.of(Any(), null) > 0)
     }
 
+    @Test fun sessionBindingsFailClosedAtIntMaxInsteadOfWrappingToExistingId() {
+        assertEquals(1, SessionBindings().of(Any(), "cookie=seed"))
+        val bindings = SessionBindings()
+        val nextIdField = SessionBindings::class.java.getDeclaredField("nextId").apply { isAccessible = true }
+        val identityField = SessionBindings::class.java.getDeclaredField("identity").apply { isAccessible = true }
+        val cookieField = SessionBindings::class.java.getDeclaredField("cookie").apply { isAccessible = true }
+        val current = Any()
+        nextIdField.setInt(bindings, Int.MAX_VALUE)
+        identityField.set(bindings, current)
+        cookieField.set(bindings, "cookie=a")
+
+        // Repeat lookup of an already-issued identity + cookie needs no allocation and still works.
+        assertEquals(Int.MAX_VALUE, bindings.of(current, "cookie=a"))
+
+        // New identity or new credential at Int.MAX_VALUE must fail closed, never wrap to 1.
+        assertTrue(runCatching { bindings.of(Any(), "cookie=a") }.exceptionOrNull() is IllegalStateException)
+        assertTrue(runCatching { bindings.of(current, "cookie=b") }.exceptionOrNull() is IllegalStateException)
+
+        // Failed allocations leave counter, identity and cookie untouched (no collision with binding 1).
+        assertEquals(Int.MAX_VALUE, nextIdField.getInt(bindings))
+        assertSame(current, identityField.get(bindings))
+        assertEquals("cookie=a", cookieField.get(bindings))
+        assertEquals(Int.MAX_VALUE, bindings.of(current, "cookie=a"))
+    }
+
+    @Test fun cookieChangeAllocatesNewBindingSoHolderNeverIgnoresCredentialOnSameUrl() {
+        val bindings = SessionBindings()
+        val identity = Any()
+        val oldBinding = bindings.of(identity, "cookie=old")
+        val newBinding = bindings.of(identity, "cookie=new")
+        assertNotEquals(oldBinding, newBinding)
+        assertEquals(oldBinding, bindings.of(identity, "cookie=old"))
+        assertTrue(newBinding > oldBinding)
+    }
+
     private class ShellPeer : WebSocketListener() {
         @Volatile private var socket: WebSocket? = null
         @Volatile private var eventsStreamId: String? = null

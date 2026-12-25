@@ -27,12 +27,14 @@ class NativeChatFrame internal constructor(
  * One native-only chat. The caller retires the previous selection before opening another.
  * [eligible] must verify the engine binding and the main-session route on every dispatch.
  * Never create one alongside a Flutter follow for the same session.
+ * Host or cookie changes are handled by [close] and a new instance (new [binding]) rather than
+ * mutating the binding in place; [SessionOwner.open] ignores a new cookie under the same binding.
  */
 class NativeChatSession(
     private val session: String,
-    private val baseUrl: String,
-    private var cookie: String,
-    private var hostHeader: String? = null,
+    baseUrl: String,
+    cookie: String,
+    hostHeader: String? = null,
     binding: Int = 1,
     eligible: (String) -> Boolean,
 ) : Closeable {
@@ -50,7 +52,6 @@ class NativeChatSession(
     private val life = owner.attach().lifetime
     private var closed = false
     private var background = false
-    @Volatile private var binding = binding
 
     init {
         require(binding > 0) { "binding must be positive" }
@@ -66,36 +67,6 @@ class NativeChatSession(
             throw failure
         }
     }
-
-    internal fun currentBinding(): Int = binding
-
-    /**
-     * Re-opens on the same URL with a new Host/engine binding or credential. A changed binding
-     * switches transport generation, retiring old actions, pending requests and late replies.
-     */
-    fun rebind(nextBinding: Int, nextCookie: String = cookie, nextHostHeader: String? = hostHeader) =
-        synchronized(owner) {
-            require(nextBinding > 0) { "binding must be positive" }
-            if (closed) return@synchronized
-            if (nextBinding == binding && nextHostHeader == hostHeader) return@synchronized
-            val previousBinding = binding
-            val previousCookie = cookie
-            val previousHeader = hostHeader
-            binding = nextBinding
-            cookie = nextCookie
-            hostHeader = nextHostHeader
-            try {
-                owner.open(life, nextBinding, baseUrl, nextHostHeader, nextCookie, session)
-                if (!background && (nextBinding != previousBinding || nextHostHeader != previousHeader)) {
-                    unavailable(NativeChatFrame.Phase.RECONNECTING)
-                }
-            } catch (failure: Exception) {
-                binding = previousBinding
-                cookie = previousCookie
-                hostHeader = previousHeader
-                throw failure
-            }
-        }
 
     private fun unavailable(phase: NativeChatFrame.Phase) {
         if (!closed) frames.value = frames.value.unavailable(phase)

@@ -542,7 +542,9 @@ internal class SessionBindings {
     @Synchronized
     fun of(hostIdentity: Any, hostCookie: String?): Int {
         if (nextId == 0 || hostIdentity !== identity || hostCookie != cookie) {
-            nextId = if (nextId == Int.MAX_VALUE) 1 else nextId + 1
+            // Fail closed at Int.MAX_VALUE: wrapping to 1 would reuse an already-issued binding ID.
+            check(nextId < Int.MAX_VALUE) { "Native binding id space exhausted" }
+            nextId++
             identity = hostIdentity
             cookie = hostCookie
         }

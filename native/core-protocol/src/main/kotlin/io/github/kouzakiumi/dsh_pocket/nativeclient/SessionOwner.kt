@@ -658,10 +658,11 @@ class SessionOwner(
             onAuthRequired: (Int, Int) -> Unit = { _, _ -> },
             onStopped: (Stopped) -> Unit = {},
             loopbackOnly: Boolean = true,
+            controlRetryBaseMs: Long = SessionControls.DEFAULT_CONTROL_RETRY_BASE_MS,
         ): SessionOwner = SessionOwner(
             onPublish = onPublish, onAuthRequired = onAuthRequired,
             onStopped = onStopped, loopbackOnly = loopbackOnly,
-        ).also { it.controls = SessionControls(it, eligible) }
+        ).also { it.controls = SessionControls(it, eligible, controlRetryBaseMs) }
 
         private val LOOPBACK = setOf("127.0.0.1", "::1", "localhost")
     }
