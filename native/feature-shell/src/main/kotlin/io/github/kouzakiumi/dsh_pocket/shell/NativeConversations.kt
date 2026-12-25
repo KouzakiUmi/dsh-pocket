@@ -13,7 +13,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import kotlinx.serialization.Serializable
+import io.github.kouzakiumi.dsh_pocket.hive.HiveRoute
+import io.github.kouzakiumi.dsh_pocket.settings.SessionLibrary
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.kouzakiumi.dsh_pocket.chat.*
@@ -24,17 +32,45 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatFrame.Phase
 import java.net.URI
 
+@Serializable private object ChatListRoute
+@Serializable private object RoomsRoute
+@Serializable private object LibraryRoute
+
 @Composable
 internal fun NativeConversations(strings: L10n, onSettings: () -> Unit, model: ChatHostModel = viewModel()) {
-    LifecycleStartEffect(model) {
-        model.foreground(true)
-        onStopOrDispose { model.foreground(false) }
-    }
-    Surface(Modifier.fillMaxSize()) {
-        if (!model.connected) {
-            LocalSignIn(model, strings)
-            return@Surface
+    val carrier = model.carrier
+    if (carrier == null) {
+        LifecycleStartEffect(model) {
+            model.foreground(true)
+            onStopOrDispose { model.foreground(false) }
         }
+        Surface(Modifier.fillMaxSize()) { LocalSignIn(model, strings) }
+        return
+    }
+    val nav = rememberNavController()
+    val back: () -> Unit = { nav.popBackStack() }
+    NavHost(nav, startDestination = ChatListRoute,
+        enterTransition = { EnterTransition.None }, exitTransition = { ExitTransition.None }) {
+        composable<ChatListRoute> {
+            LifecycleStartEffect(model) {
+                model.foreground(true)
+                onStopOrDispose { model.foreground(false) }
+            }
+            ChatListContent(model, strings, onSettings) { route ->
+                model.foreground(false)
+                nav.navigate(route) { launchSingleTop = true }
+            }
+        }
+        composable<RoomsRoute> { HiveRoute(carrier, strings, back) }
+        composable<LibraryRoute> {
+            SessionLibrary(carrier, strings, back, { id -> model.requestSession(id); back() })
+        }
+    }
+}
+
+@Composable
+private fun ChatListContent(model: ChatHostModel, strings: L10n, onSettings: () -> Unit, navigate: (Any) -> Unit) {
+    Surface(Modifier.fillMaxSize()) {
         val workspace = model.workspace
         val chat = model.selection
         val shell = rememberChatHomeShellState()
@@ -61,6 +97,18 @@ internal fun NativeConversations(strings: L10n, onSettings: () -> Unit, model: C
                     TextButton(onClick = model::disconnect, modifier = Modifier.testTag("disconnect")) {
                         Text(strings.commonClose)
                     }
+                    Box {
+                        var expanded by remember { mutableStateOf(false) }
+                        TextButton(onClick = { expanded = true }, modifier = Modifier.testTag("chat-tools")) {
+                            Text(strings.commonMore)
+                        }
+                        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+                            DropdownMenuItem(text = { Text(strings.shellSearchChats) },
+                                onClick = { expanded = false; navigate(LibraryRoute) }, modifier = Modifier.testTag("open-library"))
+                            DropdownMenuItem(text = { Text(strings.hiveTitle) },
+                                onClick = { expanded = false; navigate(RoomsRoute) }, modifier = Modifier.testTag("open-hive"))
+                        }
+                    }
                     if (model.status == ChatHomeStatus.Failed) {
                         TextButton(onClick = model::refresh) { Text(strings.shellChatsLoadFailed + " · " + strings.commonRetry) }
                     } else if (model.workspaceFailed) {
@@ -68,7 +116,7 @@ internal fun NativeConversations(strings: L10n, onSettings: () -> Unit, model: C
                     } else if (model.status == ChatHomeStatus.Loading) {
                         CircularProgressIndicator(Modifier.padding(12.dp).size(22.dp))
                     } else {
-                        TextButton(onClick = model::refresh) { Text(strings.commonRetry) }
+                        TextButton(onClick = model::refresh) { Text(strings.webRefresh) }
                     }
                 }
                 if (chat == null) {

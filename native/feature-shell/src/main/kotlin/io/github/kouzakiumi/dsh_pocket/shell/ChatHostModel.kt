@@ -25,6 +25,13 @@ internal class ChatHostModel : ViewModel() {
     private var directoryTask: Job? = null
     private var workspaceTask: Job? = null
     private var visible = false
+    val carrier: DshCarrier? get() = host?.carrier
+    private var requestedSession: String? = null
+
+    fun requestSession(id: String) {
+        requestedSession = id
+    }
+
     val connected get() = host != null
     var connecting by mutableStateOf(false)
         private set
@@ -85,6 +92,7 @@ internal class ChatHostModel : ViewModel() {
         selection = null
         val previous = host
         host = null
+        requestedSession = null
         workspace = null
         workspaceFailed = false
         sessions = emptyList()
@@ -106,7 +114,14 @@ internal class ChatHostModel : ViewModel() {
             try {
                 workspaceFeed(source.carrier).collect {
                     ensureActive()
-                    if (source === host && visible) workspace = it
+                    if (source === host && visible) {
+                        workspace = it
+                        val current = selection
+                        if (current != null && current.id in it.archivedIds) {
+                            current.close()
+                            selection = null
+                        }
+                    }
                 }
                 workspaceFailed = true
             } catch (e: CancellationException) {
@@ -149,7 +164,12 @@ internal class ChatHostModel : ViewModel() {
                 if (source !== host || !visible) return@launch
                 sessions = rows
                 status = ChatHomeStatus.Ready
-                if (created != null && original === selection) open(created)
+                val target = created ?: requestedSession
+                requestedSession = null
+                if (target != null && original === selection && rows.any { it.sessionId == target }) {
+                    // A library restore may precede the next workspace baseline.
+                    if (target != selection?.id) select(target)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {

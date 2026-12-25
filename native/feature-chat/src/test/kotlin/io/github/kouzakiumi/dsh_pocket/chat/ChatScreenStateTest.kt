@@ -58,7 +58,7 @@ class ChatScreenStateTest {
             UserQuestionRequest(
                 eventId = eventId,
                 sessionId = "s1",
-                questions = listOf(UserQuestion(id = "q1", header = "H", prompt = "Pick", options = emptyList(), multiSelect = false)),
+                questions = listOf(UserQuestion(id = "q1", header = "H", question = "Pick", options = emptyList(), multiSelect = false)),
                 raw = JSONObject(),
             ),
         ),
