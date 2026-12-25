@@ -82,16 +82,25 @@ class _NativePhoneSkillScriptPageState extends ConsumerState<NativePhoneSkillScr
 
   bool _baseCurrent(_ScriptTicket ticket) => _owns(ticket) && ModalRoute.of(context)?.isActive == true;
 
-  bool _snapshotCurrent(_ScriptTicket ticket, {bool requireRoute = true}) =>
-      _baseCurrent(ticket) &&
-      identical(ref.read(phoneSkillDetailProvider(widget.name)), ticket.detail) &&
-      identical(ref.read(phoneSkillsProvider), ticket.listing) &&
-      (!requireRoute || ModalRoute.of(context)?.isCurrent == true);
+  bool _pageCurrent(_ScriptTicket ticket) => _baseCurrent(ticket) && ModalRoute.of(context)?.isCurrent == true;
 
-  bool _rowCurrent(_ScriptTicket ticket) => _snapshotCurrent(ticket);
+  bool _snapshotCurrent(_ScriptTicket ticket) =>
+      _pageCurrent(ticket) &&
+      identical(ref.read(phoneSkillDetailProvider(widget.name)), ticket.detail) &&
+      identical(ref.read(phoneSkillsProvider), ticket.listing);
+
+  bool _rowCurrent(_ScriptTicket ticket) => !_renaming && !_removing && _snapshotCurrent(ticket);
+
+  void _reportFailure(_ScriptTicket ticket, PhoneSkillException error, {bool readingBack = false}) {
+    // The controller reloads the listing before rethrowing an I/O failure.
+    // It replaces both snapshots, but not the owner of this operation.
+    if (!_pageCurrent(ticket)) return;
+    if (error.code != 'io' && !readingBack && !_snapshotCurrent(ticket)) return;
+    showBriefNotice(context, skillErrorText(context, error));
+  }
 
   Future<void> _rename(_ScriptTicket ticket, PhoneSkillScriptParameter parameter) async {
-    if (_renaming || !_rowCurrent(ticket)) return;
+    if (!_rowCurrent(ticket)) return;
     // Recheck the exact displayed object before opening the sheet.
     final detail = ref.read(phoneSkillDetailProvider(widget.name));
     if (!identical(detail, ticket.detail) || !identical(detail.value, ticket.skill)) return;
@@ -99,6 +108,7 @@ class _NativePhoneSkillScriptPageState extends ConsumerState<NativePhoneSkillScr
     setState(() => _renaming = true);
     final generation = _generation;
     ModalRoute<dynamic>? sheetRoute;
+    var readingBack = false;
     try {
       final next = (await showTextEditSheet(
         context,
@@ -107,15 +117,8 @@ class _NativePhoneSkillScriptPageState extends ConsumerState<NativePhoneSkillScr
         hint: l10n.phoneSkillScriptRenameHint,
         onRouteChanged: (route, _) => sheetRoute = route,
       ))?.trim();
-      if (!mounted) return;
-      final overlayCurrent = sheetRoute?.isCurrent == true || ModalRoute.of(context)?.isCurrent == true;
-      if (next == null ||
-          next.isEmpty ||
-          next == parameter.name ||
-          !overlayCurrent ||
-          !_snapshotCurrent(ticket, requireRoute: false) ||
-          generation != _generation)
-        return;
+      await sheetRoute?.completed;
+      if (next == null || next.isEmpty || next == parameter.name || !_snapshotCurrent(ticket)) return;
       await ref
           .read(phoneSkillsProvider.notifier)
           .renameScriptParameter(
@@ -124,22 +127,19 @@ class _NativePhoneSkillScriptPageState extends ConsumerState<NativePhoneSkillScr
             next,
             expectedTarget: ticket.skill.script!.renameTarget(parameter),
           );
-      if (!_baseCurrent(ticket) || generation != _generation) return;
+      if (!_pageCurrent(ticket)) return;
+      readingBack = true;
       await ref.read(phoneSkillDetailProvider(widget.name).future);
-      if (_baseCurrent(ticket) && generation == _generation) showBriefNotice(context, l10n.phoneSkillScriptRenamed);
+      if (_pageCurrent(ticket)) showBriefNotice(context, l10n.phoneSkillScriptRenamed);
     } on PhoneSkillException catch (e) {
-      if (!mounted) return;
-      final overlayCurrent = sheetRoute?.isCurrent == true || ModalRoute.of(context)?.isCurrent == true;
-      if (overlayCurrent && _snapshotCurrent(ticket, requireRoute: false) && generation == _generation) {
-        showBriefNotice(context, skillErrorText(context, e));
-      }
+      _reportFailure(ticket, e, readingBack: readingBack);
     } finally {
       if (mounted && generation == _generation) setState(() => _renaming = false);
     }
   }
 
   Future<void> _remove(_ScriptTicket ticket) async {
-    if (_removing || !_rowCurrent(ticket)) return;
+    if (!_rowCurrent(ticket)) return;
     final l10n = context.l10n;
     final page = ModalRoute.of(context);
     setState(() => _removing = true);
@@ -164,30 +164,14 @@ class _NativePhoneSkillScriptPageState extends ConsumerState<NativePhoneSkillScr
           );
         },
       );
-      if (!mounted) return;
-      final overlayCurrent = dialogRoute?.isCurrent == true || ModalRoute.of(context)?.isCurrent == true;
-      if (yes != true ||
-          !overlayCurrent ||
-          !_snapshotCurrent(ticket, requireRoute: false) ||
-          generation != _generation) {
-        return;
-      }
-      await ref.read(phoneSkillsProvider.notifier).removeScript(widget.name);
-      if (!_baseCurrent(ticket) || generation != _generation) return;
       await dialogRoute?.completed;
-      if (!_baseCurrent(ticket) || generation != _generation) return;
+      if (yes != true || !_snapshotCurrent(ticket)) return;
+      await ref.read(phoneSkillsProvider.notifier).removeScript(widget.name);
+      if (!_pageCurrent(ticket) || page?.isCurrent != true) return;
       showBriefNotice(context, l10n.phoneSkillScriptRemoved);
-      // Never pop a route opened above this page while removal was in flight.
-      if (page == null || !page.isActive || !page.isCurrent) return;
-      final navigator = Navigator.of(context);
-      navigator.popUntil((route) => route == page);
-      navigator.pop();
+      Navigator.of(context).pop();
     } on PhoneSkillException catch (e) {
-      if (!mounted) return;
-      final overlayCurrent = dialogRoute?.isCurrent == true || ModalRoute.of(context)?.isCurrent == true;
-      if (overlayCurrent && _snapshotCurrent(ticket, requireRoute: false) && generation == _generation) {
-        showBriefNotice(context, skillErrorText(context, e));
-      }
+      _reportFailure(ticket, e);
     } finally {
       if (mounted && generation == _generation) setState(() => _removing = false);
     }
@@ -281,7 +265,7 @@ class _NativePhoneSkillScriptPageState extends ConsumerState<NativePhoneSkillScr
               ...settings.link(
                 'phone-skill-script-parameter-$index',
                 '〔${parameter.name}〕',
-                idle && !_renaming ? () => unawaited(_rename(ticket, parameter)) : null,
+                idle ? () => unawaited(_rename(ticket, parameter)) : null,
                 detail: parameter.label.isEmpty || parameter.label == parameter.name
                     ? null
                     : l10n.phoneSkillScriptParamFrom(parameter.label),
@@ -302,7 +286,7 @@ class _NativePhoneSkillScriptPageState extends ConsumerState<NativePhoneSkillScr
           ...settings.link(
             'phone-skill-script-remove',
             l10n.phoneSkillScriptRemove,
-            idle && !_removing ? () => unawaited(_remove(ticket)) : null,
+            idle ? () => unawaited(_remove(ticket)) : null,
           ),
           'icon': AppIcons.close.codePoint,
           'tint': Theme.of(context).colorScheme.error.toARGB32(),
