@@ -193,9 +193,9 @@ class _NativePluginConfigPageState extends ConsumerState<NativePluginConfigPage>
   }
 
   bool _baseOwns(_Ticket ticket, {bool current = false}) {
+    if (!mounted) return false;
     final connection = ref.read(activeConnectionProvider).value;
-    return mounted &&
-        ticket.generation == _generation &&
+    return ticket.generation == _generation &&
         ticket.ns == ns &&
         ticket.host == ref.read(activeHostProvider) &&
         identical(ticket.connection, connection) &&
@@ -470,18 +470,9 @@ class _NativePluginConfigPageState extends ConsumerState<NativePluginConfigPage>
 
     number(all.sections);
     number(all.advanced);
-    final visible = {
-      for (final section in layout.sections)
-        for (final field in section.fields) field.ref.key,
-    };
-    final result = _buildSkeleton(
-      all,
-      settings,
-      index,
-      fold: fold,
-      visible: visible,
-      searching: _query.trim().isNotEmpty,
-    );
+    // Only the row IDs come from the full catalog. The current layout already
+    // moves matching advanced fields into ordinary sections during search.
+    final result = _buildSkeleton(layout, settings, index, fold: fold);
     _skeleton = result;
     return result;
   }
@@ -491,8 +482,6 @@ class _NativePluginConfigPageState extends ConsumerState<NativePluginConfigPage>
     EngineSettings settings,
     Map<String, int> index, {
     required bool fold,
-    required Set<String> visible,
-    required bool searching,
   }) {
     final sections = <_NativeSection>[];
     _NativeSection? advanced;
@@ -537,7 +526,7 @@ class _NativePluginConfigPageState extends ConsumerState<NativePluginConfigPage>
         node.fields.addAll([for (final spec in section.fields) _NativeField(spec, index[spec.ref.key] ?? 0)]);
         sections.add(node);
       }
-      if (layout.advanced.isNotEmpty && !searching) {
+      if (layout.advanced.isNotEmpty) {
         advanced = _NativeSection('plugin-config-section-advanced', advancedGroupTitle, foldable: true);
         for (final section in layout.advanced) {
           final child = _NativeSection(
@@ -548,16 +537,6 @@ class _NativePluginConfigPageState extends ConsumerState<NativePluginConfigPage>
           advanced.children.add(child);
         }
       }
-    }
-    bool prune(_NativeSection section) {
-      section.fields.removeWhere((field) => !visible.contains(field.spec.ref.key));
-      section.children.removeWhere((child) => !prune(child));
-      return section.fields.isNotEmpty || section.children.isNotEmpty;
-    }
-
-    sections.removeWhere((section) => !prune(section));
-    if (advanced != null && !prune(advanced!)) {
-      advanced = null;
     }
     return _NativeSkeleton(sections, advanced, index);
   }

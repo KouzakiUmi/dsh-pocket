@@ -228,12 +228,16 @@ void main() {
     expect(result.views.settingsRows.any((row) => row['title'] == '识别超时'), isFalse);
     await _tap(tester, result.views, 'filter-query', 'timeout');
     expect(_row(result.views, '识别超时')['kind'], 'action');
+    final timeoutId = _row(result.views, '识别超时')['id'];
+    expect(result.views.settingsRows.any((row) => row['title'] == '自动加标点'), isFalse);
     expect(result.views.settingsRows.any((row) => row['title'] == '高级'), isFalse);
     await _tap(tester, result.views, 'filter-query', 'zzz');
     expect(result.views.settingsRow('plugin-config-no-match')['title'], '没有匹配的设置');
     await _tap(tester, result.views, 'filter-query', '');
+    expect(result.views.settingsRows.any((row) => row['id'] == timeoutId), isFalse);
     await _tap(tester, result.views, 'plugin-config-section-advanced-toggle');
     expect(_row(result.views, '识别超时')['kind'], 'action');
+    expect(_row(result.views, '识别超时')['id'], timeoutId);
   });
 
   testWidgets('a field summary opens the original editor and writes through the same controller', (tester) async {
@@ -241,8 +245,13 @@ void main() {
     final result = await _pump(tester, api);
     await _edit(tester, result.views, '城市');
     await tester.enterText(find.byType(TextField), '上海');
-    await tester.tap(find.text('保存'));
+    await tester.tap(find.widgetWithText(FilledButton, '完成'));
     await _settle(tester);
+    await _closeSheet(tester);
+    expect(api.entries['weather']!.user['city'], isNull);
+    expect(_row(result.views, '城市')['detail'], contains('未保存'));
+    expect(_row(result.views, '城市')['detail'], contains('上海'));
+    await _tap(tester, result.views, 'plugin-config-save');
     expect(api.entries['weather']!.user['city'], '上海');
     expect(_row(result.views, '城市')['detail'], contains('上海'));
   });
@@ -254,9 +263,12 @@ void main() {
     await tester.enterText(find.byType(TextField), '北京');
     api.externalSet('weather', ['units'], 'imperial');
     await _settle(tester);
-    await tester.tap(find.text('保存'));
+    await tester.tap(find.widgetWithText(FilledButton, '完成'));
     await _settle(tester);
     expect(api.entries['weather']!.user['city'], isNull);
+    expect(api.entries['weather']!.user['units'], 'imperial');
+    expect(_container(tester).read(pluginConfigProvider).value!.hasDraft('weather'), isFalse);
+    expect(find.text('没能保存'), findsOneWidget);
     expect(find.byType(SchemaFieldView), findsOneWidget);
   });
 
@@ -302,8 +314,15 @@ void main() {
     await _tap(tester, result.views, 'plugin-config-save');
     expect(result.views.settingsRow('plugin-config-save')['title'], '重试');
     expect(result.views.settingsRow('plugin-config-status')['title'], '没能生效 · 已恢复原设置');
-    await _tap(tester, result.views, 'plugin-config-save');
+    // settingsTap already advances 1.2 s; the shared helper's extra frames
+    // would run past the controller's 1.6 s success indicator.
+    await result.views.settingsTap('plugin-config-save');
     expect(result.views.settingsRow('plugin-config-status')['title'], '已生效');
+    expect(api.entries['speech-to-text-sensevoice']!.user['punctuation'], isFalse);
+    expect(api.calls.where((call) => call.$1 == 'apply'), hasLength(2));
+    await tester.pump(PluginConfigController.doneFor);
+    await _settle(tester);
+    expect(result.views.settingsRows.any((row) => row['id'] == 'plugin-config-status'), isFalse);
 
     await tester.pumpWidget(const SizedBox.shrink());
     final broken = sampleConfigApi()
@@ -355,11 +374,9 @@ void main() {
     await tester.tap(find.text('放弃').last);
     await _settle(tester);
     expect(opened, hasLength(1));
-    expect(opened.single.pluginItem, [
-      '本机语音识别',
-      'On-device recognition',
-      '@deepseek-ai/dsh-experimental-voice-input-bundle',
-    ]);
+    expect(_container(tester).read(pluginConfigProvider).value!.hasDraft('speech-to-text-sensevoice'), isFalse);
+    // The web page resolves the owning bundle's card, not its child row.
+    expect(opened.single.pluginItem, ['语音输入', 'Voice input', '@deepseek-ai/dsh-experimental-voice-input-bundle']);
   });
 
   testWidgets('read-only and failed forms remain inspectable with exact notes and errors', (tester) async {
@@ -376,10 +393,34 @@ void main() {
     expect(_row(second.views, '城市')['enabled'], isTrue);
   });
 
-  testWidgets('empty forms show the original empty message', (tester) async {
-    final empty = MemoryPluginConfigApi([MemoryPluginEntry(ns: 'weather', schema: fields({}))]);
+  testWidgets('forms with no visible fields show the original empty message', (tester) async {
+    final empty = MemoryPluginConfigApi([
+      MemoryPluginEntry(
+        ns: 'weather',
+        schema: fields({
+          'internal': {
+            'type': 'string',
+            'meta': {'hidden': true},
+          },
+        }),
+      ),
+    ]);
     final result = await _pump(tester, empty);
     expect(result.views.settingsRow('plugin-config-empty')['title'], '没有可设置的项');
+    expect(result.views.settingsRows.where((row) => (row['id'] as String).startsWith('plugin-config-field-')), isEmpty);
+  });
+
+  testWidgets('an open-ended object keeps its schema web editor row', (tester) async {
+    final api = MemoryPluginConfigApi([MemoryPluginEntry(ns: 'weather', schema: fields({}))]);
+    final opened = <DshWebTarget>[];
+    final result = await _pump(
+      tester,
+      api,
+      extra: [seatWebOpenerProvider.overrideWithValue((context, ref, target) => opened.add(target))],
+    );
+    expect(result.views.settingsRow('plugin-config-field-0')['kind'], 'action');
+    await _tap(tester, result.views, 'plugin-config-field-0');
+    expect(opened.single.pluginItem, ['天气', 'Weather', '@acme/dsh-weather']);
   });
 
   testWidgets('DiscardGuard asks before leaving and dispose drops idle held edits', (tester) async {
