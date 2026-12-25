@@ -1,0 +1,203 @@
+package io.github.kouzakiumi.dsh_pocket.chat
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.text.AnnotatedString
+import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.protocol.HostOutcome
+import io.github.kouzakiumi.dsh_pocket.core.protocol.PendingHostRequest
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequest
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequestedEvent
+import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.HostEvent
+import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+
+class ChatScreenTest {
+
+    @get:Rule
+    val rule = createComposeRule()
+
+    private val en = L10n.of(L10nLocale.En)
+
+    private fun pending(sessionId: String, eventId: String, event: HostEvent): PendingHostRequest {
+        val ctor = PendingHostRequest::class.java.getDeclaredConstructor(
+            String::class.java,
+            String::class.java,
+            HostEvent::class.java,
+        )
+        ctor.isAccessible = true
+        return ctor.newInstance(sessionId, eventId, event)
+    }
+
+    private fun assertEditableText(expected: String) {
+        rule.onNodeWithTag(ChatComposerTags.Field).assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(expected)),
+        )
+    }
+
+    @Test
+    fun draftSurvivesFailedSendAndClearsOnlyAfterAcceptedTokenAdvances() {
+        var screenState by mutableStateOf(
+            ChatScreenState(
+                sessionKey = "s1",
+                title = "Main chat",
+                items = listOf(
+                    UserChatItem(seq = 1, time = 1L, text = "Hello", images = emptyList(), files = emptyList()),
+                    AssistantChatItem(id = "a2", seq = 2, text = "Hi there", reasoning = ""),
+                ),
+                quote = "Quoted snippet",
+            ),
+        )
+        val submissions = mutableListOf<ChatDraftSubmission>()
+
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatScreen(
+                    state = screenState,
+                    strings = en,
+                    callbacks = ChatScreenCallbacks(
+                        onSend = { submissions.add(it) },
+                    ),
+                )
+            }
+        }
+
+        rule.onNodeWithTag(ChatScreenTags.TopBar).assertIsDisplayed()
+        rule.onNodeWithText("Main chat").assertIsDisplayed()
+        rule.onNodeWithTag(ChatComposerTags.Quote).assertIsDisplayed()
+
+        // Tap send -> callback receives snapshot, editor keeps draft until accepted.
+        rule.onNodeWithTag(ChatComposerTags.Field).performTextInput("Follow-up")
+        rule.onNodeWithTag(ChatComposerTags.Primary).performClick()
+        assertEquals(listOf(ChatDraftSubmission("Follow-up", quote = "Quoted snippet")), submissions)
+        assertEditableText("Follow-up")
+
+        // Simulate failure -> draft remains editable and retry banner appears.
+        screenState = screenState.copy(statusError = "Network failed")
+        rule.waitForIdle()
+        rule.onNodeWithTag(ChatScreenTags.StatusBanner).assertIsDisplayed()
+        assertEditableText("Follow-up")
+
+        // Acceptance token advances -> draft clears because text still matches submitted snapshot.
+        screenState = screenState.copy(statusError = null, quote = null, draftClearToken = 1)
+        rule.waitForIdle()
+        assertEditableText("")
+        rule.onNodeWithTag(ChatComposerTags.Quote).assertDoesNotExist()
+    }
+
+    @Test
+    fun midSendEditIsPreservedWhenEarlierAcceptedTokenArrives() {
+        var screenState by mutableStateOf(ChatScreenState(sessionKey = "s1", title = "Chat"))
+        val submissions = mutableListOf<ChatDraftSubmission>()
+
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatScreen(
+                    state = screenState,
+                    strings = en,
+                    callbacks = ChatScreenCallbacks(onSend = { submissions.add(it) }),
+                )
+            }
+        }
+
+        rule.onNodeWithTag(ChatComposerTags.Field).performTextInput("First")
+        rule.onNodeWithTag(ChatComposerTags.Primary).performClick()
+        rule.onNodeWithTag(ChatComposerTags.Field).performTextReplacement("First edited")
+
+        screenState = screenState.copy(draftClearToken = 1)
+        rule.waitForIdle()
+        assertEditableText("First edited")
+        assertEquals(1, submissions.size)
+    }
+
+    @Test
+    fun rendersHistoryRetryAttachmentEntryAndPendingRequestOutcomes() {
+        var retried = 0
+        var historyCalls = 0
+        var addAttachmentCalls = 0
+        var drawerCalls = 0
+        var newChatCalls = 0
+        val responses = mutableListOf<Pair<PendingHostRequest, HostOutcome>>()
+        val approval = pending(
+            "s1",
+            "ap-1",
+            ApprovalRequestedEvent(
+                ApprovalRequest(
+                    eventId = "ap-1",
+                    sessionId = "s1",
+                    toolName = "bash",
+                    reason = "Run test",
+                    raw = JSONObject().put("command", "echo ok"),
+                ),
+            ),
+        )
+        var screenState by mutableStateOf(
+            ChatScreenState(
+                sessionKey = "s1",
+                title = "Build",
+                connection = ChatConnectionState.Disconnected,
+                history = ChatHistoryState(hasMore = true),
+                pendingRequests = listOf(approval),
+            ),
+        )
+
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatScreen(
+                    state = screenState,
+                    strings = en,
+                    callbacks = ChatScreenCallbacks(
+                        onSend = {},
+                        onReconnect = { retried += 1 },
+                        onLoadHistory = { historyCalls += 1 },
+                        onAddAttachment = { addAttachmentCalls += 1 },
+                        onOpenDrawer = { drawerCalls += 1 },
+                        onNewChat = { newChatCalls += 1 },
+                        onRespond = { req, outcome -> responses.add(req to outcome) },
+                    ),
+                )
+            }
+        }
+
+        rule.onNodeWithTag(ChatScreenTags.Drawer).performClick()
+        rule.onNodeWithTag(ChatScreenTags.NewChat).performClick()
+        rule.onNodeWithTag(ChatScreenTags.StatusRetry).performClick()
+        rule.onNodeWithTag(ChatComposerTags.Plus).performClick()
+        assertEquals(1, drawerCalls)
+        assertEquals(1, newChatCalls)
+        assertEquals(1, retried)
+        assertEquals(1, addAttachmentCalls)
+
+        // While disconnected, approval card is displayed above composer but non-interactive.
+        rule.onNodeWithTag(ChatScreenTags.RequestsContainer).assertIsDisplayed()
+        rule.onNodeWithTag("chat_request_approval_card").assertIsDisplayed()
+        rule.onNodeWithTag("chat_request_allow_once").assertIsNotEnabled()
+
+        // Connect and allow once -> responds with the exact PendingHostRequest instance.
+        screenState = screenState.copy(connection = ChatConnectionState.Connected)
+        rule.waitForIdle()
+        rule.onNodeWithTag(ChatScreenTags.HistoryLoad).performClick()
+        assertEquals(1, historyCalls)
+        rule.onNodeWithTag("chat_request_allow_once").assertIsEnabled().performClick()
+        assertEquals(listOf(approval to HostOutcome.AllowOnce), responses)
+    }
+}
