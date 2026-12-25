@@ -36,4 +36,5 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.gif)
     testImplementation(libs.junit)
+    testImplementation(libs.json)
 }

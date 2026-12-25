@@ -41,6 +41,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -247,10 +249,11 @@ fun DshSettingsRow(
     } else {
         DshSettingsMetrics.rowHeightTwoLine
     }
-    val clickModifier = if (onClick != null && enabled) {
-        Modifier.clickable(role = role, onClick = onClick)
-    } else {
-        Modifier
+    // Modifier.clickable(enabled = false) publishes Disabled semantics and suppresses clicks.
+    val clickModifier = when {
+        onClick != null -> Modifier.clickable(enabled = enabled, role = role, onClick = onClick)
+        !enabled -> Modifier.semantics { disabled() }
+        else -> Modifier
     }
 
     Row(

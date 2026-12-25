@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.core.design
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -8,6 +9,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -267,5 +270,48 @@ class DshThemeAndComponentsTest {
         rule.onNodeWithText("Paper & Ink").performClick()
         rule.waitForIdle()
         assertFalse(sheetVisible)
+    }
+
+    @Test
+    fun disabledSettingsRowHasDisabledSemanticsAndIgnoresClicks() {
+        var enabled by mutableStateOf(false)
+        var clicks = 0
+
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                Column {
+                    DshSettingsRow(
+                        title = "Locked setting",
+                        modifier = Modifier.testTag("disabled_row"),
+                        enabled = enabled,
+                        onClick = { clicks++ },
+                    )
+                    DshSettingsRow(
+                        title = "Locked static row",
+                        modifier = Modifier.testTag("disabled_static_row"),
+                        enabled = false,
+                    )
+                }
+            }
+        }
+
+        val row = rule.onNodeWithTag("disabled_row")
+        row.assertIsNotEnabled()
+        row.performTouchInput { click() }
+        rule.onNodeWithTag("disabled_static_row").assertIsNotEnabled()
+        rule.waitForIdle()
+        assertEquals(0, clicks)
+
+        enabled = true
+        rule.waitForIdle()
+        row.assertIsEnabled().performClick()
+        assertEquals(1, clicks)
+
+        enabled = false
+        rule.waitForIdle()
+        row.assertIsNotEnabled()
+        row.performTouchInput { click() }
+        rule.waitForIdle()
+        assertEquals(1, clicks)
     }
 }
