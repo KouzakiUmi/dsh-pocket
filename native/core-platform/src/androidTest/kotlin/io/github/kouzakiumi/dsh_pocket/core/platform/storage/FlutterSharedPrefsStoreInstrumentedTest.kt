@@ -1,11 +1,12 @@
 package io.github.kouzakiumi.dsh_pocket.core.platform.storage
 
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.SharedPreferences
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -69,7 +70,7 @@ class FlutterSharedPrefsStoreInstrumentedTest {
 
     @Test
     fun readsLegacyEncodedTypesAndNativeIntFallback() {
-        val legacyListFixture = "rO0ABXNyABNqYXZhLnV0aWwuQXJyYXlMaXN0eIHSHZnHYZ0DAAFJAARzaXpleHAAAAAC\ndAAHRmx1dHRlcnQABERhcnR4\n"
+        val legacyListFixture = "rO0ABXNyABNqYXZhLnV0aWwuQXJyYXlMaXN0eIHSHZnHYZ0DAAFJAARzaXpleHAAAAACdwQAAAAC\ndAAHRmx1dHRlcnQABERhcnR4\n"
         backing.edit()
             .putString("flutter.chat_text_scale", FlutterPrefsCodec.DOUBLE_PREFIX + "1.5")
             .putString("flutter.names", FlutterPrefsCodec.LIST_PREFIX + legacyListFixture)
@@ -157,23 +158,28 @@ class FlutterSharedPrefsStoreInstrumentedTest {
 
     @Test
     fun changesEmitLogicalKeyAndDecodedValue() = runBlocking {
-        val collecting = async { store.changes(setOf("app_language")).first() }
-
-        // callbackFlow registration is asynchronous. Keep writing distinct values
-        // until one lands after the listener is registered, instead of relying on
-        // coroutine implementation details for startup ordering.
-        var writes = 0
-        withTimeout(2_000) {
-            while (!collecting.isCompleted) {
-                writes += 1
-                assertTrue(store.putString("app_language", "en-$writes"))
-                delay(10)
+        val registered = CompletableDeferred<Unit>()
+        val observed = object : SharedPreferences by backing {
+            override fun registerOnSharedPreferenceChangeListener(
+                listener: SharedPreferences.OnSharedPreferenceChangeListener,
+            ) {
+                backing.registerOnSharedPreferenceChangeListener(listener)
+                registered.complete(Unit)
             }
         }
-        val change = collecting.await()
-
-        assertEquals("app_language", change.key)
-        assertTrue(change.value is PrefsValue.PrefsString)
+        val testContext = object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences = observed
+        }
+        val observingStore = FlutterSharedPrefsStore(testContext)
+        val change = withTimeout(5_000) {
+            val collecting = async { observingStore.changes(setOf("app_language")).first() }
+            registered.await()
+            assertTrue(store.putString("theme_mode", "light"))
+            assertTrue(store.putString("app_language", "en"))
+            collecting.await()
+        }
+        assertEquals(PrefsChange("app_language", PrefsValue.PrefsString("en")), change)
     }
 
     @Test

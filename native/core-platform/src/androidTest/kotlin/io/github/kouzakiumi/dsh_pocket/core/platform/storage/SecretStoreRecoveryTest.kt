@@ -37,6 +37,23 @@ class SecretStoreRecoveryTest {
         assertEquals(expected, open().readAll())
     }
 
+    @Test fun missingMarkersAreNotReconstructedOverExistingRecords() = runBlocking {
+        val original = open()
+        original.write("one", "first")
+        val before = prefs(namespace).all.toMap()
+        assertTrue(prefs(config).edit().clear().commit())
+        for (store in listOf(open(), original)) {
+            try {
+                store.write("one", "replacement")
+                fail("Expected an unsupported storage format")
+            } catch (error: SecretStoreException) {
+                assertEquals(SecretStoreException.Reason.UNSUPPORTED_ALGORITHM, error.reason)
+            }
+            assertTrue(prefs(config).all.isEmpty())
+            assertEquals(before, prefs(namespace).all)
+        }
+    }
+
     @Test fun losingWrappedKeyMustNotReinitializeStorageOnReadOrWrite() = runBlocking {
         val original = open()
         original.write("one", "first")

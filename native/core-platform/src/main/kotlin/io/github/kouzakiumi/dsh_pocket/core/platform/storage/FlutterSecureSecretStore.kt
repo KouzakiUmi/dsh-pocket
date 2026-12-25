@@ -75,8 +75,8 @@ class FlutterSecureSecretStore internal constructor(
         appContext.getSharedPreferences(LEGACY_CONFIG_PREFS, Context.MODE_PRIVATE)
     }
 
-    private val cipherLock = Any()
-    @Volatile private var cachedCipher: GcmRecordCipher? = null
+    private class CachedCipher(val wrapped: String, val cipher: GcmRecordCipher)
+    private var cachedCipher: CachedCipher? = null
 
     override suspend fun contains(key: String): Boolean = withContext(dispatcher) {
         dataPrefs.contains(storageKey(validSecretKey(key)))
@@ -151,44 +151,42 @@ class FlutterSecureSecretStore internal constructor(
         }
     }
 
-    private fun recordCipher(): GcmRecordCipher {
+    private fun recordCipher(): GcmRecordCipher = synchronized(keyInitializationLock) {
+        validateAlgorithmMarkers()
+        val wrapped = wrappedKey()
         cachedCipher?.let {
-            requireWrappedKeyPresent()
-            return it
+            if (it.wrapped != wrapped) throw keyUnavailable("wrapped AES key changed or disappeared")
+            return@synchronized it.cipher
         }
-        synchronized(cipherLock) {
-            cachedCipher?.let {
-                requireWrappedKeyPresent()
-                return it
-            }
-            validateAlgorithmMarkers()
-            val cipher = try {
-                GcmRecordCipher(loadOrCreateWrappedAesKey())
-            } catch (e: SecretStoreException) {
-                throw e
-            } catch (e: Exception) {
-                throw keyUnavailable("AndroidKeyStore secret-key initialization failed", e)
-            }
-            writeAlgorithmMarkersIfMissing()
-            requireWrappedKeyPresent()
-            cachedCipher = cipher
-            return cipher
+        val cipher = try {
+            GcmRecordCipher(loadOrCreateWrappedAesKey(wrapped))
+        } catch (e: SecretStoreException) {
+            throw e
+        } catch (e: Exception) {
+            throw keyUnavailable("AndroidKeyStore secret-key initialization failed", e)
         }
+        val current = wrappedKey() ?: throw keyUnavailable("wrapped AES key is missing")
+        if (wrapped != null && wrapped != current) throw keyUnavailable("wrapped AES key changed during initialization")
+        writeAlgorithmMarkersIfMissing()
+        cachedCipher = CachedCipher(current, cipher)
+        cipher
     }
 
-    private fun requireWrappedKeyPresent() {
-        val present = try {
-            keyPrefs.getString(WRAPPED_AES_KEY_PREF, null) != null
-        } catch (e: ClassCastException) {
-            throw corrupt("wrapped AES key is not stored as base64 text", e)
-        }
-        if (!present) throw keyUnavailable("wrapped AES key is missing while encrypted data may exist")
+    private fun wrappedKey(): String? = try {
+        keyPrefs.getString(WRAPPED_AES_KEY_PREF, null)
+    } catch (e: ClassCastException) {
+        throw corrupt("wrapped AES key is not stored as base64 text", e)
     }
 
     private fun validateAlgorithmMarkers() {
         val savedKeyAlgorithm = configString(ALGORITHM_KEY_MARKER)
         val savedStorageAlgorithm = configString(ALGORITHM_STORAGE_MARKER)
 
+        if ((savedKeyAlgorithm == null || savedStorageAlgorithm == null) &&
+            dataPrefs.all.keys.any { it.startsWith(storageKeyPrefix()) }
+        ) {
+            throw unsupported("existing secure records are missing cipher markers")
+        }
         if (savedKeyAlgorithm != null && normalizeKeyAlgorithm(savedKeyAlgorithm) != CURRENT_KEY_ALGORITHM) {
             throw unsupported("unsupported flutter_secure_storage key cipher '$savedKeyAlgorithm'")
         }
@@ -225,13 +223,9 @@ class FlutterSecureSecretStore internal constructor(
         throw corrupt("secure-storage algorithm marker '$key' is not a string", e)
     }
 
-    private fun loadOrCreateWrappedAesKey(): SecretKey = synchronized(keyInitializationLock) {
+    // Called under keyInitializationLock, shared by all store instances in this process.
+    private fun loadOrCreateWrappedAesKey(wrapped: String?): SecretKey {
         val keyStore = androidKeyStore()
-        val wrapped = try {
-            keyPrefs.getString(WRAPPED_AES_KEY_PREF, null)
-        } catch (e: ClassCastException) {
-            throw corrupt("wrapped AES key is not stored as base64 text", e)
-        }
         if (wrapped == null && dataPrefs.all.keys.any { it.startsWith(storageKeyPrefix()) }) {
             // A fresh key would make existing records permanently unreadable and
             // could split concurrent writers across different AES keys. Creation is
@@ -245,7 +239,7 @@ class FlutterSecureSecretStore internal constructor(
             } catch (e: IllegalArgumentException) {
                 throw corrupt("wrapped AES key is not valid base64", e)
             }
-            return@synchronized try {
+            return try {
                 val unwrapped = rsa.unwrap(wrappedBytes, AES_KEY_ALGORITHM)
                 unwrapped as? SecretKey ?: throw keyUnavailable("unwrapped AndroidKeyStore key is not AES")
             } catch (e: SecretStoreException) {
@@ -267,7 +261,7 @@ class FlutterSecureSecretStore internal constructor(
             .putString(WRAPPED_AES_KEY_PREF, encodeBase64(encryptedKey))
             .commit()
         if (!committed) throw storageUnavailable("could not persist wrapped AES key")
-        secretKey
+        return secretKey
     }
 
     private fun androidKeyStore(): KeyStore = try {

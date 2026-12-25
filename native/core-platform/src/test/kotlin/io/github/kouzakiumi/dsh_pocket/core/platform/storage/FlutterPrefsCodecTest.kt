@@ -28,7 +28,7 @@ class FlutterPrefsCodecTest {
     fun legacySerializedStringListDecodesFlutterPluginFixture() {
         // Exact upstream bytes: ObjectOutputStream for ["Flutter", "Dart"], then
         // android.util.Base64 DEFAULT (LF at column 76 and a trailing LF).
-        val fixture = "rO0ABXNyABNqYXZhLnV0aWwuQXJyYXlMaXN0eIHSHZnHYZ0DAAFJAARzaXpleHAAAAAC\ndAAHRmx1dHRlcnQABERhcnR4\n"
+        val fixture = "rO0ABXNyABNqYXZhLnV0aWwuQXJyYXlMaXN0eIHSHZnHYZ0DAAFJAARzaXpleHAAAAACdwQAAAAC\ndAAHRmx1dHRlcnQABERhcnR4\n"
         val wire = FlutterPrefsCodec.LIST_PREFIX + fixture
         assertEquals(
             PrefsValue.PrefsStringList(listOf("Flutter", "Dart")),
@@ -46,7 +46,7 @@ class FlutterPrefsCodecTest {
     @Test
     fun legacySerializedStringListEncodingMatchesAndroidBase64Default() {
         assertEquals(
-            "rO0ABXNyABNqYXZhLnV0aWwuQXJyYXlMaXN0eIHSHZnHYZ0DAAFJAARzaXpleHAAAAAC\ndAAHRmx1dHRlcnQABERhcnR4\n",
+            "rO0ABXNyABNqYXZhLnV0aWwuQXJyYXlMaXN0eIHSHZnHYZ0DAAFJAARzaXpleHAAAAACdwQAAAAC\ndAAHRmx1dHRlcnQABERhcnR4\n",
             FlutterPrefsCodec.encodeLegacyStringList(listOf("Flutter", "Dart")),
         )
     }
