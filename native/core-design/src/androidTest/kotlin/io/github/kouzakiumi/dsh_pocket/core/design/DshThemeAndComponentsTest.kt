@@ -135,6 +135,14 @@ class DshThemeAndComponentsTest {
         val assets = InstrumentationRegistry.getInstrumentation().targetContext.assets
         val font = DshBundledFontLoader.loadBundledTypeface(assets, FontResolver.FAMILY_NOTO_SANS_SC)
         if (android.os.Build.VERSION.SDK_INT >= 28) assertEquals(400, font.weight)
+        val bundled = DshBundledFontLoader.loadBundledFontFamily(assets, FontResolver.FAMILY_JETBRAINS_MONO)
+        assertTrue(bundled != null)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                val style = DshThemeTokens.style.codeTextStyle(MaterialTheme.typography.bodyMedium)
+                assertEquals(bundled, style.fontFamily)
+            }
+        }
     }
 
     @Test

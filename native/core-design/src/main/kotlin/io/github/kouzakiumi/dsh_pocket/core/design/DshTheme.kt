@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.core.design
 
+import android.content.res.AssetManager
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -54,6 +55,7 @@ data class DshThemeStyle(
     val inlineCodeBg: Color? = null,
     val inlineCodeFg: Color? = null,
     val syntax: ThemeSyntaxColors? = null,
+    private val assets: AssetManager? = null,
 ) {
     val packId: String? get() = pack?.id
     val surfaces: ThemeSurfaceSpec get() = pack?.surfaces ?: ThemeSurfaceSpec()
@@ -100,6 +102,7 @@ data class DshThemeStyle(
         val family = DshBundledFontLoader.resolveComposeFamily(
             descriptor = role.descriptor,
             families = fontFamilies,
+            assets = assets,
             packFolderPath = pack?.folderPath,
         )
         val baseSp = if (base.fontSize.value.isFinite() && base.fontSize.value > 0f) base.fontSize.value else 16f
@@ -118,6 +121,7 @@ data class DshThemeStyle(
         val family = DshBundledFontLoader.resolveComposeFamily(
             descriptor = role.descriptor,
             families = fontFamilies,
+            assets = assets,
             packFolderPath = pack?.folderPath,
         )
         val baseSp = if (base.fontSize.value.isFinite() && base.fontSize.value > 0f) base.fontSize.value else 28f
@@ -135,6 +139,7 @@ data class DshThemeStyle(
         val family = DshBundledFontLoader.resolveComposeFamily(
             descriptor = role.descriptor,
             families = fontFamilies,
+            assets = assets,
             packFolderPath = pack?.folderPath,
         )
         val baseSp = if (base.fontSize.value.isFinite() && base.fontSize.value > 0f) base.fontSize.value else 13f
@@ -250,14 +255,14 @@ fun DshTheme(
         }
         applyThemePackSurfaces(base, themePack, darkTheme, blurEnabled = blurEnabled)
     }
-    val themeStyle = remember(themePack, darkTheme, fontConfig, loadedFonts, fontFamilies) {
+    val themeStyle = remember(themePack, darkTheme, fontConfig, loadedFonts, fontFamilies, context) {
         DshThemeStyle.build(
             pack = themePack,
             darkTheme = darkTheme,
             fontConfig = fontConfig,
             loadedFonts = loadedFonts,
             fontFamilies = fontFamilies,
-        )
+        ).copy(assets = context.assets)
     }
     val typography = remember(fontConfig, themePack, loadedFonts, fontFamilies, context) {
         buildDshTypography(
