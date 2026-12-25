@@ -244,11 +244,14 @@ Future<void> _settle(WidgetTester tester, [int frames = 12]) async {
   for (var i = 0; i < frames; i++) {
     await tester.pump(const Duration(milliseconds: 100));
   }
+  await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1)));
+  await tester.pump();
 }
 
 Future<void> _pumpUntil(WidgetTester tester, bool Function() ready, [int frames = 40]) async {
   for (var i = 0; i < frames && !ready(); i++) {
     await tester.pump(const Duration(milliseconds: 100));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1)));
   }
   expect(ready(), isTrue);
 }
@@ -264,6 +267,7 @@ Future<_Rig> _pump(
   bool failSettings = false,
   Future<ModelChannels?> Function()? channels,
 }) async {
+  await tester.pumpWidget(const SizedBox.shrink());
   final hostController = host ?? _Host(HostRef.local);
   final conn = connection ?? _connection(server);
   final views = NativePageViews(tester)..failSettings = failSettings;

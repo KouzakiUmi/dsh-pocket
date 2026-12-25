@@ -26,6 +26,8 @@ class NativePageViews {
         if (type == 'dsh/native/settings_page') {
           if (failSettings) throw PlatformException(code: 'render_failure');
           settings = model;
+          _settingsByChannel.remove(channel);
+          _settingsByChannel[channel] = model;
           settingsChannel = channel;
         } else if (type == 'dsh/native/action_panel') {
           if (failAction) throw PlatformException(code: 'render_failure');
@@ -52,6 +54,7 @@ class NativePageViews {
   Map<String, Object?>? settings;
   Map<String, Object?>? action;
   Map<String, Object?>? modelPicker;
+  final _settingsByChannel = <MethodChannel, Map<String, Object?>>{};
   MethodChannel? settingsChannel;
   MethodChannel? actionChannel;
   MethodChannel? modelPickerChannel;
@@ -60,6 +63,27 @@ class NativePageViews {
   List<Map<String, Object?>> get settingsRows => [for (final group in settingsGroups) ..._maps(group['rows'])];
 
   Map<String, Object?> settingsRow(String id) => settingsRows.singleWhere((row) => row['id'] == id);
+
+  /// Read [id] from the latest model rendered by the explicit parent [channel].
+  /// Unlike [settingsRow], this cannot accidentally observe a covered child or
+  /// replacement page that rendered most recently.
+  Map<String, Object?> settingsRowOn(MethodChannel channel, String id) {
+    final model = _settingsByChannel[channel];
+    expect(model, isNotNull, reason: 'No settings model rendered on ${channel.name}');
+    final rows = [for (final group in _maps(model!['groups'])) ..._maps(group['rows'])];
+    return rows.singleWhere((row) => row['id'] == id);
+  }
+
+  /// The channel that most recently rendered [id]. A covered settings page can
+  /// finish a render after its replacement opened; callers editing the
+  /// replacement must keep using that replacement's own channel and epoch.
+  MethodChannel? settingsChannelForRow(String id) {
+    for (final entry in _settingsByChannel.entries.toList().reversed) {
+      final rows = [for (final group in _maps(entry.value['groups'])) ..._maps(group['rows'])];
+      if (rows.any((row) => row['id'] == id)) return entry.key;
+    }
+    return null;
+  }
 
   List<Map<String, Object?>> actionRows() => [for (final group in _maps(action?['groups'])) ..._maps(group['rows'])];
 
@@ -75,13 +99,15 @@ class NativePageViews {
   Future<void> settingsTap(String id, {MethodChannel? channel, int? epoch, Object? value = true}) async {
     final target = channel ?? settingsChannel;
     expect(target, isNotNull);
-    await _emit(target!, 'row', {'viewEpoch': epoch ?? settings!['viewEpoch'], 'id': id, 'value': value});
+    final model = channel == null ? settings : _settingsByChannel[channel];
+    await _emit(target!, 'row', {'viewEpoch': epoch ?? model!['viewEpoch'], 'id': id, 'value': value});
   }
 
   Future<void> settingsBack({MethodChannel? channel, int? epoch}) async {
     final target = channel ?? settingsChannel;
     expect(target, isNotNull);
-    await _emit(target!, 'back', {'viewEpoch': epoch ?? settings!['viewEpoch']});
+    final model = channel == null ? settings : _settingsByChannel[channel];
+    await _emit(target!, 'back', {'viewEpoch': epoch ?? model!['viewEpoch']});
   }
 
   Future<void> actionPick(String label, {MethodChannel? channel, int? revision}) async {

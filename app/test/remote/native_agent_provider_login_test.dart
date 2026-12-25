@@ -140,22 +140,51 @@ void _serve(
           _reply(socket, request, login());
         }
       default:
-        _reply(socket, request, login());
+        _fail(socket, request, 'unexpected auth action: ${request['action']}');
     }
   };
 }
 
 Future<void> _settle(WidgetTester tester, [int frames = 12]) async {
   for (var i = 0; i < frames; i++) {
-    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump();
   }
+  await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1)));
+  await tester.pump();
 }
 
 Future<void> _pumpUntil(WidgetTester tester, bool Function() ready, [int frames = 40]) async {
   for (var i = 0; i < frames && !ready(); i++) {
-    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1)));
   }
   expect(ready(), isTrue);
+}
+
+Future<void> _routeFrame(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 350));
+  await _settle(tester);
+}
+
+/// Row calls must not borrow the engine-settings helper's 1.2s fake-clock
+/// flush: this page owns 900ms, 1.5s and 2s timers whose boundaries are tested
+/// explicitly below. Yield real async work without advancing those timers.
+Future<void> _tap(NativePageViews views, String id, {Object? value = true, bool route = false}) async {
+  final channel = views.settingsChannel;
+  expect(channel, isNotNull);
+  await views.tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+    channel!.name,
+    channel.codec.encodeMethodCall(
+      MethodCall('row', {'viewEpoch': views.settings!['viewEpoch'], 'id': id, 'value': value}),
+    ),
+    (_) {},
+  );
+  if (route) {
+    await _routeFrame(views.tester);
+  } else {
+    await _settle(views.tester);
+  }
 }
 
 Future<_Rig> _pump(
@@ -167,6 +196,7 @@ Future<_Rig> _pump(
   StateProvider<AsyncValue<HostConnection?>>? connection,
   bool failSettings = false,
 }) async {
+  await tester.pumpWidget(const SizedBox.shrink());
   final hostController = host ?? _Host(HostRef.local);
   final conn =
       connection ??
@@ -189,7 +219,7 @@ Future<_Rig> _pump(
   );
   await _settle(tester);
   await tester.tap(find.byKey(const ValueKey('open-login')));
-  await _settle(tester);
+  await _routeFrame(tester);
   addTearDown(() async {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
@@ -249,7 +279,7 @@ void main() {
     expect(_requests(server, 'login').single['provider'], 'github-copilot');
     expect(_requests(server, 'login').single['type'], 'api_key');
 
-    await rig.views.settingsTap('agent-provider-login-retry');
+    await _tap(rig.views, 'agent-provider-login-retry');
     await _settle(tester);
     expect(logins, 2);
     expect(rig.views.settingsRow('agent-provider-login-hint')['title'], zh.agentProviderDeviceHint);
@@ -295,14 +325,16 @@ void main() {
     );
     final rig = await _pump(tester, server: server);
     expect(launched, isEmpty, reason: 'a device-code URL does not auto-open');
-    await rig.views.settingsTap('agent-provider-login-copy-code');
+    await _tap(rig.views, 'agent-provider-login-copy-code');
     await _settle(tester);
     expect(clipboard.writes, ['ABCD']);
     expect(rig.views.settingsRow('agent-provider-login-code')['detail'], zh.commonCopied);
-    await tester.pump(const Duration(milliseconds: 1500));
+    await tester.pump(const Duration(milliseconds: 1499));
+    expect(rig.views.settingsRow('agent-provider-login-code')['detail'], zh.commonCopied);
+    await tester.pump(const Duration(milliseconds: 1));
     await _settle(tester);
     expect(rig.views.settingsRow('agent-provider-login-code')['detail'], '');
-    await rig.views.settingsTap('agent-provider-login-open');
+    await _tap(rig.views, 'agent-provider-login-open');
     await _settle(tester);
     expect(clipboard.writes, ['ABCD', 'ABCD']);
     expect(launched, ['https://example.com/device']);
@@ -331,10 +363,10 @@ void main() {
     expect(launched, ['https://example.com/login']);
     expect(rig.views.settingsRow('agent-provider-login-hint')['title'], zh.agentProviderBrowserHint);
     expect(rig.views.settingsRow('agent-provider-login-message')['title'], 'browser waiting');
-    await rig.views.settingsTap('agent-provider-login-copy-link');
+    await _tap(rig.views, 'agent-provider-login-copy-link');
     await _settle(tester);
     expect(clipboard.writes, ['https://example.com/login']);
-    await rig.views.settingsTap('agent-provider-login-open');
+    await _tap(rig.views, 'agent-provider-login-open');
     await _settle(tester);
     expect(launched, ['https://example.com/login', 'https://example.com/login']);
     final pollsBefore = polls;
@@ -368,7 +400,7 @@ void main() {
     expect(rig.views.settingsRow('agent-provider-login-prompt')['title'], 'API Key');
     expect(rig.views.settingsRow('agent-provider-login-continue')['enabled'], isFalse);
     expect(rig.views.settingsRow('agent-provider-login-note')['title'], zh.agentApiKeyStaysOnHost);
-    await rig.views.settingsTap('agent-provider-login-prompt');
+    await _tap(rig.views, 'agent-provider-login-prompt', route: true);
     await _settle(tester);
     var field = tester.widget<TextField>(find.byType(TextField));
     expect((field.controller as MaskedTextController).masked, isTrue);
@@ -384,15 +416,15 @@ void main() {
     await _settle(tester);
     expect((field.controller as MaskedTextController).masked, isTrue);
     await tester.tap(find.widgetWithText(TextButton, zh.commonCancel));
-    await _settle(tester);
+    await _routeFrame(tester);
     expect(submits, isEmpty);
     expect(rig.views.settingsRow('agent-provider-login-continue')['enabled'], isFalse);
 
-    await rig.views.settingsTap('agent-provider-login-prompt');
+    await _tap(rig.views, 'agent-provider-login-prompt', route: true);
     await _settle(tester);
     await tester.enterText(find.byType(TextField), '  secret-answer  ');
     await tester.tap(find.widgetWithText(FilledButton, zh.commonContinue));
-    await _settle(tester);
+    await _routeFrame(tester);
     await _pumpUntil(tester, () => submits.isNotEmpty);
     expect(submits.single['code'], 'secret-answer');
     expect(submits.single['loginId'], 'login-1');
@@ -410,11 +442,11 @@ void main() {
     final rig = await _pump(tester, server: server);
     expect(rig.views.settingsRow('agent-provider-login-continue')['enabled'], isTrue);
     final before = _actions(tester);
-    await rig.views.settingsTap('agent-provider-login-prompt');
+    await _tap(rig.views, 'agent-provider-login-prompt', route: true);
     await _settle(tester);
     await tester.enterText(find.byType(TextField), 'alice');
     await tester.tap(find.widgetWithText(FilledButton, zh.commonContinue));
-    await _settle(tester);
+    await _routeFrame(tester);
     expect(pending, hasLength(1));
     expect(pending.single.request['code'], 'alice');
     expect(rig.views.settingsRow('agent-provider-login-continue')['enabled'], isFalse);
@@ -455,7 +487,7 @@ void main() {
     expect(rig.views.settingsRow('agent-provider-login-option-0')['detail'], 'work account');
     expect(rig.views.settingsRow('agent-provider-login-option-1')['title'], 'Personal');
     expect(rig.views.settingsRows.any((r) => r['id'] == 'agent-provider-login-continue'), isFalse);
-    await rig.views.settingsTap('agent-provider-login-option-1');
+    await _tap(rig.views, 'agent-provider-login-option-1');
     await _settle(tester);
     expect(submits.single['code'], 'two');
     expect(rig.views.settingsRow('agent-provider-login-hint')['title'], zh.agentProviderWorking);
@@ -498,8 +530,8 @@ void main() {
     expect(rig.views.settingsRow('agent-provider-login-status')['title'], zh.agentProviderFailed);
     expect(rig.views.settingsRow('agent-provider-login-problem')['title'], 'login expired');
 
-    await rig.views.settingsTap('agent-provider-login-close');
-    await _settle(tester);
+    await _tap(rig.views, 'agent-provider-login-close');
+    await _routeFrame(tester);
     expect(rig.result.value, isFalse);
 
     final cancelledServer = FakeAgentServer();
@@ -522,11 +554,11 @@ void main() {
       },
     );
     final rig = await _pump(tester, server: server);
-    await rig.views.settingsTap('agent-provider-login-prompt');
+    await _tap(rig.views, 'agent-provider-login-prompt', route: true);
     await _settle(tester);
     await tester.enterText(find.byType(TextField), 'wrong');
     await tester.tap(find.widgetWithText(FilledButton, zh.commonContinue));
-    await _settle(tester);
+    await _routeFrame(tester);
     expect(rig.views.settingsRow('agent-provider-login-error')['title'], 'wrong key');
     expect(rig.views.settingsRow('agent-provider-login-prompt')['detailColor'], isNotNull);
     expect(polls, isEmpty);
@@ -602,7 +634,7 @@ void main() {
     await _settle(tester);
   });
 
-  testWidgets('a poll changing loginId retires the old prompt row and old answer', (tester) async {
+  testWidgets('a poll for another login cannot replace the current prompt or answer ownership', (tester) async {
     final server = FakeAgentServer();
     final pending = <({FakeAgentSocket socket, Map<String, Object?> request})>[];
     final submits = <Map<String, Object?>>[];
@@ -613,10 +645,9 @@ void main() {
       onSubmit: (socket, request) => submits.add(request),
     );
     final rig = await _pump(tester, server: server);
-    await rig.views.settingsTap('agent-provider-login-prompt');
+    await _tap(rig.views, 'agent-provider-login-prompt', route: true);
     await _settle(tester);
     await tester.enterText(find.byType(TextField), 'old-answer');
-    final oldActions = _actions(tester);
     await tester.pump(const Duration(seconds: 2));
     await _settle(tester);
     _reply(
@@ -628,14 +659,15 @@ void main() {
       ),
     );
     await _settle(tester);
-    // The already-open dialog keeps its original prompt until it closes.
+    // The Host may answer a status request with a different login identity.
+    // That reply is not the current job: neither the dialog nor the native row
+    // may adopt its prompt, and the current answer still belongs to login-1.
+    expect(find.descendant(of: find.byType(AlertDialog), matching: find.text('Old key')), findsOneWidget);
     expect(rig.views.settingsRow('agent-provider-login-prompt')['title'], 'Old key');
-    await oldActions['agent-provider-login-continue']!(true);
-    expect(submits, isEmpty);
-    await tester.tap(find.widgetWithText(TextButton, zh.commonCancel));
-    await _settle(tester);
-    expect(rig.views.settingsRow('agent-provider-login-prompt')['title'], 'New key');
-    expect(rig.views.settingsRow('agent-provider-login-continue')['enabled'], isFalse);
+    await tester.tap(find.widgetWithText(FilledButton, zh.commonContinue));
+    await _routeFrame(tester);
+    expect(submits.single['code'], 'old-answer');
+    expect(submits.single['loginId'], 'login-1');
   });
 
   testWidgets('a connection error reschedules polling and a later poll can finish', (tester) async {
@@ -674,7 +706,7 @@ void main() {
       },
     );
     final rig = await _pump(tester, server: server);
-    await rig.views.settingsTap('agent-provider-login-copy-code');
+    await _tap(rig.views, 'agent-provider-login-copy-code');
     await _settle(tester);
     final before = server.requests.length;
     await tester.pumpWidget(const SizedBox.shrink());
@@ -703,7 +735,7 @@ void main() {
     final failed = await _pump(tester, server: server, failSettings: true);
     expect(find.byKey(const ValueKey('native-settings-page-error')), findsOneWidget);
     await tester.tap(find.text(zh.commonCancel));
-    await _settle(tester);
+    await _routeFrame(tester);
     expect(failed.result.value, isFalse);
     expect(find.byKey(const ValueKey('open-login')), findsOneWidget);
   });

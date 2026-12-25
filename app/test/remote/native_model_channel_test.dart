@@ -432,6 +432,7 @@ Future<void> _confirmDialog(WidgetTester tester) async {
 Future<void> _pumpUntil(WidgetTester tester, bool Function() ready, [int frames = 40]) async {
   for (var i = 0; i < frames && !ready(); i++) {
     await tester.pump(const Duration(milliseconds: 100));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1)));
   }
   expect(ready(), isTrue);
 }
@@ -674,10 +675,12 @@ void main() {
     await pumpFrames(tester, 12);
     expect(actions.listed.single['channelId'], 'ds');
     expect(find.byType(ModelPickerSheet), findsOneWidget);
-    // The existing model is already added; the short-list picker starts with
-    // only the newly discovered reasoner selected.
-    await tester.tap(find.widgetWithText(FilledButton, zh.modelChannelModelsUse(1)));
+    expect(find.widgetWithText(FilledButton, zh.modelChannelModelsUse(1)), findsOneWidget);
+    await tester.tap(find.descendant(of: find.byType(ModelPickerSheet), matching: find.text('deepseek-reasoner')));
+    await tester.pump();
+    await tester.tap(find.widgetWithText(FilledButton, zh.modelChannelModelsUse(2)));
     await pumpFrames(tester, 12);
+    expect(_row(views, 'model-channel-model-0')['title'], 'deepseek-chat');
     expect(_row(views, 'model-channel-model-1')['title'], 'deepseek-reasoner');
 
     await views.settingsTap('model-channel-models-add');
@@ -808,7 +811,9 @@ void main() {
     final switching = views.settingsTap('model-channel-user-claude');
     await pumpFrames(tester, 12);
     expect(find.text(zh.channelRestartTitle), findsOneWidget);
-    await tester.tap(find.widgetWithText(TextButton, zh.channelRestartLater));
+    // Dismissing the risk dialog cancels the switch. 「稍后」 is not cancel:
+    // it keeps live sessions running but still switches new chats below.
+    Navigator.of(tester.element(find.byType(AlertDialog))).pop();
     await pumpFrames(tester, 12);
     await switching;
     expect(actions.switches, isEmpty);

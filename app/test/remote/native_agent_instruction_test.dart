@@ -128,6 +128,8 @@ Future<void> _settle(WidgetTester tester, [int frames = 12]) async {
   for (var i = 0; i < frames; i++) {
     await tester.pump(const Duration(milliseconds: 100));
   }
+  await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1)));
+  await tester.pump();
 }
 
 Future<_Rig> _pump(
@@ -140,6 +142,7 @@ Future<_Rig> _pump(
   String os = 'android',
   HostConnection? connectionOverride,
 }) async {
+  await tester.pumpWidget(const SizedBox.shrink());
   final hosts = _Hosts(HostRef.local);
   final connection = StateProvider<AsyncValue<HostConnection?>>(
     (ref) => AsyncData(connectionOverride ?? _connection(1)),
@@ -361,7 +364,6 @@ void main() {
     final subscription = rig.container.listen(agentInventoryProvider('acp:pi'), (_, _) {});
     addTearDown(subscription.close);
     await _settle(tester);
-    final inventoriesBeforeSave = chat.inventories;
     await _edit(tester, rig.views, 'new body');
     await rig.views.settingsTap('agent-instruction-save');
     await _settle(tester);
@@ -370,10 +372,13 @@ void main() {
     await _settle(tester);
     rig.container.read(rig.connection.notifier).state = original;
     await _settle(tester);
+    // Reconnecting created a new inventory owner and refreshed it once. The
+    // retired save must not invalidate that replacement inventory again.
+    final inventoriesAfterReconnect = chat.inventories;
     chat.saveGate!.complete();
     await _settle(tester, 16);
     expect(find.byType(NativeAgentInstructionFilePage), findsOneWidget);
-    expect(chat.inventories, inventoriesBeforeSave);
+    expect(chat.inventories, inventoriesAfterReconnect);
     expect(rig.views.settingsRows.single['title'], zh.voiceScribeHostChanged);
   });
 
