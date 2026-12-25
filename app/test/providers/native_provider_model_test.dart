@@ -285,7 +285,7 @@ void main() {
   group('draft editing and validation', () {
     testWidgets('name and capacities parse K/M, preserve exact edits and map field errors', (tester) async {
       final opener = _Opener(model: _qwen);
-      final result = await _pump(tester, page: opener, pushRoute: true);
+      final result = await _pump(tester, page: opener);
       await _openPushed(tester);
       await _edit(tester, result.views, 'provider-model-name', '  Qwen Coder  ');
       await _edit(tester, result.views, 'provider-model-context', '12k3');
@@ -316,7 +316,7 @@ void main() {
 
     testWidgets('quick picks use the original selected-again-clears rule', (tester) async {
       final opener = _Opener(model: _qwen);
-      final result = await _pump(tester, page: opener, pushRoute: true);
+      final result = await _pump(tester, page: opener);
       await _openPushed(tester);
       await _tap(tester, result.views, 'provider-model-context-preset-262144', false);
       expect(result.views.settingsRow('provider-model-context')['value'], '');
@@ -339,7 +339,7 @@ void main() {
         model: model,
         defaults: const ModelDefaults(input: ['text', 'image']),
       );
-      final result = await _pump(tester, page: opener, pushRoute: true);
+      final result = await _pump(tester, page: opener);
       await _openPushed(tester);
       expect(result.views.settingsRow('provider-model-images')['value'], isTrue);
       await _tap(tester, result.views, 'provider-model-images', false);
@@ -361,7 +361,7 @@ void main() {
   group('thinking levels', () {
     testWidgets('thinking on starts with low/medium/high, requires one and preserves extras', (tester) async {
       final opener = _Opener(model: _bare);
-      final result = await _pump(tester, page: opener, pushRoute: true);
+      final result = await _pump(tester, page: opener);
       await _openPushed(tester);
       await _tap(tester, result.views, 'provider-model-thinking', true);
       for (final level in ['low', 'medium', 'high']) {
@@ -387,7 +387,7 @@ void main() {
 
     testWidgets('a model declared without off keeps always-thinking semantics', (tester) async {
       final opener = _Opener(model: _always);
-      final result = await _pump(tester, page: opener, pushRoute: true);
+      final result = await _pump(tester, page: opener);
       await _openPushed(tester);
       expect(result.views.settingsRow('provider-model-level-high')['value'], isTrue);
       expect(result.views.settingsRow('provider-model-level-max')['value'], isTrue);
@@ -399,7 +399,7 @@ void main() {
 
     testWidgets('thinking off retains levels for restore and writes no efforts when saved off', (tester) async {
       final opener = _Opener(model: _qwen);
-      final result = await _pump(tester, page: opener, pushRoute: true);
+      final result = await _pump(tester, page: opener);
       await _openPushed(tester);
       await _tap(tester, result.views, 'provider-model-thinking', false);
       expect(
@@ -425,7 +425,7 @@ void main() {
         },
       );
       final opener = _Opener(model: model);
-      final result = await _pump(tester, page: opener, pushRoute: true);
+      final result = await _pump(tester, page: opener);
       await _openPushed(tester);
       await _tap(tester, result.views, 'provider-model-level-max', false);
       await _tap(tester, result.views, 'provider-model-level-max', true);
@@ -439,7 +439,7 @@ void main() {
   group('save and leave contracts', () {
     testWidgets('the pop entry returns the edited spec; a clean onSave entry does not write', (tester) async {
       final popOpener = _Opener(model: _qwen);
-      final popped = await _pump(tester, page: popOpener, pushRoute: true);
+      final popped = await _pump(tester, page: popOpener);
       await _openPushed(tester);
       await _edit(tester, popped.views, 'provider-model-name', 'Qwen Edited');
       await _tap(tester, popped.views, 'provider-model-save');
@@ -459,7 +459,7 @@ void main() {
           saved = model;
         },
       );
-      final savedPage = await _pump(tester, page: saveOpener, pushRoute: true);
+      final savedPage = await _pump(tester, page: saveOpener);
       await _openPushed(tester);
       expect(savedPage.views.settingsRow('provider-model-save')['title'], zh.commonSave);
       await _tap(tester, savedPage.views, 'provider-model-save');
@@ -488,7 +488,7 @@ void main() {
           if (failure != null) throw failure!;
         },
       );
-      final result = await _pump(tester, page: opener, pushRoute: true);
+      final result = await _pump(tester, page: opener);
       await _openPushed(tester);
       await _edit(tester, result.views, 'provider-model-name', 'Qwen Pending');
       final oldName = _actions(tester)['provider-model-name']!;
@@ -522,7 +522,7 @@ void main() {
 
     testWidgets('cancel and native back retain the original unsaved-discard confirmation', (tester) async {
       final opener = _Opener(model: _qwen);
-      final result = await _pump(tester, page: opener, pushRoute: true);
+      final result = await _pump(tester, page: opener);
       await _openPushed(tester);
       await _tap(tester, result.views, 'provider-model-images', true);
       await _tap(tester, result.views, 'provider-model-cancel');
@@ -593,7 +593,7 @@ void main() {
           throw StateError('late-secret');
         },
       );
-      final result = await _pump(tester, page: opener, pushRoute: true);
+      final result = await _pump(tester, page: opener);
       await _openPushed(tester);
       await _edit(tester, result.views, 'provider-model-name', 'Qwen Pending');
       await _tap(tester, result.views, 'provider-model-save');
@@ -670,7 +670,7 @@ void main() {
 
     testWidgets('a host change closes an old discard dialog and cannot pop the current page', (tester) async {
       final opener = _Opener(model: _qwen);
-      final result = await _pump(tester, page: opener, pushRoute: true);
+      final result = await _pump(tester, page: opener);
       await _openPushed(tester);
       await _tap(tester, result.views, 'provider-model-images', true);
       await result.views.settingsBack();
@@ -695,7 +695,7 @@ void main() {
           await gate.future;
         },
       );
-      final result = await _pump(tester, page: opener, pushRoute: true);
+      final result = await _pump(tester, page: opener);
       await _openPushed(tester);
       await _edit(tester, result.views, 'provider-model-name', 'First');
       await _tap(tester, result.views, 'provider-model-save');
@@ -714,7 +714,7 @@ void main() {
 
     testWidgets('native render failure retries in place or cancels back to the opener', (tester) async {
       final opener = _Opener(model: _qwen);
-      final retry = await _pump(tester, page: opener, pushRoute: true, failNative: true);
+      final retry = await _pump(tester, page: opener, failNative: true);
       await _openPushed(tester);
       expect(retry.views.settings, isNull);
       expect(find.byKey(const ValueKey('native-settings-page-error')), findsOneWidget);
@@ -723,7 +723,7 @@ void main() {
       await _settle(tester);
       expect(retry.views.settings!['title'], 'Qwen3 Coder');
 
-      final cancel = await _pump(tester, page: opener, pushRoute: true, failNative: true);
+      final cancel = await _pump(tester, page: opener, failNative: true);
       await _openPushed(tester);
       await tester.tap(find.text(zh.commonCancel));
       await _settle(tester);

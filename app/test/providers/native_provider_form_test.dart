@@ -419,7 +419,7 @@ void main() {
     await _dialogField(tester, 1, 'two');
     await _confirmDialog(tester);
     await _tap(tester, result.views, 'provider-form-save');
-    expect(result.views.settingsRow('provider-form-headers-error')['detail'], zh.engineProviderHeaderDuplicate);
+    expect(result.views.settingsRow('provider-form-headers-error')['title'], zh.engineProviderHeaderDuplicate);
     expect(result.views.settingsRow('provider-form-save')['enabled'], isTrue);
     expect(backend.callNames.where((call) => call != 'read'), isEmpty);
     await _tap(tester, result.views, 'provider-form-header-remove-1');
@@ -434,9 +434,9 @@ void main() {
     await _tap(tester, result.views, 'provider-form-key');
     await _dialogField(tester, 0, 'sk-discover');
     await _confirmDialog(tester);
+    final oldSave = _actions(tester)['provider-form-save']!;
     await _tap(tester, result.views, 'provider-form-discover');
     expect(result.views.settingsRow('provider-form-discover')['title'], zh.engineProviderFetchingModels);
-    final oldSave = _actions(tester)['provider-form-save']!;
     await Future<void>.sync(() => oldSave(true));
     expect(backend.callNames.where((call) => call != 'read'), ['discover']);
     backend.pending.complete(discovered);
@@ -455,14 +455,14 @@ void main() {
     final result = await _pump(tester, backend: backend, pushed: true);
     await _tap(tester, result.views, 'provider-form-save');
     expect(result.views.settingsRow('provider-form-url')['detail'], zh.stateProviderUrlRequired);
-    expect(result.views.settingsRow('provider-form-key')['detail'], zh.stateProviderKeyRequired);
-    expect(result.views.settingsRow('provider-form-models')['detail'], zh.engineProviderNeedModel);
+    expect(result.views.settingsRow('provider-form-key-error')['title'], zh.stateProviderKeyRequired);
+    expect(result.views.settingsRow('provider-form-models')['title'], zh.engineProviderNeedModel);
     await _edit(tester, result.views, 'provider-form-url', 'https://bad.example.com/v1');
     await _tap(tester, result.views, 'provider-form-key');
     await _dialogField(tester, 0, 'sk-bad');
     await _confirmDialog(tester);
     await _tap(tester, result.views, 'provider-form-discover');
-    expect(result.views.settingsRow('provider-form-models')['detail'], zh.stateProviderKeyRejected);
+    expect(result.views.settingsRow('provider-form-models')['title'], zh.stateProviderKeyRejected);
     expect(result.views.settingsRow('provider-form-models')['detailColor'], isA<int>());
     expect(backend.callNames.where((call) => call != 'read'), ['discover']);
   });
@@ -507,7 +507,10 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, zh.commonAdd));
     await _settle(tester);
     await _tap(tester, result.views, 'provider-form-save');
-    expect(result.views.settingsRow('provider-form-error')['detail'], 'Key write refused');
+    expect(
+      result.views.settingsRow('provider-form-error')['detail'],
+      zh.stateProviderKeySaveFailed('Key write refused'),
+    );
     expect(result.views.settingsRow('provider-form-save')['enabled'], isTrue);
     expect(tester.state<_OpenerState>(find.byType(_Opener, skipOffstage: false)).returned, isFalse);
     backend.storeKeyError = null;
@@ -589,7 +592,7 @@ void main() {
     expect(find.byType(AlertDialog), findsNothing);
     result.host.switchTo(HostRef.local);
     await _settle(tester);
-    expect(result.views.settingsRow('provider-form-key')['detail'], '••••••••');
+    expect(result.views.settingsRow('provider-form-key')['detail'], 'sk-…');
 
     await _tap(tester, result.views, 'provider-form-model-0');
     expect(find.byType(ProviderModelPage), findsOneWidget);
@@ -613,9 +616,9 @@ void main() {
     await _dialogField(tester, 0, 'late-model');
     await tester.tap(find.widgetWithText(FilledButton, zh.commonAdd));
     await _settle(tester);
+    final duplicate = _actions(tester)['provider-form-save']!;
     await _tap(tester, result.views, 'provider-form-save');
     expect(result.views.settingsRow('provider-form-save')['title'], zh.engineProviderSaving);
-    final duplicate = _actions(tester)['provider-form-save']!;
     await Future<void>.sync(() => duplicate(true));
     expect(backend.calls.where((call) => call.$1 == 'create'), hasLength(1));
     await result.views.settingsBack();

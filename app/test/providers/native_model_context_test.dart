@@ -298,7 +298,7 @@ void main() {
   group('draft editing and validation', () {
     testWidgets('exact input is retained and saves the parsed context before popping', (tester) async {
       final opener = const _Opener(current: ModelOverride(contextWindow: 1000000));
-      final result = await _pump(tester, page: opener, pushRoute: true);
+      final result = await _pump(tester, page: opener);
       await _openPushed(tester);
       await _enter(tester, result.views, '1500000');
       expect(result.views.settingsRow('model-context-window')['detail'], '1500000');
@@ -313,7 +313,7 @@ void main() {
 
     testWidgets('K and M input parses with the original decimal scale', (tester) async {
       final opener = const _Opener();
-      final result = await _pump(tester, page: opener, pushRoute: true);
+      final result = await _pump(tester, page: opener);
       await _openPushed(tester);
       await _enter(tester, result.views, '1.5M');
       await _tap(tester, result.views, 'model-context-save');
@@ -336,7 +336,7 @@ void main() {
         ],
       );
       final opener = const _Opener(current: current);
-      final result = await _pump(tester, page: opener, pushRoute: true, backend: backend);
+      final result = await _pump(tester, page: opener, backend: backend);
       await _openPushed(tester);
       final profile = _container(tester).listen(subscriptionProfileProvider(Subscription.chatgpt), (_, _) {});
       addTearDown(profile.close);
@@ -361,7 +361,7 @@ void main() {
         },
       );
       final opener = const _Opener(current: current);
-      final result = await _pump(tester, page: opener, pushRoute: true);
+      final result = await _pump(tester, page: opener);
       await _openPushed(tester);
       await _enter(tester, result.views, '1.5M');
       await _tap(tester, result.views, 'model-context-save');
@@ -383,7 +383,7 @@ void main() {
         },
       );
       final opener = const _Opener(current: current);
-      final result = await _pump(tester, page: opener, pushRoute: true);
+      final result = await _pump(tester, page: opener);
       await _openPushed(tester);
       await _enter(tester, result.views, '');
       await _tap(tester, result.views, 'model-context-save');
@@ -398,7 +398,7 @@ void main() {
 
     testWidgets('invalid input stays on the page with the original error and never reaches the wire', (tester) async {
       final opener = const _Opener();
-      final result = await _pump(tester, page: opener, pushRoute: true);
+      final result = await _pump(tester, page: opener);
       await _openPushed(tester);
       await _enter(tester, result.views, '..');
       expect(result.views.settingsRow('model-context-error')['detail'], zh.stateProviderTokenCountInvalid);
@@ -458,7 +458,7 @@ void main() {
         }
         ..setError = StateError('raw-secret');
       final opener = const _Opener();
-      final result = await _pump(tester, page: opener, pushRoute: true, backend: backend);
+      final result = await _pump(tester, page: opener, backend: backend);
       await _openPushed(tester);
       await _enter(tester, result.views, '1.5M');
       final oldWindow = _actions(tester)['model-context-window']!;
@@ -488,7 +488,7 @@ void main() {
 
     testWidgets('cancel and native back retain the unsaved-discard confirmation', (tester) async {
       final opener = const _Opener();
-      final result = await _pump(tester, page: opener, pushRoute: true);
+      final result = await _pump(tester, page: opener);
       await _openPushed(tester);
       await _enter(tester, result.views, '1.5M');
       await _tap(tester, result.views, 'model-context-cancel');
@@ -509,7 +509,7 @@ void main() {
   group('stale ownership and native failure', () {
     testWidgets('host A-B-A retires old input and save closures', (tester) async {
       final opener = const _Opener();
-      final result = await _pump(tester, page: opener, pushRoute: true);
+      final result = await _pump(tester, page: opener);
       await _openPushed(tester);
       final old = _actions(tester);
       result.host.switchTo(const HostRef.ssh('other'));
@@ -580,7 +580,7 @@ void main() {
 
     testWidgets('a host change closes the old editor and its result cannot update the page', (tester) async {
       final opener = const _Opener(current: ModelOverride(contextWindow: 1000000));
-      final result = await _pump(tester, page: opener, pushRoute: true);
+      final result = await _pump(tester, page: opener);
       await _openPushed(tester);
       await _tap(tester, result.views, 'model-context-window');
       await tester.enterText(find.byType(TextField), '9M');
@@ -618,7 +618,7 @@ void main() {
         }
         ..setError = StateError('late-secret');
       final opener = const _Opener();
-      final result = await _pump(tester, page: opener, pushRoute: true, backend: backend);
+      final result = await _pump(tester, page: opener, backend: backend);
       await _openPushed(tester);
       await _enter(tester, result.views, '1.5M');
       await _tap(tester, result.views, 'model-context-save');
@@ -645,7 +645,7 @@ void main() {
           if (attempt == 1) await gate.future;
         };
       final opener = const _Opener();
-      final result = await _pump(tester, page: opener, pushRoute: true, backend: backend);
+      final result = await _pump(tester, page: opener, backend: backend);
       await _openPushed(tester);
       await _enter(tester, result.views, '1.5M');
       await _tap(tester, result.views, 'model-context-save');
@@ -664,7 +664,7 @@ void main() {
 
     testWidgets('native render failure retries in place or cancels back to the opener', (tester) async {
       final opener = const _Opener();
-      final retry = await _pump(tester, page: opener, pushRoute: true, failNative: true);
+      final retry = await _pump(tester, page: opener, failNative: true);
       await _openPushed(tester);
       expect(retry.views.settings, isNull);
       expect(find.byKey(const ValueKey('native-settings-page-error')), findsOneWidget);
@@ -673,7 +673,7 @@ void main() {
       await _settle(tester);
       expect(retry.views.settings!['title'], _modelName);
 
-      final cancel = await _pump(tester, page: opener, pushRoute: true, failNative: true);
+      final cancel = await _pump(tester, page: opener, failNative: true);
       await _openPushed(tester);
       await tester.tap(find.text(zh.commonCancel));
       await _settle(tester);

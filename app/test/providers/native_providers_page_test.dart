@@ -638,7 +638,8 @@ void main() {
     final result = await _pump(tester, directNative: true, os: 'linux');
     result.settingsHost.externalSet(defaultModelSettingsNs, ['model'], 'another-client', notify: false);
     await _tap(tester, result.views, 'providers-new-chat-mode-fixed');
-    expect(result.settingsHost.mutates(), isEmpty);
+    expect(result.settingsHost.mutates(), hasLength(1));
+    expect(result.settingsHost.mutates().single['expectedRevision'], 17);
     expect(result.views.settingsRow('providers-new-chat-error')['title'], zh.stateSettingsRefreshed);
   });
 

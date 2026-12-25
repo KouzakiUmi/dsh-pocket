@@ -3,6 +3,7 @@
 // discard guard, field sheets and stale-callback ownership.
 import 'dart:async';
 
+import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
@@ -129,7 +130,7 @@ Future<_Pumped> _pump(
     await tester.tap(find.text('open-page'));
     await _settle(tester);
   }
-  await _settle(tester);
+  await engine.flush(tester);
   final container = ProviderScope.containerOf(tester.element(find.byType(MaterialApp)), listen: false);
   return (
     views: views,
@@ -167,6 +168,9 @@ Future<void> _closeSheet(WidgetTester tester) async {
 }
 
 void main() {
+  setUp(() => AppLocale.use(AppLocale.zhCN));
+  tearDown(() => AppLocale.use(AppLocale.zhCN));
+
   testWidgets('Android renders title, remote host, summaries and masked secrets without Flutter fallback', (
     tester,
   ) async {

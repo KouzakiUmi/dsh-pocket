@@ -497,7 +497,7 @@ void main() {
       await _settle(tester);
       expect(find.byType(NativeProviderDetailPage), findsOneWidget);
       expect(result.views.settingsRow('provider-detail-delete')['enabled'], isTrue);
-      expect(find.text(zh.engineProviderDeleteFailed(zh.commonFailedTryAgain)), findsOneWidget);
+      expect(find.text(zh.engineProviderDeleteFailed(zh.stateProviderUnreachable)), findsOneWidget);
     });
 
     testWidgets('read-only and non-writable snapshots disable every mutation', (tester) async {
@@ -778,16 +778,22 @@ void main() {
 
     testWidgets('a failed refresh retains models and offers the original retry', (tester) async {
       var reads = 0;
+      final officialCatalog = ModelCatalog(
+        defaultSelection: null,
+        routableProviders: ['openai-siwc'],
+        groups: [ProviderGroup('openai-siwc', 'OpenAI', _codexModels)],
+        failures: [],
+      );
       final result = await _pump(
         tester,
-        page: const SubscriptionPage(subscription: Subscription.chatgpt),
+        page: const SubscriptionPage(subscription: _official),
         subscriptions: FakeSubscriptionBackend(
-          statuses: const [SubscriptionStatus(subscription: Subscription.chatgpt, signedIn: true)],
+          statuses: const [SubscriptionStatus(subscription: _official, signedIn: true, planEnabled: true)],
         ),
         readCatalog: () async {
           reads++;
           if (reads > 1) throw StateError('unavailable');
-          return _codexCatalog;
+          return officialCatalog;
         },
       );
       _container(tester).invalidate(modelCatalogProvider);
@@ -829,7 +835,7 @@ void main() {
       expect(call.$2['route'], 'openai-codex');
       expect(call.$2['modelId'], 'gpt-5.1-codex');
       expect(call.$2['override'], {'contextWindow': 1500000});
-      expect(result.views.settingsRow('subscription-model-0')['detail'], contains('1.5M'));
+      expect(result.views.settingsRow('subscription-model-0')['detail'], 'gpt-5.1-codex · 1500K');
     });
 
     testWidgets('sign-out cancels or confirms once, disabling duplicates while busy', (tester) async {
