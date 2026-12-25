@@ -84,7 +84,7 @@ class _DiscardGuardState extends State<DiscardGuard> {
     builder: (context, child) => PopScope<Object?>(
       canPop: !widget.isDirty(),
       onPopInvokedWithResult: (didPop, result) async {
-        if (didPop) return;
+        if (didPop || !widget.isDirty()) return;
         if (await DiscardGuard._confirm(context) && context.mounted) Navigator.of(context).pop(result);
       },
       child: child!,

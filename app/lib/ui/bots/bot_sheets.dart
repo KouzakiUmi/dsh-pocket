@@ -22,9 +22,11 @@ Future<String?> showTextEditSheet(
   bool multiline = false,
   String? action,
   bool allowEmpty = false,
+  void Function(ModalRoute<Object?> route, Route<dynamic>? nextRoute)? onRouteChanged,
 }) {
   return showAppSheet<String>(
     context,
+    onRouteChanged: onRouteChanged,
     dismissal: SheetDismissal.button,
     isScrollControlled: true,
     builder: (sheet) => _TextEditSheet(

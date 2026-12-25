@@ -296,7 +296,7 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
   bool _actionOwns(_FormTicket ticket) =>
       _baseOwns(ticket) && !_busy && !_dialogOpen && !_childOpen && ticket.route.route?.isCurrent == true;
 
-  bool _dialogResultOwns(_FormTicket ticket, int overlay) =>
+  bool _dialogResultOwns(_FormTicket ticket, int overlay, Route<dynamic>? dialogRoute) =>
       _routeOwns(ticket.route) &&
       ticket.revision == _revision &&
       ticket.signature == _signature() &&
@@ -307,7 +307,15 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
       !_childOpen &&
       identical(ticket.base, _base) &&
       ticket.baseId == _base?.id &&
-      ticket.route.route?.isCurrent == true;
+      (dialogRoute?.isCurrent == true || ticket.route.route?.isCurrent == true);
+
+  bool _dialogReadyOwns(_FormTicket ticket, Route<dynamic>? dialogRoute) => dialogRoute == null
+      ? _actionOwns(ticket)
+      : _baseOwns(ticket) &&
+            !_busy &&
+            !_dialogOpen &&
+            !_childOpen &&
+            (dialogRoute.isCurrent || ticket.route.route?.isCurrent == true);
 
   bool _operationOwns(_FormTicket ticket, {required bool saving}) =>
       _routeOwns(ticket.route) &&
@@ -322,7 +330,7 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
       !_childOpen &&
       ticket.route.route?.isCurrent == true;
 
-  bool _deleteOwns(_FormTicket ticket) =>
+  bool _deleteOwns(_FormTicket ticket, {Route<dynamic>? dialogRoute}) =>
       _routeOwns(ticket.route) &&
       ticket.revision == _revision &&
       ticket.signature == _signature() &&
@@ -333,7 +341,7 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
       _deleting &&
       !_dialogOpen &&
       !_childOpen &&
-      ticket.route.route?.isCurrent == true;
+      (ticket.route.route?.isCurrent == true || dialogRoute?.isCurrent == true);
 
   int _beginOverlay({bool child = false}) {
     setState(() {
@@ -448,36 +456,40 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
     if (!_actionOwns(ticket) || existing == null) return;
     final l10n = context.l10n;
     final overlay = _beginOverlay();
+    ModalRoute<dynamic>? dialogRoute;
     try {
       final ok = await showAppDialog<bool>(
         context: context,
-        builder: (dialog) => AlertDialog(
-          title: Text(l10n.mcpDeleteTitle(existing.name)),
-          content: Text(l10n.mcpDeleteBody),
-          actions: [
-            TextButton(
-              onPressed: () {
-                if (_dialogOpen && overlay == _overlay && _routeOwns(ticket.route)) Navigator.pop(dialog, false);
-              },
-              child: Text(l10n.commonCancel),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: DshColors.of(dialog).danger,
-                foregroundColor: DshColors.of(dialog).onDanger,
+        builder: (dialog) {
+          dialogRoute = ModalRoute.of(dialog);
+          return AlertDialog(
+            title: Text(l10n.mcpDeleteTitle(existing.name)),
+            content: Text(l10n.mcpDeleteBody),
+            actions: [
+              TextButton(
+                onPressed: () {
+                  if (_dialogOpen && overlay == _overlay && _routeOwns(ticket.route)) Navigator.pop(dialog, false);
+                },
+                child: Text(l10n.commonCancel),
               ),
-              onPressed: () {
-                if (_dialogOpen && overlay == _overlay && _routeOwns(ticket.route)) Navigator.pop(dialog, true);
-              },
-              child: Text(l10n.commonDelete),
-            ),
-          ],
-        ),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: DshColors.of(dialog).danger,
+                  foregroundColor: DshColors.of(dialog).onDanger,
+                ),
+                onPressed: () {
+                  if (_dialogOpen && overlay == _overlay && _routeOwns(ticket.route)) Navigator.pop(dialog, true);
+                },
+                child: Text(l10n.commonDelete),
+              ),
+            ],
+          );
+        },
       );
-      if (!_dialogResultOwns(ticket, overlay) || ok != true) return;
+      if (!_dialogResultOwns(ticket, overlay, dialogRoute) || ok != true) return;
       _endOverlay(overlay);
       final ready = _ticket();
-      if (!_actionOwns(ready)) return;
+      if (!_dialogReadyOwns(ready, dialogRoute)) return;
       setState(() {
         _deleting = true;
         _formError = null;
@@ -486,12 +498,12 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
       final operation = _ticket();
       try {
         await operation.route.actions.remove(_base ?? existing);
-        if (!_deleteOwns(operation)) return;
+        if (!_deleteOwns(operation, dialogRoute: dialogRoute)) return;
         Feel.thud();
         _clean = _signature();
         Navigator.of(context).pop(true);
       } catch (error) {
-        if (!mounted || !_deleteOwns(operation)) return;
+        if (!mounted || !_deleteOwns(operation, dialogRoute: dialogRoute)) return;
         setState(() {
           _deleting = false;
           _revision++;
@@ -594,10 +606,10 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
           },
         ),
       );
-      if (!_dialogResultOwns(ticket, overlay) || accepted != true) return;
+      if (!_dialogResultOwns(ticket, overlay, dialogRoute) || accepted != true) return;
       _endOverlay(overlay);
       final ready = _ticket();
-      if (!_actionOwns(ready)) return;
+      if (!_dialogReadyOwns(ready, dialogRoute)) return;
       setState(() {
         _token.text = editor.text;
         _revision++;
@@ -688,10 +700,15 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
           },
         ),
       );
-      if (!_dialogResultOwns(ticket, overlay) || accepted != true) return;
+      if (!_dialogResultOwns(ticket, overlay, dialogRoute) || accepted != true) return;
       _endOverlay(overlay);
       final ready = _ticket();
-      if (!_actionOwns(ready) || index < 0 || index >= pairs.length || !identical(pairs[index], pair)) return;
+      if (!_dialogReadyOwns(ready, dialogRoute) ||
+          index < 0 ||
+          index >= pairs.length ||
+          !identical(pairs[index], pair)) {
+        return;
+      }
       setState(() {
         pair
           ..key.text = name.text
@@ -785,30 +802,34 @@ class _NativeMcpServerFormPageState extends ConsumerState<NativeMcpServerFormPag
     final operation = command['operation'];
     if (operation is! String) return;
     final confirm = button['confirm'];
+    ModalRoute<dynamic>? dialogRoute;
     if (confirm is Map) {
       final overlay = _beginOverlay();
       try {
         final ok = await showAppDialog<bool>(
           context: context,
-          builder: (dialog) => AlertDialog(
-            title: Text(_accountText(confirm['title'])),
-            content: Text(_accountText(confirm['body'])),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(context.l10n.commonCancel)),
-              FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(_accountText(confirm['label']))),
-            ],
-          ),
+          builder: (dialog) {
+            dialogRoute = ModalRoute.of(dialog);
+            return AlertDialog(
+              title: Text(_accountText(confirm['title'])),
+              content: Text(_accountText(confirm['body'])),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(context.l10n.commonCancel)),
+                FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(_accountText(confirm['label']))),
+              ],
+            );
+          },
         );
-        if (!_dialogResultOwns(ticket, overlay) || ok != true) return;
+        if (!_dialogResultOwns(ticket, overlay, dialogRoute) || ok != true) return;
         _endOverlay(overlay);
         final ready = _ticket();
-        if (!_actionOwns(ready) || !identical(ready.accountList?[index], account)) return;
+        if (!_dialogReadyOwns(ready, dialogRoute) || !identical(ready.accountList?[index], account)) return;
       } finally {
         _endOverlay(overlay);
       }
     }
     final ready = _ticket();
-    if (!_actionOwns(ready) || !identical(ready.accountList?[index], account)) return;
+    if (!_dialogReadyOwns(ready, dialogRoute) || !identical(ready.accountList?[index], account)) return;
     Feel.tick();
     await ops.start(account, operation, messenger: messenger);
   }

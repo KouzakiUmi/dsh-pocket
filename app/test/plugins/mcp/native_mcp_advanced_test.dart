@@ -423,7 +423,7 @@ void main() {
     await _settle(tester);
     expect(find.byType(AlertDialog), findsNothing);
     expect(api.writes, isEmpty);
-    expect(result.views.settingsRow('mcp-advanced-unavailable')['title'], zh.commonEngineUnreachable);
+    expect(result.views.settingsRow('mcp-advanced-tool-call')['detail'], '60');
 
     final connection = await _pump(tester, rowApi: api.api);
     final oldConnectionSave = _actions(tester)['mcp-advanced-save']!;
@@ -434,7 +434,7 @@ void main() {
     await _settle(tester);
     await Future<void>.sync(() => oldConnectionSave(true));
     expect(api.writes, isEmpty);
-    expect(connection.views.settingsRow('mcp-advanced-unavailable')['title'], zh.commonEngineUnreachable);
+    expect(connection.views.settingsRow('mcp-advanced-tool-call')['detail'], '60');
 
     final replacement = _RowApi(_detail('entry-other', 'r2', const {'toolLoading': 'eager'}));
     final apiRoundTrip = await _pump(tester, rowApi: api.api);
@@ -446,7 +446,7 @@ void main() {
     await Future<void>.sync(() => oldApiSave(true));
     expect(api.writes, isEmpty);
     expect(replacement.writes, isEmpty);
-    expect(apiRoundTrip.views.settingsRow('mcp-advanced-unavailable')['title'], zh.commonEngineUnreachable);
+    expect(apiRoundTrip.views.settingsRow('mcp-advanced-tool-call')['detail'], '60');
   });
 
   testWidgets('an open field editor is retired on host change and cannot apply its late result', (tester) async {
@@ -461,7 +461,7 @@ void main() {
     expect(find.byType(AlertDialog), findsNothing);
     host.switchTo(HostRef.local);
     await _settle(tester);
-    expect(result.views.settingsRow('mcp-advanced-unavailable')['title'], zh.commonEngineUnreachable);
+    expect(result.views.settingsRow('mcp-advanced-tool-call')['detail'], '60');
     expect(api.writes, isEmpty);
   });
 
@@ -476,8 +476,11 @@ void main() {
     await _settle(tester);
     loadingApi.readGate!.complete();
     await _settle(tester, 16);
-    expect(loading.views.settingsRow('mcp-advanced-unavailable')['title'], zh.commonEngineUnreachable);
+    expect(loading.views.settingsRow('mcp-advanced-load-error')['title'], zh.mcpAdvancedUnavailable);
+    expect(loading.views.settingsRow('mcp-advanced-retry')['enabled'], isTrue);
     expect(loading.views.settingsRows.any((row) => row['id'] == 'mcp-advanced-tool-call'), isFalse);
+    await _tap(tester, loading.views, 'mcp-advanced-retry');
+    expect(loading.views.settingsRow('mcp-advanced-tool-call')['detail'], '60');
 
     final savingApi = _RowApi(_detail('entry', 'r1', const {'toolLoading': 'eager'}));
     final saving = await _pump(tester, rowApi: savingApi.api);
@@ -536,7 +539,7 @@ void main() {
     expect(find.byType(NativeMcpServerAdvancedPage), findsNothing);
     expect(find.byType(NativeSettingsPage), findsNothing);
     expect(result.views.settings, isNull);
-    expect(find.text(zh.mcpAdvanced), findsOneWidget);
+    expect(find.text(zh.mcpAdvanced), findsWidgets);
     expect(find.text('docs'), findsOneWidget);
     expect(find.text(zh.mcpOAuthWait), findsOneWidget);
     expect(find.byKey(const ValueKey('mcp-advanced-save')), findsOneWidget);

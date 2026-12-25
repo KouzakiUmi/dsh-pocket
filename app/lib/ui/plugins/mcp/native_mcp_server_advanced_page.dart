@@ -134,6 +134,7 @@ class _NativeMcpServerAdvancedPageState extends ConsumerState<NativeMcpServerAdv
     _loading = false;
     _saving = false;
     _dialogOpen = false;
+    if (_fields == null) _loadError = _unavailable;
     _formError = null;
     _validationTarget = null;
     setState(() {});
@@ -207,13 +208,19 @@ class _NativeMcpServerAdvancedPageState extends ConsumerState<NativeMcpServerAdv
   bool _operationOwns(_AdvancedTicket ticket) =>
       _baseOwns(ticket) && _saving && !_dialogOpen && ticket.route.route?.isCurrent == true;
 
-  bool _dialogResultOwns(_AdvancedTicket ticket, int overlay) =>
+  bool _dialogResultOwns(_AdvancedTicket ticket, int overlay, Route<dynamic>? dialogRoute) =>
       _baseOwns(ticket) &&
       ticket.overlay == overlay &&
       overlay == _overlay &&
       _dialogOpen &&
       !_saving &&
-      ticket.route.route?.isCurrent == true;
+      (dialogRoute?.isCurrent == true || ticket.route.route?.isCurrent == true);
+
+  bool _dialogReadyOwns(_AdvancedTicket ticket, Route<dynamic>? dialogRoute) =>
+      _baseOwns(ticket) &&
+      !_saving &&
+      !_dialogOpen &&
+      (dialogRoute?.isCurrent == true || ticket.route.route?.isCurrent == true);
 
   bool _loadOwns(_RouteTicket ticket, int attempt) =>
       _routeOwns(ticket) &&
@@ -330,10 +337,10 @@ class _NativeMcpServerAdvancedPageState extends ConsumerState<NativeMcpServerAdv
           );
         },
       );
-      if (!_dialogResultOwns(ticket, overlay) || accepted != true) return;
+      if (!_dialogResultOwns(ticket, overlay, dialogRoute) || accepted != true) return;
       _endOverlay(overlay);
       final ready = _ticket();
-      if (!_actionOwns(ready) || !identical(ready.fields, ticket.fields)) return;
+      if (!_dialogReadyOwns(ready, dialogRoute) || !identical(ready.fields, ticket.fields)) return;
       setState(() {
         controller.text = editor.text;
         _revision++;

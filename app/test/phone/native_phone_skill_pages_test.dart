@@ -112,6 +112,7 @@ final _connectionProvider = StateProvider<AsyncValue<HostConnection?>>((ref) => 
 class _Native extends FakePhoneNative {
   Future<Map<String, Object?>>? rename;
   Future<Map<String, Object?>>? remove;
+  Future<Map<String, Object?>>? getSkill;
   Map<String, Object?> current = _skill();
   bool deleted = false;
 
@@ -129,7 +130,7 @@ class _Native extends FakePhoneNative {
                 ..._listing(current, draft: drafts.isNotEmpty),
                 'skills': [if (!deleted) current],
               },
-        'skills.get' => results['skills.get'] ?? current,
+        'skills.get' => await (getSkill ?? Future.value(results['skills.get'] ?? current)),
         'skills.save' || 'skills.accept' || 'skills.restore' => results[call.method] ?? current,
         'skills.delete' => results[call.method] ?? (deleted = true, <String, Object?>{}).$2,
         'skills.renameScriptParameter' => await _renameParameter(call),
@@ -291,23 +292,14 @@ void main() {
   });
 
   testWidgets('detail loading, missing and error keep retry semantics in place', (tester) async {
-    var get = Completer<Map<String, Object?>>();
-    final native = _Native();
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(phoneMethods, (
-      call,
-    ) async {
-      native.calls.add(call);
-      if (call.method == 'skills.get') return get.future;
-      if (call.method == 'skills.list') return _listing(native.current);
-      if (call.method == 'appInfo') return <String, Object?>{};
-      throw MissingPluginException(call.method);
-    });
+    var read = Completer<Map<String, Object?>>();
+    final native = _Native()..getSkill = read.future;
     final opened = await _pump(tester, const PhoneSkillDetailPage(name: _name), native: native);
     expect(_row(opened.views, 'phone-skill-detail-loading')['title'], zh.phoneNotReadyYet);
-    get.complete({'error': 'missing', 'detail': 'gone'});
+    read.complete({'error': 'missing', 'detail': 'gone'});
     await _settle(tester);
     expect(_row(opened.views, 'phone-skill-detail-error')['title'], zh.phoneSkillErrorUnavailable);
-    get = Completer<Map<String, Object?>>()..complete(native.current);
+    getSkill = Completer<Map<String, Object?>>()..complete(native.current);
     await _tap(tester, opened.views, 'phone-skill-detail-retry');
     expect(_row(opened.views, 'phone-skill-detail-description')['title'], contains('微信'));
   });
@@ -366,10 +358,11 @@ void main() {
     expect(native.callsOf('skills.restore'), isEmpty);
 
     final beforeCover = _actions(tester);
-    await Navigator.of(tester.element(find.byType(NativeSettingsPage)))
+    final cover = Navigator.of(tester.element(find.byType(NativeSettingsPage)))
         .push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('cover'))));
     await _settle(tester);
     Navigator.of(tester.element(find.text('cover'))).pop();
+    await cover;
     await _settle(tester);
     await beforeCover['phone-skill-detail-restore']!(true);
     expect(native.callsOf('skills.restore'), isEmpty);

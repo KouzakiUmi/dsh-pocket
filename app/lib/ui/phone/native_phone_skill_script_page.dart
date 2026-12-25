@@ -82,11 +82,11 @@ class _NativePhoneSkillScriptPageState extends ConsumerState<NativePhoneSkillScr
 
   bool _baseCurrent(_ScriptTicket ticket) => _owns(ticket) && ModalRoute.of(context)?.isActive == true;
 
-  bool _snapshotCurrent(_ScriptTicket ticket) =>
+  bool _snapshotCurrent(_ScriptTicket ticket, {bool requireRoute = true}) =>
       _baseCurrent(ticket) &&
       identical(ref.read(phoneSkillDetailProvider(widget.name)), ticket.detail) &&
       identical(ref.read(phoneSkillsProvider), ticket.listing) &&
-      ModalRoute.of(context)?.isCurrent == true;
+      (!requireRoute || ModalRoute.of(context)?.isCurrent == true);
 
   bool _rowCurrent(_ScriptTicket ticket) => _snapshotCurrent(ticket);
 
@@ -98,17 +98,21 @@ class _NativePhoneSkillScriptPageState extends ConsumerState<NativePhoneSkillScr
     final l10n = context.l10n;
     setState(() => _renaming = true);
     final generation = _generation;
+    ModalRoute<dynamic>? sheetRoute;
     try {
       final next = (await showTextEditSheet(
         context,
         title: l10n.phoneSkillScriptRenameTitle,
         initial: parameter.name,
         hint: l10n.phoneSkillScriptRenameHint,
+        onRouteChanged: (route, _) => sheetRoute = route,
       ))?.trim();
+      final overlayCurrent = sheetRoute?.isCurrent == true || ModalRoute.of(context)?.isCurrent == true;
       if (next == null ||
           next.isEmpty ||
           next == parameter.name ||
-          !_snapshotCurrent(ticket) ||
+          !overlayCurrent ||
+          !_snapshotCurrent(ticket, requireRoute: false) ||
           generation != _generation)
         return;
       await ref
@@ -123,7 +127,10 @@ class _NativePhoneSkillScriptPageState extends ConsumerState<NativePhoneSkillScr
       await ref.read(phoneSkillDetailProvider(widget.name).future);
       if (_baseCurrent(ticket) && generation == _generation) showBriefNotice(context, l10n.phoneSkillScriptRenamed);
     } on PhoneSkillException catch (e) {
-      if (_snapshotCurrent(ticket) && generation == _generation) showBriefNotice(context, skillErrorText(context, e));
+      final overlayCurrent = sheetRoute?.isCurrent == true || ModalRoute.of(context)?.isCurrent == true;
+      if (overlayCurrent && _snapshotCurrent(ticket, requireRoute: false) && generation == _generation) {
+        showBriefNotice(context, skillErrorText(context, e));
+      }
     } finally {
       if (mounted && generation == _generation) setState(() => _renaming = false);
     }
@@ -135,24 +142,36 @@ class _NativePhoneSkillScriptPageState extends ConsumerState<NativePhoneSkillScr
     final page = ModalRoute.of(context);
     setState(() => _removing = true);
     final generation = _generation;
+    ModalRoute<dynamic>? dialogRoute;
     try {
       final yes = await showAppDialog<bool>(
         context: context,
-        builder: (dialog) => AlertDialog(
-          title: Text(l10n.phoneSkillScriptRemoveTitle),
-          content: Text(l10n.phoneSkillScriptRemoveBody),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(l10n.commonCancel)),
-            TextButton(
-              style: TextButton.styleFrom(foregroundColor: DshColors.of(dialog).danger),
-              onPressed: () => Navigator.pop(dialog, true),
-              child: Text(l10n.phoneSkillScriptRemoveConfirm),
-            ),
-          ],
-        ),
+        builder: (dialog) {
+          dialogRoute = ModalRoute.of(dialog);
+          return AlertDialog(
+            title: Text(l10n.phoneSkillScriptRemoveTitle),
+            content: Text(l10n.phoneSkillScriptRemoveBody),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(l10n.commonCancel)),
+              TextButton(
+                style: TextButton.styleFrom(foregroundColor: DshColors.of(dialog).danger),
+                onPressed: () => Navigator.pop(dialog, true),
+                child: Text(l10n.phoneSkillScriptRemoveConfirm),
+              ),
+            ],
+          );
+        },
       );
-      if (yes != true || !_snapshotCurrent(ticket) || generation != _generation) return;
+      final overlayCurrent = dialogRoute?.isCurrent == true || ModalRoute.of(context)?.isCurrent == true;
+      if (yes != true ||
+          !overlayCurrent ||
+          !_snapshotCurrent(ticket, requireRoute: false) ||
+          generation != _generation) {
+        return;
+      }
       await ref.read(phoneSkillsProvider.notifier).removeScript(widget.name);
+      if (!_baseCurrent(ticket) || generation != _generation) return;
+      await dialogRoute?.completed;
       if (!_baseCurrent(ticket) || generation != _generation) return;
       showBriefNotice(context, l10n.phoneSkillScriptRemoved);
       // Never pop a route opened above this page while removal was in flight.
@@ -161,7 +180,10 @@ class _NativePhoneSkillScriptPageState extends ConsumerState<NativePhoneSkillScr
       navigator.popUntil((route) => route == page);
       navigator.pop();
     } on PhoneSkillException catch (e) {
-      if (_snapshotCurrent(ticket) && generation == _generation) showBriefNotice(context, skillErrorText(context, e));
+      final overlayCurrent = dialogRoute?.isCurrent == true || ModalRoute.of(context)?.isCurrent == true;
+      if (overlayCurrent && _snapshotCurrent(ticket, requireRoute: false) && generation == _generation) {
+        showBriefNotice(context, skillErrorText(context, e));
+      }
     } finally {
       if (mounted && generation == _generation) setState(() => _removing = false);
     }

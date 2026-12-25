@@ -500,36 +500,43 @@ class _NativePhoneSkillEditPageState extends ConsumerState<NativePhoneSkillEditP
     if (!_fieldCurrent(ticket)) return;
     final l10n = context.l10n;
     final editor = TextEditingController(text: controller.text);
+    ModalRoute<dynamic>? dialogRoute;
     setState(() => _dialogOpen = true);
     try {
       final accepted = await showAppDialog<bool>(
         context: context,
-        builder: (dialog) => AlertDialog(
-          title: Text(_titleFor(id, l10n)),
-          content: SingleChildScrollView(
-            child: TextField(
-              controller: editor,
-              autofocus: true,
-              minLines: multiline ? 3 : 1,
-              maxLines: multiline ? null : 1,
-              textInputAction: multiline ? TextInputAction.newline : TextInputAction.next,
-              decoration: const InputDecoration(alignLabelWithHint: true),
+        builder: (dialog) {
+          dialogRoute = ModalRoute.of(dialog);
+          return AlertDialog(
+            title: Text(_titleFor(id, l10n)),
+            content: SingleChildScrollView(
+              child: TextField(
+                controller: editor,
+                autofocus: true,
+                minLines: multiline ? 3 : 1,
+                maxLines: multiline ? null : 1,
+                textInputAction: multiline ? TextInputAction.newline : TextInputAction.next,
+                decoration: const InputDecoration(alignLabelWithHint: true),
+              ),
             ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(l10n.commonCancel)),
-            FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(l10n.commonSave)),
-          ],
-        ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(l10n.commonCancel)),
+              FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(l10n.commonSave)),
+            ],
+          );
+        },
       );
-      if (accepted != true || !_owns(ticket, snapshot: true, route: true) || !_targetCurrent(ticket)) return;
+      final overlayCurrent = dialogRoute?.isCurrent == true || ModalRoute.of(context)?.isCurrent == true;
+      if (accepted != true || !overlayCurrent || !_owns(ticket, snapshot: true) || !_targetCurrent(ticket)) {
+        return;
+      }
       controller.text = editor.text;
       setState(() {
         _error = null;
         _revision++;
       });
     } finally {
-      editor.dispose();
+      disposeDialogControllers(dialogRoute, [editor]);
       if (mounted && ticket.generation == _generation) setState(() => _dialogOpen = false);
     }
   }

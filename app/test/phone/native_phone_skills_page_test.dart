@@ -725,13 +725,14 @@ void main() {
     expect(find.byType(PhoneSkillDetailPage), findsNothing);
 
     final fourth = _actions(tester);
-    await Navigator.of(tester.element(find.byType(NativeSettingsPage)))
+    final cover = Navigator.of(tester.element(find.byType(NativeSettingsPage)))
         .push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('cover'))));
     await _settle(tester);
     await fourth['phone-skills-skill-0']!(true);
     await _settle(tester);
     expect(find.byType(PhoneSkillDetailPage), findsNothing);
     Navigator.of(tester.element(find.text('cover'))).pop();
+    await cover;
     await _settle(tester);
     await _tap(tester, views, 'phone-skills-skill-0');
     expect(find.byType(PhoneSkillDetailPage), findsOneWidget);

@@ -163,13 +163,10 @@ Future<_Pumped> _pump(
   await _settle(tester);
   await tester.tap(find.text('open'));
   await _settle(tester);
+  final container = ProviderScope.containerOf(tester.element(find.byType(MaterialApp)), listen: false);
+  actions = container.read(customMcpActionsProvider);
   actions.servers = servers;
-  return (
-    views: views,
-    actions: actions,
-    host: activeHost,
-    container: ProviderScope.containerOf(tester.element(find.byType(MaterialApp)), listen: false),
-  );
+  return (views: views, actions: actions, host: activeHost, container: container);
 }
 
 Map<String, FutureOr<void> Function(Object?)> _actions(WidgetTester tester) =>
