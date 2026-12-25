@@ -81,7 +81,7 @@ data class ForkOutcome(
  * Matches Dart's `session_api.dart`, `messages_api.dart`, and `chat_state.dart`:
  * - Every RPC targets the bound main session endpoints (`session/prompt`, `session/cancel`,
  *   `session/fork`, `session/updateQueue`, `session/projections`, `session/rename`).
- * - Never routes to `subagents/*` or silently switches sessions. If the Host rejects this
+ * - Never routes to subagent endpoints or silently switches sessions. If the Host rejects this
  *   [sessionId] as a subagent child (`session/agent-busy`), the failure propagates unchanged.
  * - Never retries, never silently re-issues a `requestId`, and never changes [PromptMode]
  *   after a failure. Callers own retry policy and pass the same `requestId` for idempotency.
