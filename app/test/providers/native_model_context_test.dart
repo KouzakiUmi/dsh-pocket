@@ -212,8 +212,10 @@ Future<void> _enter(WidgetTester tester, NativePageViews views, String value) as
 }
 
 Future<void> _openPushed(WidgetTester tester) async {
-  await tester.tap(find.text('open-page'));
+  expect(find.byType(ModelContextPage), findsNothing);
+  await tester.tap(find.text('open'));
   await _settle(tester);
+  expect(find.byType(ModelContextPage), findsOneWidget);
 }
 
 Map<String, Object?> _group(NativePageViews views, String id) =>

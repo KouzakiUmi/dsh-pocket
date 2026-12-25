@@ -137,9 +137,9 @@ class _NativeSessionBackupPageState extends ConsumerState<NativeSessionBackupPag
   }
 
   bool _owns(_Ticket ticket) {
+    if (!mounted) return false;
     final list = ref.read(readListLiveConnectionProvider);
-    return mounted &&
-        ticket.generation == _generation &&
+    return ticket.generation == _generation &&
         ref.read(activeHostProvider) == ticket.host &&
         identical(ref.read(activeConnectionProvider).value, ticket.connection) &&
         identical(list, ticket.listConnection) &&
@@ -196,6 +196,7 @@ class _NativeSessionBackupPageState extends ConsumerState<NativeSessionBackupPag
   }
 
   Future<void> _run(_Ticket ticket, Future<void> Function() action) async {
+    final l10n = context.l10n;
     if (_busy || !_current(ticket)) return;
     setState(() {
       _busy = true;
@@ -205,9 +206,9 @@ class _NativeSessionBackupPageState extends ConsumerState<NativeSessionBackupPag
     try {
       await action();
     } on SessionTransferCancelledException {
-      _say(ticket, context.l10n.backupCancelled);
+      _say(ticket, l10n.backupCancelled);
     } on SessionImportOutcomeUnknownException {
-      _say(ticket, context.l10n.backupUnknown);
+      _say(ticket, l10n.backupUnknown);
     } catch (error) {
       final code = switch (error) {
         RemoteRpcException() => error.code,
@@ -215,7 +216,7 @@ class _NativeSessionBackupPageState extends ConsumerState<NativeSessionBackupPag
         StateError() => error.message.toString(),
         _ => 'BACKUP_UNREADABLE',
       };
-      _say(ticket, context.l10n.backupFailed(code));
+      _say(ticket, l10n.backupFailed(code));
     } finally {
       if (mounted) {
         setState(() {
@@ -254,50 +255,53 @@ class _NativeSessionBackupPageState extends ConsumerState<NativeSessionBackupPag
     RemoteHostSession session,
     Workspace workspace,
     List<SessionSummary> summaries,
-  ) => _run(ticket, () async {
-    final peer = await _peer(ticket);
-    _live(ticket);
-    final store = await ref.read(sessionBackupStoreProvider.future);
-    _live(ticket);
-    if (!identical(store, ticket.store)) throw const SessionTransferCancelledException();
-    final transfer = RemoteSessionTransfer(session);
-    final export = await transfer.openExport(
-      workspaceId: _sessionId == '*' ? workspace.workspaceId : null,
-      sessionId: _sessionId == '*' ? null : _sessionId,
-    );
-    var count = 0;
-    try {
-      for (final entry in export.sessions) {
-        final data = await transfer.readSession(export, entry, isCancelled: () => _cancelledFor(ticket, session));
-        _live(ticket);
-        final title = summaries.where((e) => e.sessionId == entry.sessionId).firstOrNull?.title;
-        await store.add(
-          SessionBackup(
-            id: newBackupId(),
-            source: peer,
-            workspaceId: workspace.workspaceId,
-            sessionId: entry.sessionId,
-            title: title ?? entry.sessionId,
-            throughSeq: entry.throughSeq,
-            createdAt: DateTime.now(),
-            totalBytes: data.totalBytes,
-            sha256: data.sha256,
-          ),
-          data,
-        );
-        count++;
-        _say(ticket, context.l10n.backupSaved(count));
-      }
-      _say(ticket, context.l10n.backupSaved(count));
-    } finally {
-      // Closing a read-only export cannot invalidate already verified backups.
+  ) {
+    final l10n = context.l10n;
+    return _run(ticket, () async {
+      final peer = await _peer(ticket);
+      _live(ticket);
+      final store = await ref.read(sessionBackupStoreProvider.future);
+      _live(ticket);
+      if (!identical(store, ticket.store)) throw const SessionTransferCancelledException();
+      final transfer = RemoteSessionTransfer(session);
+      final export = await transfer.openExport(
+        workspaceId: _sessionId == '*' ? workspace.workspaceId : null,
+        sessionId: _sessionId == '*' ? null : _sessionId,
+      );
+      var count = 0;
       try {
-        await transfer.closeExport(export);
-      } on RemoteRpcException {
-        _say(ticket, context.l10n.backupSavedCloseFailed(count));
+        for (final entry in export.sessions) {
+          final data = await transfer.readSession(export, entry, isCancelled: () => _cancelledFor(ticket, session));
+          _live(ticket);
+          final title = summaries.where((e) => e.sessionId == entry.sessionId).firstOrNull?.title;
+          await store.add(
+            SessionBackup(
+              id: newBackupId(),
+              source: peer,
+              workspaceId: workspace.workspaceId,
+              sessionId: entry.sessionId,
+              title: title ?? entry.sessionId,
+              throughSeq: entry.throughSeq,
+              createdAt: DateTime.now(),
+              totalBytes: data.totalBytes,
+              sha256: data.sha256,
+            ),
+            data,
+          );
+          count++;
+          _say(ticket, l10n.backupSaved(count));
+        }
+        _say(ticket, l10n.backupSaved(count));
+      } finally {
+        // Closing a read-only export cannot invalidate already verified backups.
+        try {
+          await transfer.closeExport(export);
+        } on RemoteRpcException {
+          _say(ticket, l10n.backupSavedCloseFailed(count));
+        }
       }
-    }
-  });
+    });
+  }
 
   Future<void> _restore(
     _Ticket ticket,
@@ -305,81 +309,86 @@ class _NativeSessionBackupPageState extends ConsumerState<NativeSessionBackupPag
     Workspace workspace,
     SessionBackup backup,
     SessionBackupStore store,
-  ) => _run(ticket, () async {
-    final target = await _peer(ticket);
-    _live(ticket);
-    final unresolved = store.restores
-        .where((e) => e.backupId == backup.id && e.pending && e.target.hostIdentity == target.hostIdentity)
-        .firstOrNull;
-    if (unresolved != null) {
-      _say(ticket, _resultText(context.l10n, unresolved));
-      return;
-    }
-    if (!await _confirm(ticket, context.l10n.backupRestoreConfirm(backup.title, workspace.title))) return;
-    _live(ticket);
-    final data = await store.read(backup);
-    _live(ticket);
-    final pending = BackupRestore(
-      backupId: backup.id,
-      target: target,
-      workspaceId: workspace.workspaceId,
-      batchId: newBackupId(),
-      requestId: newBackupId(),
-    );
-    var recorded = false;
-    SessionImportResult result;
-    try {
-      result = await RemoteSessionTransfer(session).restore(
-        data,
+  ) {
+    final l10n = context.l10n;
+    return _run(ticket, () async {
+      final target = await _peer(ticket);
+      _live(ticket);
+      final unresolved = store.restores
+          .where((e) => e.backupId == backup.id && e.pending && e.target.hostIdentity == target.hostIdentity)
+          .firstOrNull;
+      if (unresolved != null) {
+        _say(ticket, _resultText(l10n, unresolved));
+        return;
+      }
+      if (!await _confirm(ticket, l10n.backupRestoreConfirm(backup.title, workspace.title))) return;
+      _live(ticket);
+      final data = await store.read(backup);
+      _live(ticket);
+      final pending = BackupRestore(
+        backupId: backup.id,
+        target: target,
         workspaceId: workspace.workspaceId,
-        batchId: pending.batchId,
-        sourceSessionId: backup.sessionId,
-        requestId: pending.requestId,
-        beforeCommit: () async {
-          _live(ticket);
-          await store.saveRestore(pending);
-          recorded = true;
-          _live(ticket);
-          if (_current(ticket)) setState(() => _committing = true);
-        },
-        isCancelled: () => _cancelledFor(ticket, session),
+        batchId: newBackupId(),
+        requestId: newBackupId(),
       );
-    } on SessionImportOutcomeUnknownException {
-      rethrow;
-    } catch (error) {
-      if (!recorded) rethrow;
-      if (!_current(ticket) || _stopped(session)) return;
-      if (pending.partialFailure(error) case final partial?) return _recordResult(ticket, partial, store);
-      await store.forgetRestore(pending);
-      rethrow;
-    }
-    await _recordResult(ticket, pending.completed(result), store);
-    if (_current(ticket) && !_stopped(session)) unawaited(ref.read(sessionsProvider.notifier).refresh());
-  });
-
-  Future<void> _check(_Ticket ticket, RemoteHostSession session, BackupRestore pending, SessionBackupStore store) =>
-      _run(ticket, () async {
-        final target = await _peer(ticket);
-        _live(ticket);
-        if (target.identity != pending.target.identity) {
-          _say(ticket, context.l10n.backupOriginalDevice);
-          return;
-        }
-        final SessionImportResult? result;
-        try {
-          result = await RemoteSessionTransfer(session).status(batchId: pending.batchId, requestId: pending.requestId);
-        } on RemoteRpcException catch (error) {
-          final partial = pending.partialFailure(error);
-          if (partial == null) rethrow;
-          return _recordResult(ticket, partial, store);
-        }
+      var recorded = false;
+      SessionImportResult result;
+      try {
+        result = await RemoteSessionTransfer(session).restore(
+          data,
+          workspaceId: workspace.workspaceId,
+          batchId: pending.batchId,
+          sourceSessionId: backup.sessionId,
+          requestId: pending.requestId,
+          beforeCommit: () async {
+            _live(ticket);
+            await store.saveRestore(pending);
+            recorded = true;
+            _live(ticket);
+            if (_current(ticket)) setState(() => _committing = true);
+          },
+          isCancelled: () => _cancelledFor(ticket, session),
+        );
+      } on SessionImportOutcomeUnknownException {
+        rethrow;
+      } catch (error) {
+        if (!recorded) rethrow;
         if (!_current(ticket) || _stopped(session)) return;
-        if (result == null) {
-          _say(ticket, context.l10n.backupUnknown);
-          return;
-        }
-        await _recordResult(ticket, pending.completed(result), store);
-      });
+        if (pending.partialFailure(error) case final partial?) return _recordResult(ticket, partial, store);
+        await store.forgetRestore(pending);
+        rethrow;
+      }
+      await _recordResult(ticket, pending.completed(result), store);
+      if (_current(ticket) && !_stopped(session)) unawaited(ref.read(sessionsProvider.notifier).refresh());
+    });
+  }
+
+  Future<void> _check(_Ticket ticket, RemoteHostSession session, BackupRestore pending, SessionBackupStore store) {
+    final l10n = context.l10n;
+    return _run(ticket, () async {
+      final target = await _peer(ticket);
+      _live(ticket);
+      if (target.identity != pending.target.identity) {
+        _say(ticket, l10n.backupOriginalDevice);
+        return;
+      }
+      final SessionImportResult? result;
+      try {
+        result = await RemoteSessionTransfer(session).status(batchId: pending.batchId, requestId: pending.requestId);
+      } on RemoteRpcException catch (error) {
+        final partial = pending.partialFailure(error);
+        if (partial == null) rethrow;
+        return _recordResult(ticket, partial, store);
+      }
+      if (!_current(ticket) || _stopped(session)) return;
+      if (result == null) {
+        _say(ticket, l10n.backupUnknown);
+        return;
+      }
+      await _recordResult(ticket, pending.completed(result), store);
+    });
+  }
 
   String _resultText(L10n l10n, BackupRestore restore) {
     if (restore.sessionId case final id?) {
@@ -391,27 +400,30 @@ class _NativeSessionBackupPageState extends ConsumerState<NativeSessionBackupPag
 
   Future<void> _recordResult(_Ticket ticket, BackupRestore restore, SessionBackupStore store) async {
     if (!_current(ticket) || _stopped(ticket.session)) return;
+    final l10n = context.l10n;
     try {
       await store.saveRestore(restore);
       if (_current(ticket) && !_stopped(ticket.session) && !restore.pending) {
-        setState(() => _message = _resultText(context.l10n, restore));
+        setState(() => _message = _resultText(l10n, restore));
       }
     } catch (_) {
       // Even a partial session ID must remain visible if saving it fails.
       if (_current(ticket) && !_stopped(ticket.session)) {
-        setState(() => _message = '${_resultText(context.l10n, restore)}\n${context.l10n.backupRecordFailed}');
+        setState(() => _message = '${_resultText(l10n, restore)}\n${l10n.backupRecordFailed}');
       }
     }
   }
 
   Future<void> _acknowledge(_Ticket ticket, BackupRestore pending, SessionBackupStore store) => _run(ticket, () async {
-    if (!await _confirm(ticket, context.l10n.backupAcknowledgeConfirm)) return;
+    final l10n = context.l10n;
+    if (!await _confirm(ticket, l10n.backupAcknowledgeConfirm)) return;
     _live(ticket);
     await store.forgetRestore(pending);
   });
 
   Future<void> _delete(_Ticket ticket, SessionBackup backup, SessionBackupStore store) => _run(ticket, () async {
-    if (!await _confirm(ticket, context.l10n.backupDeleteConfirm)) return;
+    final l10n = context.l10n;
+    if (!await _confirm(ticket, l10n.backupDeleteConfirm)) return;
     _live(ticket);
     Feel.thud();
     await store.delete(backup);

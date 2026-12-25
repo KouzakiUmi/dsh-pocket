@@ -90,9 +90,11 @@ class _DelayedDiscovery extends FakeProviderBackend {
 
 class _PendingCreate extends FakeProviderBackend {
   final pending = Completer<void>();
+  int createAttempts = 0;
 
   @override
   Future<ProviderSettings> create(ProviderProfile profile, {int? expectedRevision}) async {
+    createAttempts++;
     await pending.future;
     return super.create(profile, expectedRevision: expectedRevision);
   }
@@ -463,7 +465,7 @@ void main() {
     await _confirmDialog(tester);
     await _tap(tester, result.views, 'provider-form-discover');
     expect(result.views.settingsRow('provider-form-models')['title'], zh.stateProviderKeyRejected);
-    expect(result.views.settingsRow('provider-form-models')['detailColor'], isA<int>());
+    expect(result.views.settingsRow('provider-form-models')['tint'], isA<int>());
     expect(backend.callNames.where((call) => call != 'read'), ['discover']);
   });
 
@@ -585,6 +587,7 @@ void main() {
 
   testWidgets('host changes close old key/model overlays without applying their late results', (tester) async {
     final result = await _pump(tester, existing: CustomProvider.fromProfile(gateway));
+    final parentChannel = result.views.settingsChannel;
     await _tap(tester, result.views, 'provider-form-key');
     expect(find.byType(AlertDialog), findsOneWidget);
     result.host.switchTo(const HostRef.ssh('other'));
@@ -592,6 +595,7 @@ void main() {
     expect(find.byType(AlertDialog), findsNothing);
     result.host.switchTo(HostRef.local);
     await _settle(tester);
+    expect(result.views.settingsChannel, same(parentChannel));
     expect(result.views.settingsRow('provider-form-key')['detail'], 'sk-…');
 
     await _tap(tester, result.views, 'provider-form-model-0');
@@ -601,8 +605,29 @@ void main() {
     expect(find.byType(ProviderModelPage), findsNothing);
     result.host.switchTo(HostRef.local);
     await _settle(tester);
+    expect(result.views.settingsChannel, same(parentChannel));
     expect(result.views.settingsRow('provider-form-model-0')['title'], 'Qwen3 Coder');
     expect(result.backend.callNames.where((call) => call != 'read'), isEmpty);
+  });
+
+  testWidgets('host change removes only the owned model child and keeps an unrelated cover', (tester) async {
+    final result = await _pump(tester, existing: CustomProvider.fromProfile(gateway));
+    await _tap(tester, result.views, 'provider-form-model-0');
+    final cover = Navigator.of(tester.element(find.byType(ProviderModelPage))).push(
+      MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('cover'))),
+    );
+    await _settle(tester);
+    result.host.switchTo(const HostRef.ssh('other'));
+    await _settle(tester);
+    expect(find.text('cover'), findsOneWidget);
+    expect(find.byType(ProviderModelPage), findsNothing);
+    result.host.switchTo(HostRef.local);
+    await _settle(tester);
+    expect(find.text('cover'), findsOneWidget);
+    Navigator.of(tester.element(find.text('cover'))).pop();
+    await cover;
+    await _settle(tester);
+    expect(result.views.settingsRow('provider-form-model-0')['title'], 'Qwen3 Coder');
   });
 
   testWidgets('late create result cannot pop a replacement form after unmount', (tester) async {
@@ -620,7 +645,7 @@ void main() {
     await _tap(tester, result.views, 'provider-form-save');
     expect(result.views.settingsRow('provider-form-save')['title'], zh.engineProviderSaving);
     await Future<void>.sync(() => duplicate(true));
-    expect(backend.calls.where((call) => call.$1 == 'create'), hasLength(1));
+    expect(backend.createAttempts, 1);
     await result.views.settingsBack();
     await _settle(tester);
     expect(find.byType(NativeProviderFormPage), findsNothing);

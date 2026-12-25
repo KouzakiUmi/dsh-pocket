@@ -380,7 +380,7 @@ Future<NativePageViews> _pump(
       ],
     ),
   );
-  fixture.container = ProviderScope.containerOf(tester.element(find.byType(MaterialApp)));
+  fixture.container = ProviderScope.containerOf(tester.element(find.byType(MaterialApp)), listen: false);
   if (pushed) {
     unawaited(
       tester
@@ -388,7 +388,7 @@ Future<NativePageViews> _pump(
           .push(MaterialPageRoute<void>(builder: (_) => const SessionBackupPage())),
     );
   }
-  await _frames(tester, 12);
+  await _frames(tester, pushed ? 28 : 12);
   if (!failNative && os == 'android') {
     await _until(tester, () => views.settings != null, 'native settings render');
   }
@@ -463,7 +463,7 @@ void main() {
 
   testWidgets('unsupported export/import and empty catalog use native info rows', (tester) async {
     await tester.runAsync(fixture.dispose);
-    fixture = await tester.runAsync(() => _Fixture.open(capabilities: const []));
+    fixture = (await tester.runAsync(() => _Fixture.open(capabilities: const [])))!;
     var views = await _pump(tester, fixture);
     expect(_rowText(views, 'backup-export-unsupported'), contains(zh.backupExportUnsupported));
     expect(_rowText(views, 'backup-import-unsupported'), contains(zh.backupImportUnsupported));
@@ -481,11 +481,11 @@ void main() {
     await _frames(tester);
     views = await _pump(tester, fixture);
     expect(_rowText(views, 'backup-empty'), contains(zh.backupEmpty));
-    expect(views.settingsRows.map((r) => r['id'] == 'backup-item-0'), isFalse);
+    expect(views.settingsRows.any((r) => r['id'] == 'backup-item-0'), isFalse);
   });
 
   testWidgets('workspace and session panels preserve options, selection and reset rules', (tester) async {
-    fixture.workspaces.emit(const [_workspace, _otherWorkspace]);
+    fixture.workspaceItems = const [_workspace, _otherWorkspace];
     final views = await _pump(tester, fixture);
     await views.settingsTap('backup-workspace');
     await _frames(tester);
@@ -539,7 +539,8 @@ void main() {
     await views.settingsTap('backup-save');
     await _until(tester, () => fixture.store.backups.length == 2, 'saved export');
     await _until(tester, () => _rowText(views, 'backup-message').contains(zh.backupSaved(1)), 'saved export message');
-    expect(views.settingsRow('backup-item-1')['title'], 'Source conversation');
+    expect(views.settingsRow('backup-item-0')['title'], 'Source conversation');
+    expect(views.settingsRow('backup-item-1')['title'], _backupTitle);
   });
 
   testWidgets('backup failures retain l10n error mapping including storage and unavailable Host', (tester) async {
@@ -602,7 +603,8 @@ void main() {
 
     await _restoreDialog(tester, views);
     await _answer(tester, true);
-    await _until(tester, () => views.settingsRows.any((r) => r['id'] == 'backup-cancel'), 'committing');
+    await _until(tester, () => fixture.rpc.methods.contains('session.transfer.import.commit') &&
+        views.settingsRows.any((r) => r['id'] == 'backup-cancel' && r['enabled'] == false), 'committing');
     expect(views.settingsRow('backup-cancel')['enabled'], isFalse);
     expect(views.settingsRow('backup-item-0')['enabled'], isFalse);
     gate.complete();
@@ -771,7 +773,7 @@ void main() {
   testWidgets('host changes including switch-back, connection and store replacement reject old callbacks', (
     tester,
   ) async {
-    fixture.workspaces.emit(const [_workspace, _otherWorkspace]);
+    fixture.workspaceItems = const [_workspace, _otherWorkspace];
     final views = await _pump(tester, fixture);
     await views.settingsTap('backup-workspace');
     await _frames(tester);
@@ -807,7 +809,7 @@ void main() {
       kind: HostKind.relay,
       hostId: _host.id,
     );
-    final container = ProviderScope.containerOf(tester.element(find.byType(NativeSettingsPage)));
+    final container = ProviderScope.containerOf(tester.element(find.byType(NativeSettingsPage)), listen: false);
     addTearDown(replacement.client.close);
     container.read(fixture.active.notifier).state = AsyncData(replacement);
     container.read(fixture.live.notifier).state = replacement;
@@ -903,12 +905,15 @@ void main() {
     final failure = Completer<SessionBackupStore>();
     fixture.storeLoad = failure.future;
     fixture.bumpStore();
-    await _frames(tester, 1);
+    await _until(
+      tester,
+      () => fixture.container!.read(sessionBackupStoreProvider).isLoading,
+      'store reload started',
+    );
     failure.completeError(StateError('BACKUP_KEY_MISSING'));
     await _until(tester, () => views.settingsRows.any((r) => r['id'] == 'backup-storage-retry'), 'store error');
     expect(_rowText(views, 'backup-storage-retry'), contains(zh.backupStorageFailed));
     fixture.storeLoad = null;
-    fixture.bumpStore();
     await views.settingsTap('backup-storage-retry');
     await _until(tester, () => views.settingsRows.any((r) => r['id'] == 'backup-item-0'), 'retried store');
 

@@ -737,8 +737,13 @@ class _ModelRow extends StatelessWidget {
 
 /// The original manual-model dialog, also used by the native mirror. Its id
 /// validation and pop result are unchanged.
-Future<String?> showProviderManualModel(BuildContext context, {required Set<String> taken}) => showAppDialog<String>(
+Future<String?> showProviderManualModel(
+  BuildContext context, {
+  required Set<String> taken,
+  void Function(ModalRoute<Object?> route, Route<dynamic>? nextRoute)? onRouteChanged,
+}) => showAppDialog<String>(
   context: context,
+  onRouteChanged: onRouteChanged,
   builder: (_) => ProviderManualModelDialog(taken: taken),
 );
 
@@ -805,10 +810,12 @@ Future<List<DiscoveredModel>?> showModelPicker(
   required Set<String> added,
   Set<String>? picked,
   String Function(int count)? confirmLabel,
+  void Function(ModalRoute<Object?> route, Route<dynamic>? nextRoute)? onRouteChanged,
 }) => showAppSheet<List<DiscoveredModel>>(
   context,
   dismissal: SheetDismissal.button,
   isScrollControlled: true,
+  onRouteChanged: onRouteChanged,
   builder: (_) => ModelPickerSheet(candidates: candidates, added: added, picked: picked, confirmLabel: confirmLabel),
 );
 

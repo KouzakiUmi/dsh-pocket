@@ -107,6 +107,7 @@ class _NativePhoneSkillScriptPageState extends ConsumerState<NativePhoneSkillScr
         hint: l10n.phoneSkillScriptRenameHint,
         onRouteChanged: (route, _) => sheetRoute = route,
       ))?.trim();
+      if (!mounted) return;
       final overlayCurrent = sheetRoute?.isCurrent == true || ModalRoute.of(context)?.isCurrent == true;
       if (next == null ||
           next.isEmpty ||
@@ -127,6 +128,7 @@ class _NativePhoneSkillScriptPageState extends ConsumerState<NativePhoneSkillScr
       await ref.read(phoneSkillDetailProvider(widget.name).future);
       if (_baseCurrent(ticket) && generation == _generation) showBriefNotice(context, l10n.phoneSkillScriptRenamed);
     } on PhoneSkillException catch (e) {
+      if (!mounted) return;
       final overlayCurrent = sheetRoute?.isCurrent == true || ModalRoute.of(context)?.isCurrent == true;
       if (overlayCurrent && _snapshotCurrent(ticket, requireRoute: false) && generation == _generation) {
         showBriefNotice(context, skillErrorText(context, e));
@@ -162,6 +164,7 @@ class _NativePhoneSkillScriptPageState extends ConsumerState<NativePhoneSkillScr
           );
         },
       );
+      if (!mounted) return;
       final overlayCurrent = dialogRoute?.isCurrent == true || ModalRoute.of(context)?.isCurrent == true;
       if (yes != true ||
           !overlayCurrent ||
@@ -180,6 +183,7 @@ class _NativePhoneSkillScriptPageState extends ConsumerState<NativePhoneSkillScr
       navigator.popUntil((route) => route == page);
       navigator.pop();
     } on PhoneSkillException catch (e) {
+      if (!mounted) return;
       final overlayCurrent = dialogRoute?.isCurrent == true || ModalRoute.of(context)?.isCurrent == true;
       if (overlayCurrent && _snapshotCurrent(ticket, requireRoute: false) && generation == _generation) {
         showBriefNotice(context, skillErrorText(context, e));
