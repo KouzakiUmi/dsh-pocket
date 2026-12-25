@@ -103,6 +103,7 @@ data class ChatScreenState(
     val draftClearToken: Int = 0,
     val initialDraft: String = "",
     val requestsEnabled: Boolean = true,
+    val draftRevision: Int = 0,
 ) {
     /** Maps screen state to [ChatComposerStatus] using the same readiness rules as the composer. */
     fun composerStatus(): ChatComposerStatus = ChatComposerStatus(

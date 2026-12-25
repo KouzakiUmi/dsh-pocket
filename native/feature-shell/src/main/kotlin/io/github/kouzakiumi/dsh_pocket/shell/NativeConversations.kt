@@ -321,7 +321,8 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         if (frame.phase == Phase.SIGN_IN_REQUIRED) model.disconnect() else model.retry(chat)
     }
     val state = ChatScreenState(
-        sessionKey = chat.key + "#" + chat.draftVersion,
+        sessionKey = chat.key,
+        draftRevision = chat.draftVersion,
         title = frame.title ?: model.sessions.firstOrNull { it.sessionId == chat.id }?.title.orEmpty(),
         items = frame.items,
         pendingRequests = requests,
@@ -419,7 +420,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                 if (draft.attachments.isEmpty() && draft.quote == null && line.startsWith("/")) {
                     when (line) {
                         "/" -> Unit
-                        "/model" -> { chat.clearToken++; chooseModel = true }
+                        "/model" -> { chat.accept(draft.text); chooseModel = true }
                         "/new" -> create()
                         else -> model.command(chat, actions, draft, strings.chatCommandFailed)
                     }

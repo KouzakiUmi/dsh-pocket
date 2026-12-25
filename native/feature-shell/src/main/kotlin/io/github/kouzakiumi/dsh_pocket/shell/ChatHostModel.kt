@@ -18,6 +18,7 @@ internal class ChatHostModel : ViewModel() {
         val carrier = HttpWsCarrier(url, cookie)
         val directory = SessionDirectory.from(carrier)
         val key = UUID.randomUUID().toString()
+        val drafts = SessionDrafts()
         val attemptedApprovals = mutableSetOf<String>()
     }
 
@@ -147,7 +148,10 @@ internal class ChatHostModel : ViewModel() {
     fun archive(id: String, restore: Boolean) = directory {
         if (restore) unarchiveSession(id) else archiveSession(id, stopActivity = false)
         if (currentCoroutineContext().isActive && !restore && selection?.id == id) {
-            selection?.close()
+            selection?.let { chat ->
+                host?.drafts?.save(chat.id, chat.draft, chat.retry)
+                chat.close()
+            }
             selection = null
         }
         null
@@ -187,16 +191,21 @@ internal class ChatHostModel : ViewModel() {
     }
 
     fun retry(previous: Conversation) {
-        if (previous === selection) select(previous.id, previous.draft, previous.retry)
+        if (previous === selection) select(previous.id)
     }
 
-    private fun select(id: String, draft: String = "", retry: Attempt? = null) {
+    private fun select(id: String, draft: String? = null) {
         val source = host ?: return
         if (!visible || id.isBlank()) return
-        selection?.close()
+        selection?.let { chat ->
+            source.drafts.save(chat.id, chat.draft, chat.retry)
+            chat.close()
+        }
         selection = null
         error = null
-        val next = Conversation(id, source.url, source.cookie, source.key, draft, retry)
+        val saved = source.drafts.take(id)
+        val next = Conversation(id, source.url, source.cookie, source.key,
+            draft ?: saved?.text.orEmpty(), if (draft == null) saved?.retry else null)
         selection = next
     }
 
@@ -245,13 +254,14 @@ internal class ChatHostModel : ViewModel() {
                 actions.commands.prompt(line, requestId = attempt.requestId, timeZone = java.util.TimeZone.getDefault().id)
                 checkCurrent(chat, actions)
                 chat.retry = null
-                chat.clearToken++
+                chat.accept(draft.text)
                 return@runOperation
             }
             val output = actions.commands.executeCommand(line)
             checkCurrent(chat, actions)
             chat.commandResult = output?.takeIf { it.isNotBlank() }
-            chat.clearToken++
+            chat.retry = null
+            chat.accept(draft.text)
         }
     }
 
@@ -270,8 +280,7 @@ internal class ChatHostModel : ViewModel() {
             }
             checkCurrent(chat, actions)
             chat.retry = null
-            chat.clearToken++
-            if (chat.draft == submission.text) chat.draft = ""
+            chat.accept(submission.text)
             accepted()
         }
     }
@@ -355,6 +364,20 @@ internal class Attempt(val text: String, val attachments: List<String>, val requ
 internal fun Attempt?.forSubmission(text: String, ids: List<String>): Attempt =
     this?.takeIf { it.text == text && it.attachments == ids } ?: Attempt(text, ids)
 
+/** Owned by one authenticated host. Only text and retry identity survive a session switch.
+ * Never save image bytes, approval grants, cookies or pending request objects. */
+internal class SessionDrafts {
+    class Saved(val text: String, val retry: Attempt?)
+    private val bySession = mutableMapOf<String, Saved>()
+
+    fun save(id: String, text: String, retry: Attempt?) {
+        if (text.isEmpty() && retry == null) bySession.remove(id)
+        else bySession[id] = Saved(text, retry)
+    }
+
+    fun take(id: String): Saved? = bySession.remove(id)
+}
+
 internal class Conversation(
     val id: String, url: String, cookie: String, val hostKey: String,
     var draft: String = "", var retry: Attempt? = null,
@@ -370,6 +393,11 @@ internal class Conversation(
     var loading by mutableStateOf(false)
     var grant by mutableStateOf<AutoAllowGrant?>(null)
     val replying = mutableSetOf<PendingHostRequest>()
+
+    fun accept(submitted: String) {
+        if (draft == submitted) draft = ""
+        clearToken++
+    }
 
     fun foreground(visible: Boolean) = session.foreground(visible)
     fun close() {

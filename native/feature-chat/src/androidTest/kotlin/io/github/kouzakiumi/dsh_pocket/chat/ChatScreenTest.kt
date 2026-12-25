@@ -55,6 +55,22 @@ class ChatScreenTest {
     }
 
     @Test
+    fun completionReplacesOnlyTheEditorAndRecompositionKeepsLaterTyping() {
+        var state by mutableStateOf(ChatScreenState(sessionKey = "one", initialDraft = "/mo"))
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatScreen(state, en, ChatScreenCallbacks(onSend = {}))
+            }
+        }
+        assertEditableText("/mo")
+        rule.runOnIdle { state = state.copy(initialDraft = "/model ", draftRevision = 1) }
+        assertEditableText("/model ")
+        rule.onNodeWithTag(ChatComposerTags.Field).performTextInput("local")
+        rule.runOnIdle { state = state.copy(title = "renamed") }
+        assertEditableText("/model local")
+    }
+
+    @Test
     fun draftSurvivesFailedSendAndClearsOnlyAfterAcceptedTokenAdvances() {
         var screenState by mutableStateOf(
             ChatScreenState(

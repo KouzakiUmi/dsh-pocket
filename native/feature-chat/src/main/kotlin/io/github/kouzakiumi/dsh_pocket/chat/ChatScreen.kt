@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
@@ -163,6 +164,15 @@ fun ChatScreen(
 
     key(state.sessionKey) {
         val draftState = rememberTextFieldState(initialText = state.initialDraft)
+        // Dictation and slash completion replace only the field. The timeline, quote,
+        // IME focus and in-flight request cards keep their session identity.
+        var appliedRevision by remember { mutableIntStateOf(state.draftRevision) }
+        LaunchedEffect(state.draftRevision) {
+            if (appliedRevision != state.draftRevision) {
+                appliedRevision = state.draftRevision
+                draftState.setTextAndPlaceCursorAtEnd(state.initialDraft)
+            }
+        }
         LaunchedEffect(draftState) {
             androidx.compose.runtime.snapshotFlow { draftState.text.toString() }.collect {
                 currentCallbacks.onDraftChanged(it)
