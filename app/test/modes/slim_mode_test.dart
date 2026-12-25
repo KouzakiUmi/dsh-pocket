@@ -119,11 +119,11 @@ void main() {
       await tester.pumpWidget(_app(const ModeLaunch(child: Text('工作首页'))));
       await tester.pumpAndSettle();
       expect(find.text('工作首页'), findsOneWidget);
-      expect((await SharedPreferences.getInstance()).getString(AppModeController.key), 'work');
+      final container = ProviderScope.containerOf(tester.element(find.byType(ModeLaunch)));
+      expect(container.read(appModeProvider).startup, AppMode.work);
     });
 
     testWidgets('the sheet lists only work and has no startup chooser', (tester) async {
-      SharedPreferences.setMockInitialValues({AppModeController.key: 'companion'});
       await tester.pumpWidget(
         _app(
           Scaffold(
@@ -138,7 +138,6 @@ void main() {
       expect(find.byKey(const ValueKey('mode-row-tavern')), findsNothing);
       expect(find.byKey(const ValueKey('mode-row-companion')), findsNothing);
       expect(find.byKey(const ValueKey('mode-startup')), findsNothing);
-      expect((await SharedPreferences.getInstance()).getString(AppModeController.key), 'work');
     });
   });
 

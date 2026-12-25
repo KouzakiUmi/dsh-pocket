@@ -210,9 +210,10 @@ void main() {
       expect(ids, contains(Spots.webSearchKey.id));
     });
 
-    test('「宠物」: the pets page first', () {
-      expect(_ids('宠物').first, SettingsIndex.entry(SettingsPageId.pets).id);
-      expect(_ids('pets').first, SettingsIndex.entry(SettingsPageId.pets).id);
+    test('removed entertainment settings are not searchable', () {
+      for (final query in ['宠物', 'pets', '酒馆', 'tavern', '创意工坊', 'workshop', '伙伴小屋', 'companion', '鲸屿']) {
+        expect(_ids(query), isEmpty, reason: query);
+      }
     });
 
     test('a title beats a synonym, a synonym the path; frequent wins a tie', () {

@@ -13,7 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-Uint8List _png(int width, int height) => Uint8List.fromList(image.Image(width: width, height: height).encodePng());
+Uint8List _png(int width, int height) => image.encodePng(image.Image(width: width, height: height));
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));

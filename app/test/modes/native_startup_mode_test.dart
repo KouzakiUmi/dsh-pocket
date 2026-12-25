@@ -31,7 +31,10 @@ Future<(ProviderContainer, List<AppMode>)> _pump(
     ),
   );
   await tester.pumpAndSettle();
+  await tester.runAsync(() => SharedPreferences.getInstance());
   final container = ProviderScope.containerOf(tester.element(find.byType(ModeSheet)), listen: false);
+  container.read(appModeProvider);
+  await tester.pumpAndSettle();
   expect(container.read(appModeProvider).loaded, isTrue);
   return (container, opened);
 }

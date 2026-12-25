@@ -8,7 +8,6 @@
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/ui/chat/dock/dock_pill.dart';
 import 'package:dsh_app/ui/chat/dock/dock_stack.dart';
-import 'package:dsh_app/ui/pets/pet_perch.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -155,18 +154,13 @@ void main() {
     expect((await SharedPreferences.getInstance()).getBool(DockFoldController.key), isTrue);
   });
 
-  testWidgets('Android paints both rear edges as continuous tints without dropping the pet anchors', (tester) async {
+  testWidgets('Android paints both rear edges as continuous tints', (tester) async {
     usePhoneView(tester);
-    final perches = PerchRegistry()..leading.value = true;
-    addTearDown(perches.dispose);
     await tester.pumpWidget(
       testApp(
         Scaffold(
           body: Center(
-            child: PetPerchScope(
-              registry: perches,
-              child: BackdropGroup(child: const DockStack(cards: [_glassCard, _glassCard, _glassCard])),
-            ),
+            child: BackdropGroup(child: const DockStack(cards: [_glassCard, _glassCard, _glassCard])),
           ),
         ),
         overrides: [operatingSystemProvider.overrideWithValue('android')],
@@ -229,11 +223,6 @@ void main() {
     expectPeek(0);
     expectPeek(1);
     expect(filters(2), hasLength(1));
-    expect(find.byType(PetPerch), findsNWidgets(3));
-    for (final perch in tester.stateList<PetPerchState>(find.byType(PetPerch))) {
-      expect(perch.link.leader, isNotNull);
-    }
-
     await tester.dragFrom(tester.getCenter(faces.last), const Offset(0, 60));
     await pumpFrames(tester);
     expectPeek(2);

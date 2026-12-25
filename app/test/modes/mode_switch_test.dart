@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../support/test_fonts.dart';
 
 Widget _app(Widget home) => ProviderScope(
+  key: UniqueKey(),
   child: MaterialApp(
     debugShowCheckedModeBanner: false,
     theme: withTestFonts(buildLightTheme()),
@@ -27,7 +28,8 @@ void main() {
       await tester.pumpWidget(_app(const ModeLaunch(child: Text('工作首页'))));
       await tester.pumpAndSettle();
       expect(find.text('工作首页'), findsOneWidget);
-      expect((await SharedPreferences.getInstance()).getString(AppModeController.key), 'work');
+      final container = ProviderScope.containerOf(tester.element(find.byType(ModeLaunch)));
+      expect(container.read(appModeProvider).startup, AppMode.work);
     }
   });
 

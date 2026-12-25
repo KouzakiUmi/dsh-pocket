@@ -16,7 +16,6 @@ import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/ui_mode_state.dart';
 import 'package:dsh_app/ui/common/side_insets.dart';
 import 'package:dsh_app/ui/modes/mode_switch.dart';
-import 'package:dsh_app/ui/pets/pet_settings_page.dart';
 import 'package:dsh_app/ui/web/dsh_web_launcher.dart';
 import 'package:dsh_app/ui/web/mode_home.dart';
 import 'package:dsh_app/ui/web/web_back.dart';
@@ -33,7 +32,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 
 import '../chat/support/harness.dart';
-import '../pets/overlay/fake_overlay_native.dart';
 import '../support/english_preview.dart';
 import 'support/fake_webview.dart';
 
@@ -486,7 +484,7 @@ void main() {
       expect(find.text('文字已复制，粘贴到输入框即可'), findsOneWidget);
     });
 
-    testWidgets('a pet screenshot reaches the web composer as an unsent image', (tester) async {
+    testWidgets('a screenshot reaches the web composer as an unsent image', (tester) async {
       final slot = Directory.systemTemp.createTempSync('dsh-web-screenshot');
       addTearDown(() {
         if (slot.existsSync()) slot.deleteSync(recursive: true);
@@ -546,21 +544,6 @@ void main() {
     });
   });
 
-  testWidgets('the floating pet hears every state and opens its settings from the web home', (tester) async {
-    final native = FakeOverlayNative()..install();
-    await _pumpHome(tester, _windows.first);
-    expect(native.methods, contains('push'));
-    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-      FakeOverlayNative.channel.name,
-      const StandardMethodCodec().encodeMethodCall(MethodCall('openSettings')),
-      (_) {},
-    );
-    for (var i = 0; i < 6; i++) {
-      await tester.pump(const Duration(milliseconds: 200));
-    }
-    expect(find.byType(PetSettingsPage), findsOneWidget);
-  });
-
   group('ModeHome', () {
     Widget home() => ModeHome(native: const Text('原生首页'), web: (initial) => Text('网页首页 ${initial?.toJson()}'));
 
@@ -599,7 +582,13 @@ void main() {
     testWidgets('模式 switches to the web', (tester) async {
       SharedPreferences.setMockInitialValues({UiModeController.key: 'native'});
       await tester.pumpWidget(
-        testApp(Scaffold(body: SingleChildScrollView(child: ModeSheet(current: AppMode.work, onOpen: (_) {})))),
+        testApp(
+          Scaffold(
+            body: SingleChildScrollView(
+              child: ModeSheet(current: AppMode.work, onOpen: (_) {}),
+            ),
+          ),
+        ),
       );
       await tester.pumpAndSettle();
       final container = ProviderScope.containerOf(tester.element(find.byType(ModeSheet)));
