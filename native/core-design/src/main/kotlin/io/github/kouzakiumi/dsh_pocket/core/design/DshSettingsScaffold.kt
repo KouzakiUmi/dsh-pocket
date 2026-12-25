@@ -1,0 +1,375 @@
+package io.github.kouzakiumi.dsh_pocket.core.design
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+
+/** Shared geometry metrics matching `SettingsMetrics` in Flutter. */
+object DshSettingsMetrics {
+    val inset = 16.dp
+    val trailingPad = 12.dp
+    val iconSlot = 32.dp
+    val iconGlyph = 18.dp
+    val lineGlyph = 20.dp
+    val iconGap = 12.dp
+    val textStart = inset + iconSlot + iconGap
+    val rowHeight = 52.dp
+    val rowHeightTwoLine = 64.dp
+    val groupGap = 24.dp
+}
+
+/**
+ * Reusable settings screen scaffold with translucent/flat top app bar, themed backdrop gradient,
+ * centered readable content column on wide displays, and scrollable [LazyColumn] body.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DshSettingsScaffold(
+    title: String,
+    modifier: Modifier = Modifier,
+    onNavigateBack: (() -> Unit)? = null,
+    backContentDescription: String? = null,
+    actions: @Composable RowScope.() -> Unit = {},
+    bottomBar: @Composable () -> Unit = {},
+    contentPadding: PaddingValues = PaddingValues(top = DshSpace.sm, bottom = DshSpace.xxxl),
+    content: LazyListScope.() -> Unit,
+) {
+    val surfaces = DshThemeTokens.surfaces
+    val scheme = MaterialTheme.colorScheme
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val backdrop = Brush.verticalGradient(listOf(surfaces.backdropTop, surfaces.backdropBottom))
+
+    Scaffold(
+        modifier = modifier
+            .fillMaxSize()
+            .background(backdrop)
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = Color.Transparent,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                navigationIcon = {
+                    if (onNavigateBack != null) {
+                        IconButton(onClick = onNavigateBack) {
+                            Icon(
+                                imageVector = DshIcons.ArrowBack,
+                                contentDescription = backContentDescription,
+                            )
+                        }
+                    }
+                },
+                actions = actions,
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                    scrolledContainerColor = surfaces.chrome.effectiveFill(surfaces.blurEnabled),
+                    navigationIconContentColor = scheme.onSurface,
+                    titleContentColor = scheme.onSurface,
+                    actionIconContentColor = scheme.onSurfaceVariant,
+                ),
+                scrollBehavior = scrollBehavior,
+            )
+        },
+        bottomBar = bottomBar,
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = DshSpace.readingWidth),
+                contentPadding = contentPadding,
+                verticalArrangement = Arrangement.spacedBy(DshSettingsMetrics.groupGap),
+                content = content,
+            )
+        }
+    }
+}
+
+/** Grouped card section for settings rows with optional header label and footer caption. */
+@Composable
+fun DshSettingsSection(
+    modifier: Modifier = Modifier,
+    title: String? = null,
+    footer: String? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val style = DshThemeTokens.style
+    val surfaces = DshThemeTokens.surfaces
+    val colors = DshThemeTokens.colors
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = DshSettingsMetrics.inset),
+    ) {
+        if (!title.isNullOrBlank()) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.textTertiary,
+                modifier = Modifier.padding(start = DshSpace.xs, bottom = DshSpace.sm),
+            )
+        }
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = style.groupShape(),
+            color = surfaces.card.effectiveFill(surfaces.blurEnabled),
+            border = BorderStroke(style.borderWidth, surfaces.card.hairline),
+            tonalElevation = 0.dp,
+        ) {
+            Column(modifier = Modifier.fillMaxWidth(), content = content)
+        }
+        if (!footer.isNullOrBlank()) {
+            Text(
+                text = footer,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textTertiary,
+                modifier = Modifier.padding(start = DshSpace.xs, top = DshSpace.sm),
+            )
+        }
+    }
+}
+
+/** Hairline row divider inside a [DshSettingsSection]. */
+@Composable
+fun DshSettingsDivider(
+    modifier: Modifier = Modifier,
+    indented: Boolean = false,
+) {
+    HorizontalDivider(
+        modifier = modifier.padding(
+            start = if (indented) DshSettingsMetrics.textStart else DshSettingsMetrics.inset,
+            end = DshSettingsMetrics.inset,
+        ),
+        thickness = DshThemeTokens.style.borderWidth,
+        color = MaterialTheme.colorScheme.outlineVariant,
+    )
+}
+
+/** Tinted 32dp circular icon badge matching `SettingsIcon` in Flutter. */
+@Composable
+fun DshSettingsIconBadge(
+    modifier: Modifier = Modifier,
+    tintIndex: Int = 0,
+    danger: Boolean = false,
+    content: @Composable () -> Unit,
+) {
+    val colors = DshThemeTokens.colors
+    val idx = ((tintIndex % colors.identity.size) + colors.identity.size) % colors.identity.size
+    val bg = if (danger) colors.dangerContainer else colors.identity[idx]
+    val fg = if (danger) colors.onDangerContainer else colors.onIdentity[idx]
+    Surface(
+        modifier = modifier.size(DshSettingsMetrics.iconSlot),
+        shape = CircleShape,
+        color = bg,
+        contentColor = fg,
+        tonalElevation = 0.dp,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            content()
+        }
+    }
+}
+
+/**
+ * Standard settings row: optional leading slot, title (+ optional subtitle), optional value,
+ * optional trailing control, and chevron affordance.
+ */
+@Composable
+fun DshSettingsRow(
+    title: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    leading: (@Composable () -> Unit)? = null,
+    value: String? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    danger: Boolean = false,
+    enabled: Boolean = true,
+    onClick: (() -> Unit)? = null,
+    showChevron: Boolean = (onClick != null && trailing == null),
+    role: Role? = if (onClick != null) Role.Button else null,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val colors = DshThemeTokens.colors
+    val endsInGlyph = showChevron || trailing != null
+    val minHeight = if (subtitle.isNullOrBlank()) {
+        DshSettingsMetrics.rowHeight
+    } else {
+        DshSettingsMetrics.rowHeightTwoLine
+    }
+    val clickModifier = if (onClick != null && enabled) {
+        Modifier.clickable(role = role, onClick = onClick)
+    } else {
+        Modifier
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .then(clickModifier)
+            .alpha(if (enabled) 1f else 0.5f)
+            .heightIn(min = minHeight)
+            .padding(
+                start = DshSettingsMetrics.inset,
+                top = 6.dp,
+                end = if (endsInGlyph) DshSettingsMetrics.trailingPad else DshSettingsMetrics.inset,
+                bottom = 6.dp,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (leading != null) {
+            Box(
+                modifier = Modifier.size(DshSettingsMetrics.iconSlot),
+                contentAlignment = Alignment.Center,
+            ) {
+                leading()
+            }
+            Spacer(modifier = Modifier.width(DshSettingsMetrics.iconGap))
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (danger) colors.danger else scheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textTertiary,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (!value.isNullOrEmpty()) {
+            Spacer(modifier = Modifier.width(DshSpace.md))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (trailing != null) {
+            Spacer(modifier = Modifier.width(DshSpace.sm))
+            trailing()
+        }
+        if (showChevron) {
+            Spacer(modifier = Modifier.width(DshSpace.xs))
+            Icon(
+                imageVector = DshIcons.ChevronRight,
+                contentDescription = null,
+                tint = colors.textTertiary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+/** Settings row with a Material 3 [Switch]; tapping anywhere on the row toggles it. */
+@Composable
+fun DshSettingsSwitchRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    leading: (@Composable () -> Unit)? = null,
+    enabled: Boolean = true,
+) {
+    DshSettingsRow(
+        title = title,
+        subtitle = subtitle,
+        leading = leading,
+        enabled = enabled,
+        showChevron = false,
+        role = Role.Switch,
+        onClick = { onCheckedChange(!checked) },
+        modifier = modifier.clip(DshShapeTokens.radiusXs),
+        trailing = {
+            Switch(
+                checked = checked,
+                onCheckedChange = null,
+                enabled = enabled,
+            )
+        },
+    )
+}
+
+/** Settings row displaying a right-aligned current value and optional navigation chevron. */
+@Composable
+fun DshSettingsValueRow(
+    title: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    leading: (@Composable () -> Unit)? = null,
+    enabled: Boolean = true,
+    onClick: (() -> Unit)? = null,
+    showChevron: Boolean = (onClick != null),
+) {
+    DshSettingsRow(
+        title = title,
+        value = value,
+        subtitle = subtitle,
+        leading = leading,
+        enabled = enabled,
+        onClick = onClick,
+        showChevron = showChevron,
+        modifier = modifier,
+    )
+}

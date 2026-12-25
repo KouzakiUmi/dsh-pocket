@@ -1,0 +1,188 @@
+package io.github.kouzakiumi.dsh_pocket.core.design
+
+import androidx.compose.ui.graphics.Color
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PaletteAndFontsTest {
+
+    private fun fontTestPack(
+        ui: String = "serif",
+        reading: String = "serif",
+        heading: String = "serif",
+        code: String = "code.ttf",
+    ): ThemePack = ThemePack(
+        id = "user-fontpack",
+        name = "Font Pack",
+        folderPath = "/private/themes/user-fontpack",
+        assetRevision = 3,
+        typography = ThemeTypographySpec(
+            uiFont = ui,
+            readingFont = reading,
+            headingFont = heading,
+            codeFont = code,
+            readingScale = 1.1,
+            readingLineHeight = 1.8,
+            readingLetterSpacing = 0.6,
+            headingScale = 1.25,
+            headingLetterSpacing = 1.5,
+            headingWeight = 800,
+            codeScale = 1.2,
+        ),
+        components = ThemeComponentSpec(
+            headerTitleFont = ThemeHeaderTitleFont.heading,
+            useReadingFontForReply = true,
+        ),
+    )
+
+    @Test
+    fun builtInThemePacksMaintainReadableContrastInLightAndDark() {
+        for (pack in ThemePack.BUILT_INS) {
+            val accent = DshAccent.fromThemePack(pack)
+            for (dark in listOf(false, true)) {
+                val baseScheme = if (dark) DshPalette.darkScheme(accent) else DshPalette.lightScheme(accent)
+                val scheme = applyThemePackScheme(baseScheme, pack, dark)
+                val baseSurfaces = if (dark) DshSurfaces.dark(accent) else DshSurfaces.light(accent)
+                val surfaces = applyThemePackSurfaces(baseSurfaces, pack, dark, blurEnabled = true)
+                val style = DshThemeStyle.build(pack, dark)
+
+                val mode = "${pack.id} ${if (dark) "dark" else "light"}"
+                assertTrue(
+                    "$mode onSurface vs backdropTop below 7:1",
+                    contrastRatio(scheme.onSurface, surfaces.backdropTop) >= 7.0,
+                )
+                assertTrue(
+                    "$mode onUserBubble vs userBubble below 7:1",
+                    contrastRatio(surfaces.onUserBubble, surfaces.userBubble) >= 7.0,
+                )
+                if (style.sendButton != null && style.onSendButton != null) {
+                    assertTrue(
+                        "$mode onSendButton vs sendButton below 4.5:1",
+                        contrastRatio(style.onSendButton, style.sendButton) >= 4.5,
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun accentDeriveGuardsContrastAndPaperSurfacesDisableGlow() {
+        val brightYellow = DshAccent.derive(0xFFFFFF00.toInt())
+        val mistHighest = retintArgb(0xFFDFE4EE.toInt(), brightYellow.tintHue - NeutralTones.BASE_HUE, brightYellow.tintChroma)
+        assertTrue(contrastRatioArgb(0xFFFFFFFF.toInt(), brightYellow.seed.let { argbOf(it) }) >= DshAccent.MIN_TEXT)
+        assertTrue(contrastRatioArgb(argbOf(brightYellow.seed), mistHighest) >= DshAccent.MIN_ON_SURFACE)
+
+        val paperAccent = DshAccent.fromThemePack(ThemePack.PAPER)
+        val paperSurfaces = applyThemePackSurfaces(
+            DshSurfaces.light(paperAccent),
+            ThemePack.PAPER,
+            darkTheme = false,
+            blurEnabled = true,
+        )
+        assertEquals(Color.Transparent, paperSurfaces.glowPrimary)
+        assertFalse(paperSurfaces.chrome.blurs)
+        assertEquals(Color(0xFFEAE3D4.toInt()), paperSurfaces.userBubble)
+    }
+
+    @Test
+    fun oklchRoundTripsAndPreservesLightnessWhenRetinting() {
+        val mist = 0xFF4B67B4.toInt()
+        val roundTripped = Oklch.fromArgb(mist).toArgb()
+        assertEquals(mist, roundTripped)
+
+        val original = Oklch.fromArgb(0xFF1E232E.toInt())
+        val shifted = Oklch.fromArgb(retintArgb(0xFF1E232E.toInt(), hueShift = 120.0, chromaScale = 0.5))
+        assertEquals(original.l, shifted.l, 0.02)
+    }
+
+    @Test
+    fun followThemePreservesPackRolesAndMetrics() {
+        val pack = fontTestPack()
+        val loaded = mapOf("ui.ttf" to "PackUiCustom", "code.ttf" to "PackCodeCustom")
+        val follow = FontConfig()
+
+        assertEquals(FontDescriptor.Serif, FontResolver.resolveUi(follow, pack, loaded))
+        val reading = FontResolver.resolveReading(follow, pack, loaded)
+        assertEquals(FontDescriptor.Serif, reading.descriptor)
+        assertEquals(1.1, reading.sizeMultiplier, 0.0001)
+        assertEquals(1.8, reading.lineHeight!!, 0.0001)
+        assertEquals(0.6, reading.letterSpacingSp!!, 0.0001)
+
+        val heading = FontResolver.resolveHeading(follow, pack, loaded)
+        assertEquals(FontDescriptor.Serif, heading.descriptor)
+        assertEquals(1.25, heading.sizeMultiplier, 0.0001)
+        assertEquals(1.5, heading.letterSpacingSp!!, 0.0001)
+        assertEquals(800, heading.fontWeight)
+
+        val code = FontResolver.resolveCode(follow, pack, loaded)
+        assertEquals(
+            FontDescriptor.ThemePackFont("user-fontpack", "code.ttf", 3, "PackCodeCustom"),
+            code.descriptor,
+        )
+        assertEquals(1.2, code.sizeMultiplier, 0.0001)
+        assertTrue(code.disableLigatures)
+    }
+
+    @Test
+    fun explicitUserFontChoicesOverridePackFamiliesWhileKeepingPackMetrics() {
+        val pack = fontTestPack(ui = "ui.ttf")
+        val loaded = mapOf("ui.ttf" to "PackUiCustom", "code.ttf" to "PackCodeCustom")
+        val override = FontConfig(uiFont = UiFontChoice.system, monoFont = MonoFontChoice.maple)
+
+        assertEquals(FontDescriptor.SystemSans, FontResolver.resolveUi(override, pack, loaded))
+
+        val reading = FontResolver.resolveReading(override, pack, loaded)
+        assertEquals(FontDescriptor.SystemSans, reading.descriptor)
+        assertEquals(1.1, reading.sizeMultiplier, 0.0001)
+        assertEquals(1.8, reading.lineHeight!!, 0.0001)
+        assertEquals(0.6, reading.letterSpacingSp!!, 0.0001)
+
+        val heading = FontResolver.resolveHeading(override, pack, loaded)
+        assertEquals(FontDescriptor.SystemSans, heading.descriptor)
+        assertEquals(1.25, heading.sizeMultiplier, 0.0001)
+        assertEquals(800, heading.fontWeight)
+
+        val headerTitle = FontResolver.resolveHeaderTitle(override, pack, loaded)
+        assertEquals(FontDescriptor.SystemSans, headerTitle.descriptor)
+
+        val code = FontResolver.resolveCode(override, pack, loaded)
+        assertEquals(FontDescriptor.Named(FontResolver.FAMILY_MAPLE_MONO_NF), code.descriptor)
+        assertEquals(1.2, code.sizeMultiplier, 0.0001)
+
+        // Previews stay tied to the pack regardless of explicit user choice.
+        assertEquals(
+            FontDescriptor.ThemePackFont("user-fontpack", "ui.ttf", 3, "PackUiCustom"),
+            FontResolver.previewPackUi(pack, loaded),
+        )
+        assertEquals(
+            FontDescriptor.ThemePackFont("user-fontpack", "code.ttf", 3, "PackCodeCustom"),
+            FontResolver.previewPackMono(pack, loaded),
+        )
+
+        val sourceHan = FontConfig(uiFont = UiFontChoice.sourceHan, monoFont = MonoFontChoice.system)
+        assertEquals(
+            FontDescriptor.Named(FontResolver.FAMILY_NOTO_SANS_SC),
+            FontResolver.resolveUi(sourceHan, pack, loaded),
+        )
+        assertEquals(FontDescriptor.SystemMono, FontResolver.resolveCode(sourceHan, pack, loaded).descriptor)
+    }
+
+    @Test
+    fun fontPrefParsingDefaultsToFollowTheme() {
+        assertEquals(UiFontChoice.followTheme, UiFontChoice.fromPref(null))
+        assertEquals(UiFontChoice.followTheme, UiFontChoice.fromPref("unknown"))
+        assertEquals(UiFontChoice.sourceHan, UiFontChoice.fromPref("sourceHan"))
+        assertEquals(MonoFontChoice.followTheme, MonoFontChoice.fromPref(null))
+        assertEquals(MonoFontChoice.maple, MonoFontChoice.fromPref("maple"))
+    }
+
+    private fun argbOf(color: Color): Int {
+        val a = (color.alpha * 255f + 0.5f).toInt().coerceIn(0, 255)
+        val r = (color.red * 255f + 0.5f).toInt().coerceIn(0, 255)
+        val g = (color.green * 255f + 0.5f).toInt().coerceIn(0, 255)
+        val b = (color.blue * 255f + 0.5f).toInt().coerceIn(0, 255)
+        return (a shl 24) or (r shl 16) or (g shl 8) or b
+    }
+}
