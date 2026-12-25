@@ -104,7 +104,7 @@ class SessionLibraryLogicTest {
         assertEquals(listOf("s2"), archivedOnly.map { it.session.sessionId })
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun searchDebouncesCancelsStaleQueriesAndDegradesOnFailure(): Unit = runBlocking {
         val supervisor = SupervisorJob(coroutineContext.job)
         val scope = CoroutineScope(coroutineContext + supervisor)
@@ -156,7 +156,7 @@ class SessionLibraryLogicTest {
         }
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun archiveRestoreFeedUpdatesAndDoubleTapGuardBehaveSafely(): Unit = runBlocking {
         val supervisor = SupervisorJob(coroutineContext.job)
         val scope = CoroutineScope(coroutineContext + supervisor)

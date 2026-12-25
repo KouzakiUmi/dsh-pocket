@@ -173,7 +173,7 @@ class ScheduleSettingsLogicTest {
         assertNull(ScheduleDraft(kind = ScheduleRepeatKind.Once, date = "2024-02-29", timeZone = "UTC").validate())
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun carrierGatewayUsesTargetAndLegacyWireShapesWithoutSilentRetry(): Unit = runBlocking {
         val calls = mutableListOf<Pair<String, JsonObject>>()
         val carrier = FakeScheduleCarrier { endpoint, args ->
@@ -246,7 +246,7 @@ class ScheduleSettingsLogicTest {
         assertTrue(gw.deleteTask(task))
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun controllerRequiresConfirmationAndDropsStaleResultsAfterCancel(): Unit = runBlocking {
         val sampleTask = ScheduleTask.fromJson(
             buildJsonObject {

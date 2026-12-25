@@ -29,7 +29,7 @@ import org.junit.Test
 private const val TEST_TIMEOUT_MS = 2_000L
 
 class WorkspaceFeedTest {
-    @Test
+    @Test(timeout = 30_000)
     fun collectionIsColdAndOpensOnlyWorkspaceFollowWithExactEmptyArgs() = runBlocking {
         val carrier = FakeCarrier()
         val feed = workspaceFeed(carrier)
@@ -55,7 +55,7 @@ class WorkspaceFeedTest {
         assertEquals(listOf(1000 to "workspace feed closed"), link.closed)
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun baselineAndIncrementsMirrorDartOrderingAndCompleteSetReplacement() = runBlocking {
         val carrier = FakeCarrier()
         val result = async { workspaceFeed(carrier, 5L).take(7).toList() }
@@ -98,7 +98,7 @@ class WorkspaceFeedTest {
         assertEquals(listOf("w3", "w1"), snapshots[6].workspaces.map { it.workspaceId })
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun replaceFrameSwapsTheEntireSnapshot() = runBlocking {
         val carrier = FakeCarrier()
         val result = async { workspaceFeed(carrier, 5L).take(2).toList() }
@@ -128,7 +128,7 @@ class WorkspaceFeedTest {
         assertEquals(emptySet<String>(), snapshots[1].archivedIds)
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun foreignUnknownAndMalformedItemsAreIgnored() = runBlocking {
         val carrier = FakeCarrier()
         val result = async { workspaceFeed(carrier, 5L).take(1).toList() }
@@ -150,7 +150,7 @@ class WorkspaceFeedTest {
         assertEquals(emptyList<Workspace>(), snapshots.single().workspaces)
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun streamErrorPropagatesTheRemoteFailureAndClosesTheDedicatedLink() = runBlocking {
         val carrier = FakeCarrier()
         val result = async { runCatching { workspaceFeed(carrier, 5L).toList() } }
@@ -170,7 +170,7 @@ class WorkspaceFeedTest {
         assertEquals(1, link.closed.size)
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun streamEndResubscribesAndTreatsTheNextBaselineAsAFreshGeneration() = runBlocking {
         val carrier = FakeCarrier()
         val result = async { workspaceFeed(carrier, 5L).take(1).toList() }
@@ -195,7 +195,7 @@ class WorkspaceFeedTest {
         assertEquals(listOf(secondOpen.streamId), second.cancelled)
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun linkLossResubscribesWithoutCallingUnaryRpcOrReplayingWrites() = runBlocking {
         val carrier = FakeCarrier()
         val result = async { workspaceFeed(carrier, 5L).take(1).toList() }
@@ -220,7 +220,7 @@ class WorkspaceFeedTest {
         assertEquals(emptyList<Workspace>(), snapshots.single().workspaces)
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun transportOpenFailuresResubscribeUntilALinkConnects() = runBlocking {
         val carrier = FakeCarrier()
         carrier.transportFailuresBeforeSuccess = 2
@@ -239,7 +239,7 @@ class WorkspaceFeedTest {
         assertEquals(0, carrier.calls)
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun cancellingDuringResubscribeDoesNotOpenAnotherLink() = runBlocking {
         val carrier = FakeCarrier()
         val job = launch {
@@ -256,7 +256,7 @@ class WorkspaceFeedTest {
         assertEquals(1, carrier.links.size)
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun cancellingCollectionCancelsTheStreamAndClosesTheLink() = runBlocking {
         val carrier = FakeCarrier()
         val job = launch {

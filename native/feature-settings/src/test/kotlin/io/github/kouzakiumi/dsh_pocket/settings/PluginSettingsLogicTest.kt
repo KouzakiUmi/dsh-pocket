@@ -131,7 +131,7 @@ class PluginSettingsLogicTest {
         assertTrue(fields[2].isSecret)
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun unsupportedHostSkipsAllCalls(): Unit = runBlocking {
         val supervisor = SupervisorJob(coroutineContext.job)
         val scope = CoroutineScope(coroutineContext + supervisor)
@@ -149,7 +149,7 @@ class PluginSettingsLogicTest {
         }
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun toggleAndConfigWritesAlwaysReadBackAndBlockSecretOrReadOnlyEdits(): Unit = runBlocking {
         val supervisor = SupervisorJob(coroutineContext.job)
         val scope = CoroutineScope(coroutineContext + supervisor)
@@ -230,7 +230,7 @@ class PluginSettingsLogicTest {
         }
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun cancelDropsInFlightLoadAndPreventsStateMutation(): Unit = runBlocking {
         val supervisor = SupervisorJob(coroutineContext.job)
         val scope = CoroutineScope(coroutineContext + supervisor)

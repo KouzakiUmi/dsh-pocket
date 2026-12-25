@@ -70,7 +70,7 @@ class SkillSettingsLogicTest {
         assertEquals(listOf("release-notes"), filterHostSkills(skills, "changelog").map { it.name })
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun carrierGatewayCallsSkillsListAndPropagatesErrorsWithoutRetry() = runBlocking {
         val calls = mutableListOf<Pair<String, JsonObject>>()
         var failNext = false
@@ -115,7 +115,7 @@ class SkillSettingsLogicTest {
         assertFalse(UnavailableLocalSkillGateway.list().available)
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun hostSwitchCancelsStaleSessionLoadAndExcludesSubagents() = runBlocking {
         val s1 = SessionSummary(
             sessionId = "s1",
@@ -176,7 +176,7 @@ class SkillSettingsLogicTest {
         }
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun localMutationsRequireExplicitConfirmationAndRespectCancel() = runBlocking {
         val skill = LocalSkillSummary(
             name = "open-mail",

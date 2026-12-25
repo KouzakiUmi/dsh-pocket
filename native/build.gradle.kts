@@ -1,3 +1,5 @@
+import java.time.Duration
+
 plugins {
     id("com.android.library")
     id("org.jetbrains.kotlin.android")
@@ -57,5 +59,18 @@ providers.gradleProperty("draftFlutterJar").orNull?.let { jar ->
         inputs.file(replay)
         val output = layout.buildDirectory.file("draft-bridge.classpath")
         doLast { output.get().asFile.writeText(classes.asPath + File.pathSeparator + replay.get().asFile.readText()) }
+    }
+}
+
+// Make a blocked suite identifiable before the shared verification job times out.
+if (System.getenv("GITHUB_ACTIONS") == "true") {
+    subprojects {
+        tasks.withType<Test>().configureEach {
+            timeout.set(Duration.ofMinutes(8))
+            testLogging {
+                events("started", "failed", "skipped")
+                exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+            }
+        }
     }
 }

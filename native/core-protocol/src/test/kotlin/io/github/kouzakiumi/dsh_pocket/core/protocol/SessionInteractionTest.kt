@@ -102,7 +102,7 @@ class SessionInteractionTest {
         actions.pending.first { requests -> requests.any { it.eventId == id } }.single { it.eventId == id }
     }
 
-    @Test fun oneFollowPerSessionAndOneDispatchPerInFlightCommand() = runBlocking {
+    @Test(timeout = 30_000) fun oneFollowPerSessionAndOneDispatchPerInFlightCommand() = runBlocking {
         Host().use { host ->
             host.connect("first")
             host.snapshot()
@@ -131,7 +131,7 @@ class SessionInteractionTest {
         }
     }
 
-    @Test fun onlyCurrentRedeliveryCanAnswerAndOnlyOnce() = runBlocking {
+    @Test(timeout = 30_000) fun onlyCurrentRedeliveryCanAnswerAndOnlyOnce() = runBlocking {
         Host().use { host ->
             host.connect("before")
             host.request("other", session = "neighbor")
@@ -162,7 +162,7 @@ class SessionInteractionTest {
         }
     }
 
-    @Test fun explicitFailureRestoresANewTicketUnlessCancelledWhileInFlight(): Unit = runBlocking {
+    @Test(timeout = 30_000) fun explicitFailureRestoresANewTicketUnlessCancelledWhileInFlight(): Unit = runBlocking {
         Host().use { host ->
             host.connect("client")
             host.snapshot()
@@ -195,7 +195,7 @@ class SessionInteractionTest {
         }
     }
 
-    @Test fun firstEditHoldsOnlyWhilePendingAndRefusalPermitsNextEdit(): Unit = runBlocking {
+    @Test(timeout = 30_000) fun firstEditHoldsOnlyWhilePendingAndRefusalPermitsNextEdit(): Unit = runBlocking {
         Host().use { host ->
             host.connect("client")
             host.snapshot()
@@ -220,7 +220,7 @@ class SessionInteractionTest {
         }
     }
 
-    @Test fun cancelledQuestionsAndAnswersFromAnotherRequestCannotBeReused() = runBlocking {
+    @Test(timeout = 30_000) fun cancelledQuestionsAndAnswersFromAnotherRequestCannotBeReused() = runBlocking {
         Host().use { host ->
             host.connect("client")
             host.snapshot()
@@ -247,7 +247,7 @@ class SessionInteractionTest {
         }
     }
 
-    @Test fun sameUrlNewBindingRetiresLatePromptAndDoesNotReplayIt() = runBlocking {
+    @Test(timeout = 30_000) fun sameUrlNewBindingRetiresLatePromptAndDoesNotReplayIt() = runBlocking {
         Host().use { host ->
             host.connect("old")
             host.snapshot()
@@ -266,7 +266,7 @@ class SessionInteractionTest {
         }
     }
 
-    @Test fun editAtWindowBoundaryUsesCurrentReaderAndNeverSendsToTheSource() = runBlocking {
+    @Test(timeout = 30_000) fun editAtWindowBoundaryUsesCurrentReaderAndNeverSendsToTheSource() = runBlocking {
         Host().use { host ->
             host.connect("client")
             fun record(seq: Int, kind: String, data: JSONObject) = JSONObject().put("event",
@@ -287,7 +287,7 @@ class SessionInteractionTest {
         }
     }
 
-    @Test fun snapshotRouteAndForegroundFenceEveryDispatch() = runBlocking {
+    @Test(timeout = 30_000) fun snapshotRouteAndForegroundFenceEveryDispatch() = runBlocking {
         Host().use { host ->
             host.connect("child")
             host.snapshot(origin = "subagent")

@@ -80,7 +80,7 @@ class HiveWatchClientTest {
         }
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun linkSubscribesFeedsIngestsRecordsAcksAndDiscoversNeighbours(): Unit = runBlocking {
         val supervisor = SupervisorJob(coroutineContext.job)
         val scope = CoroutineScope(coroutineContext + supervisor)
@@ -145,7 +145,7 @@ class HiveWatchClientTest {
         }
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun roomWritesMatchDartWireShapesAndNeverAutoRetry(): Unit = runBlocking {
         val supervisor = SupervisorJob(coroutineContext.job)
         val scope = CoroutineScope(coroutineContext + supervisor)
@@ -198,7 +198,7 @@ class HiveWatchClientTest {
         }
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun unsupportedHostLinkDownAndCloseLifecycleBehaveCleanly(): Unit = runBlocking {
         val supervisor = SupervisorJob(coroutineContext.job)
         val scope = CoroutineScope(coroutineContext + supervisor)

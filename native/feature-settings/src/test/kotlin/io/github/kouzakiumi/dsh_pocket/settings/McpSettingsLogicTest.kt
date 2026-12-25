@@ -113,7 +113,7 @@ class McpSettingsLogicTest {
         assertFalse(McpDraftProblem.NameTaken in validateMcpDraft(dupName, existingNames = setOf("MY-SRV"), editingName = "my_srv"))
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun controllerTracksRevisionsProtectsInheritedAndNeverAutoRetriesConflicts(): Unit = runBlocking {
         val supervisor = SupervisorJob(coroutineContext.job)
         val scope = CoroutineScope(coroutineContext + supervisor)
@@ -180,7 +180,7 @@ class McpSettingsLogicTest {
         }
     }
 
-    @Test
+    @Test(timeout = 30_000)
     fun cancelDropsLateLoadAndUnavailableHostHandledCleanly(): Unit = runBlocking {
         val supervisor = SupervisorJob(coroutineContext.job)
         val scope = CoroutineScope(coroutineContext + supervisor)

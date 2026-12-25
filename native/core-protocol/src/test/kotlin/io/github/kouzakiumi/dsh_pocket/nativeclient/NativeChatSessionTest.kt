@@ -22,7 +22,7 @@ class NativeChatSessionTest {
         .put("data", JSONObject().put("role", "user").put("source", JSONObject().put("kind", "user"))
             .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", text)))))
 
-    @Test fun typedHistoryPreservesOversizeMessagesAndRetiresActionsInBackground() = runBlocking {
+    @Test(timeout = 30_000) fun typedHistoryPreservesOversizeMessagesAndRetiresActionsInBackground() = runBlocking {
         MockWebServer().use { server ->
             val peer = SessionPeer(server)
             NativeChatSession("s", server.url("/").toString(), "test=fixture") { true }.use { chat ->
