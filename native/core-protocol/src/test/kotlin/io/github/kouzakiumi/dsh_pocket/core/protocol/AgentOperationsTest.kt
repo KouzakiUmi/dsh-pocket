@@ -1,0 +1,251 @@
+package io.github.kouzakiumi.dsh_pocket.core.protocol
+
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AgentOperationsTest {
+    private data class Sent(val op: String, val args: JsonObject, val timeout: Duration)
+
+    private val sent = mutableListOf<Sent>()
+    private var reply: (String) -> String? = { "{}" }
+    private val operations = AgentOperations(
+        object : AgentChannel {
+            override suspend fun request(op: String, args: JsonObject, timeout: Duration): JsonElement? {
+                sent += Sent(op, args, timeout)
+                return reply(op)?.let(Json::parseToJsonElement)
+            }
+        },
+    )
+
+    private fun json(text: String) = Json.parseToJsonElement(text).jsonObject
+
+    private fun assertSent(vararg expected: Pair<String, String>) =
+        assertEquals(expected.map { it.first to json(it.second) }, sent.map { it.op to it.args })
+
+    private val attachment = """
+        {"key":"codex/s1","backendId":"codex","sessionId":"s1","cwd":"/w","status":"running",
+         "instanceId":"i","activeTurn":{"turnToken":7},"syntheticBypass":true,
+         "capabilities":{"permissions":true,"models":{"current":"","options":[{"id":"m"}]},
+           "modes":{"current":"auto","options":[]},"effort":{"current":"low","levels":[{"id":"low","label":"Low"}]},
+           "commands":[{"name":"/compact"}],"auth":{"login":true}},
+         "events":[{"type":"assistant.message","text":"hi"}]}
+    """.trimIndent()
+
+    @Test fun createResumeAndAttach(): Unit = runBlocking {
+        reply = { attachment }
+        val created = operations.create("codex")
+        operations.resume("codex", "s1", cwd = "/w", lang = "en", mode = "plan")
+        operations.attach("codex/s1")
+        assertSent(
+            "open" to """{"backend":"codex","target":{"kind":"create"},"lang":"zh"}""",
+            "open" to """{"backend":"codex","target":{"kind":"resume","sessionId":"s1","cwd":"/w"},"lang":"en","mode":"plan"}""",
+            "attach" to """{"key":"codex/s1"}""",
+        )
+        assertEquals(90.seconds, sent.last().timeout)
+        assertEquals(AgentTurnTarget("i", 7), created.session.turn)
+        assertEquals("hi", created.events.single().agentString("text"))
+        val capabilities = created.capabilities
+        assertTrue(capabilities.permissions && capabilities.syntheticBypass && capabilities.login)
+        assertNull(capabilities.model)
+        assertEquals("m", capabilities.models.single().label)
+        assertEquals("auto", capabilities.mode)
+        assertEquals("compact", capabilities.commands.single().name)
+        assertFalse(capabilities.questions || capabilities.queues)
+    }
+
+    @Test fun anAttachmentWithoutAKeyIsRefused() {
+        assertThrows(DshProtocolException::class.java) { runBlocking { operations.attach("codex/s1") } }
+    }
+
+    @Test fun listAndSavedSessions(): Unit = runBlocking {
+        reply = {
+            """{"backends":[{"id":"claude","kind":"native","installed":true,"auth":"missing"},
+                 {"id":"acp:gemini","installed":true}],
+                "live":[{"key":"claude/a","lastActive":0,"cost":{"amount":1.5,"currency":"USD","source":"host"}}]}"""
+        }
+        val snapshot = operations.list(refresh = true)
+        assertEquals(listOf("claude"), snapshot.backends.map { it.id })
+        assertTrue(snapshot.backends.single().signInMissing)
+        assertNull(snapshot.live.single().lastActive)
+        assertEquals(1.5, snapshot.live.single().cost!!.amount, 0.0)
+        reply = { """{"sessions":[{"id":"a","title":"T","cwd":"/w","updatedAt":0}]}""" }
+        assertNull(operations.sessions("claude").single().updatedAt)
+        assertSent(
+            "list" to """{"lang":"zh","refresh":true}""",
+            "sessions" to """{"backend":"claude","lang":"zh"}""",
+        )
+        reply = { null }
+        assertNull(operations.preview("claude", "a", limit = 5))
+        assertEquals(20.seconds, sent.last().timeout)
+    }
+
+    @Test fun signInFollowsHostAndCliEvidence() {
+        fun info(text: String) = AgentBackendInfo.fromJson(json(text))
+        assertFalse(info("""{"id":"claude","auth":"missing","apiKey":{"id":"k"}}""").signInMissing)
+        assertTrue(info("""{"id":"acp:agy","auth":"unknown","oauth":"missing"}""").signInMissing)
+        assertFalse(info("""{"id":"acp:qwen","auth":"missing","cliConfigured":true}""").signInMissing)
+        assertFalse(info("""{"id":"acp:kiro","auth":"missing","oauth":"ok"}""").signInMissing)
+        assertThrows(DshProtocolException::class.java) { info("""{"label":"x"}""") }
+    }
+
+    @Test fun submitSendsTextAndImagesAndKeepsUnknownUnknown(): Unit = runBlocking {
+        reply = { """{"accepted":false,"reason":"busy","dropped":true}""" }
+        val receipt = operations.submit(
+            "k",
+            "look",
+            "c1",
+            AgentPlacement.FOLLOW_UP,
+            listOf(PromptImage("image/png", "AQID", "a.png")),
+        )
+        assertEquals(AgentSubmitReceipt(false, "busy", true), receipt)
+        assertSent(
+            "submit" to """{"key":"k","input":{"text":"look","clientMessageId":"c1",
+                "images":[{"mediaType":"image/png","base64":"AQID","name":"a.png"}]},"placement":"followup"}""",
+        )
+        reply = { "{}" }
+        assertThrows(DshProtocolException::class.java) { runBlocking { operations.submit("k", "x", "c2") } }
+        assertThrows(IllegalArgumentException::class.java) { runBlocking { operations.submit("k", " ", "c3") } }
+        assertEquals(2, sent.size)
+    }
+
+    @Test fun cancelNamesTheTurnAndReportsUnconfirmedStops(): Unit = runBlocking {
+        for (outcome in listOf("confirmed", "skipped")) {
+            reply = { """{"outcome":"$outcome"}""" }
+            operations.cancel("k", AgentTurnTarget("i", 7))
+        }
+        assertEquals(json("""{"key":"k","target":{"instanceId":"i","turnToken":7}}"""), sent.first().args)
+        reply = { """{"outcome":"unknown","error":{"message":"no receipt"}}""" }
+        val unknown = assertThrows(DshRemoteException::class.java) { runBlocking { operations.cancel("k") } }
+        assertEquals("agent-backends/cancel-result-unknown" to "no receipt", unknown.code to unknown.message)
+        reply = { """{"outcome":"failed"}""" }
+        val failed = assertThrows(DshRemoteException::class.java) { runBlocking { operations.cancel("k") } }
+        assertEquals("agent-backends/cancel-failed", failed.code)
+        assertEquals(4, sent.size)
+    }
+
+    @Test fun permissionsAndQuestions(): Unit = runBlocking {
+        reply = { """{"already":"rejected"}""" }
+        assertEquals(
+            "rejected",
+            operations.respondPermission("k", "r", AgentPermissionDecision.ALLOW_ALWAYS, "o", "  "),
+        )
+        reply = { "{}" }
+        assertNull(operations.respondPermission("k", "r", AgentPermissionDecision.REJECT, message = " why "))
+        operations.answerQuestion("k", "q", listOf(AgentQuestionAnswer(listOf("A"), "c"), AgentQuestionAnswer(emptyList())))
+        operations.answerQuestion("k", "q", null)
+        assertSent(
+            "permission" to """{"key":"k","requestId":"r","decision":{"kind":"allow-always","optionId":"o"}}""",
+            "permission" to """{"key":"k","requestId":"r","decision":{"kind":"reject","message":"why"}}""",
+            "question" to """{"key":"k","requestId":"q","answers":{"answers":[{"selected":["A"],"custom":"c"},{"selected":[]}]}}""",
+            "question" to """{"key":"k","requestId":"q","answers":null}""",
+        )
+    }
+
+    @Test fun modelModeAndEffort(): Unit = runBlocking {
+        reply = { """{"kind":"switched"}""" }
+        assertTrue(operations.setModel("k", "m"))
+        reply = { """{"kind":"refused"}""" }
+        assertFalse(operations.setModel("k", "m"))
+        reply = { """{"syntheticBypass":true}""" }
+        assertEquals(AgentModeChange("bypass", true), operations.setMode("k", "bypass"))
+        operations.setEffort("k", null)
+        assertEquals(json("""{"key":"k","effort":null}"""), sent.last().args)
+        assertTrue(sent.all { it.timeout == 12.seconds })
+    }
+
+    @Test fun sessionControlsGoUpAsOneOperationEach(): Unit = runBlocking {
+        operations.setGoal("k", "ship it", 50_000)
+        operations.setGoal("k", "ship it")
+        operations.pauseGoal("k")
+        operations.reconnectMcpServer("k", "github")
+        operations.setMcpServerEnabled("k", "github", false)
+        operations.rename("k", "Release")
+        operations.contextUsage("k", full = true)
+        operations.compact("k")
+        assertEquals(5.minutes, sent.last().timeout)
+        operations.login("k")
+        assertEquals(15.minutes, sent.last().timeout)
+        operations.detach("k")
+        operations.close("k")
+        operations.closeAll()
+        assertSent(
+            "goal" to """{"key":"k","action":"set","objective":"ship it","tokenBudget":50000}""",
+            "goal" to """{"key":"k","action":"set","objective":"ship it"}""",
+            "goal" to """{"key":"k","action":"pause"}""",
+            "mcp-reconnect" to """{"key":"k","server":"github"}""",
+            "mcp-toggle" to """{"key":"k","server":"github","enabled":false}""",
+            "rename" to """{"key":"k","title":"Release"}""",
+            "context" to """{"key":"k","detail":"full"}""",
+            "compact" to """{"key":"k"}""",
+            "auth" to """{"key":"k","action":"login"}""",
+            "detach" to """{"key":"k"}""",
+            "close" to """{"key":"k"}""",
+            "close-all" to "{}",
+        )
+    }
+
+    @Test fun subagentHistoryPagesBack(): Unit = runBlocking {
+        reply = { """{"events":[{"text":"looked"}],"hasOlder":true,"skippedFromStart":40,"sourceCursor":"next"}""" }
+        val newest = operations.subagentHistory("k", "a")
+        operations.subagentHistory("k", "a", before = newest, count = 20)
+        assertSent(
+            "subagent-history" to """{"key":"k","agentId":"a"}""",
+            "subagent-history" to """{"key":"k","agentId":"a",
+                "window":{"count":20,"skipFromStart":40,"sourceCursor":"next"}}""",
+        )
+    }
+
+    @Test fun handoffDropsReadsAndSearches(): Unit = runBlocking {
+        reply = {
+            """{"goals":[{"objective":"ship it"}],"userMessages":[{"text":"fix"},{"text":" "}],
+                "files":[{"path":"a","kind":"changed"},{"path":"a","kind":"changed"},{"path":"b","kind":"read"}],
+                "verifications":[{"title":"npm test","exitCode":1,"isError":true}]}"""
+        }
+        val handoff = operations.handoff("k")
+        assertEquals("ship it", handoff.goal)
+        assertEquals(listOf("fix"), handoff.userMessages)
+        assertEquals(listOf("a"), handoff.changedFiles)
+        assertEquals(listOf(AgentCheck("npm test", 1, true)), handoff.checks)
+    }
+
+    @Test fun uploadsGoInChunksUnderOneId(): Unit = runBlocking {
+        reply = { """{"upload":"u","path":"/w/.dsh-go/uploads/f"}""" }
+        val size = 2 * 1024 * 1024 + 1
+        assertEquals("/w/.dsh-go/uploads/f", operations.putFile("k", "f", ByteArray(size)))
+        assertEquals(2, sent.size)
+        assertNull(sent[0].args.agentString("upload"))
+        assertEquals(true, sent[0].args.agentBoolean("more"))
+        assertEquals("u", sent[1].args.agentString("upload"))
+        assertNull(sent[1].args.agentBoolean("more"))
+        assertEquals("AA==", sent[1].args.agentString("data"))
+
+        sent.clear()
+        reply = { "{}" }
+        assertThrows(DshProtocolException::class.java) { runBlocking { operations.putFile("k", "f", ByteArray(size)) } }
+        assertEquals(1, sent.size)
+    }
+
+    @Test fun blankIdentifiersNeverReachTheHost() {
+        for (call in listOf<suspend () -> Unit>(
+            { operations.attach(" ") },
+            { operations.create("") },
+            { operations.respondPermission("k", "", AgentPermissionDecision.ALLOW_ONCE) },
+            { operations.setModel("k", " ") },
+        )) {
+            assertThrows(IllegalArgumentException::class.java) { runBlocking { call() } }
+        }
+        assertTrue(sent.isEmpty())
+    }
+}
