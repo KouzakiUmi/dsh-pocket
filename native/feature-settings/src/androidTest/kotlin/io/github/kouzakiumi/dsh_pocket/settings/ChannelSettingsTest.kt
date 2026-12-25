@@ -4,14 +4,28 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelNeedsAddressAndKey
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonConfirm
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonDelete
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRetry
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonSave
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelRemoveBody
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelsLoadFailed
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
 import kotlinx.serialization.json.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
 class ChannelSettingsTest {
     @get:Rule val compose = createComposeRule()
+
+    private val strings = L10n.forTag("en")
 
     @Test fun newChannelNeedsAKeyAndCancelClearsIt() {
         val routes = ModelRoutes(object : AgentChannel {
@@ -28,4 +42,364 @@ class ChannelSettingsTest {
         compose.onNodeWithTag("channel-add").performClick()
         compose.onNodeWithTag("channel-secret").assert(hasText("fixture").not())
     }
+
+    @Test fun listShowsChannelsTargetsAndGateway() {
+        val channel = FakeAgentChannel()
+        show(channel)
+
+        await("channel-edit-c1")
+        compose.onNodeWithText("Work").assertExists()
+        awaitText("Claude")
+        compose.onNodeWithText("Claude").assertExists()
+        await("channel-gateway")
+        compose.onNodeWithText("127.0.0.1:1234").assertExists()
+    }
+
+    @Test fun unsupportedHostShowsRetryMessage() {
+        val channel = FakeAgentChannel(hasChannel = false).apply {
+            failure = DshRemoteException("agent-backends/unknown-op", "unknown")
+        }
+        show(channel)
+
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasText(strings.modelChannelsLoadFailed, substring = true))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(strings.commonRetry).assertExists()
+    }
+
+    @Test fun createSavesKeyAndReadsBackTheChannel() {
+        val channel = FakeAgentChannel(hasChannel = false)
+        show(channel)
+
+        tap("channel-add")
+        enter("channel-name", "Work")
+        enter("channel-endpoint-openai", "https://example.test/v1")
+        enter("channel-models", "m1, m2")
+        enter("channel-secret", "secret")
+        enter("channel-note", "office")
+        tapEditor("channel-transport-gateway")
+        tapEditor("channel-auth-bearer")
+        saveButton().performClick()
+
+        awaitRequest(channel, "channel-save")
+        val save = channel.requests.first { it.op == "channel-save" }.args
+        assertEquals("Work", save.text("name"))
+        assertEquals("secret", save.text("key"))
+        assertEquals("https://example.test/v1", save.jsonObject("endpoints").text("openai"))
+        assertEquals(listOf("m1", "m2"), save.stringList("models"))
+        assertEquals("office", save.text("note"))
+        assertEquals("gateway", save.text("transport"))
+        assertEquals("bearer", save.text("authHeader"))
+        assertTrue("channelId" !in save)
+
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText(strings.commonSave).fetchSemanticsNodes().isEmpty()
+        }
+        await("channel-edit-c1")
+        compose.onNodeWithText("Work").assertExists()
+        compose.onNodeWithTag("channel-edit-c1")
+            .assertTextContains("m1", substring = true)
+            .assertTextContains("m2", substring = true)
+            .assertTextContains("Gateway", substring = true)
+            .assertTextContains("bearer", substring = true)
+
+        awaitText("Claude")
+        compose.onNodeWithText("Claude").performClick()
+        compose.onNodeWithText(strings.commonConfirm).performClick()
+        awaitRequest(channel, "channel-use")
+        val use = channel.requests.first { it.op == "channel-use" }.args
+        assertEquals("c1", use.text("channelId"))
+        assertEquals("claude", use.text("backend"))
+        assertEquals("true", use.getValue("on").jsonPrimitive.content)
+    }
+
+    @Test fun singleRouteCanBeReturnedToItsAccount() {
+        val channel = FakeAgentChannel(assigned = true)
+        show(channel)
+
+        awaitText("Claude")
+        compose.onNodeWithText("Claude").performClick()
+        compose.onNodeWithText(strings.commonConfirm).performClick()
+
+        awaitRequest(channel, "channel-use")
+        val use = channel.requests.first { it.op == "channel-use" }.args
+        assertEquals("c1", use.text("channelId"))
+        assertEquals("claude", use.text("backend"))
+        assertEquals("false", use.getValue("on").jsonPrimitive.content)
+    }
+
+    @Test fun deleteRequiresConfirmationBeforeRemoving() {
+        val channel = FakeAgentChannel()
+        show(channel)
+
+        tap("channel-delete-c1")
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText(strings.modelChannelRemoveBody).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(channel.requests.none { it.op == "channel-remove" })
+
+        compose.onNodeWithText(strings.commonCancel).performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText(strings.modelChannelRemoveBody).fetchSemanticsNodes().isEmpty()
+        }
+        assertTrue(channel.requests.none { it.op == "channel-remove" })
+        compose.onNodeWithTag("channel-delete-c1").assertExists()
+
+        tap("channel-delete-c1")
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText(strings.modelChannelRemoveBody).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onAllNodesWithText(strings.commonDelete).onLast().performClick()
+
+        awaitRequest(channel, "channel-remove")
+        assertEquals("c1", channel.requests.first { it.op == "channel-remove" }.args.text("channelId"))
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasTestTag("channel-delete-c1")).fetchSemanticsNodes().isEmpty()
+        }
+    }
+
+    @Test fun fetchModelsUsesTheDraftKeyAndFillsTheModelField() {
+        val channel = FakeAgentChannel(hasChannel = false)
+        show(channel)
+
+        tap("channel-add")
+        enter("channel-name", "Work")
+        enter("channel-endpoint-openai", "https://example.test/v1")
+        enter("channel-secret", "secret")
+        tapEditor("channel-fetch")
+
+        awaitRequest(channel, "channel-models")
+        val fetch = channel.requests.first { it.op == "channel-models" }.args
+        assertEquals("https://example.test/v1", fetch.jsonObject("endpoints").text("openai"))
+        assertEquals("secret", fetch.text("key"))
+        assertTrue("channelId" !in fetch)
+
+        compose.waitUntil(5_000) {
+            runCatching {
+                compose.onNodeWithTag("channel-models").assertTextContains("fetched-a", substring = true)
+            }.isSuccess
+        }
+        prepareEditorTag("channel-models")
+        compose.onNodeWithTag("channel-models")
+            .assertTextContains("fetched-a", substring = true)
+            .assertTextContains("fetched-b", substring = true)
+    }
+
+    @Test fun changingEndpointRequiresANewKeyBeforeSavingOrFetching() {
+        val channel = FakeAgentChannel()
+        show(channel)
+
+        tap("channel-edit-c1")
+        prepareEditorTag("channel-endpoint-openai")
+        saveButton().assertIsEnabled()
+        prepareEditorTag("channel-endpoint-openai")
+        compose.onNodeWithTag("channel-endpoint-openai")
+            .performTextReplacement("https://new.example/v1")
+        saveButton().assertIsNotEnabled()
+        tapEditor("channel-fetch")
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText(strings.channelNeedsAddressAndKey).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertTrue(channel.requests.none { it.op == "channel-models" })
+
+        enter("channel-secret", "new-secret")
+        saveButton().assertIsEnabled()
+        tapEditor("channel-fetch")
+
+        awaitRequest(channel, "channel-models")
+        val fetch = channel.requests.first { it.op == "channel-models" }.args
+        assertTrue("channelId" !in fetch)
+        assertEquals("https://new.example/v1", fetch.jsonObject("endpoints").text("openai"))
+        assertEquals("new-secret", fetch.text("key"))
+        assertEquals("bearer", fetch.text("authHeader"))
+
+        compose.waitUntil(5_000) { runCatching { saveButton().assertIsEnabled() }.isSuccess }
+        saveButton().performClick()
+        awaitRequest(channel, "channel-save")
+        val save = channel.requests.first { it.op == "channel-save" }.args
+        assertEquals("c1", save.text("channelId"))
+        assertEquals("https://new.example/v1", save.jsonObject("endpoints").text("openai"))
+        assertEquals("new-secret", save.text("key"))
+    }
+
+    private fun show(channel: AgentChannel) {
+        val routes = ModelRoutes(channel)
+        compose.setContent { DshTheme(darkTheme = false) { ModelRouteList(routes, strings) {} } }
+    }
+
+    private fun await(tag: String) {
+        compose.waitUntil(5_000) {
+            runCatching {
+                compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag(tag))
+            }.isSuccess
+        }
+    }
+
+    private fun awaitText(text: String) {
+        compose.waitUntil(5_000) {
+            runCatching {
+                compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(text))
+            }.isSuccess
+        }
+    }
+
+    private fun prepareEditorTag(tag: String) {
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag(tag).performScrollTo()
+    }
+
+    private fun tap(tag: String) {
+        await(tag)
+        compose.onNodeWithTag(tag).performClick()
+    }
+
+    private fun tapEditor(tag: String) {
+        prepareEditorTag(tag)
+        compose.onNodeWithTag(tag).performClick()
+    }
+
+    private fun enter(tag: String, text: String) {
+        prepareEditorTag(tag)
+        compose.onNodeWithTag(tag).performTextInput(text)
+    }
+
+    private fun saveButton() = compose.onNodeWithText(strings.commonSave)
+
+    private fun awaitRequest(channel: FakeAgentChannel, op: String) {
+        compose.waitUntil(5_000) { channel.requests.any { it.op == op } }
+    }
+
+    private data class Request(val op: String, val args: JsonObject)
+
+    private class FakeAgentChannel(
+        hasChannel: Boolean = true,
+        assigned: Boolean = false,
+    ) : AgentChannel {
+        private var row: JsonObject? = if (hasChannel) {
+            channelRow(uses = if (assigned) setOf("claude") else emptySet())
+        } else {
+            null
+        }
+        val requests = CopyOnWriteArrayList<Request>()
+        var failure: Exception? = null
+
+        override suspend fun request(op: String, args: JsonObject, timeout: Duration): JsonElement {
+            failure?.let { throw it }
+            requests += Request(op, args)
+            return when (op) {
+                "channels" -> snapshot(row)
+                "channel-save" -> {
+                    val old = row
+                    val id = args.text("channelId") ?: "c1"
+                    row = channelRow(
+                        id = id,
+                        name = args.text("name").orEmpty(),
+                        endpoints = args.jsonObject("endpoints").stringMap(),
+                        models = args.stringList("models"),
+                        uses = old?.stringSet("uses") ?: emptySet(),
+                        note = args.text("note") ?: old?.text("note").orEmpty(),
+                        transport = args.text("transport") ?: old?.text("transport").orEmpty()
+                            .ifBlank { "direct" },
+                        authHeader = args.text("authHeader") ?: old?.text("authHeader").orEmpty()
+                            .ifBlank { "auto" },
+                    )
+                    val saved = checkNotNull(row)
+                    buildJsonObject {
+                        putJsonObject("channel") {
+                            saved.forEach { (key, value) -> put(key, value) }
+                        }
+                    }
+                }
+                "channel-use" -> {
+                    val current = row
+                    val backend = args.text("backend").orEmpty()
+                    val enabled = args["on"]?.jsonPrimitive?.booleanOrNull == true
+                    if (current != null && args.text("channelId") == current.text("id")) {
+                        val uses = current.stringSet("uses").toMutableSet()
+                        if (enabled) uses += backend else uses -= backend
+                        row = channelRow(
+                            id = current.text("id").orEmpty(),
+                            name = current.text("name").orEmpty(),
+                            endpoints = current.jsonObject("endpoints").stringMap(),
+                            models = current.stringList("models"),
+                            uses = uses,
+                            note = current.text("note").orEmpty(),
+                            transport = current.text("transport").orEmpty().ifBlank { "direct" },
+                            authHeader = current.text("authHeader").orEmpty().ifBlank { "auto" },
+                        )
+                    }
+                    snapshot(row)
+                }
+                "channel-remove" -> {
+                    row = null
+                    buildJsonObject { }
+                }
+                "channel-models" -> buildJsonObject {
+                    putJsonArray("models") { add("fetched-a"); add("fetched-b") }
+                }
+                else -> buildJsonObject { }
+            }
+        }
+    }
+}
+
+private fun channelRow(
+    id: String = "c1",
+    name: String = "Work",
+    endpoints: Map<String, String> = mapOf("openai" to "https://example.test/v1"),
+    models: List<String> = listOf("m1"),
+    uses: Set<String> = emptySet(),
+    note: String = "office",
+    transport: String = "gateway",
+    authHeader: String = "bearer",
+): JsonObject = buildJsonObject {
+    put("id", id)
+    put("name", name)
+    putJsonObject("endpoints") { endpoints.forEach { (protocol, url) -> put(protocol, url) } }
+    putJsonArray("models") { models.forEach { add(it) } }
+    put("hasKey", true)
+    put("keyTail", "1234")
+    putJsonArray("fits") { add("claude") }
+    putJsonArray("uses") { uses.forEach { add(it) } }
+    put("note", note)
+    put("transport", transport)
+    put("authHeader", authHeader)
+}
+
+private fun snapshot(row: JsonObject?): JsonObject = buildJsonObject {
+    putJsonArray("channels") { row?.let { add(it) } }
+    putJsonArray("targets") {
+        addJsonObject {
+            put("backend", "claude")
+            put("label", "Claude")
+            put("installed", true)
+            put("mode", "one")
+            val active = row?.takeIf { "claude" in it.stringSet("uses") }?.text("id")
+            if (active == null) put("active", JsonNull) else put("active", active)
+            put("oauth", "ok")
+            put("nativeProtocol", "anthropic")
+        }
+    }
+    putJsonObject("gateway") {
+        put("running", true)
+        put("host", "127.0.0.1")
+        put("port", 1234)
+    }
+}
+
+private fun JsonObject.text(key: String): String? =
+    (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+private fun JsonObject.jsonObject(key: String): JsonObject = this[key] as? JsonObject ?: JsonObject(emptyMap())
+
+private fun JsonObject.stringList(key: String): List<String> =
+    (this[key] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+
+private fun JsonObject.stringSet(key: String): Set<String> = stringList(key).toSet()
+
+private fun JsonObject.stringMap(): Map<String, String> = mapValues { (_, value) ->
+    (value as? JsonPrimitive)?.contentOrNull.orEmpty()
 }
