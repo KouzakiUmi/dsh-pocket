@@ -22,4 +22,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "dsh-pocket-native"
 
-include(":core-protocol", ":core-platform", ":core-design", ":feature-shell", ":smoke")
+include(":core-protocol", ":core-platform", ":core-design", ":feature-chat", ":feature-shell", ":smoke")

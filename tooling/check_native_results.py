@@ -17,10 +17,12 @@ SUITES = {
         ),
         "core-platform": ("L10nRulesTest", "GeneratedL10nTest", "FlutterPrefsCodecTest", "MemorySecretStoreTest"),
         "core-design": ("ThemePackParserTest", "PaletteAndFontsTest"),
+        "feature-chat": ("ChatMarkdownParserTest",),
         "smoke": ("NativeMainActivityTest",),
     }),
     "device": ("outputs/androidTest-results/connected", {
         "core-design": ("DshThemeAndComponentsTest",),
+        "feature-chat": ("ChatMarkdownTest",),
         "core-platform": ("FlutterSharedPrefsStoreInstrumentedTest", "FlutterSecureSecretStoreInstrumentedTest", "SecretStoreRecoveryTest"),
         "smoke": ("NativeShellDeviceTest",),
     }),
