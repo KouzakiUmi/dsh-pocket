@@ -40,7 +40,7 @@ fun HiveRoute(
     disabledLocally: Set<String> = emptySet(),
 ) {
     val client = remember(carrier) { HiveWatchClient(carrier) }
-    val host by client.view.collectAsState()
+    val host = client.view.collectAsState().value
     val watchError by client.error.collectAsState()
     val supported by client.supported.collectAsState()
     val connected by client.connected.collectAsState()

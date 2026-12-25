@@ -41,6 +41,18 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class AgentSocketChannelTest {
+    @Test(timeout = 20_000) fun requestArgumentsCannotChangeTheOperation(): Unit = runBlocking {
+        val carrier = FakeCarrier()
+        val channel = AgentSocketChannel(carrier)
+        try {
+            val result = runCatching { channel.request("list", buildJsonObject { put("op", "close") }) }
+            assertTrue(result.exceptionOrNull() is IllegalArgumentException)
+            assertTrue(carrier.calls.isEmpty())
+        } finally {
+            channel.close()
+        }
+    }
+
     @Test(timeout = 20_000) fun requestWrapsAgentCallAndUnwrapsResult(): Unit = runBlocking {
         val carrier = FakeCarrier()
         carrier.callHandler = { endpoint, args, _ ->
@@ -182,6 +194,7 @@ class AgentSocketChannelTest {
             }
             carrier.link.fail()
             assertEquals(AgentPush.Down, down.await())
+            withTimeout(2_000) { carrier.link.closed.await() }
             try {
                 request.await().getOrThrow()
                 fail("expected lost attach")
@@ -487,7 +500,10 @@ class AgentSocketChannelTest {
             cancellations.add(streamId)
         }
 
-        override suspend fun close(code: Int, reason: String) = Unit
+        val closed = CompletableDeferred<Unit>()
+        override suspend fun close(code: Int, reason: String) {
+            closed.complete(Unit)
+        }
 
         fun awaitOpen(endpoint: String): Opened {
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)

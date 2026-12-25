@@ -55,7 +55,7 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
     private val attaching = mutableMapOf<String, AgentOperation>()
     private val pending = mutableSetOf<AgentOperation>()
     private val feeds = mutableSetOf<AgentFeed>()
-    private var pendingDown: CompletableDeferred<Unit>? = null
+    @Volatile private var pendingDown: CompletableDeferred<Unit>? = null
     private val pushEvents = Channel<AgentPush>(Channel.UNLIMITED)
 
     /** Broadcast pushes for attachments and feed links owned by this channel. */
@@ -68,7 +68,7 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
         timeout: Duration,
     ): JsonElement? {
         checkOpen()
-        require(op.isNotBlank()) { "agent operation is required" }
+        require(op.isNotBlank() && "op" !in args) { "expected a single agent operation" }
         require(timeout > Duration.ZERO) { "agent timeout must be positive" }
         val operation = AgentOperation()
         synchronized(lock) {
@@ -150,6 +150,7 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
             feeds.add(feed)
         }
         try {
+            pendingDown?.await()
             val agentLink = currentLink()
             feed.onFailed = { agentLink.fail(it) }
             feed.bind(agentLink.open(WATCH_ENDPOINT, nodeRequest(node), feed::receive, feed::fail))
@@ -569,6 +570,11 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
                 streams.values.toList().also { streams.clear() }
             }
             current.forEach { it.finish(error) }
+            // A logical stream error can arrive while the socket itself is still open.
+            // Retire that socket too, outside any mux callback or cancellation scope.
+            scope.launch(kotlinx.coroutines.NonCancellable) {
+                runCatching { mux.close(1000, "agent link retired") }
+            }
             onLost(this, error)
         }
     }
