@@ -6,6 +6,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -568,7 +569,7 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
     private class AgentStream(
         val id: String,
         private val mux: DshMuxLink,
-        private val onFrame: (JsonObject) -> Unit,
+        val onFrame: (JsonObject) -> Unit,
         private val onLost: (Throwable) -> Unit,
         private val onCancel: () -> Unit,
     ) {
