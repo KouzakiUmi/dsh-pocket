@@ -39,10 +39,11 @@ kotlin {
 tasks.named("preBuild") { dependsOn(generateL10n) }
 
 dependencies {
-    implementation(libs.coroutines)
+    api(libs.coroutines)
     testImplementation(libs.junit)
     testImplementation(kotlin("test-junit"))
     testImplementation(libs.json)
+    androidTestImplementation(libs.junit)
     androidTestImplementation(libs.androidx.runner)
     androidTestImplementation(libs.androidx.junit)
 }
