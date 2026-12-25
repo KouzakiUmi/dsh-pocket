@@ -2,7 +2,6 @@ package io.github.kouzakiumi.dsh_pocket.core.protocol
 
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resumeWith
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
@@ -40,42 +39,43 @@ public suspend fun loginLocalEngine(port: Int, token: String): String {
         throw DshTransportException("local engine login request failure")
     }
 
-    return suspendCancellableCoroutine { continuation ->
-        continuation.invokeOnCompletion {
-            client.dispatcher.executorService.shutdown()
-            client.connectionPool.evictAll()
-        }
-        val call = try {
-            client.newCall(request)
-        } catch (_: Exception) {
-            continuation.resumeWith(Result.failure(DshTransportException("local engine login transport failure")))
-            return@suspendCancellableCoroutine
-        }
-        continuation.invokeOnCancellation { call.cancel() }
-        try {
-            call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: java.io.IOException) {
-                    continuation.resumeWith(
-                        Result.failure(DshTransportException("local engine login transport failure")),
-                    )
-                }
-
-                override fun onResponse(call: Call, response: Response) {
-                    val result = try {
-                        Result.success(readLoginResponse(response))
-                    } catch (error: DshException) {
-                        Result.failure(error)
-                    } catch (_: Exception) {
-                        Result.failure(DshProtocolException("invalid local engine login response"))
+    try {
+        return suspendCancellableCoroutine { continuation ->
+            val call = try {
+                client.newCall(request)
+            } catch (_: Exception) {
+                continuation.resumeWith(Result.failure(DshTransportException("local engine login transport failure")))
+                return@suspendCancellableCoroutine
+            }
+            continuation.invokeOnCancellation { call.cancel() }
+            try {
+                call.enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: java.io.IOException) {
+                        continuation.resumeWith(
+                            Result.failure(DshTransportException("local engine login transport failure")),
+                        )
                     }
-                    continuation.resumeWith(result)
-                }
-            })
-        } catch (_: Exception) {
-            continuation.resumeWith(
-                Result.failure(DshTransportException("local engine login transport failure")),
-            )
+
+                    override fun onResponse(call: Call, response: Response) {
+                        val result = try {
+                            Result.success(readLoginResponse(response))
+                        } catch (error: DshException) {
+                            Result.failure(error)
+                        } catch (_: Exception) {
+                            Result.failure(DshProtocolException("invalid local engine login response"))
+                        }
+                        continuation.resumeWith(result)
+                    }
+                })
+            } catch (_: Exception) {
+                continuation.resumeWith(
+                    Result.failure(DshTransportException("local engine login transport failure")),
+                )
+            }
         }
+    } finally {
+        client.dispatcher.executorService.shutdown()
+        client.connectionPool.evictAll()
     }
 }
 
@@ -96,6 +96,7 @@ private fun parseAuthCookie(raw: String): String? {
     val name = first.substring(0, separator).trim()
     if (!name.startsWith("dsh-auth-")) return null
     val value = first.substring(separator + 1).trim()
+    if (name.length == "dsh-auth-".length || value.isEmpty()) return null
     val header = "$name=$value"
     return try {
         DshHost.validateCookie(header)

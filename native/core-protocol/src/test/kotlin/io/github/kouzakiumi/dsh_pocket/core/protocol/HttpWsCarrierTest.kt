@@ -259,6 +259,9 @@ class HttpWsCarrierTest {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     webSocket.send("not-json".encodeUtf8())
                 }
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(code, reason)
+                }
             }))
             val carrier = HttpWsCarrier(server.url("/").toString())
             try {

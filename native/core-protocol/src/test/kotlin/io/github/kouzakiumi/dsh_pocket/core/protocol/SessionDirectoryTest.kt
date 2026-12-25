@@ -42,7 +42,7 @@ class SessionDirectoryTest {
     }
 
     @Test
-    fun listSessionsSendsExactRequestAndParsesRows() = runBlocking {
+    fun listSessionsSendsExactRequestAndParsesRows(): Unit = runBlocking {
         val response = json(
             """
             {
@@ -119,7 +119,7 @@ class SessionDirectoryTest {
     }
 
     @Test
-    fun createSessionOmitsAbsentFieldsAndSendsAllPresentFieldsExactly() = runBlocking {
+    fun createSessionOmitsAbsentFieldsAndSendsAllPresentFieldsExactly(): Unit = runBlocking {
         val rpc = FakeRpc { _, _ ->
             json("""{"sessionId":"session-created","agentPreset":"standard"}""")
         }
@@ -149,7 +149,7 @@ class SessionDirectoryTest {
     }
 
     @Test
-    fun archiveAndUnarchiveSendExactRequestsAndReturnCompleteSets() = runBlocking {
+    fun archiveAndUnarchiveSendExactRequestsAndReturnCompleteSets(): Unit = runBlocking {
         val rpc = FakeRpc { endpoint, _ ->
             when (endpoint) {
                 "workspace/archiveSession" -> json("""{"archivedSessionIds":["s2","s1"]}""")
@@ -177,7 +177,7 @@ class SessionDirectoryTest {
     }
 
     @Test
-    fun archiveOmissionAndSetParsingKeepDartWireShape() = runBlocking {
+    fun archiveOmissionAndSetParsingKeepDartWireShape(): Unit = runBlocking {
         val rpc = FakeRpc { _, _ -> json("""{"archivedSessionIds":[]}""") }
         val directory = SessionDirectory(rpc)
 
@@ -190,7 +190,7 @@ class SessionDirectoryTest {
     }
 
     @Test
-    fun archiveStopActivityFalseIsExplicitlySent() = runBlocking {
+    fun archiveStopActivityFalseIsExplicitlySent(): Unit = runBlocking {
         val rpc = FakeRpc { _, _ -> json("""{"archivedSessionIds":["s1"]}""") }
         val directory = SessionDirectory(rpc)
 
@@ -206,7 +206,7 @@ class SessionDirectoryTest {
     }
 
     @Test
-    fun renameSessionSendsExactRequestAndUsesReturnedOrRequestedTitle() = runBlocking {
+    fun renameSessionSendsExactRequestAndUsesReturnedOrRequestedTitle(): Unit = runBlocking {
         val responses = ArrayDeque(
             listOf(
                 json("""{"title":"normalized title"}"""),
@@ -229,7 +229,7 @@ class SessionDirectoryTest {
     }
 
     @Test
-    fun sessionSearchSendsExactQueryAndParsesRankedHits() = runBlocking {
+    fun sessionSearchSendsExactQueryAndParsesRankedHits(): Unit = runBlocking {
         val rpc = FakeRpc { _, _ ->
             json(
                 """
@@ -262,7 +262,7 @@ class SessionDirectoryTest {
     }
 
     @Test
-    fun projectionsReadbackParsesEffectiveModelAndUnknownSessionIsNull() = runBlocking {
+    fun projectionsReadbackParsesEffectiveModelAndUnknownSessionIsNull(): Unit = runBlocking {
         val projectionResponse = json(
             """
             {
@@ -302,7 +302,7 @@ class SessionDirectoryTest {
     }
 
     @Test
-    fun readModelSelectionUsesProjectionsEndpointWithoutInventingReadback() = runBlocking {
+    fun readModelSelectionUsesProjectionsEndpointWithoutInventingReadback(): Unit = runBlocking {
         val rpc = FakeRpc { _, _ ->
             json(
                 """
@@ -327,7 +327,7 @@ class SessionDirectoryTest {
     }
 
     @Test
-    fun listModelsUsesCurrentCatalogEndpointAndParsesCatalog() = runBlocking {
+    fun listModelsUsesCurrentCatalogEndpointAndParsesCatalog(): Unit = runBlocking {
         val rpc = FakeRpc { _, _ ->
             json(
                 """
@@ -391,7 +391,7 @@ class SessionDirectoryTest {
     }
 
     @Test
-    fun modelCatalogFailureDoesNotRetryLegacyEndpoint() = runBlocking {
+    fun modelCatalogFailureDoesNotRetryLegacyEndpoint(): Unit = runBlocking {
         val failure = DshRemoteException("remote/method-not-found", "models/catalog is unavailable")
         val rpc = FakeRpc { _, _ -> throw failure }
         val directory = SessionDirectory(rpc)
@@ -406,7 +406,7 @@ class SessionDirectoryTest {
     }
 
     @Test
-    fun setModelResultSendsExactRequestAndParsesNormalizedSelectionAndDefaultSave() = runBlocking {
+    fun setModelResultSendsExactRequestAndParsesNormalizedSelectionAndDefaultSave(): Unit = runBlocking {
         val rpc = FakeRpc { _, _ ->
             json(
                 """
@@ -446,7 +446,7 @@ class SessionDirectoryTest {
     }
 
     @Test
-    fun malformedOrLegacySelectionAcknowledgementsFallBackWithoutPretendingSaved() = runBlocking {
+    fun malformedOrLegacySelectionAcknowledgementsFallBackWithoutPretendingSaved(): Unit = runBlocking {
         val responses = ArrayDeque(
             listOf(
                 json("""{"defaultSave":{"status":"failed","code":"settings/default-save-failed"}}"""),
@@ -477,7 +477,7 @@ class SessionDirectoryTest {
     }
 
     @Test
-    fun workspaceWritesUseExactRequestWrappersAndParseResults() = runBlocking {
+    fun workspaceWritesUseExactRequestWrappersAndParseResults(): Unit = runBlocking {
         val workspaceJson = """
             {
               "workspaceId": "w1",
@@ -570,7 +570,7 @@ class SessionDirectoryTest {
     }
 
     @Test
-    fun remoteFailuresPropagateUnchangedAfterExactlyOneCall() = runBlocking {
+    fun remoteFailuresPropagateUnchangedAfterExactlyOneCall(): Unit = runBlocking {
         val failure = DshRemoteException(
             "session/model-unavailable",
             "Select an available model before sending a message.",
@@ -589,7 +589,7 @@ class SessionDirectoryTest {
     }
 
     @Test
-    fun malformedEssentialResultsFailClosed() = runBlocking {
+    fun malformedEssentialResultsFailClosed(): Unit = runBlocking {
         assertThrows(DshProtocolException::class.java) {
             runBlocking {
                 SessionDirectory(FakeRpc { _, _ -> json("""{"agentPreset":"standard"}""") }).createSession()
@@ -618,7 +618,7 @@ class SessionDirectoryTest {
     }
 
     @Test
-    fun invalidInputsThrowBeforeAnyRpc() = runBlocking {
+    fun invalidInputsThrowBeforeAnyRpc(): Unit = runBlocking {
         val rpc = FakeRpc()
         val directory = SessionDirectory(rpc)
 

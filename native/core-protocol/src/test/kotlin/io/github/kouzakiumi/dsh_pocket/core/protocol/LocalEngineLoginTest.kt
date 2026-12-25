@@ -17,7 +17,7 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class LocalEngineLoginTest {
-    @Test fun exchangesTokenForAuthorityBoundCookie() = runBlocking {
+    @Test fun exchangesTokenForAuthorityBoundCookie(): Unit = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(
                 MockResponse()
@@ -36,7 +36,7 @@ class LocalEngineLoginTest {
         }
     }
 
-    @Test fun accepts302WithoutFollowingRedirect() = runBlocking {
+    @Test fun accepts302WithoutFollowingRedirect(): Unit = runBlocking {
         MockWebServer().use { primary ->
             MockWebServer().use { secondary ->
                 primary.enqueue(
@@ -53,7 +53,7 @@ class LocalEngineLoginTest {
         }
     }
 
-    @Test fun rejects401WithoutLeakingTokenOrBody() = runBlocking {
+    @Test fun rejects401WithoutLeakingTokenOrBody(): Unit = runBlocking {
         val token = "secret-launch-token"
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setResponseCode(401).setBody("rejected $token"))
@@ -70,7 +70,7 @@ class LocalEngineLoginTest {
         }
     }
 
-    @Test fun rejectsUnexpectedStatusWithoutLeakingBody() = runBlocking {
+    @Test fun rejectsUnexpectedStatusWithoutLeakingBody(): Unit = runBlocking {
         val secret = "response-body-secret"
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setResponseCode(500).setBody(secret))
@@ -85,7 +85,7 @@ class LocalEngineLoginTest {
         }
     }
 
-    @Test fun requiresDshAuthCookie() = runBlocking {
+    @Test fun requiresDshAuthCookie(): Unit = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(
                 MockResponse()
@@ -101,7 +101,7 @@ class LocalEngineLoginTest {
         }
     }
 
-    @Test fun validatesPortAndTokenBeforeNetwork() = runBlocking {
+    @Test fun validatesPortAndTokenBeforeNetwork(): Unit = runBlocking {
         for (port in listOf(-1, 0, 65536)) {
             try {
                 loginLocalEngine(port, "launch-token")
@@ -118,7 +118,7 @@ class LocalEngineLoginTest {
         }
     }
 
-    @Test fun ignoresSystemProxySelector() = runBlocking {
+    @Test fun ignoresSystemProxySelector(): Unit = runBlocking {
         val previous = ProxySelector.getDefault()
         ProxySelector.setDefault(object : ProxySelector() {
             override fun select(uri: URI): List<Proxy> = listOf(
@@ -139,7 +139,7 @@ class LocalEngineLoginTest {
         }
     }
 
-    @Test fun doesNotRetryConnectionFailure() = runBlocking {
+    @Test fun doesNotRetryConnectionFailure(): Unit = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
             server.enqueue(
@@ -155,7 +155,7 @@ class LocalEngineLoginTest {
         }
     }
 
-    @Test fun usesFirstAuthCookieAndSkipsMalformedCookies() = runBlocking {
+    @Test fun usesFirstAuthCookieAndSkipsMalformedCookies(): Unit = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(
                 MockResponse()
