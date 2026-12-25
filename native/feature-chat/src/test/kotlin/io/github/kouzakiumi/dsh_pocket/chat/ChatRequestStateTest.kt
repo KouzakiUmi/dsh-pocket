@@ -1,0 +1,148 @@
+package io.github.kouzakiumi.dsh_pocket.chat
+
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatApproveCommand
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatApproveEdit
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatApproveSearch
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatApproveTool
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatApproveWebpage
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatApproveWrite
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequest
+import io.github.kouzakiumi.dsh_pocket.nativeclient.QuestionOption
+import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestion
+import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestionRequest
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ChatRequestStateTest {
+
+    private fun sampleQuestionRequest(
+        eventId: String = "ev-1",
+        purpose: String? = null,
+        questions: List<UserQuestion> = listOf(
+            UserQuestion(
+                id = "q1",
+                question = "Pick one",
+                options = listOf(QuestionOption("Alpha"), QuestionOption("Beta")),
+                multiSelect = false,
+            ),
+            UserQuestion(
+                id = "q2",
+                question = "Pick many",
+                options = listOf(QuestionOption("X"), QuestionOption("Y"), QuestionOption("Z")),
+                multiSelect = true,
+            ),
+        ),
+    ): UserQuestionRequest = UserQuestionRequest(
+        eventId = eventId,
+        sessionId = "s-main",
+        questions = questions,
+        raw = if (purpose == null) JSONObject() else JSONObject().put("purpose", purpose),
+    )
+
+    @Test
+    fun singleAndMultiSelectToggleAndValidateThroughHostOutcome() {
+        val req = sampleQuestionRequest()
+        var drafts = ChatRequestLogic.initialDrafts(req)
+        assertFalse(ChatRequestLogic.isComplete(req, drafts))
+        assertNull(ChatRequestLogic.buildAnswers(req, drafts))
+
+        // Single select replaces previous choice
+        drafts = listOf(
+            ChatRequestLogic.toggleOption(drafts[0], 0, multiSelect = false).let {
+                ChatRequestLogic.toggleOption(it, 1, multiSelect = false)
+            },
+            drafts[1],
+        )
+        assertEquals(setOf(1), drafts[0].selected)
+        assertFalse(ChatRequestLogic.isComplete(req, drafts))
+
+        // Multi select toggles multiple choices and custom text
+        var d2 = ChatRequestLogic.toggleOption(drafts[1], 0, multiSelect = true)
+        d2 = ChatRequestLogic.toggleOption(d2, 2, multiSelect = true)
+        d2 = ChatRequestLogic.updateCustomText(d2, "  extra detail  ")
+        drafts = listOf(drafts[0], d2)
+
+        assertTrue(ChatRequestLogic.isComplete(req, drafts))
+        val outcome = ChatRequestLogic.buildAnswers(req, drafts)
+        assertNotNull(outcome)
+        assertEquals("ev-1", outcome!!.eventId)
+        val answers = ((outcome.toJson()["value"] as JsonObject)["answers"] as JsonArray)
+        assertEquals(2, answers.size)
+        val a0 = answers[0] as JsonObject
+        assertEquals(JsonPrimitive("q1"), a0["id"])
+        assertEquals(JsonArray(listOf(JsonPrimitive("Beta"))), a0["selected"])
+        assertNull(a0["custom"])
+        val a1 = answers[1] as JsonObject
+        assertEquals(JsonPrimitive("q2"), a1["id"])
+        assertEquals(JsonArray(listOf(JsonPrimitive("X"), JsonPrimitive("Z"))), a1["selected"])
+        assertEquals(JsonPrimitive("extra detail"), a1["custom"])
+    }
+
+    @Test
+    fun scheduleAuthorizationDisablesCustomTextEvenWhenInjectedInDraft() {
+        val req = sampleQuestionRequest(
+            purpose = "schedule-authorization",
+            questions = listOf(
+                UserQuestion(
+                    id = "dsh-go-schedule-authorization-1",
+                    question = "Allow scheduled run?",
+                    options = listOf(QuestionOption("Allow"), QuestionOption("Deny")),
+                    multiSelect = false,
+                ),
+            ),
+        )
+        val customOnly = listOf(QuestionDraft(customOpen = true, customText = "Yes please"))
+        assertFalse(ChatRequestLogic.isComplete(req, customOnly))
+        assertNull(ChatRequestLogic.buildAnswers(req, customOnly))
+
+        val selectedPlusCustom = listOf(QuestionDraft(selected = setOf(0), customOpen = true, customText = "notes"))
+        assertTrue(ChatRequestLogic.isComplete(req, selectedPlusCustom))
+        val outcome = ChatRequestLogic.buildAnswers(req, selectedPlusCustom)!!
+        val answer = ((outcome.toJson()["value"] as JsonObject)["answers"] as JsonArray)[0] as JsonObject
+        assertEquals(JsonArray(listOf(JsonPrimitive("Allow"))), answer["selected"])
+        assertNull(answer["custom"])
+    }
+
+    @Test
+    fun emptyOptionsAutoOpensCustomInputAndRejectsWhitespaceOnly() {
+        val req = sampleQuestionRequest(
+            questions = listOf(UserQuestion(id = "free", question = "Name?", options = emptyList())),
+        )
+        val initial = ChatRequestLogic.initialDrafts(req)
+        assertTrue(initial[0].customOpen)
+        assertFalse(ChatRequestLogic.isComplete(req, listOf(initial[0].copy(customText = "   "))))
+        assertNotNull(ChatRequestLogic.buildAnswers(req, listOf(initial[0].copy(customText = "Pocket"))))
+    }
+
+    @Test
+    fun approvalTitlesAndLocalizedReasonsMatchExpectedFallbacks() {
+        val en = L10n.of(L10nLocale.En)
+        assertEquals(en.chatApproveCommand, ChatRequestLogic.approvalTitle(ApprovalRequest("e1", "s", "bash"), en))
+        assertEquals(en.chatApproveWrite, ChatRequestLogic.approvalTitle(ApprovalRequest("e1", "s", "write"), en))
+        assertEquals(en.chatApproveEdit, ChatRequestLogic.approvalTitle(ApprovalRequest("e1", "s", "apply_patch"), en))
+        assertEquals(en.chatApproveWebpage, ChatRequestLogic.approvalTitle(ApprovalRequest("e1", "s", "web_fetch"), en))
+        assertEquals(en.chatApproveSearch, ChatRequestLogic.approvalTitle(ApprovalRequest("e1", "s", "web_search"), en))
+        assertEquals(en.chatApproveTool("custom_tool"), ChatRequestLogic.approvalTitle(ApprovalRequest("e1", "s", "custom_tool"), en))
+
+        val localized = ApprovalRequest(
+            eventId = "e2",
+            sessionId = "s",
+            toolName = "bash",
+            reason = "fallback",
+            displayReason = mapOf("zh" to "中文原因", "en" to "English reason"),
+        )
+        assertEquals("中文原因", ChatRequestLogic.approvalReason(localized, "zh-CN"))
+        assertEquals("English reason", ChatRequestLogic.approvalReason(localized, "ja-JP"))
+        assertEquals("fallback", ChatRequestLogic.approvalReason(ApprovalRequest("e3", "s", "bash", reason = "fallback"), "en"))
+    }
+}
