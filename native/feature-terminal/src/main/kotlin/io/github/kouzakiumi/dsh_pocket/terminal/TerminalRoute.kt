@@ -1,0 +1,85 @@
+package io.github.kouzakiumi.dsh_pocket.terminal
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+
+/** One carrier and owner's terminals. Closing releases streams; the carrier stays open. */
+private class TerminalBinding(val carrier: DshCarrier, val owner: String, parent: CoroutineScope) {
+    private val api = TerminalApi(carrier)
+    private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext.job))
+    val controller = TerminalController(api, owner, scope)
+
+    fun close() {
+        controller.shutdown()
+        // Outlives the view model so the Host observers are released.
+        CoroutineScope(Dispatchers.Default).launch { api.dispose() }
+    }
+}
+
+internal class TerminalRouteModel : ViewModel() {
+    private var binding: TerminalBinding? = null
+
+    fun bind(carrier: DshCarrier, owner: String): TerminalController {
+        binding?.let {
+            if (it.carrier === carrier && it.owner == owner) return it.controller
+            it.close()
+        }
+        return TerminalBinding(carrier, owner, viewModelScope).also {
+            binding = it
+            it.controller.load()
+        }.controller
+    }
+
+    fun release() {
+        binding?.close()
+        binding = null
+    }
+
+    override fun onCleared() = release()
+}
+
+/**
+ * The terminals of the conversation [sessionId] on the Host behind [carrier]. Leaving detaches
+ * and keeps the programs running. The caller keeps owning the carrier and applies no insets.
+ */
+@Composable
+fun TerminalRoute(carrier: DshCarrier, sessionId: String, strings: L10n, onBack: () -> Unit) {
+    val model: TerminalRouteModel = viewModel { TerminalRouteModel() }
+    val controller = remember(model, carrier, sessionId) { model.bind(carrier, sessionId) }
+    val state by controller.state.collectAsState()
+    val leave = {
+        model.release()
+        onBack()
+    }
+    BackHandler(onBack = leave)
+    TerminalScreen(
+        state,
+        strings,
+        TerminalScreenActions(
+            onBack = leave,
+            onReload = controller::load,
+            onSelect = controller::select,
+            onCreate = controller::create,
+            onLoadShells = controller::loadShells,
+            onClose = controller::closeTerminal,
+            onReconnect = controller::reconnect,
+            onInput = controller::input,
+            onPaste = controller::paste,
+            onKey = { controller.key(it) },
+            onResize = controller::resize,
+        ),
+    )
+}
