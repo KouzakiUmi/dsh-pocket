@@ -9,6 +9,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalContext
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
+import io.github.kouzakiumi.dsh_pocket.settings.AgentAvailability
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -65,6 +70,10 @@ internal fun NativeConversations(strings: L10n, onSettings: () -> Unit, model: C
         Surface(Modifier.fillMaxSize()) { LocalSignIn(model, strings) }
         return
     }
+    val context = LocalContext.current.applicationContext
+    val availability = remember(carrier) {
+        AgentAvailability(FlutterSharedPrefsStore(context), "local", "local")
+    }
     val nav = rememberNavController()
     val back: () -> Unit = { nav.popBackStack() }
     NavHost(nav, startDestination = ChatListRoute,
@@ -79,7 +88,13 @@ internal fun NativeConversations(strings: L10n, onSettings: () -> Unit, model: C
                 nav.navigate(route) { launchSingleTop = true }
             }
         }
-        composable<AgentRoutePage> { AgentRoute(carrier, strings, back) }
+        composable<AgentRoutePage> {
+            val disabled by produceState<Set<String>?>(null, availability) {
+                value = withContext(Dispatchers.IO) { availability.disabledBackends() }
+            }
+            val hidden = disabled
+            if (hidden == null) LinearProgressIndicator() else AgentRoute(carrier, strings, back, hidden)
+        }
         composable<PluginSettingsPage> { PluginSettings(carrier, strings, back) }
         composable<McpSettingsPage> { McpSettings(carrier, strings, back) }
         composable<ScheduleSettingsPage> {
@@ -108,7 +123,7 @@ internal fun NativeConversations(strings: L10n, onSettings: () -> Unit, model: C
                 })
         }
         composable<ChannelSettingsPage> { ChannelSettings(carrier, strings, back) }
-        composable<AgentSettingsPage> { AgentSettings(carrier, strings, back) }
+        composable<AgentSettingsPage> { AgentSettings(carrier, strings, back, availability = availability) }
         composable<RoomsRoute> { HiveRoute(carrier, strings, back) }
         composable<LibraryRoute> {
             SessionLibrary(carrier, strings, back, { id -> model.requestSession(id); back() })

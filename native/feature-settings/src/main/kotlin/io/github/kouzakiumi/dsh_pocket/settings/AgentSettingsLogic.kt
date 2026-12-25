@@ -32,6 +32,8 @@ class AgentAvailability(private val prefs: PrefsStore, hostKind: String, hostId:
     internal val key = "agent_disabled.$hostKind.$hostId"
 
     /** Null when the saved list cannot be read, so it is never overwritten blindly. */
+    fun disabledBackends(): Set<String> = read().orEmpty() - setOf("dsh", "acp:dsh")
+
     internal fun read(): Set<String>? = runCatching { prefs.stringList(key).orEmpty().toSet() }.getOrNull()
 
     /** The list as stored after the change; null when it could not be saved. */

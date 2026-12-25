@@ -59,7 +59,7 @@ internal class AgentRouteModel : ViewModel() {
  * and applies no insets; [onBack] leaves the route from its first page.
  */
 @Composable
-fun AgentRoute(carrier: DshCarrier, strings: L10n, onBack: () -> Unit) {
+fun AgentRoute(carrier: DshCarrier, strings: L10n, onBack: () -> Unit, disabled: Set<String> = emptySet()) {
     val model: AgentRouteModel = viewModel { AgentRouteModel() }
     val lang = strings.locale.tag
     val controller = remember(model, carrier, lang) { model.bind(carrier, lang) }
@@ -75,7 +75,9 @@ fun AgentRoute(carrier: DshCarrier, strings: L10n, onBack: () -> Unit) {
             else -> onBack()
         }
     }
-    AgentScreen(state, strings, controller.actions(onBack))
+    // Hide disabled backends from new chat choices without ending live sessions.
+    val visible = remember(state.backends, disabled) { state.backends.filterNot { it.id in disabled } }
+    AgentScreen(state.copy(backends = visible), strings, controller.actions(onBack))
 }
 
 private fun AgentController.actions(onBack: () -> Unit) = AgentScreenActions(
