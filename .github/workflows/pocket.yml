@@ -32,6 +32,8 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '24'
+      - name: Check Pocket Git and gh account selection
+        run: python3 -I tooling/test_pocket_github_cli.py
       - name: Check test group exit policy
         run: bash tooling/test_pocket_ci_suites.sh > /dev/null
       - name: Test the local bridge and Agent installer
@@ -440,7 +442,7 @@ jobs:
           "${gradle[@]}" \
             :app:compileArm64DebugAndroidTestKotlin :app:testArm64DebugUnitTest \
             --tests '*GuestSetupTest' --tests '*GuestAgentsModeTest' --tests '*GuestFilesTest' \
-            --tests '*PersonalRootPlanTest' --tests '*RootRestartHandoffTest'
+            --tests '*PersonalRootPlanTest' --tests '*RootRestartHandoffTest' --tests '*PocketGithubBridgeTest'
 
   build:
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
@@ -502,7 +504,6 @@ jobs:
           test -s RELEASE_NOTES.md
           shellcheck tooling/build-pocket.sh
           python3 -I tooling/test_pocket_release.py
-          python3 -I tooling/test_pocket_github_cli.py
           python3 -I tooling/test_pocket_plugins.py
           python3 tooling/test_apk_delta.py
           bash tooling/build-pocket.sh prepare

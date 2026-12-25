@@ -40,11 +40,11 @@ Codex 可直接在「管理 Agent」中安装。Pocket 会先通过 npm 安装�
 
 ## 用同一个账号连接 Git 和 gh
 
-在「设置 → GitHub · 本机 Git 和 gh」完成设备授权。本机工具使用 DSH Pocket 自己的 GitHub OAuth 应用。升级后旧的本机工具绑定会被清除，需要在这里重新授权。普通引擎启动后，终端和本机智能体可以直接使用 `gh`，以及 `github.com`、`gist.github.com` 的 HTTPS Git 操作。无需在终端再次登录。SSH、提交作者信息和其他主机保持原配置。
+在「设置 → GitHub · 本机 Git 和 gh」完成设备授权。本机工具使用 DSH Pocket 自己的 GitHub OAuth 应用。普通引擎启动后，终端和本机智能体可以直接使用 `gh`，以及 `github.com`、`gist.github.com` 的 HTTPS Git 操作。绑定期间，Pocket 账号优先于终端保存的 GitHub.com 登录。用 `gh auth status -h github.com` 查看当前账号。在应用内切换、退出或重新检测账号，后续命令会使用最新授权。无需在终端再次登录。SSH、提交作者信息和其他主机保持原配置。
 
 授权范围为 `repo`、`read:org` 和 `workflow`。本机任务将有权读写你能访问的私有仓库和工作流，只在信任这些任务时绑定。应用通过 Android 安全存储保存授权，按调用提供给工具，不把令牌写入 rootfs 的 Git 或 gh 配置。显式设置的 `GH_TOKEN`、`GITHUB_TOKEN` 优先。自定义的 gh 程序和已有的系统 Git 配置会保留，可能需要自行接入。
 
-在同一入口退出后，后续调用将无法从应用取得该授权。已启动的进程或自行配置的凭据不受影响。恢复模式不提供此授权。若需要撤销已签发的授权，请在 GitHub 的 [OAuth 应用设置](https://github.com/settings/applications) 中操作。
+在同一入口退出后，后续调用将无法从应用取得该授权。已启动的进程不受影响。终端原来保存的账号没有被删除，解绑后可能重新生效。恢复模式不提供此授权。若需要撤销已签发的授权，请在 GitHub 的 [OAuth 应用设置](https://github.com/settings/applications) 中操作。
 
 ## 从源码构建
 

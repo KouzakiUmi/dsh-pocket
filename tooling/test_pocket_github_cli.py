@@ -24,13 +24,8 @@ def check(root):
     config = root / 'gitconfig'
     config.write_text((ASSETS / 'gitconfig').read_text().replace('/usr/local/bin/gh', str(launcher)))
     stub.write_text("""#!/bin/sh
-if [ "$1 $2 $3" = "auth status --active" ]; then
-    test -z "$GH_TOKEN" || exit 5
-    test "$LOCAL" != offline || exit 1
-    printf '%s' "$LOCAL"
-elif [ "$1 $2 $3 $4" = "api --hostname github.com user" ]; then
-    test "$GH_TOKEN" = test-grant || exit 6
-    printf '%s' "$BOUND"
+if [ "$1 $2" = "auth status" ] && [ -n "$EXPECT" ]; then
+    test "$3" = --active && test "$GH_TOKEN" = "$EXPECT"
 elif [ "$1 $2 $3" = "auth git-credential get" ]; then
     test "$GH_TOKEN" = test-grant || exit 4
     printf 'username=example\\npassword=test-only\\n'
@@ -49,42 +44,67 @@ fi
         server.listen(1)
         server.settimeout(7)
         requests = []
+        current = [b'test-grant']
 
         def serve():
-            for _ in range(7):
+            while True:
                 conn, _ = server.accept()
                 with conn:
-                    if conn.recv(128) == b'gh-v1\n':
+                    request = conn.recv(128)
+                    if request == b'stop':
+                        return
+                    if request == b'gh-v1\n':
                         requests.append(True)
-                        conn.sendall(b'test-grant\n')
+                        conn.sendall(current[0] + b'\n')
 
         worker = threading.Thread(target=serve, daemon=True)
         worker.start()
         probe('test-grant')
         probe('manual', GH_TOKEN='manual')
         probe('', DSH_APP_SAFE_MODE='1')
-        # Authentication management belongs to the real gh binary. A temporary
-        # app grant must not make `gh auth login` refuse to write hosts.yml.
-        probe('', 'auth', 'login')
-        probe('', 'auth', 'status')
+        probe('', GITHUB_TOKEN='manual')
+        probe('', 'auth', 'token')
+        probe('', 'auth', 'status', '--show-token')
+        probe('', 'auth', 'status', '-at')
+        probe('', 'auth', 'status', '--hostname=example.org')
+        probe('', 'auth', 'login', '-h', 'example.org')
+        probe('', 'api', '--hostname', 'example.org', 'user')
+        probe('', 'repo', 'view', GH_HOST='example.org')
+        probe('', 'auth', 'git-credential', 'erase')
+        probe('', 'auth', 'git-credential', 'store')
+        assert len(requests) == 1
+        # The same grant wins for status, API and HTTPS Git, even with a
+        # stale or different guest account. Never edit that account on disk.
+        local = root / '.config' / 'gh' / 'hosts.yml'
+        local.parent.mkdir(parents=True)
+        original = 'github.com:\n    user: local-user\n'
+        local.write_text(original)
+        probe('test-grant', 'auth', 'status', '-h', 'github.com')
+        probe('test-grant', 'api', 'user')
+        for action in ('login', 'logout', 'refresh', 'switch'):
+            result = subprocess.run([launcher, 'auth', action], env=env, cwd=root, capture_output=True)
+            assert result.returncode != 0 and b'DSH Pocket' in result.stderr
+            assert b'test-grant' not in result.stdout + result.stderr
         for host in ('github.com', 'gist.github.com', 'github.com.test', 'example.org'):
             query = f'protocol=https\nhost={host}\n\n'.encode()
             result = subprocess.run(['git', 'credential', 'fill'], cwd=root, env=env,
                                     input=query, capture_output=True, timeout=6)
             allowed = host in ('github.com', 'gist.github.com')
             assert (result.returncode == 0 and b'password=test-only' in result.stdout) == allowed, host
-        # A guest-local github.com login also wins over the app grant.
-        local_config = root / '.config' / 'gh'
-        local_config.mkdir(parents=True)
-        (local_config / 'hosts.yml').write_text('github.com:\n    users:\n        local-user:\n            oauth_token: local-token\n')
-        probe('')
-        # LOCAL is only the account selected by gh's explicit 401 filter.
-        probe('', LOCAL='offline', BOUND='local-user')
-        probe('', LOCAL='local-user', BOUND='another-user')
-        probe('test-grant', LOCAL='Local-User', BOUND='local-user')
+        current[0] = b'rotated-grant'
+        probe('rotated-grant', 'auth', 'status')
+        probe('rotated-grant', 'api', 'user')
+        assert local.read_text() == original
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as end:
+            end.connect(server.getsockname())
+            end.sendall(b'stop')
         worker.join(3)
-        assert len(requests) == 7
+        assert not worker.is_alive()
+        assert len(requests) == 11
+    # The app has unbound the account. No grant survives the next command.
     probe('')
+    probe('', 'auth', 'status')
+    probe('', 'auth', 'login')
 
 
 if __name__ == '__main__':
