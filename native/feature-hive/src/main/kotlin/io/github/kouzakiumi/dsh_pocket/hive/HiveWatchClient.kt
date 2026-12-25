@@ -328,10 +328,14 @@ class HiveWatchClient internal constructor(
         cwd: String? = null,
         each: Boolean = false,
         first: List<String> = emptyList(),
+        modes: Map<String, String> = emptyMap(),
+        folders: Map<String, String> = emptyMap(),
     ): String {
         ensureOpen()
         require(text.isNotBlank()) { "text is required" }
-        require(agents.isNotEmpty()) { "agents must not be empty" }
+        require(agents.isNotEmpty() && agents.all { it.isNotBlank() } && agents.distinct().size == agents.size)
+        require(first.all { it in agents } && (!each || first.isEmpty()))
+        require(modes.all { (agent, mode) -> agent in agents && mode.isNotBlank() })
         val reply = transport.request(
             "room-open",
             buildJsonObject {
@@ -339,6 +343,8 @@ class HiveWatchClient internal constructor(
                 putJsonArray("agents") { agents.forEach { add(it) } }
                 if (!title.isNullOrBlank()) put("title", title)
                 if (!cwd.isNullOrBlank()) put("cwd", cwd)
+                if (modes.isNotEmpty()) put("modes", buildJsonObject { modes.forEach { (id, mode) -> put(id, mode) } })
+                if (folders.isNotEmpty()) put("folders", buildJsonObject { folders.forEach { (id, dir) -> put(id, dir) } })
                 if (each) put("each", true)
                 if (first.isNotEmpty()) {
                     putJsonArray("first") { first.forEach { add(it) } }
@@ -533,11 +539,7 @@ class HiveWatchClient internal constructor(
             feed = feedName,
             onEntries = { _, entries, _ ->
                 synchronized(lock) {
-                    val log = rooms.getOrPut(roomId) { HiveRoomLog() }
-                    val localHost = here.str("id")
-                    for (entry in entries) {
-                        HiveRoomRecord.fromJson(entry.body) { localHost }?.let { log.know(it) }
-                    }
+                    rooms.appendRoomEntries(roomId, entries, here.str("id"))
                 }
                 publishView()
             },
@@ -701,11 +703,7 @@ class HiveWatchClient internal constructor(
                                     onEntries = { _, roomEntries, _ ->
                                         synchronized(lock) {
                                             val state = neighbours[neighbourId] ?: return@synchronized
-                                            val log = state.rooms.getOrPut(roomId) { HiveRoomLog() }
-                                            val localHost = here.str("id")
-                                            for (entry in roomEntries) {
-                                                HiveRoomRecord.fromJson(entry.body) { localHost }?.let { log.know(it) }
-                                            }
+                                            state.rooms.appendRoomEntries(roomId, roomEntries, here.str("id"))
                                         }
                                         publishView()
                                     },
@@ -839,6 +837,21 @@ class HiveWatchClient internal constructor(
 
     private fun ensureOpen() {
         if (closed) throw DshClosedException("hive watch client closed")
+    }
+}
+
+// Host snapshots share untouched logs. Never mutate a published log in place:
+// StateFlow would see two equal snapshots and Compose could keep the old board forever.
+internal fun MutableMap<String, HiveRoomLog>.appendRoomEntries(
+    id: String, entries: List<HiveFeedEntry>, localHost: String?,
+) {
+    val previous = get(id)
+    val added = entries.mapNotNull { HiveRoomRecord.fromJson(it.body) { localHost } }
+        .filterNot { previous?.containsId(it.id) == true }
+    if (added.isEmpty()) return
+    this[id] = HiveRoomLog().apply {
+        previous?.all?.forEach { know(it) }
+        added.forEach { know(it) }
     }
 }
 

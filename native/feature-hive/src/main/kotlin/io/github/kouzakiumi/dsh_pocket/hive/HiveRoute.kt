@@ -37,6 +37,7 @@ fun HiveRoute(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenMemberChat: ((HiveHostSession) -> Unit)? = null,
+    disabledLocally: Set<String> = emptySet(),
 ) {
     val client = remember(carrier) { HiveWatchClient(carrier) }
     val host by client.view.collectAsState()
@@ -45,13 +46,14 @@ fun HiveRoute(
     val connected by client.connected.collectAsState()
     val scope = rememberCoroutineScope()
 
-    var selectedRoomId by remember(carrier) { mutableStateOf<String?>(null) }
-    var activeTab by remember(carrier) { mutableStateOf(HiveRoomTab.Board) }
-    var selectedCellId by remember(carrier) { mutableStateOf<String?>(null) }
-    var selectedDeviceIndex by remember(carrier) { mutableStateOf<Int?>(null) }
-    var actionError by remember(carrier) { mutableStateOf<String?>(null) }
-    var sending by remember(carrier) { mutableStateOf(false) }
-    val draftsByRoom = remember(carrier) { mutableStateMapOf<String, String>() }
+    var selectedRoomId by remember(client, host.id) { mutableStateOf<String?>(null) }
+    var activeTab by remember(client, host.id) { mutableStateOf(HiveRoomTab.Board) }
+    var selectedCellId by remember(client, host.id) { mutableStateOf<String?>(null) }
+    var selectedDeviceIndex by remember(client, host.id) { mutableStateOf<Int?>(null) }
+    var actionError by remember(client, host.id) { mutableStateOf<String?>(null) }
+    var work by remember(client, host.id) { mutableStateOf<HiveWorkTarget?>(null) }
+    var sending by remember(client, host.id) { mutableStateOf(false) }
+    val draftsByRoom = remember(client, host.id) { mutableStateMapOf<String, String>() }
 
     LaunchedEffect(client) {
         client.start()
@@ -74,16 +76,55 @@ fun HiveRoute(
     val effectiveRoomId = selectedRoomId ?: host.rooms.keys.firstOrNull()
     val currentDraft = effectiveRoomId?.let { draftsByRoom[it] }.orEmpty()
 
-    fun runAction(block: suspend () -> Unit, onSuccess: () -> Unit = {}) {
+    val writable = connected && supported == true && host.id.isNotBlank()
+    val pending = remember(client, host.id) { mutableSetOf<List<String>>() }
+    val answered = remember(client, host.id) { mutableSetOf<Pair<String, HiveHostAsk>>() }
+    LaunchedEffect(host) {
+        if (selectedRoomId == null) selectedRoomId = host.rooms.keys.firstOrNull()
+        answered.retainAll(host.sessions.flatMap { session -> session.asks.map { session.key to it } }.toSet())
+    }
+
+    fun runAction(id: List<String>, block: suspend () -> Unit) {
+        if (!writable || !pending.add(id)) return
         scope.launch {
             actionError = null
             try {
+                check(client.connected.value && client.view.value.id == host.id)
                 block()
-                onSuccess()
             } catch (c: CancellationException) {
                 throw c
-            } catch (error: Throwable) {
-                actionError = error.message?.takeIf { it.isNotBlank() } ?: strings.hiveAskFailed
+            } catch (_: Exception) {
+                actionError = strings.hiveAskFailed
+            } finally {
+                pending.remove(id)
+            }
+        }
+    }
+
+    work?.let { target ->
+        HiveWorkSheet(target, host, disabledLocally, strings, writable, onDismiss = { work = null }) {
+            text, agents, each, seat ->
+            val latest = client.view.value
+            check(client.connected.value && client.supported.value == true && latest.id == target.hostId)
+            val room = target.room
+            if (room == null) {
+                val choices = latest.roomCandidates(disabledLocally).map { it.id }
+                check(choices.containsAll(agents))
+                val created = client.openRoom(text, agents, each = each,
+                    modes = agents.associateWith { if (it == "codex") "auto" else "default" })
+                if (client.view.value.id == target.hostId) {
+                    selectedRoomId = created
+                    selectedCellId = null
+                    activeTab = HiveRoomTab.Board
+                }
+            } else {
+                val view = checkNotNull(latest.rooms[room]).view()
+                check(seat == null || seat in view.seats)
+                if (target.task == null) client.addTask(room, text, seat)
+                else {
+                    check(view.tasks[target.task]?.state == HiveRoomTaskState.Open)
+                    client.assign(room, target.task, checkNotNull(seat))
+                }
             }
         }
     }
@@ -98,11 +139,14 @@ fun HiveRoute(
             loading = supported != false && !connected && host.rooms.isEmpty() && watchError == null,
             error = actionError ?: watchError ?: strings.remoteWorkspaceErrUnsupported.takeIf { supported == false },
             messageDraft = currentDraft,
-            sending = sending,
+            sending = sending || !writable,
         ),
         strings = strings,
         modifier = modifier,
         callbacks = HiveRoomCallbacks(
+            onCreateRoom = if (writable) ({ work = HiveWorkTarget(host.id) }) else null,
+            onAddTask = if (writable) ({ room -> work = HiveWorkTarget(host.id, room) }) else null,
+            onAssign = if (writable) ({ room, task -> work = HiveWorkTarget(host.id, room, task) }) else null,
             onSelectRoom = { roomId ->
                 selectedRoomId = roomId
                 selectedCellId = null
@@ -113,35 +157,35 @@ fun HiveRoute(
             onSelectDevice = { index -> selectedDeviceIndex = index },
             onOpenMemberChat = onOpenMemberChat,
             onAnswerAsk = { answer ->
-                runAction(
-                    block = {
-                        client.answerAsk(
-                            sessionKey = answer.sessionKey,
-                            askId = answer.askId,
-                            optionId = answer.optionId,
-                            text = answer.text,
-                        )
-                    },
-                )
+                val session = host.sessions.firstOrNull { it.key == answer.sessionKey }
+                val ask = session?.asks?.firstOrNull { it.id == answer.askId }
+                if (ask != null && (answer.sessionKey to ask) !in answered) {
+                    runAction(listOf("ask", answer.sessionKey, answer.askId)) {
+                        check(client.view.value.sessions.any { it.key == answer.sessionKey && ask in it.asks })
+                        client.answerAsk(answer.sessionKey, answer.askId, answer.optionId, answer.text)
+                        answered.add(answer.sessionKey to ask)
+                    }
+                }
             },
             onStopMember = { sessionKey ->
-                runAction(block = { client.stopMember(sessionKey) })
+                runAction(listOf("member", sessionKey)) { client.stopMember(sessionKey) }
             },
             onStopRoom = { roomId ->
-                runAction(block = { client.stopRoom(roomId) })
+                runAction(listOf("stop", roomId)) { client.stopRoom(roomId) }
             },
             onAnswerTask = { roomId, taskId, answer ->
-                runAction(block = { client.answerTask(roomId, taskId, answer) })
+                runAction(listOf("task", roomId, taskId)) { client.answerTask(roomId, taskId, answer) }
             },
             onMessageDraftChange = { roomId, text ->
                 draftsByRoom[roomId] = text
             },
             onSendMessage = { roomId, text ->
-                if (!sending && text.isNotBlank()) {
+                if (writable && !sending && text.isNotBlank()) {
                     sending = true
                     scope.launch {
                         actionError = null
                         try {
+                            check(client.connected.value && client.view.value.id == host.id)
                             client.say(roomId, text)
                             // Clear only when the draft still matches the sent message.
                             if (draftsByRoom[roomId] == text) {
@@ -149,8 +193,8 @@ fun HiveRoute(
                             }
                         } catch (c: CancellationException) {
                             throw c
-                        } catch (error: Throwable) {
-                            actionError = error.message?.takeIf { it.isNotBlank() } ?: strings.hiveAskFailed
+                        } catch (_: Exception) {
+                            actionError = strings.hiveAskFailed
                         } finally {
                             sending = false
                         }

@@ -16,6 +16,15 @@ class HiveRoomModelTest {
         HiveRoomRecord.fromJson(Json.parseToJsonElement(json)) { host }!!
 
     @Test
+    fun newRoomRosterHonoursHostOverridesAndExcludesIndirectOrDuplicateIds() {
+        val roster = listOf("dsh", "codex", "other", "other", "agent@peer").map { HiveHostAgent(it, it) }
+        val view = HiveHostView.empty.copy(agents = roster)
+        assertEquals(listOf("dsh", "other"), view.roomCandidates(setOf("dsh", "codex")).map { it.id })
+        val explicit = view.copy(hasAvailability = true, disabled = setOf("other"))
+        assertEquals(listOf("dsh", "codex"), explicit.roomCandidates(setOf("codex")).map { it.id })
+    }
+
+    @Test
     fun roomLogMaterializesSeatsModesBranchingTasksFilesAndSettledState() {
         val log = HiveRoomLog()
         val rOpen = record(

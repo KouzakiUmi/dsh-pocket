@@ -83,7 +83,11 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveIdle
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveNewRoomHint
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveNobodyYet
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveSend
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonMore
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveTitle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveNewRoom
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.roomAddTask
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.roomGiveTo
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveWaitsForYou
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveYou
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.roomBoard
@@ -134,6 +138,9 @@ data class HiveRoomCallbacks(
     val onAnswerTask: ((roomId: String, taskId: String, answer: String) -> Unit)? = null,
     val onMessageDraftChange: (roomId: String, text: String) -> Unit = { _, _ -> },
     val onSendMessage: ((roomId: String, text: String) -> Unit)? = null,
+    val onCreateRoom: (() -> Unit)? = null,
+    val onAddTask: ((String) -> Unit)? = null,
+    val onAssign: ((String, String) -> Unit)? = null,
     val onRetry: (() -> Unit)? = null,
     val onBack: (() -> Unit)? = null,
 )
@@ -226,6 +233,10 @@ fun HiveRoomScreen(
             allFinished = roomView?.allFinished == true,
             strings = strings,
             onBack = callbacks.onBack,
+            onCreateRoom = callbacks.onCreateRoom,
+            onAddTask = if (roomView != null && effectiveRoomId != null && callbacks.onAddTask != null) {
+                { currentCallbacks.onAddTask?.invoke(effectiveRoomId) }
+            } else null,
             onStopRoom = if (effectiveRoomId != null && roomView?.paused != true && callbacks.onStopRoom != null) {
                 { currentCallbacks.onStopRoom?.invoke(effectiveRoomId) }
             } else {
@@ -369,6 +380,7 @@ fun HiveRoomScreen(
                     roomView = roomView,
                     strings = strings,
                     onAnswerTask = callbacks.onAnswerTask,
+                    onAssign = callbacks.onAssign,
                 )
                 HiveRoomTab.Timeline -> HiveRoomTimelineContent(
                     roomView = roomView,
@@ -418,6 +430,8 @@ private fun HiveRoomTopBar(
     allFinished: Boolean,
     strings: L10n,
     onBack: (() -> Unit)?,
+    onCreateRoom: (() -> Unit)?,
+    onAddTask: (() -> Unit)?,
     onStopRoom: (() -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -468,6 +482,26 @@ private fun HiveRoomTopBar(
                 }
             }
 
+            if (onCreateRoom != null || onAddTask != null) {
+                Box {
+                    var expanded by remember { mutableStateOf(false) }
+                    TextButton(onClick = { expanded = true }, modifier = Modifier.testTag("hive-actions")) {
+                        Text(strings.commonMore, maxLines = 1)
+                    }
+                    androidx.compose.material3.DropdownMenu(expanded, { expanded = false }) {
+                        if (onCreateRoom != null) androidx.compose.material3.DropdownMenuItem(
+                            text = { Text(strings.hiveNewRoom) },
+                            onClick = { expanded = false; onCreateRoom() },
+                            modifier = Modifier.testTag("hive-create-room"),
+                        )
+                        if (onAddTask != null) androidx.compose.material3.DropdownMenuItem(
+                            text = { Text(strings.roomAddTask) },
+                            onClick = { expanded = false; onAddTask() },
+                            modifier = Modifier.testTag("hive-add-task"),
+                        )
+                    }
+                }
+            }
             if (onStopRoom != null) {
                 TextButton(
                     onClick = onStopRoom,
@@ -816,6 +850,7 @@ private fun HiveTaskBoardContent(
     roomView: HiveRoomView?,
     strings: L10n,
     onAnswerTask: ((String, String, String) -> Unit)?,
+    onAssign: ((String, String) -> Unit)?,
 ) {
     val tasks = roomView?.tasks?.values?.toList().orEmpty()
     if (tasks.isEmpty()) {
@@ -882,6 +917,10 @@ private fun HiveTaskBoardContent(
                             style = MaterialTheme.typography.labelSmall,
                             color = stateColor,
                         )
+                    }
+                    if (task.state == HiveRoomTaskState.Open && roomId != null && onAssign != null) {
+                        TextButton(onClick = { onAssign(roomId, task.id) },
+                            modifier = Modifier.testTag("hive-assign-" + task.id)) { Text(strings.roomGiveTo) }
                     }
                     if (!assignee.isNullOrBlank()) {
                         Text(

@@ -183,6 +183,14 @@ class HiveWatchClientTest {
             yield()
             assertEquals("Alpha", client.view.value.rooms["room-1"]?.view()?.title)
 
+            val before = client.view.value
+            transport.emitFrame(
+                """["data",$roomCh,[[2,{"id":"r2","at":[2],"time":110,"by":"you","say":"Again"}]]]""",
+            )
+            assertEquals(1, before.rooms.getValue("room-1").size)
+            assertEquals(2, client.view.value.rooms.getValue("room-1").size)
+            assertTrue(before != client.view.value)
+
             // Announce neighbour node linked through host-a.
             transport.emitFrame("""["node","host-b",1,["host-a"],"boot-b"]""")
             yield()
@@ -232,9 +240,11 @@ class HiveWatchClientTest {
             client.start()
             yield()
 
-            val opened = client.openRoom("Plan release", listOf("dsh"), title = "Release", each = true)
+            val opened = client.openRoom("Plan release", listOf("dsh"), title = "Release", each = true,
+                modes = mapOf("dsh" to "default"))
             assertEquals("room-99", opened)
             assertEquals("room-open", transport.rpcs.last().op)
+            assertEquals(Json.parseToJsonElement("""{"dsh":"default"}"""), transport.rpcs.last().args["modes"])
 
             client.addTask("room-99", "Build", to = "s1")
             client.assign("room-99", "t1", "s1")

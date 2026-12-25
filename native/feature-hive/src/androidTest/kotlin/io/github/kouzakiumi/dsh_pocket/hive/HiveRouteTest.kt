@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
@@ -48,6 +49,27 @@ class HiveRouteTest {
             override fun cancel(streamId: String) = Unit
             override suspend fun close(code: Int, reason: String) = Unit
         }
+    }
+
+    @Test
+    fun newRoomRequiresAnAllowedAgentAndKeepsPickOrder() {
+        val host = HiveHostView.empty.copy(id = "local",
+            agents = listOf("codex", "dsh", "hidden").map { HiveHostAgent(it, it) })
+        val sent = mutableListOf<Pair<String, List<String>>>()
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                HiveWorkSheet(HiveWorkTarget("local"), host, setOf("hidden"), en, true, {}) {
+                    text, agents, _, _ -> sent.add(text to agents)
+                }
+            }
+        }
+        rule.onNodeWithTag("hive-pick-hidden").assertDoesNotExist()
+        rule.onNodeWithTag("hive-work-submit").assertIsNotEnabled()
+        rule.onNodeWithTag("hive-work-text").performTextInput("  review  ")
+        rule.onNodeWithTag("hive-pick-dsh").performScrollTo().performClick()
+        rule.onNodeWithTag("hive-pick-codex").performScrollTo().performClick()
+        rule.onNodeWithTag("hive-work-submit").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(listOf("review" to listOf("dsh", "codex")), sent) }
     }
 
     @Test

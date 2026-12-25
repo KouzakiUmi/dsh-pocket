@@ -136,7 +136,14 @@ internal fun NativeConversations(strings: L10n, onSettings: () -> Unit, model: C
             if (selected != null) WorkspaceBrowser(carrier, selected.id, strings, back)
             else LaunchedEffect(Unit) { back() }
         }
-        composable<RoomsRoute> { HiveRoute(carrier, strings, back) }
+        composable<RoomsRoute> {
+            val disabled by produceState<Set<String>?>(null, availability) {
+                value = withContext(Dispatchers.IO) { availability.disabledBackends() }
+            }
+            val hidden = disabled
+            if (hidden == null) LinearProgressIndicator()
+            else HiveRoute(carrier, strings, back, disabledLocally = hidden)
+        }
         composable<LibraryRoute> {
             SessionLibrary(carrier, strings, back, { id -> model.requestSession(id); back() })
         }
