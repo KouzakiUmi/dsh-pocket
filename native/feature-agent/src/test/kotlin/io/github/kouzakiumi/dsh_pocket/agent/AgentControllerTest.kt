@@ -1,0 +1,177 @@
+package io.github.kouzakiumi.dsh_pocket.agent
+
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPermissionDecision
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPush
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
+import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
+import kotlin.time.Duration
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AgentControllerTest {
+    private val sent = mutableListOf<Pair<String, JsonObject>>()
+    private val replies = mutableMapOf<String, suspend () -> String>()
+    private val pushes = MutableSharedFlow<AgentPush>(extraBufferCapacity = 64)
+    private val scope = CoroutineScope(Dispatchers.Unconfined + SupervisorJob())
+    private var ids = 0
+
+    private val channel = object : AgentChannel {
+        override suspend fun request(op: String, args: JsonObject, timeout: Duration): JsonElement {
+            sent += op to args
+            return Json.parseToJsonElement(replies[op]?.invoke() ?: "{}")
+        }
+    }
+
+    private val controller by lazy {
+        AgentController(AgentOperations(channel), pushes, scope, "zh", { "id${ids++}" }, longArrayOf(0))
+    }
+
+    @After fun tearDown() = scope.cancel()
+
+    private val chat get() = controller.state.value.chat!!
+    private fun ops(name: String) = sent.count { it.first == name }
+    private fun attachment(backend: String = "claude", events: String = "[]") =
+        """{"key":"$backend/s1","backendId":"$backend","sessionId":"s1","instanceId":"i",
+            "capabilities":{},"events":$events}"""
+
+    private fun events(vararg events: String, key: String = "claude/s1", turn: String? = null) =
+        AgentPush.Events(
+            key,
+            events.map { Json.parseToJsonElement(it).jsonObject },
+            turn = turn?.let { Json.parseToJsonElement(it).jsonObject },
+        )
+
+    private fun message(id: String) = """{"type":"user.message","id":"$id","text":"$id"}"""
+    private fun texts() = chat.timeline.items.map { (it as UserChatItem).text }
+
+    private fun open(backend: String = "claude") {
+        replies["open"] = { attachment(backend) }
+        controller.startNew(backend)
+    }
+
+    @Test fun pushesDuringTheAttachFollowTheSnapshot() {
+        val reply = CompletableDeferred<String>()
+        replies["open"] = { reply.await() }
+        controller.startNew("claude")
+        pushes.tryEmit(events(message("after")))
+        pushes.tryEmit(events(message("other"), key = "claude/other"))
+        reply.complete(attachment(events = "[${message("before")}]"))
+        assertEquals(listOf("before", "after"), texts())
+        assertEquals(AgentConnection.Connected, chat.connection)
+    }
+
+    @Test fun aReplyForALeftConversationIsDroppedAndDetached() {
+        val reply = CompletableDeferred<String>()
+        replies["open"] = { reply.await() }
+        controller.startNew("claude")
+        controller.leaveChat()
+        reply.complete(attachment())
+        assertNull(controller.state.value.chat)
+        assertEquals("claude/s1", sent.first { it.first == "detach" }.second["key"].toString().trim('"'))
+    }
+
+    @Test fun onlyAnAcceptedMessageReleasesTheDraft() {
+        open()
+        replies["submit"] = { """{"accepted":true}""" }
+        controller.send("one")
+        assertEquals(1, chat.acceptedCount)
+        replies["submit"] = { """{"accepted":false,"reason":"no"}""" }
+        controller.send("two")
+        assertEquals(1, chat.acceptedCount)
+        assertEquals(AgentNotice.Failed("no"), controller.state.value.notice)
+        replies["submit"] = { throw DshRemoteException("agent-backends/failed", "refused") }
+        controller.send("three")
+        assertEquals(AgentNotice.Failed("refused"), controller.state.value.notice)
+    }
+
+    @Test fun aLostSubmitStaysUnknownAndReconnectingNeverResends() {
+        open()
+        replies["submit"] = { throw DshTransportException("lost") }
+        controller.send("once")
+        assertEquals(AgentNotice.SubmitUnsure, controller.state.value.notice)
+        replies["attach"] = { attachment(events = "[${message("once")}]") }
+        pushes.tryEmit(AgentPush.Down)
+        runBlocking { kotlinx.coroutines.delay(50) }
+        assertEquals(AgentConnection.Connected, chat.connection)
+        assertEquals(listOf("once"), texts())
+        assertEquals(1, ops("attach"))
+        assertEquals(1, ops("submit"))
+    }
+
+    @Test fun aRefusedReattachStopsAtDisconnected() {
+        open()
+        replies["attach"] = { throw DshRemoteException("agent-backends/no-session", "gone") }
+        pushes.tryEmit(AgentPush.Down)
+        runBlocking { kotlinx.coroutines.delay(50) }
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        controller.send("nothing")
+        assertEquals(0, ops("submit"))
+    }
+
+    @Test fun anEndedSessionIsResumedByTheNextMessage() {
+        open()
+        pushes.tryEmit(AgentPush.Closed("claude/s1", "ended"))
+        assertEquals(AgentConnection.Ended, chat.connection)
+        replies["submit"] = { """{"accepted":true}""" }
+        controller.send("again")
+        assertEquals(listOf("open", "open", "submit"), sent.map { it.first }.filter { it != "list" })
+        assertEquals(1, chat.acceptedCount)
+    }
+
+    @Test fun anAcpAgentTakesNothingMidTurn() {
+        open("acp:qwen")
+        pushes.tryEmit(events("""{"type":"turn.start"}""", key = "acp:qwen/s1"))
+        controller.send("wait")
+        assertEquals(AgentNotice.Busy, controller.state.value.notice)
+        assertEquals(0, ops("submit"))
+    }
+
+    @Test fun aPermissionIsAnsweredOnceAndAFailureReenablesIt() {
+        open()
+        pushes.tryEmit(events("""{"type":"permission.request","request":{"requestId":"r","toolName":"shell"}}"""))
+        val reply = CompletableDeferred<String>()
+        replies["permission"] = { reply.await() }
+        controller.respond("r", AgentPermissionDecision.ALLOW_ONCE)
+        controller.respond("r", AgentPermissionDecision.ALLOW_ONCE)
+        controller.respond("unknown", AgentPermissionDecision.ALLOW_ONCE)
+        assertEquals(1, ops("permission"))
+        assertEquals(setOf("r"), chat.answering)
+        reply.completeExceptionally(DshTransportException("lost"))
+        assertTrue(chat.answering.isEmpty())
+        assertEquals(1, chat.timeline.permissions.size)
+    }
+
+    @Test fun stopNamesTheTurnThatWasSeen() {
+        open()
+        replies["cancel"] = { """{"outcome":"confirmed"}""" }
+        pushes.tryEmit(events("""{"type":"turn.start"}""", turn = """{"instanceId":"i","turnToken":3}"""))
+        controller.stop()
+        val target = sent.last { it.first == "cancel" }.second["target"] as JsonObject
+        assertEquals("3", target["turnToken"].toString())
+        // A newer turn without a pushed target is looked up, never stopped with the old one.
+        pushes.tryEmit(events("""{"type":"turn.start"}"""))
+        replies["list"] = {
+            """{"live":[{"key":"claude/s1","instanceId":"i","activeTurn":{"turnToken":4}}]}"""
+        }
+        controller.stop()
+        val next = sent.last { it.first == "cancel" }.second["target"] as JsonObject
+        assertEquals("4", next["turnToken"].toString())
+    }
+}
