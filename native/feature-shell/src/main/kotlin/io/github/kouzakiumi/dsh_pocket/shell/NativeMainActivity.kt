@@ -1,0 +1,173 @@
+package io.github.kouzakiumi.dsh_pocket.shell
+
+import android.app.Application
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.RadioButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import io.github.kouzakiumi.dsh_pocket.core.design.DshAccent
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsScaffold
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsValueRow
+import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
+import io.github.kouzakiumi.dsh_pocket.core.design.FontConfig
+import io.github.kouzakiumi.dsh_pocket.core.design.MonoFontChoice
+import io.github.kouzakiumi.dsh_pocket.core.design.ThemePack
+import io.github.kouzakiumi.dsh_pocket.core.design.UiFontChoice
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.AccentSourcePreference
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.AppearancePrefs
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.AppearanceSnapshot
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.ThemeModePreference as Mode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+
+/** Standalone smoke launcher. Pocket registers this activity privately in debug builds only. */
+class NativeMainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent { NativeShell() }
+    }
+}
+
+@Serializable internal object Home
+@Serializable internal object Appearance
+
+private fun Mode.label(strings: L10n) = when (this) {
+    Mode.SYSTEM -> strings.commonFollowSystem
+    Mode.LIGHT -> strings.commonLight
+    Mode.DARK -> strings.commonDark
+}
+
+// A preview may survive recreation, but must never overwrite Pocket's settings.
+internal class ShellModel(app: Application, private val saved: SavedStateHandle) : AndroidViewModel(app) {
+    private val prefs = AppearancePrefs(FlutterSharedPrefsStore(app))
+    private val load = MutableStateFlow<Result<AppearanceSnapshot>?>(null)
+    val appearance = load.asStateFlow()
+    val overrideMode = saved.getStateFlow<String?>("preview", null)
+
+    init { reload() }
+
+    fun reload() {
+        load.value = null
+        viewModelScope.launch(Dispatchers.IO) {
+            load.value = runCatching { prefs.snapshot() }
+        }
+    }
+
+    fun preview(mode: Mode) {
+        saved["preview"] = mode.wireValue
+    }
+}
+
+@Composable
+private fun NativeShell(model: ShellModel = viewModel()) {
+    val result by model.appearance.collectAsStateWithLifecycle()
+    val overrideMode by model.overrideMode.collectAsStateWithLifecycle()
+    val settings = result?.getOrNull()
+    val locales = LocalConfiguration.current.locales
+    val strings = L10n.of(L10nLocale.resolve(settings?.language?.wireValue, List(locales.size()) { locales[it].language }))
+    val systemDark = isSystemInDarkTheme()
+    if (settings == null) {
+        DshTheme(darkTheme = systemDark) {
+            DshSettingsScaffold(title = strings.commonSettings) {
+                item {
+                    DshSettingsSection {
+                        if (result == null) {
+                            androidx.compose.material3.LinearProgressIndicator()
+                        } else {
+                            DshSettingsRow(title = strings.commonRetry, subtitle = strings.engineSettingsReadFailed,
+                                onClick = model::reload, showChevron = false)
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+    val mode = overrideMode?.let { Mode.parse(it) } ?: settings.themeMode
+    val dark = mode == Mode.DARK || (mode == Mode.SYSTEM && systemDark)
+    val accent = remember(settings) {
+        if (settings.accentSource == AccentSourcePreference.CUSTOM) {
+            DshAccent.derive(settings.accentCustomColor.toInt())
+        } else {
+            DshAccent.preset(settings.accentPresetId)
+        }
+    }
+    DshTheme(
+        darkTheme = dark,
+        accent = accent,
+        themePack = ThemePack.builtInById(settings.themePackId),
+        fontConfig = FontConfig(
+            UiFontChoice.fromPref(settings.uiFont.wireValue),
+            MonoFontChoice.fromPref(settings.monoFont.wireValue),
+        ),
+    ) {
+        val nav = rememberNavController()
+        NavHost(navController = nav, startDestination = Home) {
+            composable<Home> {
+                DshSettingsScaffold(title = strings.commonSettings) {
+                    item {
+                        DshSettingsSection {
+                            DshSettingsValueRow(
+                                title = strings.shellThemeMode,
+                                value = mode.label(strings),
+                                modifier = Modifier.testTag("theme-mode"),
+                                onClick = { nav.navigate(Appearance) { launchSingleTop = true } },
+                            )
+                        }
+                    }
+                }
+            }
+            composable<Appearance> {
+                DshSettingsScaffold(
+                    title = strings.shellThemeMode,
+                    onNavigateBack = { nav.popBackStack() },
+                    backContentDescription = strings.commonBack,
+                ) {
+                    item {
+                        DshSettingsSection(modifier = Modifier.selectableGroup()) {
+                            Mode.entries.forEach { option ->
+                                val selected = mode == option
+                                DshSettingsRow(
+                                    title = option.label(strings),
+                                    modifier = Modifier.testTag("mode-${option.wireValue}").selectable(
+                                        selected = selected,
+                                        role = Role.RadioButton,
+                                        onClick = { model.preview(option) },
+                                    ),
+                                    trailing = { RadioButton(selected = selected, onClick = null) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

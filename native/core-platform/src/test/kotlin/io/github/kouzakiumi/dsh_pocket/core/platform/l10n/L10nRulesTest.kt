@@ -35,6 +35,13 @@ class L10nRulesTest {
         assertEquals(L10nCategory.One, L10nRules.category(L10nLocale.En, 1.0))
     }
 
+    @Test fun appPreferenceAndSystemLanguageOrder() {
+        assertEquals(L10nLocale.Ko, L10nLocale.resolve("ko", listOf("ru")))
+        assertEquals(L10nLocale.Ja, L10nLocale.resolve("system", listOf("fr", "ja-JP", "zh")))
+        assertEquals(L10nLocale.En, L10nLocale.resolve(null, listOf("fr")))
+        assertEquals(L10nLocale.Zh, L10nLocale.resolve(null, emptyList()))
+    }
+
     @Test fun tagMapping() {
         assertEquals(L10nLocale.Ja, L10nLocale.fromTag("ja_JP"))
         assertEquals(L10nLocale.En, L10nLocale.fromTag("fr"))

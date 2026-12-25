@@ -15,6 +15,16 @@ enum class L10nLocale(val tag: String) {
     companion object {
         val Default: L10nLocale = En
 
+        /** Mirrors AppLocale.resolve, including the empty system list on first launch. */
+        fun resolve(preference: String?, system: List<String>): L10nLocale {
+            entries.firstOrNull { it.tag == preference }?.let { return it }
+            for (tag in system) {
+                val language = tag.substringBefore('-').substringBefore('_')
+                entries.firstOrNull { it.tag.equals(language, ignoreCase = true) }?.let { return it }
+            }
+            return if (system.isEmpty()) Zh else En
+        }
+
         /** Maps a BCP-47 / Java language tag ("zh-CN", "en_US") to a shipped locale, or [fallback]. */
         fun fromTag(tag: String?, fallback: L10nLocale = Default): L10nLocale {
             val lang = tag?.trim()?.lowercase(Locale.ROOT)?.split('-', '_')?.firstOrNull().orEmpty()
