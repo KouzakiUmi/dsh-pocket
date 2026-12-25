@@ -114,7 +114,7 @@ class McpSettingsLogicTest {
     }
 
     @Test
-    fun controllerTracksRevisionsProtectsInheritedAndNeverAutoRetriesConflicts() = runBlocking {
+    fun controllerTracksRevisionsProtectsInheritedAndNeverAutoRetriesConflicts(): Unit = runBlocking {
         val supervisor = SupervisorJob(coroutineContext.job)
         val scope = CoroutineScope(coroutineContext + supervisor)
         val inherited = CustomMcpServer(id = "inh", name = "builtin", inherited = true, state = "on")
@@ -181,7 +181,7 @@ class McpSettingsLogicTest {
     }
 
     @Test
-    fun cancelDropsLateLoadAndUnavailableHostHandledCleanly() = runBlocking {
+    fun cancelDropsLateLoadAndUnavailableHostHandledCleanly(): Unit = runBlocking {
         val supervisor = SupervisorJob(coroutineContext.job)
         val scope = CoroutineScope(coroutineContext + supervisor)
         val gate = CompletableDeferred<CustomMcpServerList?>()

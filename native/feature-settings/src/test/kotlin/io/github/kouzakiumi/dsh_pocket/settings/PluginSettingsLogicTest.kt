@@ -132,7 +132,7 @@ class PluginSettingsLogicTest {
     }
 
     @Test
-    fun unsupportedHostSkipsAllCalls() = runBlocking {
+    fun unsupportedHostSkipsAllCalls(): Unit = runBlocking {
         val supervisor = SupervisorJob(coroutineContext.job)
         val scope = CoroutineScope(coroutineContext + supervisor)
         val gateway = FakeGateway(caps = PluginHostCapabilities())
@@ -150,7 +150,7 @@ class PluginSettingsLogicTest {
     }
 
     @Test
-    fun toggleAndConfigWritesAlwaysReadBackAndBlockSecretOrReadOnlyEdits() = runBlocking {
+    fun toggleAndConfigWritesAlwaysReadBackAndBlockSecretOrReadOnlyEdits(): Unit = runBlocking {
         val supervisor = SupervisorJob(coroutineContext.job)
         val scope = CoroutineScope(coroutineContext + supervisor)
         var detail = sampleDetail(writable = true, rev = "rev-1")
@@ -231,7 +231,7 @@ class PluginSettingsLogicTest {
     }
 
     @Test
-    fun cancelDropsInFlightLoadAndPreventsStateMutation() = runBlocking {
+    fun cancelDropsInFlightLoadAndPreventsStateMutation(): Unit = runBlocking {
         val supervisor = SupervisorJob(coroutineContext.job)
         val scope = CoroutineScope(coroutineContext + supervisor)
         val gate = CompletableDeferred<List<PluginBundle>>()

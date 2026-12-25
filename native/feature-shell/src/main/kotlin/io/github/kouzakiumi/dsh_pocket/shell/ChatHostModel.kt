@@ -8,6 +8,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
 import java.util.UUID
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 
 /** Only the standalone application owns writes. The Flutter application's debug preview does not. */
 interface StandaloneChatHost
@@ -71,6 +72,7 @@ internal class ChatHostModel : ViewModel() {
     }
 
     fun foreground(started: Boolean) {
+        if (started) schedules(false)
         if (visible == started) return
         visible = started
         selection?.foreground(started)
@@ -85,6 +87,7 @@ internal class ChatHostModel : ViewModel() {
     }
 
     fun disconnect() {
+        schedules(false)
         login?.cancel()
         directoryTask?.cancel()
         workspaceTask?.cancel()
@@ -195,6 +198,36 @@ internal class ChatHostModel : ViewModel() {
         error = null
         val next = Conversation(id, source.url, source.cookie, source.key, draft, retry)
         selection = next
+    }
+
+    private var scheduledOwner: NativeChatSession? = null
+    @Volatile private var scheduleVisible = false
+
+    fun schedules(started: Boolean) {
+        scheduleVisible = started
+        if (!started) {
+            scheduledOwner?.close()
+            scheduledOwner = null
+        }
+    }
+
+    /** A legacy schedule request is a prompt. Verify the main-session snapshot before dispatch. */
+    suspend fun queueSchedule(id: String, text: String, zone: String?) {
+        val source = checkNotNull(host)
+        check(scheduleVisible && !visible && scheduledOwner == null)
+        check(sessions.any { it.sessionId == id && !it.isSubagent } && id !in workspace?.archivedIds.orEmpty())
+        val reader = NativeChatSession(id, source.url, source.cookie) { it == id && scheduleVisible }
+        scheduledOwner = reader
+        try {
+            val frame = withTimeoutOrNull(15_000) {
+                reader.state.first { it.phase != NativeChatFrame.Phase.LOADING && it.phase != NativeChatFrame.Phase.RECONNECTING }
+            }
+            check(scheduleVisible && source === host && reader === scheduledOwner)
+            checkNotNull(frame?.actions).commands.prompt(text, timeZone = zone)
+        } finally {
+            reader.close()
+            if (reader === scheduledOwner) scheduledOwner = null
+        }
     }
 
     fun send(chat: Conversation, actions: SessionActions, submission: ChatDraftSubmission,

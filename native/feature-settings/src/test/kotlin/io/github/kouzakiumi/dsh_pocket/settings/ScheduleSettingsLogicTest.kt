@@ -174,7 +174,7 @@ class ScheduleSettingsLogicTest {
     }
 
     @Test
-    fun carrierGatewayUsesTargetAndLegacyWireShapesWithoutSilentRetry() = runBlocking {
+    fun carrierGatewayUsesTargetAndLegacyWireShapesWithoutSilentRetry(): Unit = runBlocking {
         val calls = mutableListOf<Pair<String, JsonObject>>()
         val carrier = FakeScheduleCarrier { endpoint, args ->
             calls.add(endpoint to args)
@@ -222,6 +222,12 @@ class ScheduleSettingsLogicTest {
             }
         }
         val gw = CarrierScheduleSettingsGateway(carrier)
+        assertTrue(runCatching { gw.sendCreateRequest("s", "do not dispatch") }.isFailure)
+        val dispatched = mutableListOf<Triple<String, String, String?>>()
+        val bound = CarrierScheduleSettingsGateway(carrier) { id, text, zone -> dispatched.add(Triple(id, text, zone)) }
+        bound.sendCreateRequest("s", "confirmed", "UTC")
+        assertEquals(listOf(Triple("s", "confirmed", "UTC")), dispatched)
+        assertTrue(calls.isEmpty())
         val task = gw.listCatalog().single()
         assertTrue(gw.canToggle(task))
 
@@ -241,7 +247,7 @@ class ScheduleSettingsLogicTest {
     }
 
     @Test
-    fun controllerRequiresConfirmationAndDropsStaleResultsAfterCancel() = runBlocking {
+    fun controllerRequiresConfirmationAndDropsStaleResultsAfterCancel(): Unit = runBlocking {
         val sampleTask = ScheduleTask.fromJson(
             buildJsonObject {
                 put("id", "t1")

@@ -971,6 +971,7 @@ internal interface ScheduleSettingsGateway {
 
 internal class CarrierScheduleSettingsGateway(
     private val carrier: DshCarrier,
+    private val queue: (suspend (String, String, String?) -> Unit)? = null,
 ) : ScheduleSettingsGateway {
 
     override fun canToggle(task: ScheduleTask): Boolean =
@@ -1145,22 +1146,8 @@ internal class CarrierScheduleSettingsGateway(
     }
 
     private suspend fun sendQueuedPrompt(sessionId: String, text: String, timeZone: String?) {
-        val args = buildJsonObject {
-            putJsonObject("request") {
-                put("sessionId", sessionId)
-                put("mode", "queue")
-                putJsonArray("content") {
-                    add(
-                        buildJsonObject {
-                            put("type", "text")
-                            put("text", text)
-                        },
-                    )
-                }
-                if (!timeZone.isNullOrBlank()) put("clientTimeZone", timeZone)
-            }
-        }
-        unwrapResult(carrier.call("session/prompt", args))
+        val send = queue ?: throw DshProtocolException("No active session owner")
+        send(sessionId, text, timeZone)
     }
 
     private fun unwrapResult(result: DshRpcResult): JsonElement? = when (result) {
@@ -1251,6 +1238,7 @@ internal class ScheduleSettingsController(
     private val gateway: ScheduleSettingsGateway,
     private val scope: CoroutineScope,
     private val strings: L10n? = null,
+    private val initialSession: String? = null,
     private val defaultTimeZone: String = TimeZone.getDefault().id.ifBlank { "UTC" },
 ) {
     private val _state = MutableStateFlow(ScheduleSettingsState())
@@ -1397,6 +1385,7 @@ internal class ScheduleSettingsController(
                 pendingConfirm = null,
                 editor = ScheduleEditorState(
                     isEdit = false,
+                    sessionId = initialSession.orEmpty(),
                     draft = ScheduleDraft(timeZone = defaultTimeZone),
                 ),
             )

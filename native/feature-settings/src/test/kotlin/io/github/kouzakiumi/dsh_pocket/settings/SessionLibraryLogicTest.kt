@@ -105,7 +105,7 @@ class SessionLibraryLogicTest {
     }
 
     @Test
-    fun searchDebouncesCancelsStaleQueriesAndDegradesOnFailure() = runBlocking {
+    fun searchDebouncesCancelsStaleQueriesAndDegradesOnFailure(): Unit = runBlocking {
         val supervisor = SupervisorJob(coroutineContext.job)
         val scope = CoroutineScope(coroutineContext + supervisor)
         val firstGate = CompletableDeferred<SessionSearchPage>()
@@ -157,7 +157,7 @@ class SessionLibraryLogicTest {
     }
 
     @Test
-    fun archiveRestoreFeedUpdatesAndDoubleTapGuardBehaveSafely() = runBlocking {
+    fun archiveRestoreFeedUpdatesAndDoubleTapGuardBehaveSafely(): Unit = runBlocking {
         val supervisor = SupervisorJob(coroutineContext.job)
         val scope = CoroutineScope(coroutineContext + supervisor)
         val writeGate = CompletableDeferred<List<String>>()
