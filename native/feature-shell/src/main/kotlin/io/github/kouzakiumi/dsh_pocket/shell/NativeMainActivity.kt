@@ -72,7 +72,27 @@ internal class ShellModel(app: Application, private val saved: SavedStateHandle)
     val appearance = load.asStateFlow()
     val overrideMode = saved.getStateFlow<String?>("preview", null)
 
+    private val writing = MutableStateFlow(false)
+    private val failed = MutableStateFlow(false)
+    val saving = writing.asStateFlow()
+    val saveFailed = failed.asStateFlow()
+
     init { reload() }
+
+    fun save(write: AppearancePrefs.() -> Boolean) {
+        if (getApplication<Application>() !is StandaloneChatHost || !writing.compareAndSet(false, true)) return
+        failed.value = false
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                check(prefs.write())
+                load.value = Result.success(prefs.snapshot())
+            } catch (_: Exception) {
+                failed.value = true
+            } finally {
+                writing.value = false
+            }
+        }
+    }
 
     fun reload() {
         load.value = null
@@ -149,6 +169,11 @@ private fun NativeShell(model: ShellModel = viewModel()) {
                             )
                         }
                     }
+                    if (standalone) item {
+                        DshSettingsSection(title = strings.hubSettingsAppearance) {
+                            AppearanceChoices(model, settings, strings)
+                        }
+                    }
                 }
             }
             composable<Conversations> {
@@ -173,6 +198,14 @@ private fun NativeShell(model: ShellModel = viewModel()) {
                                     ),
                                     trailing = { RadioButton(selected = selected, onClick = null) },
                                 )
+                            }
+                            if (standalone && mode != settings.themeMode) {
+                                DshSettingsRow(title = strings.commonSave, showChevron = false,
+                                    modifier = Modifier.testTag("save-theme-mode"),
+                                    onClick = { model.save { setThemeMode(mode) } })
+                            }
+                            if (model.saveFailed.collectAsStateWithLifecycle().value) {
+                                androidx.compose.material3.Text(strings.commonSaveFailedRetry)
                             }
                         }
                     }

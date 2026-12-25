@@ -57,4 +57,20 @@ class NativeShellDeviceTest {
         compose.onNodeWithTag("mode-system").performClick().assertIsSelected()
         assertEquals(initial, prefs.all)
     }
+    @Test fun standaloneLanguageAndExplicitThemeSaveWriteLegacyKeys() {
+        val prefs = compose.activity.application.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(androidx.compose.ui.test.hasTestTag("choice-language")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("choice-language").performClick()
+        compose.onNodeWithTag("option-language-2").performClick()
+        compose.waitUntil(5_000) { prefs.getString("flutter.app_language", null) == "en" }
+        compose.onNodeWithTag("theme-mode").assertTextContains("Appearance mode").performClick()
+        compose.onNodeWithTag("mode-dark").performClick()
+        assertEquals("light", prefs.getString("flutter.theme_mode", null))
+        compose.onNodeWithTag("save-theme-mode").performClick()
+        compose.waitUntil(5_000) { prefs.getString("flutter.theme_mode", null) == "dark" }
+        compose.activityRule.scenario.recreate()
+        compose.onNodeWithTag("mode-dark").assertIsSelected()
+    }
 }
