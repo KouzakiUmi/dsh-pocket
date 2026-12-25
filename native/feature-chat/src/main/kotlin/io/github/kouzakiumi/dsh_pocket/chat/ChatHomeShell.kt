@@ -33,7 +33,6 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DrawerState
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -52,11 +51,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -176,11 +173,6 @@ fun ChatHomeShell(
             scope.launch { drawer.close() }
         }
     }
-    val latestContent by rememberUpdatedState(content)
-    val latestOpen by rememberUpdatedState(openDrawer)
-    // Moved, not rebuilt, when the window crosses the sidebar width.
-    val main = remember { movableContentOf { latestContent(latestOpen) } }
-
     // A new search or scope starts at the top; restoring keeps the old position.
     LaunchedEffect(state, list) {
         snapshotFlow { state.search.text.toString() to state.workspaceId }
@@ -232,42 +224,32 @@ fun ChatHomeShell(
         val drawerWidth = min(SidebarWidth, maxWidth - 56.dp)
         SideEffect { state.sidebarPersistent = persistent }
         LaunchedEffect(persistent) { if (persistent) drawer.snapTo(DrawerValue.Closed) }
-        if (persistent) {
+        // Keep the editor at the same composition position on both sides of the
+        // breakpoint. Moving it between subcompositions can invalidate the slot table.
+        ModalNavigationDrawer(
+            drawerState = drawer,
+            gesturesEnabled = !persistent,
+            drawerContent = {
+                if (!persistent) ModalDrawerSheet(Modifier.width(drawerWidth)) { sidebar() }
+            },
+        ) {
             Row(Modifier.fillMaxSize()) {
-                Surface(
-                    Modifier.width(SidebarWidth).fillMaxHeight(),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                ) {
-                    Box(
-                        Modifier.windowInsetsPadding(
+                if (persistent) {
+                    Surface(
+                        Modifier.width(SidebarWidth).fillMaxHeight(),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ) {
+                        Box(Modifier.windowInsetsPadding(
                             WindowInsets.systemBars.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical),
-                        ),
-                    ) { sidebar() }
+                        )) { sidebar() }
+                    }
+                    VerticalDivider()
                 }
-                VerticalDivider()
-                Box(Modifier.weight(1f).fillMaxHeight()) { main() }
+                Box(Modifier.weight(1f).fillMaxHeight()) { content(openDrawer) }
             }
-        } else {
-            CompactFrame(drawer, drawerWidth, sidebar, closeDrawer) { main() }
         }
+        BackHandler(enabled = !persistent && drawer.isOpen) { closeDrawer() }
     }
-}
-
-@Composable
-private fun CompactFrame(
-    drawer: DrawerState,
-    drawerWidth: Dp,
-    sidebar: @Composable () -> Unit,
-    closeDrawer: () -> Unit,
-    main: @Composable () -> Unit,
-) {
-    ModalNavigationDrawer(
-        drawerState = drawer,
-        drawerContent = { ModalDrawerSheet(Modifier.width(drawerWidth)) { sidebar() } },
-        content = main,
-    )
-    // Registered after the content, so an open drawer takes back first.
-    BackHandler(enabled = drawer.isOpen) { closeDrawer() }
 }
 
 @Composable

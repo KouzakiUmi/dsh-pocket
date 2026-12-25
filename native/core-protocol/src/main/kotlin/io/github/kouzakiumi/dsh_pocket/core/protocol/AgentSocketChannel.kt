@@ -399,7 +399,14 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
                     AgentPush.Events(
                         key = watch.key,
                         events = events,
-                        turn = frame["turn"] as? JsonObject,
+                        turn = frame.agentString("instanceId")?.let { instance ->
+                            (frame["activeTurn"] as? JsonObject)?.agentLong("turnToken")?.let { token ->
+                                buildJsonObject {
+                                    put("instanceId", instance)
+                                    put("turnToken", token)
+                                }
+                            }
+                        },
                         cost = frame["cost"] as? JsonObject,
                         reset = frame.boolean("reset") == true,
                     ),

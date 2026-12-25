@@ -206,9 +206,18 @@ class HiveWatchClient internal constructor(
             }
             currentSubs = feedsByName.values.toList()
         }
+        val live = currentLink ?: return
         scope.launch {
             for (sub in currentSubs) {
-                reopenFeed(currentLink, sub)
+                synchronized(lock) { if (closed || activeLink !== live) return@launch }
+                try {
+                    reopenFeed(live, sub)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    synchronized(lock) { if (!closed && activeLink === live) onLinkDown() }
+                    return@launch
+                }
             }
         }
     }

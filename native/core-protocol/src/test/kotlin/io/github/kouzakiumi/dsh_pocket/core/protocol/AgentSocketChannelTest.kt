@@ -111,6 +111,8 @@ class AgentSocketChannelTest {
             carrier.link.emit(stream.id, snapshot)
             carrier.link.emit(stream.id, buildJsonObject {
                 put("op", "events")
+                put("instanceId", "worker-1")
+                putJsonObject("activeTurn") { put("turnToken", 17L) }
                 put("key", "k")
                 putJsonArray("events") { add(buildJsonObject { put("type", "delta") }) }
             })
@@ -121,7 +123,10 @@ class AgentSocketChannelTest {
             })
 
             assertEquals(snapshot, request.await())
-            assertEquals("delta", (events.await() as AgentPush.Events).events.single().getValue("type").jsonPrimitive.content)
+            val push = events.await() as AgentPush.Events
+            assertEquals("delta", push.events.single().getValue("type").jsonPrimitive.content)
+            assertEquals("worker-1", push.turn?.agentString("instanceId"))
+            assertEquals(17L, push.turn?.agentLong("turnToken"))
             assertEquals("ended", (closed.await() as AgentPush.Closed).reason)
         } finally {
             channel.close()

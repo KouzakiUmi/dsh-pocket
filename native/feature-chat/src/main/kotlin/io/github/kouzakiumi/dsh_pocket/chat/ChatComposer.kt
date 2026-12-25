@@ -223,7 +223,18 @@ fun ChatComposer(
     fun handleKey(event: KeyEvent): Boolean {
         if (event.type != KeyEventType.KeyDown) return false
         val composing = draft.composition?.collapsed == false
+        val enter = event.key == Key.Enter || event.key == Key.NumPadEnter
+        // A forwarded Enter must not let BasicTextField end an active IME composition.
+        if (composing && enter) return true
         if (!composing && onPreviewKey?.invoke(event) == true) return true
+        if (enter && event.isShiftPressed && !event.isCtrlPressed && !event.isMetaPressed && !event.isAltPressed) {
+            if (event.nativeKeyEvent.repeatCount == 0) draft.edit {
+                val start = selection.min
+                replace(start, selection.max, "\n")
+                placeCursorBeforeCharAt(start + 1)
+            }
+            return true
+        }
         val native = event.nativeKeyEvent
         val action = keys.handle(
             ComposerKeyPress(
