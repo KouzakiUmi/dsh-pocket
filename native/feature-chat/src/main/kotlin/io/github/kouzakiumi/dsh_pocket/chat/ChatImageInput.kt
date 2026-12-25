@@ -1,0 +1,357 @@
+package io.github.kouzakiumi.dsh_pocket.chat
+
+import android.content.ContentResolver
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.graphics.Matrix
+import android.media.ExifInterface
+import android.net.Uri
+import android.os.Build
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.RequiresApi
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.kouzakiumi.dsh_pocket.core.protocol.PromptImage
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.nio.ByteBuffer
+import java.util.UUID
+import kotlin.math.max
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/* Limits from Flutter `attachments.dart`; the total is tighter because base64 stays on the heap. */
+internal const val MaxChatImages = 9
+internal const val MaxChatImageBytes = 20 * 1024 * 1024
+internal const val MaxChatImagesTotalBytes = 32 * 1024 * 1024
+internal const val MaxChatImageSide = 2560
+private const val ThumbnailSide = 128
+private const val JpegQuality = 88
+
+/** One decoded pick, ready to show and send. */
+internal class LoadedChatImage(val image: PromptImage, val byteCount: Int, val preview: Any?)
+
+/** Blocking read of one `content:` URI; null when it is not a usable image. */
+internal fun interface ChatImageLoader {
+    fun load(uri: Uri): LoadedChatImage?
+}
+
+private class ChatImageEntry(val attachment: ChatComposerAttachment, val loaded: LoadedChatImage)
+
+/**
+ * The pending images of one conversation. [attachments] and [images] are parallel.
+ * Confine calls to the main thread.
+ */
+@Stable
+class ChatImageInput internal constructor(
+    internal val sessionKey: String,
+    private val loader: ChatImageLoader,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+    main: CoroutineDispatcher = Dispatchers.Main.immediate,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + main)
+    private var entries by mutableStateOf(emptyList<ChatImageEntry>())
+    private var pending by mutableIntStateOf(0)
+    private var generation = 0
+    private var queue = Mutex()
+    private var closed = false
+    internal var onFailure: (() -> Unit)? = null
+    internal var openPicker: (() -> Unit)? = null
+
+    val attachments: List<ChatComposerAttachment> by derivedStateOf { entries.map { it.attachment } }
+    val images: List<PromptImage> by derivedStateOf { entries.map { it.loaded.image } }
+
+    /** True while picks are still being read. Hold sending until it is false. */
+    val busy: Boolean get() = pending > 0
+
+    /** Opens the system photo picker. */
+    fun pick() {
+        if (closed) return
+        if (entries.size >= MaxChatImages) {
+            onFailure?.invoke()
+            return
+        }
+        openPicker?.invoke()
+    }
+
+    /**
+     * Adds pasted or picked images in order. Only `content:` URIs are read; anything
+     * unreadable or over a limit is left out and reported once per call.
+     */
+    fun receive(uris: List<Uri>) {
+        if (closed || uris.isEmpty()) return
+        val owner = generation
+        val turn = queue
+        pending++
+        scope.launch {
+            var failed = false
+            try {
+                // One decode at a time bounds memory.
+                turn.withLock {
+                    for (uri in uris) {
+                        if (owner != generation) break
+                        if (entries.size >= MaxChatImages) {
+                            failed = true
+                            break
+                        }
+                        val loaded = if (uri.scheme == ContentResolver.SCHEME_CONTENT) load(uri) else null
+                        // A clear or session change while reading discards the result.
+                        if (owner != generation) break
+                        if (loaded == null || !fits(loaded.byteCount)) {
+                            failed = true
+                            continue
+                        }
+                        val id = UUID.randomUUID().toString()
+                        val name = loaded.image.name ?: "image"
+                        entries = entries + ChatImageEntry(ChatComposerAttachment(id, name, loaded.preview), loaded)
+                    }
+                }
+            } finally {
+                if (owner == generation) pending--
+            }
+            if (failed && owner == generation) onFailure?.invoke()
+        }
+    }
+
+    fun remove(id: String) {
+        entries = entries.filterNot { it.attachment.id == id }
+    }
+
+    /** Drops every image, including ones still being read. */
+    fun clear() {
+        generation++
+        // A provider that never returns must not block later picks.
+        queue = Mutex()
+        pending = 0
+        entries = emptyList()
+    }
+
+    internal fun close() {
+        closed = true
+        clear()
+        scope.cancel()
+    }
+
+    private fun fits(byteCount: Int): Boolean =
+        byteCount <= MaxChatImageBytes &&
+            entries.sumOf { it.loaded.byteCount.toLong() } + byteCount <= MaxChatImagesTotalBytes
+
+    private suspend fun load(uri: Uri): LoadedChatImage? = withContext(io) {
+        try {
+            loader.load(uri)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        } catch (_: OutOfMemoryError) {
+            null
+        }
+    }
+}
+
+/** Keeps the pending images across activity recreation. */
+internal class ChatImageHolder : ViewModel() {
+    private var input: ChatImageInput? = null
+
+    fun forSession(sessionKey: String, create: () -> ChatImageInput): ChatImageInput {
+        input?.let { if (it.sessionKey == sessionKey) return it else it.close() }
+        return create().also { input = it }
+    }
+
+    override fun onCleared() {
+        input?.close()
+        input = null
+    }
+}
+
+/**
+ * Pending images for [sessionKey]; a different key discards them and any read or picker
+ * result still on its way. [onFailure] is called when something could not be attached.
+ */
+@Composable
+fun rememberChatImageInput(sessionKey: String, onFailure: () -> Unit): ChatImageInput {
+    val resolver = LocalContext.current.applicationContext.contentResolver
+    val holder: ChatImageHolder = viewModel { ChatImageHolder() }
+    val input = remember(holder, sessionKey) {
+        holder.forSession(sessionKey) { ChatImageInput(sessionKey, ContentChatImageLoader(resolver)) }
+    }
+    // The picker outlives recompositions and even the activity: remember who asked.
+    var pickingFor by rememberSaveable { mutableStateOf<String?>(null) }
+    val launcher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(MaxChatImages),
+    ) { uris ->
+        if (pickingFor == input.sessionKey) input.receive(uris)
+        pickingFor = null
+    }
+    input.onFailure = onFailure
+    input.openPicker = {
+        pickingFor = input.sessionKey
+        try {
+            launcher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        } catch (_: RuntimeException) {
+            pickingFor = null
+            input.onFailure?.invoke()
+        }
+    }
+    DisposableEffect(input) {
+        onDispose {
+            input.onFailure = null
+            input.openPicker = null
+        }
+    }
+    return input
+}
+
+private class ContentChatImageLoader(private val resolver: ContentResolver) : ChatImageLoader {
+    override fun load(uri: Uri): LoadedChatImage? {
+        val bytes = resolver.openInputStream(uri)?.use { readAtMost(it, MaxChatImageBytes) } ?: return null
+        return prepareChatImage(bytes, displayName(uri))
+    }
+
+    private fun displayName(uri: Uri): String? = try {
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
+    } catch (_: Exception) {
+        null
+    }
+}
+
+/** The whole stream, or null once it passes [limit]; provider size metadata is not trusted. */
+internal fun readAtMost(input: InputStream, limit: Int): ByteArray? {
+    val out = ByteArrayOutputStream()
+    val buffer = ByteArray(64 * 1024)
+    while (true) {
+        val count = input.read(buffer)
+        if (count < 0) return out.toByteArray()
+        if (count > limit - out.size()) return null
+        out.write(buffer, 0, count)
+    }
+}
+
+/** The inline type DSH accepts, decided from the bytes; null for anything else. */
+internal fun sniffImageType(bytes: ByteArray): String? {
+    fun at(offset: Int, vararg signature: Int) =
+        bytes.size >= offset + signature.size &&
+            signature.indices.all { bytes[offset + it] == signature[it].toByte() }
+    return when {
+        at(0, 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A) -> "image/png"
+        at(0, 0xFF, 0xD8, 0xFF) -> "image/jpeg"
+        at(0, 0x47, 0x49, 0x46, 0x38) -> "image/gif"
+        at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50) -> "image/webp"
+        else -> null
+    }
+}
+
+/** Longest side at most [limit], aspect kept. */
+internal fun fitImageSide(width: Int, height: Int, limit: Int): Pair<Int, Int> {
+    val long = max(width, height)
+    if (long <= limit) return width to height
+    val scale = limit.toDouble() / long
+    return max(1, (width * scale).roundToInt()) to max(1, (height * scale).roundToInt())
+}
+
+internal fun imageFileName(name: String?, mediaType: String): String {
+    val extension = if (mediaType == "image/jpeg") "jpg" else mediaType.substringAfter('/')
+    val base = name?.substringAfterLast('/')?.substringBeforeLast('.')?.trim()?.take(100)
+    return "${base?.ifEmpty { null } ?: "image"}.$extension"
+}
+
+/**
+ * PNG, JPEG and WebP that already fit go unchanged, as do GIFs (animation). Anything larger,
+ * or in another format such as HEIC, is re-encoded upright at [MaxChatImageSide].
+ */
+internal fun prepareChatImage(bytes: ByteArray, name: String?): LoadedChatImage? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var data = bytes
+    var type = sniffImageType(bytes)
+    val fits = max(bounds.outWidth, bounds.outHeight) <= MaxChatImageSide
+    if (type == null || type != "image/gif" && !fits) {
+        val bitmap = decodeUpright(bytes, MaxChatImageSide) ?: return null
+        val png = bitmap.hasAlpha()
+        val out = ByteArrayOutputStream()
+        val format = if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+        val encoded = bitmap.compress(format, JpegQuality, out)
+        bitmap.recycle()
+        if (!encoded) return null
+        data = out.toByteArray()
+        type = if (png) "image/png" else "image/jpeg"
+    }
+    val thumbnail = decodeUpright(data, ThumbnailSide) ?: return null
+    return LoadedChatImage(PromptImage.fromBytes(data, type, imageFileName(name, type)), data.size, thumbnail)
+}
+
+private fun decodeUpright(bytes: ByteArray, side: Int): Bitmap? =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) decodeModern(bytes, side) else decodeLegacy(bytes, side)
+
+/** ImageDecoder applies the EXIF orientation itself. */
+@RequiresApi(Build.VERSION_CODES.P)
+private fun decodeModern(bytes: ByteArray, side: Int): Bitmap =
+    ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
+        val (width, height) = fitImageSide(info.size.width, info.size.height, side)
+        decoder.setTargetSize(width, height)
+        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+    }
+
+private fun decodeLegacy(bytes: ByteArray, side: Int): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    var sample = 1
+    // Never allocate more than the requested side.
+    while (max(bounds.outWidth, bounds.outHeight) / sample > side) sample *= 2
+    val options = BitmapFactory.Options().apply { inSampleSize = sample }
+    val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+    val orientation = try {
+        ExifInterface(ByteArrayInputStream(bytes))
+            .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+    } catch (_: Exception) {
+        ExifInterface.ORIENTATION_NORMAL
+    }
+    val matrix = Matrix()
+    when (orientation) {
+        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.setScale(-1f, 1f)
+        ExifInterface.ORIENTATION_ROTATE_180 -> matrix.setRotate(180f)
+        ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.setScale(1f, -1f)
+        ExifInterface.ORIENTATION_TRANSPOSE -> {
+            matrix.setRotate(90f)
+            matrix.postScale(-1f, 1f)
+        }
+        ExifInterface.ORIENTATION_ROTATE_90 -> matrix.setRotate(90f)
+        ExifInterface.ORIENTATION_TRANSVERSE -> {
+            matrix.setRotate(-90f)
+            matrix.postScale(-1f, 1f)
+        }
+        ExifInterface.ORIENTATION_ROTATE_270 -> matrix.setRotate(-90f)
+        else -> return decoded
+    }
+    val upright = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+    if (upright !== decoded) decoded.recycle()
+    return upright
+}
