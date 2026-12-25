@@ -94,9 +94,23 @@ import 'native_agent_sign_in_page.dart';
 /// Claude, Codex and agy (a Gemini key) can run on an API key instead of their account.
 bool agentTakesKeys(String backend) => backend == 'claude' || backend == 'codex' || backend == 'acp:agy';
 
-/// What detection alone says about [backend]'s account sign-in; shared with
-/// the Android mirror so both pages read the same rules.
-String? agentKnownAccountAuth(AgentBackendInfo backend) => _knownAccountAuth(backend);
+/// A login page can outlive the host inventory shown when it first opened.
+/// Don't carry a pre-login refusal through a successful login or a newer
+/// independently verified CLI account. A key is not an account sign-in.
+String? agentKnownAccountAuth(
+  AgentBackendInfo backend, {
+  String? checked,
+  bool keyActive = false,
+  bool justSignedIn = false,
+}) {
+  if (backend.id == 'acp:agy') {
+    if (backend.oauth == 'ok' || checked == 'ok') return 'ok';
+    if (justSignedIn) return 'unknown';
+    if (checked != null || backend.oauth != null) return checked ?? backend.oauth;
+  }
+  if (checked == 'ok' || checked == 'missing') return checked;
+  return keyActive ? null : _knownAccountAuth(backend);
+}
 
 String? _knownAccountAuth(AgentBackendInfo backend) {
   if ((backend.id == 'acp:qwen' ||
@@ -108,7 +122,7 @@ String? _knownAccountAuth(AgentBackendInfo backend) {
       backend.oauth == 'ok') {
     return 'ok';
   }
-  if (backend.id == 'acp:agy' && (backend.oauth == 'ok' || backend.oauth == 'missing')) return backend.oauth;
+  if (backend.id == 'acp:agy' && backend.oauth != null) return backend.oauth;
   return backend.auth;
 }
 
@@ -119,6 +133,7 @@ bool offerAgentSignIn(AgentBackendInfo backend) =>
     backend.apiKey == null &&
     backend.activeChannel == null &&
     !backend.localCliReady &&
+    (backend.id != 'acp:agy' || backend.signInMissing) &&
     _knownAccountAuth(backend) != 'ok' &&
     (agentTakesKeys(backend.id) || agentSignsInPerService(backend.id) || terminalAgentSetup.containsKey(backend.id));
 
@@ -300,6 +315,7 @@ class _AgentSignInPageState extends ConsumerState<_FlutterAgentSignInPage> {
     setState(() {
       _checking = true;
       _checkError = null;
+      if (_flow == _Flow.signedIn) _flow = _Flow.none;
     });
     try {
       final view = await _status();
@@ -319,12 +335,8 @@ class _AgentSignInPageState extends ConsumerState<_FlutterAgentSignInPage> {
     }
   }
 
-  /// How the account stands: the Host's answer when it knows, else
-  /// detection's, which while a key is on describes the key's route instead.
-  String? _auth(AgentBackendInfo backend, {required bool keyActive}) => switch (_view?.auth) {
-    'ok' || 'missing' => _view!.auth,
-    _ => keyActive ? null : _knownAccountAuth(backend),
-  };
+  String? _auth(AgentBackendInfo backend, {required bool keyActive}) =>
+      agentKnownAccountAuth(backend, checked: _view?.auth, keyActive: keyActive, justSignedIn: _flow == _Flow.signedIn);
 
   /// Whether the Host's channels go to this agent (DSH's own adapter is not one).
   bool _hasChannels(ModelChannels? all) => all?.targets.any((target) => target.backend == _id) ?? false;
@@ -334,7 +346,9 @@ class _AgentSignInPageState extends ConsumerState<_FlutterAgentSignInPage> {
   void _changed() {
     ref.invalidate(agentApiKeysProvider(_id));
     ref.invalidate(modelChannelsProvider);
-    ref.read(agentBackendsRefreshProvider.notifier).refresh(include: _id == 'acp:kiro' ? _id : null);
+    ref
+        .read(agentBackendsRefreshProvider.notifier)
+        .refresh(include: _id == 'acp:kiro' || _id == 'acp:agy' ? _id : null);
   }
 
   Future<void> _start({bool force = false}) async {
@@ -451,7 +465,16 @@ class _AgentSignInPageState extends ConsumerState<_FlutterAgentSignInPage> {
     Feel.finished();
     _changed();
     setState(() => _flow = _Flow.signedIn);
-    unawaited(_status().then((view) => mounted ? setState(() => _view = view) : null, onError: (_) {}));
+    final attempt = _attempt;
+    unawaited(
+      _status().then<void>((view) {
+        if (mounted &&
+            attempt == _attempt &&
+            _flow == _Flow.signedIn &&
+            identical(ref.read(activeConnectionProvider).value, _statusHost))
+          setState(() => _view = view);
+      }, onError: (Object _) {}),
+    );
     if (widget.choose) _timer = Timer(const Duration(seconds: 1), _choose);
   }
 
@@ -502,7 +525,8 @@ class _AgentSignInPageState extends ConsumerState<_FlutterAgentSignInPage> {
       if (!mounted) return;
       _changed();
       setState(() => _busy = false);
-      if (_view?.canLogin != true || _view?.auth != 'missing') {
+      final backend = ref.read(agentBackendsProvider).value?.backends.where((b) => b.id == _id).firstOrNull;
+      if (_view?.canLogin != true || backend == null || _auth(backend, keyActive: true) != 'missing') {
         Feel.finished();
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(context.l10n.agentSignInUsesAccount)));
         if (widget.choose) _choose();
@@ -640,7 +664,8 @@ class _AgentSignInPageState extends ConsumerState<_FlutterAgentSignInPage> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final snapshot = ref.watch(agentBackendsProvider);
-    if (_id == 'acp:kiro' && !identical(ref.watch(activeConnectionProvider).value, _statusHost)) {
+    final canRecheck = _id == 'acp:kiro' || _id == 'acp:agy';
+    if (canRecheck && !identical(ref.watch(activeConnectionProvider).value, _statusHost)) {
       return AppPage.list(title: l10n.agentSettingsSignIn, children: [const FeatureOffline()]);
     }
     final backend = snapshot.value?.backends.where((b) => b.id == _id).firstOrNull;
@@ -673,10 +698,10 @@ class _AgentSignInPageState extends ConsumerState<_FlutterAgentSignInPage> {
           )
         else
           ..._body(context, backend, keys),
-        if (_id == 'acp:kiro' && _channel != null && backend != null && !_checking)
+        if (canRecheck && _channel != null && backend != null && !_checking && !_running)
           Center(
             child: TextButton(
-              key: const ValueKey('kiro-refresh-login'),
+              key: ValueKey(_id == 'acp:kiro' ? 'kiro-refresh-login' : 'agy-refresh-login'),
               onPressed: _busy
                   ? null
                   : () {

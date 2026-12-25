@@ -276,6 +276,17 @@ void main() {
     final agy = AgentBackendAuthView.fromJson(_agyJob());
     expect(agentLoginPageUri('acp:agy', agy), Uri.parse(_googlePage));
     expect(agentLoginPageUri('claude', agy), isNull);
+    final uncertain = AgentBackendInfo.fromJson({
+      'id': 'acp:agy',
+      'installed': true,
+      'auth': 'missing',
+      'oauth': 'unknown',
+    });
+    expect(uncertain.signInMissing, isFalse);
+    expect(offerAgentSignIn(uncertain), isFalse);
+    expect(agentSignInSummary(zh, uncertain).text, isNot(zh.agentSignInMissing));
+    expect(agentKnownAccountAuth(uncertain, checked: 'missing', justSignedIn: true), 'unknown');
+    expect(_backend('acp:agy').signInMissing, isTrue);
   });
 
   testWidgets('checking, title, summary, account and key rows, and the new-chats note', (tester) async {
@@ -438,7 +449,16 @@ void main() {
       tester,
       server: server,
       backendId: 'acp:agy',
-      backends: () => [_backend('acp:agy', label: 'Antigravity')],
+      backends: () => [
+        AgentBackendInfo(
+          id: 'acp:agy',
+          label: 'Antigravity',
+          acp: true,
+          installed: true,
+          auth: 'missing',
+          oauth: submits.length < 2 ? 'missing' : 'ok',
+        ),
+      ],
     );
     expect(rig.views.settingsRow('agent-sign-in-method-account')['title'], zh.agentSignInGoogle);
     expect(rig.views.settingsRow('agent-sign-in-method-account')['detail'], zh.agentSignInGoogleHint);
@@ -472,6 +492,13 @@ void main() {
     await _settle(tester);
     expect(submits, hasLength(2));
     expect(rig.views.settingsRow('agent-sign-in-flow-status')['title'], zh.agentLoginSignedIn('Antigravity'));
+    // The independent inventory now sees the login. The previous per-page
+    // check still says missing and must not open a second browser challenge.
+    expect(rig.views.settings!['subtitle'], zh.agentSignInAccount);
+    expect(rig.views.settingsRow('agent-sign-in-method-account')['enabled'], isFalse);
+    await rig.views.settingsTap('agent-sign-in-agy-refresh');
+    await _settle(tester);
+    expect(rig.views.settings!['subtitle'], zh.agentSignInAccount);
     expect(browser, hasLength(1));
   });
 

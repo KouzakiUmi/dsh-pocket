@@ -153,8 +153,13 @@ class AgentBackendInfo {
           id == 'acp:kiro') &&
       oauth == 'ok';
 
-  bool get signInMissing =>
-      auth == 'missing' && !localCliReady && !_oauthAccountOk && apiKey == null && activeChannel == null;
+  bool get signInMissing {
+    if (apiKey != null || activeChannel != null || localCliReady) return false;
+    // AGY's independent CLI probe supersedes generic ACP detection, including
+    // an inconclusive result. Older hosts omit the field altogether.
+    if (id == 'acp:agy' && oauth != null) return oauth == 'missing';
+    return auth == 'missing' && !_oauthAccountOk;
+  }
 }
 
 /// A session running on the Host.

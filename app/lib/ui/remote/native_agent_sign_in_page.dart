@@ -306,6 +306,7 @@ class _NativeAgentSignInPageState extends ConsumerState<NativeAgentSignInPage> {
     setState(() {
       _checking = true;
       _checkError = null;
+      if (_flow == _Flow.signedIn) _flow = _Flow.none;
     });
     final read = ++_checkRead;
     bool current() => _owns(ticket) && read == _checkRead;
@@ -325,12 +326,8 @@ class _NativeAgentSignInPageState extends ConsumerState<NativeAgentSignInPage> {
     }
   }
 
-  /// How the account stands: the Host's answer when it knows, else
-  /// detection's, which while a key is on describes the key's route instead.
-  String? _auth(AgentBackendInfo backend, {required bool keyActive}) => switch (_view?.auth) {
-    'ok' || 'missing' => _view!.auth,
-    _ => keyActive ? null : agentKnownAccountAuth(backend),
-  };
+  String? _auth(AgentBackendInfo backend, {required bool keyActive}) =>
+      agentKnownAccountAuth(backend, checked: _view?.auth, keyActive: keyActive, justSignedIn: _flow == _Flow.signedIn);
 
   /// Whether the Host's channels go to this agent (DSH's own adapter is not one).
   bool _hasChannels(ModelChannels? all) => all?.targets.any((target) => target.backend == _id) ?? false;
@@ -338,7 +335,9 @@ class _NativeAgentSignInPageState extends ConsumerState<NativeAgentSignInPage> {
   void _changed() {
     ref.invalidate(agentApiKeysProvider(_id));
     ref.invalidate(modelChannelsProvider);
-    ref.read(agentBackendsRefreshProvider.notifier).refresh(include: _id == 'acp:kiro' ? _id : null);
+    ref
+        .read(agentBackendsRefreshProvider.notifier)
+        .refresh(include: _id == 'acp:kiro' || _id == 'acp:agy' ? _id : null);
   }
 
   // ---- Login -------------------------------------------------------------
@@ -479,7 +478,7 @@ class _NativeAgentSignInPageState extends ConsumerState<NativeAgentSignInPage> {
     final done = _ticket();
     unawaited(
       _status(channel).then<void>((view) {
-        if (_owns(done)) setState(() => _view = view);
+        if (_owns(done) && done.attempt == _attempt && _flow == _Flow.signedIn) setState(() => _view = view);
       }, onError: (Object _) {}),
     );
     if (widget.choose) {
@@ -542,7 +541,8 @@ class _NativeAgentSignInPageState extends ConsumerState<NativeAgentSignInPage> {
       }
       if (!_owns(ticket)) return;
       _changed();
-      if (_view?.canLogin != true || _view?.auth != 'missing') {
+      final backend = _backendNow() ?? ticket.backend;
+      if (_view?.canLogin != true || backend == null || _auth(backend, keyActive: true) != 'missing') {
         Feel.finished();
         _say(context.l10n.agentSignInUsesAccount);
         if (widget.choose) _choose(_ticket());
@@ -640,7 +640,10 @@ class _NativeAgentSignInPageState extends ConsumerState<NativeAgentSignInPage> {
     setState(() => _terminalBusy = true);
     try {
       await openTerminal(context, ref, command: command);
-      if (_owns(ticket)) ref.read(agentBackendsRefreshProvider.notifier).refresh();
+      if (_owns(ticket)) {
+        ref.read(agentBackendsRefreshProvider.notifier).refresh(include: _id == 'acp:agy' ? _id : null);
+        if (_id == 'acp:agy' && !_running) await _check();
+      }
     } finally {
       if (_owns(ticket) && _terminalBusy) setState(() => _terminalBusy = false);
     }
@@ -918,16 +921,17 @@ class _NativeAgentSignInPageState extends ConsumerState<NativeAgentSignInPage> {
     } else {
       _body(data, l10n, backend, keys, _hasChannels(channelsAsync.value), ticket, groups);
     }
-    if (_id == 'acp:kiro' && _channel != null && backend != null && !_checking) {
+    if ((_id == 'acp:kiro' || _id == 'acp:agy') && _channel != null && backend != null && !_checking && !_running) {
+      final agent = _id == 'acp:kiro' ? 'kiro' : 'agy';
       groups.add(
-        data.group('agent-sign-in-kiro-group', '', [
+        data.group('agent-sign-in-$agent-group', '', [
           data.link(
-            'agent-sign-in-kiro-refresh',
+            'agent-sign-in-$agent-refresh',
             l10n.engineAccountRefresh,
             _busy
                 ? null
                 : () {
-                    if (_busy || !_owns(ticket)) return;
+                    if (_busy || _running || _checking || !_rowOwns(ticket)) return;
                     _changed();
                     unawaited(_check());
                   },
