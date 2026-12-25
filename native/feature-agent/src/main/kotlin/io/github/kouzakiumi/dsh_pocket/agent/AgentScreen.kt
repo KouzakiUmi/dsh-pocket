@@ -1,0 +1,549 @@
+package io.github.kouzakiumi.dsh_pocket.agent
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.chat.ChatComposer
+import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerLabels
+import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerStatus
+import io.github.kouzakiumi.dsh_pocket.chat.ChatTimeline
+import io.github.kouzakiumi.dsh_pocket.chat.buildChatTimelineLabels
+import io.github.kouzakiumi.dsh_pocket.chat.rememberChatImageInput
+import io.github.kouzakiumi.dsh_pocket.chat.shouldClearDraftAfterAccept
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPermissionDecision
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentQuestionAnswer
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary
+import io.github.kouzakiumi.dsh_pocket.core.protocol.PromptImage
+
+@Immutable
+data class AgentScreenActions(
+    val onBack: () -> Unit = {},
+    val onRefresh: () -> Unit = {},
+    val onNew: (backendId: String) -> Unit = {},
+    val onHistory: (backendId: String) -> Unit = {},
+    val onCloseHistory: () -> Unit = {},
+    val onResume: (AgentSessionSummary, String) -> Unit = { _, _ -> },
+    val onAttach: (AgentLiveSession) -> Unit = {},
+    val onLeaveChat: () -> Unit = {},
+    val onReconnect: () -> Unit = {},
+    val onSend: (String, List<PromptImage>) -> Unit = { _, _ -> },
+    val onStop: () -> Unit = {},
+    val onRespond: (String, AgentPermissionDecision, String?) -> Unit = { _, _, _ -> },
+    val onAnswer: (String, List<AgentQuestionAnswer>?) -> Unit = { _, _ -> },
+    val onDismissNotice: () -> Unit = {},
+)
+
+object AgentTags {
+    const val Back = "agent-back"
+    const val Notice = "agent-notice"
+    const val Requests = "agent-requests"
+    fun backend(id: String) = "agent-backend-$id"
+    fun newChat(id: String) = "agent-new-$id"
+    fun history(id: String) = "agent-history-$id"
+    fun live(key: String) = "agent-live-$key"
+    fun saved(id: String) = "agent-saved-$id"
+}
+
+/** The stateless pages of [AgentRoute]. */
+@Composable
+fun AgentScreen(state: AgentUiState, strings: L10n, actions: AgentScreenActions, modifier: Modifier = Modifier) {
+    Column(
+        modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .safeDrawingPadding(),
+    ) {
+        val chat = state.chat
+        val history = state.history
+        val backendName: (String) -> String = { id -> state.backends.firstOrNull { it.id == id }?.label ?: id }
+        when {
+            chat != null -> Header(
+                title = chat.title?.ifBlank { null } ?: strings.commonUntitledChat,
+                subtitle = backendName(chat.backendId),
+                back = strings.commonBack,
+                onBack = actions.onLeaveChat,
+            )
+            history != null -> Header(
+                title = strings.agentBackendHistoryTitle(backendName(history.backendId)),
+                back = strings.commonBack,
+                onBack = actions.onCloseHistory,
+            )
+            else -> Header(
+                title = strings.agentsTitle,
+                back = strings.commonBack,
+                onBack = actions.onBack,
+                action = strings.pluginsRefresh to actions.onRefresh,
+            )
+        }
+        NoticeBar(state.notice, strings, actions.onDismissNotice)
+        when {
+            chat != null -> key(chat.id) { ChatPage(chat, strings, actions) }
+            history != null -> HistoryPage(history, strings, actions)
+            else -> ListPage(state, strings, actions)
+        }
+    }
+}
+
+@Composable
+private fun Header(
+    title: String,
+    back: String,
+    onBack: () -> Unit,
+    subtitle: String? = null,
+    action: Pair<String, () -> Unit>? = null,
+) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TextButton(onBack, Modifier.testTag(AgentTags.Back)) { Text(back) }
+        Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
+            Text(
+                title,
+                modifier = Modifier.semantics { heading() },
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        }
+        if (action != null) TextButton(action.second) { Text(action.first) }
+    }
+    HorizontalDivider()
+}
+
+@Composable
+private fun NoticeBar(notice: AgentNotice?, strings: L10n, onDismiss: () -> Unit) {
+    if (notice == null) return
+    val text = when (notice) {
+        is AgentNotice.Failed -> notice.message.ifBlank { strings.chatReadFailed }
+        AgentNotice.SubmitUnsure -> strings.agentSubmitUnsure
+        AgentNotice.Busy -> strings.agentBackendBusy
+        AgentNotice.ImagesTooLarge -> strings.agentImagesTooLarge
+        is AgentNotice.AlreadyAnswered ->
+            if (notice.allowed) strings.agentAlreadyAllowed else strings.agentAlreadyRefused
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.errorContainer)
+            .padding(start = 16.dp)
+            .testTag(AgentTags.Notice),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onErrorContainer,
+        )
+        TextButton(onDismiss) { Text(strings.commonClose) }
+    }
+}
+
+@Composable
+private fun Loading() {
+    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+    }
+}
+
+@Composable
+private fun ListPage(state: AgentUiState, strings: L10n, actions: AgentScreenActions) {
+    LazyColumn(Modifier.fillMaxSize()) {
+        if (state.loading) item { Loading() }
+        if (state.listFailed) {
+            item {
+                Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(strings.featuresLoadFailed, Modifier.weight(1f))
+                    TextButton(actions.onRefresh) { Text(strings.commonRetry) }
+                }
+            }
+        }
+        items(state.live, key = { "live:${it.key}" }) { session ->
+            val status = when (session.status) {
+                "running" -> strings.commonRunning
+                "requires-action" -> strings.activityWaitingApproval
+                else -> strings.agentLiveIdle
+            }
+            val backend = state.backends.firstOrNull { it.id == session.backendId }?.label ?: session.backendId
+            SessionLine(
+                title = session.title?.ifBlank { null } ?: strings.commonUntitledChat,
+                detail = "$backend · $status",
+                tag = AgentTags.live(session.key),
+                onClick = { actions.onAttach(session) },
+            )
+        }
+        if (!state.loading && !state.listFailed && state.backends.isEmpty()) {
+            item { Text(strings.hiveNoAgents, Modifier.padding(16.dp)) }
+        }
+        items(state.backends, key = { "backend:${it.id}" }) { backend -> BackendCard(backend, strings, actions) }
+    }
+}
+
+@Composable
+private fun BackendCard(backend: AgentBackendInfo, strings: L10n, actions: AgentScreenActions) {
+    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).testTag(AgentTags.backend(backend.id))) {
+        Column(Modifier.padding(12.dp)) {
+            Text(backend.label, style = MaterialTheme.typography.titleSmall)
+            val problem = when {
+                !backend.installed && !backend.unchecked -> strings.agentBackendNotInstalled
+                backend.signInMissing -> strings.agentBackendNeedsLogin
+                else -> null
+            }
+            Text(
+                problem ?: strings.agentBackendEmptyHint(backend.label),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (backend.installed || backend.unchecked) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Some agents sign in from inside their first session.
+                    Button(
+                        { actions.onNew(backend.id) },
+                        Modifier.testTag(AgentTags.newChat(backend.id)),
+                        enabled = !backend.signInMissing || backend.loginInSession,
+                    ) { Text(strings.commonNewChat) }
+                    if (backend.resumable) {
+                        OutlinedButton(
+                            { actions.onHistory(backend.id) },
+                            Modifier.testTag(AgentTags.history(backend.id)),
+                        ) { Text(strings.agentBackendHistory) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SessionLine(title: String, detail: String, tag: String, onClick: () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .testTag(tag)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            detail,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun HistoryPage(history: AgentHistory, strings: L10n, actions: AgentScreenActions) {
+    when {
+        history.loading -> Loading()
+        history.failed -> Text(strings.agentBackendHistoryFailed, Modifier.padding(16.dp))
+        history.sessions.isEmpty() -> Text(strings.agentBackendHistoryEmpty, Modifier.padding(16.dp))
+        else -> LazyColumn(Modifier.fillMaxSize()) {
+            items(history.sessions, key = { it.id }) { session ->
+                SessionLine(
+                    title = session.title.ifBlank { strings.commonUntitledChat },
+                    detail = session.cwd,
+                    tag = AgentTags.saved(session.id),
+                    onClick = { actions.onResume(session, history.backendId) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatPage(chat: AgentChat, strings: L10n, actions: AgentScreenActions) {
+    val draft = rememberTextFieldState()
+    var attachFailed by remember { mutableStateOf(false) }
+    val images = rememberChatImageInput("agent:${chat.id}") { attachFailed = true }
+    var submitted by remember { mutableStateOf<String?>(null) }
+    var submittedImages by remember { mutableStateOf(emptyList<String>()) }
+    var accepted by remember { mutableIntStateOf(chat.acceptedCount) }
+
+    // Only what the Host accepted leaves the editor; edits made meanwhile stay.
+    LaunchedEffect(chat.acceptedCount) {
+        val previous = accepted
+        accepted = chat.acceptedCount
+        if (previous == chat.acceptedCount) return@LaunchedEffect
+        if (shouldClearDraftAfterAccept(previous, chat.acceptedCount, draft.text.toString(), submitted)) {
+            draft.clearText()
+        }
+        submittedImages.forEach(images::remove)
+        submitted = null
+        submittedImages = emptyList()
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        ConnectionBanner(chat.connection, strings, actions.onReconnect)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            val labels = remember(strings) { buildChatTimelineLabels(strings) }
+            ChatTimeline(chat.timeline.items, labels, Modifier.fillMaxSize())
+        }
+        Requests(chat, strings, actions)
+        if (attachFailed) {
+            Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(strings.agentImagesTooLarge, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                TextButton({ attachFailed = false }) { Text(strings.commonClose) }
+            }
+        }
+        val takesImages = chat.capabilities.imageLimits != null
+        ChatComposer(
+            draft = draft,
+            labels = remember(strings) { ChatComposerLabels.from(strings) },
+            onSend = {
+                submitted = draft.text.toString()
+                submittedImages = images.attachments.map { it.id }
+                actions.onSend(draft.text.toString(), images.images)
+            },
+            onStop = actions.onStop,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            status = ChatComposerStatus(
+                // An ended session takes the next message by resuming first.
+                connected = chat.connection == AgentConnection.Connected || chat.connection == AgentConnection.Ended,
+                sessionReady = chat.connection != AgentConnection.Opening,
+                running = chat.timeline.running,
+                busy = chat.sending || images.busy,
+                stopping = chat.stopping,
+                waiting = chat.timeline.permissions.isNotEmpty() || chat.timeline.questions.isNotEmpty(),
+            ),
+            attachments = images.attachments,
+            onRemoveAttachment = images::remove,
+            onPlus = if (takesImages) images::pick else null,
+            onReceiveImages = if (takesImages) images::receive else null,
+        )
+    }
+}
+
+@Composable
+private fun ConnectionBanner(connection: AgentConnection, strings: L10n, onReconnect: () -> Unit) {
+    val text = when (connection) {
+        AgentConnection.Connected -> return
+        AgentConnection.Opening -> strings.agentOpeningSession
+        AgentConnection.Reconnecting -> strings.agentBackendOffline
+        AgentConnection.Disconnected -> strings.chatDisconnected
+        AgentConnection.Ended -> strings.agentSessionEnded
+    }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, Modifier.weight(1f).padding(vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
+        if (connection == AgentConnection.Disconnected) {
+            TextButton(onReconnect) { Text(strings.remoteReconnect) }
+        }
+    }
+}
+
+@Composable
+private fun Requests(chat: AgentChat, strings: L10n, actions: AgentScreenActions) {
+    val permissions = chat.timeline.permissions
+    val questions = chat.timeline.questions
+    if (permissions.isEmpty() && questions.isEmpty()) return
+    val connected = chat.connection == AgentConnection.Connected
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(max = 320.dp)
+            .verticalScroll(rememberScrollState())
+            .testTag(AgentTags.Requests),
+    ) {
+        for (request in permissions) {
+            key(request.requestId) {
+                PermissionCard(request, strings, connected && request.requestId !in chat.answering, actions)
+            }
+        }
+        for (request in questions) {
+            key(request.requestId) {
+                QuestionCard(request, strings, connected && request.requestId !in chat.answering, actions)
+            }
+        }
+    }
+}
+
+/** The offered choices that this client understands; refusing is always possible. */
+internal fun permissionChoices(request: AgentPermissionRequest): List<Pair<AgentPermissionDecision, String?>> {
+    val offered = request.choices.mapNotNull { choice ->
+        AgentPermissionDecision.entries.firstOrNull { it.wire == choice.kind }?.let { it to choice.id }
+    }
+    return when {
+        request.choices.isEmpty() ->
+            listOf(AgentPermissionDecision.ALLOW_ONCE to null, AgentPermissionDecision.REJECT to null)
+        offered.none { it.first == AgentPermissionDecision.REJECT } ->
+            offered + (AgentPermissionDecision.REJECT to null)
+        else -> offered
+    }
+}
+
+@Composable
+private fun PermissionCard(
+    request: AgentPermissionRequest,
+    strings: L10n,
+    enabled: Boolean,
+    actions: AgentScreenActions,
+) {
+    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(request.title, style = MaterialTheme.typography.titleSmall)
+            request.detail?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            val choices = permissionChoices(request)
+            for ((decision, optionId) in choices) {
+                val generic = when (decision) {
+                    AgentPermissionDecision.ALLOW_ONCE -> strings.chatAllowOnce
+                    AgentPermissionDecision.ALLOW_ALWAYS -> strings.hiveAskAlways
+                    AgentPermissionDecision.REJECT -> strings.chatDecline
+                }
+                // Several grants of one kind differ only in the backend's own words.
+                val label = if (choices.count { it.first == decision } > 1) {
+                    request.choices.firstOrNull { it.id == optionId }?.label ?: generic
+                } else {
+                    generic
+                }
+                OutlinedButton(
+                    { actions.onRespond(request.requestId, decision, optionId) },
+                    Modifier.fillMaxWidth(),
+                    enabled = enabled,
+                ) { Text(label) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuestionCard(
+    request: AgentQuestionRequest,
+    strings: L10n,
+    enabled: Boolean,
+    actions: AgentScreenActions,
+) {
+    var selected by remember { mutableStateOf(List(request.questions.size) { emptyList<String>() }) }
+    var custom by remember { mutableStateOf(List(request.questions.size) { "" }) }
+    val uris = LocalUriHandler.current
+    val complete = request.questions.indices.all { selected[it].isNotEmpty() || custom[it].isNotBlank() }
+    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Only a web page the person chooses to open; other schemes are not followed.
+            request.link?.takeIf { it.startsWith("https://") }?.let { link ->
+                Text(link, style = MaterialTheme.typography.bodySmall)
+                // No browser to hand it to leaves the address on screen.
+                TextButton({ runCatching { uris.openUri(link) } }) { Text(strings.agentAuthOpenLink) }
+            }
+            request.questions.forEachIndexed { index, item ->
+                item.header?.let { Text(it, style = MaterialTheme.typography.labelMedium) }
+                Text(item.question, style = MaterialTheme.typography.titleSmall)
+                item.detail?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                for (option in item.options) {
+                    val chosen = option.label in selected[index]
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .selectable(
+                                selected = chosen,
+                                enabled = enabled,
+                                role = if (item.multiSelect) Role.Checkbox else Role.RadioButton,
+                            ) {
+                                val next = when {
+                                    !item.multiSelect -> listOf(option.label)
+                                    chosen -> selected[index] - option.label
+                                    else -> selected[index] + option.label
+                                }
+                                selected = selected.mapIndexed { i, old -> if (i == index) next else old }
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (item.multiSelect) {
+                            Checkbox(chosen, null, enabled = enabled)
+                        } else {
+                            RadioButton(chosen, null, enabled = enabled)
+                        }
+                        Column(Modifier.padding(start = 8.dp)) {
+                            Text(option.label)
+                            option.description?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                        }
+                    }
+                }
+                if (request.allowsFreeText || item.options.isEmpty()) {
+                    OutlinedTextField(
+                        value = custom[index],
+                        onValueChange = { text ->
+                            custom = custom.mapIndexed { i, old -> if (i == index) text else old }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = enabled,
+                        label = { Text(strings.commonOther) },
+                        visualTransformation =
+                            if (request.secret) PasswordVisualTransformation() else VisualTransformation.None,
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    {
+                        actions.onAnswer(
+                            request.requestId,
+                            request.questions.indices.map {
+                                AgentQuestionAnswer(selected[it], custom[it].ifBlank { null })
+                            },
+                        )
+                    },
+                    enabled = enabled && complete,
+                ) { Text(strings.chatSubmit) }
+                TextButton({ actions.onAnswer(request.requestId, null) }, enabled = enabled) {
+                    Text(strings.commonCancel)
+                }
+            }
+        }
+    }
+}

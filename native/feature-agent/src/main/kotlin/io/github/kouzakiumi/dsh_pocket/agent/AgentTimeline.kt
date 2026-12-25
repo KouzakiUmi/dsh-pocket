@@ -1,0 +1,361 @@
+package io.github.kouzakiumi.dsh_pocket.agent
+
+import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.NoticeChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.TextPart
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
+import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+
+/** One choice a backend offers for a permission; [kind] is `allow-once`, `allow-always` or `reject`. */
+data class AgentPermissionChoice(val id: String, val kind: String, val label: String?)
+
+data class AgentPermissionRequest(
+    val requestId: String,
+    val title: String,
+    /** The command, path or reason the permission is about. */
+    val detail: String?,
+    val choices: List<AgentPermissionChoice>,
+)
+
+data class AgentQuestionOption(val label: String, val description: String?)
+
+data class AgentQuestionItem(
+    val question: String,
+    val header: String?,
+    val detail: String?,
+    val options: List<AgentQuestionOption>,
+    val multiSelect: Boolean,
+)
+
+data class AgentQuestionRequest(
+    val requestId: String,
+    val questions: List<AgentQuestionItem>,
+    /** A key or code that must be masked. */
+    val secret: Boolean,
+    val link: String?,
+    val allowsFreeText: Boolean,
+)
+
+/** An immutable view of one session's log. */
+data class AgentTimelineSnapshot(
+    val items: List<ChatItem> = emptyList(),
+    val permissions: List<AgentPermissionRequest> = emptyList(),
+    val questions: List<AgentQuestionRequest> = emptyList(),
+    val title: String? = null,
+    val running: Boolean = false,
+)
+
+private const val TOOL_OUTPUT_TAIL = 4096
+
+/**
+ * Folds agent channel events into chat rows, after Dart `AgentTranscript`. Subagent lanes,
+ * plans, tasks, goals and usage are not shown; their events are skipped. Not thread safe.
+ */
+class AgentTimeline {
+    private val rows = LinkedHashMap<String, ChatItem>()
+    private val permissions = LinkedHashMap<String, AgentPermissionRequest>()
+    private val permissionCalls = HashMap<String, String>()
+    private val questions = LinkedHashMap<String, AgentQuestionRequest>()
+    private var title: String? = null
+    private var status = "idle"
+    private var cursor = 0
+
+    fun reset() {
+        rows.clear()
+        permissions.clear()
+        permissionCalls.clear()
+        questions.clear()
+        title = null
+        status = "idle"
+        cursor = 0
+    }
+
+    fun apply(events: List<JsonObject>) = events.forEach { applyOne(it) }
+
+    fun snapshot() = AgentTimelineSnapshot(
+        items = rows.values.toList(),
+        permissions = permissions.values.toList(),
+        questions = questions.values.toList(),
+        title = title,
+        running = status == "running" || status == "requires-action",
+    )
+
+    private fun applyOne(event: JsonObject) {
+        val type = event.text("type") ?: return
+        // A subagent's own output belongs to its lane, not to the main conversation.
+        if (!type.startsWith("subagent.") && event.text("parentCallId") != null) return
+        when (type) {
+            "session.ready" -> event.text("title")?.takeIf { it.isNotEmpty() }?.let { title = it }
+            "session.title" -> title = event.text("title")
+            "session.reset" -> reset()
+            "session.status" -> status = event.text("status") ?: status
+            "turn.start" -> markRunning()
+            "turn.end" -> turnEnd(event)
+            "user.message" -> userMessage(event)
+            "assistant.attempt.start" -> {
+                draft(event)
+                markRunning()
+            }
+            "assistant.delta" -> delta(event)
+            "assistant.message" -> assistantMessage(event)
+            "assistant.attempt.end" -> {
+                val key = "a:" + event.text("attemptId").orEmpty()
+                val row = rows[key] as? AssistantChatItem
+                if (row?.streaming == true && event.text("outcome") != "committed") rows.remove(key)
+            }
+            "tool.call" -> toolCall(event)
+            "tool.output" -> updateTool(event.text("callId")) { tool ->
+                if (tool.status != ToolStatus.RUNNING) {
+                    tool
+                } else {
+                    val text = (tool.resultText + event.text("text").orEmpty()).takeLast(TOOL_OUTPUT_TAIL)
+                    tool.with(text = text)
+                }
+            }
+            "tool.result" -> toolResult(event)
+            "permission.request" -> permission(event["request"] as? JsonObject ?: return)
+            "permission.settled" -> {
+                val id = event.text("requestId") ?: return
+                permissions.remove(id)
+                val rejected = event.text("outcome").let { it == "rejected" || it == "cancelled" }
+                updateTool(permissionCalls.remove(id)) { tool ->
+                    if (tool.status != ToolStatus.AWAITING_APPROVAL) {
+                        tool
+                    } else {
+                        tool.with(status = if (rejected) ToolStatus.DENIED else ToolStatus.RUNNING)
+                    }
+                }
+            }
+            "question.request" -> question(event["request"] as? JsonObject ?: return)
+            "question.settled" -> questions.remove(event.text("requestId"))
+            "notice" -> {
+                val level = event.text("level")
+                if (level == "error" || level == "warning" || level == "info") {
+                    val key = event.text("key")?.let { "notice:$it" }
+                    notice(level, event.text("text").orEmpty(), key)
+                }
+            }
+        }
+    }
+
+    private fun markRunning() {
+        if (status == "idle") status = "running"
+    }
+
+    private fun notice(kind: String, text: String, key: String? = null) {
+        val existing = key?.let { rows[it] as? NoticeChatItem }
+        val seq = existing?.seq ?: ++cursor
+        rows[key ?: "n:$seq"] = NoticeChatItem(seq, kind, text)
+    }
+
+    private fun turnEnd(event: JsonObject) {
+        if (status == "running" || status == "requires-action") status = "idle"
+        for ((key, row) in rows.entries.toList()) {
+            if (row is AssistantChatItem && row.streaming) {
+                rows[key] = row.with(streaming = false, interrupted = true)
+            }
+        }
+        val reason = event["reason"] as? JsonObject
+        when (reason?.text("kind")) {
+            "error" -> notice("error", reason.text("message").orEmpty())
+            "interrupted" -> notice("interrupted", "")
+            "aborted" -> notice("aborted", "")
+            "blocked" -> notice("blocked", reason.text("detail").orEmpty())
+            "other" -> notice("error", reason.text("label").orEmpty())
+        }
+    }
+
+    private fun userMessage(event: JsonObject) {
+        val source = event.text("source") ?: "user"
+        val text = event.text("text").orEmpty()
+        when (source) {
+            "injected", "goal", "notification", "compaction" -> return
+            "command-output" -> {
+                notice("info", text)
+                return
+            }
+        }
+        val id = event.text("id").orEmpty()
+        val seq = ++cursor
+        val key = if (id.isEmpty()) "u#$seq" else "u:$id"
+        val previous = rows[key] as? UserChatItem
+        val sender = event.text("sender")
+        rows[key] = UserChatItem(
+            seq = previous?.seq ?: seq,
+            time = event.long("time") ?: 0,
+            text = if (sender == null) text else "**$sender**\n\n$text",
+            images = emptyList(),
+            files = emptyList(),
+            requestId = id.ifEmpty { null },
+            sourceKind = source,
+        )
+    }
+
+    private fun draft(event: JsonObject): String {
+        val attempt = event.text("attemptId").orEmpty()
+        val key = "a:$attempt"
+        if (key !in rows) {
+            rows[key] = AssistantChatItem(id = "d$attempt", text = "", reasoning = "", streaming = true, rowKey = key)
+        }
+        return key
+    }
+
+    private fun delta(event: JsonObject) {
+        val delta = event["delta"] as? JsonObject ?: return
+        val piece = delta.text("text").orEmpty()
+        when (delta.text("kind")) {
+            "text" -> {
+                val key = draft(event)
+                val row = rows[key] as? AssistantChatItem ?: return
+                if (row.streaming) rows[key] = row.with(text = row.text + piece)
+            }
+            "reasoning" -> {
+                val key = draft(event)
+                val row = rows[key] as? AssistantChatItem ?: return
+                if (row.streaming) rows[key] = row.with(reasoning = row.reasoning + piece)
+            }
+            else -> return
+        }
+        markRunning()
+    }
+
+    private fun assistantMessage(event: JsonObject) {
+        val key = draft(event)
+        val previous = rows[key] as? AssistantChatItem
+        val blocks = (event["blocks"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+        fun join(type: String) = blocks.filter { it.text("type") == type }.joinToString("") { it.text("text").orEmpty() }
+        val keep = event.flag("canonical") == false && previous != null && previous.text.isNotEmpty()
+        val seq = ++cursor
+        rows[key] = AssistantChatItem(
+            id = "a$seq",
+            text = if (keep) previous!!.text else join("text"),
+            reasoning = if (keep) previous!!.reasoning else join("reasoning"),
+            seq = seq,
+            time = event.long("time"),
+            interrupted = event.flag("interrupted") == true,
+            model = event.text("model"),
+            rowKey = key,
+        )
+    }
+
+    private fun toolCall(event: JsonObject) {
+        markRunning()
+        val callId = event.text("callId") ?: return
+        val awaiting = permissionCalls.containsValue(callId)
+        rows["tool:$callId"] = ToolChatItem(
+            callId = callId,
+            name = event.text("name").orEmpty(),
+            arguments = event.text("argsJson") ?: "{}",
+            status = if (awaiting) ToolStatus.AWAITING_APPROVAL else ToolStatus.RUNNING,
+            seq = ++cursor,
+        )
+    }
+
+    private fun toolResult(event: JsonObject) {
+        val failed = event.flag("isError") == true
+        val text = (if (failed) event.text("errorText") else null) ?: event.text("text").orEmpty()
+        updateTool(event.text("callId")) { tool ->
+            val status = when {
+                !failed -> ToolStatus.SUCCEEDED
+                tool.status == ToolStatus.DENIED -> ToolStatus.DENIED
+                else -> ToolStatus.FAILED
+            }
+            tool.with(status = status, text = text)
+        }
+    }
+
+    private fun updateTool(callId: String?, change: (ToolChatItem) -> ToolChatItem) {
+        val key = "tool:${callId ?: return}"
+        val tool = rows[key] as? ToolChatItem ?: return
+        rows[key] = change(tool)
+    }
+
+    private fun permission(request: JsonObject) {
+        val id = request.text("requestId")?.takeIf { it.isNotEmpty() } ?: return
+        val input = request["input"] as? JsonObject
+        val detail = request.text("command")
+            ?: listOf("command", "file_path", "path", "url", "query").firstNotNullOfOrNull { input?.text(it) }
+            ?: request.text("blockedPath")
+            ?: request.text("description")
+            ?: request.text("reason")
+        permissions[id] = AgentPermissionRequest(
+            requestId = id,
+            title = request.text("title") ?: request.text("displayName") ?: request.text("toolName") ?: "Permission",
+            detail = detail,
+            choices = (request["options"] as? JsonArray).orEmpty().mapNotNull { element ->
+                val option = element as? JsonObject ?: return@mapNotNull null
+                val optionId = option.text("id") ?: return@mapNotNull null
+                AgentPermissionChoice(optionId, option.text("kind").orEmpty(), option.text("label"))
+            },
+        )
+        val callId = request.text("callId") ?: return
+        permissionCalls[id] = callId
+        updateTool(callId) { it.with(status = ToolStatus.AWAITING_APPROVAL) }
+    }
+
+    private fun question(request: JsonObject) {
+        val id = request.text("requestId")?.takeIf { it.isNotEmpty() } ?: return
+        val raw = (request["questions"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+        if (raw.isEmpty()) return
+        val first = raw.first()
+        questions[id] = AgentQuestionRequest(
+            requestId = id,
+            questions = raw.map { question ->
+                AgentQuestionItem(
+                    question = question.text("question").orEmpty(),
+                    header = question.text("header"),
+                    detail = question.text("detail"),
+                    options = (question["options"] as? JsonArray).orEmpty().mapNotNull { element ->
+                        val option = element as? JsonObject ?: return@mapNotNull null
+                        AgentQuestionOption(option.text("label").orEmpty(), option.text("description"))
+                    },
+                    multiSelect = question.flag("multiSelect") == true,
+                )
+            },
+            secret = first.flag("secret") == true,
+            link = first.text("link"),
+            allowsFreeText = first.flag("hideCustomInput") != true,
+        )
+    }
+}
+
+private fun AssistantChatItem.with(
+    text: String = this.text,
+    reasoning: String = this.reasoning,
+    streaming: Boolean = this.streaming,
+    interrupted: Boolean = this.interrupted,
+) = AssistantChatItem(
+    id = id,
+    text = text,
+    reasoning = reasoning,
+    seq = seq,
+    time = time,
+    streaming = streaming,
+    interrupted = interrupted,
+    model = model,
+    rowKey = rowKey,
+)
+
+private fun ToolChatItem.with(status: ToolStatus = this.status, text: String? = null) = ToolChatItem(
+    callId = callId,
+    name = name,
+    arguments = arguments,
+    status = status,
+    seq = seq,
+    resultParts = if (text == null) resultParts else if (text.isEmpty()) emptyList() else listOf(TextPart(text)),
+)
+
+internal fun JsonObject.text(key: String): String? =
+    (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+internal fun JsonObject.flag(key: String): Boolean? =
+    (this[key] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
+
+internal fun JsonObject.long(key: String): Long? =
+    (this[key] as? JsonPrimitive)?.takeIf { !it.isString }?.content?.toLongOrNull()
