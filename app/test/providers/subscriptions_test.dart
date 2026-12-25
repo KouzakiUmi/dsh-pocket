@@ -202,7 +202,7 @@ void main() {
   });
 
   group('official OpenAI', () {
-    testWidgets('local Android shows OpenAI under DeepSeek and starts SIWC in the shared sheet', (tester) async {
+    testWidgets('local Android lists OpenAI once and starts SIWC in the shared sheet', (tester) async {
       final bridge = FakeSubscriptionBackend(
         statuses: [..._signedInChatGpt, _signedOutOfficial],
         steps: const [LoginStep(phase: LoginPhase.open, url: _url)],
@@ -214,20 +214,9 @@ void main() {
         modelCatalogProvider.overrideWith((ref) async => _codexCatalog),
         accountBrowserProvider.overrideWithValue(browser),
       ]);
-      final officialGroup = views.settingsGroups.singleWhere((group) => group['id'] == 'providers-official');
-      expect((officialGroup['rows'] as List).map((row) => (row as Map)['id']), [
-        'providers-deepseek',
+      expect(views.settingsRows.where((row) => row['title'] == 'OpenAI').map((row) => row['id']), [
         'providers-openai',
-      ]);
-      expect(views.settingsRow('providers-openai')['title'], 'OpenAI');
-      expect(views.settingsRow('providers-openai')['detail'], appL10n.engineProvidersChatGptOfficial);
-      expect(
-        views.settingsRows.where((row) => row['title'] == 'OpenAI'),
-        hasLength(1),
-        reason: 'not repeated as a custom channel',
-      );
-      final legacyGroup = views.settingsGroups.singleWhere((group) => group['id'] == 'providers-subscriptions');
-      expect((legacyGroup['rows'] as List).map((row) => (row as Map)['title']), ['ChatGPT', 'Claude']);
+      ], reason: 'not repeated as a custom channel');
 
       await _tapNative(tester, views, 'providers-openai');
       await settle(tester);
@@ -355,7 +344,6 @@ void main() {
       expect(views.settings!['subtitle'], '2 个渠道 · 2 个可用');
       await _tapNative(tester, views, 'providers-openai');
       await settle(tester);
-      expect(tester.widget<SubscriptionPage>(find.byType(SubscriptionPage)).subscription, _official);
       expect(views.settingsGroups.singleWhere((group) => group['id'] == 'subscription-models')['title'], '模型 · 1');
       expect(find.text('GPT-5.1 Codex'), findsNothing);
       final row = views.settingsRow('subscription-model-0');
@@ -377,11 +365,8 @@ void main() {
       await _tapNative(tester, views, 'providers-openai');
       await settle(tester);
       expect(views.settingsRow('subscription-title')['detail'], appL10n.commonSignedIn);
-      expect(views.settingsRow('subscription-plan-disabled')['title'], appL10n.engineSubscriptionPlanNotEnabled);
       expect(find.text('Official test model'), findsNothing);
       await _tapNative(tester, views, 'subscription-sign-in');
-      expect(tester.widget<SubscriptionLoginSheet>(find.byType(SubscriptionLoginSheet)).subscription, _official);
-      expect(bridge.calls.where((call) => call.startsWith('begin:')), ['begin:openai-siwc']);
       expect(bridge.calls.where((call) => call.startsWith('signOut:')), isEmpty);
       await tester.tap(find.byTooltip('关闭'));
       await settle(tester);

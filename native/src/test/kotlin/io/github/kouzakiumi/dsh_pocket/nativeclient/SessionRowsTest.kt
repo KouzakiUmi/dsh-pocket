@@ -80,6 +80,13 @@ class SessionRowsTest {
     @Suppress("UNCHECKED_CAST")
     private fun Map<String, Any>.items(): List<Map<String, Any?>> = get("items") as List<Map<String, Any?>>
 
+    private fun utf16(value: Any?): Int = when (value) {
+        is String -> value.length
+        is Map<*, *> -> value.entries.sumOf { utf16(it.key) + utf16(it.value) }
+        is List<*> -> value.sumOf { utf16(it) }
+        else -> 0
+    }
+
     private fun JSONObject.attach(type: String, metadata: JSONObject) = apply {
         getJSONObject("event").getJSONObject("data").getJSONArray("content")
             .put(JSONObject().put("type", type).put("attachment", metadata))
@@ -163,12 +170,6 @@ class SessionRowsTest {
     }
 
     @Test fun attachmentKeysAndStringValuesCountTowardTheExactWindowLimit() {
-        fun utf16(value: Any?): Int = when (value) {
-            is String -> value.length
-            is Map<*, *> -> value.entries.sumOf { utf16(it.key) + utf16(it.value) }
-            is List<*> -> value.sumOf { utf16(it) }
-            else -> 0
-        }
         fun window(length: Int) = rows(follow((0..2).map { user(it, "x".repeat(SessionRows.MAX_FIELD_UTF16)) } +
             user(3, "x".repeat(length))
                 .attach("image", JSONObject().put("attachmentId", "a").put("mediaType", "image/png")
@@ -601,12 +602,6 @@ class SessionRowsTest {
             user(2, "x".repeat(SessionRows.MAX_FIELD_UTF16)),
             user(3, "x".repeat(59_986) + "🌙" + "x".repeat(13)),
         )))
-        fun utf16(value: Any?): Int = when (value) {
-            is String -> value.length
-            is Map<*, *> -> value.entries.sumOf { utf16(it.key) + utf16(it.value) }
-            is List<*> -> value.sumOf { utf16(it) }
-            else -> 0
-        }
         assertEquals(59_999, snapshot.items().last()["text"].toString().length)
         assertEquals(SessionRows.MAX_UTF16, utf16(snapshot.items()))
         assertEquals(0, snapshot["windowStart"])
@@ -621,12 +616,6 @@ class SessionRowsTest {
                     .put(JSONObject().put("type", "text").put("text", "x".repeat(prefixLength - 1) + "🌙".first()))
                     .put(JSONObject().put("type", "text").put("text", "🌙".last() + "x".repeat(13)))),
         ))
-        fun utf16(value: Any?): Int = when (value) {
-            is String -> value.length
-            is Map<*, *> -> value.entries.sumOf { utf16(it.key) + utf16(it.value) }
-            is List<*> -> value.sumOf { utf16(it) }
-            else -> 0
-        }
         fun window(firstLength: Int) = rows(follow(listOf(
             user(0, "x".repeat(firstLength)),
             user(1, "x".repeat(SessionRows.MAX_FIELD_UTF16)),

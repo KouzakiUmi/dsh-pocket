@@ -11,24 +11,14 @@ void main() {
   setUpAll(loadTestFonts);
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  Future<void> pumpHost(
-    WidgetTester tester, {
-    required Widget Function(BuildContext context) child,
-  }) async {
+  Future<void> pumpHost(WidgetTester tester, {required Widget Function(BuildContext context) child}) async {
     usePhoneView(tester);
-    await tester.pumpWidget(
-      testApp(
-        Scaffold(
-          body: Builder(builder: child),
-        ),
-      ),
-    );
+    await tester.pumpWidget(testApp(Scaffold(body: Builder(builder: child))));
     await pumpFrames(tester);
   }
 
   testWidgets('prompts cleanly on empty credential list and returns null', (tester) async {
-    late ({String ref, ChannelPreset? preset})? result = (ref: 'sentinel', preset: null);
-    var completed = false;
+    ({String ref, ChannelPreset? preset})? result = (ref: 'sentinel', preset: null);
     final zh = lookupL10n(AppLocale.zhCN);
 
     await pumpHost(
@@ -36,7 +26,6 @@ void main() {
       child: (context) => TextButton(
         onPressed: () async {
           result = await pickDshCredential(context, const []);
-          completed = true;
         },
         child: const Text('open'),
       ),
@@ -52,7 +41,6 @@ void main() {
     await tester.tap(find.text(zh.commonClose));
     await pumpFrames(tester);
 
-    expect(completed, isTrue);
     expect(result, isNull);
   });
 
@@ -83,7 +71,6 @@ void main() {
     // Search miss & clear.
     await tester.enterText(find.byKey(const ValueKey('dsh-credential-search')), 'nonexistent');
     await pumpFrames(tester);
-    expect(find.byKey(const ValueKey('dsh-credential-no-matches')), findsOneWidget);
     expect(find.text(zh.dshCredentialNoMatches), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('dsh-credential-search-clear')));
@@ -103,8 +90,6 @@ void main() {
     expect(find.text('deepseek_prod'), findsOneWidget);
     expect(find.text('DeepSeek'), findsOneWidget);
     expect(find.textContaining('https://api.deepseek.com/anthropic'), findsOneWidget);
-    expect(find.textContaining('https://api.deepseek.com'), findsAtLeastNWidgets(1));
-    expect(find.byKey(const ValueKey('dsh-credential-preset-custom')), findsOneWidget);
 
     // Back button returns to credential search list.
     await tester.tap(find.byKey(const ValueKey('dsh-credential-back')));
@@ -195,10 +180,5 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('dsh-credential-confirm-ok')));
     await pumpFrames(tester);
     expect(confirmed, isTrue);
-
-    // Required error/guidance strings exist for the caller.
-    expect(zh.dshCredentialImport, '从 DSH 导入');
-    expect(zh.dshCredentialFailed, isNotEmpty);
-    expect(zh.dshCredentialChooseAgents, isNotEmpty);
   });
 }

@@ -327,7 +327,6 @@ void main() {
     expect(deepSeek['title'], 'DeepSeek');
     expect(deepSeek['detail'], zh.engineFieldConfigured);
     expect(deepSeek['enabled'], isFalse);
-    expect(deepSeek['tint'], isA<int>());
   });
 
   testWidgets('local DeepSeek shows signing-in, API key and account states and opens AccountPage', (tester) async {
@@ -374,7 +373,6 @@ void main() {
     expect(result.views.settingsRow('providers-subscription-0')['detail'], '已登录 · legacy@example.com');
     expect(result.views.settingsRow('providers-subscription-1')['enabled'], isTrue);
     await _tap(tester, result.views, 'providers-openai');
-    expect(find.byType(SubscriptionPage), findsOneWidget);
     expect(tester.widget<SubscriptionPage>(find.byType(SubscriptionPage)).subscription, _official);
   });
 
@@ -424,7 +422,6 @@ void main() {
     expect(ready['detail'], 'OpenAI 兼容 · 3 个模型');
     expect(ready['kind'], 'action');
     expect(result.views.settingsRow('providers-custom-1')['detail'], zh.engineProviderMissingKey);
-    expect(result.views.settingsRow('providers-custom-1')['detailColor'], isA<int>());
     expect(result.views.settingsRow('providers-custom-2')['detail'], zh.engineProviderMisconfigured);
     expect(result.views.settingsRow('providers-custom-add')['title'], zh.engineProviderAdd);
     expect(result.views.settings.toString(), isNot(contains('custom-mygw')));

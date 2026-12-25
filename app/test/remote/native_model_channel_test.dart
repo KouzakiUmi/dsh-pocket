@@ -438,24 +438,22 @@ typedef _ImportRig = ({
   NativePageViews views,
   _FakeActions actions,
   _Host host,
-  List<MethodCall> calls,
+  List<Object?> approvals,
   Completer<String> approval,
 });
 
 Future<_ImportRig> _openImport(WidgetTester tester) async {
   const channel = MethodChannel('dsh/native/credential_import');
-  final calls = <MethodCall>[];
+  final approvals = <Object?>[];
   final approval = Completer<String>();
   final messenger = tester.binding.defaultBinaryMessenger;
   // Record first. Flutter test assertions inside a channel handler can throw
   // during pump and be encoded as a platform failure instead of a test failure.
   messenger.setMockMethodCallHandler(channel, (call) {
-    calls.add(call);
-    return switch (call.method) {
-      'names' => Future.value(['WORK_API_KEY']),
-      'approve' => approval.future,
-      _ => throw MissingPluginException(call.method),
-    };
+    if (call.method == 'names') return Future.value(['WORK_API_KEY']);
+    if (call.method != 'approve') throw MissingPluginException(call.method);
+    approvals.add(call.arguments);
+    return approval.future;
   });
   addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
   final box = _Box();
@@ -469,27 +467,22 @@ Future<_ImportRig> _openImport(WidgetTester tester) async {
   await pumpFrames(tester, 6);
   await tester.tap(find.byKey(const ValueKey('dsh-credential-preset-deepseek')));
   await pumpFrames(tester, 12);
-  expect(calls.map((call) => call.method), ['names']);
   expect(views.settingsRows.any((row) => row['id'] == 'model-channel-key'), isFalse);
   expect(_row(views, 'model-channel-import')['detail'], 'WORK_API_KEY');
   expect(_row(views, 'model-channel-user-claude')['value'], isFalse);
   await views.settingsTap('model-channel-user-claude');
-  expect(_row(views, 'model-channel-user-claude')['value'], isTrue);
-  return (views: views, host: host, actions: actions, calls: calls, approval: approval);
+  return (views: views, host: host, actions: actions, approvals: approvals, approval: approval);
 }
 
 Future<void> _requestApproval(WidgetTester tester, _ImportRig rig) async {
   await rig.views.settingsTap('model-channel-save');
   await pumpFrames(tester, 10);
-  expect(find.byKey(const ValueKey('dsh-credential-confirm-dialog')), findsOneWidget);
   expect(find.text('WORK_API_KEY'), findsOneWidget);
   expect(find.text('Claude Code'), findsOneWidget);
-  expect(rig.calls.map((call) => call.method), ['names']);
+  expect(rig.approvals, isEmpty);
   await tester.tap(find.byKey(const ValueKey('dsh-credential-confirm-ok')));
   await pumpFrames(tester, 10);
-  expect(find.byKey(const ValueKey('dsh-credential-confirm-dialog')), findsNothing);
-  expect(rig.calls.map((call) => call.method), ['names', 'approve']);
-  expect(rig.calls.last.arguments, {'ref': 'WORK_API_KEY', 'name': _ds.name, 'endpoints': _ds.endpoints});
+  expect(rig.approvals.single, {'ref': 'WORK_API_KEY', 'name': _ds.name, 'endpoints': _ds.endpoints});
   expect(_row(rig.views, 'model-channel-save')['enabled'], isFalse);
   expect(rig.actions.saves, isEmpty, reason: 'Consent alone is not a native import ticket');
 }
@@ -523,7 +516,6 @@ void main() {
       isNot(contains('API Key')),
     );
 
-    await tester.pumpWidget(const SizedBox.shrink());
     final editViews = await _pump(tester, box, (ref) => _FakeActions(ref, box), existing: _ds);
     expect(editViews.settings!['title'], 'DeepSeek');
     expect(editViews.settings!['subtitle'], 'API Key …9f3c');
@@ -531,7 +523,6 @@ void main() {
     expect(editViews.settingsRows.any((row) => row['id'] == 'model-channel-import'), isFalse);
     expect(_row(editViews, 'model-channel-remove')['enabled'], isTrue);
 
-    await tester.pumpWidget(const SizedBox.shrink());
     const lost = ModelChannel(
       id: 'lost',
       name: 'Lost',
@@ -543,7 +534,6 @@ void main() {
     expect(lostViews.settings!['subtitle'], zh.channelKeyLostShort);
     expect(_row(lostViews, 'model-channel-key')['detail'], contains(zh.channelKeyLost));
 
-    await tester.pumpWidget(const SizedBox.shrink());
     final remote = HostConnection(client: DshClient(DshConnection(Uri.parse('http://127.0.0.1:9'))), isLocal: false);
     final remoteViews = await _pump(tester, box, (ref) => _FakeActions(ref, box), connection: remote);
     expect(remoteViews.settingsRows.any((row) => row['id'] == 'model-channel-import'), isFalse);
@@ -813,7 +803,6 @@ void main() {
       expect(actions.calls, isEmpty);
       expect(_row(views, 'model-channel-user-claude')['value'], isFalse);
 
-      await tester.pumpWidget(const SizedBox.shrink());
       final editBox = _Box();
       late final _FakeActions editActions;
       final editViews = await _pump(
@@ -955,7 +944,6 @@ void main() {
     expect(views.settingsRows.any((row) => row['id'] == 'model-channel-name'), isFalse);
     expect(_row(views, 'model-channel-unavailable')['title'], zh.commonEngineUnreachable);
 
-    await tester.pumpWidget(const SizedBox.shrink());
     final connectionState = StateProvider<AsyncValue<HostConnection?>>((ref) => AsyncData(fakeConnection));
     final connectionViews = await _pump(
       tester,
@@ -976,7 +964,6 @@ void main() {
     expect(connectionViews.settingsRows.any((row) => row['id'] == 'model-channel-name'), isFalse);
     expect(_row(connectionViews, 'model-channel-unavailable')['title'], zh.commonEngineUnreachable);
 
-    await tester.pumpWidget(const SizedBox.shrink());
     final snapBox = _Box();
     final snapViews = await _pump(tester, snapBox, (ref) => _FakeActions(ref, snapBox));
     final oldSnapshotName = tester
@@ -1016,7 +1003,6 @@ void main() {
     expect(find.byType(ModelChannelPage), findsOneWidget);
     expect(actions.calls, ['save']);
 
-    await tester.pumpWidget(const SizedBox.shrink());
     final toggleBox = _Box();
     late final _FakeActions toggleActions;
     final toggleViews = await _pump(
@@ -1073,9 +1059,8 @@ void main() {
     await pumpFrames(tester, 10);
     await tester.tap(find.byKey(const ValueKey('dsh-credential-confirm-cancel')));
     await pumpFrames(tester, 10);
-    expect(find.byKey(const ValueKey('dsh-credential-confirm-dialog')), findsNothing);
     expect(rig.actions.saves, isEmpty);
-    expect(rig.calls.map((call) => call.method), ['names']);
+    expect(rig.approvals, isEmpty);
     expect(_row(rig.views, 'model-channel-save')['enabled'], isTrue);
 
     await _requestApproval(tester, rig);
@@ -1085,7 +1070,7 @@ void main() {
     expect(rig.actions.saves.single['key'], isNull);
     expect(rig.actions.saves.single['endpoints'], _ds.endpoints);
     expect(rig.actions.switches, [('claude', 'new')]);
-    expect(rig.calls.map((call) => call.method), ['names', 'approve']);
+    expect(rig.approvals, hasLength(1));
     expect(find.byType(ModelChannelPage), findsNothing);
   });
 

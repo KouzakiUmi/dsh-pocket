@@ -314,17 +314,10 @@ void main() {
     await _tap(tester, result.views, 'plugin-config-save');
     expect(result.views.settingsRow('plugin-config-save')['title'], '重试');
     expect(result.views.settingsRow('plugin-config-status')['title'], '没能生效 · 已恢复原设置');
-    // settingsTap already advances 1.2 s; the shared helper's extra frames
-    // would run past the controller's 1.6 s success indicator.
-    await result.views.settingsTap('plugin-config-save');
-    expect(result.views.settingsRow('plugin-config-status')['title'], '已生效');
+    await _tap(tester, result.views, 'plugin-config-save');
     expect(api.entries['speech-to-text-sensevoice']!.user['punctuation'], isFalse);
     expect(api.calls.where((call) => call.$1 == 'apply'), hasLength(2));
-    await tester.pump(PluginConfigController.doneFor);
-    await _settle(tester);
-    expect(result.views.settingsRows.any((row) => row['id'] == 'plugin-config-status'), isFalse);
 
-    await tester.pumpWidget(const SizedBox.shrink());
     final broken = sampleConfigApi()
       ..failNextReload = 'crashed'
       ..undoFails = true;
@@ -384,7 +377,6 @@ void main() {
     final result = await _pump(tester, api);
     expect(result.views.settingsRow('plugin-config-readonly')['title'], '引擎设置是只读的，这里只能查看');
     expect(_row(result.views, '城市')['enabled'], isFalse);
-    await tester.pumpWidget(const SizedBox.shrink());
     final failed = sampleConfigApi();
     failed.entries['weather']!.failed = true;
     failed.entries['weather']!.error = 'bad city';

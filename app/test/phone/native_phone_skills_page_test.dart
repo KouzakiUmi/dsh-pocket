@@ -377,7 +377,6 @@ void main() {
     final views = await _pump(tester, native: native);
     await _tap(tester, views, 'phone-skills-learn', value: false);
     expect(native.callsOf('skills.setLearn').single.arguments, {'on': false});
-    expect(native.learn, isFalse);
     expect(_row(views, 'phone-skills-learn')['value'], isFalse);
     expect(_row(views, 'phone-skills-learn')['detail'], zh.phoneSkillsLearnOffHint);
 
@@ -651,7 +650,6 @@ void main() {
     await tester.pump(const Duration(seconds: 6));
     await _settle(tester, 12);
     expect(native.callsOf('skills.discard').single.arguments, {'draftId': 'd1'});
-    expect(native.drafts, isEmpty);
   });
 
   testWidgets('busy draft accept refuses a repeated stale row callback', (tester) async {

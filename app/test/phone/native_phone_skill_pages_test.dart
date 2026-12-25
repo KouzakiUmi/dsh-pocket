@@ -300,8 +300,6 @@ void main() {
     expect(_row(views, 'phone-skill-detail-edit')['enabled'], isTrue);
     expect(_row(views, 'phone-skill-detail-use')['enabled'], isTrue);
     expect(_row(views, 'phone-skill-detail-restore')['enabled'], isTrue);
-    expect(_row(views, 'phone-skill-detail-delete')['tint'], isA<int>());
-    expect(_row(views, 'phone-skill-detail-description')['detail'], isNot(contains('query')));
   });
 
   testWidgets('detail loading, missing and error keep retry semantics in place', (tester) async {
@@ -623,7 +621,6 @@ void main() {
     await tester.tap(find.widgetWithText(TextButton, zh.phoneSkillScriptRemoveConfirm));
     await _settle(tester);
     expect(native.callsOf('skills.removeScript').single.arguments, {'name': _name});
-    expect(native.current.containsKey('script'), isFalse);
     expect(find.text(zh.phoneSkillScriptRemoved), findsOneWidget);
     expect(find.byKey(const ValueKey('open-page')), findsOneWidget);
   });

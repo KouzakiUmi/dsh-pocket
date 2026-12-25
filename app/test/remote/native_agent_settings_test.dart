@@ -254,14 +254,12 @@ void main() {
     final pending = Completer<AgentBackendsSnapshot?>();
     final loading = await _pump(tester, backends: () => pending.future);
     expect(loading.views.settingsRow('agent-settings-loading')['title'], zh.agentBackendDetecting);
-    await tester.pumpWidget(const SizedBox.shrink());
 
     final gone = await _pump(
       tester,
       backends: () async => const AgentBackendsSnapshot(backends: [], live: []),
     );
     expect(gone.views.settingsRow('agent-settings-gone')['title'], zh.agentSettingsGone);
-    await tester.pumpWidget(const SizedBox.shrink());
 
     var fails = true;
     final errored = await _pump(
@@ -276,7 +274,6 @@ void main() {
     await errored.views.settingsTap('agent-settings-retry');
     await _settle(tester);
     expect(errored.views.settingsRow('agent-settings-use')['title'], zh.agentsUse);
-    await tester.pumpWidget(const SizedBox.shrink());
 
     final offline = await _pump(tester, connectionOverride: null, backends: () async => null);
     offline.container.read(offline.connection.notifier).state = const AsyncData<HostConnection?>(null);
@@ -337,14 +334,12 @@ void main() {
     await rig.views.settingsTap('agent-settings-enabled', value: true);
     await _settle(tester);
     expect(rig.container.read(disabledAgentBackendsProvider).value, isEmpty);
-    await tester.pumpWidget(const SizedBox.shrink());
 
     final failing = await _pump(tester, failingAvailability: true);
     await failing.views.settingsTap('agent-settings-enabled', value: false);
     await _settle(tester);
     expect(find.text(zh.commonSaveFailedRetry), findsOneWidget);
     expect(failing.views.settingsRow('agent-settings-enabled')['value'], isTrue);
-    await tester.pumpWidget(const SizedBox.shrink());
 
     var fails = false;
     final checking = await _pump(
@@ -517,7 +512,6 @@ void main() {
     await stale.views.settingsTap('agent-settings-update');
     await _settle(tester, 16);
     expect(installs, ['claude']);
-    await tester.pumpWidget(const SizedBox.shrink());
 
     final pi = await _pump(
       tester,
@@ -552,7 +546,6 @@ void main() {
     expect(find.byType(AgentInventoryPage), findsOneWidget);
     Navigator.of(tester.element(find.byType(AgentInventoryPage))).pop();
     await _settle(tester, 16);
-    await tester.pumpWidget(const SizedBox.shrink());
 
     final custom = await _pump(
       tester,
@@ -566,7 +559,6 @@ void main() {
     expect(find.byType(AgentCustomAgentsPage), findsOneWidget);
     Navigator.of(tester.element(find.byType(AgentCustomAgentsPage))).pop();
     await _settle(tester, 16);
-    await tester.pumpWidget(const SizedBox.shrink());
 
     final channels = await _pump(
       tester,
@@ -740,7 +732,6 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('native-settings-page-retry')));
     await _settle(tester);
     expect(retry.views.settings!['title'], 'Claude Agent');
-    await tester.pumpWidget(const SizedBox.shrink());
 
     final cancel = await _pump(tester, failSettings: true, pushRoute: true);
     await tester.tap(find.text(zh.commonCancel));

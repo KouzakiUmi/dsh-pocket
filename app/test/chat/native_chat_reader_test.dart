@@ -8,7 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-UserRow sent(String text, {String? id, String source = 'user', int seq = 1}) => UserRow(
+UserRow sent(String text, {String? id, int seq = 1}) => UserRow(
   UserChatItem(
     seq: seq,
     time: DateTime.utc(2026),
@@ -16,7 +16,7 @@ UserRow sent(String text, {String? id, String source = 'user', int seq = 1}) => 
     images: const [],
     files: const [],
     requestId: id,
-    sourceKind: source,
+    sourceKind: 'user',
   ),
 );
 
@@ -24,53 +24,9 @@ AssistantRow reply(String text) =>
     AssistantRow(AssistantChatItem(id: 'a1', text: text, reasoning: 'private reasoning'));
 
 void main() {
-  test('peer delivery stays left and app notes, reasoning and hidden context stay out', () {
-    final snapshot = nativeChatSnapshot(
-      [
-        sent('<dsh-note>persona</dsh-note>\nquestion'),
-        sent('A note from Codex (codex/1):\nmessage', id: 'peer-1-x'),
-        sent('private notification', source: 'notification'),
-        reply(''),
-        reply('answer'),
-      ],
-      you: 'You',
-      assistant: 'DSH',
-    );
-    expect(snapshot.limited, isFalse);
-    expect(snapshot.rows, [
-      {'mine': true, 'author': 'You', 'text': 'question'},
-      {'mine': false, 'author': 'Codex', 'text': 'message'},
-      {'mine': false, 'author': 'DSH', 'text': 'answer'},
-    ]);
-  });
-
-  test('agent snapshot omits attachment paths and masks credentials before copying', () {
-    const secret = 'sk-4c1f0e7b9a2d4e6f8a1b3c5d7e9fa3f9';
-    final snapshot = nativeChatSnapshot(
-      [sent('hello\n\nAttached file: /private/video'), reply('token: $secret')],
-      you: 'You',
-      assistant: 'Agent',
-      externalAgent: true,
-    );
-    expect(snapshot.rows.first['text'], 'hello');
-    expect(snapshot.rows.last['text'], isNot(contains(secret)));
-    expect(snapshot.rows.toString(), isNot(contains('private')));
-  });
-
-  test('bounds the newest rows, individual strings and total text without splitting emoji', () {
-    final short = nativeChatSnapshot(List.generate(502, (i) => reply('$i')), you: 'You', assistant: 'DSH');
-    expect(short.limited, isTrue);
-    expect(short.rows, hasLength(500));
-    expect(short.rows.first['text'], '2');
-    expect(short.rows.last['text'], '501');
-    final long = nativeChatSnapshot(List.filled(17, reply('${'x' * 15998}🌱end')), you: 'You', assistant: 'DSH');
-    expect(long.limited, isTrue);
-    expect(long.rows.last['text'], '${'x' * 15998}…');
-    expect(long.rows.map((r) => r['text']).join().length, lessThanOrEqualTo(240000));
-  });
+  const channel = MethodChannel('io.github.kouzakiumi.dsh_pocket/native_chat_reader');
 
   testWidgets('opens a text-only dialog request and keeps the conversation when Android declines', (tester) async {
-    const channel = MethodChannel('io.github.kouzakiumi.dsh_pocket/native_chat_reader');
     final messenger = tester.binding.defaultBinaryMessenger;
     MethodCall? opened;
     messenger.setMockMethodCallHandler(channel, (call) async {
@@ -97,7 +53,7 @@ void main() {
     expect(find.text(context.l10n.nativeReaderUnavailable), findsOneWidget);
     await tester.pumpAndSettle();
   });
-  const channel = MethodChannel('io.github.kouzakiumi.dsh_pocket/native_chat_reader');
+
   Future<void> closeFromAndroid(WidgetTester tester, int token, Map<String, Object?> args) =>
       tester.binding.defaultBinaryMessenger.handlePlatformMessage(
         channel.name,

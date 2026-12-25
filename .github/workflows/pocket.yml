@@ -118,8 +118,7 @@ jobs:
             test/chat/native_image_placeholder_test.dart test/chat/chat_scroll_notification_phase_test.dart
             test/chat/native_message_body_test.dart test/chat/native_message_links_test.dart test/hive/hive_foreground_test.dart
             test/hive/hive_session_model_test.dart
-            test/hive/hive_page_test.dart test/shell/quick_panel_test.dart test/shell/home_shell_perf_test.dart \
-            test/shell/quick_panel_test.dart test/shell/home_shell_perf_test.dart \
+            test/hive/hive_page_test.dart test/shell/quick_panel_test.dart test/shell/home_shell_perf_test.dart
             test/chat/agent_stream_rebuild_test.dart
             test/chat/native_process_row_test.dart test/chat/disclosure_column_test.dart test/chat/native_dsh_model_sheet_test.dart
             test/chat/native_trajectory_test.dart test/chat/native_step_detail_test.dart test/chat/run_info_test.dart test/chat/trajectory_header_geometry_test.dart
@@ -506,22 +505,10 @@ jobs:
           python3 -I tooling/test_pocket_github_cli.py
           python3 -I tooling/test_pocket_plugins.py
           python3 tooling/test_apk_delta.py
-          python3 tooling/test_pocket_delta_release.py
           bash tooling/build-pocket.sh prepare
           bash tooling/build-pocket.sh assemble
           bash tooling/build-pocket.sh test
-      - name: Test Pocket update and whole APK fallback
-        working-directory: app
-        run: |
-          # These controller tests don't compare font metrics. Use the bundled
-          # variable Noto font for the suite's three test font aliases.
-          export DSH_TEST_FONT_DIR="$RUNNER_TEMP/pocket-update-test-fonts"
-          mkdir -p "$DSH_TEST_FONT_DIR"
-          for weight in Light Regular Bold; do
-            cp assets/fonts/NotoSansSC-VF.ttf "$DSH_TEST_FONT_DIR/NotoSansCJK-$weight.ttc"
-          done
-          flutter test --no-pub --dart-define=DSH_ROOT_RELEASE=true test/update/public_apk_release_test.dart
-          flutter test --no-pub test/update/update_delta_test.dart
+      # The required verify job already runs both update modes and the delta release tests.
       - name: Archive exact upstream plugin pins for this APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

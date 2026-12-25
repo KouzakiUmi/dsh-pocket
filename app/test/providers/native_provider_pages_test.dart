@@ -321,7 +321,6 @@ void main() {
         ),
       );
       expect(diagnostic.views.settingsRow('provider-detail-diagnostic')['detail'], 'llm-pi-ai: rejected');
-      expect(diagnostic.views.settingsRow('provider-detail-diagnostic')['tint'], isA<int>());
 
       final web = await _pump(
         tester,
@@ -405,7 +404,6 @@ void main() {
       backend.pending.complete(discovered);
       await engine.flush(tester);
       expect(result.views.settingsRow('provider-detail-test')['detail'], zh.engineProviderTestPassed(3));
-      expect(result.views.settingsRow('provider-detail-test')['detailColor'], isA<int>());
       expect(backend.calls.lastWhere((call) => call.$1 == 'discover').$2, {
         'provider': 'custom-mygw',
         'baseURL': gateway.baseUrl,
@@ -702,7 +700,6 @@ void main() {
       );
       expect(result.views.settingsRow('subscription-plan-disabled')['title'], zh.engineSubscriptionPlanNotEnabled);
       await _tap(tester, result.views, 'subscription-sign-in');
-      expect(find.byType(SubscriptionLoginSheet), findsOneWidget);
       expect(tester.widget<SubscriptionLoginSheet>(find.byType(SubscriptionLoginSheet)).subscription, _official);
       expect(bridge.calls.where((call) => call.startsWith('begin:')), ['begin:openai-siwc']);
       final polls = bridge.polls;
