@@ -138,9 +138,9 @@ internal class ChatHostModel : ViewModel() {
 
     fun refresh() = directory { null }
 
-    fun create(workspaceId: String?, onMissing: (String) -> Unit) = directory {
+    fun create(workspaceId: String?, stillSelected: () -> Boolean = { true }, onMissing: (String) -> Unit) = directory {
         val original = selection
-        createInWorkspace(workspaceId, onMissing) { id, cwd ->
+        createInWorkspace(workspaceId, onMissing, stillSelected) { id, cwd ->
             check(visible && host?.directory === this && original === selection)
             createSession(workspaceId = id, cwd = cwd)
         }.sessionId
@@ -373,6 +373,7 @@ private const val LOCAL_WORKSPACE = "/root/workspace"
 internal suspend fun createInWorkspace(
     workspaceId: String?,
     onMissing: (String) -> Unit,
+    stillSelected: () -> Boolean = { true },
     create: suspend (workspaceId: String?, cwd: String?) -> SessionCreated,
 ): SessionCreated {
     currentCoroutineContext().ensureActive()
@@ -382,9 +383,11 @@ internal suspend fun createInWorkspace(
     } catch (failure: DshRemoteException) {
         if (failure.code != "workspace/not-found") throw failure
         currentCoroutineContext().ensureActive()
+        // The user picked another workspace while this create was in flight: do not open a default chat.
+        if (!stillSelected()) throw failure
         val created = create(null, LOCAL_WORKSPACE)
         currentCoroutineContext().ensureActive()
-        onMissing(workspaceId)
+        if (stillSelected()) onMissing(workspaceId)
         return created
     }
 }

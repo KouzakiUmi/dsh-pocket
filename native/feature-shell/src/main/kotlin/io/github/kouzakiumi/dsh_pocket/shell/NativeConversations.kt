@@ -158,7 +158,7 @@ private fun ChatListContent(model: ChatHostModel, strings: L10n, onSettings: () 
         val workspace = model.workspace
         val chat = model.selection
         val shell = rememberChatHomeShellState()
-        fun createChat(workspaceId: String?) = model.create(workspaceId) { missing ->
+        fun createChat(workspaceId: String?) = model.create(workspaceId, { shell.workspaceId == workspaceId }) { missing ->
             if (shell.workspaceId == missing) shell.workspaceId = null
         }
         var editing by remember { mutableStateOf<SessionSummary?>(null) }
