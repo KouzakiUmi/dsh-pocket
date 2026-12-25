@@ -123,7 +123,10 @@ class _Box {
 
   void active(String backend, String? id) {
     state = ModelChannels(
-      channels: state.channels,
+      channels: [
+        for (final channel in state.channels)
+          _copy(channel, uses: {...channel.uses.where((entry) => entry != backend), if (channel.id == id) backend}),
+      ],
       targets: [
         for (final target in state.targets)
           if (target.backend == backend)
@@ -817,6 +820,7 @@ void main() {
     await pumpFrames(tester, 12);
     await switching;
     expect(actions.switches, isEmpty);
+    expect(box.state.usedBy('claude')?.id, _ds.id);
     expect(_row(views, 'model-channel-user-claude')['value'], isFalse);
     final secondSwitch = views.settingsTap('model-channel-user-claude');
     await pumpFrames(tester, 12);
@@ -824,6 +828,8 @@ void main() {
     await pumpFrames(tester, 16);
     await secondSwitch;
     expect(actions.switches, [('claude', 'relay')]);
+    expect(box.state.channels.singleWhere((entry) => entry.id == _ds.id).uses, isNot(contains('claude')));
+    expect(box.state.channels.singleWhere((entry) => entry.id == _custom.id).uses, containsAll(['claude', 'acp:pi']));
     expect(_row(views, 'model-channel-user-claude')['value'], isTrue);
   });
 
@@ -1014,18 +1020,17 @@ void main() {
     const ticket = '0123456789abcdef0123456789abcdef';
     final box = _Box();
     late final _FakeActions actions;
-    var changeHostDuringApprove = false;
-    final host = _Host(HostRef.local);
+    _Host? changeHostDuringApprove;
     final approved = <Map>[];
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
       if (call.method == 'names') return ['WORK_API_KEY'];
       expect(call.method, 'approve');
       approved.add(Map<String, Object?>.from(call.arguments as Map));
-      if (changeHostDuringApprove) host.switchTo(const HostRef.ssh('other'));
+      changeHostDuringApprove?.switchTo(const HostRef.ssh('other'));
       return ticket;
     });
     addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
-    final views = await _pump(tester, box, (ref) => actions = _FakeActions(ref, box), host: host, forBackend: 'claude');
+    final views = await _pump(tester, box, (ref) => actions = _FakeActions(ref, box), forBackend: 'claude');
     await views.settingsTap('model-channel-import');
     await pumpFrames(tester, 10);
     await tester.tap(find.byKey(const ValueKey('dsh-credential-ref-WORK_API_KEY')));
@@ -1040,6 +1045,7 @@ void main() {
     await pumpFrames(tester, 10);
     await tester.tap(find.byKey(const ValueKey('dsh-credential-confirm-cancel')));
     await pumpFrames(tester, 10);
+    expect(find.byKey(const ValueKey('dsh-credential-confirm-dialog')), findsNothing);
     expect(actions.saves, isEmpty);
     expect(approved, isEmpty);
     await views.settingsTap('model-channel-save');
@@ -1055,12 +1061,12 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     final nextBox = _Box();
     late final _FakeActions nextActions;
-    changeHostDuringApprove = true;
+    changeHostDuringApprove = _Host(HostRef.local);
     final nextViews = await _pump(
       tester,
       nextBox,
       (ref) => nextActions = _FakeActions(ref, nextBox),
-      host: host,
+      host: changeHostDuringApprove,
       forBackend: 'claude',
     );
     await nextViews.settingsTap('model-channel-import');
@@ -1074,6 +1080,7 @@ void main() {
     await pumpFrames(tester, 10);
     await tester.tap(find.byKey(const ValueKey('dsh-credential-confirm-ok')));
     await pumpFrames(tester, 20);
+    expect(approved, hasLength(2));
     expect(nextActions.saves, isEmpty);
     expect(find.byType(ModelChannelPage), findsOneWidget);
     expect(_row(nextViews, 'model-channel-unavailable')['title'], zh.commonEngineUnreachable);

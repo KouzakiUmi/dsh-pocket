@@ -110,7 +110,7 @@ void main() {
       ),
     );
     await pumpFrames(tester);
-    return ProviderScope.containerOf(tester.element(find.byType(AgentSettingsPage)));
+    return ProviderScope.containerOf(tester.element(find.byType(AgentSettingsPage)), listen: false);
   }
 
   MethodChannel Function() mockNativePicker(WidgetTester tester, List<Map> renders) {
@@ -192,10 +192,14 @@ void main() {
     await openModel(tester);
     await tester.pumpAndSettle();
     expect(renders.last['models'].single['id'], 'dsh-go-first/same');
+    final stalePick = tester.widget<SessionModelPicker>(find.byType(SessionModelPicker)).onPick!;
     current = source('second');
     container.invalidate(modelChannelsProvider);
     await tester.pumpAndSettle();
     expect(renders.last['models'].single['id'], 'dsh-go-second/same');
+    stalePick('dsh-go-first/same');
+    await tester.pumpAndSettle();
+    expect(container.read(agentChatDefaultsProvider('acp:pi')).model, isNull);
     expect(find.byType(SessionModelPicker), findsOneWidget);
     final channel = getChannel();
     await bus.handlePlatformMessage(

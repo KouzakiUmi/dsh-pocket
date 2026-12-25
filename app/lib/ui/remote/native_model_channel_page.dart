@@ -333,9 +333,9 @@ class _NativeModelChannelPageState extends ConsumerState<NativeModelChannelPage>
   }
 
   bool _routeOwns(_RouteTicket ticket) {
+    if (!mounted) return false;
     final live = ref.read(readListLiveConnectionProvider);
-    return mounted &&
-        !_sourceLost &&
+    return !_sourceLost &&
         ticket.generation == _generation &&
         identical(ticket.route, _route) &&
         identical(_route, ModalRoute.of(context)) &&
@@ -377,7 +377,7 @@ class _NativeModelChannelPageState extends ConsumerState<NativeModelChannelPage>
 
   bool _actionOwns(_FormTicket ticket) => _baseOwns(ticket) && !_busyAny && _route?.isCurrent == true;
 
-  bool _saveOwns(_FormTicket ticket, {Route<dynamic>? returningFrom}) =>
+  bool _saveOwns(_FormTicket ticket) =>
       _routeOwns(ticket.route) &&
       _revision == ticket.revision &&
       _draft.signature() == ticket.signature &&
@@ -392,10 +392,7 @@ class _NativeModelChannelPageState extends ConsumerState<NativeModelChannelPage>
       !_probing &&
       _pasteToken == null &&
       !_overlayOpen &&
-      // A confirmation future can resume while its own dialog is still the
-      // current route during the pop animation. That route is part of this
-      // save's overlay ownership; an unrelated covering route is not.
-      (returningFrom?.isCurrent == true || _route?.isCurrent == true);
+      _route?.isCurrent == true;
 
   bool _toggleOwns(_FormTicket ticket, Object token) =>
       _routeOwns(ticket.route) &&
@@ -436,7 +433,12 @@ class _NativeModelChannelPageState extends ConsumerState<NativeModelChannelPage>
 
   void _endOverlay(int overlay) {
     if (!mounted || overlay != _overlay) return;
-    setState(() => _overlayOpen = false);
+    setState(() {
+      // The pop future can finish before didChangeDependencies sees the
+      // return. Do not retire our own in-flight toggle on that next frame.
+      _routeCurrent = _route?.isCurrent == true;
+      _overlayOpen = false;
+    });
   }
 
   void _editDraft(VoidCallback change) => _draft.edit(change);
@@ -1234,7 +1236,6 @@ class _NativeModelChannelPageState extends ConsumerState<NativeModelChannelPage>
     operation = _ticket();
     final staged = {..._staged};
     var closed = false;
-    Route<dynamic>? confirmationRoute;
     try {
       String? importTicket;
       if (credential != null) {
@@ -1276,16 +1277,23 @@ class _NativeModelChannelPageState extends ConsumerState<NativeModelChannelPage>
         final signature = _draft.signature();
         final overlay = _beginOverlay();
         operation = _ticket();
-        final approved = await confirmDshCredential(
-          context,
-          ref: credential,
-          endpoints: endpoints,
-          agents: staged.map(_labelOf).toList(),
-          onRoute: (route) => confirmationRoute = route,
-        );
-        if (!mounted) return;
-        _endOverlay(overlay);
-        if (!_saveOwns(operation, returningFrom: confirmationRoute) || overlay != _overlay) return;
+        ModalRoute<dynamic>? confirmationRoute;
+        final bool approved;
+        try {
+          approved = await confirmDshCredential(
+            context,
+            ref: credential,
+            endpoints: endpoints,
+            agents: staged.map(_labelOf).toList(),
+            onRoute: (route) => confirmationRoute = route,
+          );
+          // Keep ownership through the exit transition. Only the original
+          // form, now visible again, may request a single-use import ticket.
+          await confirmationRoute?.completed;
+        } finally {
+          _endOverlay(overlay);
+        }
+        if (!_saveOwns(operation) || overlay != _overlay) return;
         if (!approved) {
           setState(() => _saving = false);
           return;
@@ -1404,7 +1412,7 @@ class _NativeModelChannelPageState extends ConsumerState<NativeModelChannelPage>
     } finally {
       // A successful save is about to close only its own route. A retired or
       // late result never clears a replacement form's busy state.
-      if (!closed && mounted && _saveOwns(operation, returningFrom: confirmationRoute)) {
+      if (!closed && mounted && _saveOwns(operation)) {
         setState(() => _saving = false);
       }
     }
