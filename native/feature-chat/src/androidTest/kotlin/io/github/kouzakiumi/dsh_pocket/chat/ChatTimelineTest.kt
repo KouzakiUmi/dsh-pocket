@@ -1,0 +1,303 @@
+package io.github.kouzakiumi.dsh_pocket.chat
+
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
+import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.FileAttachment
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
+import io.github.kouzakiumi.dsh_pocket.nativeclient.NoticeChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
+import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+class ChatTimelineTest {
+    @get:Rule
+    val rule = createComposeRule()
+
+    @Test fun rendersMessageTypesAndInvokesCallbacks() {
+        var edits = 0
+        var forks = 0
+        var quotes = 0
+        var tools = 0
+        var notices = 0
+        var images = 0
+        var files = 0
+        val items = listOf(
+            UserChatItem(
+                seq = 1,
+                time = 0,
+                text = "question",
+                images = listOf(ImageAttachment(attachmentId = "img", mediaType = "image/png")),
+                files = listOf(FileAttachment(name = "a.txt", bytes = 12)),
+            ),
+            AssistantChatItem(id = "a2", text = "answer", reasoning = "thinking", seq = 2, streaming = true),
+            ToolChatItem(callId = "c3", name = "bash", arguments = """{"command":"pwd"}""", status = ToolStatus.RUNNING),
+            NoticeChatItem(seq = 4, kind = "retry", text = "notice"),
+        )
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatTimeline(
+                    items = items,
+                    labels = labels(),
+                    onEdit = { edits++ },
+                    onFork = { forks++ },
+                    onQuote = { quotes++ },
+                    onTool = { tools++ },
+                    onNotice = { notices++ },
+                    onImageAttachment = { images++ },
+                    onFileAttachment = { files++ },
+                )
+            }
+        }
+
+        rule.onNodeWithText("question").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Image").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("File").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("answer").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("thinking").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("bash").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("notice").performScrollTo().assertIsDisplayed()
+
+        rule.onNodeWithTag("$TIMELINE_ITEM_TAG-u1-edit").performScrollTo().performClick()
+        rule.onNodeWithTag("$TIMELINE_ITEM_TAG-a2-fork").performScrollTo().performClick()
+        rule.onNodeWithTag("$TIMELINE_ITEM_TAG-u1-quote").performScrollTo().performClick()
+        rule.onNodeWithTag("$TIMELINE_ITEM_TAG-tc3-tool").performScrollTo().performClick()
+        rule.onNodeWithTag("$TIMELINE_ITEM_TAG-n4-notice").performScrollTo().performClick()
+        rule.onNodeWithText("Image").performScrollTo().performClick()
+        rule.onNodeWithText("File").performScrollTo().performClick()
+
+        assertEquals(1, edits)
+        assertEquals(1, forks)
+        assertEquals(1, quotes)
+        assertEquals(1, tools)
+        assertEquals(1, notices)
+        assertEquals(1, images)
+        assertEquals(1, files)
+    }
+
+    @Test fun rendersFileChangeCardAndInvokesCallback() {
+        var opened: ChatFileChange? = null
+        val change = chatFileChanges(
+            ToolChatItem(
+                callId = "edit",
+                name = "edit",
+                arguments = """{"file_path":"src/Main.kt","old_string":"a","new_string":"b"}""",
+                status = ToolStatus.SUCCEEDED,
+            ),
+        ).single()
+        val item = ToolChatItem(
+            callId = "edit",
+            name = "edit",
+            arguments = """{"file_path":"src/Main.kt","old_string":"a","new_string":"b"}""",
+            status = ToolStatus.SUCCEEDED,
+        )
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatTimeline(items = listOf(item), labels = labels(), onFileChange = { opened = it })
+            }
+        }
+        rule.onNodeWithText("src/Main.kt").assertIsDisplayed()
+        rule.onNodeWithTag("$TIMELINE_ITEM_TAG-tedit-file-0-${change.path.hashCode()}").performClick()
+        assertEquals(change.path, opened?.path)
+    }
+
+    @Test fun streamingUpdateKeepsStableKeyAndFollowsBottom() {
+        val items = mutableStateOf(
+            (1..30).map { index ->
+                AssistantChatItem(id = "a$index", text = "tail $index", reasoning = "", seq = index)
+            },
+        )
+        lateinit var timelineState: ChatTimelineState
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                timelineState = rememberChatTimelineState()
+                ChatTimeline(items = items.value, labels = labels(), state = timelineState)
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText("tail 30").assertIsDisplayed()
+        assertTrue(timelineState.pinned)
+
+        rule.runOnIdle {
+            items.value = items.value.dropLast(1) + AssistantChatItem(
+                id = "a30",
+                text = "tail updated",
+                reasoning = "",
+                seq = 30,
+            )
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("$TIMELINE_ITEM_TAG-a30").assertIsDisplayed()
+        rule.onNodeWithText("tail updated").assertIsDisplayed()
+        assertTrue(timelineState.pinned)
+    }
+
+    @Test fun userDragUnpinsUntilReaderReturnsToBottom() {
+        val items = (1..40).map { index ->
+            UserChatItem(seq = index, time = 0, text = "row $index", images = emptyList(), files = emptyList())
+        }
+        lateinit var timelineState: ChatTimelineState
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                timelineState = rememberChatTimelineState()
+                ChatTimeline(items = items, labels = labels(), state = timelineState)
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag(TIMELINE_TAG).performTouchInput { swipeUp() }
+        rule.waitForIdle()
+        assertFalse(timelineState.pinned)
+
+        var attempts = 0
+        while (timelineState.listState.canScrollForward && attempts < 10) {
+            rule.onNodeWithTag(TIMELINE_TAG).performTouchInput { swipeDown() }
+            rule.waitForIdle()
+            attempts++
+        }
+        assertFalse(timelineState.listState.canScrollForward)
+        assertTrue(timelineState.pinned)
+    }
+
+    @Test fun prependRestoresAnchorWithScrollOffsetSign() {
+        val items = (1..40).map { index ->
+            AssistantChatItem(id = "a$index", text = "row $index", reasoning = "", seq = index)
+        }
+        var visible by mutableStateOf(items)
+        lateinit var timelineState: ChatTimelineState
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                timelineState = rememberChatTimelineState()
+                ChatTimeline(items = visible, labels = labels(), state = timelineState)
+            }
+        }
+        rule.waitForIdle()
+        rule.runOnIdle {
+            CoroutineScope(Dispatchers.Main).launch {
+                timelineState.listState.requestScrollToItem(index = 10, scrollOffset = 64)
+            }
+        }
+        rule.waitUntil {
+            timelineState.listState.firstVisibleItemIndex == 10 &&
+                timelineState.listState.firstVisibleItemScrollOffset > 0
+        }
+        rule.runOnIdle { timelineState.onUserScroll() }
+        assertFalse(timelineState.pinned)
+        val anchorKey = timelineState.listState.layoutInfo.visibleItemsInfo
+            .firstOrNull { it.index == timelineState.listState.firstVisibleItemIndex }?.key
+        val anchorOffset = timelineState.listState.firstVisibleItemScrollOffset
+
+        rule.runOnIdle { visible = (0..4).map { AssistantChatItem(id = "a$it", text = "row $it", reasoning = "", seq = it) } + items }
+        rule.waitForIdle()
+        rule.waitUntil {
+            timelineState.listState.layoutInfo.visibleItemsInfo
+                .firstOrNull { it.index == timelineState.listState.firstVisibleItemIndex }?.key == anchorKey
+        }
+        assertEquals(anchorOffset, timelineState.listState.firstVisibleItemScrollOffset)
+    }
+
+    @Test fun programmaticHistoryScrollUnpins() {
+        val items = (1..40).map { AssistantChatItem(id = "a$it", text = "row $it", reasoning = "", seq = it) }
+        lateinit var timelineState: ChatTimelineState
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                timelineState = rememberChatTimelineState()
+                ChatTimeline(items = items, labels = labels(), state = timelineState)
+            }
+        }
+        rule.waitForIdle()
+        rule.runOnIdle {
+            CoroutineScope(Dispatchers.Main).launch {
+                timelineState.listState.requestScrollToItem(index = 10, scrollOffset = 64)
+            }
+        }
+        rule.waitUntil {
+            timelineState.listState.firstVisibleItemIndex == 10 &&
+                timelineState.listState.firstVisibleItemScrollOffset > 0 &&
+                !timelineState.pinned
+        }
+        assertFalse(timelineState.pinned)
+    }
+
+    @Test fun emptyReloadPinsReplacementSession() {
+        var visible by mutableStateOf(emptyList<AssistantChatItem>())
+        lateinit var timelineState: ChatTimelineState
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                timelineState = rememberChatTimelineState()
+                ChatTimeline(items = visible, labels = labels(), state = timelineState)
+            }
+        }
+        rule.runOnIdle {
+            visible = (1..30).map { AssistantChatItem(id = "old$it", text = "old $it", reasoning = "", seq = it) }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag(TIMELINE_TAG).performTouchInput { swipeUp() }
+        rule.waitForIdle()
+        assertFalse(timelineState.pinned)
+
+        rule.runOnIdle { visible = emptyList() }
+        rule.waitForIdle()
+        rule.runOnIdle {
+            visible = (1..10).map { AssistantChatItem(id = "new$it", text = "new $it", reasoning = "", seq = it) }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithText("new 10").assertIsDisplayed()
+        assertTrue(timelineState.pinned)
+    }
+
+    @Test fun initialPinningReachesEndOfTallLastRow() {
+        val tall = (1..200).joinToString("\n") { "line $it" }
+        val items = listOf(
+            AssistantChatItem(id = "a1", text = "short", reasoning = "", seq = 1),
+            UserChatItem(seq = 2, time = 0, text = tall, images = emptyList(), files = emptyList()),
+        )
+        lateinit var timelineState: ChatTimelineState
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                timelineState = rememberChatTimelineState()
+                ChatTimeline(items = items, labels = labels(), state = timelineState)
+            }
+        }
+        rule.waitForIdle()
+        assertFalse(timelineState.listState.canScrollForward)
+        assertTrue(timelineState.pinned)
+    }
+
+    private fun labels(): ChatTimelineLabels = ChatTimelineLabels(
+        fork = "Fork",
+        edit = "Edit",
+        quote = "Quote",
+        thinking = "Thinking",
+        tool = "Tool",
+        notice = "Notice",
+        process = "Process",
+        changedFiles = "Changed files",
+        created = "Created",
+        modified = "Modified",
+        deleted = "Deleted",
+        image = "Image",
+        file = "File",
+        attachment = "Attachment",
+        streaming = "Streaming",
+        expand = "Expand",
+        collapse = "Collapse",
+        toolStatus = ToolStatus.values().associateWith { it.name },
+    )
+}
