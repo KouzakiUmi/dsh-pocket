@@ -264,7 +264,7 @@ class WorkspaceFeedTest {
         val result = async { runCatching { workspaceFeedWithResubscribeDelay(carrier, 5L).toList() } }
 
         try {
-            withTimeout(TEST_TIMEOUT_MS) { result.await() }
+            withTimeout(TEST_TIMEOUT_MS) { result.await().getOrThrow() }
             fail("expected the HTTP refusal")
         } catch (error: DshHttpException) {
             assertSame(refusal, error)
