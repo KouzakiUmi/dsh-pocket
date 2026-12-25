@@ -21,7 +21,7 @@ SUITES = {
         "feature-hive": ("HiveCanvasLayoutTest", "HiveRoomModelTest", "HiveWatchClientTest"),
         "feature-shell": ("ChatHostModelTest",),
         "feature-settings": ("SessionLibraryLogicTest", "PluginSettingsLogicTest", "McpSettingsLogicTest"),
-        "feature-agent": ("AgentTimelineTest", "AgentControllerTest",),
+        "feature-agent": ("AgentTimelineTest", "AgentControllerTest", "AgentControlsTest"),
         "smoke": ("NativeMainActivityTest",),
     }),
     "device": ("outputs/androidTest-results/connected", {

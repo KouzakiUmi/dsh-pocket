@@ -79,6 +79,7 @@ fun AgentRoute(carrier: DshCarrier, strings: L10n, onBack: () -> Unit) {
 }
 
 private fun AgentController.actions(onBack: () -> Unit) = AgentScreenActions(
+    controls = this.controlActions(),
     onBack = onBack,
     onRefresh = this::refresh,
     onNew = this::startNew,
