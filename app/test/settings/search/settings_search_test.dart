@@ -96,7 +96,7 @@ void main() {
       expect(index.search('First').single.synonym, 'First');
     });
 
-    test('iOS search keeps the available PiP setting and filters unsupported renderer controls', () {
+    test('iOS search filters unsupported renderer controls and keeps slim-mode aliases', () {
       List<String?> ids(String query) => [
         for (final hit in searchSettings(
           query,
@@ -109,8 +109,11 @@ void main() {
         ))
           hit.spot?.id,
       ];
-      for (final query in ['桌面宠物', '悬浮窗里显示', '酒馆', '创意工坊', '伙伴小屋']) {
+      for (final query in ['桌面宠物', '悬浮窗里显示']) {
         expect(ids(query), isEmpty, reason: query);
+      }
+      for (final query in ['酒馆', '创意工坊', '伙伴小屋']) {
+        expect(ids(query), ['slim-mode'], reason: query);
       }
     });
 
@@ -210,8 +213,11 @@ void main() {
       expect(ids, contains(Spots.webSearchKey.id));
     });
 
-    test('removed entertainment settings are not searchable', () {
-      for (final query in ['宠物', 'pets', '酒馆', 'tavern', '创意工坊', 'workshop', '伙伴小屋', 'companion', '鲸屿']) {
+    test('removed entertainment pages stay gone while legacy names map to slim-mode', () {
+      for (final query in ['宠物', '酒馆', 'tavern', '创意工坊', 'workshop', '伙伴小屋', 'companion']) {
+        expect(_ids(query), ['slim-mode'], reason: query);
+      }
+      for (final query in ['pets', '鲸屿']) {
         expect(_ids(query), isEmpty, reason: query);
       }
     });

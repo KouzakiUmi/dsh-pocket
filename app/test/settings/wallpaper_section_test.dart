@@ -399,6 +399,10 @@ Future<void> settle(WidgetTester tester) async {
 }
 
 Future<void> scrollToWallpaper(WidgetTester tester) async {
-  await tester.scrollUntilVisible(find.byKey(const ValueKey('wallpaper-preview')), 200);
+  await tester.scrollUntilVisible(
+    find.byKey(const ValueKey('wallpaper-preview')),
+    200,
+    scrollable: find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first,
+  );
   await settle(tester);
 }

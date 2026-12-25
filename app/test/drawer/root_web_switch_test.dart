@@ -49,7 +49,7 @@ void main() {
     await tester.pumpAndSettle();
     final shortcut = find.byKey(const ValueKey('drawer-web-switch'));
     if (!workOnly) {
-      expect(find.byType(ModeKey), findsOneWidget);
+      expect(find.byType(ModeKey), findsNothing);
       expect(shortcut, findsNothing);
       return;
     }

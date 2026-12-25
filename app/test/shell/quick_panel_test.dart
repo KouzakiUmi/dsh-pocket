@@ -12,6 +12,7 @@ import 'package:dsh_app/state/adaptive_layout_state.dart';
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/state/quick_panel_state.dart';
 import 'package:dsh_app/ui/chat/chat_screen.dart';
+import 'package:dsh_app/ui/chat/horizontal_drag_region.dart';
 import 'package:dsh_app/ui/chat/render/code_block.dart';
 import 'package:dsh_app/ui/engine/engine_screen.dart';
 import 'package:dsh_app/ui/features/all_features_page.dart';
@@ -449,10 +450,11 @@ void main() {
       expect(_panel, findsNothing);
     });
 
-    testWidgets('a code block that fits has none to keep: over it the panel opens', (tester) async {
+    testWidgets('a fitting unwrapped code block still reserves its horizontal region', (tester) async {
       await _pump(tester, reply: '```dart\nshort();\n```');
       await _swipe(tester, tester.getCenter(find.byType(CodeBlock)), const Offset(-6, 0));
-      expect(_panel, findsOneWidget);
+      expect(_panel, findsNothing);
+      expect(find.descendant(of: find.byType(CodeBlock), matching: find.byType(HorizontalDragRegion)), findsWidgets);
     });
 
     testWidgets('selectable reply text gives way, as a code block\'s scroll wouldn\'t', (tester) async {

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:dsh_app/platform/native_panel.dart' show defaultMaxNativePanelPayloadBytes;
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/state/table_tint_state.dart';
@@ -476,8 +477,8 @@ void main() {
     }
   });
 
-  testWidgets('an oversized unwrapped code line falls back to Flutter without a native payload', (tester) async {
-    final code = 'x' * (64 * 1024 + 1);
+  testWidgets('an unwrapped code line over the native payload budget falls back to Flutter', (tester) async {
+    final code = 'x' * (defaultMaxNativePanelPayloadBytes ~/ 2 - 128);
     await rich(tester, '```text\n$code\n```');
     expect(find.byType(MarkdownBody), findsOneWidget);
     expect(channels[_code], isNull);
@@ -676,21 +677,34 @@ void main() {
     expect(second['group'], isNot(first['group']));
   });
 
-  testWidgets('static tall table measurement is reused when the message re-enters the viewport', (tester) async {
+  testWidgets('static tall table measurement survives a real remount', (tester) async {
     usePhoneView(tester);
-    tallView(tester);
     final rows = [for (var i = 0; i < 78; i++) '|第$i行|$i|'];
     final text = '|标签|值|\n|---|---|\n${rows.join("\n")}';
-    await rich(tester, text);
+    final theme = buildLightTheme();
+    Future<void> mount(Widget child) => tester.pumpWidget(
+      testApp(
+        Theme(data: theme, child: child),
+        overrides: [android],
+      ),
+    );
+    Widget message() => Scaffold(
+      body: SingleChildScrollView(child: BotReplyText(text: text)),
+    );
+    await mount(message());
+    await pumpFrames(tester);
     final layouts = debugNativeTableLayoutCount;
     final parses = debugNativeReplyParseCount;
     final tables = channels[_table]!.toList();
     expect(layouts, greaterThan(0));
 
-    await rich(tester, text);
+    await mount(const SizedBox.shrink());
+    await pumpFrames(tester);
+    await mount(message());
+    await pumpFrames(tester);
     expect(debugNativeTableLayoutCount, layouts);
     expect(debugNativeReplyParseCount, parses);
-    expect(channels[_table], hasLength(tables.length));
+    expect(channels[_table]!.length, greaterThan(tables.length));
   });
 
   testWidgets('standalone media, display math and interactive fences do not displace native blocks', (tester) async {

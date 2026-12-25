@@ -22,7 +22,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../chat/support/harness.dart' show tinyPng;
-import '../wallpaper/support.dart' show pngFixture;
 
 Widget _app(Widget body) => MaterialApp(
   theme: buildLightTheme(),
@@ -447,7 +446,11 @@ void main() {
     expect(find.byKey(const ValueKey('theme-color-row-light-info')), findsNothing);
 
     final link = find.byKey(const ValueKey('theme-color-light-link'));
-    await tester.scrollUntilVisible(link, 300);
+    await tester.scrollUntilVisible(
+      link,
+      300,
+      scrollable: find.descendant(of: find.byType(ListView), matching: find.byType(Scrollable)).first,
+    );
     await tester.enterText(link, '#112233');
     await tester.pump();
     expect(c.pack.palette.light.link, 0xFF112233);
@@ -547,7 +550,9 @@ void main() {
     expect(c.pack.palette.light.backdropTop, isNull);
     expect(c.pack.palette.light.backdropBottom, 0xFF222222);
 
-    final secondPng = File(pngFixture).readAsBytesSync();
+    final secondPng = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    );
     c.useImage(ThemeImageSlot.backdrop, tinyPng);
     c.useImage(ThemeImageSlot.backdrop, secondPng);
     expect(c.assets['backdrop.png'], secondPng);

@@ -69,7 +69,7 @@ void main() {
     }
   });
 
-  testWidgets('peer ask resolves room member name/icon, strips framing, and folds room news', (tester) async {
+  testWidgets('peer ask uses canonical agent identity, strips framing, and folds room news', (tester) async {
     final delivery = parsePeerDelivery(
       'peer-1-a',
       'a2 from Codex (codex/s-codex), another agent working for the same person:\n\n'
@@ -92,8 +92,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Member's room name + brand icon shown; protocol boilerplate completely absent.
-    expect(find.textContaining('椴树'), findsOneWidget);
+    // Canonical agent name + brand icon shown; protocol boilerplate completely absent.
+    expect(find.textContaining('Codex'), findsOneWidget);
     expect(find.textContaining('问'), findsOneWidget);
     expect(find.textContaining('连点两次会不会发重复请求', findRichText: true), findsOneWidget);
     expect(find.textContaining('What you say last', findRichText: true), findsNothing);
@@ -102,11 +102,11 @@ void main() {
     expect(find.byWidgetPredicate((w) => w is AgentMark && w.id == 'codex'), findsOneWidget);
 
     // Room news folds into a quiet toggle beneath the bubble and expands on tap.
-    final toggle = find.text('群「登录重构」 · 1 条动态');
+    final toggle = find.text('蜂巢 · 1 条动态');
     expect(toggle, findsOneWidget);
     await tester.tap(toggle);
     await tester.pumpAndSettle();
-    expect(find.textContaining('龙井'), findsOneWidget);
+    expect(find.textContaining('Antigravity'), findsOneWidget);
     expect(find.textContaining('报错文案草稿已就绪'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -259,7 +259,8 @@ void main() {
 
     expect(find.byType(PeerMessages), findsNWidgets(2));
     expect(find.byType(UserBubble), findsOneWidget);
-    expect(find.textContaining('椴树'), findsOneWidget);
+    expect(find.textContaining('登录重构'), findsWidgets);
+    expect(find.textContaining('Codex'), findsWidgets);
     expect(find.textContaining('修复重复登录问题'), findsOneWidget);
     expect(find.textContaining('顺便把单测补上'), findsOneWidget);
     expect(find.textContaining('登录锁补丁已提交，帮我看看边界条件。'), findsOneWidget);
@@ -267,7 +268,9 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('PeerTalk resolves member names and cleans leaked semicolon trailers from wait results', (tester) async {
+  testWidgets('PeerTalk uses canonical agent names and cleans leaked semicolon trailers from wait results', (
+    tester,
+  ) async {
     final row = PeerTalkRow([
       const ToolChatItem(
         callId: 't1',
@@ -305,8 +308,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.textContaining('椴树'), findsWidgets);
-    expect(find.textContaining('龙井'), findsWidgets);
+    expect(find.textContaining('Codex'), findsWidgets);
+    expect(find.textContaining('Antigravity'), findsWidgets);
     expect(find.textContaining('错误文案用哪版？'), findsOneWidget);
     expect(find.textContaining('What you say last'), findsNothing);
     expect(find.textContaining('Said in room/'), findsNothing);

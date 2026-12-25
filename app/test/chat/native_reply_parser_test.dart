@@ -134,5 +134,11 @@ void main() {
     expect(_signature(actual), _signature(Plusparse.parse('prepared plain text').children));
     expect(parser.debugFullParseCount, 1);
     expect(parser.debugSegmentParseCount, 0);
+
+    const appended = 'prepared plain text\n\n后续';
+    final next = parser.parse(appended, raw: 'plain`\n\n后续');
+    expect(_signature(next), _signature(Plusparse.parse(appended).children));
+    expect(parser.debugFullParseCount, 2, reason: 'raw-only unsafe markup keeps the full parser sticky');
+    expect(parser.debugSegmentParseCount, 0);
   });
 }
