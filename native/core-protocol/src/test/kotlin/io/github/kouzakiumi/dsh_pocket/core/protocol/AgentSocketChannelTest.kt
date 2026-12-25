@@ -19,7 +19,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.content
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -41,7 +41,7 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class AgentSocketChannelTest {
-    @Test fun requestWrapsAgentCallAndUnwrapsResult() = runBlocking {
+    @Test(timeout = 20_000) fun requestWrapsAgentCallAndUnwrapsResult(): Unit = runBlocking {
         val carrier = FakeCarrier()
         carrier.callHandler = { endpoint, args, _ ->
             assertEquals(CALL_ENDPOINT, endpoint)
@@ -60,7 +60,7 @@ class AgentSocketChannelTest {
         }
     }
 
-    @Test fun remoteErrorsUseAgentPrefixAndUnsupportedMapping() = runBlocking {
+    @Test(timeout = 20_000) fun remoteErrorsUseAgentPrefixAndUnsupportedMapping(): Unit = runBlocking {
         val carrier = FakeCarrier()
         val channel = AgentSocketChannel(carrier)
         try {
@@ -89,7 +89,7 @@ class AgentSocketChannelTest {
         }
     }
 
-    @Test fun attachReturnsSnapshotAndBuffersPushes() = runBlocking {
+    @Test(timeout = 20_000) fun attachReturnsSnapshotAndBuffersPushes(): Unit = runBlocking {
         val carrier = FakeCarrier()
         carrier.callHandler = { _, _, _ -> DshRpcResult.Ok(agentReply(result = keyResult("k"))) }
         val channel = AgentSocketChannel(carrier)
@@ -112,7 +112,7 @@ class AgentSocketChannelTest {
             carrier.link.emit(stream.id, buildJsonObject {
                 put("op", "events")
                 put("key", "k")
-                putJsonArray("events") { add(JsonPrimitive("delta")) }
+                putJsonArray("events") { add(buildJsonObject { put("type", "delta") }) }
             })
             carrier.link.emit(stream.id, buildJsonObject {
                 put("op", "closed")
@@ -121,14 +121,14 @@ class AgentSocketChannelTest {
             })
 
             assertEquals(snapshot, request.await())
-            assertEquals("delta", (events.await() as AgentPush.Events).events.single().jsonPrimitive.content)
+            assertEquals("delta", (events.await() as AgentPush.Events).events.single().getValue("type").jsonPrimitive.content)
             assertEquals("ended", (closed.await() as AgentPush.Closed).reason)
         } finally {
             channel.close()
         }
     }
 
-    @Test fun detachCancelsWatchAndReturnsEmptyObject() = runBlocking {
+    @Test(timeout = 20_000) fun detachCancelsWatchAndReturnsEmptyObject(): Unit = runBlocking {
         val carrier = FakeCarrier()
         carrier.callHandler = { _, _, _ -> DshRpcResult.Ok(agentReply(result = keyResult("k"))) }
         val channel = AgentSocketChannel(carrier)
@@ -148,7 +148,7 @@ class AgentSocketChannelTest {
         }
     }
 
-    @Test fun feedTrueOpenReturnsRawResultWithoutWatch() = runBlocking {
+    @Test(timeout = 20_000) fun feedTrueOpenReturnsRawResultWithoutWatch(): Unit = runBlocking {
         val carrier = FakeCarrier()
         carrier.callHandler = { _, _, _ -> DshRpcResult.Ok(agentReply(result = keyResult("k"))) }
         val channel = AgentSocketChannel(carrier)
@@ -164,12 +164,12 @@ class AgentSocketChannelTest {
         }
     }
 
-    @Test fun lostLinkEmitsDownAndFailsPendingAttach() = runBlocking {
+    @Test(timeout = 20_000) fun lostLinkEmitsDownAndFailsPendingAttach(): Unit = runBlocking {
         val carrier = FakeCarrier()
         val channel = AgentSocketChannel(carrier)
         try {
             val request = async(start = CoroutineStart.UNDISPATCHED) {
-                channel.request("attach", buildJsonObject { put("key", "k") })
+                runCatching { channel.request("attach", buildJsonObject { put("key", "k") }) }
             }
             val stream = carrier.link.awaitOpen(WATCH_ENDPOINT)
             val down = async(start = CoroutineStart.UNDISPATCHED) {
@@ -178,7 +178,7 @@ class AgentSocketChannelTest {
             carrier.link.fail()
             assertEquals(AgentPush.Down, down.await())
             try {
-                request.await()
+                request.await().getOrThrow()
                 fail("expected lost attach")
             } catch (_: DshTransportException) {
                 // Expected.
@@ -189,7 +189,7 @@ class AgentSocketChannelTest {
         }
     }
 
-    @Test fun closeFailsPendingRequestWithoutReplay() = runBlocking {
+    @Test(timeout = 20_000) fun closeFailsPendingRequestWithoutReplay(): Unit = runBlocking {
         val carrier = FakeCarrier()
         val started = CompletableDeferred<Unit>()
         carrier.callHandler = { _, _, _ ->
@@ -198,12 +198,12 @@ class AgentSocketChannelTest {
         }
         val channel = AgentSocketChannel(carrier)
         val request = async(start = CoroutineStart.UNDISPATCHED) {
-            channel.request("list", JsonObject(emptyMap()))
+            runCatching { channel.request("list", JsonObject(emptyMap())) }
         }
         started.await()
         channel.close()
         try {
-            request.await()
+            request.await().getOrThrow()
             fail("expected closed")
         } catch (_: DshClosedException) {
             // Expected.
@@ -211,7 +211,7 @@ class AgentSocketChannelTest {
         assertEquals(1, carrier.calls.size)
     }
 
-    @Test fun timeoutDoesNotResendWrite() = runBlocking {
+    @Test(timeout = 20_000) fun timeoutDoesNotResendWrite(): Unit = runBlocking {
         val carrier = FakeCarrier()
         val started = CompletableDeferred<Unit>()
         carrier.callHandler = { _, _, _ ->
@@ -233,7 +233,7 @@ class AgentSocketChannelTest {
         }
     }
 
-    @Test fun linkFeedDeliversFramesAndSendsBatches() = runBlocking {
+    @Test(timeout = 20_000) fun linkFeedDeliversFramesAndSendsBatches(): Unit = runBlocking {
         val carrier = FakeCarrier()
         carrier.callHandler = { _, _, _ -> DshRpcResult.Ok(agentReply(result = JsonObject(emptyMap()))) }
         val channel = AgentSocketChannel(carrier)
@@ -263,7 +263,7 @@ class AgentSocketChannelTest {
         }
     }
 
-    @Test fun imageDecodesBase64WithinBudget() = runBlocking {
+    @Test(timeout = 20_000) fun imageDecodesBase64WithinBudget(): Unit = runBlocking {
         val carrier = FakeCarrier()
         val bytes = byteArrayOf(1, 2, 3, 4)
         carrier.callHandler = { endpoint, args, _ ->
@@ -283,7 +283,7 @@ class AgentSocketChannelTest {
         }
     }
 
-    @Test fun closedChannelRejectsBeforeNetwork() = runBlocking {
+    @Test(timeout = 20_000) fun closedChannelRejectsBeforeNetwork(): Unit = runBlocking {
         val carrier = FakeCarrier()
         val channel = AgentSocketChannel(carrier)
         channel.close()
@@ -296,9 +296,13 @@ class AgentSocketChannelTest {
         assertTrue(carrier.calls.isEmpty())
     }
 
-    @Test fun mockWebServerCarriesOpenSnapshotAndPush() = runBlocking {
+    @Test(timeout = 20_000) fun mockWebServerCarriesOpenSnapshotAndPush(): Unit = runBlocking {
         MockWebServer().use { server ->
             val listener = object : WebSocketListener() {
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(code, reason)
+                }
+
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     val frame = Json.parseToJsonElement(text).jsonObject
                     if (frame.string("type") != "open") return
@@ -317,7 +321,7 @@ class AgentSocketChannelTest {
                         putJsonObject("value") {
                             put("op", "events")
                             put("key", "k")
-                            putJsonArray("events") { add(JsonPrimitive("delta")) }
+                            putJsonArray("events") { add(buildJsonObject { put("type", "delta") }) }
                         }
                     }.toString())
                     webSocket.send(buildJsonObject {
@@ -362,7 +366,7 @@ class AgentSocketChannelTest {
                 }
                 val snapshot = channel.request("open", buildJsonObject { put("backend", "agy") })
                 assertEquals("k", snapshot?.jsonObject?.string("key"))
-                assertEquals("delta", (events.await() as AgentPush.Events).events.single().jsonPrimitive.content)
+                assertEquals("delta", (events.await() as AgentPush.Events).events.single().getValue("type").jsonPrimitive.content)
                 assertEquals("ended", (closed.await() as AgentPush.Closed).reason)
             } finally {
                 channel.close()
@@ -416,7 +420,7 @@ class AgentSocketChannelTest {
     }
 
     private class FakeMuxLink : DshMuxLink {
-        private data class Opened(val id: String, val endpoint: String, val payload: JsonObject)
+        data class Opened(val id: String, val endpoint: String, val payload: JsonObject)
         private val opened = LinkedBlockingQueue<Opened>()
         private val cancellations = CopyOnWriteArrayList<String>()
         private var onFrame: DshMuxFrameHandler? = null

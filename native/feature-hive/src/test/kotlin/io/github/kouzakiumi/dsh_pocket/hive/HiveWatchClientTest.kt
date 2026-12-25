@@ -60,15 +60,7 @@ class HiveWatchClientTest {
         override suspend fun link(node: String, onFrame: (JsonElement) -> Unit): AgentFeedLink {
             linkCount += 1
             frameHandler = onFrame
-            val ctor = AgentFeedLink::class.java.getDeclaredConstructor(
-                String::class.java,
-                Function2::class.java,
-                Function1::class.java,
-            )
-            ctor.isAccessible = true
-            val sendFn: suspend (JsonElement) -> Unit = { frame -> sentFrames.add(frame) }
-            val closeFn: suspend () -> Unit = { linkClosedCount += 1 }
-            return ctor.newInstance(host, sendFn, closeFn)
+            return AgentFeedLink(host, { frame -> sentFrames.add(frame) }, { linkClosedCount += 1 })
         }
 
         override suspend fun close() {
@@ -89,7 +81,7 @@ class HiveWatchClientTest {
     }
 
     @Test
-    fun linkSubscribesFeedsIngestsRecordsAcksAndDiscoversNeighbours() = runBlocking {
+    fun linkSubscribesFeedsIngestsRecordsAcksAndDiscoversNeighbours(): Unit = runBlocking {
         val supervisor = SupervisorJob(coroutineContext.job)
         val scope = CoroutineScope(coroutineContext + supervisor)
         val transport = FakeTransport()
@@ -154,7 +146,7 @@ class HiveWatchClientTest {
     }
 
     @Test
-    fun roomWritesMatchDartWireShapesAndNeverAutoRetry() = runBlocking {
+    fun roomWritesMatchDartWireShapesAndNeverAutoRetry(): Unit = runBlocking {
         val supervisor = SupervisorJob(coroutineContext.job)
         val scope = CoroutineScope(coroutineContext + supervisor)
         val transport = FakeTransport(
@@ -207,7 +199,7 @@ class HiveWatchClientTest {
     }
 
     @Test
-    fun unsupportedHostLinkDownAndCloseLifecycleBehaveCleanly() = runBlocking {
+    fun unsupportedHostLinkDownAndCloseLifecycleBehaveCleanly(): Unit = runBlocking {
         val supervisor = SupervisorJob(coroutineContext.job)
         val scope = CoroutineScope(coroutineContext + supervisor)
         val transport = FakeTransport()

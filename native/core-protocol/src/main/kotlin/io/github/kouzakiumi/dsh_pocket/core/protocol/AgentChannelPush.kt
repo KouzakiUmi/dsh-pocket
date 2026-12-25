@@ -25,7 +25,7 @@ sealed interface AgentPush {
 }
 
 /** A live Host feed link. Frames are delivered in wire order. */
-class AgentFeedLink internal constructor(
+class AgentFeedLink(
     val host: String,
     private val sendFrame: suspend (JsonElement) -> Unit,
     private val closeFeed: suspend () -> Unit,

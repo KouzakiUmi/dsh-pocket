@@ -112,7 +112,7 @@ fun rememberHiveCanvasTint(): HiveCanvasTint {
                 cell = surfaces.card.effectiveFill(surfaces.blurEnabled),
                 plate = surfaces.card.fill,
                 rim = surfaces.card.hairline,
-                shadow = scheme.shadow.copy(alpha = if (dark) 0.35f else 0.16f),
+                shadow = scheme.scrim.copy(alpha = if (dark) 0.35f else 0.16f),
                 solid = surfaces.chrome.fallbackFill,
             )
         }

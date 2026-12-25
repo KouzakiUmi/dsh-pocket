@@ -267,8 +267,8 @@ data class HiveRoomView(
             hostId: () -> String? = { null },
         ): HiveRoomView {
             val open = records.firstNotNullOfOrNull { it.json.obj("open") }
-            val paused = records.lastNotNullOfOrNull { it.json.bool("paused") } ?: false
-            val finished = records.lastNotNullOfOrNull { it.finished } ?: 0
+            val paused = records.asReversed().firstNotNullOfOrNull { it.json.bool("paused") } ?: false
+            val finished = records.asReversed().firstNotNullOfOrNull { it.finished } ?: 0
 
             val seats = LinkedHashMap<String, HiveRoomSeat>()
             for (record in records) {

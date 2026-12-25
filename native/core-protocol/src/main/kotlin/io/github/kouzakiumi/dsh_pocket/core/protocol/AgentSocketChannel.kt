@@ -85,9 +85,14 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
             withTimeout(timeout.inWholeMilliseconds) { operation.reply.await() }
         } catch (_: TimeoutCancellationException) {
             operation.current = false
-            operation.job.cancel()
+            operation.job?.cancel()
             operation.watch?.let { removeWatch(it, DshTransportException("agent channel: $op timed out")) }
             throw DshTransportException("agent channel: $op timed out")
+        } catch (cancelled: CancellationException) {
+            operation.current = false
+            operation.job?.cancel()
+            operation.watch?.let { removeWatch(it, cancelled) }
+            throw cancelled
         } finally {
             operation.current = false
             synchronized(lock) {
@@ -194,7 +199,7 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
         operations.forEach { operation ->
             operation.current = false
             operation.reply.completeExceptionally(DshClosedException("agent channel closed"))
-            operation.job.cancel()
+            operation.job?.cancel()
         }
         oldWatches.forEach { removeWatch(it, DshClosedException("agent channel closed")) }
         oldFeeds.forEach { it.close() }
@@ -250,7 +255,7 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
         watch.onLost = { onWatchLost(watch, it) }
         watch.onSnapshotConsumed = { flushWatch(watch) }
         synchronized(lock) {
-            if (closed.get() || !operation.current) throw DshClosedException("agent attachment is no longer current")
+            if (closed.get() || !operation.current || attaching[key] !== operation || link !== agentLink) throw DshClosedException("agent attachment is no longer current")
             watches[key] = watch
             operation.watch = watch
         }
@@ -270,7 +275,7 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
         operation?.let {
             it.current = false
             it.reply.completeExceptionally(DshClosedException("agent attachment detached"))
-            it.job.cancel()
+            it.job?.cancel()
         }
         val watch = synchronized(lock) { watches.remove(key) }
         watch?.let { removeWatch(it, DshClosedException("agent attachment detached")) }
@@ -418,11 +423,11 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
     }
 
     private fun flushWatch(watch: AgentWatch) {
-        val ready = synchronized(watch) {
+        synchronized(watch) {
+            watch.deferred.forEach(::emitPush)
+            watch.deferred.clear()
             watch.readyForPush = true
-            watch.deferred.toList().also { watch.deferred.clear() }
         }
-        ready.forEach(::emitPush)
         if (watch.terminal) removeWatch(watch, DshClosedException("agent attachment closed"))
     }
 
@@ -456,7 +461,7 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
         @Volatile
         var current = true
         val reply = CompletableDeferred<JsonElement?>()
-        var job: Job? = null
+        @Volatile var job: Job? = null
         var attachmentKey: String? = null
         var watch: AgentWatch? = null
     }
