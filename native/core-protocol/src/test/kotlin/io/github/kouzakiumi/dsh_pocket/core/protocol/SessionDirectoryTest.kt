@@ -1,0 +1,674 @@
+package io.github.kouzakiumi.dsh_pocket.core.protocol
+
+import java.time.Instant
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+
+class SessionDirectoryTest {
+    private data class RecordedCall(val endpoint: String, val args: JsonObject)
+
+    private class FakeRpc(
+        private val handler: suspend (String, JsonObject) -> JsonElement? = { _, _ -> JsonNull },
+    ) : SessionRpc {
+        val calls = mutableListOf<RecordedCall>()
+        val endpoints: List<String> get() = calls.map { it.endpoint }
+
+        override suspend fun call(endpoint: String, args: JsonObject): JsonElement? {
+            calls.add(RecordedCall(endpoint, args))
+            return handler(endpoint, args)
+        }
+    }
+
+    private fun json(text: String): JsonElement = Json.parseToJsonElement(text)
+
+    private fun requestArgs(vararg pairs: Pair<String, JsonElement>): JsonObject = buildJsonObject {
+        putJsonObject("request") {
+            for ((key, value) in pairs) put(key, value)
+        }
+    }
+
+    @Test
+    fun listSessionsSendsExactRequestAndParsesRows() = runBlocking {
+        val response = json(
+            """
+            {
+              "items": [
+                {
+                  "sessionId": "session-1",
+                  "updatedAt": 1792696241905,
+                  "running": false,
+                  "blank": true,
+                  "agentAvailable": true,
+                  "cwd": "/tmp/dsh-home/ws",
+                  "parentSessionId": "session-parent",
+                  "origin": "subagent",
+                  "customFutureField": {"keep": true},
+                  "projections": {
+                    "kind": "sequenced",
+                    "asOfSeq": 2,
+                    "values": {
+                      "title": "Project session",
+                      "agentPreset": "standard",
+                      "conversationContinuation": 7,
+                      "permissions": {"currentValue": "workspace-write"},
+                      "modelSelection": {
+                        "lastUsed": {"provider": "old-provider", "model": "old-model"},
+                        "next": {"provider": "provider", "model": "model", "reasoningEffort": "high"}
+                      },
+                      "sessionListMetadata": {"blank": false},
+                      "tokenUsage": {"outputTokens": 3},
+                      "imageLimits": {"maxImagesPerMessage": 20}
+                    }
+                  }
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+        val rpc = FakeRpc { _, _ -> response }
+        val directory = SessionDirectory(rpc)
+
+        val rows = directory.listSessions()
+
+        assertEquals(listOf("session/list"), rpc.endpoints)
+        assertEquals(
+            buildJsonObject {
+                putJsonObject("_request") {}
+            },
+            rpc.calls.single().args,
+        )
+        assertEquals(1, rows.size)
+        val row = rows.single()
+        assertEquals("session-1", row.sessionId)
+        assertEquals(Instant.ofEpochMilli(1792696241905L), row.updatedAt)
+        assertFalse(row.running)
+        assertTrue(row.blank)
+        assertTrue(row.agentAvailable)
+        assertEquals("/tmp/dsh-home/ws", row.cwd)
+        assertEquals("session-parent", row.parentSessionId)
+        assertEquals("subagent", row.origin)
+        assertTrue(row.isSubagent)
+        assertEquals("Project session", row.title)
+        assertEquals("sequenced", row.projectionsKind)
+        assertEquals("sequenced", row.projections.kind)
+        assertEquals(2, row.projections.asOfSeq)
+        assertEquals("standard", row.projections.agentPreset)
+        assertEquals("workspace-write", row.projections.permissionPreset)
+        assertEquals(7, row.projections.conversationContinuation)
+        assertEquals(false, row.projections.blank)
+        assertEquals("model", row.projections.nextModel?.model)
+        assertEquals("high", row.projections.nextModel?.reasoningEffort)
+        assertEquals("old-model", row.projections.lastUsedModel?.model)
+        assertEquals(3, row.projections.tokenUsage?.get("outputTokens")?.toString()?.toInt())
+        assertEquals(20, row.projections.imageLimits?.get("maxImagesPerMessage")?.toString()?.toInt())
+        assertEquals(true, row.raw["customFutureField"]?.toString()?.contains("keep"))
+    }
+
+    @Test
+    fun createSessionOmitsAbsentFieldsAndSendsAllPresentFieldsExactly() = runBlocking {
+        val rpc = FakeRpc { _, _ ->
+            json("""{"sessionId":"session-created","agentPreset":"standard"}""")
+        }
+        val directory = SessionDirectory(rpc)
+
+        val bare = directory.createSession()
+        assertEquals("session-created", bare.sessionId)
+        assertEquals("standard", bare.agentPreset)
+        assertEquals(requestArgs(), rpc.calls[0].args)
+
+        directory.createSession(
+            cwd = "/tmp/project",
+            workspaceId = "workspace-1",
+            agentPreset = "reviewer",
+            sessionId = "session-existing",
+        )
+        assertEquals(
+            requestArgs(
+                "workspaceId" to kotlinx.serialization.json.JsonPrimitive("workspace-1"),
+                "cwd" to kotlinx.serialization.json.JsonPrimitive("/tmp/project"),
+                "sessionId" to kotlinx.serialization.json.JsonPrimitive("session-existing"),
+                "agentPreset" to kotlinx.serialization.json.JsonPrimitive("reviewer"),
+            ),
+            rpc.calls[1].args,
+        )
+        assertEquals(listOf("session/create", "session/create"), rpc.endpoints)
+    }
+
+    @Test
+    fun archiveAndUnarchiveSendExactRequestsAndReturnCompleteSets() = runBlocking {
+        val rpc = FakeRpc { endpoint, _ ->
+            when (endpoint) {
+                "workspace/archiveSession" -> json("""{"archivedSessionIds":["s2","s1"]}""")
+                "workspace/unarchiveSession" -> json("""{"archivedSessionIds":["s2"]}""")
+                else -> throw AssertionError("unexpected endpoint $endpoint")
+            }
+        }
+        val directory = SessionDirectory(rpc)
+
+        assertEquals(listOf("s2", "s1"), directory.archiveSession("s1", stopActivity = true))
+        assertEquals(
+            requestArgs(
+                "sessionId" to kotlinx.serialization.json.JsonPrimitive("s1"),
+                "stopActivity" to kotlinx.serialization.json.JsonPrimitive(true),
+            ),
+            rpc.calls[0].args,
+        )
+
+        assertEquals(listOf("s2"), directory.unarchiveSession("s1"))
+        assertEquals(
+            requestArgs("sessionId" to kotlinx.serialization.json.JsonPrimitive("s1")),
+            rpc.calls[1].args,
+        )
+        assertEquals(listOf("workspace/archiveSession", "workspace/unarchiveSession"), rpc.endpoints)
+    }
+
+    @Test
+    fun archiveOmissionAndSetParsingKeepDartWireShape() = runBlocking {
+        val rpc = FakeRpc { _, _ -> json("""{"archivedSessionIds":[]}""") }
+        val directory = SessionDirectory(rpc)
+
+        assertEquals(emptyList<String>(), directory.archiveSession("s1"))
+
+        assertEquals(
+            requestArgs("sessionId" to kotlinx.serialization.json.JsonPrimitive("s1")),
+            rpc.calls.single().args,
+        )
+    }
+
+    @Test
+    fun archiveStopActivityFalseIsExplicitlySent() = runBlocking {
+        val rpc = FakeRpc { _, _ -> json("""{"archivedSessionIds":["s1"]}""") }
+        val directory = SessionDirectory(rpc)
+
+        assertEquals(listOf("s1"), directory.archiveSession("s1", stopActivity = false))
+
+        assertEquals(
+            requestArgs(
+                "sessionId" to kotlinx.serialization.json.JsonPrimitive("s1"),
+                "stopActivity" to kotlinx.serialization.json.JsonPrimitive(false),
+            ),
+            rpc.calls.single().args,
+        )
+    }
+
+    @Test
+    fun renameSessionSendsExactRequestAndUsesReturnedOrRequestedTitle() = runBlocking {
+        val responses = ArrayDeque(
+            listOf(
+                json("""{"title":"normalized title"}"""),
+                json("""{}"""),
+            ),
+        )
+        val rpc = FakeRpc { _, _ -> responses.removeFirst() }
+        val directory = SessionDirectory(rpc)
+
+        assertEquals("normalized title", directory.renameSession("s1", "requested"))
+        assertEquals(
+            requestArgs(
+                "sessionId" to kotlinx.serialization.json.JsonPrimitive("s1"),
+                "title" to kotlinx.serialization.json.JsonPrimitive("requested"),
+            ),
+            rpc.calls[0].args,
+        )
+        assertEquals("fallback", directory.renameSession("s1", "fallback"))
+        assertEquals(listOf("session/rename", "session/rename"), rpc.endpoints)
+    }
+
+    @Test
+    fun sessionSearchSendsExactQueryAndParsesRankedHits() = runBlocking {
+        val rpc = FakeRpc { _, _ ->
+            json(
+                """
+                {
+                  "items": [
+                    {"sessionId": "s-best", "snippet": "best match"},
+                    {"sessionId": "s-next", "snippet": "next match"}
+                  ],
+                  "hasMore": true
+                }
+                """.trimIndent(),
+            )
+        }
+        val directory = SessionDirectory(rpc)
+
+        val page = directory.searchSessionsPage("needle")
+        assertTrue(page.hasMore)
+        assertEquals(2, page.items.size)
+        assertEquals("s-best", page.items[0].sessionId)
+        assertEquals("best match", page.items[0].snippet)
+        assertEquals("s-next", page.items[1].sessionId)
+        assertEquals(
+            requestArgs("query" to kotlinx.serialization.json.JsonPrimitive("needle")),
+            rpc.calls[0].args,
+        )
+
+        val hits = directory.searchSessions("needle")
+        assertEquals(page.items, hits)
+        assertEquals(listOf("session/search", "session/search"), rpc.endpoints)
+    }
+
+    @Test
+    fun projectionsReadbackParsesEffectiveModelAndUnknownSessionIsNull() = runBlocking {
+        val projectionResponse = json(
+            """
+            {
+              "asOfSeq": 4,
+              "values": {
+                "title": "readback",
+                "modelSelection": {
+                  "lastUsed": {"provider": "p-last", "model": "m-last"},
+                  "next": null
+                },
+                "sessionListMetadata": {"blank": false}
+              }
+            }
+            """.trimIndent(),
+        )
+        var calls = 0
+        val rpc = FakeRpc { _, _ ->
+            calls++
+            if (calls == 1) projectionResponse else null
+        }
+        val directory = SessionDirectory(rpc)
+
+        val projections = directory.projections("session-1")!!
+        assertEquals("readback", projections.title)
+        assertEquals("m-last", projections.nextModel?.model)
+        assertEquals("p-last", projections.nextModel?.provider)
+        assertNull(directory.projections("missing"))
+        assertEquals(2, rpc.calls.size)
+        assertEquals(
+            requestArgs("sessionId" to kotlinx.serialization.json.JsonPrimitive("session-1")),
+            rpc.calls[0].args,
+        )
+        assertEquals(
+            requestArgs("sessionId" to kotlinx.serialization.json.JsonPrimitive("missing")),
+            rpc.calls[1].args,
+        )
+    }
+
+    @Test
+    fun readModelSelectionUsesProjectionsEndpointWithoutInventingReadback() = runBlocking {
+        val rpc = FakeRpc { _, _ ->
+            json(
+                """
+                {"asOfSeq": 9, "values": {"modelSelection": {
+                  "lastUsed": {"provider": "p", "model": "m", "reasoningEffort": "low"}
+                }}}
+                """.trimIndent(),
+            )
+        }
+        val directory = SessionDirectory(rpc)
+
+        val selection = directory.readModelSelection("session-1")
+
+        assertEquals("p", selection?.provider)
+        assertEquals("m", selection?.model)
+        assertEquals("low", selection?.reasoningEffort)
+        assertEquals(listOf("session/projections"), rpc.endpoints)
+        assertEquals(
+            requestArgs("sessionId" to kotlinx.serialization.json.JsonPrimitive("session-1")),
+            rpc.calls.single().args,
+        )
+    }
+
+    @Test
+    fun listModelsUsesCurrentCatalogEndpointAndParsesCatalog() = runBlocking {
+        val rpc = FakeRpc { _, _ ->
+            json(
+                """
+                {
+                  "default": {"provider": "deepseek-official", "model": "deepseek-flash"},
+                  "routableProviders": ["deepseek-official", "pi-ai"],
+                  "groups": [
+                    {
+                      "id": "deepseek-official",
+                      "name": "DeepSeek",
+                      "models": [
+                        {
+                          "id": "deepseek-flash",
+                          "name": "DeepSeek Flash",
+                          "description": "fast",
+                          "reasoning": {
+                            "efforts": [
+                              {"id": "off", "name": "Off", "description": "no reasoning"},
+                              {"id": "high", "name": "High"}
+                            ],
+                            "minimum": {"effort": "low", "maxTokens": 4096, "adaptive": true},
+                            "defaultEffort": "high"
+                          }
+                        },
+                        {"id": "deepseek-v4-pro", "name": "DeepSeek Pro"}
+                      ]
+                    }
+                  ],
+                  "failures": [
+                    {"id": "pi-ai", "name": "Pi AI", "message": "missing key"}
+                  ]
+                }
+                """.trimIndent(),
+            )
+        }
+        val directory = SessionDirectory(rpc)
+
+        val catalog = directory.listModels()
+
+        assertEquals(listOf("models/catalog"), rpc.endpoints)
+        assertEquals(JsonObject(emptyMap()), rpc.calls.single().args)
+        assertEquals("deepseek-official", catalog.defaultSelection?.provider)
+        assertEquals("deepseek-flash", catalog.defaultSelection?.model)
+        assertEquals(listOf("deepseek-official", "pi-ai"), catalog.routableProviders)
+        assertEquals(1, catalog.groups.size)
+        assertEquals("DeepSeek", catalog.groups.single().name)
+        assertEquals(2, catalog.models.size)
+        val flash = catalog.models.first()
+        assertEquals("deepseek-official", flash.provider)
+        assertEquals("deepseek-flash", flash.id)
+        assertEquals("fast", flash.description)
+        assertEquals(listOf("off", "high"), flash.efforts.map { it.id })
+        assertEquals("no reasoning", flash.efforts.first().description)
+        assertEquals("low", flash.minimumReasoning?.effort)
+        assertEquals(4096, flash.minimumReasoning?.maxTokens)
+        assertEquals(true, flash.minimumReasoning?.adaptive)
+        assertEquals("high", flash.defaultEffort)
+        assertEquals("DeepSeek Pro", catalog.models[1].name)
+        assertEquals("pi-ai", catalog.failures.single().provider)
+        assertEquals("missing key", catalog.failures.single().message)
+    }
+
+    @Test
+    fun modelCatalogFailureDoesNotRetryLegacyEndpoint() = runBlocking {
+        val failure = DshRemoteException("remote/method-not-found", "models/catalog is unavailable")
+        val rpc = FakeRpc { _, _ -> throw failure }
+        val directory = SessionDirectory(rpc)
+
+        try {
+            directory.listModels()
+            fail("expected the catalog failure")
+        } catch (error: DshRemoteException) {
+            assertSame(failure, error)
+        }
+        assertEquals(listOf("models/catalog"), rpc.endpoints)
+    }
+
+    @Test
+    fun setModelResultSendsExactRequestAndParsesNormalizedSelectionAndDefaultSave() = runBlocking {
+        val rpc = FakeRpc { _, _ ->
+            json(
+                """
+                {
+                  "selected": {"provider": "p", "model": "normalized", "reasoningEffort": "medium"},
+                  "defaultSave": {"status": "saved"}
+                }
+                """.trimIndent(),
+            )
+        }
+        val directory = SessionDirectory(rpc)
+
+        val result = directory.setModelResult(
+            "session-1",
+            provider = "p",
+            model = "m",
+            reasoningEffort = "high",
+        )
+
+        assertEquals("normalized", result.selected.model)
+        assertEquals("medium", result.selected.reasoningEffort)
+        assertEquals(ModelDefaultSaveStatus.SAVED, result.defaultSave?.status)
+        assertNull(result.defaultSave?.code)
+        assertEquals(
+            requestArgs(
+                "sessionId" to kotlinx.serialization.json.JsonPrimitive("session-1"),
+                "provider" to kotlinx.serialization.json.JsonPrimitive("p"),
+                "model" to kotlinx.serialization.json.JsonPrimitive("m"),
+                "reasoningEffort" to kotlinx.serialization.json.JsonPrimitive("high"),
+            ),
+            rpc.calls.single().args,
+        )
+
+        val plain = directory.setModel("session-1", provider = "p", model = "m")
+        assertEquals("normalized", plain.model)
+        assertEquals(2, rpc.calls.size)
+    }
+
+    @Test
+    fun malformedOrLegacySelectionAcknowledgementsFallBackWithoutPretendingSaved() = runBlocking {
+        val responses = ArrayDeque(
+            listOf(
+                json("""{"defaultSave":{"status":"failed","code":"settings/default-save-failed"}}"""),
+                json("""{"selected":{},"defaultSave":{"status":"future-state"}}"""),
+                json("""{"selected":{"provider":"p","model":"accepted"},"defaultSave":{}}"""),
+                json("""{"selected":{"provider":"p","model":"accepted"},"defaultSave":true}"""),
+            ),
+        )
+        val rpc = FakeRpc { _, _ -> responses.removeFirst() }
+        val directory = SessionDirectory(rpc)
+
+        val missing = directory.setModelResult("s", provider = "p", model = "requested")
+        assertEquals("requested", missing.selected.model)
+        assertEquals(ModelDefaultSaveStatus.FAILED, missing.defaultSave?.status)
+        assertEquals("settings/default-save-failed", missing.defaultSave?.code)
+
+        val malformed = directory.setModelResult("s", provider = "p", model = "requested")
+        assertEquals("requested", malformed.selected.model)
+        assertEquals(ModelDefaultSaveStatus.UNKNOWN, malformed.defaultSave?.status)
+
+        val unknown = directory.setModelResult("s", provider = "p", model = "requested")
+        assertEquals("accepted", unknown.selected.model)
+        assertEquals(ModelDefaultSaveStatus.UNKNOWN, unknown.defaultSave?.status)
+
+        val legacy = directory.setModelResult("s", provider = "p", model = "requested")
+        assertEquals("accepted", legacy.selected.model)
+        assertNull(legacy.defaultSave)
+    }
+
+    @Test
+    fun workspaceWritesUseExactRequestWrappersAndParseResults() = runBlocking {
+        val workspaceJson = """
+            {
+              "workspaceId": "w1",
+              "path": "/srv/project",
+              "title": "Project",
+              "sessionIds": ["s1", "s2"],
+              "createdAt": "2026-10-24T05:54:09.208Z",
+              "updatedAt": "2026-10-24T05:54:09.212Z"
+            }
+        """.trimIndent()
+        val rpc = FakeRpc { endpoint, _ ->
+            when (endpoint) {
+                "workspace/create" -> json("""{"workspace":$workspaceJson,"created":true}""")
+                "workspace/rename" -> json("""{"workspace":$workspaceJson}""")
+                "workspace/delete" -> json("""{"deleted":true}""")
+                "workspace/insertBefore" -> json("""{"workspaceIds":["w1","w2"]}""")
+                "workspace/pinSession" -> json("""{"pinnedSessionIds":["s2","s1"]}""")
+                "workspace/unpinSession" -> json("""{"pinnedSessionIds":[]}""")
+                else -> throw AssertionError("unexpected endpoint $endpoint")
+            }
+        }
+        val directory = SessionDirectory(rpc)
+
+        val created = directory.createWorkspace("/srv/project")
+        assertTrue(created.created)
+        assertEquals("w1", created.workspace.workspaceId)
+        assertEquals("/srv/project", created.workspace.path)
+        assertEquals("Project", created.workspace.title)
+        assertEquals(listOf("s1", "s2"), created.workspace.sessionIds)
+        assertEquals(Instant.parse("2026-10-24T05:54:09.208Z"), created.workspace.createdAt)
+        assertEquals(Instant.parse("2026-10-24T05:54:09.212Z"), created.workspace.updatedAt)
+        assertEquals(
+            requestArgs("path" to kotlinx.serialization.json.JsonPrimitive("/srv/project")),
+            rpc.calls[0].args,
+        )
+
+        val renamed = directory.renameWorkspace("w1", "Project")
+        assertEquals("w1", renamed.workspaceId)
+        assertEquals(
+            requestArgs(
+                "workspaceId" to kotlinx.serialization.json.JsonPrimitive("w1"),
+                "title" to kotlinx.serialization.json.JsonPrimitive("Project"),
+            ),
+            rpc.calls[1].args,
+        )
+
+        directory.deleteWorkspace("w1")
+        assertEquals(
+            requestArgs("workspaceId" to kotlinx.serialization.json.JsonPrimitive("w1")),
+            rpc.calls[2].args,
+        )
+
+        assertEquals(listOf("w1", "w2"), directory.moveWorkspace("w1", beforeId = "w2"))
+        assertEquals(
+            requestArgs(
+                "workspaceId" to kotlinx.serialization.json.JsonPrimitive("w1"),
+                "beforeWorkspaceId" to kotlinx.serialization.json.JsonPrimitive("w2"),
+            ),
+            rpc.calls[3].args,
+        )
+        assertEquals(listOf("w1", "w2"), directory.moveWorkspace("w1"))
+        assertEquals(
+            requestArgs("workspaceId" to kotlinx.serialization.json.JsonPrimitive("w1")),
+            rpc.calls[4].args,
+        )
+
+        assertEquals(listOf("s2", "s1"), directory.pinSession("s2"))
+        assertEquals(
+            requestArgs("sessionId" to kotlinx.serialization.json.JsonPrimitive("s2")),
+            rpc.calls[5].args,
+        )
+        assertEquals(emptyList<String>(), directory.unpinSession("s2"))
+        assertEquals(
+            requestArgs("sessionId" to kotlinx.serialization.json.JsonPrimitive("s2")),
+            rpc.calls[6].args,
+        )
+
+        assertEquals(
+            listOf(
+                "workspace/create",
+                "workspace/rename",
+                "workspace/delete",
+                "workspace/insertBefore",
+                "workspace/insertBefore",
+                "workspace/pinSession",
+                "workspace/unpinSession",
+            ),
+            rpc.endpoints,
+        )
+    }
+
+    @Test
+    fun remoteFailuresPropagateUnchangedAfterExactlyOneCall() = runBlocking {
+        val failure = DshRemoteException(
+            "session/model-unavailable",
+            "Select an available model before sending a message.",
+            buildJsonObject { put("model", "missing") },
+        )
+        val rpc = FakeRpc { _, _ -> throw failure }
+        val directory = SessionDirectory(rpc)
+
+        try {
+            directory.setModel("s", provider = "p", model = "missing")
+            fail("expected the remote failure")
+        } catch (error: DshRemoteException) {
+            assertSame(failure, error)
+        }
+        assertEquals(listOf("session/selectModel"), rpc.endpoints)
+    }
+
+    @Test
+    fun malformedEssentialResultsFailClosed() = runBlocking {
+        assertThrows(DshProtocolException::class.java) {
+            runBlocking {
+                SessionDirectory(FakeRpc { _, _ -> json("""{"agentPreset":"standard"}""") }).createSession()
+            }
+        }
+        assertThrows(DshProtocolException::class.java) {
+            runBlocking {
+                SessionDirectory(FakeRpc { _, _ -> json("""{"items":{}}""") }).listSessions()
+            }
+        }
+        assertThrows(DshProtocolException::class.java) {
+            runBlocking {
+                SessionDirectory(FakeRpc { _, _ -> json("""{"archivedSessionIds":"bad"}""") }).archiveSession("s")
+            }
+        }
+        assertThrows(DshProtocolException::class.java) {
+            runBlocking {
+                SessionDirectory(FakeRpc { _, _ -> json("""{"workspace":{"title":"missing id"}}""") }).createWorkspace("/tmp/x")
+            }
+        }
+        assertThrows(DshProtocolException::class.java) {
+            runBlocking {
+                SessionDirectory(FakeRpc { _, _ -> json("""["not-object"]""") }).listModels()
+            }
+        }
+    }
+
+    @Test
+    fun invalidInputsThrowBeforeAnyRpc() = runBlocking {
+        val rpc = FakeRpc()
+        val directory = SessionDirectory(rpc)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking { directory.archiveSession(" ") }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking { directory.projections("") }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking { directory.setModel("s", provider = " ", model = "m") }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking { directory.setModel("s", provider = "p", model = "") }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking { directory.createSession(cwd = " ") }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking { directory.createWorkspace("") }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking { directory.renameWorkspace("w", " ") }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking { directory.moveWorkspace("w", beforeId = "") }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking { directory.renameSession("s", " ") }
+        }
+        assertTrue(rpc.calls.isEmpty())
+    }
+
+    @Test
+    fun projectionWithValueUsesJsonNullAndDoesNotRewriteOlderSequence() {
+        val original = SessionProjections(
+            3,
+            JsonObject(
+                mapOf(
+                    "title" to kotlinx.serialization.json.JsonPrimitive("old"),
+                ),
+            ),
+            kind = "sequenced",
+        )
+
+        assertSame(original, original.withValue("title", kotlinx.serialization.json.JsonPrimitive("new"), 2))
+        val merged = original.withValue("goal", null, 4)
+        assertEquals(4, merged.asOfSeq)
+        assertEquals("sequenced", merged.kind)
+        assertEquals("old", merged.title)
+        assertTrue(merged.values["goal"] is JsonNull)
+    }
+}
