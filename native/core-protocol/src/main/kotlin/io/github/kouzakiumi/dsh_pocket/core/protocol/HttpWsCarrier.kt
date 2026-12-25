@@ -70,7 +70,12 @@ class HttpWsCarrier(
 
     override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
         checkOpen()
-        return unary.call(endpoint, args, timeout)
+        return unary.call(endpoint, args, timeout) { call, callback ->
+            synchronized(closed) {
+                checkOpen()
+                call.enqueue(callback)
+            }
+        }
     }
 
     override suspend fun openLink(options: DshMuxOptions): DshMuxLink {
@@ -109,7 +114,7 @@ class HttpWsCarrier(
     }
 
     override suspend fun close() {
-        if (!closed.compareAndSet(false, true)) return
+        synchronized(closed) { if (!closed.compareAndSet(false, true)) return }
         var failure: Throwable? = null
         fun record(error: Throwable) {
             val current = failure
@@ -124,7 +129,10 @@ class HttpWsCarrier(
         }
         links.clear()
         try {
-            client.dispatcher.cancelAll()
+            // onOpen resumes the caller while OkHttp still accounts for the upgrade as a
+            // running GET. Cancelling it would tear down the socket before its close frame.
+            (client.dispatcher.queuedCalls() + client.dispatcher.runningCalls())
+                .filter { it.request().method == "POST" }.forEach { it.cancel() }
             client.connectionPool.evictAll()
             client.dispatcher.executorService.shutdown()
         } catch (error: Throwable) {
