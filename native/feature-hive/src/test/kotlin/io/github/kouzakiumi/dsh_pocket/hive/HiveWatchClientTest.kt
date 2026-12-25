@@ -47,6 +47,7 @@ class HiveWatchClientTest {
 
         val sentFrames = mutableListOf<JsonElement>()
         val rpcs = mutableListOf<RecordedRpc>()
+        var failNextSend = false
         var linkCount = 0
         var linkClosedCount = 0
         var transportClosed = false
@@ -60,7 +61,13 @@ class HiveWatchClientTest {
         override suspend fun link(node: String, onFrame: (JsonElement) -> Unit): AgentFeedLink {
             linkCount += 1
             frameHandler = onFrame
-            return AgentFeedLink(host, { frame -> sentFrames.add(frame) }, { linkClosedCount += 1 })
+            return AgentFeedLink(host, { frame ->
+                if (failNextSend) {
+                    failNextSend = false
+                    error("announce failed")
+                }
+                sentFrames.add(frame)
+            }, { linkClosedCount += 1 })
         }
 
         override suspend fun close() {
@@ -77,6 +84,67 @@ class HiveWatchClientTest {
                 .filterIsInstance<JsonArray>()
                 .last { it[0].jsonPrimitive.content == "open" && it[2].jsonPrimitive.content == feedName }[1]
                 .jsonPrimitive.int
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun failedAnnouncementRetiresLinkBeforeRetry(): Unit = runBlocking {
+        val scope = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext.job))
+        val transport = FakeTransport().apply { failNextSend = true }
+        val client = HiveWatchClient(transport, scope, reconnectDelayMs = 60_000L)
+        try {
+            client.start()
+            yield()
+            yield()
+            assertFalse(client.connected.value)
+            assertEquals("announce failed", client.error.value)
+            assertEquals(1, transport.linkClosedCount)
+            client.refresh()
+            yield()
+            assertTrue(client.connected.value)
+            assertEquals(2, transport.linkCount)
+            assertEquals(null, client.error.value)
+            assertTrue(transport.rpcs.isEmpty())
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun reconnectResumesKnownRoomsAndNeighboursWithoutAnotherAnnouncement(): Unit = runBlocking {
+        val scope = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext.job))
+        val transport = FakeTransport()
+        val client = HiveWatchClient(transport, scope, reconnectDelayMs = 60_000L)
+        try {
+            client.start()
+            yield()
+            val hive = transport.openChannelFor("host-a/hive")
+            transport.emitFrame("""["data",$hive,[[1,{"room":"r"}]],{"epoch":"h"}]""")
+            transport.emitFrame("""["node","peer",1,["host-a"],"boot"]""")
+            yield()
+            val peer = transport.openChannelFor("peer/hive")
+            val room = transport.openChannelFor("host-a/t/r")
+            transport.emitFrame("""["data",$room,[[7,{"id":"a","at":[1],"time":100,"by":"you","open":{"title":"Before"}},{"b":"m"}]],{"epoch":"r1"}]""")
+            transport.pushChannel.send(AgentPush.Down)
+            yield()
+            assertFalse(client.connected.value)
+            client.refresh()
+            yield()
+            assertTrue(client.connected.value)
+            assertTrue(transport.openChannelFor("peer/hive") > peer)
+            val resumed = transport.openChannelFor("host-a/t/r")
+            assertTrue(resumed > room)
+            val open = transport.sentFrames.filterIsInstance<JsonArray>().single {
+                it[0].jsonPrimitive.content == "open" && it[1].jsonPrimitive.int == resumed
+            }
+            assertEquals(Json.parseToJsonElement("""{"epoch":"r1","after":7,"done":7,"mark":"m"}"""), open[3])
+            transport.emitFrame("""["data",$hive,[[2,{"room":"stale"}]]]""")
+            transport.emitFrame("""["data",${transport.openChannelFor("host-a/hive")},[[2,{"room":"live"}]]]""")
+            yield()
+            assertTrue(transport.openChannelFor("host-a/t/live") > resumed)
+            assertFalse(transport.sentFrames.any { it.toString().contains("/t/stale") })
+        } finally {
+            client.close()
         }
     }
 

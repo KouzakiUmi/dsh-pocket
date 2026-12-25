@@ -87,7 +87,7 @@ data class HiveFeedChange(
 private class FeedSubscription(
     var channelId: Int,
     val feed: String,
-    val onEntries: (List<HiveFeedEntry>, HiveFeedChange) -> Unit,
+    val onEntries: (AgentFeedLink, List<HiveFeedEntry>, HiveFeedChange) -> Unit,
     val onGone: () -> Unit,
     var epoch: String? = null,
     var after: Long = 0L,
@@ -199,6 +199,11 @@ class HiveWatchClient internal constructor(
         val currentSubs: List<FeedSubscription>
         synchronized(lock) {
             if (closed) return
+            if (_supported.value == false && activeLink != null) {
+                onLinkDown()
+                start()
+                return
+            }
             currentLink = activeLink
             if (currentLink == null || hostId == null) {
                 start()
@@ -428,7 +433,11 @@ class HiveWatchClient internal constructor(
                 runCatching { link.close() }
                 return@withLock
             }
-            _connected.value = true
+            synchronized(lock) {
+                if (closed || gen != generation) return@withLock
+                _supported.value = null
+                publishView()
+            }
             // Announce ephemeral client node card once per link.
             link.send(
                 buildJsonArray {
@@ -440,15 +449,17 @@ class HiveWatchClient internal constructor(
                 },
             )
             subscribeHostFeeds(link, link.host)
+            synchronized(lock) {
+                if (!closed && gen == generation) _connected.value = true
+            }
         } catch (c: CancellationException) {
             throw c
         } catch (error: Throwable) {
             synchronized(lock) {
                 if (closed || gen != generation) return@withLock
+                _error.value = error.message?.takeIf { it.isNotBlank() } ?: error::class.simpleName
+                onLinkDown()
             }
-            _connected.value = false
-            _error.value = error.message?.takeIf { it.isNotBlank() } ?: error::class.simpleName
-            scheduleReconnect(gen)
         }
     }
 
@@ -456,7 +467,7 @@ class HiveWatchClient internal constructor(
         openOrReopenFeed(
             link = link,
             feed = "$host/hive",
-            onEntries = { entries, _ ->
+            onEntries = { liveLink, entries, _ ->
                 var newRooms: List<String> = emptyList()
                 synchronized(lock) {
                     val found = ArrayList<String>()
@@ -472,7 +483,7 @@ class HiveWatchClient internal constructor(
                 if (newRooms.isNotEmpty()) {
                     scope.launch {
                         for (roomId in newRooms) {
-                            followRoomLocked(link, host, roomId)
+                            followRoomLocked(liveLink, host, roomId)
                         }
                     }
                 }
@@ -484,7 +495,7 @@ class HiveWatchClient internal constructor(
         openOrReopenFeed(
             link = link,
             feed = "$host/talk",
-            onEntries = { entries, change ->
+            onEntries = { _, entries, change ->
                 synchronized(lock) {
                     val next = if (change.reset) mutableListOf() else talk.toMutableList()
                     for (entry in entries) {
@@ -496,7 +507,13 @@ class HiveWatchClient internal constructor(
             },
             onGone = {},
         )
-        // Re-open any rooms we were already watching on reconnect.
+        // Named subscriptions retain acknowledged cursors across a disconnect.
+        // Rebind room and neighbour feeds to this link before waiting for new announcements.
+        val dormant = synchronized(lock) {
+            if (closed || activeLink !== link) return
+            feedsByName.values.filter { feedsByChannel[it.channelId] !== it }
+        }
+        for (sub in dormant) reopenFeed(link, sub)
         val existingRooms = synchronized(lock) { rooms.keys.toList() }
         for (roomId in existingRooms) {
             followRoomLocked(link, host, roomId)
@@ -506,6 +523,7 @@ class HiveWatchClient internal constructor(
     private suspend fun followRoomLocked(link: AgentFeedLink, host: String, roomId: String) {
         val feedName = "$host/t/$roomId"
         val already = synchronized(lock) {
+            if (closed || activeLink !== link) return
             rooms.getOrPut(roomId) { HiveRoomLog() }
             feedsByName.containsKey(feedName)
         }
@@ -513,7 +531,7 @@ class HiveWatchClient internal constructor(
         openOrReopenFeed(
             link = link,
             feed = feedName,
-            onEntries = { entries, _ ->
+            onEntries = { _, entries, _ ->
                 synchronized(lock) {
                     val log = rooms.getOrPut(roomId) { HiveRoomLog() }
                     val localHost = here.str("id")
@@ -530,17 +548,16 @@ class HiveWatchClient internal constructor(
     private suspend fun openOrReopenFeed(
         link: AgentFeedLink,
         feed: String,
-        onEntries: (List<HiveFeedEntry>, HiveFeedChange) -> Unit,
+        onEntries: (AgentFeedLink, List<HiveFeedEntry>, HiveFeedChange) -> Unit,
         onGone: () -> Unit,
     ) {
         val sub: FeedSubscription
         val oldCh: Int?
         synchronized(lock) {
-            if (closed) return
+            if (closed || activeLink !== link) return
             val existing = feedsByName[feed]
             if (existing != null) {
-                oldCh = existing.channelId
-                feedsByChannel.remove(oldCh)
+                oldCh = existing.channelId.takeIf { feedsByChannel.remove(it) === existing }
                 existing.channelId = channelSeq.incrementAndGet()
                 feedsByChannel[existing.channelId] = existing
                 sub = existing
@@ -556,18 +573,26 @@ class HiveWatchClient internal constructor(
                 feedsByChannel[sub.channelId] = sub
             }
         }
-        if (oldCh != null) {
-            runCatching { link.send(buildJsonArray { add("close"); add(oldCh) }) }
-        }
-        runCatching {
-            link.send(
+        try {
+            if (oldCh != null) link.send(buildJsonArray { add("close"); add(oldCh) })
+            val frame = synchronized(lock) {
+                if (closed || activeLink !== link || feedsByName[feed] !== sub) return
                 buildJsonArray {
                     add("open")
                     add(sub.channelId)
                     add(sub.feed)
                     add(sub.positionJson())
-                },
-            )
+                }
+            }
+            link.send(frame)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            synchronized(lock) {
+                if (closed || activeLink !== link) return
+                _error.value = error.message ?: error::class.simpleName
+                onLinkDown()
+            }
         }
     }
 
@@ -624,7 +649,7 @@ class HiveWatchClient internal constructor(
         openOrReopenFeed(
             link = link,
             feed = "$neighbourId/hive",
-            onEntries = { entries, _ ->
+            onEntries = { liveLink, entries, _ ->
                 val newRooms = ArrayList<String>()
                 var shouldFollowTalk = false
                 synchronized(lock) {
@@ -646,9 +671,9 @@ class HiveWatchClient internal constructor(
                     scope.launch {
                         if (shouldFollowTalk) {
                             openOrReopenFeed(
-                                link = link,
+                                link = liveLink,
                                 feed = "$neighbourId/talk",
-                                onEntries = { talkEntries, change ->
+                                onEntries = { _, talkEntries, change ->
                                     synchronized(lock) {
                                         val state = neighbours[neighbourId] ?: return@synchronized
                                         val next = if (change.reset) mutableListOf() else state.talk.toMutableList()
@@ -671,9 +696,9 @@ class HiveWatchClient internal constructor(
                             }
                             if (!exists) {
                                 openOrReopenFeed(
-                                    link = link,
+                                    link = liveLink,
                                     feed = feedName,
-                                    onEntries = { roomEntries, _ ->
+                                    onEntries = { _, roomEntries, _ ->
                                         synchronized(lock) {
                                             val state = neighbours[neighbourId] ?: return@synchronized
                                             val log = state.rooms.getOrPut(roomId) { HiveRoomLog() }
@@ -708,10 +733,11 @@ class HiveWatchClient internal constructor(
         }
         if (rawEntries == null || rawEntries is JsonNull) {
             synchronized(lock) {
+                if (closed || gen != generation || feedsByChannel[ch] !== sub) return
                 feedsByChannel.remove(ch)
                 if (feedsByName[sub.feed] === sub) feedsByName.remove(sub.feed)
+                sub.onGone()
             }
-            sub.onGone()
             return
         }
         val entriesArray = rawEntries as? JsonArray ?: return
@@ -731,7 +757,7 @@ class HiveWatchClient internal constructor(
         val ackEpoch: String?
         val ackDone: Long
         synchronized(lock) {
-            if (closed || gen != generation) return
+            if (closed || gen != generation || feedsByChannel[ch] !== sub) return
             if (reset) {
                 sub.epoch = epoch
                 sub.after = floor ?: 0L
@@ -748,8 +774,8 @@ class HiveWatchClient internal constructor(
             ackLink = activeLink
             ackEpoch = sub.epoch
             ackDone = sub.done
+            sub.onEntries(ackLink ?: return, entries, HiveFeedChange(reset, ackEpoch, floor, head))
         }
-        sub.onEntries(entries, HiveFeedChange(reset = reset, epoch = ackEpoch, floor = floor, head = head))
         if (ackLink != null && ackEpoch != null && entries.isNotEmpty()) {
             scope.launch {
                 runCatching {

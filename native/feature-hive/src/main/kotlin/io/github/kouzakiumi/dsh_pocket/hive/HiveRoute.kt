@@ -16,6 +16,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveAskFailed
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.remoteWorkspaceErrUnsupported
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -40,6 +41,7 @@ fun HiveRoute(
     val client = remember(carrier) { HiveWatchClient(carrier) }
     val host by client.view.collectAsState()
     val watchError by client.error.collectAsState()
+    val supported by client.supported.collectAsState()
     val connected by client.connected.collectAsState()
     val scope = rememberCoroutineScope()
 
@@ -93,8 +95,8 @@ fun HiveRoute(
             activeTab = activeTab,
             selectedCellId = selectedCellId,
             selectedDeviceIndex = selectedDeviceIndex,
-            loading = !connected && host.rooms.isEmpty() && watchError == null,
-            error = actionError ?: watchError,
+            loading = supported != false && !connected && host.rooms.isEmpty() && watchError == null,
+            error = actionError ?: watchError ?: strings.remoteWorkspaceErrUnsupported.takeIf { supported == false },
             messageDraft = currentDraft,
             sending = sending,
         ),

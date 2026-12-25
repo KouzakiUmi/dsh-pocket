@@ -238,6 +238,45 @@ class AgentSocketChannelTest {
         }
     }
 
+    @Test(timeout = 20_000) fun closeWakesPendingFeedHandshake(): Unit = runBlocking {
+        val carrier = FakeCarrier()
+        val channel = AgentSocketChannel(carrier)
+        val pending = async(start = CoroutineStart.UNDISPATCHED) {
+            runCatching { channel.link("pending", {}) }.exceptionOrNull()
+        }
+        val stream = carrier.link.awaitOpen(WATCH_ENDPOINT)
+        channel.close()
+        assertTrue(withTimeout(2_000) { pending.await() } is DshClosedException)
+        assertEquals(listOf(stream.id), carrier.link.cancelled)
+    }
+
+    @Test(timeout = 20_000) fun framesDuringHandshakeDrainStayInOrder(): Unit = runBlocking {
+        val carrier = FakeCarrier()
+        val channel = AgentSocketChannel(carrier)
+        try {
+            val received = mutableListOf<String>()
+            lateinit var id: String
+            fun emit(vararg values: String) = carrier.link.emit(id, buildJsonObject {
+                putJsonArray("frames") { values.forEach { add(JsonPrimitive(it)) } }
+            })
+            val pending = async(start = CoroutineStart.UNDISPATCHED) {
+                channel.link("pending", { frame ->
+                    received.add(frame.jsonPrimitive.content)
+                    if (received.size == 1) emit("third")
+                })
+            }
+            id = carrier.link.awaitOpen(WATCH_ENDPOINT).id
+            carrier.link.emit(id, buildJsonObject { put("node", "host-1") })
+            emit("first", "second")
+            val feed = pending.await()!!
+            emit("fourth")
+            assertEquals(listOf("first", "second", "third", "fourth"), received)
+            feed.close()
+        } finally {
+            channel.close()
+        }
+    }
+
     @Test(timeout = 20_000) fun linkFeedDeliversFramesAndSendsBatches(): Unit = runBlocking {
         val carrier = FakeCarrier()
         carrier.callHandler = { _, _, _ -> DshRpcResult.Ok(agentReply(result = JsonObject(emptyMap()))) }

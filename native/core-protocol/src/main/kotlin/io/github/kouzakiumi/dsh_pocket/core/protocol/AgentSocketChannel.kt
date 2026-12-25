@@ -152,9 +152,9 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
         try {
             val agentLink = currentLink()
             feed.onFailed = { agentLink.fail(it) }
-            feed.stream = agentLink.open(WATCH_ENDPOINT, nodeRequest(node), feed::receive, feed::fail)
+            feed.bind(agentLink.open(WATCH_ENDPOINT, nodeRequest(node), feed::receive, feed::fail))
             val first = withTimeout(timeout.inWholeMilliseconds) { feed.first.await() }
-            val host = first.string("node") ?: run {
+            val host = first.string("node")?.takeIf { it.isNotBlank() } ?: run {
                 feed.close()
                 synchronized(lock) { feeds.remove(feed) }
                 return null
@@ -315,7 +315,7 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
 
     private suspend fun currentLink(): AgentLink = linkMutex.withLock {
         checkOpen()
-        link?.let { return@withLock it }
+        synchronized(lock) { link }?.let { return@withLock it }
         val mux = carrier.openLink()
         val created = AgentLink(mux) { lost, cause -> onLinkLost(lost, cause) }
         val accepted = synchronized(lock) {
@@ -599,44 +599,52 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
         private val early = mutableListOf<JsonElement>()
         private val outgoing = ConcurrentLinkedQueue<JsonElement>()
         private val sendMutex = Mutex()
-        private var sending = false
-        @Volatile
-        private var readyForFrames = false
         @Volatile
         private var closed = false
-        var stream: AgentStream? = null
+        private var stream: AgentStream? = null
         var onFailed: ((Throwable) -> Unit)? = null
         private var onFrame: ((JsonElement) -> Unit)? = null
 
-        fun receive(frame: JsonObject) {
-            if (closed) return
-            if (!first.isCompleted) {
-                first.complete(frame)
-                return
+        fun bind(opened: AgentStream) {
+            synchronized(this) {
+                if (!closed) {
+                    stream = opened
+                    return
+                }
             }
+            opened.cancel()
+        }
+
+        // The mux can synchronously deliver more frames as the handshake resumes.
+        // Serialize the handoff so that no later frame overtakes the backlog.
+        @Synchronized
+        fun receive(frame: JsonObject) {
+            if (closed || first.complete(frame)) return
             if (frame.string("op") == "install-progress") {
                 emitPush(AgentPush.InstallProgress(frame))
                 return
             }
             val frames = frame["frames"] as? JsonArray ?: return
-            if (!readyForFrames) {
-                synchronized(this) { early.addAll(frames) }
+            val callback = onFrame
+            if (callback == null) {
+                if (frames.size > MAX_EARLY_FRAMES - early.size) {
+                    throw DshProtocolException("agent handshake frame limit exceeded")
+                }
+                early.addAll(frames)
             } else {
-                frames.forEach { deliver(it) }
+                frames.forEach(callback)
             }
         }
 
+        @Synchronized
         fun ready(callback: (JsonElement) -> Unit) {
+            if (closed) throw DshClosedException("agent feed link closed")
+            // Reentrant delivery during a callback also joins the end of this queue.
+            var index = 0
+            while (!closed && index < early.size) callback(early[index++])
+            early.clear()
+            if (closed) throw DshClosedException("agent feed link closed")
             onFrame = callback
-            val pending = synchronized(this) {
-                readyForFrames = true
-                early.toList().also { early.clear() }
-            }
-            pending.forEach(::deliver)
-        }
-
-        private fun deliver(frame: JsonElement) {
-            onFrame?.invoke(frame)
         }
 
         suspend fun send(frame: JsonElement, call: suspend (String, JsonObject, Duration) -> JsonElement?) {
@@ -644,8 +652,6 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
             outgoing.add(frame)
             sendMutex.withLock {
                 if (closed) throw DshClosedException("agent feed link closed")
-                if (sending) return
-                sending = true
                 try {
                     while (!closed) {
                         val batch = ArrayList<JsonElement>()
@@ -666,25 +672,30 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
                 } catch (error: Throwable) {
                     fail(error)
                     throw error
-                } finally {
-                    sending = false
                 }
             }
         }
 
         fun fail(error: Throwable) {
-            if (closed) return
-            close()
-            if (!first.isCompleted) first.completeExceptionally(error)
-            onFailed?.invoke(error)
+            if (retire(error)) onFailed?.invoke(error)
         }
 
         fun close() {
-            if (closed) return
-            closed = true
-            outgoing.clear()
-            early.clear()
-            stream?.cancel()
+            retire(DshClosedException("agent feed link closed"))
+        }
+
+        private fun retire(error: Throwable): Boolean {
+            val old = synchronized(this) {
+                if (closed) return false
+                closed = true
+                outgoing.clear()
+                early.clear()
+                onFrame = null
+                stream
+            }
+            first.completeExceptionally(error)
+            old?.cancel()
+            return true
         }
     }
 
@@ -731,6 +742,7 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
         val FRAME_TIMEOUT = 30.seconds
         const val MAX_IMAGE_BYTES = 25 * 1024 * 1024
         const val MAX_BASE64 = ((MAX_IMAGE_BYTES + 2) / 3) * 4
+        const val MAX_EARLY_FRAMES = 1024
         const val MAX_FRAME_BATCH = 64
     }
 }
