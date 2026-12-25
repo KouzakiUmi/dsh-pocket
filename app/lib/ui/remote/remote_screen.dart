@@ -559,20 +559,24 @@ class _ComputersSection extends ConsumerWidget {
 Future<void> _editComputer(BuildContext context, WidgetRef ref, PairedComputer computer) async {
   final l10n = context.l10n;
   final name = TextEditingController(text: computer.name);
+  ModalRoute<dynamic>? nameRoute;
   final result = await showAppDialog<String>(
     context: context,
-    builder: (dialog) => AlertDialog(
-      title: Text(computer.name),
-      content: TextField(
-        controller: name,
-        decoration: InputDecoration(labelText: l10n.computerRename),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(dialog, 'remove'), child: Text(l10n.computerRemove)),
-        TextButton(onPressed: () => Navigator.pop(dialog), child: Text(l10n.commonCancel)),
-        FilledButton(onPressed: () => Navigator.pop(dialog, 'save'), child: Text(l10n.commonSave)),
-      ],
-    ),
+    builder: (dialog) {
+      nameRoute = ModalRoute.of(dialog);
+      return AlertDialog(
+        title: Text(computer.name),
+        content: TextField(
+          controller: name,
+          decoration: InputDecoration(labelText: l10n.computerRename),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog, 'remove'), child: Text(l10n.computerRemove)),
+          TextButton(onPressed: () => Navigator.pop(dialog), child: Text(l10n.commonCancel)),
+          FilledButton(onPressed: () => Navigator.pop(dialog, 'save'), child: Text(l10n.commonSave)),
+        ],
+      );
+    },
   );
   final computers = ref.read(computersProvider.notifier);
   if (result == 'save') {
@@ -591,7 +595,7 @@ Future<void> _editComputer(BuildContext context, WidgetRef ref, PairedComputer c
     );
     if (sure == true) await computers.remove(computer.id);
   }
-  name.dispose();
+  disposeDialogControllers(nameRoute, [name]);
 }
 
 class _SshRow extends ConsumerWidget {
