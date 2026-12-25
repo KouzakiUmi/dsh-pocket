@@ -1,0 +1,195 @@
+package io.github.kouzakiumi.dsh_pocket.chat
+
+import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
+import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ChatTimelineModelTest {
+    @Test fun stableKeysAreUniqueAndRepeatable() {
+        val items = listOf(
+            UserChatItem(seq = 1, time = 0, text = "one", images = emptyList(), files = emptyList()),
+            UserChatItem(seq = 1, time = 0, text = "duplicate", images = emptyList(), files = emptyList()),
+            AssistantChatItem(id = "draft", text = "x", reasoning = "", rowKey = "draft"),
+        )
+        val first = chatTimelineKeys(items)
+        assertEquals(items.size, first.distinct().size)
+        assertEquals(first, chatTimelineKeys(items))
+        assertEquals("u1", first.first())
+    }
+
+    @Test fun pinnedReaderFollowsInitialAndStreamingUpdates() {
+        assertTrue(chatTimelineScrollDecision(emptyList(), listOf("u1"), null, true).scrollToBottom)
+        assertTrue(chatTimelineScrollDecision(listOf("u1"), listOf("u1", "a1"), null, true).scrollToBottom)
+        assertFalse(chatTimelineScrollDecision(listOf("u1"), listOf("u1"), null, true).anchor != null)
+    }
+
+    @Test fun historyPrependRestoresFirstVisibleAnchor() {
+        val previous = listOf("u2", "a2")
+        val next = listOf("u1", "u2", "a2")
+        val anchor = ChatTimelineAnchor("u2", 18)
+        val decision = chatTimelineScrollDecision(previous, next, anchor, pinned = false)
+        assertEquals(anchor, decision.anchor)
+        assertFalse(decision.scrollToBottom)
+    }
+
+    @Test fun appendDoesNotRestoreAnchorForReaderAwayFromBottom() {
+        val decision = chatTimelineScrollDecision(
+            previousKeys = listOf("u1", "a1"),
+            nextKeys = listOf("u1", "a1", "a2"),
+            anchor = ChatTimelineAnchor("a1", 4),
+            pinned = false,
+        )
+        assertNull(decision.anchor)
+        assertFalse(decision.scrollToBottom)
+    }
+
+    @Test fun emptyPreviousListPinsReplacementSession() {
+        val decision = chatTimelineScrollDecision(
+            previousKeys = emptyList(),
+            nextKeys = listOf("u1", "a1"),
+            anchor = null,
+            pinned = false,
+        )
+        assertTrue(decision.scrollToBottom)
+    }
+
+    @Test fun toolSummaryPrefersCommandThenPath() {
+        val command = tool("bash", """{"command":"git status"}""")
+        assertEquals("git status", chatToolSummary(command).detail)
+        val read = tool("read", """{"file_path":"src/Main.kt"}""")
+        assertEquals("src/Main.kt", chatToolSummary(read).detail)
+    }
+
+    @Test fun fileChangesComeFromResultMeta() {
+        val meta = JSONObject().put(
+            "diffs",
+            JSONArray().put(
+                JSONObject()
+                    .put("path", "src/Main.kt")
+                    .put("oldText", "a\nb")
+                    .put("newText", "a\nB\nc"),
+            ),
+        )
+        val change = chatFileChanges(tool("edit", "{}", meta)).single()
+        assertEquals("src/Main.kt", change.path)
+        assertEquals(2, change.added)
+        assertEquals(1, change.removed)
+        assertFalse(change.created)
+        assertFalse(change.deleted)
+    }
+
+    @Test fun fileChangesFallBackToEditArguments() {
+        val change = chatFileChanges(
+            tool("edit", """{"file_path":"a.txt","old_string":"x","new_string":"y\nz"}"""),
+        ).single()
+        assertEquals("a.txt", change.path)
+        assertEquals(2, change.added)
+        assertEquals(1, change.removed)
+    }
+
+    @Test fun diffCountsAreBounded() {
+        assertEquals(0 to 0, chatDiffCounts("same", "same"))
+        assertEquals(3 to 0, chatDiffCounts(null, "a\nb\nc"))
+        assertNull(chatDiffCounts("a\n".repeat(401), "b"))
+    }
+
+    @Test fun writeCreateMarksFileAsCreated() {
+        val change = chatFileChanges(
+            tool(
+                "write",
+                """{"file_path":"new.txt","content":"a\nb"}""",
+                JSONObject().put("operation", "create"),
+            ),
+        ).single()
+        assertTrue(change.created)
+        assertEquals(2, change.added)
+        assertEquals(0, change.removed)
+    }
+
+    @Test fun writeWithoutOperationIsModified() {
+        val change = chatFileChanges(
+            tool("write", """{"file_path":"existing.txt","content":"replacement"}"""),
+        ).single()
+        assertFalse(change.created)
+        assertFalse(change.deleted)
+    }
+
+    @Test fun emptyEditSnippetDoesNotImplyDeletion() {
+        val meta = JSONObject().put(
+            "diffs",
+            JSONArray().put(JSONObject().put("path", "old.txt").put("oldText", "x").put("newText", "")),
+        )
+        val change = chatFileChanges(tool("edit", "{}", meta)).single()
+        assertFalse(change.created)
+        assertFalse(change.deleted)
+        assertEquals(0, change.added)
+        assertEquals(1, change.removed)
+    }
+
+    @Test fun applyPatchGroupsHunksByPath() {
+        val patch = """
+            *** Begin Patch
+            *** Update File: a.kt
+            @@
+            *** Update File: a.kt
+            @@
+            *** Update File: b.kt
+            @@
+            *** End Patch
+        """.trimIndent()
+        val meta = JSONObject().put(
+            "diffs",
+            JSONArray()
+                .put(JSONObject().put("path", "a.kt").put("oldText", "a").put("newText", "a\nb"))
+                .put(JSONObject().put("path", "a.kt").put("oldText", "c").put("newText", "c\nd"))
+                .put(JSONObject().put("path", "b.kt").put("oldText", "x").put("newText", "y")),
+        )
+        val changes = chatFileChanges(tool("apply_patch", JSONObject().put("input", patch).toString(), meta))
+        assertEquals(listOf("a.kt", "b.kt"), changes.map { it.path })
+        assertEquals(2, changes[0].added)
+        assertEquals(0, changes[0].removed)
+    }
+
+    @Test fun applyPatchDeleteMarksFileDeleted() {
+        val patch = """
+            *** Begin Patch
+            *** Delete File: old.txt
+            *** End Patch
+        """.trimIndent()
+        val meta = JSONObject().put(
+            "diffs",
+            JSONArray().put(JSONObject().put("path", "old.txt").put("oldText", "x").put("newText", "")),
+        )
+        val change = chatFileChanges(tool("apply_patch", JSONObject().put("input", patch).toString(), meta)).single()
+        assertTrue(change.deleted)
+        assertFalse(change.created)
+    }
+
+    @Test fun groupedCountsAreUnknownWhenAnyHunkExceedsBudget() {
+        val meta = JSONObject().put(
+            "diffs",
+            JSONArray()
+                .put(JSONObject().put("path", "a.kt").put("oldText", "a\n".repeat(401)).put("newText", "b"))
+                .put(JSONObject().put("path", "a.kt").put("oldText", "c").put("newText", "d")),
+        )
+        val change = chatFileChanges(tool("edit", "{}", meta)).single()
+        assertNull(change.added)
+        assertNull(change.removed)
+    }
+
+    private fun tool(name: String, arguments: String, meta: Any? = null): ToolChatItem = ToolChatItem(
+        callId = "call-$name",
+        name = name,
+        arguments = arguments,
+        status = ToolStatus.SUCCEEDED,
+        meta = meta,
+    )
+}
