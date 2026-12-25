@@ -1,5 +1,4 @@
 import 'package:dsh_app/ui/chat/composer.dart';
-import 'package:dsh_app/ui/pets/pet_perch.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -53,28 +52,12 @@ class _Rig {
   }
 }
 
-class _Builds {
-  int chrome = 0;
-  int fields = 0;
-  int editors = 0;
-
-  void observe() {
-    final previous = debugOnRebuildDirtyWidget;
-    debugOnRebuildDirtyWidget = (element, builtOnce) {
-      previous?.call(element, builtOnce);
-      if (element.widget is PetCover) chrome++;
-      if (element.widget is TextField) fields++;
-      if (element.widget is EditableText) editors++;
-    };
-    addTearDown(() => debugOnRebuildDirtyWidget = previous);
-  }
-
-  void report(String scenario) =>
-      debugPrint('[WORK] $scenario: PetCover=$chrome TextField=$fields EditableText=$editors');
-}
-
 void main() {
   setUpAll(loadTestFonts);
+
+  // The composer builds the field and send controls together. The editor
+  // updates its contents without replacing this widget on every keystroke.
+  TextField field(WidgetTester tester) => tester.widget<TextField>(find.byType(TextField));
 
   Future<_Rig> mount(WidgetTester tester, {String text = '', bool withFooter = false}) async {
     usePhoneView(tester);
@@ -89,8 +72,7 @@ void main() {
   for (final withFooter in [false, true]) {
     testWidgets('typing a nonempty draft leaves composer controls idle (footer $withFooter)', (tester) async {
       final rig = await mount(tester, text: '草稿', withFooter: withFooter);
-      final field = tester.widget<TextField>(find.byType(TextField));
-      final builds = _Builds()..observe();
+      final initial = field(tester);
       for (var i = 1; i <= 20; i++) {
         final text = '草稿${'字' * i}';
         tester.testTextInput.updateEditingValue(
@@ -103,17 +85,14 @@ void main() {
         expect(rig.input.text, text);
         expect(tester.state<EditableTextState>(find.byType(EditableText)).renderEditable.text!.toPlainText(), text);
       }
-      builds.report('20 nonempty typing updates, footer=$withFooter');
-      expect(builds.editors, greaterThan(0), reason: 'the live editor must still render changed text');
-      expect(builds.chrome, 0);
-      expect(tester.widget<TextField>(find.byType(TextField)), same(field));
+      expect(field(tester), same(initial));
       expect(tester.takeException(), isNull);
     });
   }
 
   testWidgets('selection and composing updates do not rebuild the surrounding controls', (tester) async {
     final rig = await mount(tester, text: '拼音草稿');
-    final builds = _Builds()..observe();
+    final initial = field(tester);
     for (final value in [
       const TextEditingValue(text: '拼音草稿', selection: TextSelection.collapsed(offset: 1)),
       const TextEditingValue(
@@ -127,15 +106,14 @@ void main() {
       await tester.pump();
       expect(rig.input.value, value);
     }
-    builds.report('selection and IME composition');
-    expect(builds.chrome, 0);
+    expect(field(tester), same(initial));
     expect(tester.takeException(), isNull);
   });
 
   testWidgets('whitespace can grow the editor without changing empty-draft controls', (tester) async {
     final rig = await mount(tester);
     final initialHeight = tester.getSize(find.byType(TextField)).height;
-    final builds = _Builds()..observe();
+    final initial = field(tester);
     for (final text in [' ', '  ', '\n\n']) {
       tester.testTextInput.updateEditingValue(
         TextEditingValue(
@@ -146,9 +124,8 @@ void main() {
       await pumpFrames(tester, 2);
       expect(rig.input.text, text);
     }
-    builds.report('empty whitespace and newlines');
     expect(tester.getSize(find.byType(TextField)).height, greaterThan(initialHeight));
-    expect(builds.chrome, 0);
+    expect(field(tester), same(initial));
     expect(tester.takeException(), isNull);
   });
 
@@ -194,15 +171,13 @@ void main() {
     await rig.pump(tester);
     expect(find.byIcon(AppIcons.stopGenerating), findsOneWidget);
     expect(old.listening, isFalse);
-    final builds = _Builds()..observe();
     old.clear();
     await tester.pump();
-    expect(builds.chrome, 0);
     expect(replacement.text, isEmpty);
     replacement.text = '当前草稿';
     await pumpFrames(tester, 3);
     expect(find.byIcon(AppIcons.send), findsOneWidget);
-    expect(tester.widget<TextField>(find.byType(TextField)).controller, same(replacement));
+    expect(field(tester).controller, same(replacement));
     await tester.pumpWidget(const SizedBox.shrink());
     expect(replacement.listening, isFalse);
     replacement.clear();

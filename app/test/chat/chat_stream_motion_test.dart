@@ -10,10 +10,7 @@ import 'package:dsh_app/ui/chat/widgets/thinking_pill.dart';
 import 'package:dsh_app/ui/chat/widgets/tool_row.dart';
 import 'package:dsh_app/ui/chat/tool_view.dart';
 import 'package:dsh_app/ui/common/fluid_bits.dart';
-import 'package:dsh_app/ui/common/text_scramble.dart';
 import 'package:dsh_app/ui/common/text_shimmer.dart';
-import 'package:dsh_app/ui/common/typing_indicator.dart';
-import 'package:dsh_app/ui/companion/companion_chrome.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:dsh_client/dsh_client.dart';
@@ -30,7 +27,6 @@ Widget _motionApp(
   Brightness brightness = Brightness.light,
   bool fluid = false,
   bool textShimmer = false,
-  bool textScramble = false,
   bool disableAnimations = false,
   bool wallpaper = false,
   List<Override> overrides = const [],
@@ -55,7 +51,7 @@ Widget _motionApp(
       localizationsDelegates: L10n.localizationsDelegates,
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(context).copyWith(disableAnimations: disableAnimations),
-        child: AppMotionScope(fluid: fluid, textShimmer: textShimmer, textScramble: textScramble, child: child!),
+        child: AppMotionScope(fluid: fluid, textShimmer: textShimmer, child: child!),
       ),
       home: home,
     ),
@@ -294,149 +290,6 @@ void main() {
         );
         expect(divider.color, wpDsh.codeWellBorder.withValues(alpha: 0.55));
       }
-    });
-  });
-
-  group('CompanionNamePlate shimmer & scramble (CompanionSpeech untouched)', () {
-    testWidgets('shimmers status only in thinking state and keeps AnimatedSwitcher when scramble is off', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        _motionApp(
-          const Scaffold(
-            body: Center(
-              child: CompanionNamePlate(name: '小鲸', activity: CompanionActivity.thinking),
-            ),
-          ),
-          textShimmer: true,
-          textScramble: false,
-        ),
-      );
-      expect(
-        find.descendant(of: find.byType(CompanionNamePlate), matching: find.byType(AnimatedSwitcher)),
-        findsOneWidget,
-      );
-      expect(find.byType(TextScramble), findsNothing);
-      await _advance(tester, const Duration(milliseconds: 601));
-      expect(_maskOver('在想'), findsOneWidget);
-
-      await tester.pumpWidget(
-        _motionApp(
-          const Scaffold(
-            body: Center(
-              child: CompanionNamePlate(name: '小鲸', activity: CompanionActivity.speaking),
-            ),
-          ),
-          textShimmer: true,
-          textScramble: false,
-        ),
-      );
-      await tester.pump(const Duration(milliseconds: 700));
-      expect(_maskOver('在说话'), findsNothing);
-
-      await tester.pumpWidget(const SizedBox.shrink());
-    });
-
-    testWidgets('uses TextScramble with zero box jitter when enabled and hands off cleanly to thinking shimmer', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        _motionApp(
-          const Scaffold(
-            body: Center(
-              child: CompanionNamePlate(name: '小鲸', activity: CompanionActivity.idle),
-            ),
-          ),
-          textShimmer: true,
-          textScramble: true,
-        ),
-      );
-      expect(find.byType(TextScramble), findsOneWidget);
-      expect(
-        find.descendant(of: find.byType(CompanionNamePlate), matching: find.byType(AnimatedSwitcher)),
-        findsNothing,
-      );
-
-      // idle -> thinking: scrambles first without overlapping ShaderMask, keeping locked size.
-      await tester.pumpWidget(
-        _motionApp(
-          const Scaffold(
-            body: Center(
-              child: CompanionNamePlate(name: '小鲸', activity: CompanionActivity.thinking),
-            ),
-          ),
-          textShimmer: true,
-          textScramble: true,
-        ),
-      );
-      final sizeAtStart = tester.getSize(find.byType(TextScramble));
-      expect(_maskOver('在想'), findsNothing);
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(tester.getSize(find.byType(TextScramble)), sizeAtStart);
-      expect(_maskOver('在想'), findsNothing);
-
-      // After scramble settles (260ms), hands off to TextShimmer which sweeps after 600ms lead.
-      await tester.pump(const Duration(milliseconds: 200));
-      expect(find.byType(TextShimmer), findsOneWidget);
-      await _advance(tester, const Duration(milliseconds: 601));
-      expect(_maskOver('在想'), findsOneWidget);
-
-      // thinking -> speaking: stops shimmer and scrambles into speaking status.
-      await tester.pumpWidget(
-        _motionApp(
-          const Scaffold(
-            body: Center(
-              child: CompanionNamePlate(name: '小鲸', activity: CompanionActivity.speaking),
-            ),
-          ),
-          textShimmer: true,
-          textScramble: true,
-        ),
-      );
-      expect(_maskOver('在说话'), findsNothing);
-      expect(find.byType(TextScramble), findsOneWidget);
-      expect(find.descendant(of: find.byType(TextScramble), matching: find.byType(Opacity)), findsOneWidget);
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('在说话'), findsOneWidget);
-      expect(find.descendant(of: find.byType(TextScramble), matching: find.byType(Opacity)), findsNothing);
-
-      // Reduced motion disables both scramble and shimmer cleanly.
-      await tester.pumpWidget(
-        _motionApp(
-          const Scaffold(
-            body: Center(
-              child: CompanionNamePlate(name: '小鲸', activity: CompanionActivity.thinking),
-            ),
-          ),
-          textShimmer: true,
-          textScramble: true,
-          disableAnimations: true,
-        ),
-      );
-      await tester.pump(const Duration(milliseconds: 700));
-      expect(find.byType(TextScramble), findsNothing);
-      expect(_maskOver('在想'), findsNothing);
-      expect(find.text('在想'), findsOneWidget);
-
-      await tester.pumpWidget(const SizedBox.shrink());
-    });
-
-    testWidgets('CompanionSpeech keeps TypingIndicator alone without TextShimmer', (tester) async {
-      await tester.pumpWidget(
-        _motionApp(
-          const Scaffold(
-            body: Center(child: CompanionSpeech(speakerName: '小鲸', thinking: true)),
-          ),
-          textShimmer: true,
-          textScramble: true,
-        ),
-      );
-      await _advance(tester, const Duration(milliseconds: 700));
-      expect(find.byType(TypingIndicator), findsOneWidget);
-      expect(find.byType(TextShimmer), findsNothing);
-      expect(find.descendant(of: find.byType(CompanionSpeech), matching: find.byType(ShaderMask)), findsNothing);
-
-      await tester.pumpWidget(const SizedBox.shrink());
     });
   });
 

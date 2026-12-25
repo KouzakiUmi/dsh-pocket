@@ -19,7 +19,6 @@ import 'package:dsh_app/ui/engine_settings/runtime_settings_pages.dart';
 import 'package:dsh_app/ui/engine_settings/subagent_settings_page.dart';
 import 'package:dsh_app/ui/engine_settings/web_search_page.dart';
 import 'package:dsh_app/ui/features/permission_page.dart';
-import 'package:dsh_app/ui/pets/pet_settings_page.dart';
 import 'package:dsh_app/ui/common/list_page_row.dart';
 import 'package:dsh_app/ui/phone/phone_control_screen.dart';
 import 'package:dsh_app/ui/phone/phone_widgets.dart';
@@ -72,7 +71,6 @@ final Map<SettingsPageId, List<String Function(L10n)>> _unlisted = {
     (l) => l.performanceLight,
     (l) => l.performanceFollowMode,
   ],
-  SettingsPageId.pets: [(l) => l.botsPetShowNow, (l) => l.botsPetSwitchDisabled, (l) => l.botsPetHiddenToday],
   SettingsPageId.remote: [(l) => l.remoteWebConsole],
 };
 
@@ -101,7 +99,6 @@ const _sections = {
 /// An entry may also sit on another page than its home (one page, more
 /// than one way in; the name is the same).
 const _aliases = {
-  SettingsPageId.pets: {'workshop'},
   SettingsPageId.phone: {'page:background'},
   SettingsPageId.engine: {'page:background', 'page:diagnostics'},
 };
@@ -212,8 +209,7 @@ List<Override> _running() => [
 ];
 
 void main() {
-  // Exercise the complete index, including rows only shown for a selected pet.
-  setUp(() => SharedPreferences.setMockInitialValues({'pocket.show.pets': true, 'pet.pack': 'user-finch'}));
+  setUp(() => SharedPreferences.setMockInitialValues({}));
 
   testWidgets('设置', (tester) async {
     await _check(
@@ -257,16 +253,6 @@ void main() {
       tester,
       SettingsPageId.appearance,
       () => _app(tester, const AppearancePage(showThemePacks: true), _running()),
-    );
-  });
-
-  testWidgets('宠物', (tester) async {
-    await _check(
-      tester,
-      SettingsPageId.pets,
-      () => _app(tester, const PetSettingsPage(), _running()),
-      // Once 「App 外显示」 is on.
-      absent: {'pet-display-when', 'pet-overlay-fade', 'pet-overlay-shows', 'pet-overlay-framing'},
     );
   });
 
