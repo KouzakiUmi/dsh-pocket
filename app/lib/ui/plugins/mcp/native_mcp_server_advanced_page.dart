@@ -176,9 +176,9 @@ class _NativeMcpServerAdvancedPageState extends ConsumerState<NativeMcpServerAdv
   );
 
   bool _routeOwns(_RouteTicket ticket) {
+    if (!mounted) return false;
     final connection = ref.read(activeConnectionProvider).value;
-    return mounted &&
-        ticket.route != null &&
+    return ticket.route != null &&
         ticket.generation == _generation &&
         identical(ticket.route, _route) &&
         identical(_route, ModalRoute.of(context)) &&
@@ -230,6 +230,8 @@ class _NativeMcpServerAdvancedPageState extends ConsumerState<NativeMcpServerAdv
       _fields == null &&
       ticket.route?.isCurrent == true;
 
+  /// Dialog callers must capture a fresh ticket after this returns; a ticket
+  /// from before the overlay increment intentionally no longer owns results.
   int _beginOverlay() {
     setState(() {
       _dialogOpen = true;
@@ -311,11 +313,19 @@ class _NativeMcpServerAdvancedPageState extends ConsumerState<NativeMcpServerAdv
     final editor = TextEditingController(text: controller.text);
     ModalRoute<dynamic>? dialogRoute;
     final overlay = _beginOverlay();
+    final dialogTicket = _ticket();
+    var closing = false;
     try {
       final accepted = await showAppDialog<bool>(
         context: context,
         builder: (dialog) {
           dialogRoute = ModalRoute.of(dialog);
+          void close(bool accepted) {
+            if (closing || !_dialogResultOwns(dialogTicket, overlay, dialogRoute)) return;
+            closing = true;
+            Navigator.pop(dialog, accepted);
+          }
+
           return AlertDialog(
             title: Text(label),
             content: TextField(
@@ -331,16 +341,16 @@ class _NativeMcpServerAdvancedPageState extends ConsumerState<NativeMcpServerAdv
               decoration: InputDecoration(hintText: hint),
             ),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(dialog), child: Text(context.l10n.commonCancel)),
-              FilledButton(onPressed: () => Navigator.pop(dialog, true), child: Text(context.l10n.commonSave)),
+              TextButton(onPressed: () => close(false), child: Text(context.l10n.commonCancel)),
+              FilledButton(onPressed: () => close(true), child: Text(context.l10n.commonSave)),
             ],
           );
         },
       );
-      if (!_dialogResultOwns(ticket, overlay, dialogRoute) || accepted != true) return;
+      if (!_dialogResultOwns(dialogTicket, overlay, dialogRoute) || accepted != true) return;
       _endOverlay(overlay);
       final ready = _ticket();
-      if (!_dialogReadyOwns(ready, dialogRoute) || !identical(ready.fields, ticket.fields)) return;
+      if (!_dialogReadyOwns(ready, dialogRoute) || !identical(ready.fields, dialogTicket.fields)) return;
       setState(() {
         controller.text = editor.text;
         _revision++;

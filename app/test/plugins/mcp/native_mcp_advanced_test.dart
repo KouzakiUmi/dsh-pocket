@@ -409,7 +409,7 @@ void main() {
   });
 
   testWidgets('host round trips, connection replacement and row API replacement retire old closures', (tester) async {
-    final api = _RowApi(_detail('entry', 'r1', const {'toolLoading': 'eager'}));
+    final api = _RowApi(_detail('entry', 'r1', const {'toolLoading': 'eager', 'toolCallTimeoutMs': 60000}));
     final host = _Host(HostRef.local);
     final result = await _pump(tester, rowApi: api.api, host: host);
     final oldField = _actions(tester)['mcp-advanced-tool-call']!;
@@ -466,7 +466,7 @@ void main() {
   });
 
   testWidgets('late load and save results cannot update or pop a retired page', (tester) async {
-    final loadingApi = _RowApi(_detail('entry', 'r1', const {'toolLoading': 'eager'}));
+    final loadingApi = _RowApi(_detail('entry', 'r1', const {'toolLoading': 'eager', 'toolCallTimeoutMs': 60000}));
     loadingApi.readGate = Completer<void>();
     final host = _Host(HostRef.local);
     final loading = await _pump(tester, rowApi: loadingApi.api, host: host);

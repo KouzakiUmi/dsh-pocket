@@ -164,7 +164,7 @@ Future<_Pumped> _pump(
   await tester.tap(find.text('open'));
   await _settle(tester);
   final container = ProviderScope.containerOf(tester.element(find.byType(MaterialApp)), listen: false);
-  actions = container.read(customMcpActionsProvider);
+  actions = container.read(customMcpActionsProvider) as _Actions;
   actions.servers = servers;
   return (views: views, actions: actions, host: activeHost, container: container);
 }
@@ -437,12 +437,12 @@ void main() {
     await _settle(tester);
     expect(result.actions.removes, isEmpty);
 
+    final duplicate = _actions(tester)['mcp-delete']!;
     result.actions.removeGate = Completer<void>();
     await _tap(tester, result.views, 'mcp-delete');
     await tester.tap(find.widgetWithText(FilledButton, zh.commonDelete));
     await _settle(tester);
     expect(result.actions.removes, [docs]);
-    final duplicate = _actions(tester)['mcp-delete']!;
     await Future<void>.sync(() => duplicate(true));
     expect(result.actions.removes, hasLength(1));
     result.actions.removeGate!.complete();
@@ -470,10 +470,10 @@ void main() {
     expect(find.byType(NativeMcpServerFormPage), findsOneWidget);
 
     await _draft(tester, result.views, 'mcp-url', 'https://busy.example.com/mcp');
+    final duplicate = _actions(tester)['mcp-save']!;
     result.actions.saveGate = Completer<void>();
     await _tap(tester, result.views, 'mcp-save');
     expect(result.actions.saves, hasLength(1));
-    final duplicate = _actions(tester)['mcp-save']!;
     await Future<void>.sync(() => duplicate(true));
     expect(result.actions.saves, hasLength(1));
     result.actions.saveGate!.complete();
