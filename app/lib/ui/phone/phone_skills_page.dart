@@ -212,7 +212,7 @@ class _FlutterPhoneSkillsPageState extends ConsumerState<_FlutterPhoneSkillsPage
       final preview = await ref.read(phoneChannelProvider).previewSkillImport(markdown);
       if (!mounted || route?.isCurrent == false) return;
       final confirmed = await confirmSkillImport(context, preview);
-      if (confirmed != true || !mounted || route?.isCurrent == false) return;
+      if (confirmed != true || !mounted) return;
       writing = true;
       await ref.read(phoneSkillsProvider.notifier).importMarkdown(markdown);
       if (!mounted || route?.isCurrent == false) return;

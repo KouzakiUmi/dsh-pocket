@@ -226,7 +226,6 @@ class _NativeModelContextPageState extends ConsumerState<NativeModelContextPage>
 
   bool _dialogResultOwns(_ContextTicket ticket, int overlay) =>
       _baseOwns(ticket) &&
-      _route?.isCurrent == true &&
       ticket.revision == _revision &&
       ticket.text == _text.text &&
       ticket.context == _context &&

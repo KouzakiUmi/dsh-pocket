@@ -159,7 +159,7 @@ class _NativeProvidersPageState extends ConsumerState<NativeProvidersPage> {
         if (current == null || current.signedIn || current.signOutPending || !current.reconnectAvailable) return;
         newAccount = choice;
       }
-      if (!_owns(ticket) || !_subscriptionCurrent(status) || ModalRoute.of(context)?.isCurrent != true) return;
+      if (!_owns(ticket) || !_subscriptionCurrent(status)) return;
       _loginSheetOpen = true;
       await showSubscriptionLogin(context, status.subscription, newAccount: newAccount);
     } finally {

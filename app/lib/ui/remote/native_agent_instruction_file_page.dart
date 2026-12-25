@@ -234,7 +234,6 @@ class _NativeAgentInstructionFilePageState extends ConsumerState<NativeAgentInst
 
   bool _dialogResultOwns(_PageTicket ticket, int overlay) =>
       _baseOwns(ticket.route) &&
-      _route?.isCurrent == true &&
       ticket.revision == _revision &&
       ticket.text == _text.text &&
       overlay == _overlay &&

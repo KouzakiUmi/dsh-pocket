@@ -78,12 +78,7 @@ class _WorkspaceRecoverySettingsState extends ConsumerState<WorkspaceRecoverySet
     });
     final runtimes = container.listen(
       localRuntimeProvider.select(
-        (s) => (
-          s.status.installedVersion,
-          s.status.workspaceRecovery,
-          s.status.phase,
-          s.status.rootMaintenanceEnabled,
-        ),
+        (s) => (s.status.installedVersion, s.status.workspaceRecovery, s.status.phase, s.status.rootMaintenanceEnabled),
       ),
       (_, next) {
         if (next.$1 != initial.installedVersion ||
@@ -117,7 +112,7 @@ class _WorkspaceRecoverySettingsState extends ConsumerState<WorkspaceRecoverySet
           ],
         ),
       );
-      return confirmed == true && mounted && owned && route?.isCurrent != false;
+      return confirmed == true && mounted && owned;
     } finally {
       hosts.close();
       runtimes.close();
