@@ -708,8 +708,8 @@ class HiveWatchClient internal constructor(
         val entriesArray = rawEntries as? JsonArray ?: return
         val meta = frame.getOrNull(3) as? JsonObject
         val epoch = meta?.str("epoch")
-        val floor = meta?.long("floor")
-        val head = meta?.long("head")
+        val floor = meta?.get("floor")?.longOrNull()
+        val head = meta?.get("head")?.longOrNull()
         val reset = epoch != null
         val entries = entriesArray.mapNotNull { item ->
             val tuple = item as? JsonArray ?: return@mapNotNull null

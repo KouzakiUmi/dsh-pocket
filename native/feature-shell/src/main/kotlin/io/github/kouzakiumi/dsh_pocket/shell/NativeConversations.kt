@@ -20,6 +20,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import kotlinx.serialization.Serializable
+import io.github.kouzakiumi.dsh_pocket.settings.McpSettings
 import io.github.kouzakiumi.dsh_pocket.settings.PluginSettings
 import io.github.kouzakiumi.dsh_pocket.agent.AgentRoute
 import io.github.kouzakiumi.dsh_pocket.hive.HiveRoute
@@ -36,6 +37,7 @@ import java.net.URI
 
 @Serializable private object ChatListRoute
 @Serializable private object RoomsRoute
+@Serializable private object McpSettingsPage
 @Serializable private object PluginSettingsPage
 @Serializable private object AgentRoutePage
 @Serializable private object LibraryRoute
@@ -67,6 +69,7 @@ internal fun NativeConversations(strings: L10n, onSettings: () -> Unit, model: C
         }
         composable<AgentRoutePage> { AgentRoute(carrier, strings, back) }
         composable<PluginSettingsPage> { PluginSettings(carrier, strings, back) }
+        composable<McpSettingsPage> { McpSettings(carrier, strings, back) }
         composable<RoomsRoute> { HiveRoute(carrier, strings, back) }
         composable<LibraryRoute> {
             SessionLibrary(carrier, strings, back, { id -> model.requestSession(id); back() })
@@ -115,6 +118,8 @@ private fun ChatListContent(model: ChatHostModel, strings: L10n, onSettings: () 
                                 onClick = { expanded = false; navigate(AgentRoutePage) }, modifier = Modifier.testTag("open-agents"))
                             DropdownMenuItem(text = { Text(strings.catalogPlugins) },
                                 onClick = { expanded = false; navigate(PluginSettingsPage) }, modifier = Modifier.testTag("open-plugins"))
+                            DropdownMenuItem(text = { Text(strings.agentInventoryMcp) },
+                                onClick = { expanded = false; navigate(McpSettingsPage) }, modifier = Modifier.testTag("open-mcp"))
                             DropdownMenuItem(text = { Text(strings.hiveTitle) },
                                 onClick = { expanded = false; navigate(RoomsRoute) }, modifier = Modifier.testTag("open-hive"))
                         }
