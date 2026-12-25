@@ -1,0 +1,471 @@
+package io.github.kouzakiumi.dsh_pocket.core.protocol
+
+import java.util.Base64
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.content
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+
+class AgentSocketChannelTest {
+    @Test fun requestWrapsAgentCallAndUnwrapsResult() = runBlocking {
+        val carrier = FakeCarrier()
+        carrier.callHandler = { endpoint, args, _ ->
+            assertEquals(CALL_ENDPOINT, endpoint)
+            val request = args.jsonObject.getValue("request").jsonObject
+            assertEquals("list", request.getValue("op").jsonPrimitive.content)
+            assertEquals("agy", request.getValue("backend").jsonPrimitive.content)
+            DshRpcResult.Ok(agentReply(result = JsonPrimitive("ready")))
+        }
+        val channel = AgentSocketChannel(carrier)
+        try {
+            val result = channel.request("list", buildJsonObject { put("backend", "agy") })
+            assertEquals(JsonPrimitive("ready"), result)
+            assertEquals(1, carrier.calls.size)
+        } finally {
+            channel.close()
+        }
+    }
+
+    @Test fun remoteErrorsUseAgentPrefixAndUnsupportedMapping() = runBlocking {
+        val carrier = FakeCarrier()
+        val channel = AgentSocketChannel(carrier)
+        try {
+            carrier.callHandler = { _, _, _ ->
+                DshRpcResult.Error(DshRemoteException("METHOD_NOT_ALLOWED", "refused"))
+            }
+            try {
+                channel.request("list", JsonObject(emptyMap()))
+                fail("expected unsupported")
+            } catch (expected: DshRemoteException) {
+                assertEquals("agent-backends/unsupported", expected.code)
+            }
+
+            carrier.callHandler = { _, _, _ ->
+                DshRpcResult.Ok(agentReply(errorCode = "bad-request", message = "bad args"))
+            }
+            try {
+                channel.request("list", JsonObject(emptyMap()))
+                fail("expected remote error")
+            } catch (expected: DshRemoteException) {
+                assertEquals("agent-backends/bad-request", expected.code)
+                assertEquals("bad args", expected.message)
+            }
+        } finally {
+            channel.close()
+        }
+    }
+
+    @Test fun attachReturnsSnapshotAndBuffersPushes() = runBlocking {
+        val carrier = FakeCarrier()
+        carrier.callHandler = { _, _, _ -> DshRpcResult.Ok(agentReply(result = keyResult("k"))) }
+        val channel = AgentSocketChannel(carrier)
+        try {
+            val events = async(start = CoroutineStart.UNDISPATCHED) {
+                channel.pushes.first { it is AgentPush.Events }
+            }
+            val closed = async(start = CoroutineStart.UNDISPATCHED) {
+                channel.pushes.first { it is AgentPush.Closed }
+            }
+            val request = async(start = CoroutineStart.UNDISPATCHED) {
+                channel.request("open", buildJsonObject { put("backend", "agy") })
+            }
+            val stream = carrier.link.awaitOpen(WATCH_ENDPOINT)
+            val snapshot = buildJsonObject {
+                put("key", "k")
+                putJsonArray("events") { add(JsonPrimitive("snapshot")) }
+            }
+            carrier.link.emit(stream.id, snapshot)
+            carrier.link.emit(stream.id, buildJsonObject {
+                put("op", "events")
+                put("key", "k")
+                putJsonArray("events") { add(JsonPrimitive("delta")) }
+            })
+            carrier.link.emit(stream.id, buildJsonObject {
+                put("op", "closed")
+                put("key", "k")
+                put("reason", "ended")
+            })
+
+            assertEquals(snapshot, request.await())
+            assertEquals("delta", (events.await() as AgentPush.Events).events.single().jsonPrimitive.content)
+            assertEquals("ended", (closed.await() as AgentPush.Closed).reason)
+        } finally {
+            channel.close()
+        }
+    }
+
+    @Test fun detachCancelsWatchAndReturnsEmptyObject() = runBlocking {
+        val carrier = FakeCarrier()
+        carrier.callHandler = { _, _, _ -> DshRpcResult.Ok(agentReply(result = keyResult("k"))) }
+        val channel = AgentSocketChannel(carrier)
+        try {
+            val request = async(start = CoroutineStart.UNDISPATCHED) {
+                channel.request("open", JsonObject(emptyMap()))
+            }
+            val stream = carrier.link.awaitOpen(WATCH_ENDPOINT)
+            carrier.link.emit(stream.id, buildJsonObject { put("key", "k") })
+            request.await()
+
+            val detached = channel.request("detach", buildJsonObject { put("key", "k") })
+            assertEquals(JsonObject(emptyMap()), detached)
+            assertTrue(stream.id in carrier.link.cancelled)
+        } finally {
+            channel.close()
+        }
+    }
+
+    @Test fun feedTrueOpenReturnsRawResultWithoutWatch() = runBlocking {
+        val carrier = FakeCarrier()
+        carrier.callHandler = { _, _, _ -> DshRpcResult.Ok(agentReply(result = keyResult("k"))) }
+        val channel = AgentSocketChannel(carrier)
+        try {
+            val result = channel.request("open", buildJsonObject {
+                put("backend", "agy")
+                put("feed", true)
+            })
+            assertEquals(keyResult("k"), result)
+            assertEquals(0, carrier.link.openedCount)
+        } finally {
+            channel.close()
+        }
+    }
+
+    @Test fun lostLinkEmitsDownAndFailsPendingAttach() = runBlocking {
+        val carrier = FakeCarrier()
+        val channel = AgentSocketChannel(carrier)
+        try {
+            val request = async(start = CoroutineStart.UNDISPATCHED) {
+                channel.request("attach", buildJsonObject { put("key", "k") })
+            }
+            val stream = carrier.link.awaitOpen(WATCH_ENDPOINT)
+            val down = async(start = CoroutineStart.UNDISPATCHED) {
+                channel.pushes.first { it is AgentPush.Down }
+            }
+            carrier.link.fail()
+            assertEquals(AgentPush.Down, down.await())
+            try {
+                request.await()
+                fail("expected lost attach")
+            } catch (_: DshTransportException) {
+                // Expected.
+            }
+            assertTrue(carrier.link.cancelled.contains(stream.id).not())
+        } finally {
+            channel.close()
+        }
+    }
+
+    @Test fun closeFailsPendingRequestWithoutReplay() = runBlocking {
+        val carrier = FakeCarrier()
+        val started = CompletableDeferred<Unit>()
+        carrier.callHandler = { _, _, _ ->
+            started.complete(Unit)
+            awaitCancellation()
+        }
+        val channel = AgentSocketChannel(carrier)
+        val request = async(start = CoroutineStart.UNDISPATCHED) {
+            channel.request("list", JsonObject(emptyMap()))
+        }
+        started.await()
+        channel.close()
+        try {
+            request.await()
+            fail("expected closed")
+        } catch (_: DshClosedException) {
+            // Expected.
+        }
+        assertEquals(1, carrier.calls.size)
+    }
+
+    @Test fun timeoutDoesNotResendWrite() = runBlocking {
+        val carrier = FakeCarrier()
+        val started = CompletableDeferred<Unit>()
+        carrier.callHandler = { _, _, _ ->
+            started.complete(Unit)
+            delay(1_000)
+            DshRpcResult.Ok(agentReply(result = JsonPrimitive("late")))
+        }
+        val channel = AgentSocketChannel(carrier)
+        try {
+            try {
+                channel.request("send", JsonObject(emptyMap()), 100.milliseconds)
+                fail("expected timeout")
+            } catch (_: DshTransportException) {
+                // Expected.
+            }
+            assertEquals(1, carrier.calls.size)
+        } finally {
+            channel.close()
+        }
+    }
+
+    @Test fun linkFeedDeliversFramesAndSendsBatches() = runBlocking {
+        val carrier = FakeCarrier()
+        carrier.callHandler = { _, _, _ -> DshRpcResult.Ok(agentReply(result = JsonObject(emptyMap()))) }
+        val channel = AgentSocketChannel(carrier)
+        try {
+            val received = CopyOnWriteArrayList<JsonElement>()
+            val linking = async(start = CoroutineStart.UNDISPATCHED) {
+                channel.link("node-1", received::add)
+            }
+            val stream = carrier.link.awaitOpen(WATCH_ENDPOINT)
+            carrier.link.emit(stream.id, buildJsonObject { put("node", "host-1") })
+            val link = linking.await()!!
+            assertEquals("host-1", link.host)
+            carrier.link.emit(stream.id, buildJsonObject {
+                putJsonArray("frames") { add(JsonPrimitive("inbound")) }
+            })
+            withTimeout(2_000) { while (received.isEmpty()) delay(10) }
+            assertEquals(JsonPrimitive("inbound"), received.single())
+
+            link.send(JsonPrimitive("outbound"))
+            withTimeout(2_000) { while (carrier.calls.none { it.op == "frames" }) delay(10) }
+            val call = carrier.calls.first { it.op == "frames" }
+            assertEquals("node-1", call.args.jsonObject.getValue("request").jsonObject.getValue("node").jsonPrimitive.content)
+            assertEquals("outbound", call.args.jsonObject.getValue("request").jsonObject.getValue("frames").jsonArray.single().jsonPrimitive.content)
+            link.close()
+        } finally {
+            channel.close()
+        }
+    }
+
+    @Test fun imageDecodesBase64WithinBudget() = runBlocking {
+        val carrier = FakeCarrier()
+        val bytes = byteArrayOf(1, 2, 3, 4)
+        carrier.callHandler = { endpoint, args, _ ->
+            assertEquals(IMAGE_ENDPOINT, endpoint)
+            val request = args.jsonObject.getValue("request").jsonObject
+            assertEquals("k", request.getValue("key").jsonPrimitive.content)
+            assertEquals("img", request.getValue("id").jsonPrimitive.content)
+            DshRpcResult.Ok(agentReply(result = buildJsonObject {
+                put("base64", Base64.getEncoder().encodeToString(bytes))
+            }))
+        }
+        val channel = AgentSocketChannel(carrier)
+        try {
+            assertArrayEquals(bytes, channel.image("k", "img"))
+        } finally {
+            channel.close()
+        }
+    }
+
+    @Test fun closedChannelRejectsBeforeNetwork() = runBlocking {
+        val carrier = FakeCarrier()
+        val channel = AgentSocketChannel(carrier)
+        channel.close()
+        try {
+            channel.request("list", JsonObject(emptyMap()))
+            fail("expected closed")
+        } catch (_: DshClosedException) {
+            // Expected.
+        }
+        assertTrue(carrier.calls.isEmpty())
+    }
+
+    @Test fun mockWebServerCarriesOpenSnapshotAndPush() = runBlocking {
+        MockWebServer().use { server ->
+            val listener = object : WebSocketListener() {
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    val frame = Json.parseToJsonElement(text).jsonObject
+                    if (frame.string("type") != "open") return
+                    val streamId = frame.string("streamId").orEmpty()
+                    webSocket.send(buildJsonObject {
+                        put("type", "item")
+                        put("streamId", streamId)
+                        putJsonObject("value") {
+                            put("key", "k")
+                            putJsonArray("events") { add(JsonPrimitive("snapshot")) }
+                        }
+                    }.toString())
+                    webSocket.send(buildJsonObject {
+                        put("type", "item")
+                        put("streamId", streamId)
+                        putJsonObject("value") {
+                            put("op", "events")
+                            put("key", "k")
+                            putJsonArray("events") { add(JsonPrimitive("delta")) }
+                        }
+                    }.toString())
+                    webSocket.send(buildJsonObject {
+                        put("type", "item")
+                        put("streamId", streamId)
+                        putJsonObject("value") {
+                            put("op", "closed")
+                            put("key", "k")
+                            put("reason", "ended")
+                        }
+                    }.toString())
+                }
+            }
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    if (request.path == "/api/remote.mux") {
+                        return MockResponse().withWebSocketUpgrade(listener)
+                    }
+                    val body = Json.parseToJsonElement(request.body.clone().readUtf8()).jsonObject
+                    val agentRequest = body.jsonObject.getValue("payload").jsonObject
+                        .getValue("args").jsonObject.getValue("request").jsonObject
+                    val result = if (agentRequest.string("op") == "open") keyResult("k") else JsonObject(emptyMap())
+                    val response = buildJsonObject {
+                        put("type", "server-response")
+                        put("rpcId", body.string("rpcId"))
+                        putJsonObject("result") {
+                            put("ok", true)
+                            put("value", agentReply(result = result))
+                        }
+                    }
+                    return MockResponse().setHeader("Content-Type", "application/json").setBody(response.toString())
+                }
+            }
+            val carrier = HttpWsCarrier(server.url("/").toString())
+            val channel = AgentSocketChannel(carrier)
+            try {
+                val events = async(start = CoroutineStart.UNDISPATCHED) {
+                    channel.pushes.first { it is AgentPush.Events }
+                }
+                val closed = async(start = CoroutineStart.UNDISPATCHED) {
+                    channel.pushes.first { it is AgentPush.Closed }
+                }
+                val snapshot = channel.request("open", buildJsonObject { put("backend", "agy") })
+                assertEquals("k", snapshot?.jsonObject?.string("key"))
+                assertEquals("delta", (events.await() as AgentPush.Events).events.single().jsonPrimitive.content)
+                assertEquals("ended", (closed.await() as AgentPush.Closed).reason)
+            } finally {
+                channel.close()
+                carrier.close()
+            }
+        }
+    }
+
+    private fun agentReply(result: JsonElement? = null, errorCode: String? = null, message: String = ""): JsonObject =
+        buildJsonObject {
+            if (errorCode == null) {
+                put("ok", true)
+                put("result", result ?: JsonNull)
+            } else {
+                put("ok", false)
+                putJsonObject("error") {
+                    put("code", errorCode)
+                    put("message", message)
+                }
+            }
+        }
+
+    private fun keyResult(key: String): JsonObject = buildJsonObject { put("key", key) }
+
+    private fun JsonObject.string(key: String): String? =
+        (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+    private class Call(
+        val endpoint: String,
+        val args: JsonObject,
+        val timeout: Duration?,
+        val op: String,
+    )
+
+    private class FakeCarrier : DshCarrier {
+        override val kind = "fake"
+        val calls = CopyOnWriteArrayList<Call>()
+        val link = FakeMuxLink()
+        var callHandler: suspend (String, JsonObject, Duration?) -> DshRpcResult = { _, _, _ ->
+            DshRpcResult.Ok(JsonPrimitive("ok"))
+        }
+
+        override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+            val request = args.getValue("request") as? JsonObject
+            val op = request?.get("op")?.let { it as? JsonPrimitive }?.content.orEmpty()
+            calls.add(Call(endpoint, args, timeout, op))
+            return callHandler(endpoint, args, timeout)
+        }
+
+        override suspend fun openLink(options: DshMuxOptions): DshMuxLink = link
+    }
+
+    private class FakeMuxLink : DshMuxLink {
+        private data class Opened(val id: String, val endpoint: String, val payload: JsonObject)
+        private val opened = LinkedBlockingQueue<Opened>()
+        private val cancellations = CopyOnWriteArrayList<String>()
+        private var onFrame: DshMuxFrameHandler? = null
+        private var onLost: DshMuxLossHandler? = null
+        val cancelled: List<String> get() = cancellations
+        val openedCount: Int get() = opened.size
+
+        override fun start(onFrame: DshMuxFrameHandler, onLost: DshMuxLossHandler) {
+            this.onFrame = onFrame
+            this.onLost = onLost
+        }
+
+        override fun open(streamId: String, endpoint: String, payload: JsonObject) {
+            opened.add(Opened(streamId, endpoint, payload))
+        }
+
+        override fun sendItem(streamId: String, value: JsonElement?) = Unit
+        override fun endUplink(streamId: String) = Unit
+        override fun cancel(streamId: String) {
+            cancellations.add(streamId)
+        }
+
+        override suspend fun close(code: Int, reason: String) = Unit
+
+        fun awaitOpen(endpoint: String): Opened {
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (System.nanoTime() < deadline) {
+                val next = opened.poll(100, TimeUnit.MILLISECONDS) ?: continue
+                if (next.endpoint == endpoint) return next
+            }
+            error("missing open for $endpoint")
+        }
+
+        fun emit(streamId: String, value: JsonObject) {
+            onFrame!!.invoke(buildJsonObject {
+                put("type", "item")
+                put("streamId", streamId)
+                put("value", value)
+            })
+        }
+
+        fun fail() {
+            onLost?.invoke(DshCarrierLostException("lost"), null)
+        }
+    }
+
+    private companion object {
+        const val CALL_ENDPOINT = "agentBackends/call"
+        const val WATCH_ENDPOINT = "agentBackends/watch"
+        const val IMAGE_ENDPOINT = "agentBackends/image"
+    }
+}
