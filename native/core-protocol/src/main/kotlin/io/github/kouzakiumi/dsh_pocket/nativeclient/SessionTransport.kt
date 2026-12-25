@@ -53,6 +53,7 @@ class SessionTransport(
     // A loopback forwarder can lose the remote engine while remaining up locally.
     private val directLoopback = host.directLoopback
     private val client = OkHttpClient.Builder()
+        .apply { if (directLoopback) proxy(java.net.Proxy.NO_PROXY) }
         .followRedirects(false)
         .followSslRedirects(false)
         .pingInterval(

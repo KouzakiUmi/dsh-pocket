@@ -542,6 +542,14 @@ class SessionDirectory internal constructor(private val rpc: SessionRpc) {
     }
 
     companion object {
+        /** Directory operations before a session has been selected. Never opens a follow. */
+        fun from(carrier: DshCarrier) = SessionDirectory(SessionRpc { endpoint, args ->
+            when (val result = carrier.call(endpoint, args)) {
+                is DshRpcResult.Ok -> result.value
+                is DshRpcResult.Error -> throw result.error
+            }
+        })
+
         const val ENDPOINT_SESSION_LIST = "session/list"
         const val ENDPOINT_SESSION_CREATE = "session/create"
         const val ENDPOINT_ARCHIVE_SESSION = "workspace/archiveSession"

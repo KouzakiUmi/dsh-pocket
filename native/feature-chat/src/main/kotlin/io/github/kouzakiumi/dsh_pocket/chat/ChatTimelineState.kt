@@ -1,7 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.rememberLazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf

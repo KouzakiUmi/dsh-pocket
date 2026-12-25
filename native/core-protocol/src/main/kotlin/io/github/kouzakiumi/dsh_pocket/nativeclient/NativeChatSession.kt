@@ -71,12 +71,19 @@ class NativeChatSession(
     fun foreground(visible: Boolean) = synchronized(owner) {
         if (closed || visible == !background) return@synchronized
         background = !visible
+        when (frames.value.phase) {
+            NativeChatFrame.Phase.REFUSED, NativeChatFrame.Phase.CHILD, NativeChatFrame.Phase.SIGN_IN_REQUIRED -> {
+                if (!visible) owner.background(life)
+                return@synchronized
+            }
+            else -> Unit
+        }
         if (visible) {
-            if (frames.value.phase != NativeChatFrame.Phase.SIGN_IN_REQUIRED) unavailable(NativeChatFrame.Phase.RECONNECTING)
+            unavailable(NativeChatFrame.Phase.RECONNECTING)
             owner.foreground(life)
         } else {
             owner.background(life)
-            if (frames.value.phase != NativeChatFrame.Phase.SIGN_IN_REQUIRED) unavailable(NativeChatFrame.Phase.PAUSED)
+            unavailable(NativeChatFrame.Phase.PAUSED)
         }
     }
 
