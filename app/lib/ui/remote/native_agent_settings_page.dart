@@ -69,6 +69,8 @@ typedef _SettingsTicket = ({
   AgentChatDefaults? defaults,
 });
 
+typedef _ModelPick = ({String? id, String? shown, Object source, AsyncValue<ModelChannels?> channels});
+
 /// Android mirror of [AgentSettingsPage]. The independent sign-in, keys,
 /// providers, custom-agent, inventory, instruction and channel pages remain the
 /// existing Dart routes (several already choose their own native mirror).
@@ -127,7 +129,7 @@ class _NativeAgentSettingsPageState extends ConsumerState<NativeAgentSettingsPag
     return backend != null;
   }
 
-  bool _snapshotOwns(_SettingsTicket ticket) =>
+  bool _snapshotOwns(_SettingsTicket ticket, {AsyncValue<ModelChannels?>? shownChannels}) =>
       _owns(ticket) &&
       _currentRoute &&
       identical(ticket.backends, ref.read(agentBackendsProvider)) &&
@@ -135,7 +137,7 @@ class _NativeAgentSettingsPageState extends ConsumerState<NativeAgentSettingsPag
         ticket.backend,
         ref.read(agentBackendsProvider).value?.backends.where((b) => b.id == _id).firstOrNull,
       ) &&
-      identical(ticket.channels, ref.read(modelChannelsProvider)) &&
+      identical(shownChannels ?? ticket.channels, ref.read(modelChannelsProvider)) &&
       identical(ticket.availability, ref.read(disabledAgentBackendsProvider)) &&
       ref.read(agentBackendChoiceProvider) == ticket.choice &&
       (ticket.keys == null
@@ -342,8 +344,8 @@ class _NativeAgentSettingsPageState extends ConsumerState<NativeAgentSettingsPag
     );
   }
 
-  bool _defaultsCurrent(_SettingsTicket ticket, Object scope) =>
-      _snapshotOwns(ticket) && identical(scope, ref.read(modelSelectionScopeProvider));
+  bool _defaultsCurrent(_SettingsTicket ticket, Object scope, {AsyncValue<ModelChannels?>? shownChannels}) =>
+      _snapshotOwns(ticket, shownChannels: shownChannels) && identical(scope, ref.read(modelSelectionScopeProvider));
 
   Future<void> _pick({
     required _SettingsTicket ticket,
@@ -417,25 +419,25 @@ class _NativeAgentSettingsPageState extends ConsumerState<NativeAgentSettingsPag
     if (_operationBusy || _checkingNow || !_rowOwns(ticket)) return;
     final controller = ref.read(agentChatDefaultsProvider(_id).notifier);
     final l10n = context.l10n;
-    Future<void> applyModel(String? id, String? shown, Object source) async {
-      if (!_defaultsCurrent(ticket, scope) || !identical(source, ref.read(catalog))) return;
-      final latest = ref.read(agentChatDefaultsProvider(_id));
-      final available = ref.read(agentDefaultModelsProvider(_id));
-      if (latest.model != shown || (id != null && !available.any((m) => m.id == id))) return;
-      await controller.pick(model: id);
-    }
-
     setState(() => _defaultsBusy = true);
     try {
-      final picked = await showAppSheet<({String? id, String? shown, Object source})>(
+      final picked = await showAppSheet<_ModelPick>(
         context,
         isScrollControlled: true,
         builder: (sheet) => Consumer(
           builder: (_, sheetRef, _) {
             final sameHost = identical(scope, sheetRef.watch(modelSelectionScopeProvider));
             final source = sheetRef.watch(catalog);
+            // The sheet stays live while the host refreshes its channels.
+            // Bind the pick to the exact render, not the original settings row.
+            final channels = sheetRef.watch(modelChannelsProvider);
             final shown = sameHost ? sheetRef.watch(agentChatDefaultsProvider(_id)).model : shownDefaults.model;
-            void choose(String? id) => Navigator.pop(sheet, (id: id, shown: shown, source: source));
+            void choose(String? id) {
+              if (!sheet.mounted || ModalRoute.of(sheet)?.isCurrent != true) return;
+              if (!identical(channels, sheetRef.read(modelChannelsProvider))) return;
+              Navigator.pop(sheet, (id: id, shown: shown, source: source, channels: channels));
+            }
+
             final models = sameHost ? sheetRef.watch(agentDefaultModelsProvider(_id)) : fallbackModels;
             return Padding(
               padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheet).bottom),
@@ -481,8 +483,15 @@ class _NativeAgentSettingsPageState extends ConsumerState<NativeAgentSettingsPag
         ),
       );
       if (picked == null || picked.id == picked.shown || !mounted) return;
+      if (!_defaultsCurrent(ticket, scope, shownChannels: picked.channels) ||
+          !identical(picked.source, ref.read(catalog))) {
+        return;
+      }
+      final latest = ref.read(agentChatDefaultsProvider(_id));
+      final available = ref.read(agentDefaultModelsProvider(_id));
+      if (latest.model != picked.shown || (picked.id != null && !available.any((m) => m.id == picked.id))) return;
       Feel.tick();
-      await applyModel(picked.id, picked.shown, picked.source);
+      await controller.pick(model: picked.id);
     } finally {
       if (mounted && ticket.generation == _generation) setState(() => _defaultsBusy = false);
     }

@@ -77,21 +77,6 @@ Future<NativePageViews> _pump(
   return views;
 }
 
-Future<void> _waitForRow(
-  WidgetTester tester,
-  NativePageViews views,
-  String id, [
-  bool Function(Map<String, Object?> row)? matches,
-]) async {
-  for (var i = 0; i < 100; i++) {
-    final ready = views.settingsRows.any((row) => row['id'] == id && (matches?.call(row) ?? true));
-    if (ready) return;
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
-    await tester.pump(const Duration(milliseconds: 5));
-  }
-  fail('Native key row $id did not return after saving');
-}
-
 void main() {
   setUpAll(loadTestFonts);
   setUp(() => SharedPreferences.setMockInitialValues({}));
@@ -250,7 +235,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final container = ProviderScope.containerOf(tester.element(find.byType(AgentApiKeysPage)));
+    final container = ProviderScope.containerOf(tester.element(find.byType(AgentApiKeysPage)), listen: false);
     final defaults = container.read(agentChatDefaultsProvider('acp:pi').notifier);
     await defaults.learn(
       const AgentSessionCapabilities(
@@ -266,28 +251,37 @@ void main() {
     addTearDown(catalog.close);
     await tester.pumpAndSettle();
     expect(catalog.read().map((m) => m.id), contains('dsh-go-one/old'));
-    await views.settingsTap('key-0');
+    final parentChannel = views.settingsChannelForRow('key-0')!;
+    await views.settingsTap('key-0', channel: parentChannel);
     await views.actionPick(zh.commonEdit);
     await tester.pumpAndSettle();
-    final formChannel = views.settingsChannelForRow('agent-key-model');
-    expect(formChannel, isNotNull);
+    final formChannel = views.settingsChannelForRow('agent-key-model')!;
+    expect(formChannel, isNot(parentChannel));
     await views.settingsTap('agent-key-model', channel: formChannel);
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, 'org/fresh, shared');
     await tester.tap(find.widgetWithText(FilledButton, zh.commonSave));
     await tester.pumpAndSettle();
+    expect(views.settingsRowOn(formChannel, 'agent-key-model')['detail'], contains('org/fresh, shared'));
     await views.settingsTap('agent-key-secret', channel: formChannel);
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, 'test-only-key');
     await tester.tap(find.widgetWithText(FilledButton, zh.commonSave));
     await tester.pumpAndSettle();
+    expect(views.settingsRowOn(formChannel, 'agent-key-secret')['detail'], contains('••••'));
     await views.settingsTap('agent-key-save', channel: formChannel);
     await tester.pumpAndSettle();
-    await _waitForRow(tester, views, 'key-0', (row) => (row['detail'] as String? ?? '').contains('org/fresh'));
-    await tester.pumpAndSettle();
+    expect(find.byType(NativeAgentApiKeyFormPage), findsNothing);
+    expect(server.requests.where((r) => r['op'] == 'api-key-save'), hasLength(1));
     expect(models, 'org/fresh, shared');
-    expect(views.settingsRow('key-0')['detail'], contains('org/fresh'));
-    final saved = await readAgentChatDefaults(HostRef.local, 'acp:pi');
+    final saved = await container
+        .read(agentHostDefaultsProvider((host: HostRef.local, backend: 'acp:pi')).notifier)
+        .forNewChat();
+    final refreshed = await container.read(agentApiKeysProvider('acp:pi').future);
+    await tester.pumpAndSettle();
+    expect(refreshed!.keys.first.model, models);
+    // The closing editor may render after the covered list has refreshed.
+    expect(views.settingsRowOn(parentChannel, 'key-0')['detail'], contains('org/fresh'));
     expect(saved.model, isNull);
     expect(saved.effort, isNull);
     expect(saved.models.map((m) => m.id), ['dsh-go-two/shared']);
@@ -295,7 +289,6 @@ void main() {
       catalog.read().map((m) => m.id),
       unorderedEquals(['dsh-go-two/shared', 'dsh-go-one/org/fresh', 'dsh-go-one/shared']),
     );
-    expect(server.requests.where((r) => r['op'] == 'api-key-save'), hasLength(1));
   });
 
   testWidgets('a failed read offers a retry that reads again', (tester) async {
