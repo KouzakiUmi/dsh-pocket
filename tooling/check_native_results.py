@@ -22,6 +22,7 @@ SUITES = {
         "feature-shell": ("ChatHostModelTest",),
         "feature-settings": ("SessionLibraryLogicTest", "PluginSettingsLogicTest", "McpSettingsLogicTest", "ScheduleSettingsLogicTest"),
         "feature-agent": ("AgentTimelineTest", "AgentControllerTest", "AgentControlsTest"),
+        "feature-terminal": ("AnsiScreenTest", "TerminalAttachmentTest", "TerminalControllerTest",),
         "smoke": ("NativeMainActivityTest",),
     }),
     "device": ("outputs/androidTest-results/connected", {
@@ -31,6 +32,7 @@ SUITES = {
         "feature-hive": ("HiveCanvasTest", "HiveRoomScreenTest", "HiveRouteTest"),
         "feature-settings": ("SessionLibraryTest", "PluginSettingsTest", "McpSettingsTest", "ScheduleSettingsTest"),
         "feature-agent": ("AgentScreenTest",),
+        "feature-terminal": ("TerminalScreenTest",),
         "smoke": ("NativeShellDeviceTest", "NativeChatDeviceTest"),
     }),
 }

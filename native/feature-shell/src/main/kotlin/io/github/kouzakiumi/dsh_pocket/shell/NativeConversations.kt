@@ -20,6 +20,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import kotlinx.serialization.Serializable
+import io.github.kouzakiumi.dsh_pocket.terminal.TerminalRoute
 import io.github.kouzakiumi.dsh_pocket.settings.ScheduleSettings
 import io.github.kouzakiumi.dsh_pocket.settings.McpSettings
 import io.github.kouzakiumi.dsh_pocket.settings.PluginSettings
@@ -40,6 +41,7 @@ import kotlinx.coroutines.CancellationException
 
 @Serializable private object ChatListRoute
 @Serializable private object RoomsRoute
+@Serializable private object TerminalRoutePage
 @Serializable private object ScheduleSettingsPage
 @Serializable private object McpSettingsPage
 @Serializable private object PluginSettingsPage
@@ -80,6 +82,11 @@ internal fun NativeConversations(strings: L10n, onSettings: () -> Unit, model: C
                 onStopOrDispose { model.schedules(false) }
             }
             ScheduleSettings(carrier, strings, back, initialSession = model.selection?.id, queue = model::queueSchedule)
+        }
+        composable<TerminalRoutePage> {
+            val selected = model.selection
+            if (selected != null) TerminalRoute(carrier, selected.id, strings, back)
+            else LaunchedEffect(Unit) { back() }
         }
         composable<RoomsRoute> { HiveRoute(carrier, strings, back) }
         composable<LibraryRoute> {
@@ -133,6 +140,8 @@ private fun ChatListContent(model: ChatHostModel, strings: L10n, onSettings: () 
                                 onClick = { expanded = false; navigate(McpSettingsPage) }, modifier = Modifier.testTag("open-mcp"))
                             DropdownMenuItem(text = { Text(strings.viewScheduleTitle) },
                                 onClick = { expanded = false; navigate(ScheduleSettingsPage) }, modifier = Modifier.testTag("open-schedules"))
+                            if (chat != null) DropdownMenuItem(text = { Text(strings.catalogTerminal) },
+                                onClick = { expanded = false; navigate(TerminalRoutePage) }, modifier = Modifier.testTag("open-terminal"))
                             DropdownMenuItem(text = { Text(strings.hiveTitle) },
                                 onClick = { expanded = false; navigate(RoomsRoute) }, modifier = Modifier.testTag("open-hive"))
                         }
