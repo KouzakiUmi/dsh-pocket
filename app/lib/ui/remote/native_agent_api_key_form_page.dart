@@ -340,7 +340,7 @@ class _NativeAgentApiKeyFormPageState extends ConsumerState<NativeAgentApiKeyFor
           },
         ),
       );
-      if (accepted != true || !mounted || !_dialogOpen || !_owns(ticket) || ModalRoute.of(context)?.isCurrent != true) {
+      if (accepted != true || !mounted || !_dialogOpen || !_owns(ticket)) {
         return;
       }
       setState(() {

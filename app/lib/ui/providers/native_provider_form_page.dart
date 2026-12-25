@@ -455,11 +455,7 @@ class _NativeProviderFormPageState extends ConsumerState<NativeProviderFormPage>
       );
       if (!mounted) return;
       _endOverlay(overlay);
-      if (accepted != true ||
-          overlay != _overlay ||
-          !_resultOwns(ticket) ||
-          !_routeOwns(ticket.route) ||
-          ticket.route.route?.isCurrent != true) {
+      if (accepted != true || overlay != _overlay || !_resultOwns(ticket) || !_routeOwns(ticket.route)) {
         return;
       }
       _edit(() => _key.text = normalizeProviderKey(editor.text));
@@ -544,8 +540,7 @@ class _NativeProviderFormPageState extends ConsumerState<NativeProviderFormPage>
       );
       if (!mounted) return;
       _endOverlay(overlay);
-      if (accepted != true || overlay != _overlay || !_resultOwns(ticket) || ticket.route.route?.isCurrent != true)
-        return;
+      if (accepted != true || overlay != _overlay || !_resultOwns(ticket)) return;
       if (index < 0 || index >= _headers.length || !identical(_headers[index], header)) return;
       _edit(() {
         header.name = name.text;
@@ -633,11 +628,7 @@ class _NativeProviderFormPageState extends ConsumerState<NativeProviderFormPage>
       );
       if (!mounted) return;
       _endOverlay(overlay);
-      if (picked == null ||
-          picked.isEmpty ||
-          overlay != _overlay ||
-          !_resultOwns(operation) ||
-          ticket.route.route?.isCurrent != true) {
+      if (picked == null || picked.isEmpty || overlay != _overlay || !_resultOwns(operation)) {
         return;
       }
       _edit(() {
@@ -664,7 +655,7 @@ class _NativeProviderFormPageState extends ConsumerState<NativeProviderFormPage>
       final id = await showProviderManualModel(context, taken: {for (final model in _models) model.id});
       if (!mounted) return;
       _endOverlay(overlay);
-      if (id == null || overlay != _overlay || !_resultOwns(ticket) || ticket.route.route?.isCurrent != true) return;
+      if (id == null || overlay != _overlay || !_resultOwns(ticket)) return;
       if (modelIdError(id, {for (final model in _models) model.id}) != null) return;
       _edit(() {
         _models = [..._models, providerModelDefaults(ProviderModelSpec(id: id.trim()))];

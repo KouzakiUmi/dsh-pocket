@@ -639,7 +639,7 @@ class _NativeModelChannelPageState extends ConsumerState<NativeModelChannelPage>
       );
       if (!mounted) return;
       _endOverlay(overlay);
-      if (accepted != true || overlay != _overlay || !_resultOwns(ticket) || _route?.isCurrent != true) {
+      if (accepted != true || overlay != _overlay || !_resultOwns(ticket)) {
         return;
       }
       _draft.key.masked = masked;
@@ -744,11 +744,7 @@ class _NativeModelChannelPageState extends ConsumerState<NativeModelChannelPage>
       );
       if (!mounted) return;
       _endOverlay(overlay);
-      if (chosen == null ||
-          overlay != _overlay ||
-          !_resultOwns(ticket) ||
-          _route?.isCurrent != true ||
-          !listEquals(before, _draft.models)) {
+      if (chosen == null || overlay != _overlay || !_resultOwns(ticket) || !listEquals(before, _draft.models)) {
         return;
       }
       final ids = [for (final model in chosen) model.id];
@@ -795,7 +791,7 @@ class _NativeModelChannelPageState extends ConsumerState<NativeModelChannelPage>
       );
       if (!mounted) return;
       _endOverlay(overlay);
-      if (raw == null || overlay != _overlay || !_resultOwns(ticket) || _route?.isCurrent != true) return;
+      if (raw == null || overlay != _overlay || !_resultOwns(ticket)) return;
       final names = [
         for (final part in raw.split(RegExp(r'[,，\s]+')))
           if (part.trim().isNotEmpty && !_draft.models.contains(part.trim())) part.trim(),
@@ -968,7 +964,7 @@ class _NativeModelChannelPageState extends ConsumerState<NativeModelChannelPage>
       );
       if (!mounted) return;
       _endOverlay(overlay);
-      if (accepted == null || overlay != _overlay || !_resultOwns(ticket) || _route?.isCurrent != true) return;
+      if (accepted == null || overlay != _overlay || !_resultOwns(ticket)) return;
       _editDraft(() {
         _draft.piReasoningModels
           ..clear()
@@ -1027,7 +1023,6 @@ class _NativeModelChannelPageState extends ConsumerState<NativeModelChannelPage>
       if (accepted != true ||
           overlay != _overlay ||
           !_resultOwns(ticket) ||
-          _route?.isCurrent != true ||
           index < 0 ||
           index >= pairs.length ||
           !identical(pairs[index], pair)) {

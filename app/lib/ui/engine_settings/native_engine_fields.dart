@@ -166,7 +166,7 @@ Iterable<NativeRow> nativeEngineGroups(
                   ],
                 ),
               );
-              if (accepted != true || !current() || !context.mounted || ModalRoute.of(context)?.isCurrent != true) {
+              if (accepted != true || !current() || !context.mounted) {
                 return;
               }
             }
