@@ -26,9 +26,9 @@ class ModelRoutesTest {
     @Test fun unchangedAddressOmitsSecretAndChecksReadback(): Unit = runBlocking {
         val old = routes.load().rows.single()
         routes.save(old, old.name, old.endpoints, old.models, "")
-        assertEquals(listOf("channels", "channel-save", "channels"), calls.map { it.first })
-        assertFalse("key" in calls[1].second)
-        assertEquals("a", calls[1].second["channelId"]?.jsonPrimitive?.content)
+        assertEquals(listOf("channels", "channels", "channel-save", "channels"), calls.map { it.first })
+        assertFalse("key" in calls[2].second)
+        assertEquals("a", calls[2].second["channelId"]?.jsonPrimitive?.content)
     }
 
     @Test fun newOriginCannotInheritCredentialAndAssignmentNeverRetries(): Unit = runBlocking {
@@ -66,10 +66,30 @@ class ModelRoutesTest {
     @Test fun deleteRequiresReadbackAndNeverRetries(): Unit = runBlocking {
         val old = routes.load().rows.single()
         assertTrue(runCatching { routes.remove(old) }.exceptionOrNull() is DshProtocolException)
-        assertEquals(listOf("channels", "channel-remove", "channels"), calls.map { it.first })
-        assertEquals(buildJsonObject { put("channelId", "a") }, calls[1].second)
-        directory = """{"channels":[]}"""
-        assertTrue(routes.remove(old).rows.isEmpty())
+        assertEquals(listOf("channels", "channels", "channel-remove", "channels"), calls.map { it.first })
+        assertEquals(buildJsonObject { put("channelId", "a") }, calls[2].second)
+    }
+
+    @Test fun officialGeminiIsExplicitAndOnlyGeminiCanHaveAnEmptyAddress(): Unit = runBlocking {
+        assertTrue(runCatching { routes.models(null, mapOf("openai" to ""), "key", "auto") }.isFailure)
+        routes.models(null, mapOf("gemini" to ""), "key", "x-goog-api-key")
+        val request = calls.single().second
+        assertEquals(JsonPrimitive(""), request.getValue("endpoints").jsonObject["gemini"])
+        assertFalse("channelId" in request)
+    }
+
+    @Test fun staleEditorAndLinkedProviderCannotLoseConfiguration(): Unit = runBlocking {
+        val old = routes.load().rows.single()
+        directory = """{"channels":[{"id":"a","name":"Test","endpoints":{"openai":"https://example.org"},
+            "models":["one"],"hasKey":true,"dsh":"provider","fits":["agent"]}]}"""
+        val linked = routes.load().rows.single()
+        assertTrue(linked.linkedToDsh)
+        assertTrue(runCatching { routes.remove(linked) }.isFailure)
+        assertTrue(runCatching { routes.remove(old) }.exceptionOrNull() is DshProtocolException)
+        assertTrue(runCatching {
+            routes.save(old, old.name, old.endpoints, old.models, "")
+        }.exceptionOrNull() is DshProtocolException)
+        assertTrue(calls.all { it.first == "channels" })
     }
 
     @Test fun advancedSettingsStayOnTheSameRouteAndOutOfScreenState(): Unit = runBlocking {
@@ -77,13 +97,15 @@ class ModelRoutesTest {
             "channels":[{"id":"a","name":"Test","endpoints":{"openai":"https://example.org"},
                 "models":["one"],"keyTail":"tail","note":"office","transport":"gateway","authHeader":"bearer",
                 "fits":["agent","acp:gemini"],"headers":{"X-Custom":"private-value"},"fallbackIds":["backup"]}],
-            "targets":[{"backend":"agent"},{"backend":"acp:gemini"}],
+            "targets":[{"backend":"agent","label":"Agent","active":"a","oauth":"ok"},
+                {"backend":"acp:gemini"},{"backend":"dsh"}],
             "gateway":{"running":true,"host":"127.0.0.1","port":1234}
         }"""
         val snapshot = routes.load()
         val old = snapshot.rows.single()
         assertEquals(ChannelGateway(true, "127.0.0.1", 1234), snapshot.gateway)
         assertEquals(setOf("agent"), snapshot.targets.keys)
+        assertEquals(ChannelTarget("Agent", "ok", "a", false), snapshot.targets["agent"])
         assertEquals(setOf("agent"), old.fits)
         assertFalse(snapshot.toString().contains("private-value"))
         assertFalse(snapshot.toString().contains("tail"))

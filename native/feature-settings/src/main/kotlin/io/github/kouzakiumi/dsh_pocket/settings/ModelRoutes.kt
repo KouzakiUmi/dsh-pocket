@@ -18,15 +18,17 @@ internal data class ChannelSummary(
     val note: String = "",
     val transport: String = "direct",
     val authHeader: String = "auto",
-    val hasAdvancedFields: Boolean = false,
     val hasPrivateOptions: Boolean = false,
+    val linkedToDsh: Boolean = false,
 )
 
 internal data class ChannelGateway(val running: Boolean, val host: String, val port: Int)
 
+internal data class ChannelTarget(val label: String, val oauth: String?, val active: String?, val many: Boolean)
+
 internal data class ChannelDirectory(
     val rows: List<ChannelSummary>,
-    val targets: Map<String, String>,
+    val targets: Map<String, ChannelTarget>,
     val gateway: ChannelGateway? = null,
 )
 
@@ -59,8 +61,8 @@ internal class ModelRoutes(private val channel: AgentChannel) {
             note = row.textField("note").orEmpty(),
             transport = row.textField("transport") ?: "direct",
             authHeader = row.textField("authHeader") ?: "auto",
-            hasAdvancedFields = advancedFields.any { it in row },
             hasPrivateOptions = "headers" in row || "extraEnv" in row,
+            linkedToDsh = !row.textField("dsh").isNullOrBlank(),
         )
     }
 
@@ -72,8 +74,13 @@ internal class ModelRoutes(private val channel: AgentChannel) {
             for (entry in (data["targets"] as? JsonArray).orEmpty()) {
                 val target = entry as? JsonObject ?: continue
                 val backend = target.textField("backend") ?: target.textField("id") ?: continue
-                if (backend.isNotBlank() && backend != "acp:gemini") {
-                    put(backend, target.textField("label").orEmpty().ifBlank { backend })
+                if (backend.isNotBlank() && backend != "acp:gemini" && backend != "dsh") {
+                    put(backend, ChannelTarget(
+                        label = target.textField("label").orEmpty().ifBlank { backend },
+                        oauth = target.textField("oauth") ?: target.textField("account"),
+                        active = target.textField("active"),
+                        many = target.textField("mode") == "many",
+                    ))
                 }
             }
         }
@@ -88,7 +95,7 @@ internal class ModelRoutes(private val channel: AgentChannel) {
     }
 
     suspend fun assign(row: ChannelSummary, backend: String, enabled: Boolean): ChannelDirectory {
-        require(backend != "acp:gemini" && backend.isNotBlank())
+        require(backend != "acp:gemini" && backend != "dsh" && backend.isNotBlank())
         require(if (enabled) backend in row.fits && backend !in row.uses else backend in row.uses)
         channel.request("channel-use", buildJsonObject {
             put("channelId", row.id)
@@ -103,6 +110,9 @@ internal class ModelRoutes(private val channel: AgentChannel) {
     }
 
     suspend fun remove(row: ChannelSummary): ChannelDirectory {
+        // The DSH provider has its own credential store and needs a separate removal.
+        require(!row.linkedToDsh)
+        currentRow(row)
         channel.request("channel-remove", buildJsonObject { put("channelId", row.id) }, 2.minutes)
         val result = load()
         if (result.rows.any { it.id == row.id }) invalid()
@@ -124,10 +134,14 @@ internal class ModelRoutes(private val channel: AgentChannel) {
     suspend fun models(old: ChannelSummary?, endpoints: Map<String, String>, key: String, authHeader: String): List<String> {
         val source = endpoints.ifEmpty { old?.endpoints.orEmpty() }
         checkSource(old, source, key, authHeader)
+        val saved = old?.takeIf { it.endpoints == source }
+        if (saved != null && key.isNotBlank()) currentRow(saved)
         val data = channel.request("channel-models", buildJsonObject {
             // A channelId also inherits custom headers. Never combine it with a new destination.
-            if (old != null && old.endpoints == source) put("channelId", old.id)
-            else putJsonObject("endpoints") { source.forEach { (k, v) -> put(k, v) } }
+            if (saved != null) put("channelId", saved.id)
+            if (saved == null || key.isNotBlank()) {
+                putJsonObject("endpoints") { source.forEach { (k, v) -> put(k, v) } }
+            }
             if (key.isNotBlank()) put("key", key)
             put("authHeader", authHeader)
         }, 40.seconds) as? JsonObject ?: invalid()
@@ -135,16 +149,11 @@ internal class ModelRoutes(private val channel: AgentChannel) {
         return models.ifEmpty { invalid() }
     }
 
-    // The Host replaces the whole record. Keep other clients' advanced fields out of
-    // Compose state and read them only for the duration of the edit request.
-    private suspend fun retainedFields(old: ChannelSummary, endpoints: Map<String, String>): Map<String, JsonElement> {
+    private suspend fun currentRow(old: ChannelSummary): JsonObject {
         val rows = snapshot()["channels"] as? JsonArray ?: invalid()
         val current = rows.filterIsInstance<JsonObject>().singleOrNull { it.textField("id") == old.id } ?: invalid()
         if (summary(current) != old) invalid()
-        val fields = current.filterKeys { it in advancedFields }
-        // Moving a channel with extra credentials needs an editor that can review them.
-        require(endpoints == old.endpoints || ("headers" !in fields && "extraEnv" !in fields))
-        return fields
+        return current
     }
 
     suspend fun save(
@@ -156,7 +165,9 @@ internal class ModelRoutes(private val channel: AgentChannel) {
         require(name.isNotBlank() && ids.isNotEmpty() && ids.none { it.isBlank() })
         require(note.trim().length <= 500 && transport in setOf("direct", "gateway"))
         checkSource(old, endpoints, key, authHeader)
-        val retained = if (old?.hasAdvancedFields == true) retainedFields(old, endpoints) else emptyMap()
+        require(old == null || !old.hasPrivateOptions || old.endpoints == endpoints)
+        // The Host replaces the whole record. Preserve advanced fields only in this request.
+        val retained = old?.let { currentRow(it).filterKeys { field -> field in advancedFields } }.orEmpty()
         val data = channel.request("channel-save", buildJsonObject {
             if (old != null) put("channelId", old.id)
             put("name", name.trim())

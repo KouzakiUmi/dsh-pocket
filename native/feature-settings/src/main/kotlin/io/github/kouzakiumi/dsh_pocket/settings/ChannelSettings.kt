@@ -22,32 +22,10 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsScaffold
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsValueRow
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelAuthHeader
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelGateway
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelGatewayOff
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelTransportDirect
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelTransportGateway
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonBack
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonConfirm
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonDelete
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonEdit
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRetry
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRunning
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonSaveFailed
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelRemove
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelRemoveBody
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelSwitches
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelsAccount
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelsAdd
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelsLoadFailed
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelsTitle
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.webRefresh
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSocketChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelsUnsupported
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -164,11 +142,19 @@ internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, onBack: () -> Un
                     enabled = !busy,
                     onClick = { selected = row; error = null; editor = true },
                 )
-                snapshot.targets.forEach { (id, label) ->
-                    if ((id in row.fits || id in row.uses) && id != "dsh") {
+                snapshot.targets.forEach { (id, target) ->
+                    if (id in row.fits || id in row.uses) {
+                        val active = target.active?.let { selectedId -> snapshot.rows.find { it.id == selectedId } }
                         DshSettingsDivider()
                         DshSettingsRow(
-                            label,
+                            target.label,
+                            subtitle = when {
+                                target.many -> strings.modelChannelsManyHint
+                                active != null -> strings.modelChannelsRunsOn(active.name)
+                                target.oauth == "ok" -> strings.channelOauthSignedIn
+                                target.oauth == "missing" -> strings.channelOauthMissing
+                                else -> strings.channelOauthUnknown
+                            },
                             enabled = !busy,
                             trailing = { Switch(checked = id in row.uses, onCheckedChange = null) },
                             onClick = { assignment = row to id },
@@ -179,8 +165,9 @@ internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, onBack: () -> Un
                 DshSettingsRow(
                     strings.modelChannelRemove,
                     modifier = Modifier.testTag("channel-delete-${row.id}"),
+                    subtitle = if (row.linkedToDsh) strings.modelChannelsDshHint + " · " + strings.channelInUse else null,
                     danger = true,
-                    enabled = !busy,
+                    enabled = !busy && !row.linkedToDsh,
                     onClick = { error = null; removing = row },
                 )
             }
@@ -190,7 +177,7 @@ internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, onBack: () -> Un
     assignment?.let { (row, id) ->
         val turnOn = id !in row.uses
         DshConfirmDialog(
-            title = data?.targets?.get(id).orEmpty() + " · " + row.name,
+            title = data?.targets?.get(id)?.label.orEmpty() + " · " + row.name,
             message = if (turnOn) strings.modelChannelSwitches else strings.modelChannelsAccount,
             confirmLabel = strings.commonConfirm,
             dismissLabel = strings.commonCancel,

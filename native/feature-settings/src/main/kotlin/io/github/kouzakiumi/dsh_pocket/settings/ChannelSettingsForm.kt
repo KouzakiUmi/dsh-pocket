@@ -27,38 +27,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentAccountViaKey
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentApiKeyMissing
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentApiKeyStaysOnHost
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentEndpointModels
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentEndpointModelsHint
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelAdvanced
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelAuthAuto
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelAuthHeader
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelEndpointOf
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelKeyLost
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelEndpoints
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginConfigReadOnly
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelModelsFetch
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelNeedsAddressAndKey
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelNote
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelNoteHint
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelProbeFailed
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelTransport
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelTransportDirect
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelTransportDirectHint
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelTransportGateway
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelTransportGatewayHint
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonEdit
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonInProgress
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonName
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonSave
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelGeminiUrlHint
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelModelsManual
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelOfficial
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelsAdd
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -151,18 +120,22 @@ internal fun ChannelSettingsForm(
                         modifier = Modifier.fillMaxWidth().testTag("channel-endpoint-$protocol"),
                         enabled = !busy && old?.hasPrivateOptions != true,
                         label = { Text(strings.channelEndpointOf(protocol)) },
-                        placeholder = {
-                            Text(
-                                if (protocol == "gemini") {
-                                    strings.modelChannelGeminiUrlHint
-                                } else {
-                                    strings.modelChannelOfficial
-                                },
-                            )
-                        },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                         singleLine = true,
                     )
+                    if (protocol == "gemini" && endpoints[protocol].isNullOrBlank()) {
+                        FilterChip(
+                            selected = protocol in endpoints,
+                            enabled = !busy && old?.hasPrivateOptions != true,
+                            onClick = {
+                                endpoints = if (protocol in endpoints) endpoints - protocol
+                                    else endpoints + (protocol to "")
+                                modelsError = null
+                            },
+                            label = { Text("Gemini · " + strings.modelChannelOfficial) },
+                            modifier = Modifier.testTag("channel-gemini-official"),
+                        )
+                    }
                 }
                 OutlinedTextField(
                     value = models,
