@@ -239,6 +239,12 @@ for (const bridge of [false, true]) {
           size:bytes.length, sha256:createHash('sha256').update(bytes).digest('hex')};
       };
       const good = release(version);
+      const controller = new AbortController();
+      await assert.rejects(installKiro(good, {
+        signal: controller.signal,
+        onProgress: event => { if (event.text?.startsWith('Downloading')) controller.abort(); },
+      }), { name: 'AbortError' });
+      assert.deepEqual(readdirSync(dir), []);
       await assert.rejects(installKiro({...good,sha256:'0'.repeat(64)}, {}), /checksum mismatch/);
       await assert.rejects(installKiro({...good,size:good.size - 1}, {}), /exceeds/);
       await assert.rejects(installKiro(release('0.0.1'), {}), /version check/);
@@ -442,14 +448,35 @@ for (const bridge of [false, true]) {
       response.writeHead(200, { 'content-length': bytes.length }).write(bytes.subarray(0, 16));
     } });
     const r = await fixture(`
+      // This fixture runs in a private child. Keep open pending through cancellation,
+      // and assert the install does not settle until the writer really closes.
+      const {syncBuiltinESMExports}=await import('node:module');
+      const {basename}=await import('node:path');
+      const original=fs.default.createWriteStream;
+      let opened, releaseOpen, closed=false;
+      const opening=new Promise(resolve=>{opened=resolve;});
+      fs.default.createWriteStream=(file,options)=>{
+        if (basename(file) !== 'payload') return original(file,options);
+        const output=original(file,{...options,fs:{
+          ...fs.default,
+          open(...args){releaseOpen=()=>fs.open(...args);opened();}
+        }});
+        output.once('close',()=>{closed=true;});
+        return output;
+      };
+      syncBuiltinESMExports();
       let downloading; const started=new Promise(resolve=>{downloading=resolve;});
       const stages=[];
       const installing=hub.install('acp:agy',event=>{stages.push(event.stage);if(event.text?.startsWith('Downloading'))downloading();});
       await started;
-      await hub.dispose();
+      await opening;
+      const disposing=hub.dispose();
+      setImmediate(releaseOpen);
+      await disposing;
       const result=await installing;
-      console.log(JSON.stringify({result,stages,installed:fs.existsSync(agyDir),temp:fs.readdirSync(join(root,'tmp'))}));
+      console.log(JSON.stringify({result,stages,closed,installed:fs.existsSync(agyDir),temp:fs.readdirSync(join(root,'tmp'))}));
     `, { bridge, agy });
+    assert.equal(r.closed, true);
     assert.equal(r.result.ok, false);
     assert.equal(r.stages.at(-1), 'failed');
     assert.match(r.result.tail.join('\n'), /cancelled/);

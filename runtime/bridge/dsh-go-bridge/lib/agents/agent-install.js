@@ -103,6 +103,21 @@ async function download(url, signal) {
   return response;
 }
 
+// An aborted pipeline can reject before the file's asynchronous open/close completes.
+// Wait for the final close before the caller removes its temporary directory.
+async function saveDownload(body, path, signal, transform) {
+  signal?.throwIfAborted();
+  const source = Readable.fromWeb(body);
+  const output = createWriteStream(path, { flags: 'wx' });
+  const closed = new Promise(resolve => output.once('close', resolve));
+  try {
+    await pipeline(source, transform, output, { signal });
+  } finally {
+    output.destroy();
+    await closed;
+  }
+}
+
 // Only the production caller chooses the release; no URLs or paths from RPC.
 export async function installKiro(release, { signal, onProgress }) {
   const tail = [];
@@ -121,7 +136,7 @@ export async function installKiro(release, { signal, onProgress }) {
     line(`Downloading Kiro CLI ${KIRO_VERSION}`);
     const hash = createHash('sha256');
     let received = 0, reported = 0;
-    await pipeline(Readable.fromWeb(response.body), async function* (chunks) {
+    await saveDownload(response.body, archive, signal, async function* (chunks) {
       for await (const chunk of chunks) {
         received += chunk.length;
         if (received > release.size) throw new Error('Kiro archive exceeds the published size.');
@@ -132,7 +147,7 @@ export async function installKiro(release, { signal, onProgress }) {
         }
         yield chunk;
       }
-    }, createWriteStream(archive, { flags: 'wx' }), { signal });
+    });
     if (received !== release.size || hash.digest('hex') !== release.sha256) throw new Error('Kiro archive checksum mismatch.');
     const extracted = await runManager({ file: 'unzip', args: [] }, ['-jq', 'kiro.zip', '*/bin/kiro-cli'],
       { cwd: dir, signal, onLine: line });
@@ -175,14 +190,14 @@ async function installAgy(dataRoot, { signal, onProgress }) {
     const payload = join(dir, 'payload');
     const hash = createHash('sha512');
     let received = 0, reported = 0;
-    await pipeline(Readable.fromWeb(response.body), async function* (chunks) {
+    await saveDownload(response.body, payload, signal, async function* (chunks) {
       for await (const chunk of chunks) {
         hash.update(chunk);
         received += chunk.length;
         if (received - reported >= 8 * MB) line(`Downloaded ${size(reported = received)}`);
         yield chunk;
       }
-    }, createWriteStream(payload), { signal });
+    });
     if (hash.digest('hex') !== sha512.toLowerCase()) {
       line('The download does not match the release checksum; nothing was installed.');
       return { code: 1, tail };
