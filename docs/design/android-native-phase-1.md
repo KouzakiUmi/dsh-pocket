@@ -33,6 +33,20 @@
 
 ## 验收边界
 
-[工作流](../../.github/workflows/pocket.yml) 运行两个 Android 工程、JVM 单测、Compose 设备回归和原有跨平台检查。[报告校验](../../tooling/check_native_results.py) 要求列出的测试类产生实际成功用例。独立壳设备回归使用隔离的本机模拟服务和独立首选项。运行 `51846779850` 对应 `e78fa3ba`，独立 Kotlin 步骤、Android 集成、旧界面和 Android 11 Compose 作业已通过，后者实际执行 104 个设备用例。后续提交另行验证，不能沿用旧结果。
+[工作流](../../.github/workflows/pocket.yml) 运行两个 Android 工程、JVM 单测、Compose 设备回归和原有跨平台检查。[报告校验](../../tooling/check_native_results.py) 要求列出的测试类产生实际成功用例。独立壳设备回归使用隔离的本机模拟服务和独立首选项。运行 `51846779850` 对应 `e78fa3ba`，verify（含独立 Kotlin 及 Flutter 回归）、Android 集成、旧界面和 Android 11 Compose 四个作业均已通过，后者实际执行 104 个设备用例。后续提交另行验证，不能沿用旧结果。
 
 仍需对齐生产主机生命周期、登录恢复、主聊天与外围页完整行为后才能反转入口。其余功能页、系统入口、原生 SSH、配对与中继、剥离 Flutter 和最终 APK 审计未完成。真机冷暖启动、长会话帧率和内存、输入法、锁屏重连、升级保留数据均待验证。不得据此删除仍在使用的正式入口或发布。
+
+## 本轮暂停点与接续顺序
+
+用户要求先收尾交接。蓝莓负责本地集成，正式入口切换和全量原生化仍在跟踪。原始蓝图为主工作树未跟踪的 `docs/design/android-full-native-plan.md`，保留原件。接续时先按 AGENTS.md 重新查全分支和工作树。
+
+1. 运行 `51849737273` 对应 `5ecd97aa`。旧界面通过，verify 在 AGY 取消下载的 host 与 bridge 两例失败，报 `ENOTEMPTY`。`f6255d7e` 让两套安装器在清理临时目录前等待文件关闭，补了延迟打开与 Kiro 提前取消回归。该修复待 CI 验证。
+2. `e9218baf` 加入大消息的分块纯文本阅读、Markdown 操作本地化和重复行键处理。Android 11 用例以 2001 条消息跳转到超过 1 MiB 的结尾。此项检查可达性，不提供真机帧率或内存结论。
+3. 交接提交包含上述全部改动。使用下面的只读命令按实际 SHA 核对专用分支结果。新推送会替代同一分支尚未完成的旧作业。先看 verify 的安装器、Kotlin 和 Flutter 步骤，再核对两个 settings-ui 和 android-tests。现有清单要求 54 个 JVM 测试类、27 个设备测试类。手机只做轻量检查，重型验证交给 CI。
+4. 先修复 CI 失败，再核对独立壳和正式应用的主机、登录、会话读写归属及页面差距。正式应用保持 AGENTS.md 的单订阅规则。发布版仍为 2.3.22，发布前需按新版本实际变化更新 RELEASE_NOTES.md。只授权专用 CI 分支，未授权推送远端 main、发布或安装。
+
+```bash
+git rev-parse main origin/main origin/ci/pocket-ukffv-native
+gh run list --branch ci/pocket-ukffv-native --limit 3 --json databaseId,headSha,status,conclusion
+```
