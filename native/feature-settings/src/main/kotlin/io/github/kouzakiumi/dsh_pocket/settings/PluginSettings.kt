@@ -1,0 +1,827 @@
+package io.github.kouzakiumi.dsh_pocket.settings
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsDivider
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsScaffold
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
+import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.botsGlyphSearch
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonBack
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClear
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClose
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRetry
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonSave
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginConfigApplied
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginConfigDiscard
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginConfigFailed
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginConfigFixedNote
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginConfigNone
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginConfigReset
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginConfigSecretSet
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginConfigSecretUnbound
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginConfigUnknown
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginConfigUnsaved
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginConfigUnsupported
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsAfterRestart
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsDetailsTitle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsHostPluginsReadFailed
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsInstalledVersion
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsNoMatchingPlugins
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsNoPlugins
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsReadingPlugins
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsRefresh
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsSettingsReadOnly
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsSource
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsTitle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsWriteFailed
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateLoading
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+
+/** Stable test tags for [PluginSettings] Compose UI regressions. */
+object PluginSettingsTags {
+    const val Root = "plugin-settings"
+    const val Search = "plugin-settings-search"
+    const val SearchClear = "plugin-settings-search-clear"
+    const val Unsupported = "plugin-settings-unsupported"
+    const val Loading = "plugin-settings-loading"
+    const val Error = "plugin-settings-error"
+    const val Retry = "plugin-settings-retry"
+    const val Notice = "plugin-settings-notice"
+    const val Empty = "plugin-settings-empty"
+    const val Refresh = "plugin-settings-refresh"
+    const val Save = "plugin-settings-config-save"
+    const val Discard = "plugin-settings-config-discard"
+    const val ReadOnlyBanner = "plugin-settings-readonly"
+
+    fun bundleRow(name: String): String = "plugin-bundle:$name"
+    fun bundleToggle(name: String): String = "plugin-bundle-toggle:$name"
+    fun pluginRow(entryId: String): String = "plugin-entry:$entryId"
+    fun pluginToggle(entryId: String): String = "plugin-entry-toggle:$entryId"
+    fun configureButton(entryId: String): String = "plugin-configure:$entryId"
+    fun configField(key: String): String = "plugin-config-field:$key"
+    fun secretRow(key: String): String = "plugin-secret:$key"
+}
+
+/**
+ * Pure Compose plugin list, detail, and configuration screen built on [DshSettingsScaffold].
+ *
+ * - Checks host endpoint support before issuing any call.
+ * - Re-reads host state after every toggle or config write.
+ * - Secret values are never logged, persisted, edited in-memory as plain text, or rendered.
+ */
+@Composable
+fun PluginSettings(
+    carrier: DshCarrier,
+    strings: L10n,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scope = rememberCoroutineScope()
+    val controller = remember(carrier, scope) {
+        PluginSettingsController(CarrierPluginSettingsGateway(carrier), scope)
+    }
+    val state by controller.state.collectAsState()
+
+    LaunchedEffect(controller) {
+        controller.load()
+    }
+    DisposableEffect(controller) {
+        onDispose { controller.cancel() }
+    }
+
+    PluginSettingsContent(
+        state = state,
+        strings = strings,
+        onBack = {
+            if (!controller.navigateBack()) onBack()
+        },
+        onRefresh = controller::load,
+        onQueryChange = controller::updateQuery,
+        onOpenDetail = controller::openDetail,
+        onOpenConfig = controller::openConfig,
+        onToggleBundle = controller::toggleBundle,
+        onTogglePlugin = controller::togglePlugin,
+        onDraftChange = controller::setDraftValue,
+        onDraftUnset = controller::unsetDraftValue,
+        onDiscardDraft = controller::discardDraft,
+        onSaveConfig = controller::saveConfig,
+        onDismissNotice = controller::dismissNotice,
+        modifier = modifier,
+    )
+}
+
+@Composable
+internal fun PluginSettingsContent(
+    state: PluginSettingsState,
+    strings: L10n,
+    onBack: () -> Unit,
+    onRefresh: () -> Unit,
+    onQueryChange: (String) -> Unit,
+    onOpenDetail: (String) -> Unit,
+    onOpenConfig: (String) -> Unit,
+    onToggleBundle: (String, Boolean) -> Unit,
+    onTogglePlugin: (String, Boolean) -> Unit,
+    onDraftChange: (List<String>, JsonElement) -> Unit,
+    onDraftUnset: (List<String>) -> Unit,
+    onDiscardDraft: () -> Unit,
+    onSaveConfig: () -> Unit,
+    onDismissNotice: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val locale = strings.locale.tag
+    val pageTitle = when (val page = state.page) {
+        PluginScreenPage.List -> strings.pluginsTitle
+        is PluginScreenPage.Detail -> state.bundles.firstOrNull { it.name == page.bundleName }?.title(locale)
+            ?: strings.pluginsDetailsTitle
+        is PluginScreenPage.Config -> state.configSummaries[page.entryId]?.label?.resolve(locale) ?: page.entryId
+    }
+
+    DshSettingsScaffold(
+        title = pageTitle,
+        modifier = modifier.testTag(PluginSettingsTags.Root),
+        onNavigateBack = onBack,
+        backContentDescription = strings.commonBack,
+        actions = {
+            if (state.page == PluginScreenPage.List && state.capabilities.canManagePlugins) {
+                TextButton(
+                    onClick = onRefresh,
+                    enabled = !state.loading,
+                    modifier = Modifier.testTag(PluginSettingsTags.Refresh),
+                ) {
+                    Text(strings.pluginsRefresh)
+                }
+            }
+        },
+        contentPadding = PaddingValues(top = DshSpace.sm, bottom = DshSpace.xxxl),
+    ) {
+        if (state.noticeKind != PluginNoticeKind.None) {
+            item(key = "notice") {
+                PluginNoticeBanner(
+                    kind = state.noticeKind,
+                    message = state.noticeMessage,
+                    strings = strings,
+                    onDismiss = onDismissNotice,
+                )
+            }
+        }
+
+        when (val page = state.page) {
+            PluginScreenPage.List -> {
+                if (!state.capabilities.canManagePlugins) {
+                    item(key = "unsupported") {
+                        PluginStatusBox(
+                            text = strings.pluginConfigUnsupported,
+                            tag = PluginSettingsTags.Unsupported,
+                        )
+                    }
+                } else {
+                    item(key = "search") {
+                        OutlinedTextField(
+                            value = state.query,
+                            onValueChange = onQueryChange,
+                            singleLine = true,
+                            placeholder = { Text(strings.botsGlyphSearch, maxLines = 1) },
+                            trailingIcon = if (state.query.isNotEmpty()) {
+                                {
+                                    IconButton(
+                                        onClick = { onQueryChange("") },
+                                        modifier = Modifier.testTag(PluginSettingsTags.SearchClear),
+                                    ) {
+                                        Icon(DshIcons.Close, contentDescription = strings.commonClear)
+                                    }
+                                }
+                            } else {
+                                null
+                            },
+                            shape = DshShapeTokens.radiusMd,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = DshSpace.gutter)
+                                .testTag(PluginSettingsTags.Search),
+                        )
+                    }
+
+                    when {
+                        state.loading && state.bundles.isEmpty() && state.plugins.isEmpty() -> item(key = "loading") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = DshSpace.xxl)
+                                    .testTag(PluginSettingsTags.Loading),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Text(
+                                    text = strings.pluginsReadingPlugins,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(start = DshSpace.sm),
+                                )
+                            }
+                        }
+
+                        state.error != null && state.bundles.isEmpty() && state.plugins.isEmpty() -> item(key = "error") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = DshSpace.gutter, vertical = DshSpace.xxl)
+                                    .testTag(PluginSettingsTags.Error),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(DshSpace.sm),
+                            ) {
+                                Text(
+                                    text = state.error.ifBlank { strings.pluginsHostPluginsReadFailed },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                                TextButton(
+                                    onClick = onRefresh,
+                                    modifier = Modifier.testTag(PluginSettingsTags.Retry),
+                                ) {
+                                    Text(strings.commonRetry)
+                                }
+                            }
+                        }
+
+                        else -> {
+                            val bundles = state.filteredBundles(locale)
+                            val plugins = state.filteredPlugins(locale)
+                            if (bundles.isEmpty() && plugins.isEmpty()) {
+                                item(key = "empty") {
+                                    PluginStatusBox(
+                                        text = if (state.query.isNotBlank()) {
+                                            strings.pluginsNoMatchingPlugins
+                                        } else {
+                                            strings.pluginsNoPlugins
+                                        },
+                                        tag = PluginSettingsTags.Empty,
+                                    )
+                                }
+                            } else {
+                                if (bundles.isNotEmpty()) {
+                                    item(key = "bundles") {
+                                        DshSettingsSection(title = strings.pluginsTitle) {
+                                            bundles.forEachIndexed { index, bundle ->
+                                                if (index > 0) DshSettingsDivider()
+                                                BundleListRow(
+                                                    bundle = bundle,
+                                                    locale = locale,
+                                                    canToggle = state.capabilities.canToggleBundles && bundle.readOnlyReason == null,
+                                                    busy = "bundle:${bundle.name}" in state.busyKeys,
+                                                    onClick = { onOpenDetail(bundle.name) },
+                                                    onToggle = { enabled -> onToggleBundle(bundle.name, enabled) },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                if (plugins.isNotEmpty()) {
+                                    item(key = "plugins") {
+                                        DshSettingsSection(title = strings.pluginsDetailsTitle) {
+                                            plugins.forEachIndexed { index, entry ->
+                                                if (index > 0) DshSettingsDivider()
+                                                val cfg = state.configSummaries[entry.entryId]
+                                                PluginEntryListRow(
+                                                    entry = entry,
+                                                    locale = locale,
+                                                    canToggle = state.capabilities.canTogglePlugins && entry.readOnlyReason == null,
+                                                    canConfigure = state.capabilities.canConfigure && cfg?.configurable == true,
+                                                    busy = "plugin:${entry.entryId}" in state.busyKeys,
+                                                    strings = strings,
+                                                    onToggle = { enabled -> onTogglePlugin(entry.entryId, enabled) },
+                                                    onConfigure = { onOpenConfig(entry.entryId) },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            is PluginScreenPage.Detail -> {
+                val bundle = state.bundles.firstOrNull { it.name == page.bundleName }
+                if (bundle == null) {
+                    item(key = "missing") {
+                        PluginStatusBox(text = strings.pluginsNoPlugins, tag = PluginSettingsTags.Empty)
+                    }
+                } else {
+                    item(key = "detail-info") {
+                        DshSettingsSection(title = strings.pluginsDetailsTitle) {
+                            DetailRow(strings.pluginsInstalledVersion, bundle.version ?: "—")
+                            DshSettingsDivider()
+                            DetailRow(strings.pluginsSource, bundle.source ?: bundle.availability)
+                            if (bundle.readOnlyReason != null) {
+                                DshSettingsDivider()
+                                DetailRow(strings.pluginsSettingsReadOnly, bundle.readOnlyReason)
+                            }
+                            bundle.error?.let { err ->
+                                DshSettingsDivider()
+                                DetailRow(err.code, err.diagnostic ?: err.code)
+                            }
+                        }
+                    }
+                    if (bundle.rows.isNotEmpty()) {
+                        item(key = "detail-rows") {
+                            DshSettingsSection(title = strings.pluginsTitle) {
+                                bundle.rows.forEachIndexed { index, row ->
+                                    if (index > 0) DshSettingsDivider()
+                                    val entryId = row.entryId
+                                    val cfg = entryId?.let { state.configSummaries[it] }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = DshSpace.md, vertical = DshSpace.sm),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = row.meta?.title?.resolve(locale) ?: row.moduleName.ifBlank { row.rowId },
+                                                style = MaterialTheme.typography.titleSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            row.meta?.description?.resolve(locale)?.let { desc ->
+                                                Text(
+                                                    text = desc,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                        if (entryId != null && state.capabilities.canConfigure && cfg?.configurable == true) {
+                                            TextButton(
+                                                onClick = { onOpenConfig(entryId) },
+                                                modifier = Modifier.testTag(PluginSettingsTags.configureButton(entryId)),
+                                            ) {
+                                                Text(strings.pluginsDetailsTitle)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            is PluginScreenPage.Config -> {
+                val detail = state.configDetail
+                when {
+                    state.configLoading -> item(key = "cfg-loading") {
+                        PluginStatusBox(text = strings.stateLoading, tag = PluginSettingsTags.Loading)
+                    }
+                    detail == null -> item(key = "cfg-empty") {
+                        PluginStatusBox(text = strings.pluginConfigNone, tag = PluginSettingsTags.Empty)
+                    }
+                    else -> {
+                        val fields = extractPluginConfigFields(detail, locale)
+                        if (!detail.writable) {
+                            item(key = "cfg-readonly") {
+                                PluginStatusBox(
+                                    text = strings.pluginConfigFixedNote,
+                                    tag = PluginSettingsTags.ReadOnlyBanner,
+                                )
+                            }
+                        }
+                        if (state.configDraft.isNotEmpty() && detail.writable) {
+                            item(key = "cfg-actions") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = DshSpace.gutter),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(DshSpace.sm),
+                                ) {
+                                    Text(
+                                        text = strings.pluginConfigUnsaved,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = DshThemeTokens.colors.warning,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(
+                                        onClick = onDiscardDraft,
+                                        enabled = !state.configSaving,
+                                        modifier = Modifier.testTag(PluginSettingsTags.Discard),
+                                    ) {
+                                        Text(strings.pluginConfigDiscard)
+                                    }
+                                    Button(
+                                        onClick = onSaveConfig,
+                                        enabled = !state.configSaving,
+                                        modifier = Modifier.testTag(PluginSettingsTags.Save),
+                                    ) {
+                                        Text(strings.commonSave)
+                                    }
+                                }
+                            }
+                        }
+                        if (fields.isEmpty()) {
+                            item(key = "cfg-none") {
+                                PluginStatusBox(text = strings.pluginConfigNone, tag = PluginSettingsTags.Empty)
+                            }
+                        } else {
+                            item(key = "cfg-fields") {
+                                DshSettingsSection {
+                                    fields.forEachIndexed { index, field ->
+                                        if (index > 0) DshSettingsDivider()
+                                        val secretFact = detail.secrets.firstOrNull { it.path == field.path }
+                                        if (field.isSecret || secretFact != null) {
+                                            SecretFactRow(
+                                                field = field,
+                                                fact = secretFact,
+                                                strings = strings,
+                                            )
+                                        } else {
+                                            val current = if (state.configDraft.containsKey(field.path)) {
+                                                state.configDraft[field.path]
+                                            } else {
+                                                readJsonAtPath(detail.value, field.path)
+                                            }
+                                            ConfigFieldRow(
+                                                field = field,
+                                                value = current,
+                                                enabled = detail.writable && !state.configSaving,
+                                                strings = strings,
+                                                onChange = { next -> onDraftChange(field.path, next) },
+                                                onReset = { onDraftUnset(field.path) },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BundleListRow(
+    bundle: PluginBundle,
+    locale: String,
+    canToggle: Boolean,
+    busy: Boolean,
+    onClick: () -> Unit,
+    onToggle: (Boolean) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = DshSpace.md, vertical = DshSpace.sm)
+            .testTag(PluginSettingsTags.bundleRow(bundle.name)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(DshSpace.sm),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = bundle.title(locale),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                color = colors.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            bundle.summary(locale)?.let { summary ->
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (bundle.error != null) {
+                Text(
+                    text = bundle.error.diagnostic ?: bundle.error.code,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.error,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (busy) {
+            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+        } else {
+            Switch(
+                checked = bundle.enabled,
+                onCheckedChange = onToggle,
+                enabled = canToggle,
+                modifier = Modifier.testTag(PluginSettingsTags.bundleToggle(bundle.name)),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PluginEntryListRow(
+    entry: PluginEntry,
+    locale: String,
+    canToggle: Boolean,
+    canConfigure: Boolean,
+    busy: Boolean,
+    strings: L10n,
+    onToggle: (Boolean) -> Unit,
+    onConfigure: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = DshSpace.md, vertical = DshSpace.sm)
+            .testTag(PluginSettingsTags.pluginRow(entry.entryId)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(DshSpace.sm),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = entry.title(locale),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                color = colors.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!entry.fiberPhase.isNullOrBlank()) {
+                Text(
+                    text = entry.fiberPhase,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+        }
+        if (canConfigure) {
+            TextButton(
+                onClick = onConfigure,
+                contentPadding = PaddingValues(horizontal = DshSpace.xs, vertical = 0.dp),
+                modifier = Modifier.testTag(PluginSettingsTags.configureButton(entry.entryId)),
+            ) {
+                Text(strings.pluginsDetailsTitle)
+            }
+        }
+        if (busy) {
+            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+        } else {
+            Switch(
+                checked = entry.enabled,
+                onCheckedChange = onToggle,
+                enabled = canToggle,
+                modifier = Modifier.testTag(PluginSettingsTags.pluginToggle(entry.entryId)),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SecretFactRow(
+    field: PluginConfigField,
+    fact: PluginConfigSecretFact?,
+    strings: L10n,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = DshSpace.md, vertical = DshSpace.md)
+            .testTag(PluginSettingsTags.secretRow(field.key)),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = field.label, style = MaterialTheme.typography.titleSmall)
+            if (!field.description.isNullOrBlank()) {
+                Text(
+                    text = field.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Text(
+            text = when {
+                fact?.configured == true -> strings.pluginConfigSecretSet
+                else -> strings.pluginConfigSecretUnbound
+            },
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun ConfigFieldRow(
+    field: PluginConfigField,
+    value: JsonElement?,
+    enabled: Boolean,
+    strings: L10n,
+    onChange: (JsonElement) -> Unit,
+    onReset: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = DshSpace.md, vertical = DshSpace.sm)
+            .testTag(PluginSettingsTags.configField(field.key)),
+        verticalArrangement = Arrangement.spacedBy(DshSpace.xs),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = field.label, style = MaterialTheme.typography.titleSmall)
+                if (!field.description.isNullOrBlank()) {
+                    Text(
+                        text = field.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (field.kind == PluginFieldKind.BooleanField) {
+                Switch(
+                    checked = (value as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull == true,
+                    onCheckedChange = { onChange(JsonPrimitive(it)) },
+                    enabled = enabled,
+                )
+            } else if (enabled) {
+                TextButton(
+                    onClick = onReset,
+                    contentPadding = PaddingValues(horizontal = DshSpace.xs, vertical = 0.dp),
+                ) {
+                    Text(strings.pluginConfigReset)
+                }
+            }
+        }
+        when (field.kind) {
+            PluginFieldKind.EnumField -> Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(DshSpace.xs),
+            ) {
+                val current = (value as? JsonPrimitive)?.contentOrNull
+                for (opt in field.options) {
+                    FilterChip(
+                        selected = opt == current,
+                        onClick = { onChange(JsonPrimitive(opt)) },
+                        enabled = enabled,
+                        label = { Text(opt, maxLines = 1) },
+                    )
+                }
+            }
+            PluginFieldKind.StringField, PluginFieldKind.NumberField -> OutlinedTextField(
+                value = (value as? JsonPrimitive)?.contentOrNull.orEmpty(),
+                onValueChange = { raw ->
+                    if (field.kind == PluginFieldKind.NumberField) {
+                        raw.toDoubleOrNull()?.let { onChange(JsonPrimitive(it)) }
+                    } else {
+                        onChange(JsonPrimitive(raw))
+                    }
+                },
+                enabled = enabled,
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            PluginFieldKind.BooleanField -> Unit
+        }
+    }
+}
+
+@Composable
+private fun DetailRow(label: String, value: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = DshSpace.md, vertical = DshSpace.md),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(text = label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = DshSpace.md),
+        )
+    }
+}
+
+@Composable
+private fun PluginNoticeBanner(
+    kind: PluginNoticeKind,
+    message: String?,
+    strings: L10n,
+    onDismiss: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val dshColors = DshThemeTokens.colors
+    val text = message?.takeIf { it.isNotBlank() } ?: when (kind) {
+        PluginNoticeKind.RestartRequired -> strings.pluginsAfterRestart
+        PluginNoticeKind.Saved -> strings.pluginConfigApplied
+        PluginNoticeKind.ConfigUnknownReloaded -> strings.pluginConfigUnknown
+        PluginNoticeKind.ToggleFailed -> strings.pluginsWriteFailed
+        PluginNoticeKind.ConfigFailed -> strings.pluginConfigFailed
+        PluginNoticeKind.None -> ""
+    }
+    val container = when (kind) {
+        PluginNoticeKind.Saved -> dshColors.successContainer
+        PluginNoticeKind.RestartRequired, PluginNoticeKind.ConfigUnknownReloaded -> dshColors.warningContainer
+        else -> colors.errorContainer
+    }
+    val content = when (kind) {
+        PluginNoticeKind.Saved -> dshColors.onSuccessContainer
+        PluginNoticeKind.RestartRequired, PluginNoticeKind.ConfigUnknownReloaded -> dshColors.onWarningContainer
+        else -> colors.onErrorContainer
+    }
+    Surface(
+        shape = DshShapeTokens.radiusMd,
+        color = container,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = DshSpace.gutter)
+            .testTag(PluginSettingsTags.Notice),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = DshSpace.md, vertical = DshSpace.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(DshSpace.sm),
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodySmall,
+                color = content,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                Icon(
+                    imageVector = DshIcons.Close,
+                    contentDescription = strings.commonClose,
+                    tint = content,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PluginStatusBox(text: String, tag: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = DshSpace.gutter, vertical = DshSpace.xxl)
+            .testTag(tag),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}

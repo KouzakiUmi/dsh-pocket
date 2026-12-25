@@ -1,0 +1,257 @@
+package io.github.kouzakiumi.dsh_pocket.settings
+
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.job
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PluginSettingsLogicTest {
+
+    private class FakeGateway(
+        var caps: PluginHostCapabilities = PluginHostCapabilities(
+            canListBundles = true,
+            canListPlugins = true,
+            canToggleBundles = true,
+            canTogglePlugins = true,
+            canConfigure = true,
+        ),
+        var bundles: List<PluginBundle> = emptyList(),
+        var plugins: List<PluginEntry> = emptyList(),
+        var configSummaries: List<PluginConfigEntrySummary>? = emptyList(),
+        var configDetail: PluginConfigEntryDetail? = null,
+        var onToggleBundle: suspend (String, Boolean) -> PluginOperationResult = { name, enabled ->
+            PluginOperationResult(changed = true, application = PluginApplication.Applied, target = name, enabled = enabled)
+        },
+        var onTogglePlugin: suspend (String, Boolean) -> PluginOperationResult = { id, enabled ->
+            PluginOperationResult(changed = true, application = PluginApplication.Applied, target = id, enabled = enabled)
+        },
+        var onReadConfig: suspend (String) -> PluginConfigEntryDetail = { configDetail!! },
+        var onWriteConfig: suspend (String, String, List<PluginConfigOp>) -> PluginConfigEntryDetail = { _, _, _ -> configDetail!! },
+    ) : PluginSettingsGateway {
+        var listBundleCalls = 0
+        var listPluginCalls = 0
+        var readConfigCalls = 0
+        val writeConfigCalls = mutableListOf<Triple<String, String, List<PluginConfigOp>>>()
+
+        override fun capabilities(): PluginHostCapabilities = caps
+        override suspend fun listBundles(): List<PluginBundle> {
+            listBundleCalls += 1
+            return bundles
+        }
+        override suspend fun listPlugins(): List<PluginEntry> {
+            listPluginCalls += 1
+            return plugins
+        }
+        override suspend fun setBundleEnabled(name: String, enabled: Boolean) = onToggleBundle(name, enabled)
+        override suspend fun setPluginEnabled(entryId: String, enabled: Boolean) = onTogglePlugin(entryId, enabled)
+        override suspend fun listPluginConfig() = configSummaries
+        override suspend fun readPluginConfig(entryId: String): PluginConfigEntryDetail {
+            readConfigCalls += 1
+            return onReadConfig(entryId)
+        }
+        override suspend fun writePluginConfig(
+            entryId: String,
+            revision: String,
+            ops: List<PluginConfigOp>,
+        ): PluginConfigEntryDetail {
+            writeConfigCalls.add(Triple(entryId, revision, ops))
+            return onWriteConfig(entryId, revision, ops)
+        }
+    }
+
+    private fun sampleDetail(writable: Boolean = true, rev: String = "rev-1"): PluginConfigEntryDetail =
+        PluginConfigEntryDetail.fromJson(
+            Json.parseToJsonElement(
+                """
+                {
+                  "v": 1,
+                  "entryId": "search-plugin",
+                  "revision": "$rev",
+                  "writable": $writable,
+                  "schema": {
+                    "uid": "root",
+                    "refs": {
+                      "root": {"type": "object", "dict": {"enabled": "f1", "mode": "f2", "apiKey": "f3"}},
+                      "f1": {"type": "boolean"},
+                      "f2": {"type": "union", "list": [{"type": "const", "value": "fast"}, {"type": "const", "value": "deep"}]},
+                      "f3": {"type": "string", "meta": {"role": "secret", "description": "Provider key"}}
+                    }
+                  },
+                  "value": {
+                    "enabled": true,
+                    "mode": "fast",
+                    "apiKey": "sk-SUPER-SECRET"
+                  },
+                  "secrets": [
+                    {"path": ["apiKey"], "configured": true, "credentialRef": "SEARCH_KEY", "writable": true}
+                  ]
+                }
+                """.trimIndent(),
+            ),
+        )!!
+
+    @Test
+    fun localizedTextRedactionAndSchemaExtractionProtectSecrets() {
+        val text = LocalizedPluginText.fromJson(
+            Json.parseToJsonElement("""{"zh_CN":"插件","en":"Plugin"}"""),
+        )!!
+        assertEquals("插件", text.resolve("zh-CN"))
+        assertEquals("Plugin", text.resolve("ja"))
+
+        val plainZh = LocalizedPluginText.fromJson(JsonPrimitive("中文说明"))!!
+        assertEquals("中文说明", plainZh.resolve("zh"))
+
+        val detail = sampleDetail()
+        // Secret value MUST be stripped at parse time and never appear in toString().
+        assertNull(detail.value["apiKey"])
+        assertFalse(detail.toString().contains("sk-SUPER-SECRET"))
+        assertTrue(detail.value["enabled"]!!.jsonPrimitive.boolean)
+        assertEquals("fast", detail.value["mode"]!!.jsonPrimitive.content)
+
+        val fields = extractPluginConfigFields(detail, "en")
+        assertEquals(listOf("enabled", "mode", "apiKey"), fields.map { it.label })
+        assertEquals(PluginFieldKind.BooleanField, fields[0].kind)
+        assertEquals(PluginFieldKind.EnumField, fields[1].kind)
+        assertEquals(listOf("fast", "deep"), fields[1].options)
+        assertTrue(fields[2].isSecret)
+    }
+
+    @Test
+    fun unsupportedHostSkipsAllCalls() = runBlocking {
+        val supervisor = SupervisorJob(coroutineContext.job)
+        val scope = CoroutineScope(coroutineContext + supervisor)
+        val gateway = FakeGateway(caps = PluginHostCapabilities())
+        val controller = PluginSettingsController(gateway, scope)
+        try {
+            controller.load()
+            yield()
+            assertFalse(controller.state.value.capabilities.canManagePlugins)
+            assertEquals(0, gateway.listBundleCalls)
+            assertEquals(0, gateway.listPluginCalls)
+        } finally {
+            controller.cancel()
+            supervisor.cancel()
+        }
+    }
+
+    @Test
+    fun toggleAndConfigWritesAlwaysReadBackAndBlockSecretOrReadOnlyEdits() = runBlocking {
+        val supervisor = SupervisorJob(coroutineContext.job)
+        val scope = CoroutineScope(coroutineContext + supervisor)
+        var detail = sampleDetail(writable = true, rev = "rev-1")
+        val bundle = PluginBundle(name = "pkg-a", enabled = false)
+        val entry = PluginEntry(entryId = "search-plugin", moduleName = "search", enabled = true)
+        val gateway = FakeGateway(
+            bundles = listOf(bundle),
+            plugins = listOf(entry),
+            configSummaries = listOf(PluginConfigEntrySummary(entryId = "search-plugin", configurable = true)),
+            onReadConfig = { detail },
+            onToggleBundle = { name, enabled ->
+                PluginOperationResult(
+                    changed = true,
+                    application = PluginApplication.RestartRequired,
+                    target = name,
+                    enabled = enabled,
+                )
+            },
+            onWriteConfig = { _, _, _ ->
+                detail = sampleDetail(writable = true, rev = "rev-2")
+                detail
+            },
+        )
+        val controller = PluginSettingsController(gateway, scope)
+        try {
+            controller.load()
+            yield()
+            assertEquals(1, gateway.listBundleCalls)
+            assertEquals(1, gateway.listPluginCalls)
+
+            // Toggle bundle -> writes once, then ALWAYS re-reads bundles & plugins and reports RestartRequired.
+            controller.toggleBundle("pkg-a", true)
+            yield()
+            assertEquals(2, gateway.listBundleCalls)
+            assertEquals(2, gateway.listPluginCalls)
+            assertEquals(PluginNoticeKind.RestartRequired, controller.state.value.noticeKind)
+
+            // Open config -> read detail, ignore edits to secret path, write non-secret edit, read back!
+            controller.openConfig("search-plugin")
+            yield()
+            assertEquals(1, gateway.readConfigCalls)
+
+            controller.setDraftValue(listOf("apiKey"), JsonPrimitive("leaked-value"))
+            assertTrue(controller.state.value.configDraft.isEmpty())
+
+            controller.setDraftValue(listOf("mode"), JsonPrimitive("deep"))
+            assertFalse(controller.state.value.toString().contains("deep"))
+            controller.saveConfig()
+            yield()
+            assertEquals(1, gateway.writeConfigCalls.size)
+            assertEquals("rev-1", gateway.writeConfigCalls.single().second)
+            assertEquals(listOf(listOf("mode")), gateway.writeConfigCalls.single().third.map { it.path })
+            assertEquals(2, gateway.readConfigCalls) // initial + mandatory readback after write
+            assertEquals("rev-2", controller.state.value.configDetail?.revision)
+            assertTrue(controller.state.value.configDraft.isEmpty())
+            assertEquals(PluginNoticeKind.Saved, controller.state.value.noticeKind)
+
+            // Transport timeout leaves outcome unknown -> reloads entry safely, no retry write.
+            gateway.onWriteConfig = { _, _, _ -> throw DshTransportException("timeout") }
+            controller.setDraftValue(listOf("enabled"), JsonPrimitive(false))
+            controller.saveConfig()
+            yield()
+            assertEquals(2, gateway.writeConfigCalls.size)
+            assertEquals(3, gateway.readConfigCalls)
+            assertEquals(PluginNoticeKind.ConfigUnknownReloaded, controller.state.value.noticeKind)
+
+            // Remote failure surfaces error cleanly without auto-retry.
+            gateway.onWriteConfig = { _, _, _ -> throw DshRemoteException("plugin-config/conflict", "Conflict") }
+            controller.saveConfig()
+            yield()
+            assertEquals(3, gateway.writeConfigCalls.size)
+            assertEquals(PluginNoticeKind.ConfigFailed, controller.state.value.noticeKind)
+            assertEquals("Conflict", controller.state.value.noticeMessage)
+        } finally {
+            controller.cancel()
+            supervisor.cancel()
+        }
+    }
+
+    @Test
+    fun cancelDropsInFlightLoadAndPreventsStateMutation() = runBlocking {
+        val supervisor = SupervisorJob(coroutineContext.job)
+        val scope = CoroutineScope(coroutineContext + supervisor)
+        val gate = CompletableDeferred<List<PluginBundle>>()
+        val gateway = FakeGateway(
+            onToggleBundle = { _, _ -> error("unexpected") },
+        )
+        val slowGateway = object : PluginSettingsGateway by gateway {
+            override suspend fun listBundles(): List<PluginBundle> = gate.await()
+        }
+        val controller = PluginSettingsController(slowGateway, scope)
+        try {
+            controller.load()
+            yield()
+            assertTrue(controller.state.value.loading)
+            controller.cancel()
+            gate.complete(listOf(PluginBundle(name = "late")))
+            yield()
+            assertTrue(controller.state.value.bundles.isEmpty())
+        } finally {
+            supervisor.cancel()
+        }
+    }
+}
