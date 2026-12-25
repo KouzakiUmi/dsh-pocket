@@ -1,0 +1,817 @@
+package io.github.kouzakiumi.dsh_pocket.hive
+
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentFeedLink
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPush
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSocketChannel
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshClosedException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshProtocolException
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+
+/**
+ * Narrow seam over [AgentSocketChannel] so feed wiring, reconnect, cancellation,
+ * and room RPCs are fully JVM-testable without real sockets.
+ */
+internal interface HiveTransport : AgentChannel {
+    val pushes: Flow<AgentPush>
+    suspend fun link(node: String, onFrame: (JsonElement) -> Unit): AgentFeedLink?
+    suspend fun close()
+}
+
+internal class AgentSocketHiveTransport(
+    private val channel: AgentSocketChannel,
+) : HiveTransport {
+    override val pushes: Flow<AgentPush> get() = channel.pushes
+
+    override suspend fun request(
+        op: String,
+        args: JsonObject,
+        timeout: Duration,
+    ): JsonElement? = channel.request(op, args, timeout)
+
+    override suspend fun link(
+        node: String,
+        onFrame: (JsonElement) -> Unit,
+    ): AgentFeedLink? = channel.link(node, onFrame)
+
+    override suspend fun close() = channel.close()
+}
+
+/** One entry inside a Hive feed `data` frame: `[pos, body, notes?]`. */
+data class HiveFeedEntry(
+    val pos: Long,
+    val body: JsonElement?,
+    val notes: JsonObject? = null,
+)
+
+/** Metadata accompanying a Hive feed `data` frame. */
+data class HiveFeedChange(
+    val reset: Boolean,
+    val epoch: String?,
+    val floor: Long?,
+    val head: Long?,
+)
+
+private class FeedSubscription(
+    var channelId: Int,
+    val feed: String,
+    val onEntries: (List<HiveFeedEntry>, HiveFeedChange) -> Unit,
+    val onGone: () -> Unit,
+    var epoch: String? = null,
+    var after: Long = 0L,
+    var mark: String? = null,
+    var done: Long = 0L,
+) {
+    fun positionJson(): JsonObject = if (epoch == null) {
+        JsonObject(emptyMap())
+    } else {
+        buildJsonObject {
+            put("epoch", epoch)
+            put("after", after)
+            if (mark != null) put("mark", mark)
+            put("done", done)
+        }
+    }
+}
+
+private class NeighbourState(val nodeId: String) {
+    var here: JsonObject = JsonObject(emptyMap())
+    var talk: List<HiveHostTalk> = emptyList()
+    val rooms = LinkedHashMap<String, HiveRoomLog>()
+    val feeds = LinkedHashMap<String, FeedSubscription>()
+    var gone = false
+}
+
+private class NodeCard(
+    val seq: Long,
+    val links: List<String>,
+    val boot: String,
+)
+
+/**
+ * Kotlin port of Dart `HiveWatch` + minimal `HiveNode` feed reader over [AgentSocketChannel.link].
+ *
+ * - Owns one logical link and reconnect generation per instance; calling [close] permanently
+ *   retires the client and cancels all in-flight reads/writes/reconnects.
+ * - Unary writes never retry automatically; failures propagate so the UI can show explicit retry.
+ * - Reuses [AgentOperations.cancel] for stopping an individual member session.
+ */
+class HiveWatchClient internal constructor(
+    private val transport: HiveTransport,
+    private val scope: CoroutineScope,
+    private val selfNodeId: String = "pocket-${UUID.randomUUID().toString().take(8)}",
+    private val selfBoot: String = UUID.randomUUID().toString().take(8),
+    private val reconnectDelayMs: Long = 2_000L,
+) {
+    constructor(carrier: DshCarrier) : this(
+        transport = AgentSocketHiveTransport(AgentSocketChannel(carrier)),
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    )
+
+    private val lock = Any()
+    private val linkMutex = Mutex()
+    private val channelSeq = AtomicInteger(0)
+    private val agentOps = AgentOperations(transport)
+
+    private val _view = MutableStateFlow(HiveHostView.empty)
+    val view: StateFlow<HiveHostView> = _view.asStateFlow()
+
+    private val _supported = MutableStateFlow<Boolean?>(null)
+    val supported: StateFlow<Boolean?> = _supported.asStateFlow()
+
+    private val _connected = MutableStateFlow(false)
+    val connected: StateFlow<Boolean> = _connected.asStateFlow()
+
+    private val _error = MutableStateFlow<String?>(null)
+    val error: StateFlow<String?> = _error.asStateFlow()
+
+    @Volatile
+    private var closed = false
+    private var generation = 0
+    private var activeLink: AgentFeedLink? = null
+    private var hostId: String? = null
+    private var here: JsonObject = JsonObject(emptyMap())
+    private var talk: List<HiveHostTalk> = emptyList()
+    private val rooms = LinkedHashMap<String, HiveRoomLog>()
+    private val feedsByName = LinkedHashMap<String, FeedSubscription>()
+    private val feedsByChannel = HashMap<Int, FeedSubscription>()
+    private val neighbours = LinkedHashMap<String, NeighbourState>()
+    private val nodeCards = HashMap<String, NodeCard>()
+    private var pushJob: Job? = null
+    private var reconnectJob: Job? = null
+    private var startJob: Job? = null
+
+    /** Opens (or re-joins) the Hive feed link for this Host. */
+    fun start() {
+        synchronized(lock) {
+            if (closed) return
+            if (pushJob == null) {
+                pushJob = scope.launch {
+                    transport.pushes.collect { push ->
+                        if (push is AgentPush.Down) {
+                            onLinkDown()
+                        }
+                    }
+                }
+            }
+            if (startJob?.isActive == true) return
+            startJob = scope.launch {
+                connectInternal()
+            }
+        }
+    }
+
+    /** Re-opens every active feed with its acknowledged cursor to catch up after resume. */
+    fun refresh() {
+        val currentLink: AgentFeedLink?
+        val currentSubs: List<FeedSubscription>
+        synchronized(lock) {
+            if (closed) return
+            currentLink = activeLink
+            if (currentLink == null || hostId == null) {
+                start()
+                return
+            }
+            currentSubs = feedsByName.values.toList()
+        }
+        scope.launch {
+            for (sub in currentSubs) {
+                reopenFeed(currentLink, sub)
+            }
+        }
+    }
+
+    /** Speaks in [room] to everybody or seat [to]. Throws on failure; never retries automatically. */
+    suspend fun say(room: String, text: String, to: String? = null) {
+        ensureOpen()
+        require(room.isNotBlank()) { "room is required" }
+        require(text.isNotBlank()) { "text is required" }
+        transport.request(
+            "room-say",
+            buildJsonObject {
+                put("room", room)
+                put("text", text)
+                if (!to.isNullOrBlank()) put("to", to)
+            },
+        )
+    }
+
+    /** Adds a task to [room], optionally addressed to [to]. */
+    suspend fun addTask(room: String, title: String, to: String? = null) {
+        ensureOpen()
+        require(room.isNotBlank()) { "room is required" }
+        require(title.isNotBlank()) { "title is required" }
+        transport.request(
+            "room-add",
+            buildJsonObject {
+                put("room", room)
+                put("title", title)
+                if (!to.isNullOrBlank()) put("to", to)
+            },
+        )
+    }
+
+    /** Assigns [task] in [room] to seat [to]. */
+    suspend fun assign(room: String, task: String, to: String) {
+        ensureOpen()
+        require(room.isNotBlank() && task.isNotBlank() && to.isNotBlank())
+        transport.request(
+            "room-assign",
+            buildJsonObject {
+                put("room", room)
+                put("task", task)
+                put("to", to)
+            },
+        )
+    }
+
+    /** Answers a task waiting on the person in [room]. */
+    suspend fun answerTask(room: String, task: String, text: String) {
+        ensureOpen()
+        require(room.isNotBlank() && task.isNotBlank() && text.isNotBlank())
+        transport.request(
+            "room-answer",
+            buildJsonObject {
+                put("room", room)
+                put("task", task)
+                put("text", text)
+            },
+        )
+    }
+
+    /** Answers a pending permission or question ask on [sessionKey]. */
+    suspend fun answerAsk(
+        sessionKey: String,
+        askId: String,
+        optionId: String? = null,
+        text: String? = null,
+    ) {
+        ensureOpen()
+        require(sessionKey.isNotBlank() && askId.isNotBlank())
+        val trimmed = text?.trim()?.takeIf { it.isNotEmpty() }
+        transport.request(
+            "ask-answer",
+            buildJsonObject {
+                put("key", sessionKey)
+                put("ask", askId)
+                if (!optionId.isNullOrBlank()) put("option", optionId)
+                if (trimmed != null) put("text", trimmed)
+            },
+        )
+    }
+
+    /** Stops every member in [room] until the person speaks there again. */
+    suspend fun stopRoom(room: String) {
+        ensureOpen()
+        require(room.isNotBlank()) { "room is required" }
+        transport.request("room-stop", buildJsonObject { put("room", room) })
+    }
+
+    /** Cancels one member session's active turn via the shared [AgentOperations.cancel]. */
+    suspend fun stopMember(sessionKey: String) {
+        ensureOpen()
+        require(sessionKey.isNotBlank()) { "sessionKey is required" }
+        agentOps.cancel(sessionKey)
+    }
+
+    /** Opens a new room and immediately follows its feed. */
+    suspend fun openRoom(
+        text: String,
+        agents: List<String>,
+        title: String? = null,
+        cwd: String? = null,
+        each: Boolean = false,
+        first: List<String> = emptyList(),
+    ): String {
+        ensureOpen()
+        require(text.isNotBlank()) { "text is required" }
+        require(agents.isNotEmpty()) { "agents must not be empty" }
+        val reply = transport.request(
+            "room-open",
+            buildJsonObject {
+                put("text", text)
+                putJsonArray("agents") { agents.forEach { add(it) } }
+                if (!title.isNullOrBlank()) put("title", title)
+                if (!cwd.isNullOrBlank()) put("cwd", cwd)
+                if (each) put("each", true)
+                if (first.isNotEmpty()) {
+                    putJsonArray("first") { first.forEach { add(it) } }
+                }
+            },
+        ) as? JsonObject
+        val roomId = reply?.str("room")?.takeIf { it.isNotBlank() }
+            ?: throw DshProtocolException("room-open returned no room id")
+        val link: AgentFeedLink?
+        val host: String?
+        synchronized(lock) {
+            link = activeLink
+            host = hostId
+        }
+        if (link != null && host != null) {
+            followRoomLocked(link, host, roomId)
+        }
+        return roomId
+    }
+
+    /** Permanently closes links, feeds, reconnect timers, and the underlying transport. Idempotent. */
+    suspend fun close() {
+        val oldLink: AgentFeedLink?
+        synchronized(lock) {
+            if (closed) return
+            closed = true
+            generation += 1
+            oldLink = activeLink
+            activeLink = null
+            feedsByName.clear()
+            feedsByChannel.clear()
+            neighbours.clear()
+            reconnectJob?.cancel()
+            reconnectJob = null
+            startJob?.cancel()
+            startJob = null
+            pushJob?.cancel()
+            pushJob = null
+        }
+        _connected.value = false
+        runCatching { oldLink?.close() }
+        runCatching { transport.close() }
+        scope.cancel()
+    }
+
+    /** Non-suspending teardown helper for Compose `DisposableEffect`. */
+    fun closeAsync() {
+        val alreadyClosed = synchronized(lock) { closed }
+        if (alreadyClosed) return
+        scope.launch { close() }
+    }
+
+    private suspend fun connectInternal() = linkMutex.withLock {
+        val gen: Int
+        synchronized(lock) {
+            if (closed) return@withLock
+            if (activeLink != null) return@withLock
+            gen = ++generation
+        }
+        _error.value = null
+        try {
+            val link = transport.link(selfNodeId) { frame ->
+                onFrame(gen, frame)
+            }
+            if (link == null) {
+                synchronized(lock) { if (closed || gen != generation) return@withLock }
+                _supported.value = false
+                _connected.value = false
+                return@withLock
+            }
+            val shouldAnnounce: Boolean
+            synchronized(lock) {
+                if (closed || gen != generation) {
+                    shouldAnnounce = false
+                } else {
+                    activeLink = link
+                    val sameHost = hostId == link.host
+                    if (!sameHost) {
+                        hostId = link.host
+                        talk = emptyList()
+                        here = JsonObject(emptyMap())
+                        neighbours.clear()
+                        feedsByName.clear()
+                        feedsByChannel.clear()
+                    }
+                    shouldAnnounce = true
+                }
+            }
+            if (!shouldAnnounce) {
+                runCatching { link.close() }
+                return@withLock
+            }
+            _connected.value = true
+            // Announce ephemeral client node card once per link.
+            link.send(
+                buildJsonArray {
+                    add("node")
+                    add(selfNodeId)
+                    add(1)
+                    addJsonArray { add(link.host) }
+                    add(selfBoot)
+                },
+            )
+            subscribeHostFeeds(link, link.host)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (error: Throwable) {
+            synchronized(lock) {
+                if (closed || gen != generation) return@withLock
+            }
+            _connected.value = false
+            _error.value = error.message?.takeIf { it.isNotBlank() } ?: error::class.simpleName
+            scheduleReconnect(gen)
+        }
+    }
+
+    private suspend fun subscribeHostFeeds(link: AgentFeedLink, host: String) {
+        openOrReopenFeed(
+            link = link,
+            feed = "$host/hive",
+            onEntries = { entries, _ ->
+                var newRooms: List<String> = emptyList()
+                synchronized(lock) {
+                    val found = ArrayList<String>()
+                    for (entry in entries) {
+                        val body = entry.body as? JsonObject ?: continue
+                        (body["here"] as? JsonObject)?.let { here = it }
+                        body.str("room")?.let { found.add(it) }
+                    }
+                    newRooms = found
+                    _supported.value = true
+                }
+                publishView()
+                if (newRooms.isNotEmpty()) {
+                    scope.launch {
+                        for (roomId in newRooms) {
+                            followRoomLocked(link, host, roomId)
+                        }
+                    }
+                }
+            },
+            onGone = {
+                synchronized(lock) { _supported.value = false }
+            },
+        )
+        openOrReopenFeed(
+            link = link,
+            feed = "$host/talk",
+            onEntries = { entries, change ->
+                synchronized(lock) {
+                    val next = if (change.reset) mutableListOf() else talk.toMutableList()
+                    for (entry in entries) {
+                        HiveHostView.parseTalk(entry.body)?.let { next.add(it) }
+                    }
+                    talk = next
+                }
+                publishView()
+            },
+            onGone = {},
+        )
+        // Re-open any rooms we were already watching on reconnect.
+        val existingRooms = synchronized(lock) { rooms.keys.toList() }
+        for (roomId in existingRooms) {
+            followRoomLocked(link, host, roomId)
+        }
+    }
+
+    private suspend fun followRoomLocked(link: AgentFeedLink, host: String, roomId: String) {
+        val feedName = "$host/t/$roomId"
+        val already = synchronized(lock) {
+            rooms.getOrPut(roomId) { HiveRoomLog() }
+            feedsByName.containsKey(feedName)
+        }
+        if (already) return
+        openOrReopenFeed(
+            link = link,
+            feed = feedName,
+            onEntries = { entries, _ ->
+                synchronized(lock) {
+                    val log = rooms.getOrPut(roomId) { HiveRoomLog() }
+                    val localHost = here.str("id")
+                    for (entry in entries) {
+                        HiveRoomRecord.fromJson(entry.body) { localHost }?.let { log.know(it) }
+                    }
+                }
+                publishView()
+            },
+            onGone = {},
+        )
+    }
+
+    private suspend fun openOrReopenFeed(
+        link: AgentFeedLink,
+        feed: String,
+        onEntries: (List<HiveFeedEntry>, HiveFeedChange) -> Unit,
+        onGone: () -> Unit,
+    ) {
+        val sub: FeedSubscription
+        val oldCh: Int?
+        synchronized(lock) {
+            if (closed) return
+            val existing = feedsByName[feed]
+            if (existing != null) {
+                oldCh = existing.channelId
+                feedsByChannel.remove(oldCh)
+                existing.channelId = channelSeq.incrementAndGet()
+                feedsByChannel[existing.channelId] = existing
+                sub = existing
+            } else {
+                oldCh = null
+                sub = FeedSubscription(
+                    channelId = channelSeq.incrementAndGet(),
+                    feed = feed,
+                    onEntries = onEntries,
+                    onGone = onGone,
+                )
+                feedsByName[feed] = sub
+                feedsByChannel[sub.channelId] = sub
+            }
+        }
+        if (oldCh != null) {
+            runCatching { link.send(buildJsonArray { add("close"); add(oldCh) }) }
+        }
+        runCatching {
+            link.send(
+                buildJsonArray {
+                    add("open")
+                    add(sub.channelId)
+                    add(sub.feed)
+                    add(sub.positionJson())
+                },
+            )
+        }
+    }
+
+    private suspend fun reopenFeed(link: AgentFeedLink, sub: FeedSubscription) {
+        openOrReopenFeed(link, sub.feed, sub.onEntries, sub.onGone)
+    }
+
+    private fun onFrame(gen: Int, raw: JsonElement) {
+        val frame = raw as? JsonArray ?: return
+        if (frame.isEmpty()) return
+        when (frame[0].strOrNull()) {
+            "node" -> handleNodeCard(gen, frame)
+            "data" -> handleDataFrame(gen, frame)
+            "close" -> {
+                val ch = frame.getOrNull(1)?.intOrNull() ?: return
+                synchronized(lock) {
+                    if (closed || gen != generation) return
+                    feedsByChannel.remove(ch)?.let { sub ->
+                        if (feedsByName[sub.feed] === sub) feedsByName.remove(sub.feed)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun handleNodeCard(gen: Int, frame: JsonArray) {
+        val id = frame.getOrNull(1)?.strOrNull() ?: return
+        val seq = frame.getOrNull(2)?.longOrNull() ?: return
+        val links = (frame.getOrNull(3) as? JsonArray)?.mapNotNull { it.strOrNull() }.orEmpty()
+        val boot = frame.getOrNull(4)?.strOrNull() ?: ""
+        val discovered: String?
+        val link: AgentFeedLink?
+        synchronized(lock) {
+            if (closed || gen != generation) return
+            val existing = nodeCards[id]
+            if (existing != null && seq <= existing.seq && boot == existing.boot) return
+            nodeCards[id] = NodeCard(seq, links, boot)
+            val currentHost = hostId
+            if (id != selfNodeId && id != currentHost && currentHost != null && currentHost in links && id !in neighbours) {
+                neighbours[id] = NeighbourState(id)
+                discovered = id
+                link = activeLink
+            } else {
+                discovered = null
+                link = null
+            }
+        }
+        if (discovered != null && link != null) {
+            scope.launch { followNeighbour(link, discovered) }
+        }
+    }
+
+    private suspend fun followNeighbour(link: AgentFeedLink, neighbourId: String) {
+        openOrReopenFeed(
+            link = link,
+            feed = "$neighbourId/hive",
+            onEntries = { entries, _ ->
+                val newRooms = ArrayList<String>()
+                var shouldFollowTalk = false
+                synchronized(lock) {
+                    val state = neighbours[neighbourId] ?: return@synchronized
+                    for (entry in entries) {
+                        val body = entry.body as? JsonObject ?: continue
+                        (body["here"] as? JsonObject)?.let { hereObj ->
+                            state.here = hereObj
+                            val remoteId = hereObj.str("id").orEmpty()
+                            if (remoteId.isNotEmpty() && !feedsByName.containsKey("$neighbourId/talk")) {
+                                shouldFollowTalk = true
+                            }
+                        }
+                        body.str("room")?.let { newRooms.add(it) }
+                    }
+                }
+                publishView()
+                if (shouldFollowTalk || newRooms.isNotEmpty()) {
+                    scope.launch {
+                        if (shouldFollowTalk) {
+                            openOrReopenFeed(
+                                link = link,
+                                feed = "$neighbourId/talk",
+                                onEntries = { talkEntries, change ->
+                                    synchronized(lock) {
+                                        val state = neighbours[neighbourId] ?: return@synchronized
+                                        val next = if (change.reset) mutableListOf() else state.talk.toMutableList()
+                                        for (entry in talkEntries) {
+                                            HiveHostView.parseTalk(entry.body)?.let { next.add(it) }
+                                        }
+                                        state.talk = next
+                                    }
+                                    publishView()
+                                },
+                                onGone = {},
+                            )
+                        }
+                        for (roomId in newRooms) {
+                            val feedName = "$neighbourId/t/$roomId"
+                            val exists = synchronized(lock) {
+                                val state = neighbours[neighbourId] ?: return@synchronized true
+                                state.rooms.getOrPut(roomId) { HiveRoomLog() }
+                                feedsByName.containsKey(feedName)
+                            }
+                            if (!exists) {
+                                openOrReopenFeed(
+                                    link = link,
+                                    feed = feedName,
+                                    onEntries = { roomEntries, _ ->
+                                        synchronized(lock) {
+                                            val state = neighbours[neighbourId] ?: return@synchronized
+                                            val log = state.rooms.getOrPut(roomId) { HiveRoomLog() }
+                                            val localHost = here.str("id")
+                                            for (entry in roomEntries) {
+                                                HiveRoomRecord.fromJson(entry.body) { localHost }?.let { log.know(it) }
+                                            }
+                                        }
+                                        publishView()
+                                    },
+                                    onGone = {},
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            onGone = {
+                synchronized(lock) { neighbours[neighbourId]?.gone = true }
+                publishView()
+            },
+        )
+    }
+
+    private fun handleDataFrame(gen: Int, frame: JsonArray) {
+        val ch = frame.getOrNull(1)?.intOrNull() ?: return
+        val rawEntries = frame.getOrNull(2)
+        val sub: FeedSubscription
+        synchronized(lock) {
+            if (closed || gen != generation) return
+            sub = feedsByChannel[ch] ?: return
+        }
+        if (rawEntries == null || rawEntries is JsonNull) {
+            synchronized(lock) {
+                feedsByChannel.remove(ch)
+                if (feedsByName[sub.feed] === sub) feedsByName.remove(sub.feed)
+            }
+            sub.onGone()
+            return
+        }
+        val entriesArray = rawEntries as? JsonArray ?: return
+        val meta = frame.getOrNull(3) as? JsonObject
+        val epoch = meta?.str("epoch")
+        val floor = meta?.long("floor")
+        val head = meta?.long("head")
+        val reset = epoch != null
+        val entries = entriesArray.mapNotNull { item ->
+            val tuple = item as? JsonArray ?: return@mapNotNull null
+            val pos = tuple.getOrNull(0)?.longOrNull() ?: return@mapNotNull null
+            val body = tuple.getOrNull(1)
+            val notes = tuple.getOrNull(2) as? JsonObject
+            HiveFeedEntry(pos = pos, body = body, notes = notes)
+        }
+        val ackLink: AgentFeedLink?
+        val ackEpoch: String?
+        val ackDone: Long
+        synchronized(lock) {
+            if (closed || gen != generation) return
+            if (reset) {
+                sub.epoch = epoch
+                sub.after = floor ?: 0L
+                sub.done = floor ?: 0L
+                sub.mark = null
+            }
+            for (entry in entries) {
+                if (entry.pos > sub.after) {
+                    sub.after = entry.pos
+                    sub.done = entry.pos
+                }
+                entry.notes?.str("b")?.let { sub.mark = it }
+            }
+            ackLink = activeLink
+            ackEpoch = sub.epoch
+            ackDone = sub.done
+        }
+        sub.onEntries(entries, HiveFeedChange(reset = reset, epoch = ackEpoch, floor = floor, head = head))
+        if (ackLink != null && ackEpoch != null && entries.isNotEmpty()) {
+            scope.launch {
+                runCatching {
+                    ackLink.send(
+                        buildJsonArray {
+                            add("ack")
+                            add(ch)
+                            add(ackEpoch)
+                            add(ackDone)
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    private fun onLinkDown() {
+        val gen: Int
+        val oldLink: AgentFeedLink?
+        synchronized(lock) {
+            if (closed) return
+            gen = ++generation
+            oldLink = activeLink
+            activeLink = null
+            feedsByChannel.clear()
+        }
+        _connected.value = false
+        if (oldLink != null) {
+            scope.launch { runCatching { oldLink.close() } }
+        }
+        scheduleReconnect(gen)
+    }
+
+    private fun scheduleReconnect(gen: Int) {
+        synchronized(lock) {
+            if (closed || gen != generation) return
+            reconnectJob?.cancel()
+            reconnectJob = scope.launch {
+                delay(reconnectDelayMs)
+                val stillCurrent = synchronized(lock) { !closed && gen == generation }
+                if (stillCurrent) connectInternal()
+            }
+        }
+    }
+
+    private fun publishView() {
+        val snapshot = synchronized(lock) {
+            val ownId = here.str("id").orEmpty()
+            val seenHosts = HashSet<String>().apply { if (ownId.isNotEmpty()) add(ownId) }
+            val peerViews = ArrayList<HiveHostView>()
+            for (peer in neighbours.values) {
+                if (peer.gone) continue
+                val pid = peer.here.str("id").orEmpty()
+                if (pid.isEmpty() || !seenHosts.add(pid)) continue
+                peerViews.add(HiveHostView.fromJson(peer.here, peer.rooms, peer.talk))
+            }
+            HiveHostView.fromJson(here, rooms, talk, peerViews)
+        }
+        _view.value = snapshot
+    }
+
+    private fun ensureOpen() {
+        if (closed) throw DshClosedException("hive watch client closed")
+    }
+}
+
+private fun JsonObject.str(key: String): String? =
+    (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+
+private fun JsonElement.strOrNull(): String? =
+    (this as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+
+private fun JsonElement.longOrNull(): Long? =
+    (this as? JsonPrimitive)?.takeIf { !it.isString }?.longOrNull
+
+private fun JsonElement.intOrNull(): Int? =
+    longOrNull()?.takeIf { it >= Int.MIN_VALUE && it <= Int.MAX_VALUE }?.toInt()
