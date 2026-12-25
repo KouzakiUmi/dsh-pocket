@@ -112,6 +112,7 @@ final _connectionProvider = StateProvider<AsyncValue<HostConnection?>>((ref) => 
 class _Native extends FakePhoneNative {
   Future<Map<String, Object?>>? rename;
   Future<Map<String, Object?>>? remove;
+  Future<Map<String, Object?>>? save;
   Future<Map<String, Object?>>? getSkill;
   Map<String, Object?> current = _skill();
   bool deleted = false;
@@ -131,14 +132,22 @@ class _Native extends FakePhoneNative {
                 'skills': [if (!deleted) current],
               },
         'skills.get' => await (getSkill ?? Future.value(results['skills.get'] ?? current)),
-        'skills.save' || 'skills.accept' || 'skills.restore' => results[call.method] ?? current,
+        'skills.save' => await (save ?? Future.value(results[call.method] ?? current)),
+        'skills.accept' || 'skills.restore' => results[call.method] ?? current,
         'skills.delete' => results[call.method] ?? (deleted = true, <String, Object?>{}).$2,
         'skills.renameScriptParameter' => await _renameParameter(call),
-        'skills.removeScript' => await (remove ?? Future.value(<String, Object?>{})),
+        'skills.removeScript' => await _removeScript(),
         'appInfo' => <String, Object?>{},
         _ => throw MissingPluginException(call.method),
       };
     });
+  }
+
+  Future<Map<String, Object?>> _removeScript() async {
+    final reply = await (remove ?? Future.value(current));
+    if (reply.containsKey('error')) return reply;
+    current = Map.of(current)..remove('script');
+    return current;
   }
 
   Future<Map<String, Object?>> _renameParameter(MethodCall call) async {
@@ -163,7 +172,7 @@ class _Native extends FakePhoneNative {
         ],
       },
     };
-    return reply;
+    return current;
   }
 }
 
@@ -272,7 +281,10 @@ void main() {
     expect(views.settings!['title'], '微信发语音');
     expect(_row(views, 'phone-skill-detail-description')['detail'], zh.phoneSkillStateActive(12));
     expect(_row(views, 'phone-skill-detail-recent')['title'], contains(zh.phoneSkillRecentOk));
-    expect(_row(views, 'phone-skill-detail-when')['title'], zh.phoneSkillFieldWhen);
+    expect(
+      views.settingsGroups.singleWhere((g) => g['id'] == 'phone-skill-detail-when')['title'],
+      zh.phoneSkillFieldWhen,
+    );
     expect(_row(views, 'phone-skill-detail-when-text')['title'], '用户要在微信里发语音时');
     for (final (index, title) in [
       zh.phoneSkillSectionEntry,
@@ -282,6 +294,7 @@ void main() {
       zh.phoneSkillSectionHandoff,
     ].indexed) {
       expect(views.settingsGroups.singleWhere((g) => g['id'] == 'phone-skill-detail-section-$index')['title'], title);
+      expect(_row(views, 'phone-skill-detail-section-text-$index')['title'], _sections.values.elementAt(index));
     }
     expect(_row(views, 'phone-skill-detail-script')['title'], zh.phoneSkillScriptTitle);
     expect(_row(views, 'phone-skill-detail-edit')['enabled'], isTrue);
@@ -514,25 +527,53 @@ void main() {
     final opened = await _pump(tester, PhoneSkillEditPage.skill(skill: PhoneSkill.fromMap(_skill())), native: native);
     await _edit(tester, opened.views, 'phone-skill-edit-section-0', '第一次');
     final write = Completer<Map<String, Object?>>();
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(phoneMethods, (
-      call,
-    ) async {
-      native.calls.add(call);
-      if (call.method == 'skills.save') return write.future;
-      if (call.method == 'skills.list') return _listing(native.current);
-      if (call.method == 'appInfo') return <String, Object?>{};
-      throw MissingPluginException(call.method);
-    });
+    native.save = write.future;
     await _tap(tester, opened.views, 'phone-skill-edit-save');
     await _edit(tester, opened.views, 'phone-skill-edit-section-0', '第二次');
+    expect(_row(opened.views, 'phone-skill-edit-save')['enabled'], isFalse);
+    expect(native.callsOf('skills.save').single.arguments, {
+      'name': _name,
+      'sectionEdits': {'entry': '第一次'},
+    });
     write.complete(native.current);
     await _settle(tester);
     expect(find.byType(PhoneSkillEditPage), findsOneWidget);
     expect(_row(opened.views, 'phone-skill-edit-section-0')['detail'], '第二次');
+    expect(_row(opened.views, 'phone-skill-edit-save')['enabled'], isTrue);
     await _tap(tester, opened.views, 'phone-skill-edit-save');
+    expect(native.callsOf('skills.save'), hasLength(2));
     expect(native.callsOf('skills.save').last.arguments, {
       'name': _name,
       'sectionEdits': {'entry': '第二次'},
+    });
+    expect(find.byType(PhoneSkillEditPage), findsNothing);
+  });
+
+  testWidgets('own save readback preserves the open edit but a later unrelated reload retires it', (tester) async {
+    final write = Completer<Map<String, Object?>>();
+    final native = _Native()..save = write.future;
+    final opened = await _pump(tester, PhoneSkillEditPage.skill(skill: PhoneSkill.fromMap(_skill())), native: native);
+    await _edit(tester, opened.views, 'phone-skill-edit-section-0', '已提交');
+    await _tap(tester, opened.views, 'phone-skill-edit-save');
+    await _tap(tester, opened.views, 'phone-skill-edit-section-1');
+    await tester.enterText(find.byType(TextField), '新步骤');
+    write.complete(native.current);
+    await _settle(tester);
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, zh.commonSave));
+    await _settle(tester);
+    expect(_row(opened.views, 'phone-skill-edit-section-1')['detail'], '新步骤');
+    await _tap(tester, opened.views, 'phone-skill-edit-section-1');
+    await tester.enterText(find.byType(TextField), '过期编辑');
+    await _container(tester).read(phoneSkillsProvider.notifier).reload();
+    await _settle(tester);
+    await tester.tap(find.widgetWithText(FilledButton, zh.commonSave));
+    await _settle(tester);
+    expect(_row(opened.views, 'phone-skill-edit-section-1')['detail'], '新步骤');
+    await _tap(tester, opened.views, 'phone-skill-edit-save');
+    expect(native.callsOf('skills.save').last.arguments, {
+      'name': _name,
+      'sectionEdits': {'steps': '新步骤'},
     });
   });
 
@@ -541,8 +582,14 @@ void main() {
   ) async {
     final native = _Native();
     final opened = await _pump(tester, const PhoneSkillScriptPage(name: _name), native: native);
-    expect(_row(opened.views, 'phone-skill-script-step-0')['title'], '1. 输入〔query〕');
-    expect(_row(opened.views, 'phone-skill-script-expect-0')['title'], isNotEmpty);
+    expect(
+      _row(opened.views, 'phone-skill-script-step-0')['title'],
+      '1. ${zh.phoneSkillStepType(zh.phoneSkillTargetAny, '〔query〕')}',
+    );
+    expect(
+      _row(opened.views, 'phone-skill-script-expect-0')['title'],
+      zh.phoneSkillStepExpect(zh.phoneSkillConditionExists(zh.phoneSkillQuoted('搜索'))),
+    );
     expect(_row(opened.views, 'phone-skill-script-note-text')['title'], zh.phoneSkillScriptNote);
     await _tap(tester, opened.views, 'phone-skill-script-parameter-0');
     await tester.enterText(find.byType(TextField), ' term ');
@@ -557,18 +604,17 @@ void main() {
         'screen': 'main',
         'apps': ['example.app'],
         'steps': [
+          // This step's expectation is displayed, but does not use query.
           {
             'do': 'type',
             'on': {'view_id': 'example:id/query'},
             'text': {'parameter': 'query'},
-            'expect': {
-              'exists': {'text': '搜索'},
-            },
           },
         ],
       },
     });
     expect(find.text(zh.phoneSkillScriptRenamed), findsOneWidget);
+    expect(_row(opened.views, 'phone-skill-script-step-0')['title'], contains('〔term〕'));
     await _tap(tester, opened.views, 'phone-skill-script-remove');
     await tester.tap(find.widgetWithText(TextButton, zh.commonCancel));
     await _settle(tester);
@@ -577,6 +623,7 @@ void main() {
     await tester.tap(find.widgetWithText(TextButton, zh.phoneSkillScriptRemoveConfirm));
     await _settle(tester);
     expect(native.callsOf('skills.removeScript').single.arguments, {'name': _name});
+    expect(native.current.containsKey('script'), isFalse);
     expect(find.text(zh.phoneSkillScriptRemoved), findsOneWidget);
     expect(find.byKey(const ValueKey('open-page')), findsOneWidget);
   });
@@ -618,9 +665,10 @@ void main() {
     final native = _Native();
     final opened = await _pump(tester, const PhoneSkillScriptPage(name: _name), native: native);
     final write = Completer<Map<String, Object?>>();
+    final readback = Completer<Map<String, Object?>>();
     native.rename = write.future;
-    await _tap(tester, opened.views, 'phone-skill-script-parameter-0');
     final old = _actions(tester);
+    await _tap(tester, opened.views, 'phone-skill-script-parameter-0');
     await tester.enterText(find.byType(TextField), 'term');
     await tester.tap(find.widgetWithText(FilledButton, zh.commonSave));
     await _settle(tester);
@@ -628,9 +676,22 @@ void main() {
     expect(_row(opened.views, 'phone-skill-script-parameter-0')['enabled'], isFalse);
     await old['phone-skill-script-parameter-0']!(true);
     expect(native.callsOf('skills.renameScriptParameter'), hasLength(1));
+    final gets = native.callsOf('skills.get').length;
+    native.getSkill = readback.future;
     write.complete(native.current);
     await _settle(tester);
+    expect(native.callsOf('skills.get').length, greaterThan(gets));
+    final duringReadback = _actions(tester);
+    expect(duringReadback.containsKey('phone-skill-script-parameter-0'), isFalse);
+    expect(duringReadback.containsKey('phone-skill-script-remove'), isFalse);
+    await old['phone-skill-script-remove']!(true);
+    expect(find.byType(AlertDialog), findsNothing);
+    readback.complete(native.current);
+    await _settle(tester);
     expect(_row(opened.views, 'phone-skill-script-parameter-0')['title'], '〔term〕');
+    expect(_row(opened.views, 'phone-skill-script-parameter-0')['enabled'], isTrue);
+    expect(native.callsOf('skills.renameScriptParameter'), hasLength(1));
+    expect(native.callsOf('skills.removeScript'), isEmpty);
   });
 
   testWidgets('script rename and removal failures keep their original error text and allow retry', (tester) async {
@@ -650,6 +711,12 @@ void main() {
     expect(find.text(zh.phoneSkillErrorUnavailable), findsOneWidget);
     expect(find.byType(PhoneSkillScriptPage), findsOneWidget);
     expect(_row(opened.views, 'phone-skill-script-remove')['enabled'], isTrue);
+    native.remove = null;
+    await _tap(tester, opened.views, 'phone-skill-script-remove');
+    await tester.tap(find.widgetWithText(TextButton, zh.phoneSkillScriptRemoveConfirm));
+    await _settle(tester);
+    expect(native.callsOf('skills.removeScript'), hasLength(2));
+    expect(find.byKey(const ValueKey('open-page')), findsOneWidget);
   });
 
   for (final (label, page) in [
@@ -665,7 +732,12 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('native-settings-page-retry')));
       await _settle(tester);
       expect(find.byKey(const ValueKey('native-settings-page-error')), findsNothing);
-      await tester.tap(find.text(zh.commonCancel));
+      expect(opened.views.settingsRows, isNotEmpty);
+      expect(find.byType(NativeSettingsPage), findsOneWidget);
+      // Cancel belongs to the failed surface, not the recovered native view.
+      await _pump(tester, page, failNative: true);
+      expect(find.byKey(const ValueKey('native-settings-page-error')), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, zh.commonCancel));
       await _settle(tester);
       expect(find.byKey(const ValueKey('open-page')), findsOneWidget);
     });

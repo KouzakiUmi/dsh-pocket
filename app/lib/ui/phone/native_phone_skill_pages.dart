@@ -354,7 +354,8 @@ class _NativePhoneSkillEditPageState extends ConsumerState<NativePhoneSkillEditP
   late final Listenable _edits = Listenable.merge(_all);
   late Map<String, String> _baseline;
   var _saving = false;
-  var _dialogOpen = false;
+  AsyncValue<PhoneSkillListing>? _dialogListing;
+  bool get _dialogOpen => _dialogListing != null;
   var _generation = 0;
   var _routeCurrent = true;
   var _revision = 0;
@@ -419,14 +420,14 @@ class _NativePhoneSkillEditPageState extends ConsumerState<NativePhoneSkillEditP
   void didChangeDependencies() {
     super.didChangeDependencies();
     final current = ModalRoute.isCurrentOf(context) != false;
-    if (!_routeCurrent && current && !_dialogOpen) _generation++;
+    if (!_routeCurrent && current && !_dialogOpen) _retire();
     _routeCurrent = current;
   }
 
   void _retire() {
     _generation++;
     _saving = false;
-    _dialogOpen = false;
+    _dialogListing = null;
     _error = null;
   }
 
@@ -452,18 +453,8 @@ class _NativePhoneSkillEditPageState extends ConsumerState<NativePhoneSkillEditP
       (!snapshot || (ticket.revision == _revision && ticket.signature == _signature())) &&
       (!route || ModalRoute.of(context)?.isCurrent == true);
 
-  bool _targetCurrent(_SkillEditTicket ticket) {
-    if (!identical(ref.read(phoneSkillsProvider), ticket.listing)) return false;
-    final draft = widget.draft;
-    if (draft != null) {
-      if (_acceptedName != null) {
-        return ref.read(phoneSkillsProvider).value?.skills.any((item) => item.name == _acceptedName) == true;
-      }
-      return ref.read(phoneSkillsProvider).value?.drafts.any((item) => item.id == draft.id) == true;
-    }
-    final name = widget.skill!.name;
-    return ref.read(phoneSkillsProvider).value?.skills.any((item) => item.name == name) == true;
-  }
+  bool _targetCurrent(_SkillEditTicket ticket) =>
+      identical(ref.read(phoneSkillsProvider), ticket.listing) && _targetExists();
 
   bool _rowCurrent(_SkillEditTicket ticket) =>
       _owns(ticket, snapshot: true, route: true) && _targetCurrent(ticket) && !_saving && !_dialogOpen;
@@ -501,7 +492,7 @@ class _NativePhoneSkillEditPageState extends ConsumerState<NativePhoneSkillEditP
     final l10n = context.l10n;
     final editor = TextEditingController(text: controller.text);
     ModalRoute<dynamic>? dialogRoute;
-    setState(() => _dialogOpen = true);
+    setState(() => _dialogListing = ticket.listing);
     try {
       final accepted = await showAppDialog<bool>(
         context: context,
@@ -526,19 +517,20 @@ class _NativePhoneSkillEditPageState extends ConsumerState<NativePhoneSkillEditP
           );
         },
       );
-      if (!mounted) return;
-      final overlayCurrent = dialogRoute?.isCurrent == true || ModalRoute.of(context)?.isCurrent == true;
-      if (accepted != true || !overlayCurrent || !_owns(ticket, snapshot: true) || !_targetCurrent(ticket)) {
+      // Keep the dialog owned until the page has observed its return. Otherwise
+      // didChangeDependencies retires a save that is still in flight.
+      await dialogRoute?.completed;
+      if (accepted != true ||
+          !_owns(ticket, snapshot: true, route: true) ||
+          !identical(_dialogListing, ref.read(phoneSkillsProvider)) ||
+          !_targetExists()) {
         return;
       }
       controller.text = editor.text;
-      setState(() {
-        _error = null;
-        _revision++;
-      });
+      setState(() => _error = null);
     } finally {
       disposeDialogControllers(dialogRoute, [editor]);
-      if (mounted && ticket.generation == _generation) setState(() => _dialogOpen = false);
+      if (mounted && ticket.generation == _generation) setState(() => _dialogListing = null);
     }
   }
 
@@ -579,6 +571,12 @@ class _NativePhoneSkillEditPageState extends ConsumerState<NativePhoneSkillEditP
         onHandled?.call();
       }
       _baseline = submitted;
+      // This write refreshed the listing. A newer field edit can still be
+      // open; bind it to that readback, never to a later unrelated refresh.
+      if (_dialogOpen) {
+        _dialogListing = ref.read(phoneSkillsProvider);
+        return;
+      }
       if (ticket.signature != _signature()) return;
       if (route?.isCurrent == true) {
         showBriefNotice(
@@ -608,7 +606,7 @@ class _NativePhoneSkillEditPageState extends ConsumerState<NativePhoneSkillEditP
       id,
       title,
       _fieldCurrent(ticket) ? () => unawaited(_editField(ticket, id, controller, multiline)) : null,
-      detail: controller.text,
+      detail: id.startsWith('phone-skill-edit-section-') ? _sectionText(controller) : controller.text.trim(),
     ),
     'mono': multiline,
   };
