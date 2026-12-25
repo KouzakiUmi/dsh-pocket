@@ -239,12 +239,6 @@ for (const bridge of [false, true]) {
           size:bytes.length, sha256:createHash('sha256').update(bytes).digest('hex')};
       };
       const good = release(version);
-      const controller = new AbortController();
-      await assert.rejects(installKiro(good, {
-        signal: controller.signal,
-        onProgress: event => { if (event.text?.startsWith('Downloading')) controller.abort(); },
-      }), { name: 'AbortError' });
-      assert.deepEqual(readdirSync(dir), []);
       await assert.rejects(installKiro({...good,sha256:'0'.repeat(64)}, {}), /checksum mismatch/);
       await assert.rejects(installKiro({...good,size:good.size - 1}, {}), /exceeds/);
       await assert.rejects(installKiro(release('0.0.1'), {}), /version check/);
@@ -253,6 +247,51 @@ for (const bridge of [false, true]) {
       await assert.rejects(installKiro(good, {}), /existing kiro-cli/);
       assert.deepEqual(readdirSync(dir), ['kiro-cli']);
       assert.equal(execFileSync(join(dir,'kiro-cli'), ['--version'], {encoding:'utf8'}).trim(), `kiro-cli ${version}`);
+    });
+
+  test(`Kiro cancelled during a partial loopback download installs nothing and closes the connection (${label})`,
+    { skip: process.platform !== 'linux' }, async t => {
+      const { installKiro, installationOf } = await import(new URL('agent-install.js', host));
+      const root = mkdtempSync(join(tmpdir(), 'kiro-cancel-'));
+      const dir = join(root, 'bin');
+      const bytes = Buffer.alloc(64 * 1024, 1);
+      let connection, requested;
+      const requestSeen = new Promise(resolve => { requested = resolve; });
+      const closed = new Promise(resolve => {
+        // Hold the response open after a partial body, so only the abort can end it.
+        connection = createServer((request, response) => {
+          response.writeHead(200, { 'content-type': 'application/zip', 'content-length': bytes.length });
+          response.write(bytes.subarray(0, 1024));
+          requested();
+          response.once('close', resolve);
+        });
+      });
+      await new Promise(resolve => connection.listen(0, '127.0.0.1', resolve));
+      t.after(() => { connection.closeAllConnections(); connection.close(); rmSync(root, {recursive:true,force:true}); });
+      const release = { dir, url: `http://127.0.0.1:${connection.address().port}/kiro.zip`,
+        size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
+      assert.ok(installationOf('acp:kiro', {}).version);
+      const controller = new AbortController();
+      let downloading = false;
+      const installing = installKiro(release, {
+        signal: controller.signal,
+        onProgress: event => {
+          if (!event.text?.startsWith('Downloading')) return;
+          downloading = true;
+          // Abort once the body is in flight, not before the request starts.
+          requestSeen.then(() => setTimeout(() => controller.abort(), 20));
+        },
+      });
+      const outcome = await Promise.race([
+        installing.then(() => 'settled', error => error),
+        new Promise(resolve => setTimeout(() => resolve('timeout'), 10_000).unref()),
+      ]);
+      assert.equal(downloading, true, 'the download never started');
+      assert.notEqual(outcome, 'timeout', 'cancellation did not settle the install');
+      assert.equal(outcome?.name, 'AbortError', String(outcome));
+      assert.equal(await Promise.race([closed.then(() => 'closed'),
+        new Promise(resolve => setTimeout(() => resolve('open'), 5_000).unref())]), 'closed');
+      assert.deepEqual(existsSync(dir) ? readdirSync(dir) : [], []);
     });
 
   test(`Codex repairs a skipped native dependency and retries its download (${bridge ? 'bridge' : 'agent host'})`,
