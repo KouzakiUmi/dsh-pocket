@@ -1,10 +1,58 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionCreated
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 class ChatHostModelTest {
+    @Test fun onlyExplicitlyMissingWorkspaceUsesHostDirectoryOnce(): Unit = runBlocking {
+        val calls = mutableListOf<String?>()
+        val removed = mutableListOf<String>()
+        val result = createInWorkspace("gone", { removed.add(it) }) { id ->
+            calls.add(id)
+            if (id != null) throw DshRemoteException("workspace/not-found", "removed")
+            SessionCreated("created")
+        }
+        assertEquals("created", result.sessionId)
+        assertEquals(listOf("gone", null), calls)
+        assertEquals(listOf("gone"), removed)
+    }
+
+    @Test fun uncertainOrRepeatedFailureNeverReplaysCreation(): Unit = runBlocking {
+        val missing = DshRemoteException("workspace/not-found", "removed")
+        for ((id, failure) in listOf("w" to DshTransportException("lost"),
+            "w" to DshRemoteException("workspace/denied", "denied"), null to missing, "w" to missing)) {
+            val calls = mutableListOf<String?>()
+            val error = runCatching {
+                createInWorkspace(id, { error("failed creation must keep the filter") }) {
+                    calls.add(it)
+                    throw failure
+                }
+            }.exceptionOrNull()
+            assertSame(failure, error)
+            assertEquals(if (id != null && failure === missing) listOf(id, null) else listOf(id), calls)
+        }
+    }
+
+    @Test fun retiredHostCannotStartAFallbackCreate(): Unit = runBlocking {
+        val calls = mutableListOf<String?>()
+        launch {
+            createInWorkspace("w", { error("stale callback") }) {
+                calls.add(it)
+                cancel()
+                throw DshRemoteException("workspace/not-found", "late")
+            }
+        }.join()
+        assertEquals(listOf("w"), calls)
+    }
+
     @Test fun quoteUsesTheSameParagraphAndWhitespaceRulesAsTheComposer() {
         assertEquals("> a\n>\n> b\n\nquestion", withQuote("\r\na  \r\n\n\nb \r", " question "))
         assertEquals("question", withQuote("  ", " question "))

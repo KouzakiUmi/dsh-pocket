@@ -138,7 +138,13 @@ internal class ChatHostModel : ViewModel() {
 
     fun refresh() = directory { null }
 
-    fun create(workspaceId: String?) = directory { createSession(workspaceId = workspaceId).sessionId }
+    fun create(workspaceId: String?, onMissing: (String) -> Unit) = directory {
+        val original = selection
+        createInWorkspace(workspaceId, onMissing) { id ->
+            check(visible && host?.directory === this && original === selection)
+            createSession(workspaceId = id)
+        }.sessionId
+    }
 
     fun rename(id: String, title: String) = directory {
         renameSession(id, title)
@@ -357,6 +363,25 @@ internal class ChatHostModel : ViewModel() {
                 finish()
             }
         }
+    }
+}
+
+/** Only an explicit missing workspace means the Host rejected the first create without writing. */
+internal suspend fun createInWorkspace(
+    workspaceId: String?,
+    onMissing: (String) -> Unit,
+    create: suspend (String?) -> SessionCreated,
+): SessionCreated {
+    currentCoroutineContext().ensureActive()
+    try {
+        return create(workspaceId)
+    } catch (failure: DshRemoteException) {
+        if (workspaceId == null || failure.code != "workspace/not-found") throw failure
+        currentCoroutineContext().ensureActive()
+        val created = create(null)
+        currentCoroutineContext().ensureActive()
+        onMissing(workspaceId)
+        return created
     }
 }
 

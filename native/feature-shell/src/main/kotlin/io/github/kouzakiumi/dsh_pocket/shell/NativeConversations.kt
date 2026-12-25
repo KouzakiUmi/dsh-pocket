@@ -158,6 +158,9 @@ private fun ChatListContent(model: ChatHostModel, strings: L10n, onSettings: () 
         val workspace = model.workspace
         val chat = model.selection
         val shell = rememberChatHomeShellState()
+        fun createChat(workspaceId: String?) = model.create(workspaceId) { missing ->
+            if (shell.workspaceId == missing) shell.workspaceId = null
+        }
         var editing by remember { mutableStateOf<SessionSummary?>(null) }
         val labels = remember(strings) { ChatHomeLabels.from(strings) }
         ChatHomeShell(
@@ -165,7 +168,7 @@ private fun ChatListContent(model: ChatHostModel, strings: L10n, onSettings: () 
             labels = labels,
             state = shell,
             onOpenSession = model::open,
-            onNewSession = model::create,
+            onNewSession = ::createChat,
             onOpenSettings = onSettings,
             currentSessionId = chat?.id,
             workspaces = workspace?.workspaces.orEmpty(),
@@ -229,12 +232,12 @@ private fun ChatListContent(model: ChatHostModel, strings: L10n, onSettings: () 
                                 Text(labels.chatList)
                             }
                         }
-                        TextButton(onClick = { model.create(shell.workspaceId) },
+                        TextButton(onClick = { createChat(shell.workspaceId) },
                             enabled = model.status == ChatHomeStatus.Ready) { Text(labels.newChat) }
                     }
                 } else {
                     ActiveChat(model, chat, strings, if (shell.sidebarPersistent) null else drawer) {
-                        model.create(shell.workspaceId)
+                        createChat(shell.workspaceId)
                     }
                 }
             }
