@@ -69,23 +69,26 @@ object LaunchStart {
         }
     }
 
+    internal fun startWithPreferences(context: Context, controller: RuntimeController, mode: String? = null) {
+        val prefs = context.getSharedPreferences(FLUTTER_PREFS, Context.MODE_PRIVATE)
+        controller.start(
+            emptyMap(),
+            phoneStorage = prefs.getBoolean(K_PHONE_STORAGE, false),
+            mode = mode,
+            visualReplies = prefs.getBoolean(K_VISUAL_REPLIES, true),
+        )
+    }
+
     private fun startIfAllowed(context: Context, profile: DeviceProfile) {
         try {
             // An accepted STOP may have completed while the policy thread was still preparing this callback.
             if (decided != null) return
-            val prefs = context.getSharedPreferences(FLUTTER_PREFS, Context.MODE_PRIVATE)
             val controller = RuntimeController.get(context)
             if (!controller.shouldAutoStart(PerformancePolicy.autoStart(context, profile))) {
                 decided = false
                 return
             }
-            // The same call RootGate makes (runtime_state.dart start()): no env, the current mode.
-            controller.start(
-                emptyMap(),
-                phoneStorage = prefs.getBoolean(K_PHONE_STORAGE, false),
-                mode = null,
-                visualReplies = prefs.getBoolean(K_VISUAL_REPLIES, true),
-            )
+            startWithPreferences(context, controller)
             decided = true
         } catch (_: Exception) {
             // RootGate starts it a moment later.

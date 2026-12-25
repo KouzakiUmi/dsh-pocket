@@ -427,6 +427,30 @@ class RuntimeController private constructor(private val app: Context) : DshProce
         }
     }
 
+    /** Shared by the Flutter channel and the native engine page. Never wait for the probe
+     * while holding the maintenance monitor. Only the owner of the unpack can end its service. */
+    internal fun installWithService(dropKept: Boolean, onDone: (Throwable?) -> Unit): String? {
+        awaitInitialProbe()
+        synchronized(this) {
+            if (rootMaintenanceBlocksRuntime()) return "root_maintenance_active"
+            if (phase == Phase.INSTALLING) return "install_busy"
+            val intent = Intent(app, DshService::class.java).setAction(DshService.ACTION_INSTALL)
+                .putExtra("upgrade", statusSnapshot()["installedVersion"] != null)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) app.startForegroundService(intent)
+            else app.startService(intent)
+            install(dropKept) { error ->
+                val finish = runCatching {
+                    app.startService(
+                        Intent(app, DshService::class.java).setAction(DshService.ACTION_INSTALL_DONE)
+                            .putExtra(DshService.EXTRA_INSTALL_OK, error == null),
+                    )
+                }
+                onDone(error ?: finish.exceptionOrNull())
+            }
+            return null
+        }
+    }
+
     /** [dropKept]: give up what a reset kept but cannot be put back (see [KeepFailed]). */
     @Synchronized fun install(dropKept: Boolean = false, onDone: (Throwable?) -> Unit) {
         if (safShare.state.runtimeBlocked) return onDone(RootMaintenanceActiveException())

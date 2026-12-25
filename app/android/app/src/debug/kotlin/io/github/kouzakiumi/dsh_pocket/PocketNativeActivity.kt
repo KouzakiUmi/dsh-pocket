@@ -1,6 +1,11 @@
 package io.github.kouzakiumi.dsh_pocket
 
+import io.github.kouzakiumi.dsh_pocket.runtime.LaunchStart
 import io.github.kouzakiumi.dsh_pocket.runtime.RuntimeController
+import io.github.kouzakiumi.dsh_pocket.shell.EngineAction
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.coroutines.suspendCoroutine
 import io.github.kouzakiumi.dsh_pocket.shell.EngineReport
 import io.github.kouzakiumi.dsh_pocket.shell.EngineSettingsHost
 import io.github.kouzakiumi.dsh_pocket.shell.NativeMainActivity
@@ -10,6 +15,60 @@ class PocketNativeActivity : NativeMainActivity() {
     override val engineSettings: EngineSettingsHost = object : EngineSettingsHost {
         private val runtime get() = RuntimeController.get(applicationContext)
         override fun read() = EngineReport.from(runtime.status())
+        override fun observe(onChange: () -> Unit): () -> Unit {
+            val main = android.os.Handler(android.os.Looper.getMainLooper())
+            var active = true
+            var subscribed: RuntimeController? = null
+            val sink = RuntimeController.EventSink { event ->
+                if (active && event["type"] == "status") onChange()
+            }
+            RuntimeController.withReady(applicationContext) { controller ->
+                main.post {
+                    if (active) {
+                        subscribed = controller
+                        controller.addSink(sink)
+                        onChange()
+                    }
+                }
+            }
+            return {
+                active = false
+                subscribed?.removeSink(sink)
+            }
+        }
         override fun automaticSafeMode(enabled: Boolean) = runtime.setAutoSafe(enabled)
+
+        override suspend fun perform(action: EngineAction, expected: EngineReport) {
+            val controller = runtime
+            controller.awaitInitialProbe()
+            fun validate() {
+                val live = EngineReport.from(controller.statusSnapshot())
+                check(live == expected && action in live.actions() && !controller.rootMaintenanceBlocksRuntime())
+            }
+            if (action == EngineAction.INSTALL) {
+                return suspendCoroutine { done ->
+                    val blocked = synchronized(controller) {
+                        validate()
+                        controller.installWithService(dropKept = false) { failure ->
+                            if (failure == null) done.resume(Unit) else done.resumeWithException(failure)
+                        }
+                    }
+                    if (blocked != null) done.resumeWithException(IllegalStateException(blocked))
+                }
+            }
+            synchronized(controller) {
+                validate()
+                if (action == EngineAction.STOP) {
+                    controller.stop()
+                } else {
+                    val mode = when (action) {
+                        EngineAction.SAFE -> "safe"
+                        EngineAction.NORMAL -> "normal"
+                        else -> null
+                    }
+                    LaunchStart.startWithPreferences(applicationContext, controller, mode)
+                }
+            }
+        }
     }
 }

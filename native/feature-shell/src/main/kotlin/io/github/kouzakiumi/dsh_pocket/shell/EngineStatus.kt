@@ -21,6 +21,15 @@ data class EngineReport(
     val automatic: Boolean,
     val maintenance: Boolean,
 ) {
+    fun actions(): List<EngineAction> = when {
+        maintenance -> emptyList()
+        phase == "running" -> listOf(EngineAction.STOP)
+        phase !in setOf("installed", "error", "notInstalled") || bundled.isNullOrBlank() -> emptyList()
+        installed == null || installed != bundled || phase == "notInstalled" -> listOf(EngineAction.INSTALL)
+        safe -> listOf(EngineAction.START, EngineAction.NORMAL)
+        else -> listOf(EngineAction.START, EngineAction.SAFE)
+    }
+
     companion object {
         fun from(status: Map<String, Any?>): EngineReport = EngineReport(
             phase = status["phase"] as? String ?: error("Missing runtime phase"),
@@ -34,24 +43,43 @@ data class EngineReport(
     }
 }
 
+enum class EngineAction {
+    INSTALL, START, STOP, SAFE, NORMAL;
+
+    internal fun label(strings: L10n, report: EngineReport) = when (this) {
+        INSTALL -> if (report.installed == null) strings.phoneEngineInstallRuntime else strings.commonUpdate
+        START -> if (report.safe) strings.phoneSafeStartSettings else strings.phoneEngineStart
+        STOP -> strings.commonStop
+        SAFE -> strings.phoneSafeStartSettings
+        NORMAL -> strings.phoneSafeLeave
+    }
+}
+
 /** Calls may block during the initial probe and are always dispatched off the main thread. */
 interface EngineSettingsHost {
     fun read(): EngineReport
+    fun observe(onChange: () -> Unit): () -> Unit
     fun automaticSafeMode(enabled: Boolean)
+    suspend fun perform(action: EngineAction, expected: EngineReport)
 }
 
 @Composable
 internal fun EngineStatus(host: EngineSettingsHost, strings: L10n, back: () -> Unit) {
     var revision by remember(host) { mutableIntStateOf(0) }
     var requested by remember(host) { mutableStateOf<Boolean?>(null) }
+    var confirm by remember(host) { mutableStateOf<EngineAction?>(null) }
+    var command by remember(host) { mutableStateOf<EngineAction?>(null) }
     var report by remember(host) { mutableStateOf<EngineReport?>(null) }
     var failed by remember(host) { mutableStateOf(false) }
     var busy by remember(host) { mutableStateOf(true) }
 
     LaunchedEffect(host, revision) {
         val write = requested
+        val action = command
+        val expected = report
         try {
             val current = withContext(Dispatchers.IO) {
+                if (action != null) host.perform(action, checkNotNull(expected))
                 if (write != null) host.automaticSafeMode(write)
                 host.read()
             }
@@ -62,6 +90,7 @@ internal fun EngineStatus(host: EngineSettingsHost, strings: L10n, back: () -> U
         } catch (_: Exception) {
             failed = true
         } finally {
+            command = null
             requested = null
             busy = false
         }
@@ -70,6 +99,51 @@ internal fun EngineStatus(host: EngineSettingsHost, strings: L10n, back: () -> U
         if (busy) return
         busy = true
         revision++
+    }
+    // A runtime event only invalidates the displayed snapshot. A change during a
+    // command schedules one read after it finishes, never a second command.
+    var dirty by remember(host) { mutableStateOf(false) }
+    androidx.lifecycle.compose.LifecycleStartEffect(host) {
+        val unsubscribe = host.observe { dirty = true }
+        if (!busy) dirty = true
+        onStopOrDispose { unsubscribe() }
+    }
+    LaunchedEffect(dirty, busy) {
+        if (dirty && !busy) {
+            dirty = false
+            confirm = null
+            if (!failed) refresh()
+        }
+    }
+    val snapshot = report
+    val pending = confirm
+    if (pending != null && snapshot != null) {
+        val label = pending.label(strings, snapshot)
+        DshConfirmDialog(
+            title = when (pending) {
+                EngineAction.STOP -> strings.phoneEngineStopTitle
+                EngineAction.NORMAL -> strings.phoneSafeLeaveTitle
+                else -> label
+            },
+            message = when (pending) {
+                EngineAction.STOP -> strings.phoneEngineStopBody
+                EngineAction.NORMAL -> strings.phoneSafeLeaveBody
+                EngineAction.INSTALL -> if (snapshot.installed == null) strings.shellRuntimeFirstSetup
+                    else strings.shellRuntimeFilesKept
+                else -> strings.phoneSafeStartSettingsHint
+            },
+            confirmLabel = label,
+            dismissLabel = strings.commonCancel,
+            destructive = pending == EngineAction.STOP,
+            onDismiss = { confirm = null },
+            onConfirm = {
+                if (!busy && confirm == pending) {
+                    confirm = null
+                    command = pending
+                    refresh()
+                }
+            },
+        )
     }
     DshSettingsScaffold(
         title = strings.phoneEngineTitle,
@@ -101,6 +175,21 @@ internal fun EngineStatus(host: EngineSettingsHost, strings: L10n, back: () -> U
                 current.installed?.let { DshSettingsValueRow(strings.hubPluginInstalledVersion, it) }
                 current.bundled?.let { DshSettingsValueRow(strings.commonVersion, it) }
                 if (current.maintenance) DshSettingsRow(strings.fileSharingEngineLocked)
+                current.actions().forEach { action ->
+                    DshSettingsRow(
+                        title = action.label(strings, current),
+                        modifier = Modifier.testTag("engine-" + action.name.lowercase()),
+                        enabled = !busy && !failed,
+                        onClick = {
+                            if (!busy && !failed) {
+                                if (action == EngineAction.START) {
+                                    command = action
+                                    refresh()
+                                } else confirm = action
+                            }
+                        },
+                    )
+                }
             }
         }
         item {
