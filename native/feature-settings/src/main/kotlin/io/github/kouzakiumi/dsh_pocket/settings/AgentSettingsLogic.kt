@@ -1,0 +1,339 @@
+package io.github.kouzakiumi.dsh_pocket.settings
+
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentHostSettings
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import kotlin.coroutines.CoroutineContext
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+
+/**
+ * The Host this screen belongs to, so the per-Host "enabled" switch is saved under the key Dart
+ * reads (`agent_disabled.<kind>.<id>`). [hostKind] is Dart's `HostKind` name: `local`, `ssh`,
+ * `relay` or `computer`.
+ */
+class AgentAvailability(private val prefs: PrefsStore, hostKind: String, hostId: String) {
+    internal val key = "agent_disabled.$hostKind.$hostId"
+
+    /** Null when the saved list cannot be read, so it is never overwritten blindly. */
+    internal fun read(): Set<String>? = runCatching { prefs.stringList(key).orEmpty().toSet() }.getOrNull()
+
+    /** The list as stored after the change; null when it could not be saved. */
+    internal fun set(backendId: String, enabled: Boolean): Set<String>? = runCatching {
+        val saved = prefs.stringList(key).orEmpty().toSortedSet()
+        if (enabled) saved.remove(backendId) else saved.add(backendId)
+        if (prefs.putStringList(key, saved.toList())) prefs.stringList(key).orEmpty().toSet() else null
+    }.getOrNull()
+}
+
+internal val AGENT_IDLE_CHOICES = listOf(0, 5, 10, 30, 60)
+internal val AGENT_MAX_LIVE_CHOICES = (1..8).toList()
+
+internal enum class AgentSettingsPhase { Loading, Ready, Unsupported, Failed }
+
+internal enum class AgentLimit { Idle, MaxLive, CodexExtendedContext }
+
+internal sealed interface AgentNotice {
+    /** The Host did not take the value; [detail] is its reason when it gave one. */
+    data class LimitFailed(val detail: String) : AgentNotice
+    data class EndFailed(val detail: String) : AgentNotice
+    data object SaveFailed : AgentNotice
+    /** A write was sent but what the Host holds now could not be read back. */
+    data object Unconfirmed : AgentNotice
+}
+
+internal data class AgentSettingsState(
+    val phase: AgentSettingsPhase = AgentSettingsPhase.Loading,
+    val refreshing: Boolean = false,
+    val backends: List<AgentBackendInfo> = emptyList(),
+    val live: List<AgentLiveSession> = emptyList(),
+    /** Set when the latest list read failed; an already shown list may be old. */
+    val loadError: String? = null,
+    /** Null for Hosts with nothing to set, or while unread. */
+    val limits: AgentHostSettings? = null,
+    val saving: AgentLimit? = null,
+    /** Session keys being checked or ended. */
+    val ending: Set<String> = emptySet(),
+    /** Sessions awaiting the person's confirmation because one of them is mid-turn. */
+    val confirmEnd: List<AgentLiveSession>? = null,
+    /** Null when there is no [AgentAvailability] or it cannot be read. */
+    val disabled: Set<String>? = null,
+    val toggling: String? = null,
+    val notice: AgentNotice? = null,
+)
+
+internal val AgentBackendInfo.detectionTimedOut: Boolean
+    get() = !installed && hint?.trim() == "detection timed out"
+
+/** Still in a turn: working, or waiting for an answer before it can finish. */
+internal val AgentLiveSession.working: Boolean
+    get() = status == "running" || status == "requires-action"
+
+/** The ACP DSH wrapper may be the only DSH on a computer, so it cannot be switched off. */
+internal fun AgentSettingsState.canToggle(backend: AgentBackendInfo): Boolean =
+    disabled != null && loadError == null && !refreshing && backend.installed && !backend.unchecked &&
+        !backend.detectionTimedOut && backend.id != "acp:dsh" && backend.id != "dsh"
+
+/**
+ * State of the Agent settings screen. Confined to the thread of [scope]. A write is sent once,
+ * never retried, and followed by a read of what the Host holds.
+ */
+internal class AgentSettingsController(
+    private val channel: AgentChannel,
+    private val lang: String,
+    private val availability: AgentAvailability?,
+    private val scope: CoroutineScope,
+    private val io: CoroutineContext = Dispatchers.IO,
+) {
+    private val operations = AgentOperations(channel)
+    private val mutableState = MutableStateFlow(AgentSettingsState())
+    val state: StateFlow<AgentSettingsState> = mutableState.asStateFlow()
+
+    private var listGeneration = 0
+    private var liveVersion = 0
+    private var limitsGeneration = 0
+
+    /** [refresh] asks the Host to detect its agents again instead of using its cache. */
+    fun load(refresh: Boolean = false) {
+        loadBackends(refresh)
+        loadLimits()
+        loadDisabled()
+    }
+
+    private fun loadBackends(refresh: Boolean) {
+        val generation = ++listGeneration
+        val liveAt = liveVersion
+        mutableState.update {
+            it.copy(
+                phase = if (it.phase == AgentSettingsPhase.Ready) it.phase else AgentSettingsPhase.Loading,
+                refreshing = true,
+            )
+        }
+        scope.launch {
+            try {
+                val snapshot = operations.list(lang, refresh)
+                if (generation != listGeneration) return@launch
+                mutableState.update {
+                    it.copy(
+                        phase = AgentSettingsPhase.Ready,
+                        refreshing = false,
+                        backends = snapshot.backends,
+                        // A read-back made while this list was in flight is newer.
+                        live = if (liveAt == liveVersion) snapshot.live.alive() else it.live,
+                        loadError = null,
+                    )
+                }
+            } catch (error: DshException) {
+                if (generation != listGeneration) return@launch
+                mutableState.update {
+                    val unsupported = error is DshRemoteException && error.code == "agent-backends/unsupported"
+                    it.copy(
+                        phase = when {
+                            unsupported -> AgentSettingsPhase.Unsupported
+                            it.phase == AgentSettingsPhase.Ready -> AgentSettingsPhase.Ready
+                            else -> AgentSettingsPhase.Failed
+                        },
+                        refreshing = false,
+                        loadError = error.message.orEmpty(),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun loadLimits() {
+        // The save in flight reads the limits back itself.
+        if (mutableState.value.saving != null) return
+        val generation = ++limitsGeneration
+        scope.launch {
+            val limits = readLimits()
+            if (generation == limitsGeneration) mutableState.update { it.copy(limits = limits) }
+        }
+    }
+
+    private suspend fun readLimits(): AgentHostSettings? =
+        try {
+            operations.settings()
+        } catch (_: DshException) {
+            null
+        }
+
+    private fun loadDisabled() {
+        val store = availability ?: return
+        if (mutableState.value.toggling != null) return
+        scope.launch {
+            val disabled = withContext(io) { store.read() }
+            if (mutableState.value.toggling == null) mutableState.update { it.copy(disabled = disabled) }
+        }
+    }
+
+    fun setIdleMinutes(minutes: Int) {
+        require(minutes in AGENT_IDLE_CHOICES)
+        save(AgentLimit.Idle, { it.idleMinutes == minutes }) { operations.settings(idleMinutes = minutes) }
+    }
+
+    fun setMaxLive(count: Int) {
+        require(count in AGENT_MAX_LIVE_CHOICES)
+        save(AgentLimit.MaxLive, { it.maxLive == count }) { operations.settings(maxLive = count) }
+    }
+
+    fun setCodexExtendedContext(enabled: Boolean) {
+        if (mutableState.value.limits?.codexExtendedContext == null) return
+        save(AgentLimit.CodexExtendedContext, { it.codexExtendedContext == enabled }) {
+            operations.settings(codexExtendedContext = enabled)
+        }
+    }
+
+    private fun save(limit: AgentLimit, holds: (AgentHostSettings) -> Boolean, write: suspend () -> Unit) {
+        val current = mutableState.value
+        val limits = current.limits ?: return
+        if (current.saving != null || holds(limits)) return
+        limitsGeneration++
+        mutableState.update { it.copy(saving = limit, notice = null) }
+        scope.launch {
+            var failure = ""
+            try {
+                write()
+            } catch (error: DshException) {
+                failure = error.message.orEmpty()
+            }
+            val read = readLimits()
+            mutableState.update {
+                it.copy(
+                    saving = null,
+                    limits = read ?: it.limits,
+                    notice = when {
+                        read == null -> AgentNotice.Unconfirmed
+                        holds(read) -> null
+                        else -> AgentNotice.LimitFailed(failure)
+                    },
+                )
+            }
+        }
+    }
+
+    /**
+     * Ends the sessions [keys] the person saw. Their status is read again first, and one still
+     * mid-turn needs [confirmEnd]. Sessions started meanwhile are left alone.
+     */
+    fun requestEnd(keys: Set<String>) {
+        val current = mutableState.value
+        if (keys.isEmpty() || current.ending.isNotEmpty() || current.confirmEnd != null) return
+        mutableState.update { it.copy(ending = keys, notice = null) }
+        scope.launch {
+            val live = try {
+                readLive()
+            } catch (error: DshException) {
+                mutableState.update {
+                    it.copy(ending = emptySet(), notice = AgentNotice.EndFailed(error.message.orEmpty()))
+                }
+                return@launch
+            }
+            val targets = live.filter { it.key in keys }
+            if (targets.any { it.working }) {
+                mutableState.update { it.copy(ending = emptySet(), confirmEnd = targets) }
+            } else {
+                end(targets.mapTo(mutableSetOf()) { it.key })
+            }
+        }
+    }
+
+    fun confirmEnd() {
+        val keys = mutableState.value.confirmEnd?.mapTo(mutableSetOf()) { it.key } ?: return
+        mutableState.update { it.copy(confirmEnd = null, ending = keys) }
+        scope.launch { end(keys) }
+    }
+
+    fun cancelEnd() {
+        mutableState.update { it.copy(confirmEnd = null) }
+    }
+
+    private suspend fun end(keys: Set<String>) {
+        var failure = ""
+        for (key in keys) {
+            try {
+                operations.close(key)
+            } catch (error: DshException) {
+                // A session already gone is what was asked for.
+                val gone = error is DshRemoteException && error.code == "agent-backends/not-live"
+                if (!gone && failure.isEmpty()) failure = error.message.orEmpty()
+            }
+        }
+        val live = try {
+            readLive()
+        } catch (_: DshException) {
+            null
+        }
+        mutableState.update {
+            it.copy(
+                ending = emptySet(),
+                notice = when {
+                    keys.isEmpty() -> null
+                    live == null -> AgentNotice.Unconfirmed
+                    live.any { session -> session.key in keys } -> AgentNotice.EndFailed(failure)
+                    else -> null
+                },
+            )
+        }
+    }
+
+    private suspend fun readLive(): List<AgentLiveSession> {
+        val live = operations.list(lang).live.alive()
+        liveVersion++
+        mutableState.update { it.copy(live = live) }
+        return live
+    }
+
+    private fun List<AgentLiveSession>.alive() = filter { it.status != "disposed" }
+
+    /** Saves the switch on this phone, then tells the Host so Hive dispatch honours it too. */
+    fun setEnabled(backendId: String, enabled: Boolean) {
+        val store = availability ?: return
+        val current = mutableState.value
+        val backend = current.backends.firstOrNull { it.id == backendId } ?: return
+        if (current.toggling != null || !current.canToggle(backend)) return
+        mutableState.update { it.copy(toggling = backendId, notice = null) }
+        scope.launch {
+            val saved = withContext(io) { store.set(backendId, enabled) }
+            if (saved == null) {
+                mutableState.update { it.copy(toggling = null, notice = AgentNotice.SaveFailed) }
+                return@launch
+            }
+            mutableState.update { it.copy(disabled = saved) }
+            try {
+                channel.request(
+                    "hive-availability",
+                    buildJsonObject {
+                        put("backend", backendId)
+                        put("disabled", !enabled)
+                        putJsonArray("initial") { saved.sorted().forEach { add(it) } }
+                    },
+                    15.seconds,
+                )
+            } catch (_: DshException) {
+                // As in Dart: older Hosts lack it, and Hive sends the saved list when it follows.
+            }
+            mutableState.update { it.copy(toggling = null) }
+        }
+    }
+
+    fun dismissNotice() {
+        mutableState.update { it.copy(notice = null) }
+    }
+}

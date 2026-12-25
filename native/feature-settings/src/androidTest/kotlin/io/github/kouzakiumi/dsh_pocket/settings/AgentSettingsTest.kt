@@ -1,0 +1,129 @@
+package io.github.kouzakiumi.dsh_pocket.settings
+
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLink
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxOptions
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.time.Duration
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+/** The public screen over a carrier: what is shown and which operations reach the Host. */
+class AgentSettingsTest {
+    @get:Rule
+    val rule = createComposeRule()
+
+    private val host = FakeAgentCarrier()
+
+    private fun show() {
+        rule.setContent {
+            DshTheme(darkTheme = false) { AgentSettings(host, L10n.of(L10nLocale.Zh), onBack = {}) }
+        }
+    }
+
+    private fun await(tag: String) {
+        rule.waitUntil(5_000) {
+            runCatching { rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag(tag)) }.isSuccess
+        }
+    }
+
+    private fun count(tag: String): Int = rule.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().size
+
+    @Test
+    fun endingAWorkingSessionAsksFirst() {
+        show()
+        await(AgentSettingsTags.end("claude/1"))
+        rule.onNodeWithTag(AgentSettingsTags.end("claude/1")).performClick()
+        rule.waitUntil(5_000) { count(AgentSettingsTags.EndConfirm) == 1 }
+        assertTrue(host.ops("close").isEmpty())
+
+        rule.onNodeWithTag(AgentSettingsTags.EndConfirm).performClick()
+        rule.waitUntil(5_000) { host.ops("close").size == 1 }
+        assertEquals("claude/1", host.ops("close").single().getValue("key").jsonPrimitive.content)
+    }
+
+    @Test
+    fun pickedSessionLimitReachesTheHost() {
+        show()
+        await(AgentSettingsTags.MaxLive)
+        rule.onNodeWithTag(AgentSettingsTags.MaxLive).performClick()
+        rule.onNodeWithTag(AgentSettingsTags.choice(3)).performClick()
+        rule.waitUntil(5_000) { host.ops("settings").any { "maxLive" in it } }
+        assertEquals(3, host.maxLive)
+    }
+
+    @Test
+    fun hostWithoutAgentsSaysSo() {
+        host.allowed = false
+        show()
+        rule.waitUntil(5_000) { count(AgentSettingsTags.Unsupported) == 1 }
+    }
+}
+
+private class FakeAgentCarrier : DshCarrier {
+    override val kind = "fake"
+    var allowed = true
+    @Volatile var maxLive = 2
+    private val requests = CopyOnWriteArrayList<JsonObject>()
+
+    fun ops(op: String) = requests.filter { it.getValue("op").jsonPrimitive.content == op }
+
+    override fun allowsEndpoint(endpoint: String) = allowed
+
+    override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+        val request = args.getValue("request").jsonObject
+        requests += request
+        val op = request.getValue("op").jsonPrimitive.content
+        request["maxLive"]?.let { maxLive = it.jsonPrimitive.content.toInt() }
+        return DshRpcResult.Ok(
+            buildJsonObject {
+                put("ok", true)
+                putJsonObject("result") {
+                    if (op == "settings") {
+                        put("idleMinutes", 10)
+                        put("maxLive", maxLive)
+                    } else if (op == "list") {
+                        putJsonArray("backends") {
+                            addJsonObject {
+                                put("id", "claude")
+                                put("label", "Claude")
+                                put("installed", true)
+                            }
+                        }
+                        putJsonArray("live") {
+                            if (ops("close").isEmpty()) {
+                                addJsonObject {
+                                    put("key", "claude/1")
+                                    put("backendId", "claude")
+                                    put("status", "running")
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+        )
+    }
+
+    override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("the screen needs no link")
+}

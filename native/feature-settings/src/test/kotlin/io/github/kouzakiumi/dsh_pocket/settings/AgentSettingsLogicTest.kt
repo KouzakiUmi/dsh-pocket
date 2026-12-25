@@ -1,0 +1,327 @@
+package io.github.kouzakiumi.dsh_pocket.settings
+
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsChange
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsValue
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
+import java.time.Instant
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.time.Duration
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AgentSettingsLogicTest {
+    private val host = FakeAgentHost()
+
+    private fun controller(availability: AgentAvailability? = null) =
+        AgentSettingsController(host, "en", availability, CoroutineScope(Dispatchers.Unconfined), EmptyCoroutineContext)
+            .also { it.load() }
+
+    @Test
+    fun loadShowsBackendsLiveSessionsAndLimits() {
+        host.live = mutableMapOf("claude/1" to "idle", "claude/old" to "disposed")
+        val state = controller().state.value
+
+        assertEquals(AgentSettingsPhase.Ready, state.phase)
+        assertEquals(listOf("claude", "acp:dsh"), state.backends.map { it.id })
+        assertEquals(listOf("claude/1"), state.live.map { it.key })
+        assertEquals(10, state.limits?.idleMinutes)
+        assertNull(state.disabled)
+    }
+
+    @Test
+    fun hostWithoutAgentsIsUnsupportedAndOtherFailuresCanRetry() {
+        host.listError = DshRemoteException("agent-backends/unsupported", "no")
+        assertEquals(AgentSettingsPhase.Unsupported, controller().state.value.phase)
+
+        host.listError = DshTransportException("offline")
+        val controller = controller()
+        assertEquals(AgentSettingsPhase.Failed, controller.state.value.phase)
+        host.listError = null
+        controller.load()
+        assertEquals(AgentSettingsPhase.Ready, controller.state.value.phase)
+        assertNull(controller.state.value.loadError)
+    }
+
+    @Test
+    fun limitIsWrittenOnceAndShownAsTheHostReadsItBack() {
+        val controller = controller()
+        controller.setIdleMinutes(30)
+        assertEquals(30, controller.state.value.limits?.idleMinutes)
+        assertNull(controller.state.value.notice)
+
+        host.ignoreWrites = true
+        controller.setMaxLive(5)
+        assertEquals(2, controller.state.value.limits?.maxLive)
+        assertEquals(AgentNotice.LimitFailed(""), controller.state.value.notice)
+        assertEquals(2, host.writes().size)
+    }
+
+    @Test
+    fun lostWriteReplyIsSettledByReadingNotByResending() {
+        val controller = controller()
+        host.loseWriteReply = true
+        controller.setCodexExtendedContext(true)
+        assertEquals(true, controller.state.value.limits?.codexExtendedContext)
+        assertNull(controller.state.value.notice)
+
+        host.settingsUnreadable = true
+        controller.setMaxLive(4)
+        assertEquals(AgentNotice.Unconfirmed, controller.state.value.notice)
+        assertEquals(2, host.writes().size)
+    }
+
+    @Test
+    fun hostWithoutCodexContextIsNeverWritten() {
+        host.codexContext = null
+        controller().setCodexExtendedContext(true)
+        assertTrue(host.writes().isEmpty())
+    }
+
+    @Test
+    fun sessionThatStartedWorkingAfterTheListStillNeedsConfirmation() {
+        host.live = mutableMapOf("claude/1" to "idle", "claude/2" to "idle")
+        val controller = controller()
+        host.live["claude/2"] = "requires-action"
+
+        controller.requestEnd(setOf("claude/1", "claude/2"))
+        assertEquals(2, controller.state.value.confirmEnd?.size)
+        assertTrue(host.closed().isEmpty())
+
+        host.live["claude/new"] = "running"
+        controller.confirmEnd()
+        assertEquals(listOf("claude/1", "claude/2"), host.closed())
+        assertEquals(listOf("claude/new"), controller.state.value.live.map { it.key })
+        assertNull(controller.state.value.notice)
+    }
+
+    @Test
+    fun cancelledConfirmationEndsNothing() {
+        host.live = mutableMapOf("claude/1" to "running")
+        val controller = controller()
+        controller.requestEnd(setOf("claude/1"))
+        controller.cancelEnd()
+
+        assertNull(controller.state.value.confirmEnd)
+        assertTrue(controller.state.value.ending.isEmpty())
+        assertTrue(host.closed().isEmpty())
+    }
+
+    @Test
+    fun endingReportsOnlySessionsStillAlive() {
+        host.live = mutableMapOf("claude/1" to "idle")
+        val controller = controller()
+        host.closeError = DshRemoteException("agent-backends/failed", "busy")
+        controller.requestEnd(setOf("claude/1"))
+        assertEquals(AgentNotice.EndFailed("busy"), controller.state.value.notice)
+        assertTrue(controller.state.value.ending.isEmpty())
+
+        host.closeError = DshRemoteException("agent-backends/not-live", "gone")
+        host.closeRemoves = true
+        controller.requestEnd(setOf("claude/1"))
+        assertNull(controller.state.value.notice)
+        assertTrue(controller.state.value.live.isEmpty())
+    }
+
+    @Test
+    fun switchIsSavedUnderTheDartKeyAndToldToTheHost() {
+        val prefs = FakePrefs()
+        prefs.values["agent_disabled.ssh.box"] = listOf("codex")
+        val controller = controller(AgentAvailability(prefs, "ssh", "box"))
+
+        controller.setEnabled("claude", false)
+        assertEquals(listOf("claude", "codex"), prefs.values["agent_disabled.ssh.box"])
+        assertEquals(setOf("claude", "codex"), controller.state.value.disabled)
+        val sync = host.calls.single { it.first == "hive-availability" }.second
+        assertEquals("claude", sync.getValue("backend").jsonPrimitive.content)
+        assertEquals("true", sync.getValue("disabled").jsonPrimitive.content)
+        assertEquals(listOf("claude", "codex"), sync.getValue("initial").jsonArray.map { it.jsonPrimitive.content })
+
+        controller.setEnabled("claude", true)
+        assertEquals(listOf("codex"), prefs.values["agent_disabled.ssh.box"])
+    }
+
+    @Test
+    fun failedSaveAndProtectedBackendChangeNothingOnTheHost() {
+        val prefs = FakePrefs().apply { refuseWrites = true }
+        val controller = controller(AgentAvailability(prefs, "local", "local"))
+
+        controller.setEnabled("claude", false)
+        assertEquals(AgentNotice.SaveFailed, controller.state.value.notice)
+        assertEquals(emptySet<String>(), controller.state.value.disabled)
+        controller.setEnabled("acp:dsh", false)
+        assertTrue(host.calls.none { it.first == "hive-availability" })
+    }
+
+    @Test
+    fun olderListReplyCannotReplaceANewerOne() {
+        val slow = CompletableDeferred<Unit>()
+        host.listGate = slow
+        val controller = controller()
+        host.listGate = null
+        host.live = mutableMapOf("claude/2" to "idle")
+        controller.load(refresh = true)
+        slow.complete(Unit)
+
+        assertEquals(listOf("claude/2"), controller.state.value.live.map { it.key })
+    }
+
+    @Test
+    fun rowsDescribeWhatStandsInTheWayOrHowTheAgentSignsIn() {
+        val strings = L10n.of(L10nLocale.Zh)
+        val ready = AgentBackendInfo("claude", "Claude", acp = false, installed = true, auth = "ok", version = "2.1")
+        assertEquals("2.1 · 已用账号登录", agentBackendDetail(strings, ready, false))
+        assertEquals("2.1 · 版本过旧", agentBackendDetail(strings, ready.copy(stale = true), false))
+        assertEquals("已停用", agentBackendDetail(strings, ready, true))
+        assertEquals("未安装", agentBackendDetail(strings, ready.copy(installed = false), false))
+        assertEquals(
+            "检测超时",
+            agentBackendDetail(strings, ready.copy(installed = false, hint = "detection timed out"), false),
+        )
+    }
+
+    @Test
+    fun liveStatusAndFolderNames() {
+        val strings = L10n.of(L10nLocale.Zh)
+        val now = Instant.parse("2026-01-01T00:05:00Z")
+        val idle = AgentLiveSession("k", "claude", "s", "/a/b", "idle", lastActive = now.minusSeconds(180))
+        assertEquals("空闲 3 分钟", agentLiveStatus(strings, idle, now))
+        assertEquals("空闲", agentLiveStatus(strings, idle.copy(lastActive = null), now))
+        assertEquals("等你确认", agentLiveStatus(strings, idle.copy(status = "requires-action"), now))
+        assertEquals("dsh-app", folderName("C:\\work\\dsh-app\\"))
+        assertNull(folderName("/"))
+    }
+}
+
+private class FakeAgentHost : AgentChannel {
+    val calls = mutableListOf<Pair<String, JsonObject>>()
+    var live = mutableMapOf<String, String>()
+    var idleMinutes = 10
+    var maxLive = 2
+    var codexContext: Boolean? = false
+    var listError: Exception? = null
+    var listGate: CompletableDeferred<Unit>? = null
+    var closeError: Exception? = null
+    var closeRemoves = false
+    var ignoreWrites = false
+    var loseWriteReply = false
+    var settingsUnreadable = false
+
+    fun writes() = calls.filter { it.first == "settings" && it.second.isNotEmpty() }
+
+    fun closed() = calls.filter { it.first == "close" }.map { it.second.getValue("key").jsonPrimitive.content }
+
+    override suspend fun request(op: String, args: JsonObject, timeout: Duration): JsonElement? {
+        calls += op to args
+        return when (op) {
+            "list" -> {
+                listError?.let { throw it }
+                // The reply is what the Host held when the request arrived.
+                val reply = snapshot()
+                listGate?.await()
+                reply
+            }
+            "settings" -> settings(args)
+            "close" -> {
+                val key = args.getValue("key").jsonPrimitive.content
+                if (closeError == null || closeRemoves) live.remove(key)
+                closeError?.let { throw it }
+                null
+            }
+            else -> null
+        }
+    }
+
+    private fun settings(args: JsonObject): JsonElement {
+        if (args.isEmpty()) {
+            if (settingsUnreadable) throw DshTransportException("offline")
+        } else {
+            if (!ignoreWrites) {
+                args["idleMinutes"]?.let { idleMinutes = it.jsonPrimitive.content.toInt() }
+                args["maxLive"]?.let { maxLive = it.jsonPrimitive.content.toInt() }
+                args["codexExtendedContext"]?.let { codexContext = it.jsonPrimitive.content.toBoolean() }
+            }
+            if (loseWriteReply) throw DshTransportException("reply lost")
+        }
+        return buildJsonObject {
+            put("idleMinutes", idleMinutes)
+            put("maxLive", maxLive)
+            codexContext?.let { put("codexExtendedContext", it) }
+        }
+    }
+
+    private fun snapshot() = buildJsonObject {
+        putJsonArray("backends") {
+            addJsonObject {
+                put("id", "claude")
+                put("label", "Claude")
+                put("installed", true)
+            }
+            addJsonObject {
+                put("id", "acp:dsh")
+                put("kind", "acp")
+                put("installed", true)
+            }
+        }
+        putJsonArray("live") {
+            for ((key, status) in live) {
+                addJsonObject {
+                    put("key", key)
+                    put("backendId", "claude")
+                    put("status", status)
+                }
+            }
+        }
+    }
+}
+
+private class FakePrefs : PrefsStore {
+    val values = mutableMapOf<String, List<String>>()
+    var refuseWrites = false
+
+    override fun contains(key: String) = key in values
+    override fun keys(): Set<String> = values.keys
+    override fun value(key: String): PrefsValue? = values[key]?.let { PrefsValue.PrefsStringList(it) }
+    override fun snapshot(): Map<String, PrefsValue> = values.mapValues { PrefsValue.PrefsStringList(it.value) }
+    override fun boolean(key: String): Boolean? = null
+    override fun long(key: String): Long? = null
+    override fun double(key: String): Double? = null
+    override fun string(key: String): String? = null
+    override fun stringList(key: String): List<String>? = values[key]
+    override fun putBoolean(key: String, value: Boolean) = false
+    override fun putLong(key: String, value: Long) = false
+    override fun putDouble(key: String, value: Double) = false
+    override fun putString(key: String, value: String) = false
+    override fun putStringList(key: String, value: List<String>): Boolean {
+        if (refuseWrites) return false
+        values[key] = value
+        return true
+    }
+    override fun remove(key: String) = values.remove(key) != null
+    override fun clear(): Boolean {
+        values.clear()
+        return true
+    }
+    override fun changes(keys: Set<String>?): Flow<PrefsChange> = emptyFlow()
+}
