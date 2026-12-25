@@ -6,7 +6,9 @@
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <application android:label="DSH Go Root Test" tools:replace="android:label">
-        <activity android:name="io.github.kouzakiumi.dsh_pocket.shell.NativeMainActivity"
+        <activity android:name="io.github.kouzakiumi.dsh_pocket.PocketNativeActivity"
             android:theme="@android:style/Theme.Material.Light.NoActionBar" android:exported="false"/>
+        <activity-alias android:name="io.github.kouzakiumi.dsh_pocket.shell.NativeMainActivity"
+            android:targetActivity="io.github.kouzakiumi.dsh_pocket.PocketNativeActivity" android:exported="false"/>
     </application>
 </manifest>

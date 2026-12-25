@@ -19,7 +19,7 @@ SUITES = {
         "core-design": ("ThemePackParserTest", "PaletteAndFontsTest"),
         "feature-chat": ("ChatMarkdownParserTest", "ChatComposerModelTest", "ChatRequestStateTest", "ChatTimelineModelTest", "ChatScreenStateTest", "ChatHomeShellModelTest", "ChatModelSheetLogicTest", "ChatImageRulesTest"),
         "feature-hive": ("HiveCanvasLayoutTest", "HiveRoomModelTest", "HiveWatchClientTest"),
-        "feature-shell": ("ChatHostModelTest",),
+        "feature-shell": ("ChatHostModelTest", "EngineReportTest"),
         "feature-settings": ("SessionLibraryLogicTest", "PluginSettingsLogicTest", "McpSettingsLogicTest", "ScheduleSettingsLogicTest", "SkillSettingsLogicTest", "AgentSettingsLogicTest", "ModelRoutesTest", "WorkspaceReaderTest"),
         "feature-agent": ("AgentTimelineTest", "AgentControllerTest", "AgentControlsTest"),
         "feature-terminal": ("AnsiScreenTest", "TerminalAttachmentTest", "TerminalControllerTest",),

@@ -47,17 +47,19 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
 /** Standalone smoke launcher. Pocket registers this activity privately in debug builds only. */
-class NativeMainActivity : ComponentActivity() {
+open class NativeMainActivity : ComponentActivity() {
+    protected open val engineSettings: EngineSettingsHost? = null
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { NativeShell() }
+        setContent { NativeShell(engine = engineSettings) }
     }
 }
 
 @Serializable internal object Home
 @Serializable internal object Appearance
 @Serializable internal object Conversations
+@Serializable internal object EnginePage
 
 private fun Mode.label(strings: L10n) = when (this) {
     Mode.SYSTEM -> strings.commonFollowSystem
@@ -107,7 +109,7 @@ internal class ShellModel(app: Application, private val saved: SavedStateHandle)
 }
 
 @Composable
-private fun NativeShell(model: ShellModel = viewModel()) {
+private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel = viewModel()) {
     val result by model.appearance.collectAsStateWithLifecycle()
     val overrideMode by model.overrideMode.collectAsStateWithLifecycle()
     val settings = result?.getOrNull()
@@ -162,6 +164,10 @@ private fun NativeShell(model: ShellModel = viewModel()) {
                                 modifier = Modifier.testTag("theme-mode"),
                                 onClick = { nav.navigate(Appearance) { launchSingleTop = true } },
                             )
+                            if (engine != null) DshSettingsRow(
+                                title = strings.phoneEngineTitle, modifier = Modifier.testTag("open-engine"),
+                                onClick = { nav.navigate(EnginePage) { launchSingleTop = true } },
+                            )
                             if (standalone) DshSettingsRow(
                                 title = strings.shellChatList,
                                 modifier = Modifier.testTag("open-chats"),
@@ -175,6 +181,9 @@ private fun NativeShell(model: ShellModel = viewModel()) {
                         }
                     }
                 }
+            }
+            composable<EnginePage> {
+                if (engine != null) EngineStatus(engine, strings) { nav.popBackStack() }
             }
             composable<Conversations> {
                 if (standalone) NativeConversations(strings, onSettings = { nav.navigate(Appearance) })
