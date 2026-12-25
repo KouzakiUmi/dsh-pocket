@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/services.dart' show PlatformException;
 
 import 'native_session_bridge.dart';
 
@@ -245,18 +246,42 @@ class NativeChatFollow {
         epoch.isCurrent &&
         identical(epoch.generation, client.mux.generation) &&
         _registration == registration &&
+        bridge.generation == _generation &&
         bridge.lifetime == _lifetime;
     if (registration == null || !current()) throw StateError('Native history is not ready');
-    final page = await bridge.history(
-      sessionId,
-      registration,
-      before: before,
-      through: through,
-      lookupOnly: lookupOnly,
-      receiptLookup: receiptLookup,
-    );
-    if (!current()) throw StateError('Native history request was retired');
-    return page;
+    try {
+      final page = await bridge.history(
+        sessionId,
+        registration,
+        before: before,
+        through: through,
+        lookupOnly: lookupOnly,
+        receiptLookup: receiptLookup,
+      );
+      if (!current()) throw StateError('Native history request was retired');
+      return page;
+    } on PlatformException catch (error) {
+      if (error.code != 'payload_too_large' || !current() || client.subagentRoute(sessionId) != null) rethrow;
+      // A single large record cannot be split. Read just that message over
+      // the existing RPC connection, without restarting the live subscription.
+      // Read-only lookups must retain their original fork/receipt boundaries.
+      final page = lookupOnly
+          ? await client.history(sessionId, throughSeq: before - 1, turnWindow: const TurnWindow(4, 2))
+          : await client.history(
+              sessionId,
+              throughSeq: through,
+              beforeSeq: before,
+              maxMessages: receiptLookup ? 500 : 1,
+            );
+      if (!current() || client.subagentRoute(sessionId) != null) throw StateError('History owner changed');
+      final first = before - page.events.length;
+      if (first < 0 || page.events.isEmpty) throw const FormatException('Missing history prefix');
+      for (var i = 0; i < page.events.length; i++) {
+        final event = page.events[i];
+        if (event.seq != first + i || event.type.isEmpty) throw const FormatException('Invalid history sequence');
+      }
+      return page;
+    }
   }
 
   Future<void> rebaseline({bool immediate = true}) async {

@@ -1960,7 +1960,7 @@ class ChatController extends Notifier<ChatState> {
       questions: _pendingQuestionsList(),
       hasMoreHistory: _transcript.hasMoreHistory,
       loading: false,
-      loadingOlder: state.loadingOlder,
+      loadingOlder: _historyRead != null,
       error: freshSnapshot ? null : state.error,
       errorDetail: freshSnapshot ? null : state.errorDetail,
       syncError: freshSnapshot ? null : state.syncError,
@@ -3175,7 +3175,7 @@ class ChatController extends Notifier<ChatState> {
       _dropEchoed(page.events);
       _commands.prepend(page.events);
       _historyRead = null;
-      state = state.copyWith(loadingOlder: false);
+      // Publish the restored prefix and the idle header in the same frame.
       _publish();
     } catch (e) {
       if (!current()) return;

@@ -263,6 +263,7 @@ class SessionSyncTest {
         val follow = follow()
         val epoch = follow.begin()
         assertEquals(SessionFollow.Result.APPLIED, epoch.accept(snapshot(hasMore = false)))
+        checkNotNull(follow.sync.read(-1, follow.transcript, follow.revision, follow.ready))
         repeat(SessionSync.MAX_EVENTS + 1) { seq ->
             assertEquals(SessionFollow.Result.APPLIED, epoch.accept(event(seq)))
         }
@@ -290,6 +291,7 @@ class SessionSyncTest {
         val follow = follow()
         val epoch = follow.begin()
         assertEquals(SessionFollow.Result.APPLIED, epoch.accept(snapshot()))
+        checkNotNull(follow.sync.read(-1, follow.transcript, follow.revision, follow.ready))
         assertEquals(
             SessionFollow.Result.APPLIED,
             epoch.accept(event(0, JSONObject().put("text", "x".repeat(SessionSync.MAX_BYTES)))),
@@ -682,6 +684,32 @@ class SessionSyncTest {
         assertEquals(draft["items"], rows["items"])
         assertEquals(listOf("m3.1", "m4.1", "m5.1"), (rows["items"] as List<*>).map { (it as Map<*, *>)["key"] })
         assertNull(cachedItems(follow))
+    }
+
+    @Test
+    fun scrollbackReturnsContiguousWindowsWithoutSplittingAnEventOrAForkLookup() {
+        val text = "文".repeat(120_000)
+        val events = (0..5).map { SessionLogEvent.fromJson(assistantEvent(it, text).getJSONObject("event")) }
+        val full = HistoryPage(events, hasMore = false)
+        assertNull(SessionSync.historyWindow(full, HistoryMode.FORK, "s"))
+        assertNull(SessionSync.historyWindow(full, HistoryMode.RECEIPTS, "s"))
+        var before = events.size
+        while (before > 0) {
+            val older = HistoryPage(events.take(before), hasMore = false)
+            val page = checkNotNull(SessionSync.historyWindow(older, HistoryMode.SCROLLBACK, "s"))
+            val wire = SessionSync.history(page)
+            assertTrue(CodecPayloadBudget.fits(wire))
+            val first = before - page.events.size
+            assertTrue(first in 0 until before)
+            val seqs = (first until before).toList()
+            assertEquals(seqs, wire.events().map { it["seq"] })
+            assertEquals(seqs, wire.assistantDisplay().map { it["seq"] })
+            assertEquals(seqs, wire.messageLayout().map { it["seq"] })
+            assertEquals(first > 0, wire["hasMore"])
+            before = first
+        }
+        val huge = SessionLogEvent.fromJson(assistantEvent(6, text.repeat(5)).getJSONObject("event"))
+        assertNull(SessionSync.historyWindow(HistoryPage(events + huge, false), HistoryMode.SCROLLBACK, "s"))
     }
 
     @Test

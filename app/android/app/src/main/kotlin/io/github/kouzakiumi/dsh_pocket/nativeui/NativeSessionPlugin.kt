@@ -137,6 +137,7 @@ class NativeSessionPlugin : FlutterPlugin {
                         sessionOwner.history(
                             int("lifetime"), string("session"), int("registration"), int("beforeSeq"), int("throughSeq"),
                             mode = mode,
+                            onTooLarge = { if (pendingRows.remove(result)) payloadTooLarge(result) },
                         ) { page ->
                             if (!pendingRows.remove(result)) return@history
                             if (page == null) result.error("history_unavailable", "History page unavailable", null)
@@ -211,12 +212,11 @@ class NativeSessionPlugin : FlutterPlugin {
         pending.forEach { it.error(code, message, null) }
     }
 
+    private fun payloadTooLarge(result: MethodChannel.Result) =
+        result.error("payload_too_large", "Native session payload exceeds safe channel limit", null)
+
     private fun successBounded(result: MethodChannel.Result, value: Any?) {
-        if (!CodecPayloadBudget.fits(value)) {
-            result.error("payload_too_large", "Native session payload exceeds safe channel limit", null)
-            return
-        }
-        result.success(value)
+        if (CodecPayloadBudget.fits(value)) result.success(value) else payloadTooLarge(result)
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {

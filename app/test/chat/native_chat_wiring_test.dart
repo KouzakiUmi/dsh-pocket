@@ -42,7 +42,7 @@ class _NativeChannel {
   final _attempts = <String, int>{};
   bool rejectNextClose = false;
   bool rejectNextSync = false;
-  bool rejectHistory = false;
+  String? historyError;
   bool awaitingSnapshot = false;
   bool authPaused = false;
   Map<String, Object?>? _syncResult;
@@ -141,9 +141,7 @@ class _NativeChannel {
           _registrations.remove(session);
           return true;
         case 'history':
-          if (rejectHistory) {
-            throw PlatformException(code: 'history_unavailable', message: 'History page unavailable');
-          }
+          if (historyError case final code?) throw PlatformException(code: code, message: 'History page unavailable');
           final result = {
             'generation': _generation,
             'registration': args['registration'],
@@ -1819,6 +1817,49 @@ void main() {
       );
     });
 
+    test('oversized history loads once and resumes paging on the same live reader', () async {
+      await scenario(
+        (h) async {
+          final registration = nativeChannel.registrationFor('S');
+          nativeChannel.historyError = 'payload_too_large';
+          final requests = <Map<String, Object?>>[];
+          h.host.handlers['session/page'] = (args) {
+            requests.add(Map<String, Object?>.from(args['request'] as Map));
+            return {
+              'ok': true,
+              'value': {
+                'records': [
+                  {'type': 'event', 'event': _assistantMessage()},
+                ],
+                'hasMore': true,
+              },
+            };
+          };
+          await h.chat.loadOlder();
+          expect(h.state.error, isNull);
+          expect(h.state.loadingOlder, isFalse);
+          expect(h.state.items.whereType<AssistantChatItem>().single.text, 'durable answer');
+          expect(h.state.hasMoreHistory, isTrue);
+          final request = requests.single;
+          expect((request['beforeSeq'], request['throughSeq'], request['maxMessages']), (2, 2, 1));
+
+          nativeChannel.historyError = null;
+          nativeChannel.historyResult = {
+            'events': [_turnStart()['event']],
+          };
+          await h.chat.loadOlder();
+          expect(h.chat.events.map((event) => event.seq), [0, 1, 2]);
+          expect(h.state.hasMoreHistory, isFalse);
+          expect(h.state.usingNativeSession, isTrue);
+          expect(nativeChannel.registrationFor('S'), registration);
+          expect(requests, hasLength(1));
+          expect(h.primaryFollows, isEmpty);
+        },
+        nativeEnabled: true,
+        initialSync: tailWithHistory(),
+      );
+    });
+
     test('native history assistant display reaches the chat without changing the raw event', () async {
       await scenario(
         (h) async {
@@ -2284,7 +2325,7 @@ void main() {
     test('a failed native fork lookup shows the error without forking or changing history', () async {
       await forkScenario((h, prompt, forks) async {
         final items = h.state.items;
-        nativeChannel.rejectHistory = true;
+        nativeChannel.historyError = 'history_unavailable';
 
         final outcome = await h.chat.forkBeforePrompt(prompt);
 
@@ -3259,13 +3300,7 @@ void main() {
               'type': 'tool/call',
               'seq': 2,
               'time': 1792700000002,
-              'data': {
-                'turn': 1,
-                'step': 1,
-                'callId': 'call-1',
-                'name': 'read_file',
-                'arguments': durable.arguments,
-              },
+              'data': {'turn': 1, 'step': 1, 'callId': 'call-1', 'name': 'read_file', 'arguments': durable.arguments},
             },
           ],
           draftItems: [draft],
@@ -3412,10 +3447,7 @@ void main() {
 
           nativeChannel.syncResult = _incrementalSync(events: [_turnEnd()], draftItems: []);
           await nativeChannel.publish(cursor: 2);
-          await waitSync(
-            () => nativeChannel.syncCalls.length == 2 && h.chat.events.last.seq == 2,
-            'native turn end',
-          );
+          await waitSync(() => nativeChannel.syncCalls.length == 2 && h.chat.events.last.seq == 2, 'native turn end');
           await h.settle();
           expect(h.state.running, isFalse);
           expect(h.chat.branchPointAfter(reply), 2);

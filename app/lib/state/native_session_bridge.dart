@@ -41,6 +41,7 @@ class NativeSessionBridge {
   /// The attached native lifetime, or null before [attach], after [detach] or
   /// once native reported this lifetime stale.
   int? get lifetime => _lifetime;
+  int get generation => _generation;
 
   Future<NativeSessionAttached> attach() {
     if (_disposed) return Future.error(StateError('NativeSessionBridge is disposed'));

@@ -23,16 +23,20 @@ internal class SessionSync {
     fun addPulse(event: AssistantStreamEnded) = pulse.add(event)
 
     fun add(event: SessionLogEvent, raw: Any?) {
-        val wire = raw as? JSONObject ?: wire(event)
-        val encoded = JSONObject(wire.toString())
-        val size = encoded.toString().toByteArray(Charsets.UTF_8).size
-        if (entries.size >= MAX_EVENTS || bytes + size > MAX_BYTES) {
-            overflow()
-            return
-        }
-        entries.addLast(Entry(event.seq, encoded, size, messageLayoutRow(event)))
+        // A pending baseline reads the transcript, never the incremental buffer.
+        if (baselineReason != null) return
+        if (entries.size >= MAX_EVENTS) return overflow()
+        val encoded = (raw as? JSONObject ?: wire(event)).toString()
+        val size = encoded.sizeWithin(MAX_BYTES - bytes)
+        if (bytes + size > MAX_BYTES) return overflow()
+        // Isolate the mutable frame only after the event fits.
+        entries.addLast(Entry(event.seq, JSONObject(encoded), size, messageLayoutRow(event)))
         bytes += size
     }
+
+    // UTF-16 length is a lower bound. Only allocate UTF-8 bytes if they might fit.
+    private fun String.sizeWithin(remaining: Long): Int =
+        if (length > remaining) length else toByteArray(Charsets.UTF_8).size
 
     // Keep only static, codec-safe metadata. The transcript already owns
     // records, including any repaired history, and SessionRows owns the draft.
@@ -164,12 +168,12 @@ internal class SessionSync {
         var remaining = MAX_BASELINE_BYTES.toLong()
         var truncated = omittedByCount
         for (index in events.indices.reversed()) {
-            if (records.size >= MAX_BASELINE_EVENTS) {
+            if (remaining <= 0 || records.size >= MAX_BASELINE_EVENTS) {
                 truncated = true
                 break
             }
             val wire = wire(events[index])
-            val size = wire.toString().toByteArray(Charsets.UTF_8).size.toLong()
+            val size = wire.toString().sizeWithin(remaining)
             // Keep the newest event even when it alone is oversized. The channel
             // budget then rejects the response and Dart falls back safely.
             if (records.isNotEmpty() && size > remaining) {
@@ -228,6 +232,20 @@ internal class SessionSync {
                 rows.reverse()
                 put("messageLayout", Collections.unmodifiableList(rows))
             }
+        }
+
+        /** Budget before projecting or prepending. Scrollback can continue from the
+         * first returned seq; a one-shot fork lookup must never lose its boundary. */
+        fun historyWindow(page: HistoryPage, mode: HistoryMode, session: String): HistoryPage? {
+            val budget = CodecPayloadBudget.historyMeter()
+            if (!budget.take(session)) return null
+            val events = page.events
+            for (i in events.indices.reversed()) {
+                if (budget.takeEvent(events[i].wire)) continue
+                if (mode != HistoryMode.SCROLLBACK || i == events.lastIndex) return null
+                return HistoryPage(events.subList(i + 1, events.size), hasMore = true)
+            }
+            return page
         }
 
         /** Reusable projection of one history page (`hasMore`, raw `events`,

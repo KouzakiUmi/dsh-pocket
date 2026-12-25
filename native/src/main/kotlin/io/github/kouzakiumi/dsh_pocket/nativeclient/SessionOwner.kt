@@ -264,6 +264,7 @@ class SessionOwner(
     fun history(
         life: Int, session: String, registration: Int, before: Int, through: Int,
         mode: HistoryMode = HistoryMode.SCROLLBACK,
+        onTooLarge: (() -> Unit)? = null,
         onHistory: (Map<String, Any?>?) -> Unit,
     ) {
         require(session.isNotBlank() && registration > 0)
@@ -284,17 +285,27 @@ class SessionOwner(
                     live(life, source) && foreground && !paused && subscription == epoch &&
                         sessions[session] === holder && holder.id == registration
                 }
-                reader.history(watch, before, through, mode) { page ->
-                    val result = if (page != null && current()) {
-                        if (mode == HistoryMode.SCROLLBACK && watch.transcript.oldestSeq == before) {
-                            watch.transcript.prependHistory(page)
-                        }
+                reader.history(watch, before, through, mode) { received ->
+                    val accepted = received?.takeIf { current() }
+                    val page = accepted?.let { SessionSync.historyWindow(it, mode, session) }
+                    val result = if (page != null) {
                         linkedMapOf<String, Any?>(
                             "generation" to source, "session" to session, "registration" to registration,
                             "beforeSeq" to before,
                         ).apply { putAll(SessionSync.history(page)) }
                     } else null
-                    deliver { onHistory(if (current()) result else null) }
+                    if (page != null && mode == HistoryMode.SCROLLBACK && current() && watch.transcript.oldestSeq == before) {
+                        watch.transcript.prependHistory(page)
+                    }
+                    // Do not retain the discarded prefix in the queued UI callback.
+                    val tooLarge = accepted != null && page == null
+                    deliver {
+                        when {
+                            !current() -> onHistory(null)
+                            tooLarge && onTooLarge != null -> onTooLarge()
+                            else -> onHistory(result)
+                        }
+                    }
                 }
                 return
             }
