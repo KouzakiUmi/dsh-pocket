@@ -17,7 +17,10 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAllowOnce
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSubmit
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.riskFullAccessAction
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOption
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionCapabilities
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -37,6 +40,12 @@ class AgentScreenTest {
                     state,
                     strings,
                     AgentScreenActions(
+                        controls = AgentControlActions(
+                            onRefresh = { events += "refresh" },
+                            onModel = { events += "model:$it" },
+                            onEffort = { events += "effort:$it" },
+                            onMode = { mode, accepted -> events += "mode:$mode:$accepted" },
+                        ),
                         onNew = { events += "new:$it" },
                         onHistory = { events += "history:$it" },
                         onSend = { text, _ -> events += "send:$text" },
@@ -99,6 +108,27 @@ class AgentScreenTest {
         compose.onNodeWithText("A").performScrollTo().performClick()
         compose.onNodeWithText(strings.chatSubmit).performScrollTo().assertIsEnabled().performClick()
         assertEquals(listOf("respond:r:allow-once", "answer:q:[[A]]"), recorded())
+    }
+
+    @Test fun aBypassModeNeedsConfirmation() {
+        show(
+            AgentUiState(
+                chat = chat().copy(
+                    capabilities = AgentSessionCapabilities(
+                        models = listOf(AgentOption("m1", "One"), AgentOption("m2", "Two")),
+                        model = "m1",
+                        modes = listOf(AgentOption("default", "Ask"), AgentOption("bypassPermissions", "Skip")),
+                        mode = "default",
+                    ),
+                ),
+            ),
+        )
+        compose.onNodeWithTag(AgentControlTags.Open).performClick()
+        compose.onNodeWithTag(AgentControlTags.model("m2")).performScrollTo().performClick()
+        compose.onNodeWithTag(AgentControlTags.mode("bypassPermissions")).performScrollTo().performClick()
+        assertEquals(listOf("refresh", "model:m2"), recorded())
+        compose.onNodeWithText(strings.riskFullAccessAction).performClick()
+        assertEquals("mode:bypassPermissions:true", recorded().last())
     }
 
     @Test fun theDraftClearsOnlyOnceAccepted() {
