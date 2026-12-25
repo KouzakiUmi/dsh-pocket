@@ -13,7 +13,7 @@
 
 ## 验收状态
 
-手机只做轻量检查，重型验证交给 CI。[Pocket 工作流](../../.github/workflows/pocket.yml) 的 `verify` 包括目录合并一致性、生成器、模块 JVM、Compose Robolectric、协议回放和旧跨端用例。Android 11 模拟器按 `legacy` 和 `compose` 分开运行，旧类名筛选器仅作用于原根项目。[结果检查](../../tooling/check_native_results.py) 要求关键测试类产生实际成功记录。
+手机只做轻量检查，重型验证交给 CI。[Pocket 工作流](../../.github/workflows/pocket.yml) 的 `verify` 包括目录合并一致性、生成器、模块 JVM、Compose Robolectric、协议回放和旧跨端用例。Android 11 模拟器按 `legacy` 和 `compose` 分开运行，旧类名筛选器仅作用于原根项目。[结果检查](../../tooling/check_native_results.py) 分别核对独立工程根项目的 `NativeSessionPluginTest` 与 `:core-protocol` 的会话、鉴权、历史和通信测试。各模块的关键测试类须至少有一条成功记录。
 
 - **待 CI 验证**。两个 Gradle 根的依赖解析、编译、打包、生成文案一致性、JVM、跨端回放和 Android 11 设备回归均未在本轮主线运行。
 - **待真机验证**。独立壳冷启动、深浅色切换、系统语言和字体、旋转重建、返回行为及后续覆盖安装的数据兼容性。

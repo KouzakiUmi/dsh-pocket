@@ -6,7 +6,14 @@ from xml.etree import ElementTree
 NATIVE = Path(__file__).resolve().parents[1] / "native"
 SUITES = {
     "unit": ("test-results/testDebugUnitTest", {
-        "core-protocol": ("SessionTransportTest", "HttpWsCarrierTest", "LegacyDartCarrierBridgeTest"),
+        # The Flutter plugin fixture still runs in the standalone Gradle root.
+        ".": ("NativeSessionPluginTest",),
+        "core-protocol": (
+            "SessionOwnerTest", "SessionWhitelistTest", "SessionSyncTest",
+            "SessionTransportTest", "SessionTransportAuthTest",
+            "SessionTransportHistoryTest", "SessionTransportPingTest",
+            "HttpWsCarrierTest", "LegacyDartCarrierBridgeTest",
+        ),
         "core-platform": ("L10nRulesTest", "GeneratedL10nTest", "FlutterPrefsCodecTest", "MemorySecretStoreTest"),
         "core-design": ("ThemePackParserTest", "PaletteAndFontsTest"),
         "smoke": ("NativeMainActivityTest",),
