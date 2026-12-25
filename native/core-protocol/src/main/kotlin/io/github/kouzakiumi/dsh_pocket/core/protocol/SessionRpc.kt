@@ -43,6 +43,15 @@ class SessionActions internal constructor(
     val pending = requests.asStateFlow()
     internal fun publish(values: List<PendingHostRequest>) { requests.value = values }
 
+    /** A first edit can hold a blocking question, never a timed tool wait or an approval. */
+    suspend fun holdQuestion(request: PendingHostRequest): Boolean {
+        val question = (request.event as? UserQuestionRequestedEvent)?.request ?: return false
+        if (!question.raw.isNull("wait")) return false
+        val id = question.raw.optJSONObject("timeout")?.opt("id") as? String ?: return false
+        if (id.isEmpty()) return false
+        return owner.hold(this, request, id)
+    }
+
     suspend fun respond(request: PendingHostRequest, outcome: HostOutcome) {
         require(outcome.forApproval == (request.event is ApprovalRequestedEvent))
         if (outcome is HostOutcome.Answers) {
@@ -69,6 +78,7 @@ internal class SessionControls(
     private val ready = mutableSetOf<String>()
     private val requests = linkedMapOf<String, PendingHostRequest>()
     private val answered = mutableSetOf<String>()
+    private val held = mutableSetOf<PendingHostRequest>()
     private val submitting = mutableMapOf<String, PendingHostRequest>()
     private val running = mutableMapOf<Call, SessionActions>()
     private val inFlight = mutableSetOf<Pair<SessionActions, String>>()
@@ -99,6 +109,7 @@ internal class SessionControls(
 
     fun forget(session: String) {
         retire(session)
+        held.removeAll { it.sessionId == session }
         requests.entries.removeAll { it.value.sessionId == session }
     }
 
@@ -108,6 +119,7 @@ internal class SessionControls(
         ready.clear()
         requests.clear()
         answered.clear()
+        held.clear()
         submitting.clear()
         active.keys.toList().forEach { retire(it) }
     }
@@ -122,7 +134,7 @@ internal class SessionControls(
             }
             is HostRequestCancelledEvent -> {
                 submitting.remove(event.eventId)
-                requests.remove(event.eventId)?.let { refresh(it.sessionId) }
+                requests.remove(event.eventId)?.let { held.remove(it); refresh(it.sessionId) }
             }
             is ApprovalRequestedEvent -> receive(event.request.sessionId, event.request.eventId, event, subscribed)
             is UserQuestionRequestedEvent -> receive(event.request.sessionId, event.request.eventId, event, subscribed)
@@ -145,6 +157,24 @@ internal class SessionControls(
         return sender ?: throw RetiredSessionOperation()
     }
 
+    suspend fun hold(actions: SessionActions, ticket: PendingHostRequest, timeoutId: String): Boolean {
+        synchronized(lock) {
+            current(actions)
+            if (ticket.sessionId != actions.sessionId || requests[ticket.eventId] !== ticket || !held.add(ticket)) return false
+        }
+        var confirmed = false
+        try {
+            val result = execute(actions, "userQuestions/holdTimeout", buildJsonObject {
+                put("agentId", actions.sessionId)
+                put("id", timeoutId)
+            }, ticket, settle = false)
+            confirmed = result == JsonPrimitive(true)
+            return confirmed
+        } finally {
+            if (!confirmed) synchronized(lock) { held.remove(ticket) }
+        }
+    }
+
     suspend fun respond(actions: SessionActions, request: PendingHostRequest, outcome: JsonObject) {
         val id = synchronized(lock) {
             current(actions)
@@ -165,6 +195,7 @@ internal class SessionControls(
         endpoint: String,
         args: JsonObject,
         ticket: PendingHostRequest? = null,
+        settle: Boolean = true,
     ): JsonElement? {
         val unary = synchronized(lock) { current(actions) }
         val request = args["request"] as? JsonObject
@@ -194,7 +225,8 @@ internal class SessionControls(
                     dispatched = call
                     running[call] = actions
                     call.enqueue(callback)
-                    if (ticket != null) {
+                    if (settle && ticket != null) {
+                        held.remove(ticket)
                         // Claim exactly once on this connection, including ambiguous network failures.
                         requests.remove(ticket.eventId)
                         answered.add(ticket.eventId)
@@ -209,7 +241,7 @@ internal class SessionControls(
                     // Only an explicit refusal can reopen a card. An ambiguous network
                     // failure, cancellation or new registration must never replay a write.
                     synchronized(lock) {
-                        if (ticket != null && submitting[ticket.eventId] === ticket &&
+                        if (settle && ticket != null && submitting[ticket.eventId] === ticket &&
                             active[ticket.sessionId] === actions && eligible(ticket.sessionId)
                         ) {
                             answered.remove(ticket.eventId)
@@ -222,7 +254,7 @@ internal class SessionControls(
             }
         } finally {
             synchronized(lock) {
-                if (ticket != null && submitting[ticket.eventId] === ticket) submitting.remove(ticket.eventId)
+                if (settle && ticket != null && submitting[ticket.eventId] === ticket) submitting.remove(ticket.eventId)
                 dispatched?.let {
                     running.remove(it)
                     if (key != null) inFlight.remove(key)

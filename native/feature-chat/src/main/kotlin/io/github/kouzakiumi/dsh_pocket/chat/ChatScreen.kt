@@ -86,6 +86,7 @@ import kotlinx.coroutines.launch
 @Immutable
 data class ChatScreenCallbacks(
     val onSend: (ChatDraftSubmission) -> Unit,
+    val onQuestionEdit: (PendingHostRequest) -> Unit = {},
     val onDraftChanged: (String) -> Unit = {},
     val onStop: () -> Unit = {},
     val onRespond: (PendingHostRequest, HostOutcome) -> Unit = { _, _ -> },
@@ -348,6 +349,7 @@ fun ChatScreen(
                                     request = request,
                                     strings = strings,
                                     enabled = state.canRespondRequests,
+                                    onQuestionEdit = { currentCallbacks.onQuestionEdit(request) },
                                     onRespond = { outcome -> currentCallbacks.onRespond(request, outcome) },
                                 )
                             }

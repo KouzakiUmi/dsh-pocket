@@ -34,6 +34,8 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatFrame.Phase
 import java.net.URI
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 
 @Serializable private object ChatListRoute
 @Serializable private object RoomsRoute
@@ -213,6 +215,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     var confirmGrant by remember(actions) { mutableStateOf(false) }
     var currentModel by remember(chat) { mutableStateOf<String?>(null) }
     val uriHandler = LocalUriHandler.current
+    val editScope = rememberCoroutineScope()
     LaunchedEffect(chat, actions, requests, chat.grant) {
         if (actions != null) model.approveGranted(chat, actions, requests, strings.stateChatAutoApproveFailed)
     }
@@ -277,6 +280,17 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         },
         onDraftChanged = { chat.draft = it },
         onStop = { model.stop(chat, frame, strings.stateChatStopFailed) },
+        onQuestionEdit = { ticket ->
+            if (actions != null) editScope.launch {
+                try {
+                    actions.holdQuestion(ticket)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: DshException) {
+                    // The question is still open. Another edit may request a hold.
+                }
+            }
+        },
         onRespond = { ticket, outcome ->
             if (actions != null) model.reply(chat, actions, ticket, outcome,
                 if (ticket.event is ApprovalRequestedEvent) strings.stateChatApprovalFailed else strings.stateChatAnswerFailed)

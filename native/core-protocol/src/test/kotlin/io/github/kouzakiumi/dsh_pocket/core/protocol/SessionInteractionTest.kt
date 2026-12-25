@@ -61,10 +61,11 @@ class SessionInteractionTest {
             assertEquals(registration, publications.poll(5, TimeUnit.SECONDS)?.registration)
         }
 
-        fun request(id: String, session: String = "s", question: Boolean = false) {
+        fun request(id: String, session: String = "s", question: Boolean = false, deadline: Boolean = false) {
             val body = if (question) JSONObject().put("questions", JSONArray().put(
                 JSONObject().put("id", "q").put("question", "Name?"),
             )) else JSONObject().put("toolName", "test")
+            if (deadline) body.put("timeout", JSONObject().put("id", "deadline-1"))
             peer.item(events, JSONObject().put("type", "waterfall").put("eventId", id)
                 .put("agentId", session).put("request", body)
                 .put("event", if (question) "user-questions/request" else "approval/request"))
@@ -190,6 +191,31 @@ class SessionInteractionTest {
             assertEquals(2, host.server.requestCount)
             refuse(replacement, true)
             assertEquals(listOf("barrier"), actions.pending.value.map { it.eventId })
+            assertEquals(3, host.server.requestCount)
+        }
+    }
+
+    @Test fun firstEditHoldsOnlyWhilePendingAndRefusalPermitsNextEdit(): Unit = runBlocking {
+        Host().use { host ->
+            host.connect("client")
+            host.snapshot()
+            val actions = checkNotNull(host.actions())
+            host.request("q", question = true, deadline = true)
+            val ticket = pending(actions, "q")
+            for (confirmed in listOf(false, true)) {
+                val attempt = async(start = CoroutineStart.UNDISPATCHED) { actions.holdQuestion(ticket) }
+                val request = host.take("userQuestions/holdTimeout")
+                assertFalse(actions.holdQuestion(ticket))
+                val args = host.reply(request, confirmed)
+                assertEquals("s", args.getString("agentId"))
+                assertEquals("deadline-1", args.getString("id"))
+                assertEquals(confirmed, attempt.await())
+                assertSame(ticket, actions.pending.value.single())
+            }
+            assertFalse(actions.holdQuestion(ticket))
+            host.cancel("q")
+            withTimeout(5_000) { actions.pending.first { it.isEmpty() } }
+            assertFalse(actions.holdQuestion(ticket))
             assertEquals(3, host.server.requestCount)
         }
     }

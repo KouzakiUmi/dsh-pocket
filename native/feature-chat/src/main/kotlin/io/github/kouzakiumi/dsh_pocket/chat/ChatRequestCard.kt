@@ -91,6 +91,7 @@ fun ChatRequestCard(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     passLabel: String = strings.commonLater,
+    onQuestionEdit: () -> Unit = {},
 ) {
     val currentOnRespond by rememberUpdatedState(onRespond)
     key(request) {
@@ -105,6 +106,7 @@ fun ChatRequestCard(
             )
             is UserQuestionRequestedEvent -> QuestionRequestCardBody(
                 identityKey = request,
+                onEdit = onQuestionEdit,
                 request = event.request,
                 strings = strings,
                 enabled = enabled,
@@ -251,6 +253,7 @@ private fun ApprovalRequestCardBody(
 @Composable
 private fun QuestionRequestCardBody(
     identityKey: PendingHostRequest,
+    onEdit: () -> Unit,
     request: UserQuestionRequest,
     strings: L10n,
     enabled: Boolean,
@@ -309,6 +312,7 @@ private fun QuestionRequestCardBody(
                     enabled = enabled,
                     strings = strings,
                     onUpdate = { next ->
+                        if (enabled && next != draft) onEdit()
                         drafts = drafts.toMutableList().also { list ->
                             if (qIndex in list.indices) list[qIndex] = next
                         }
