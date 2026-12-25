@@ -1,0 +1,183 @@
+package io.github.kouzakiumi.dsh_pocket.chat
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import io.github.kouzakiumi.dsh_pocket.core.protocol.PromptImage
+import java.io.ByteArrayOutputStream
+import java.util.Base64
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+class ChatImageInputTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val read = mutableListOf<Uri>()
+    private var failures = 0
+
+    private fun uri(name: String) = Uri.parse("content://test.images/$name")
+
+    private fun loaded(name: String, byteCount: Int = 3) =
+        LoadedChatImage(PromptImage("image/png", "AQID", name), byteCount, null)
+
+    private fun input(loader: ChatImageLoader = ChatImageLoader { loaded(record(it)) }) =
+        compose.runOnUiThread {
+            ChatImageInput("session", loader).also { it.onFailure = { failures++ } }
+        }
+
+    private fun record(uri: Uri): String {
+        synchronized(read) { read.add(uri) }
+        return uri.lastPathSegment!!
+    }
+
+    private fun ui(block: () -> Unit) = compose.runOnUiThread(block)
+    private fun settle(input: ChatImageInput) = compose.waitUntil(5_000) { !input.busy }
+    private fun names(input: ChatImageInput) = compose.runOnUiThread { input.attachments.map { it.name } }
+
+    @Test fun onlyContentUrisAreRead() {
+        val input = input()
+        ui {
+            input.receive(
+                listOf(
+                    Uri.parse("file:///data/secret.png"),
+                    Uri.parse("https://example.test/a.png"),
+                    uri("ok"),
+                ),
+            )
+        }
+        settle(input)
+        assertEquals(listOf(uri("ok")), synchronized(read) { read.toList() })
+        assertEquals(listOf("ok"), names(input))
+        assertEquals(1, compose.runOnUiThread { failures })
+    }
+
+    @Test fun countIsLimitedAndImagesStayParallel() {
+        val input = input()
+        ui { input.receive(List(MaxChatImages + 2) { uri("$it") }) }
+        settle(input)
+        assertEquals(List(MaxChatImages) { "$it" }, names(input))
+        ui {
+            assertEquals(input.attachments.map { it.name }, input.images.map { it.name })
+            input.remove(input.attachments.first().id)
+            assertEquals("1", input.images.first().name)
+            assertEquals(MaxChatImages - 1, input.images.size)
+            input.clear()
+            assertTrue(input.attachments.isEmpty() && input.images.isEmpty())
+        }
+        assertEquals(1, compose.runOnUiThread { failures })
+    }
+
+    @Test fun totalBytesAreLimited() {
+        val input = input { loaded(record(it), MaxChatImageBytes) }
+        ui { input.receive(listOf(uri("a"), uri("b"))) }
+        settle(input)
+        assertEquals(listOf("a"), names(input))
+        assertEquals(1, compose.runOnUiThread { failures })
+    }
+
+    @Test fun aFailingReadIsReportedOnce() {
+        val input = input { if (it.lastPathSegment == "ok") loaded("ok") else error("unreadable") }
+        ui { input.receive(listOf(uri("a"), uri("ok"), uri("b"))) }
+        settle(input)
+        assertEquals(listOf("ok"), names(input))
+        assertEquals(1, compose.runOnUiThread { failures })
+    }
+
+    @Test fun lateReadAfterClearIsDropped() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val input = input {
+            if (it.lastPathSegment == "slow") {
+                started.countDown()
+                release.await(5, TimeUnit.SECONDS)
+            }
+            loaded(it.lastPathSegment!!)
+        }
+        ui { input.receive(listOf(uri("slow"))) }
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        ui { input.clear() }
+        ui { input.receive(listOf(uri("next"))) }
+        // A stuck read does not hold back the next pick.
+        settle(input)
+        release.countDown()
+        compose.waitForIdle()
+        assertEquals(listOf("next"), names(input))
+    }
+
+    @Test fun anotherSessionNeverReceivesTheOldRead() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val holder = ChatImageHolder()
+        val slow = ChatImageLoader {
+            started.countDown()
+            release.await(5, TimeUnit.SECONDS)
+            loaded("late")
+        }
+        val first = compose.runOnUiThread { holder.forSession("a") { ChatImageInput("a", slow) } }
+        ui { first.receive(listOf(uri("a"))) }
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        val second = compose.runOnUiThread { holder.forSession("b") { ChatImageInput("b", slow) } }
+        release.countDown()
+        compose.waitForIdle()
+        assertNotSame(first, second)
+        ui {
+            assertSame(second, holder.forSession("b") { error("must be kept") })
+            first.receive(listOf(uri("again")))
+            assertTrue(first.attachments.isEmpty() && second.attachments.isEmpty())
+        }
+    }
+
+    @Test fun composableResetsWhenTheSessionKeyChanges() {
+        var key by mutableStateOf("a")
+        lateinit var input: ChatImageInput
+        compose.setContent { input = rememberChatImageInput(key) { failures++ } }
+        val first = compose.runOnIdle { input }
+        ui { first.receive(listOf(Uri.parse("file:///nope"))) }
+        settle(first)
+        compose.runOnIdle {
+            assertEquals(1, failures)
+            key = "b"
+        }
+        compose.runOnIdle {
+            assertNotSame(first, input)
+            assertEquals("b", input.sessionKey)
+        }
+    }
+
+    private fun encoded(width: Int, height: Int, format: Bitmap.CompressFormat): ByteArray {
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        return ByteArrayOutputStream().also { bitmap.compress(format, 90, it) }.toByteArray()
+    }
+
+    private fun sentBytes(image: LoadedChatImage) = Base64.getDecoder().decode(image.image.base64Data)
+
+    @Test fun smallImagesGoUnchangedAndLargeOnesShrink() {
+        val small = encoded(40, 20, Bitmap.CompressFormat.PNG)
+        val kept = prepareChatImage(small, "shot.png")!!
+        assertArrayEquals(small, sentBytes(kept))
+        assertEquals("image/png", kept.image.mediaType)
+
+        val shrunk = prepareChatImage(encoded(4000, 1000, Bitmap.CompressFormat.JPEG), "photo.jpg")!!
+        val bytes = sentBytes(shrunk)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        assertEquals(MaxChatImageSide, bounds.outWidth)
+        assertEquals(640, bounds.outHeight)
+        assertEquals(bytes.size, shrunk.byteCount)
+
+        assertNull(prepareChatImage("not an image".toByteArray(), "a.png"))
+    }
+}
