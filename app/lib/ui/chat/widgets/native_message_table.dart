@@ -99,13 +99,14 @@ Widget? _messageTable(
       widths[col] = math.max(widths[col], width);
       final parts = _messageParts(painter, text, math.max(1.0, limit - 16));
       painter.dispose();
+      final _MessageRun run = (text: text, spans: document.spans, links: document.links);
       for (final (n, part) in parts.indexed) {
         if (n == slices.length) {
           slices.add(List.filled(count, _emptyRun));
           heights.add(0);
         }
         heights[n] = math.max(heights[n], part.height + 16);
-        slices[n][col] = _messageRun(document, text, part);
+        slices[n][col] = _messageRun(run, part);
       }
     }
     for (final (n, cells) in slices.indexed) {

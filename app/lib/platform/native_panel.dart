@@ -21,21 +21,19 @@ import '../l10n/l10n.dart';
 /// those copies and for the native view's own decoded representation.
 const defaultMaxNativePanelPayloadBytes = 1024 * 1024;
 
-/// Iterative, early-stop estimate of a StandardMessageCodec value. It counts
-/// UTF-16 strings and typed-data bytes, plus fixed container/scalar overhead.
-/// It is deliberately conservative rather than byte-exact: unsupported values
-/// and pathological depth/container counts are treated as over budget.
+/// Estimate a StandardMessageCodec value without queuing a work item for every
+/// span, link or table cell. Only the current path (at most 64 levels) is live.
 int nativePayloadBytes(Object? value, {int limit = 1 << 30}) {
-  final pending = <(Object?, int)>[(value, 0)];
+  if (value is String) return 8 + value.length * 2;
   var bytes = 0;
   var visits = 0;
-  while (pending.isNotEmpty) {
-    final (item, depth) = pending.removeLast();
-    if (++visits > 100000 || depth > 64) return bytes > limit ? bytes : limit + 1;
+  bool take(Object? item, int depth) {
+    if (++visits > 100000 || depth > 64) {
+      bytes = limit + 1;
+      return false;
+    }
     switch (item) {
-      case null:
-        bytes += 1;
-      case bool():
+      case null || bool():
         bytes += 1;
       case num():
         bytes += 8;
@@ -47,24 +45,23 @@ int nativePayloadBytes(Object? value, {int limit = 1 << 30}) {
         bytes += 8 + item.lengthInBytes;
       case Map():
         bytes += 16 + item.length * 16;
-        if (bytes > limit) return bytes;
+        if (bytes > limit) return false;
         for (final entry in item.entries) {
-          pending.add((entry.key, depth + 1));
-          pending.add((entry.value, depth + 1));
-          if (pending.length > 100000) return limit + 1;
+          if (!take(entry.key, depth + 1) || !take(entry.value, depth + 1)) return false;
         }
       case List():
         bytes += 16 + item.length * 8;
-        if (bytes > limit) return bytes;
+        if (bytes > limit) return false;
         for (final element in item) {
-          pending.add((element, depth + 1));
-          if (pending.length > 100000) return limit + 1;
+          if (!take(element, depth + 1)) return false;
         }
       default:
         bytes += 64;
     }
-    if (bytes > limit) return bytes;
+    return bytes <= limit;
   }
+
+  take(value, 0);
   return bytes;
 }
 

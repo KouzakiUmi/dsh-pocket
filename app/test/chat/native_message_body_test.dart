@@ -791,7 +791,8 @@ $$x^2$$
     usePhoneView(tester);
     tallView(tester);
     final label = '🙂单元格' * 500;
-    await rich(tester, '|甲|乙|\n|---|---|\n|[**$label**](https://example.com/a)|同一行|\n\n> [!TIP]\n> $label');
+    final linked = '[**$label**](https://example.com/a)';
+    await rich(tester, '|甲|乙|\n|---|---|\n|$linked|同一行|\n\n> [!TIP]\n> $linked');
     final chunks = [for (final channel in channels[_table]!) models[channel]!];
     expect(chunks.length, greaterThan(1));
     final parts = [
@@ -800,18 +801,19 @@ $$x^2$$
           if (row['header'] == false) row['cells'][0] as Map,
     ];
     expect(parts.map((c) => c['text']).join(), label);
-    for (final cell in parts) {
+    final alerts = [for (final channel in channels[_alert]!) models[channel]!];
+    expect(alerts.length, greaterThan(1));
+    expect(alerts.where((e) => e['header'] == true), hasLength(1));
+    expect(alerts.map((e) => e['text']).join(), label);
+    for (final cell in [...parts, ...alerts]) {
       final text = cell['text'] as String;
       expect(text.runes, isNot(contains(0xfffd)));
       expect(cell['links'], [
         {'start': 0, 'end': text.length},
       ]);
-      expect(cell['spans'].first['bold'], true);
+      final spans = cell['spans'] as List;
+      expect(spans.any((span) => span['bold'] == true && span['start'] == 0 && span['end'] == text.length), isTrue);
     }
-    final alerts = [for (final channel in channels[_alert]!) models[channel]!];
-    expect(alerts.length, greaterThan(1));
-    expect(alerts.where((e) => e['header'] == true), hasLength(1));
-    expect(alerts.map((e) => e['text']).join(), label);
   });
 
   testWidgets('display math sends vector glyphs, rules and text, and reuses settled geometry', (tester) async {

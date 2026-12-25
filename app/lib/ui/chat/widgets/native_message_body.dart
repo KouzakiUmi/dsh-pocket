@@ -129,6 +129,18 @@ bool _standaloneImage(MdNode node) => switch (node) {
   _ => false,
 };
 
+// Don't split a whole code block into temporary strings just to check line length.
+bool _hasOversizedCodeLine(String text) {
+  const limit = 64 * 1024;
+  var start = 0;
+  while (text.length - start > limit) {
+    final end = text.indexOf('\n', start);
+    if (end < 0 || end - start > limit) return true;
+    start = end + 1;
+  }
+  return false;
+}
+
 Widget? _replyBlocks(BuildContext context, MessageSelection message, List<MdNode> nodes, TextStyle body) {
   final theme = DshThemeStyle.of(context);
   final colors = Theme.of(context).colorScheme;
@@ -142,8 +154,7 @@ Widget? _replyBlocks(BuildContext context, MessageSelection message, List<MdNode
     var style = body;
     switch (node) {
       case MdCodeBlock():
-        if (node.code.split('\n').any((line) => line.length > 64 * 1024) ||
-            !nativePayloadFits(node.code, defaultMaxNativePanelPayloadBytes)) {
+        if (!nativePayloadFits(node.code, defaultMaxNativePanelPayloadBytes) || _hasOversizedCodeLine(node.code)) {
           return null;
         }
         blocks.add(MarkdownBody.replyFence(context, node, live: message.live));
@@ -161,7 +172,12 @@ Widget? _replyBlocks(BuildContext context, MessageSelection message, List<MdNode
                 color: DshColors.of(context).textTertiary,
                 height: 1.55,
               );
-              return _nativeText(context, message, source, mono, live: false, multiple: true);
+              // The formula source is built later, outside the reply's budget guard.
+              try {
+                return _nativeText(context, message, source, mono, live: false, multiple: true);
+              } on _NativePayloadTooLarge {
+                return LongTextWell(text: node.tex, style: mono, title: 'LaTeX', maxHeight: 240);
+              }
             },
           ),
         );
@@ -318,8 +334,11 @@ Widget _nativeText(
     if (code != null) ..._codeFields(context, code),
     if (alert != null) ..._alertFields(context, alert),
   };
-  final fullRun = _messageRun(document, text, (start: 0, end: text.length, height: 0));
-  if (!nativePayloadFits({...fields, ...fullRun.model}, defaultMaxNativePanelPayloadBytes)) {
+  final _MessageRun fullRun = (text: text, spans: document.spans, links: document.links);
+  final fullFields = {...fields, ...fullRun.model};
+  if (!nativePayloadFits(fullFields, defaultMaxNativePanelPayloadBytes)) {
+    // The raw prompt may fit by itself but not with its model fields.
+    if (prompt) return message;
     throw _NativePayloadTooLarge();
   }
   return LayoutBuilder(
@@ -363,10 +382,6 @@ Widget _nativeText(
       final width = !prompt ? maxWidth : math.min(maxWidth, (layout.shrink + allowance).ceilToDouble());
       final parts = layout.parts;
       final last = parts.length - 1;
-      final runs = <_MessageRun>[];
-      for (final part in parts) {
-        runs.add(_messageRun(document, text, part));
-      }
       return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -385,23 +400,29 @@ Widget _nativeText(
                       : index == 0
                       ? 60
                       : 24),
-              builder: (height, onMeasuredHeight, onSelection) => _InlineMessage(
-                width: width,
-                message: message,
-                run: runs[index],
-                split: multiple || parts.length > 1,
-                markdown: !prompt,
-                live: live && index == last,
-                fields: fields,
-                code: code,
-                alert: alert != null,
-                first: index == 0,
-                style: style,
-                initialHeight: height,
-                onMeasuredHeight: onMeasuredHeight,
-                onSelection: onSelection,
-                font: font,
-              ),
+              builder: (height, onMeasuredHeight, onSelection) {
+                // Offscreen placeholders need geometry only. Copy text and clip
+                // UTF-16 ranges when this part actually mounts, not at layout.
+                final whole = part.start == 0 && part.end == text.length;
+                final run = whole ? fullRun : _messageRun(fullRun, part);
+                return _InlineMessage(
+                  width: width,
+                  message: message,
+                  run: run,
+                  split: multiple || parts.length > 1,
+                  markdown: !prompt,
+                  live: live && index == last,
+                  fields: whole ? fullFields : {...fields, ...run.model},
+                  code: code,
+                  alert: alert != null,
+                  first: index == 0,
+                  style: style,
+                  initialHeight: height,
+                  onMeasuredHeight: onMeasuredHeight,
+                  onSelection: onSelection,
+                  font: font,
+                );
+              },
             ),
         ],
       );
@@ -559,9 +580,13 @@ List<_MessagePart> _messageParts(TextPainter painter, String text, double limit)
     final position = painter.getPositionForOffset(Offset(line.left, y + line.height / 2));
     var next = painter.getLineBoundary(position).start;
     if (next <= start || next >= text.length) continue;
-    final paragraph = text.lastIndexOf('\n\n', next - 1);
-    if (paragraph > start + (next - start) * .65 && paragraph + 2 <= next) {
-      next = paragraph + 2;
+    // Only the final 35% of the current part is eligible. A lastIndexOf
+    // from every cut would rescan all earlier parts of a single long paragraph.
+    final threshold = start + (next - start) * .65;
+    for (var at = next - 1; at > threshold; at--) {
+      if (text.codeUnitAt(at) != 10 || text.codeUnitAt(at + 1) != 10) continue;
+      if (at + 2 <= next) next = at + 2;
+      break;
     }
     final end = text.codeUnitAt(next - 1) == 10 ? next - 1 : next;
     if (end <= start) continue;
@@ -589,14 +614,12 @@ extension on _MessageRun {
 
 const _MessageRun _emptyRun = (text: '', spans: [], links: []);
 
-_MessageRun _messageRun(NativeMessageDocument document, String text, _MessagePart part) {
-  if (part.start == 0 && part.end == text.length) {
-    return (text: text, spans: document.spans, links: document.links);
-  }
+_MessageRun _messageRun(_MessageRun source, _MessagePart part) {
+  if (part.start == 0 && part.end == source.text.length) return source;
   return (
-    text: text.substring(part.start, part.end),
+    text: source.text.substring(part.start, part.end),
     spans: [
-      for (final span in document.spans)
+      for (final span in source.spans)
         if ((span['end'] as int) > part.start && (span['start'] as int) < part.end)
           {
             ...span,
@@ -605,7 +628,7 @@ _MessageRun _messageRun(NativeMessageDocument document, String text, _MessagePar
           },
     ],
     links: [
-      for (final link in document.links)
+      for (final link in source.links)
         if (link.end > part.start && link.start < part.end)
           (start: math.max(0, link.start - part.start), end: math.min(part.end, link.end) - part.start, url: link.url),
     ],
@@ -782,7 +805,6 @@ class _InlineMessageState extends ConsumerState<_InlineMessage> with AutomaticKe
     final model = _renderModel({
       ...widget.fields,
       if (code != null || widget.alert) 'header': widget.first,
-      if (table == null) ...widget.run.model,
       'size': style.fontSize ?? 16.0,
       'lineHeight': style.height ?? 1.5,
       'letterSpacing': style.letterSpacing ?? 0.0,
