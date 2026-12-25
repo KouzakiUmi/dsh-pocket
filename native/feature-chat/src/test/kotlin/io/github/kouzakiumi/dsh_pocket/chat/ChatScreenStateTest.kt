@@ -68,6 +68,12 @@ class ChatScreenStateTest {
     fun buildChatTimelineLabelsCoversEveryToolStatusAndLocale() {
         for (locale in L10nLocale.entries) {
             val labels = buildChatTimelineLabels(L10n.of(locale))
+            assertTrue(labels.fullText.isNotBlank())
+            assertTrue(labels.close.isNotBlank())
+            assertTrue(labels.markdown.copy.isNotBlank())
+            assertTrue(labels.markdown.wrap.isNotBlank())
+            assertTrue(labels.markdown.unwrap.isNotBlank())
+            assertTrue(MarkdownAlertKind.entries.all { labels.markdown.alertTitle(it).isNotBlank() })
             assertTrue(labels.fork.isNotBlank())
             assertTrue(labels.edit.isNotBlank())
             assertTrue(labels.quote.isNotBlank())

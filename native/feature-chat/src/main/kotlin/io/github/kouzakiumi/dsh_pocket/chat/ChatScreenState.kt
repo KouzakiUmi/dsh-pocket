@@ -1,6 +1,15 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.botsFullText
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClose
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatWrapLines
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatUnwrapLines
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAlertNote
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAlertTip
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAlertWarning
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAlertImportant
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAlertCaution
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityStepProcessing
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityStepSuccess
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityTools
@@ -145,6 +154,19 @@ fun buildChatTimelineLabels(strings: L10n): ChatTimelineLabels = ChatTimelineLab
     streaming = strings.chatGenerating,
     expand = strings.chatDockSpread,
     collapse = strings.agentPlanReviewCollapse,
+    fullText = strings.botsFullText,
+    close = strings.commonClose,
+    markdown = ChatMarkdownLabels.fromL10n(
+        strings, wrap = strings.chatWrapLines, unwrap = strings.chatUnwrapLines,
+        imageFallback = strings.chatImage,
+        alertTitles = mapOf(
+            MarkdownAlertKind.NOTE to strings.chatAlertNote,
+            MarkdownAlertKind.TIP to strings.chatAlertTip,
+            MarkdownAlertKind.IMPORTANT to strings.chatAlertImportant,
+            MarkdownAlertKind.WARNING to strings.chatAlertWarning,
+            MarkdownAlertKind.CAUTION to strings.chatAlertCaution,
+        ),
+    ),
     toolStatus = mapOf(
         ToolStatus.STREAMING to strings.chatGenerating,
         ToolStatus.RUNNING to strings.chatToolRunning,

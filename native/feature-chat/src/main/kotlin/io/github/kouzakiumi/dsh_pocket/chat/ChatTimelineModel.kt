@@ -22,14 +22,16 @@ data class ChatTimelineScrollDecision(
  */
 fun chatTimelineKeys(items: List<ChatItem>): List<String> {
     val used = HashSet<String>()
+    val lastSuffix = HashMap<String, Int>()
     return items.map { item ->
         val base = item.key
         var candidate = base
-        var occurrence = 1
+        var occurrence = lastSuffix[base] ?: 1
         while (!used.add(candidate)) {
             occurrence += 1
             candidate = "$base#$occurrence"
         }
+        if (occurrence > 1) lastSuffix[base] = occurrence
         candidate
     }
 }

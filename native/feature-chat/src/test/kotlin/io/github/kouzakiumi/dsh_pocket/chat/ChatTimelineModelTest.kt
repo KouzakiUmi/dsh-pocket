@@ -13,6 +13,34 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatTimelineModelTest {
+    @Test fun lazyMessageChunksPreserveTextAtUtf16AndCrLfBoundaries() {
+        val text = "a".repeat(1023) + "🧭" + "b".repeat(1022) + "\r\n" + "尾".repeat(1_100_000)
+        assertTrue(needsMessageReader(text))
+        assertTrue(needsMessageReader("line\n".repeat(257)))
+        assertFalse(needsMessageReader("short answer"))
+        val chunks = MessageChunks(text)
+        val rebuilt = buildString {
+            repeat(chunks.size) { index ->
+                val part = chunks[index]
+                assertTrue(part.length in 1..1025)
+                assertFalse(part.first().isLowSurrogate())
+                assertFalse(part.last().isHighSurrogate())
+                assertFalse(part.endsWith("\r"))
+                append(part)
+            }
+        }
+        assertEquals(text, rebuilt)
+        assertEquals(0, MessageChunks("").size)
+    }
+
+    @Test fun duplicateKeysDoNotCollideWithProtocolKeysThatLookLikeSuffixes() {
+        val item = AssistantChatItem(id = "a", text = "answer", reasoning = "", rowKey = "row")
+        val reserved = AssistantChatItem(id = "b", text = "b", reasoning = "", rowKey = "row#2")
+        val keys = chatTimelineKeys(listOf(item, reserved) + List(2_000) { item })
+        assertEquals(2_002, keys.toSet().size)
+        assertEquals(keys, chatTimelineKeys(listOf(item, reserved) + List(2_000) { item }))
+    }
+
     @Test fun stableKeysAreUniqueAndRepeatable() {
         val items = listOf(
             UserChatItem(seq = 1, time = 0, text = "one", images = emptyList(), files = emptyList()),

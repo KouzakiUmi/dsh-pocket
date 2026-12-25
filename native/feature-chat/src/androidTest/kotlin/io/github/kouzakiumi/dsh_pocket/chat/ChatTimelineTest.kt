@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
@@ -32,6 +33,33 @@ import org.junit.Test
 class ChatTimelineTest {
     @get:Rule
     val rule = createComposeRule()
+
+    @Test fun longHistoryKeepsOnlyVisibleRowsAndOpensTheLastChunkBeyondOneMiB() {
+        val text = "a".repeat(1024 * 1025) + "final marker"
+        val rows = (1..2000).map { index ->
+            UserChatItem(seq = index, time = 0, text = "row $index", images = emptyList(), files = emptyList())
+        } + AssistantChatItem(id = "long", text = text, reasoning = "", seq = 2001)
+        lateinit var timeline: ChatTimelineState
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                timeline = rememberChatTimelineState()
+                ChatTimeline(items = rows, labels = labels(), state = timeline)
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("message-show-full").performScrollTo().performClick()
+        rule.onNodeWithTag("message-full-text").performScrollToIndex(1025)
+        rule.onNodeWithText("final marker").assertIsDisplayed()
+        rule.onNodeWithTag("message-close").performClick()
+        rule.onNodeWithTag(TIMELINE_TAG).performScrollToIndex(1000)
+        rule.onNodeWithText("row 1001").assertIsDisplayed()
+        rule.onNodeWithTag(TIMELINE_TAG).performScrollToIndex(0)
+        rule.onNodeWithText("row 1").assertIsDisplayed()
+        rule.runOnIdle {
+            assertEquals(2001, timeline.listState.layoutInfo.totalItemsCount)
+            assertTrue(timeline.listState.layoutInfo.visibleItemsInfo.size < 100)
+        }
+    }
 
     @Test fun rendersMessageTypesAndInvokesCallbacks() {
         var edits = 0

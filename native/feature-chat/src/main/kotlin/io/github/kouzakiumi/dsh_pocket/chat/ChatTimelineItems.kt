@@ -127,11 +127,13 @@ private fun UserMessage(
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (item.text.isNotEmpty()) {
-                SelectionContainer {
-                    Text(
-                        text = item.text,
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
+                BoundedMessage(item.text, labels) {
+                    SelectionContainer {
+                        Text(
+                            text = item.text,
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                    }
                 }
             }
             if (item.images.isNotEmpty()) {
@@ -217,13 +219,16 @@ private fun AssistantMessage(
                 border = DshThemeTokens.style.assistantBorder?.let { androidx.compose.foundation.BorderStroke(1.dp, it) },
             ) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ChatMarkdown(
-                        text = item.text,
-                        modifier = Modifier.fillMaxWidth(),
-                        onLink = onLink,
-                        onImage = onImage,
-                        useReadingFont = true,
-                    )
+                    BoundedMessage(item.text, labels) {
+                        ChatMarkdown(
+                            labels = labels.markdown,
+                            text = item.text,
+                            modifier = Modifier.fillMaxWidth(),
+                            onLink = onLink,
+                            onImage = onImage,
+                            useReadingFont = true,
+                        )
+                    }
                     if (onFork != null && item.seq != null || onQuote != null) {
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             if (onFork != null && item.seq != null) {
@@ -291,14 +296,17 @@ private fun ProcessCard(
                 }
             }
             if (content.isNotBlank() && (expanded || streaming)) {
-                ChatMarkdown(
-                    text = content,
-                    modifier = Modifier.fillMaxWidth(),
-                    onLink = onLink,
-                    onImage = onImage,
-                    secondary = true,
-                    useReadingFont = true,
-                )
+                BoundedMessage(content, labels) {
+                    ChatMarkdown(
+                        labels = labels.markdown,
+                        text = content,
+                        modifier = Modifier.fillMaxWidth(),
+                        onLink = onLink,
+                        onImage = onImage,
+                        secondary = true,
+                        useReadingFont = true,
+                    )
+                }
             }
         }
     }
@@ -378,11 +386,13 @@ private fun ToolMessage(
             }
             if (expanded) {
                 if (item.arguments.isNotBlank()) {
-                    Text(
-                        text = item.arguments,
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    BoundedMessage(item.arguments, labels) {
+                        Text(
+                            text = item.arguments,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 item.resultParts.filterIsInstance<ImagePart>().forEach { part ->
                     ImageAttachmentTile(
@@ -400,13 +410,16 @@ private fun ToolMessage(
                     )
                 }
                 if (item.resultText.isNotBlank()) {
-                    ChatMarkdown(
-                        text = item.resultText,
-                        modifier = Modifier.fillMaxWidth(),
-                        onLink = onLink,
-                        onImage = onImage,
-                        useReadingFont = true,
-                    )
+                    BoundedMessage(item.resultText, labels) {
+                        ChatMarkdown(
+                            labels = labels.markdown,
+                            text = item.resultText,
+                            modifier = Modifier.fillMaxWidth(),
+                            onLink = onLink,
+                            onImage = onImage,
+                            useReadingFont = true,
+                        )
+                    }
                 }
                 item.failure?.let { failure ->
                     Text(
@@ -450,13 +463,17 @@ private fun NoticeMessage(
                 )
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(text = item.text, style = MaterialTheme.typography.bodyMedium)
+                BoundedMessage(item.text, labels) {
+                    Text(text = item.text, style = MaterialTheme.typography.bodyMedium)
+                }
                 item.details?.takeIf { it.isNotBlank() }?.let { details ->
-                    Text(
-                        text = details,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    BoundedMessage(details, labels) {
+                        Text(
+                            text = details,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }

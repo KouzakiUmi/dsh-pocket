@@ -49,6 +49,9 @@ data class ChatTimelineLabels(
     val expand: String,
     val collapse: String,
     val toolStatus: Map<ToolStatus, String>,
+    val markdown: ChatMarkdownLabels = ChatMarkdownLabels(),
+    val fullText: String = expand,
+    val close: String = collapse,
 )
 
 /**
