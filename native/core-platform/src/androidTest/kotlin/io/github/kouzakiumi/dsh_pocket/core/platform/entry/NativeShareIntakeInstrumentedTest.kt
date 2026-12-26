@@ -123,6 +123,11 @@ class NativeShareIntakeInstrumentedTest {
         assertEquals(IncomingShare("", emptyList(), 4), NativeShareIntake.read(source, share(*blocked.toTypedArray())))
         for (uri in blocked) assertNull(NativeShareIntake.readFile(source, uri, Int.MAX_VALUE))
         assertEquals(0, source.opened)
+        assertNull(NativeShareIntake.readFile(source, document, 4, shareCode = true))
+        assertNull(NativeShareIntake.readFile(source, blocked[1], 3, shareCode = true))
+        assertArrayEquals(source.bytes, NativeShareIntake.readFile(source, blocked[2], 4, shareCode = true)?.bytes)
+        source.revokeOnQuery = true
+        assertNull(NativeShareIntake.readFile(source, blocked[1], 4, shareCode = true))
     }
 
     @Test fun confirmedReadsRecheckAccessSanitizeNamesAndCloseStreamsEvenWhenSizeWasUnderstated() = runBlocking {

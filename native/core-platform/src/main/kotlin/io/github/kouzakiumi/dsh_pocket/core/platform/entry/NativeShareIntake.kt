@@ -33,6 +33,10 @@ object NativeShareIntake {
     suspend fun readFile(context: Context, uri: Uri, maxBytes: Int): IncomingShareFile? =
         readFile(AndroidShareSource(context), uri, maxBytes)
 
+    /** A .dshgo is only for the confirmed replay/import preview, never the composer. */
+    suspend fun readShareFile(context: Context, uri: Uri, maxBytes: Int): IncomingShareFile? =
+        readFile(AndroidShareSource(context), uri, minOf(maxBytes, 4 * 1024 * 1024), shareCode = true)
+
     internal suspend fun read(source: ShareSource, intent: Intent): IncomingShare? = withContext(Dispatchers.IO) {
         if ((intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) ||
             intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return@withContext null
@@ -56,11 +60,11 @@ object NativeShareIntake {
         else IncomingShare(parts.text, images, parts.skipped, files)
     }
 
-    internal suspend fun readFile(source: ShareSource, uri: Uri, maxBytes: Int): IncomingShareFile? =
+    internal suspend fun readFile(source: ShareSource, uri: Uri, maxBytes: Int, shareCode: Boolean = false): IncomingShareFile? =
         withContext(Dispatchers.IO) {
             if (maxBytes <= 0) return@withContext null
             safely {
-                val entry = source.inspect(uri.toString(), null) ?: return@safely null
+                val entry = source.inspect(uri.toString(), null, shareCode) ?: return@safely null
                 if (entry.size != null && entry.size > maxBytes) return@safely null
                 currentCoroutineContext().ensureActive()
                 // A grant may have been revoked during the metadata query.
@@ -75,23 +79,23 @@ object NativeShareIntake {
         val isImage get() = mime?.startsWith("image/") == true
     }
 
-    private fun ShareSource.inspect(raw: String, intentType: String?): Entry? {
+    private fun ShareSource.inspect(raw: String, intentType: String?, shareCode: Boolean = false): Entry? {
         // Never pass the original Parcelable's possibly inconsistent decoded fields to a provider.
         val authority = NativeShareRules.externalAuthority(raw, packageName) ?: return null
         val uri = Uri.parse(raw)
         if (uri.encodedAuthority != authority || !hasReadGrant(uri) || !isExternalProvider(authority)) return null
         val fallback = NativeShareRules.mime(intentType)
-        if (NativeShareRules.isShareCode(uri.lastPathSegment, fallback)) return null
+        if (!shareCode && NativeShareRules.isShareCode(uri.lastPathSegment, fallback)) return null
         val info = describe(uri)
         if (info.size != null && info.size > NativeShareRules.MaxFileBytes) return null
         if (info.name != null && info.name.length > 4096) return null
         val type = NativeShareRules.mime(info.mime)
-        if (NativeShareRules.isShareCode(info.name, type)) return null
+        if (NativeShareRules.isShareCode(info.name ?: uri.lastPathSegment, type) != shareCode) return null
         val name = NativeShareRules.safeName(info.name ?: uri.lastPathSegment.orEmpty())
         val extension = name.substringAfterLast('.', "").lowercase()
         val mime = type?.takeUnless { it == "application/octet-stream" }
             ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: fallback ?: type
-        if (NativeShareRules.isShareCode(name, mime)) return null
+        if (!shareCode && NativeShareRules.isShareCode(name, mime)) return null
         return Entry(uri, name, mime, info.size)
     }
 }
