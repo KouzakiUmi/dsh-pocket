@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.shell
 
 import android.app.Application
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -45,7 +46,6 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsValueRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.design.FontConfig
 import io.github.kouzakiumi.dsh_pocket.core.design.MonoFontChoice
-import io.github.kouzakiumi.dsh_pocket.core.design.ThemePack
 import io.github.kouzakiumi.dsh_pocket.core.design.UiFontChoice
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.entry.IncomingShare
@@ -126,9 +126,21 @@ internal class ShellModel(app: Application, private val saved: SavedStateHandle)
     val updates = PocketUpdates(app, store, viewModelScope)
     private val prefs = AppearancePrefs(store)
     private val choices = ShellPreferences(store, device)
-    private fun snapshot(): ShellConfiguration {
-        val appearance = prefs.snapshot()
-        return ShellConfiguration(appearance, choices.read(), shellAccent(getApplication<Application>(), appearance))
+    private val themes by lazy { LocalThemeLibrary(getApplication<Application>().filesDir) }
+
+    private fun snapshot(publishColor: Boolean = false): ShellConfiguration {
+        var appearance = prefs.snapshot()
+        val pack = themes.selected(appearance.themePackId)
+        val accent = shellAccent(getApplication<Application>(), appearance, pack)
+        if (publishColor) {
+            // Only a committed appearance change updates the notification accent.
+            val color = accent.seed.toArgb().toLong() and 0xffffffffL
+            if (color != appearance.notifyColor) {
+                check(prefs.setNotifyColor(color))
+                appearance = appearance.copy(notifyColor = color)
+            }
+        }
+        return ShellConfiguration(appearance, choices.read(), accent, pack)
     }
     private val load = MutableStateFlow<Result<ShellConfiguration>?>(null)
     val configuration = load.asStateFlow()
@@ -147,23 +159,25 @@ internal class ShellModel(app: Application, private val saved: SavedStateHandle)
 
     init { reload() }
 
-    fun save(write: AppearancePrefs.() -> Boolean) = persist {
-        if (!prefs.write()) return@persist false
-        // Publish only a committed accent. Theme previews never touch the shared store.
-        val changed = prefs.snapshot()
-        val color = shellAccent(getApplication<Application>(), changed).seed.toArgb().toLong() and 0xffffffffL
-        color == changed.notifyColor || prefs.setNotifyColor(color)
+    fun installedThemes() = themes.installed()
+
+    fun importTheme(uri: Uri) = save {
+        require(uri.scheme == "content")
+        val stream = checkNotNull(getApplication<Application>().contentResolver.openInputStream(uri))
+        setThemePack(stream.use(themes::install))
     }
+
+    fun save(write: AppearancePrefs.() -> Boolean) = persist(publishColor = true) { prefs.write() }
 
     fun change(write: ShellPreferences.() -> Boolean) = persist { choices.write() }
 
-    private fun persist(write: () -> Boolean) {
+    private fun persist(publishColor: Boolean = false, write: () -> Boolean) {
         if (getApplication<Application>() !is StandaloneChatHost || !writing.compareAndSet(false, true)) return
         failed.value = false
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 check(write())
-                load.value = Result.success(snapshot())
+                load.value = Result.success(snapshot(publishColor))
             } catch (_: Exception) {
                 failed.value = true
             } finally {
@@ -215,7 +229,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
     val mode = overrideMode?.let { Mode.parse(it) } ?: settings.themeMode
     val options = config.options
     val dark = mode == Mode.DARK || (mode == Mode.SYSTEM && systemDark)
-    val pack = ThemePack.builtInById(settings.themePackId)
+    val pack = config.pack
     DshTheme(
         darkTheme = dark,
         blurEnabled = options.blur,
@@ -285,7 +299,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                         }
                         if (standalone) item {
                             DshSettingsSection(title = strings.hubSettingsAppearance) {
-                                AppearanceChoices(model, settings, strings)
+                                AppearanceChoices(model, settings, pack, strings)
                                 DshSettingsRow(strings.wallpaperTitle, onClick = { openPage(ShellPage.Wallpaper) })
                                 DshSettingsRow(strings.launchScreenTitle, onClick = { openPage(ShellPage.LaunchScreen) })
                             if (model.launcherIcons != null) DshSettingsRow(strings.pluginsAppIcon,

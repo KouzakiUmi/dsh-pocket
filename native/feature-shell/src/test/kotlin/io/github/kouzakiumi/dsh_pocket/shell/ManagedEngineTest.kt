@@ -9,8 +9,12 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HttpWsCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.WorkspaceSnapshot
+import java.io.ByteArrayOutputStream
+import java.nio.file.Files
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -31,6 +35,34 @@ class ManagedTestApplication : Application(), StandaloneChatHost {
 class ManagedEngineTest {
     private val app get() = RuntimeEnvironment.getApplication()
     private val url = "http://127.0.0.1:2323"
+
+    @Test fun localThemeSelectionSurvivesUpgradeAndRejectsDuplicateImports() {
+        val files = Files.createTempDirectory("themes").toFile()
+        try {
+            val library = LocalThemeLibrary(files)
+            val folder = files.resolve("themes/user-paper").apply { check(mkdirs()) }
+            val manifest = folder.resolve("theme.json")
+            manifest.writeText("""{"schema":1,"id":"paper","name":"Personal"}""")
+            val restored = checkNotNull(library.selected("user-paper"))
+            assertEquals(folder.canonicalPath, restored.folderPath)
+            assertEquals("paper", restored.publicId)
+            assertNull(library.selected("user-../paper"))
+            val bytes = ByteArrayOutputStream()
+            ZipOutputStream(bytes).use {
+                it.putNextEntry(ZipEntry("wrapped/theme.json"))
+                it.write("""{"schema":1,"id":"other","name":"Other"}""".toByteArray())
+            }
+            val archive = bytes.toByteArray()
+            assertEquals("user-other", library.install(archive.inputStream()))
+            assertTrue(runCatching { library.install(archive.inputStream()) }.isFailure)
+            manifest.writeText("{}")
+            assertNull(library.selected("user-paper"))
+            assertEquals("user-other", library.installed().single().id)
+            assertEquals("paper", library.selected("paper")?.id)
+        } finally {
+            files.deleteRecursively()
+        }
+    }
 
     @Test fun interruptedTransferDoesNotRetireTheOldLoginOrAcceptItsLateCallback() {
         val model = ChatHostModel(app)
