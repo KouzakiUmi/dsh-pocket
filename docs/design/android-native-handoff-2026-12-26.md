@@ -1,5 +1,23 @@
 # DSH Pocket Android 原生重构交接 · 2026-12-26
 
+## 会话恢复与工作区偏好
+
+本地 `main` 从 `1f8bfcc0` 接续，独立壳的集成与补修在 `28951bcf`。远端 `main` 和正式版 2.3.23 仍为 `8245d304`，专用验证分支仍为 `334f0ef4`。本轮未推送、发布或安装。正式应用的入口、主聊天读取资格、发送和审批路径保持不变。
+
+手动登录本机引擎后，[主壳](../../native/feature-shell/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/shell/ChatHostModel.kt) 通过已认证的 [deviceHub/list](../../native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/core/protocol/DeviceHub.kt) 查询一次主机标识，超时为 3 秒。顶层 `hostId` 只用于区分偏好，不能证明主机身份或授予操作权限。工作区键为 `workspaces.local.engine-<hostId>`，上次会话保存在 `last_session_selection`，归属为 `local:engine-<hostId>`。手动登录不继承正式本机的 `local:local` 或未绑定主机的旧会话。主机不支持查询、超时或标识无效时，偏好仅在本次登录内有效。
+
+[会话恢复](../../native/feature-shell/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/shell/ChatViewState.kt) 等待当前登录的会话列表和工作区快照。只重新打开唯一匹配、非空、未归档的主会话。手动选择、改筛选、新建或从会话库打开会取消待恢复的选择。抽屉筛选与当前会话独立。工作区快照缺失时暂停展示列表和新建，等待 10 秒后提供只读重试，原订阅收到快照也能恢复。手动断开只清除主机和会话均匹配的选择，销毁页面保留选择。凭据、草稿、审批授权和待答请求均不写入偏好。
+
+| 来源与本地主线落点 | 交付与核对 |
+| --- | --- |
+| `refactor/view-prefs` 的 `3d7b7f9b` 经 `a38688f0` 合入 | [ChatViewPrefs](../../native/core-platform/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/core/platform/storage/ChatViewPrefs.kt) 复用 `fa1d48e2` 的 Flutter 存储适配器，按 `13f1f9e0` 的工作区、会话和设备接口核对读写。主线追加旧记录归属及多窗口清除保护 |
+| `refactor/workspace-view` 的 `e12a8455` 经 `e5211d5d` 合入 | [工作区面板](../../native/feature-chat/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/chat/WorkspaceManager.kt) 可在手机上置顶和分组。各组沿用主机顺序，会话置顶仍由主机管理。添加成功后记住最多四个父目录，点击最近目录才向主机请求该路径 |
+| `refactor/restore-tests` 的 `9901d41b` 经 `e9120e42` 合入 | [设备回环](../../native/smoke/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/smoke/NativeChatDeviceTest.kt) 覆盖两路数据的先后顺序、不同主机的同名会话、子代理、归档和筛选抢先生效。主线追加未就绪时禁止新建、无效工作区快照重试和原选择恢复 |
+
+手机只做轻量检查，重型验证交给 CI。已刷新并核对 66 个远端分支、原有 6 个本地分支和 4 个工作树，清理本轮已合入的三个临时分支及工作树。原有文档修改、参考树和两个 ukffv 工作树均保留。已核对 19 个 Kotlin 文件的语法、六种语言的文案键、回归接线和 `git diff --check`。新增 17 条 JVM 及 14 条设备用例，[报告校验](../../tooling/check_native_results.py) 现要求 67 个 JVM 和 31 个设备测试类。[工作流](../../.github/workflows/pocket.yml) 追加三份现有 Dart 恢复与工作区回归。
+
+**待 CI 验证**。上次运行 `51928083066` 的两项失败及本地修正见[登录恢复记录](#会话列表的登录恢复)。本轮设备用例从预置记录启动，尚需验证真实进程回收、重新登录、锁屏与覆盖升级。正式切换前还要核对生产主机归属、容器目录迁移时的旧路径和工作区别名，以及分享或深链先于恢复到达的情况。
+
 ## 工作区管理与会话置顶
 
 本轮按 [Phase 1 的接续顺序](android-native-phase-1.md) 推进独立壳的工作区读写和主壳交互。本地 `main` 从 `883e759b` 接续，集成和补修在 `b81eff6d`。远端 `main` 及正式版 2.3.23 仍为 `8245d304`，验证分支 `origin/ci/pocket-native-verify` 仍为 `334f0ef4`。未推送、发布或安装。正式应用入口、主聊天读取资格和发送审批路径保持不变。
