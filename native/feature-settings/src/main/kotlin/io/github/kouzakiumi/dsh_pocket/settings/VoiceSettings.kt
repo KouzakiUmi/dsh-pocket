@@ -68,7 +68,8 @@ fun VoiceSettings(
     var visible by remember { mutableStateOf(false) }
     var mode by remember { mutableStateOf<String?>(null) }
     var source by remember { mutableStateOf<String?>(null) }
-    var pause by remember { mutableStateOf("normal") }
+    var choices by remember { mutableStateOf(CallChoices()) }
+    var showBackdrop by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var revision by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
@@ -89,12 +90,12 @@ fun VoiceSettings(
         if (!visible || !owns()) return@LaunchedEffect
         try {
             val saved = withContext(Dispatchers.IO) {
-                Triple(prefs.string(INPUT_KEY) ?: "auto", prefs.string(OUTPUT_KEY), callPause(prefs.string(CALL_KEY)))
+                Triple(prefs.string(INPUT_KEY) ?: "auto", prefs.string(OUTPUT_KEY), CallChoices.parse(prefs.string(CALL_KEY)))
             }
             mode = saved.first
             source = voiceSource(saved.second)
             deepVoice = deepSeekVoice(saved.second)
-            pause = saved.third
+            choices = saved.third
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
@@ -194,7 +195,7 @@ fun VoiceSettings(
                 }
                 item("mode") {
                     DshSettingsSection(title = voiceModeSection) {
-                        for (choice in listOf("auto", "system", "engine", "deepseek")) {
+                        for (choice in listOf("auto", "deepseek", "system", "engine")) {
                             val title = when (choice) {
                                 "system" -> voiceModeSystem
                                 "deepseek" -> voiceModeDeepseek
@@ -205,7 +206,7 @@ fun VoiceSettings(
                                 "system" -> voiceModeSystemHint
                                 "deepseek" -> voiceModeDeepseekHint
                                 "engine" -> if (relay) voiceRemoteHint else voiceModeEngineHint
-                                else -> if (relay) voiceModeSystemHint else "$voiceModeSystem · $voiceModeEngine"
+                                else -> voiceModeAutoHint
                             }
                             VoiceChoice(title, detail, choice == mode, enabled && (choice != "engine" || catalog?.usable == true)) {
                                 save { check(prefs.putString(INPUT_KEY, choice)) }
@@ -249,21 +250,41 @@ fun VoiceSettings(
                     }
                 }
                 item("call") {
-                    DshSettingsSection(title = speechCallSection, footer = speechCallEndBackground) {
+                    DshSettingsSection(title = speechCallSection, footer = speechCallFooter) {
+                        DshSettingsSwitchRow(speechCallBargeIn, choices.bargeIn,
+                            { field(CALL_KEY, "bargeIn", JsonPrimitive(it)) }, subtitle = speechCallBargeInHint, enabled = enabled)
+                        DshSettingsSwitchRow(speechCallSpoken, choices.spoken,
+                            { field(CALL_KEY, "spoken", JsonPrimitive(it)) }, subtitle = speechCallSpokenHint, enabled = enabled)
+                        DshSettingsSwitchRow(speechCallSpeaker, choices.speaker,
+                            { field(CALL_KEY, "speaker", JsonPrimitive(it)) }, subtitle = speechCallSpeakerHint, enabled = enabled)
+                        DshSettingsSwitchRow(speechCallCue, choices.cue,
+                            { field(CALL_KEY, "cue", JsonPrimitive(it)) }, subtitle = speechCallCueHint, enabled = enabled)
+                        DshSettingsSwitchRow(speechCallBackground, choices.background,
+                            { field(CALL_KEY, "background", JsonPrimitive(it)) }, Modifier.testTag("call-background"),
+                            subtitle = speechCallBackgroundHint, enabled = enabled)
                         DshSettingsSwitchRow(speechCallInHeader, player.showCallButton,
                             { field(CALL_KEY, "showInChatHeader", JsonPrimitive(it)) }, Modifier.testTag("voice-call-header"),
                             subtitle = speechCallInHeaderHint, enabled = enabled)
-                        if (mode == "auto" || mode == "system") {
-                            DshSettingsRow(speechCallPause, subtitle = speechCallPauseHint)
-                            listOf("quick" to speechCallPauseQuick, "normal" to speechCallPauseNormal,
-                                "patient" to speechCallPausePatient).forEach { (key, label) ->
-                                VoiceChoice(label, null, pause == key, enabled) { field(CALL_KEY, "pause", JsonPrimitive(key)) }
-                            }
+                        DshSettingsRow(speechBackdropTitle, value = if (choices.backdrop == "image") speechBackdropImage
+                            else speechBackdropSea, enabled = enabled, onClick = { showBackdrop = true })
+                        Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                            CallChoiceRow(speechCallPause, listOf("quick" to speechCallPauseQuick,
+                                "normal" to speechCallPauseNormal, "patient" to speechCallPausePatient),
+                                choices.pause, enabled) { field(CALL_KEY, "pause", JsonPrimitive(it)) }
+                            Text(speechCallPauseHint, style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
             }
         }
+    }
+    if (showBackdrop) {
+        LaunchedEffect(prefs) {
+            prefs.changes(setOf(CALL_KEY)).collect {
+                choices = withContext(Dispatchers.IO) { CallChoices.parse(prefs.string(CALL_KEY)) }
+            }
+        }
+        VoiceCallSettings(strings, player, choices, {}, inCall = false) { showBackdrop = false; revision++ }
     }
     if (cloudEditor) VoiceProfileDialog(strings, profiles, input = !reading, onClose = { cloudEditor = false }) { profile, key ->
         cloudEditor = false
@@ -285,57 +306,6 @@ fun VoiceSettings(
 private fun VoiceChoice(title: String, detail: String?, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
     DshSettingsRow(title, subtitle = detail, enabled = enabled, onClick = { if (!selected) onClick() },
         trailing = { RadioButton(selected, onClick = null, enabled = enabled) })
-}
-
-@Composable
-fun VoiceCallDialog(
-    strings: L10n,
-    voice: VoiceSession,
-    title: String,
-    reply: String?,
-    onDismiss: () -> Unit,
-): Unit = with(strings) {
-    DisposableEffect(voice) { onDispose { voice.cancel(); voice.stopReading() } }
-    val idle = voice.phase == VoicePhase.Idle
-    AlertDialog(
-        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
-        onDismissRequest = onDismiss,
-        title = { Text(title.ifBlank { speechCallTile }) },
-        text = {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(when (voice.phase) {
-                    VoicePhase.Starting -> speechCallStarting
-                    VoicePhase.Listening -> chatListeningEllipsis
-                    VoicePhase.Transcribing -> chatTranscribingEllipsis
-                    VoicePhase.Idle -> if (voice.reading) speechReadAloud else speechCallTranscript
-                })
-                if (voice.phase == VoicePhase.Listening) {
-                    LinearProgressIndicator(progress = { voice.level }, modifier = Modifier.fillMaxWidth())
-                    if (voice.partial.isNotEmpty()) Text(voice.partial)
-                    Button(onClick = voice::stop) { Text(chatStopVoiceInput) }
-                }
-                if (idle) {
-                    voice.reviewed?.let { text ->
-                        OutlinedTextField(text, { voice.reviewed = it },
-                            label = { Text(speechCallTranscript) }, minLines = 2, maxLines = 8)
-                    }
-                    Button(onClick = voice::dictateForReview) { Text(chatVoiceInput) }
-                    if (!reply.isNullOrBlank()) TextButton(onClick = {
-                        if (voice.reading) voice.stopReading() else voice.read(reply)
-                    }) { Text(if (voice.reading) speechReadAloudStop else speechReadAloud) }
-                } else TextButton(onClick = voice::cancel) { Text(chatCancelVoiceInput) }
-                voice.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                Text(speechCallEndBackground, style = MaterialTheme.typography.bodySmall)
-            }
-        },
-        confirmButton = {
-            if (idle && !voice.reviewed.isNullOrBlank()) {
-                Button(onClick = { voice.confirmReview(); onDismiss() }) { Text(commonDone) }
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(speechCallHangUp) } },
-    )
 }
 
 @Composable
