@@ -385,7 +385,7 @@ fun ChatScreen(
                             }
                         }
                         for (continued in state.continuedQuestions) {
-                            key("continued:${continued.callId}") {
+                            key(continued) {
                                 ContinuedQuestionCard(
                                     question = continued,
                                     strings = strings,

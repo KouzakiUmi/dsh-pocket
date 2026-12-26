@@ -99,14 +99,15 @@ class SessionActions internal constructor(
      */
     suspend fun answerContinued(question: ContinuedQuestion, answers: List<QuestionAnswer>): Boolean {
         require(question.sessionId == sessionId) { "Continued question belongs to another session" }
-        val current = continued.value.firstOrNull { it.callId == question.callId } ?: throw RetiredSessionOperation()
+        // The Host can replace a question under the same callId and reuse the option labels.
+        val current = continued.value.firstOrNull { it == question } ?: throw RetiredSessionOperation()
         val batch = HostOutcome.Answers.of(current.draftRequest(), answers)
         val value = batch.toJson()["value"] as JsonObject
         val result = owner.execute(this, "userQuestions/answer", buildJsonObject {
             put("agentId", sessionId)
             put("callId", current.callId)
             put("answer", value)
-        })
+        }, continuedQuestion = current)
         return result == JsonPrimitive(true)
     }
 
@@ -233,18 +234,19 @@ internal class SessionControls(
                 streamOpener = opener
                 if (opener != null) attachControlStream(opener)
             }
-            is HostRequestCancelledEvent -> {
-                submitting.remove(event.eventId)
-                requests.remove(event.eventId)?.let { ticket ->
-                    held.remove(ticket)
-                    closeQuestionStreams { it === ticket }
-                    refresh(ticket.sessionId)
-                }
-            }
+            is HostRequestCancelledEvent -> cancelRequest(event.eventId)
             is ApprovalRequestedEvent -> receive(event.request.sessionId, event.request.eventId, event, subscribed)
             is UserQuestionRequestedEvent -> receive(event.request.sessionId, event.request.eventId, event, subscribed)
             else -> Unit
         }
+    }
+
+    private fun cancelRequest(eventId: String) {
+        submitting.remove(eventId)
+        val ticket = requests.remove(eventId) ?: return
+        held.remove(ticket)
+        closeQuestionStreams { it === ticket }
+        refresh(ticket.sessionId)
     }
 
     /** Seeds or updates follow-snapshot projections; never opens or replaces `session/control`. */
@@ -364,7 +366,21 @@ internal class SessionControls(
         val action = active[session] ?: return
         val effective = controlCut[session] ?: followProjections[session]
         val raw = effective?.let { jObj(it.values, "userQuestions") }
-        action.publishContinued(ContinuedQuestion.fromProjection(session, raw))
+        val questions = ContinuedQuestion.fromProjection(session, raw)
+        // Control and waterfall streams can arrive in either order. Once the tool has
+        // continued, only the late-reply path is valid, even if cancellation is delayed.
+        if (questions.isNotEmpty() && (requests.isNotEmpty() || submitting.isNotEmpty())) {
+            val ids = questions.mapTo(mutableSetOf()) { it.callId }
+            fun superseded(ticket: PendingHostRequest): Boolean {
+                if (ticket.sessionId != session) return false
+                val request = (ticket.event as? UserQuestionRequestedEvent)?.request ?: return false
+                return request.timedWaitCallId?.let { it in ids } == true
+            }
+            requests.values.filter(::superseded).forEach { cancelRequest(it.eventId) }
+            // A late refusal of a pending HTTP reply must not restore the retired card.
+            submitting.entries.removeAll { superseded(it.value) }
+        }
+        action.publishContinued(questions)
     }
 
     companion object {
@@ -445,6 +461,8 @@ internal class SessionControls(
 
     private fun receive(session: String, id: String, event: HostEvent, subscribed: (String) -> Boolean) {
         if (sender == null || id.isBlank() || !subscribed(session) || id in answered || id in requests) return
+        val wait = (event as? UserQuestionRequestedEvent)?.request?.timedWaitCallId
+        if (wait != null && active[session]?.continuedQuestions?.value?.any { it.callId == wait } == true) return
         requests[id] = PendingHostRequest(session, id, event)
         refresh(session)
     }
@@ -497,6 +515,7 @@ internal class SessionControls(
         args: JsonObject,
         ticket: PendingHostRequest? = null,
         settle: Boolean = true,
+        continuedQuestion: ContinuedQuestion? = null,
     ): JsonElement? {
         val unary = synchronized(lock) { current(actions) }
         val request = args["request"] as? JsonObject
@@ -534,6 +553,10 @@ internal class SessionControls(
                 synchronized(lock) {
                     current(actions)
                     if (ticket != null && requests[ticket.eventId] !== ticket) throw RetiredSessionOperation()
+                    // Payload encoding runs outside the owner lock. Recheck the projection at dispatch.
+                    if (continuedQuestion != null && continuedQuestion !in actions.continuedQuestions.value) {
+                        throw RetiredSessionOperation()
+                    }
                     if (key != null && !inFlight.add(key)) throw DshProtocolException("Operation already in flight")
                     dispatched = call
                     running[call] = actions

@@ -549,6 +549,22 @@ class SessionInteractionTest {
             assertEquals("later reply", customAnswers.getJSONObject(0).getString("custom"))
             assertFalse(customCall.await())
 
+            // A new prompt with the same callId, question id and options must not inherit a reply.
+            val changed = continuedItem("c-cont", "q1")
+            changed.getJSONArray("questions").getJSONObject(0).put("question", "Different prompt?")
+            host.sendWs(controlId, JSONObject().put("type", "projection").put("sessionId", "s").put("seq", 12)
+                .put("changes", JSONArray().put(JSONObject().put("key", "userQuestions")
+                    .put("val", userQuestionsView(JSONArray().put(changed))))))
+            val replacement = withTimeout(5_000) {
+                actions.continuedQuestions.first { it.singleOrNull()?.questions?.first()?.question == "Different prompt?" }.single()
+            }
+            val beforeStaleReply = host.server.requestCount
+            assertTrue(runCatching { actions.answerContinued(q, answersA) }.exceptionOrNull() is RetiredSessionOperation)
+            assertEquals(beforeStaleReply, host.server.requestCount)
+            val fresh = async(start = CoroutineStart.UNDISPATCHED) { actions.answerContinued(replacement, answersA) }
+            host.reply(host.take("userQuestions/answer"))
+            assertTrue(fresh.await())
+
             // Waterfall tickets are untouched by continued replies.
             host.request("wf-live", question = true)
             pending(actions, "wf-live")
@@ -888,6 +904,69 @@ class SessionInteractionTest {
             assertNull(cancelled.pollBriefly())
             assertNull(actions.claimQuestionWait(replacement, TimeoutEvents().listener))
             assertEquals(2, host.server.requestCount)
+        }
+    }
+
+    private fun continuedBaseline(callId: String): JSONObject {
+        val item = JSONObject().put("state", "continued").put("callId", callId)
+            .put("questions", timedQuestions(listOf("q1" to "Wait?")))
+        val view = JSONObject().put("active", JSONArray().put(item)).put("settled", JSONArray())
+        val block = JSONObject().put("asOfSeq", 1).put("values", JSONObject().put("userQuestions", view))
+        return JSONObject().put("type", "baseline").put("value", JSONObject()
+            .put("projections", JSONObject().put("s", block)))
+    }
+
+    @Test(timeout = 30_000) fun continuedProjectionRetiresOnlyItsTimedTicketBeforeWaterfallCancellation() = runBlocking {
+        Host().use { host ->
+            host.connect("client")
+            host.snapshot()
+            val actions = checkNotNull(host.actions())
+            val control = host.nextWs().getString("streamId")
+            host.pushQuestion("live", timedWait("one"))
+            host.pushQuestion("other", timedWait("two"))
+            val live = pending(actions, "live")
+            val other = pending(actions, "other")
+            checkNotNull(actions.claimQuestionWait(live, TimeoutEvents().listener))
+            val claim = claimOpen(host, "one")
+            host.sendWs(control, continuedBaseline("one"))
+            assertCancelled(host, claim)
+            withTimeout(5_000) { actions.continuedQuestions.first { it.singleOrNull()?.callId == "one" } }
+            assertEquals(listOf(other), actions.pending.value)
+            assertNull(actions.claimQuestionWait(live, TimeoutEvents().listener))
+            assertTrue(runCatching { actions.respond(live, HostOutcome.RejectQuestion.declined()) }
+                .exceptionOrNull() is RetiredSessionOperation)
+
+            host.cancel("live")
+            host.pushQuestion("late", timedWait("one"))
+            host.request("barrier")
+            pending(actions, "barrier")
+            assertEquals(listOf("other", "barrier"), actions.pending.value.map { it.eventId })
+            assertEquals("one", actions.continuedQuestions.value.single().callId)
+            assertEquals(1, host.server.requestCount)
+        }
+    }
+
+    @Test(timeout = 30_000) fun refusedLiveAnswerCannotReopenACallThatHasContinued() = runBlocking {
+        Host().use { host ->
+            host.connect("client")
+            host.snapshot()
+            val actions = checkNotNull(host.actions())
+            val control = host.nextWs().getString("streamId")
+            host.pushQuestion("q", timedWait("tool"))
+            val ticket = pending(actions, "q")
+            val sending = async(start = CoroutineStart.UNDISPATCHED) {
+                runCatching { actions.respond(ticket, HostOutcome.RejectQuestion.declined()) }
+            }
+            val posted = host.take("\$events/result")
+            host.sendWs(control, continuedBaseline("tool"))
+            withTimeout(5_000) { actions.continuedQuestions.first { it.singleOrNull()?.callId == "tool" } }
+            host.server.enqueue(MockResponse().setBody(JSONObject().put("type", "server-response")
+                .put("rpcId", posted.getString("rpcId"))
+                .put("result", JSONObject().put("ok", false)
+                    .put("error", JSONObject().put("code", "refused"))).toString()))
+            assertTrue(sending.await().exceptionOrNull() is DshRemoteException)
+            assertTrue(actions.pending.value.isEmpty())
+            assertEquals("tool", actions.continuedQuestions.value.single().callId)
         }
     }
 

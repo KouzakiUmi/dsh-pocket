@@ -341,11 +341,11 @@ internal class ChatHostModel : ViewModel() {
     fun replyContinued(chat: Conversation, actions: SessionActions, question: ContinuedQuestion,
                        answers: List<QuestionAnswer>, failure: String): Boolean {
         if (!current(chat, actions)) return false
-        if (actions.continuedQuestions.value.none { it.callId == question.callId }) return false
+        if (question !in actions.continuedQuestions.value) return false
         if (!chat.replyingContinued.add(question.callId)) return false
         chat.runOperation(actions, failure, { chat.replyingContinued.remove(question.callId) }) {
             try {
-                actions.answerContinued(question, answers)
+                check(actions.answerContinued(question, answers))
             } finally {
                 checkCurrent(chat, actions)
             }
