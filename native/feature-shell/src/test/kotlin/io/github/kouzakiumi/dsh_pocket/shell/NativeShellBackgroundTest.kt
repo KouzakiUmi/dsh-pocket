@@ -2,6 +2,8 @@ package io.github.kouzakiumi.dsh_pocket.shell
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -47,23 +49,29 @@ class NativeShellBackgroundTest {
         val state = NativeShellServiceState()
         assertEquals(NativeShellServiceAction.NONE, state.onStart())
         assertEquals(NativeShellServiceAction.START_FOREGROUND, state.onActivityVisible(false))
+        val firstAttempt = checkNotNull(state.pendingStart)
         assertTrue(state.startRequested)
         // Duplicate hide/start calls before onStartCommand do not issue a second startForegroundService.
         assertEquals(NativeShellServiceAction.NONE, state.onActivityVisible(false))
         assertEquals(NativeShellServiceAction.NONE, state.onStart())
+        assertEquals(firstAttempt, state.pendingStart)
 
         // Returning to foreground cancels the pending start and clears startRequested.
         assertEquals(NativeShellServiceAction.STOP_SERVICE, state.onActivityVisible(true))
+        assertNull(state.pendingStart)
         assertFalse(state.startRequested)
         assertFalse(state.running)
 
         // If the stale onStartCommand still arrives later, it must not remain running.
-        assertFalse(state.onServiceStarted())
+        assertFalse(state.onServiceStarted(firstAttempt))
         assertFalse(state.running)
 
         // Rapid hide again is not wedged after stopService cleared startRequested.
         assertEquals(NativeShellServiceAction.START_FOREGROUND, state.onActivityVisible(false))
-        assertTrue(state.onServiceStarted())
+        val secondAttempt = checkNotNull(state.pendingStart)
+        assertNotEquals(firstAttempt, secondAttempt)
+        assertTrue(state.onServiceStarted(secondAttempt))
+        assertNull(state.pendingStart)
         assertTrue(state.running)
         assertEquals(NativeShellServiceAction.STOP_SELF, state.onActivityVisible(true))
         assertEquals(NativeShellServiceAction.NONE, state.onServiceDestroyed())
@@ -71,11 +79,14 @@ class NativeShellBackgroundTest {
 
         // Rapid hide before the previous stopSelf() completes restarts cleanly in onDestroy().
         assertEquals(NativeShellServiceAction.START_FOREGROUND, state.onActivityVisible(false))
-        assertTrue(state.onServiceStarted())
+        val thirdAttempt = checkNotNull(state.pendingStart)
+        assertNotEquals(secondAttempt, thirdAttempt)
+        assertTrue(state.onServiceStarted(thirdAttempt))
         assertEquals(NativeShellServiceAction.STOP_SELF, state.onActivityVisible(true))
         assertEquals(NativeShellServiceAction.NONE, state.onActivityVisible(false))
         assertEquals(NativeShellServiceAction.START_FOREGROUND, state.onServiceDestroyed())
         assertTrue(state.startRequested)
+        assertNotEquals(thirdAttempt, checkNotNull(state.pendingStart))
         assertFalse(state.running)
     }
 
@@ -84,6 +95,7 @@ class NativeShellBackgroundTest {
         state.onStart()
         state.onWorkActive(true)
         assertEquals(NativeShellServiceAction.START_FOREGROUND, state.onActivityVisible(false))
+        val firstAttempt = checkNotNull(state.pendingStart)
         assertTrue(state.wakeLockNeeded())
 
         // Disconnect while start is still pending.
@@ -91,27 +103,215 @@ class NativeShellBackgroundTest {
         assertFalse(state.connected)
         assertFalse(state.workActive)
         assertFalse(state.wakeLockNeeded())
-        assertFalse(state.onServiceStarted())
+        assertNull(state.pendingStart)
+        assertNull(state.failure.value)
+        assertFalse(state.onServiceStarted(firstAttempt))
 
-        // Start failure resets pending state cleanly for future background transitions.
-        state.onStart()
-        assertEquals(NativeShellServiceAction.START_FOREGROUND, state.onActivityVisible(false))
-        state.onStartFailed()
+        // Start failure resets pending state without looping on duplicate hidden events.
+        assertEquals(NativeShellServiceAction.START_FOREGROUND, state.onStart())
+        val secondAttempt = checkNotNull(state.pendingStart)
+        assertNotEquals(firstAttempt, secondAttempt)
+        assertEquals(NativeShellServiceAction.NONE, state.onActivityVisible(false))
+        state.onStartFailed(secondAttempt)
+        assertNull(state.pendingStart)
         assertFalse(state.startRequested)
         assertFalse(state.running)
+        assertEquals(secondAttempt, state.failure.value)
+        assertEquals(NativeShellServiceAction.NONE, state.onActivityVisible(false))
+        assertEquals(NativeShellServiceAction.NONE, state.onActivityVisible(true))
+        assertEquals(secondAttempt, state.failure.value)
         assertEquals(NativeShellServiceAction.START_FOREGROUND, state.onActivityVisible(false))
+        assertNull(state.failure.value)
+        assertNotEquals(secondAttempt, checkNotNull(state.pendingStart))
     }
 
     @Test fun backgroundWorkChangesUpdateWakeLockDemand() {
         val state = NativeShellServiceState()
         state.onStart()
-        state.onActivityVisible(false)
-        state.onServiceStarted()
+        assertEquals(NativeShellServiceAction.START_FOREGROUND, state.onActivityVisible(false))
+        assertTrue(state.onServiceStarted(checkNotNull(state.pendingStart)))
         assertFalse(state.wakeLockNeeded())
 
         state.onWorkActive(true)
         assertTrue(state.wakeLockNeeded())
         state.onWorkActive(false)
         assertFalse(state.wakeLockNeeded())
+    }
+
+    @Test fun rejectedStartStaysFailedInSameHideAndAutoRetriesOnNextHide() {
+        val state = NativeShellServiceState()
+        assertEquals(NativeShellServiceAction.NONE, state.onStart())
+        assertEquals(NativeShellServiceAction.START_FOREGROUND, state.onActivityVisible(false))
+        val firstAttempt = checkNotNull(state.pendingStart)
+
+        state.onStartFailed(firstAttempt)
+        assertNull(state.pendingStart)
+        assertFalse(state.startRequested)
+        assertFalse(state.running)
+        assertEquals(firstAttempt, state.failure.value)
+
+        // Duplicate failure, teardown, repeated hide/start, and hidden retry do not restart in a loop.
+        state.onStartFailed(firstAttempt)
+        assertEquals(firstAttempt, state.failure.value)
+        assertEquals(NativeShellServiceAction.NONE, state.onServiceDestroyed())
+        assertEquals(NativeShellServiceAction.NONE, state.onActivityVisible(false))
+        assertEquals(NativeShellServiceAction.NONE, state.onStart())
+        assertEquals(NativeShellServiceAction.NONE, state.onRetry(firstAttempt))
+        assertNull(state.pendingStart)
+        assertEquals(firstAttempt, state.failure.value)
+
+        // Returning to foreground keeps the failure id visible for manual retry.
+        assertEquals(NativeShellServiceAction.NONE, state.onActivityVisible(true))
+        assertEquals(firstAttempt, state.failure.value)
+
+        // Leaving for background again clears the old failure and automatically issues a new attempt.
+        assertEquals(NativeShellServiceAction.START_FOREGROUND, state.onActivityVisible(false))
+        val secondAttempt = checkNotNull(state.pendingStart)
+        assertNotEquals(firstAttempt, secondAttempt)
+        assertNull(state.failure.value)
+        assertTrue(state.onServiceStarted(secondAttempt))
+        assertTrue(state.running)
+        assertNull(state.failure.value)
+    }
+
+    @Test fun retryRequiresLiveVisibleFailureAndStopsIfStillVisibleOnStart() {
+        val state = NativeShellServiceState()
+        assertEquals(NativeShellServiceAction.NONE, state.onStart())
+        assertEquals(NativeShellServiceAction.NONE, state.onRetry(0L))
+        assertEquals(NativeShellServiceAction.NONE, state.onRetry(1L))
+
+        assertEquals(NativeShellServiceAction.START_FOREGROUND, state.onActivityVisible(false))
+        val firstAttempt = checkNotNull(state.pendingStart)
+        state.onStartFailed(firstAttempt)
+        assertEquals(firstAttempt, state.failure.value)
+
+        // Manual retry is rejected while hidden or with a mismatched id.
+        assertEquals(NativeShellServiceAction.NONE, state.onRetry(firstAttempt))
+        assertEquals(NativeShellServiceAction.NONE, state.onActivityVisible(true))
+        assertEquals(NativeShellServiceAction.NONE, state.onRetry(firstAttempt + 1L))
+        assertEquals(firstAttempt, state.failure.value)
+
+        // Valid foreground retry allocates a new attempt, clears failure, and survives duplicate resume.
+        assertEquals(NativeShellServiceAction.START_FOREGROUND, state.onRetry(firstAttempt))
+        val retryAttempt = checkNotNull(state.pendingStart)
+        assertNotEquals(firstAttempt, retryAttempt)
+        assertNull(state.failure.value)
+        assertEquals(NativeShellServiceAction.NONE, state.onActivityVisible(true))
+        assertEquals(retryAttempt, state.pendingStart)
+        assertEquals(NativeShellServiceAction.NONE, state.onRetry(firstAttempt))
+        assertEquals(NativeShellServiceAction.NONE, state.onRetry(retryAttempt))
+
+        // If retry succeeds while still visible, it must stop immediately without keeping an idle service.
+        assertFalse(state.onServiceStarted(retryAttempt))
+        assertNull(state.pendingStart)
+        assertFalse(state.running)
+        assertNull(state.failure.value)
+
+        // Duplicate start/fail callbacks after completion are ignored.
+        assertFalse(state.onServiceStarted(retryAttempt))
+        state.onStartFailed(retryAttempt)
+        assertNull(state.failure.value)
+        assertFalse(state.running)
+    }
+
+    @Test fun retryFailureUpdatesFailureIdAndHidingDuringRetryKeepsServiceRunning() {
+        val state = NativeShellServiceState()
+        state.onStart()
+        assertEquals(NativeShellServiceAction.START_FOREGROUND, state.onActivityVisible(false))
+        val firstAttempt = checkNotNull(state.pendingStart)
+        state.onStartFailed(firstAttempt)
+        assertEquals(NativeShellServiceAction.NONE, state.onActivityVisible(true))
+
+        // First retry fails while visible: failure advances to the new attempt id and old id stops working.
+        assertEquals(NativeShellServiceAction.START_FOREGROUND, state.onRetry(firstAttempt))
+        val secondAttempt = checkNotNull(state.pendingStart)
+        assertNotEquals(firstAttempt, secondAttempt)
+        state.onStartFailed(secondAttempt)
+        assertNull(state.pendingStart)
+        assertFalse(state.running)
+        assertEquals(secondAttempt, state.failure.value)
+        assertEquals(NativeShellServiceAction.NONE, state.onRetry(firstAttempt))
+
+        // Second retry starts while visible, then activity hides before onStartCommand arrives.
+        assertEquals(NativeShellServiceAction.START_FOREGROUND, state.onRetry(secondAttempt))
+        val thirdAttempt = checkNotNull(state.pendingStart)
+        assertNotEquals(secondAttempt, thirdAttempt)
+        assertNull(state.failure.value)
+        assertEquals(NativeShellServiceAction.NONE, state.onActivityVisible(false))
+        assertEquals(thirdAttempt, state.pendingStart)
+        assertTrue(state.onServiceStarted(thirdAttempt))
+        assertNull(state.pendingStart)
+        assertTrue(state.running)
+        assertNull(state.failure.value)
+    }
+
+    @Test fun disconnectAndReconnectInvalidateOldFailureAndPendingRetry() {
+        val state = NativeShellServiceState()
+        state.onStart()
+        assertEquals(NativeShellServiceAction.START_FOREGROUND, state.onActivityVisible(false))
+        val firstAttempt = checkNotNull(state.pendingStart)
+        state.onStartFailed(firstAttempt)
+        assertEquals(NativeShellServiceAction.NONE, state.onActivityVisible(true))
+
+        // Disconnecting clears the recorded failure so reconnecting cannot retry an old id.
+        assertEquals(NativeShellServiceAction.NONE, state.onStop())
+        assertNull(state.failure.value)
+        assertEquals(NativeShellServiceAction.NONE, state.onRetry(firstAttempt))
+        assertEquals(NativeShellServiceAction.NONE, state.onStart())
+        assertNull(state.failure.value)
+        assertEquals(NativeShellServiceAction.NONE, state.onRetry(firstAttempt))
+
+        // Disconnecting while a foreground retry is pending cancels it and ignores late callbacks.
+        assertEquals(NativeShellServiceAction.START_FOREGROUND, state.onActivityVisible(false))
+        val secondAttempt = checkNotNull(state.pendingStart)
+        state.onStartFailed(secondAttempt)
+        assertEquals(NativeShellServiceAction.NONE, state.onActivityVisible(true))
+        assertEquals(NativeShellServiceAction.START_FOREGROUND, state.onRetry(secondAttempt))
+        val retryAttempt = checkNotNull(state.pendingStart)
+        assertEquals(NativeShellServiceAction.STOP_SERVICE, state.onStop())
+        assertNull(state.pendingStart)
+        assertNull(state.failure.value)
+        assertFalse(state.onServiceStarted(retryAttempt))
+        state.onStartFailed(retryAttempt)
+        assertNull(state.failure.value)
+        assertFalse(state.running)
+
+        // Reconnecting while still hidden starts a fresh attempt without reusing stale ids.
+        assertEquals(NativeShellServiceAction.NONE, state.onActivityVisible(false))
+        assertEquals(NativeShellServiceAction.START_FOREGROUND, state.onStart())
+        val reconnectAttempt = checkNotNull(state.pendingStart)
+        assertNotEquals(retryAttempt, reconnectAttempt)
+        assertNull(state.failure.value)
+    }
+
+    @Test fun staleAttemptCallbacksCannotClobberNewerPendingOrRunningStart() {
+        val state = NativeShellServiceState()
+        state.onStart()
+        assertEquals(NativeShellServiceAction.START_FOREGROUND, state.onActivityVisible(false))
+        val firstAttempt = checkNotNull(state.pendingStart)
+
+        // Returning to foreground cancels firstAttempt; late failure from it must not record failure.
+        assertEquals(NativeShellServiceAction.STOP_SERVICE, state.onActivityVisible(true))
+        state.onStartFailed(firstAttempt)
+        assertNull(state.failure.value)
+
+        // A newer pending start is unaffected by stale callbacks or teardown of an unrunning service.
+        assertEquals(NativeShellServiceAction.START_FOREGROUND, state.onActivityVisible(false))
+        val secondAttempt = checkNotNull(state.pendingStart)
+        assertNotEquals(firstAttempt, secondAttempt)
+        assertFalse(state.onServiceStarted(firstAttempt))
+        state.onStartFailed(firstAttempt)
+        assertEquals(NativeShellServiceAction.NONE, state.onServiceDestroyed())
+        assertEquals(secondAttempt, state.pendingStart)
+        assertNull(state.failure.value)
+
+        // Once secondAttempt is running, duplicate/stale start or failure callbacks keep it running.
+        assertTrue(state.onServiceStarted(secondAttempt))
+        assertTrue(state.running)
+        assertFalse(state.onServiceStarted(secondAttempt))
+        state.onStartFailed(secondAttempt)
+        state.onStartFailed(firstAttempt)
+        assertTrue(state.running)
+        assertNull(state.failure.value)
     }
 }
