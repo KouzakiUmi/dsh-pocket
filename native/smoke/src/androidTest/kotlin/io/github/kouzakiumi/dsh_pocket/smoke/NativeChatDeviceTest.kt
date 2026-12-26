@@ -13,6 +13,7 @@ import android.os.SystemClock
 import android.service.notification.StatusBarNotification
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.core.util.Consumer
 import androidx.lifecycle.Lifecycle
@@ -599,9 +600,11 @@ class NativeChatDeviceTest {
     private fun turnNotifications(): List<StatusBarNotification> =
         notificationManager.activeNotifications.filter { it.tag?.startsWith("shell.turn.") == true }
 
-    private fun sendLogRecord(follow: Pair<WebSocket, String>, type: String, data: JSONObject) {
+    private fun sendLogRecord(
+        follow: Pair<WebSocket, String>, type: String, data: JSONObject, time: Long? = null,
+    ) {
         val seq = ++followSeq
-        val record = JSONObject().put("seq", seq).put("time", 1_700_000_000_000L + seq)
+        val record = JSONObject().put("seq", seq).put("time", time ?: (1_700_000_000_000L + seq))
             .put("type", type).put("data", data)
         assertTrue(follow.first.send(JSONObject().put("type", "item").put("streamId", follow.second)
             .put("value", JSONObject().put("type", "event").put("event", record)).toString()))
@@ -630,6 +633,52 @@ class NativeChatDeviceTest {
         assertGenericContent(posted, "secret-failure-detail")
         return posted
     }
+
+    @Test fun onlyNewBackgroundTransportRetriesShowADismissibleHintOnTheSameConnection() =
+        withMainChat(expectedConnections = 1) {
+            val follow = take(followStreams)
+            assertSame(take(eventStreams).first, follow.first)
+            fun log(turn: Int, type: String, data: JSONObject = JSONObject()) =
+                sendLogRecord(follow, type, data.put("turn", turn), System.currentTimeMillis())
+            fun retry(turn: Int, code: String, attempt: Int) =
+                log(turn, "llm/retry", JSONObject().put("step", 1).put("retry", attempt)
+                    .put("failure", JSONObject().put("code", code).put("message", "secret-retry-detail")))
+            fun finishAndResume(turn: Int) {
+                // This later event on the same follow must be processed before the Activity resumes.
+                log(turn, "turn/end", JSONObject().put("reason", completedReason()))
+                awaitTurnAlert("dsh-chat-done-2")
+                returnToForeground()
+                compose.waitUntil(10_000) { turnNotifications().isEmpty() }
+                assertSingleConnection()
+            }
+
+            log(1, "turn/start")
+            retry(1, "TRANSPORT", 1)
+            node("chat_item-n$followSeq").assertExists() // Already rendered before the stop.
+            moveToBackground()
+            retry(1, "RATE_LIMIT", 2)
+            finishAndResume(1)
+            compose.onNodeWithTag("background-transport-retry").assertDoesNotExist()
+
+            moveToBackground()
+            log(2, "turn/start")
+            retry(2, "TRANSPORT", 1)
+            finishAndResume(2)
+            val hint = node("background-transport-retry").assertIsDisplayed()
+                .fetchSemanticsNode().config[SemanticsProperties.Text].joinToString("") { it.text }
+            assertTrue(hint.isNotBlank())
+            assertFalse(hint.contains("secret-retry-detail"))
+            assertFalse(hint.contains("TRANSPORT"))
+            compose.onNodeWithTag("background-start-failed").assertDoesNotExist()
+            node("background-transport-dismiss").assertIsDisplayed().performClick()
+            compose.waitUntil(10_000) { gone("background-transport-retry") && gone("background-transport-dismiss") }
+
+            moveToBackground()
+            returnToForeground()
+            node("chat-auto-approve").assertIsOff()
+            compose.onNodeWithTag("background-transport-retry").assertDoesNotExist()
+            assertSingleConnection()
+        }
 
     @Test fun backgroundTurnOutcomesSwitchChannelsAndLeaveOnlyTheLatestAlert() =
         withMainChat(expectedConnections = 1) {
