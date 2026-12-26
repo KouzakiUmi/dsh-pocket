@@ -165,6 +165,7 @@ internal class ComputerStore(private val prefs: PrefsStore, secure: SecretStore)
         if (!found && !allowNew) throw ComputerFailure("unknown")
         if (!found && next != null) changed.put(next.json())
         if (!prefs.putString(COMPUTERS, changed.toString())) throw ComputerFailure("storage")
+        Unit
     }
 
     companion object {

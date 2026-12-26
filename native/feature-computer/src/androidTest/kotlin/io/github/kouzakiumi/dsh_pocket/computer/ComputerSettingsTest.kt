@@ -131,6 +131,7 @@ class ComputerSettingsTest {
         store.remember(computer, pairing = true)
         show(block = true)
         tap("computer.connect.${computer.id}")
+        rule.waitUntil(5_000) { calls.isNotEmpty() }
         tap("computer.cancel")
         rule.waitUntil(5_000) { cancelled.get() }
         assertEquals(computer.key to null, calls.single())
