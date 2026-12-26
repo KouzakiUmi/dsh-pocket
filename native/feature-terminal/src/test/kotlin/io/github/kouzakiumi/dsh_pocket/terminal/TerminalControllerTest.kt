@@ -9,6 +9,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxOptions
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
 import kotlin.time.Duration
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -28,6 +29,7 @@ private class FakeCarrier(override val supportsUplink: Boolean = true) : DshCarr
     override val kind = "fake"
     val calls = mutableListOf<Pair<String, JsonObject>>()
     var listed = """[{"id":"t1","title":"bash","cols":80,"rows":24}]"""
+    var suspendWrite: CompletableDeferred<Unit>? = null
     var createError: DshRemoteException? = null
     val links = mutableListOf<Link>()
 
@@ -72,6 +74,7 @@ private class FakeCarrier(override val supportsUplink: Boolean = true) : DshCarr
 
     override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
         calls.add(endpoint to args)
+        if (endpoint.endsWith("/write")) suspendWrite?.await()
         if (endpoint.endsWith("/create")) createError?.let { return DshRpcResult.Error(it) }
         val reply = when {
             endpoint.endsWith("/list") -> listed
@@ -185,5 +188,20 @@ class TerminalControllerTest {
         controller.input("pwd\r")
         assertEquals("pwd\r", calls("terminal/write").single().second.text("data"))
         assertTrue(tab.writable)
+    }
+
+    @Test fun followDropsWritesQueuedBehindAnUnfinishedCallWhenControlChanges() {
+        val gate = CompletableDeferred<Unit>()
+        start(uplink = false) { suspendWrite = gate }
+        link.item("terminal/retain", """{"type":"retained"}""")
+        val id = link.payloads.last().text("attachmentId")!!
+        link.item("terminal/follow", snapshot(controllerId = id))
+        controller.input("first")
+        controller.input("stale")
+        for (owner in listOf("other", id)) {
+            link.item("terminal/follow", """{"type":"state","info":{"id":"t1","controllerId":"$owner"}}""")
+        }
+        gate.complete(Unit)
+        assertEquals(listOf("first"), calls("terminal/write").map { it.second.text("data") })
     }
 }

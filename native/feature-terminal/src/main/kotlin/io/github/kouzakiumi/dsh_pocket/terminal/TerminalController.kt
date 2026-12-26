@@ -226,7 +226,8 @@ class TerminalController(
         update(id) { it.copy(phase = TerminalPhase.STARTING, failure = null) }
         scope.launch {
             try {
-                val info = api.create(owner, id, columns, rows, shellChoices[id])
+                val (width, height) = environment.size(columns, rows)
+                val info = api.create(owner, id, width, height, shellChoices[id])
                 if (mutable.value.tabs.none { it.id == id }) {
                     // Closed while starting: end what was just created.
                     api.close(owner, id)
@@ -259,7 +260,7 @@ class TerminalController(
                     stream.cancel()
                     return@launch
                 }
-                val attachment = TerminalAttachment(environment, stream::send)
+                val attachment = TerminalAttachment(environment, id, stream::send)
                 current.stream = stream
                 current.attachment = attachment
                 stream.items.collect { item ->
