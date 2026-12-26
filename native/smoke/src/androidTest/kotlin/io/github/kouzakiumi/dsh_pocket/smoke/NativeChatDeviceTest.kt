@@ -5,7 +5,9 @@ import android.app.Activity
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.SystemClock
 import android.service.notification.StatusBarNotification
 import android.view.accessibility.AccessibilityNodeInfo
@@ -690,5 +692,54 @@ class NativeChatDeviceTest {
             tapNotification(result, activity)
             compose.waitUntil(10_000) { turnNotifications().isEmpty() }
             assertSingleConnection()
+        }
+
+    private val keepAliveService = "io.github.kouzakiumi.dsh_pocket.shell.NativeShellBackgroundService"
+
+    private fun keepAliveNotifications() =
+        notificationManager.activeNotifications.filter { it.id == 3194 }
+
+    private fun gone(tag: String) = compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isEmpty()
+
+    // The keep-alive service refuses to start while its component is disabled, like a start the
+    // system rejects in the background. The component is always restored to its manifest default.
+    @Test fun rejectedKeepAliveStartShowsRetryAndRetryRestoresItWithoutReconnecting() =
+        withMainChat(expectedConnections = 1) {
+            val activity = compose.activity
+            val component = ComponentName(activity.packageName, keepAliveService)
+            val packages = activity.packageManager
+            try {
+                assertTrue("service must not be running before the refusal", keepAliveNotifications().isEmpty())
+                packages.setComponentEnabledSetting(component,
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
+                moveToBackground()
+                pollUntil(message = "Activity did not reach CREATED") {
+                    compose.activity.lifecycle.currentState == Lifecycle.State.CREATED
+                }
+                assertTrue("a disabled service must not start", keepAliveNotifications().isEmpty())
+                returnToForeground()
+                node("background-start-failed").assertExists()
+                node("background-start-retry").assertExists()
+                assertSingleConnection()
+
+                packages.setComponentEnabledSetting(component,
+                    PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, PackageManager.DONT_KILL_APP)
+                node("background-start-retry").performScrollTo().performClick()
+                compose.waitUntil(10_000) { gone("background-start-failed") && gone("background-start-retry") }
+                assertSingleConnection()
+
+                moveToBackground()
+                pollUntil(message = "keep-alive service did not start after retry") {
+                    keepAliveNotifications().isNotEmpty()
+                }
+                assertSingleConnection()
+                returnToForeground()
+                node("chat-auto-approve").assertExists()
+                assertTrue(gone("background-start-failed"))
+                assertSingleConnection()
+            } finally {
+                packages.setComponentEnabledSetting(component,
+                    PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, PackageManager.DONT_KILL_APP)
+            }
         }
 }
