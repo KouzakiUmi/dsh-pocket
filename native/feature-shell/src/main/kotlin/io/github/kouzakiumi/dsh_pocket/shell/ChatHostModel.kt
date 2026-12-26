@@ -16,6 +16,24 @@ interface StandaloneChatHost
 
 internal class ChatHostModel : ViewModel() {
     private val bindings = SessionBindings()
+    internal val notifications = ShellNotificationAdapter(skipApproval = ::shouldSkipApprovalNotification)
+    internal var onNotificationEffects: ((List<ShellNotificationEffect>) -> Unit)? = null
+
+    private fun emitNotifications(effects: List<ShellNotificationEffect>) {
+        if (effects.isNotEmpty()) onNotificationEffects?.invoke(effects)
+    }
+
+    private fun shouldSkipApprovalNotification(hostKey: String, sessionId: String): Boolean {
+        val current = selection ?: return false
+        val grant = current.grant ?: return false
+        return current.hostKey == hostKey && current.id == sessionId &&
+            grant.hostKey == hostKey && grant.sessionId == sessionId
+    }
+
+    private fun syncViewedNotificationTarget() {
+        val target = selection?.let { ShellSessionTarget(it.hostKey, it.id) }
+        emitNotifications(notifications.onViewedSessionChanged(target))
+    }
 
     private inner class Host(val url: String, val cookie: String, val identity: Any = Any()) {
         val carrier = HttpWsCarrier(url, cookie)
@@ -63,7 +81,9 @@ internal class ChatHostModel : ViewModel() {
             try {
                 val cookie = withContext(Dispatchers.IO) { loginLocalEngine(port, token) }
                 ensureActive()
-                host = Host("http://127.0.0.1:$port/", cookie)
+                val connectedHost = Host("http://127.0.0.1:$port/", cookie)
+                host = connectedHost
+                emitNotifications(notifications.onHostChanged(connectedHost.key))
                 refresh()
                 followWorkspace()
             } catch (e: CancellationException) {
@@ -76,12 +96,19 @@ internal class ChatHostModel : ViewModel() {
         }
     }
 
-    fun foreground(started: Boolean) {
+    /**
+     * Updates the UI lifecycle. A connected native shell keeps its selected session subscribed
+     * while the activity is backgrounded so the foreground service can receive a completed turn
+     * or a host request. Directory and workspace feeds still stop when the UI is hidden.
+     */
+    fun foreground(started: Boolean, keepSession: Boolean = false) {
         if (started) schedules(false)
         if (visible == started) return
         visible = started
-        selection?.foreground(started)
+        selection?.foreground(started || keepSession)
+        emitNotifications(notifications.onForegroundChanged(started))
         if (started) {
+            syncViewedNotificationTarget()
             refresh()
             followWorkspace()
         } else {
@@ -98,6 +125,7 @@ internal class ChatHostModel : ViewModel() {
         workspaceTask?.cancel()
         selection?.close()
         selection = null
+        emitNotifications(notifications.onHostChanged(null))
         val previous = host
         host = null
         requestedSession = null
@@ -128,6 +156,7 @@ internal class ChatHostModel : ViewModel() {
                         if (current != null && current.id in it.archivedIds) {
                             current.close()
                             selection = null
+                            syncViewedNotificationTarget()
                         }
                     }
                 }
@@ -163,6 +192,7 @@ internal class ChatHostModel : ViewModel() {
                 chat.close()
             }
             selection = null
+            syncViewedNotificationTarget()
         }
         null
     }
@@ -217,6 +247,7 @@ internal class ChatHostModel : ViewModel() {
         val next = Conversation(id, source.url, source.cookie, source.key,
             draft ?: saved?.text.orEmpty(), if (draft == null) saved?.retry else null, binding = source.binding)
         selection = next
+        syncViewedNotificationTarget()
     }
 
     private var scheduledOwner: NativeChatSession? = null
@@ -307,6 +338,7 @@ internal class ChatHostModel : ViewModel() {
     fun reply(chat: Conversation, actions: SessionActions, request: PendingHostRequest,
               outcome: HostOutcome, failure: String): Boolean {
         if (!current(chat, actions) || request !in actions.pending.value || !chat.replying.add(request)) return false
+        emitNotifications(notifications.onWithdraw(ShellSessionTarget(chat.hostKey, chat.id).group, request.eventId))
         // A restored or redelivered decision must always remain manual, including a previous
         // Reject or Pass. A lost response does not prove that the Host missed the decision.
         (request.event as? ApprovalRequestedEvent)?.let { host?.approvalAttempts?.record(it.request) }

@@ -26,6 +26,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -69,6 +71,7 @@ import kotlinx.coroutines.CancellationException
 @Composable
 internal fun NativeConversations(strings: L10n, onSettings: () -> Unit, model: ChatHostModel = viewModel()) {
     val carrier = model.carrier
+    val context = LocalContext.current.applicationContext
     if (carrier == null) {
         LifecycleStartEffect(model) {
             model.foreground(true)
@@ -79,7 +82,26 @@ internal fun NativeConversations(strings: L10n, onSettings: () -> Unit, model: C
         }
         return
     }
-    val context = LocalContext.current.applicationContext
+    DisposableEffect(carrier) {
+        NativeShellBackgroundService.start(context)
+        onDispose { NativeShellBackgroundService.stop(context) }
+    }
+    val selected = model.selection
+    val frameState: State<NativeChatFrame?> = if (selected == null) {
+        remember { mutableStateOf<NativeChatFrame?>(null) }
+    } else {
+        selected.session.state.collectAsStateWithLifecycle()
+    }
+    val frame by frameState
+    LaunchedEffect(frame?.running) {
+        NativeShellBackgroundService.setWorkActive(frame?.running == true)
+    }
+    LifecycleStartEffect(carrier) {
+        NativeShellBackgroundService.setActivityVisible(context, true)
+        onStopOrDispose {
+            NativeShellBackgroundService.setActivityVisible(context, false)
+        }
+    }
     val availability = remember(carrier) {
         AgentAvailability(FlutterSharedPrefsStore(context), "local", "local")
     }
@@ -88,9 +110,18 @@ internal fun NativeConversations(strings: L10n, onSettings: () -> Unit, model: C
     NavHost(nav, startDestination = ChatListRoute,
         enterTransition = { EnterTransition.None }, exitTransition = { ExitTransition.None }) {
         composable<ChatListRoute> {
+            val lifecycle = LocalLifecycleOwner.current.lifecycle
             LifecycleStartEffect(model) {
                 model.foreground(true)
-                onStopOrDispose { model.foreground(false) }
+                onStopOrDispose {
+                    // Keep the selected session's socket alive for the native foreground service.
+                    // The model remains non-interactive while hidden because current() still
+                    // checks visible.
+                    model.foreground(
+                        false,
+                        keepSession = !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
+                    )
+                }
             }
             ChatListContent(model, strings, onSettings) { route ->
                 model.foreground(false)
