@@ -5,9 +5,11 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
 import java.util.Base64
+import java.lang.ref.WeakReference
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 
@@ -42,6 +44,32 @@ interface VoiceCallDevice : AutoCloseable {
     fun configure(pause: String, bargeIn: Boolean)
     fun background(enabled: Boolean, title: String)
 }
+
+/** Remote recognition is an explicit choice for one authenticated carrier, never a persisted
+ * interpretation of "engine" on another host. Local preferences survive a temporary remote. */
+internal class VoiceInputSelection {
+    @Volatile private var chosen: WeakReference<Any>? = null
+    val changes = MutableStateFlow(0L)
+
+    @Synchronized
+    fun select(remote: Any?) {
+        chosen = remote?.let { WeakReference(it) }
+        changes.value++
+    }
+
+    fun allows(remote: Any?) = remote != null && chosen?.get() === remote
+
+    fun resolve(stored: String?, remote: Any?): String = when {
+        allows(remote) -> "engine"
+        remote != null && stored == "engine" -> "unselected"
+        else -> stored ?: "auto"
+    }
+}
+
+internal val voiceSelection = VoiceInputSelection()
+
+internal fun retryWithVoiceModel(mode: String, code: Int, listening: Boolean, partial: String) =
+    mode == "auto" && listening && partial.isBlank() && code !in setOf(6, 7, 9)
 
 internal data class VoiceProvider(val id: String, val name: String, val phase: String, val cloud: Boolean = false) {
     val ready get() = phase in setOf("ready", "standby", "waking")

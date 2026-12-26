@@ -9,6 +9,30 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VoiceSettingsTest {
+    @Test fun temporaryRemoteInputOnlyBelongsToTheExplicitlySelectedLogin() {
+        val selected = VoiceInputSelection()
+        val original = String(charArrayOf('a'))
+        val relogged = String(charArrayOf('a'))
+        assertEquals("unselected", selected.resolve("engine", original))
+        selected.select(original)
+        assertEquals("engine", selected.resolve("system", original))
+        assertEquals("system", selected.resolve("system", relogged))
+        assertEquals("unselected", selected.resolve("engine", relogged))
+        assertEquals("auto", selected.resolve(null, null))
+        selected.select(null)
+        assertFalse(selected.allows(original))
+        assertEquals("engine", selected.resolve("engine", null))
+    }
+
+    @Test fun aSystemErrorCanOnlyRestartOnTheLocalEngineBeforeAResultOrRelease() {
+        assertTrue(retryWithVoiceModel("auto", 5, true, ""))
+        for (code in listOf(6, 7, 9)) assertFalse(retryWithVoiceModel("auto", code, true, ""))
+        assertFalse(retryWithVoiceModel("auto", 5, true, "kept"))
+        assertFalse(retryWithVoiceModel("auto", 5, false, ""))
+        assertFalse(retryWithVoiceModel("system", 5, true, ""))
+        assertFalse(retryWithVoiceModel("engine", 5, true, ""))
+    }
+
     @Test fun selectingACloudProviderNeverEnablesLocalCapture() {
         val catalog = localVoiceCatalog(Json.parseToJsonElement("""
             {"providers":[
