@@ -1,0 +1,81 @@
+package io.github.kouzakiumi.dsh_pocket.settings
+
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import kotlinx.coroutines.*
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class PluginControlsTest {
+    private val s = L10n.forTag("en")
+    private fun json(raw: String) = Json.parseToJsonElement(raw).jsonObject
+    private val form = pluginTree(json("""{"v":2,"type":"form","submit":{"id":"save","args":{"mode":"normal"}},
+        "children":[{"type":"textField","bind":"data.name","label":"Name","required":true,"onChange":"changed"},
+            {"type":"number","bind":"data.count","label":"Count","min":1,"max":10},
+            {"type":"textField","bind":"data.secret","label":"Ignore","readOnly":true}]}"""), s)
+
+    @Test fun writablePathsAndReadBindingsHaveDifferentBoundaries() {
+        val data = json("""{"items":[{"name":"A"}],"nested":{"key":1},"action":"delete"}""")
+        assertEquals("A", data.lookupPluginValue("data.items[0].name").presetString())
+        assertEquals("A", data.lookupPluginValue("data.items.0.name").presetString())
+        assertNull(data.lookupPluginValue("other.items[0].name"))
+        assertTrue(writablePath("data.nested.key"))
+        for (invalid in listOf("data.items[0]", "data.items.0", "data.constructor", "data.__proto__", "data..a", "host.id"))
+            assertFalse(writablePath(invalid))
+        assertNull(json("""{"$":"data.action"}""").controlAction(data))
+        val action = json("""{"id":"save","args":{"value":{"$":"data.nested.key"}}}""").controlAction(data)
+        assertEquals(json("""{"value":1}"""), action?.args)
+    }
+
+    @Test fun refusesReservedRolesPasswordInputsOverlappingBindingsAndUntrustedPatterns() {
+        val tree = pluginTree(json("""{"v":2,"type":"stack","children":[
+          {"type":"textField","label":"OK","bind":"data.a"},
+          {"type":"textField","label":"duplicate","bind":"data.a.b"},
+          {"type":"textField","label":"secret","password":true},
+          {"type":"textField","label":"patterns","pattern":"(a+)+"},
+          {"type":"text","role":"approval","text":"system"},
+          {"type":"slider","label":"bad","step":0.0000001}
+        ]}"""), s)
+        assertEquals(listOf(null, s.plugInputDuplicateBinding, s.plugInputNoPassword, s.plugInputNamedPattern,
+            s.plugViewStyleReserved, s.plugInputInvalidValue), tree.children.map { it.error })
+        assertEquals(1, tree.fields.size)
+        assertNull(inputDate("2026-02-29"))
+        assertNotNull(inputDate("2024-02-29"))
+        assertTrue(pluginComponents.contains("toggle"))
+    }
+
+    @Test fun submitValidatesCancelsPendingChangesAndNeverOverwritesLaterEdits(): Unit = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val done = CompletableDeferred<Unit>()
+        val calls = mutableListOf<Pair<PluginControlAction, Long?>>()
+        val drafts = PluginDrafts(json("""{"secret":"private"}"""), s, this) { action, tapped ->
+            calls.add(action to tapped)
+            if (action.id == "save") { started.complete(Unit); done.await() }
+        }
+        val (name, count) = form.children
+        drafts.submit(form)
+        assertEquals(s.plugInputRequired, drafts.errors[name.path])
+        drafts.edit(name, JsonPrimitive("first"))
+        drafts.edit(count, JsonPrimitive("999"))
+        drafts.submit(form)
+        assertEquals(s.plugInputBounds("1", "10"), drafts.errors[count.path])
+        drafts.edit(count, JsonPrimitive("8"))
+        drafts.submit(form)
+        withTimeout(3000) { started.await() }
+        assertEquals("save", calls.single().first.id)
+        assertNotNull(calls.single().second)
+        val values = calls.single().first.args.nested("values")
+        assertEquals(setOf("data.name", "data.count"), values.keys)
+        assertEquals("first", values.field("data.name"))
+        assertEquals(8.0, values["data.count"].panelNumber(), 0.0)
+        drafts.edit(name, JsonPrimitive("second"))
+        drafts.patch(json("""{"name":"server","count":6}"""))
+        done.complete(Unit)
+        withTimeout(3000) { while (drafts.busy.isNotEmpty() || calls.size < 2) delay(10) }
+        assertEquals("second", drafts.value(name).presetString())
+        assertEquals(6L, drafts.value(count).presetNumber())
+        assertEquals(listOf("save", "changed"), calls.map { it.first.id })
+        assertEquals("second", calls.last().first.args.field("value"))
+        assertNull(calls.last().second)
+    }
+}

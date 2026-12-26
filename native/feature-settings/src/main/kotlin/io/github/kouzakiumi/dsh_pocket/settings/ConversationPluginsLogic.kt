@@ -75,7 +75,7 @@ internal fun panelQuery(locale: String, session: String? = null, version: String
     put("locale", locale)
     // Without "plugin" the bridge moves settings-only panels to session.tab for legacy clients.
     put("surfaces", "panels,plugin")
-    put("components", "stack,row,text,metric,keyValue,divider,progress,badge")
+    put("components", pluginComponents)
     if (session != null) {
         require(session.isNotBlank() && session.none(Char::isISOControl))
         put("sessionId", session)
