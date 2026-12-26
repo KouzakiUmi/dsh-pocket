@@ -196,6 +196,7 @@ class NativeShellBackgroundTest {
         val retryAttempt = checkNotNull(state.pendingStart)
         assertNotEquals(firstAttempt, retryAttempt)
         assertNull(state.failure.value)
+        assertNull(state.lastPromotedAttempt)
         assertEquals(NativeShellServiceAction.NONE, state.onActivityVisible(true))
         assertEquals(retryAttempt, state.pendingStart)
         assertEquals(NativeShellServiceAction.NONE, state.onRetry(firstAttempt))
@@ -204,6 +205,7 @@ class NativeShellBackgroundTest {
         // If retry succeeds while still visible, it must stop immediately without keeping an idle service.
         assertFalse(state.onServiceStarted(retryAttempt))
         assertNull(state.pendingStart)
+        assertEquals(retryAttempt, state.lastPromotedAttempt)
         assertFalse(state.running)
         assertNull(state.failure.value)
 
@@ -212,6 +214,15 @@ class NativeShellBackgroundTest {
         state.onStartFailed(retryAttempt)
         assertNull(state.failure.value)
         assertFalse(state.running)
+        assertEquals(retryAttempt, state.lastPromotedAttempt)
+
+        assertEquals(NativeShellServiceAction.START_FOREGROUND, state.onActivityVisible(false))
+        val nextHide = checkNotNull(state.pendingStart)
+        assertNotEquals(retryAttempt, nextHide)
+        assertTrue(state.onServiceStarted(nextHide))
+        assertEquals(nextHide, state.lastPromotedAttempt)
+        assertEquals(NativeShellServiceAction.STOP_SELF, state.onStop())
+        assertNull(state.lastPromotedAttempt)
     }
 
     @Test fun retryFailureUpdatesFailureIdAndHidingDuringRetryKeepsServiceRunning() {
@@ -229,6 +240,7 @@ class NativeShellBackgroundTest {
         state.onStartFailed(secondAttempt)
         assertNull(state.pendingStart)
         assertFalse(state.running)
+        assertNull(state.lastPromotedAttempt)
         assertEquals(secondAttempt, state.failure.value)
         assertEquals(NativeShellServiceAction.NONE, state.onRetry(firstAttempt))
 
@@ -301,6 +313,7 @@ class NativeShellBackgroundTest {
         assertNotEquals(firstAttempt, secondAttempt)
         assertFalse(state.onServiceStarted(firstAttempt))
         state.onStartFailed(firstAttempt)
+        assertNull(state.lastPromotedAttempt)
         assertEquals(NativeShellServiceAction.NONE, state.onServiceDestroyed())
         assertEquals(secondAttempt, state.pendingStart)
         assertNull(state.failure.value)
@@ -311,6 +324,8 @@ class NativeShellBackgroundTest {
         assertFalse(state.onServiceStarted(secondAttempt))
         state.onStartFailed(secondAttempt)
         state.onStartFailed(firstAttempt)
+        assertFalse(state.onServiceStarted(firstAttempt))
+        assertEquals(secondAttempt, state.lastPromotedAttempt)
         assertTrue(state.running)
         assertNull(state.failure.value)
     }

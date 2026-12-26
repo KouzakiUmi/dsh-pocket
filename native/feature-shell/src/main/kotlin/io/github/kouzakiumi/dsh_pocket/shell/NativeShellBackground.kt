@@ -58,6 +58,10 @@ internal class NativeShellServiceState {
     private var lastAttempt = 0L
     var pendingStart: Long? = null
         private set
+    // A visible retry promotes and stops in the same callback, so running alone cannot
+    // distinguish it from a request Android has not delivered yet.
+    var lastPromotedAttempt: Long? = null
+        private set
     val startRequested: Boolean get() = pendingStart != null
     private val failedAttempt = MutableStateFlow<Long?>(null)
     val failure = failedAttempt.asStateFlow()
@@ -78,6 +82,7 @@ internal class NativeShellServiceState {
     fun onStop(): NativeShellServiceAction {
         connected = false
         workActive = false
+        lastPromotedAttempt = null
         failedAttempt.value = null
         return stop()
     }
@@ -105,6 +110,7 @@ internal class NativeShellServiceState {
     fun onServiceStarted(attempt: Long): Boolean {
         if (pendingStart != attempt) return false
         pendingStart = null
+        lastPromotedAttempt = attempt
         // A manual retry while visible tests promotion, without keeping an idle service.
         running = serviceNeeded()
         return running
@@ -341,8 +347,12 @@ class NativeShellBackgroundService : Service() {
             }
         }
 
-        internal fun snapshot(): Snapshot = synchronized(lock) {
-            Snapshot(state.connected, state.activityVisible, state.workActive, state.running)
+        /** Read-only lifecycle evidence for the standalone smoke application's device tests. */
+        fun snapshot(): Snapshot = synchronized(lock) {
+            Snapshot(
+                state.connected, state.activityVisible, state.workActive, state.running,
+                state.failure.value, state.lastPromotedAttempt,
+            )
         }
 
         private fun runOnMain(block: () -> Unit) {
@@ -380,11 +390,13 @@ class NativeShellBackgroundService : Service() {
             }
         }
 
-        internal data class Snapshot(
+        data class Snapshot(
             val connected: Boolean,
             val activityVisible: Boolean,
             val workActive: Boolean,
             val running: Boolean,
+            val failedAttempt: Long?,
+            val lastPromotedAttempt: Long?,
         )
     }
 }

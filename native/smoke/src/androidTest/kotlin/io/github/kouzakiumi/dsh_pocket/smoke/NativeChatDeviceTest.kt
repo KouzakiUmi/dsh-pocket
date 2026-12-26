@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.smoke
 
 import android.accessibilityservice.AccessibilityService
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -706,36 +707,59 @@ class NativeChatDeviceTest {
             assertSame(take(eventStreams).first, take(followStreams).first)
             val activity = compose.activity
             val component = ComponentName(activity, NativeShellBackgroundService::class.java)
+            val services = checkNotNull(activity.getSystemService(ActivityManager::class.java))
+            // Android 8+ still lists the calling application's own services.
+            @Suppress("DEPRECATION")
+            fun serviceInfo() = checkNotNull(services.getRunningServices(Int.MAX_VALUE))
+                .firstOrNull { it.service == component }
+            fun stopped() = serviceInfo() == null && keepAliveNotifications().isEmpty()
             val packages = activity.packageManager
             val original = packages.getComponentEnabledSetting(component)
             fun setServiceState(state: Int) =
                 packages.setComponentEnabledSetting(component, state, PackageManager.DONT_KILL_APP)
             try {
-                compose.waitUntil(10_000) { keepAliveNotifications().isEmpty() }
+                compose.waitUntil(10_000) { stopped() }
                 setServiceState(PackageManager.COMPONENT_ENABLED_STATE_DISABLED)
                 moveToBackground()
                 pollUntil(message = "Activity did not stop") { stageOf(activity) == Stage.STOPPED }
                 assertTrue("a disabled service must not start", keepAliveNotifications().isEmpty())
                 returnToForeground()
                 node("background-start-failed").assertIsDisplayed()
+                val firstFailure = checkNotNull(NativeShellBackgroundService.snapshot().failedAttempt)
                 // A second refusal while visible must leave a usable retry, not simply dismiss it.
                 node("background-start-retry").assertIsDisplayed().performClick()
+                compose.waitUntil(10_000) {
+                    val failure = NativeShellBackgroundService.snapshot().failedAttempt
+                    failure != null && failure != firstFailure
+                }
                 node("background-start-failed").assertIsDisplayed()
                 node("background-start-retry").assertIsEnabled()
                 assertSingleConnection()
 
                 setServiceState(original)
+                val beforeRetry = NativeShellBackgroundService.snapshot().lastPromotedAttempt
                 node("background-start-retry").performClick()
+                // The banner clears when the request is issued. Wait for actual promotion AND
+                // shutdown while visible before allowing the next hide to start a new service.
+                compose.waitUntil(10_000) {
+                    val status = NativeShellBackgroundService.snapshot()
+                    status.connected && status.activityVisible && !status.running && status.failedAttempt == null &&
+                        status.lastPromotedAttempt != null && status.lastPromotedAttempt != beforeRetry && stopped()
+                }
+                val retry = checkNotNull(NativeShellBackgroundService.snapshot().lastPromotedAttempt)
                 compose.waitUntil(10_000) { gone("background-start-failed") && gone("background-start-retry") }
                 assertSingleConnection()
 
                 moveToBackground()
                 pollUntil(message = "keep-alive service did not start after retry") {
-                    keepAliveNotifications().isNotEmpty()
+                    val status = NativeShellBackgroundService.snapshot()
+                    status.running && !status.activityVisible && status.lastPromotedAttempt != null &&
+                        status.lastPromotedAttempt != retry && serviceInfo()?.foreground == true &&
+                        keepAliveNotifications().isNotEmpty()
                 }
                 assertSingleConnection()
                 returnToForeground()
-                compose.waitUntil(10_000) { keepAliveNotifications().isEmpty() }
+                compose.waitUntil(10_000) { !NativeShellBackgroundService.snapshot().running && stopped() }
                 node("chat-auto-approve").assertIsOff()
                 assertTrue(gone("background-start-failed"))
                 assertSingleConnection()
