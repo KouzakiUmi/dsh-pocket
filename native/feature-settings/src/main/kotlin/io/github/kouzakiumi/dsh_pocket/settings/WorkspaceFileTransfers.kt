@@ -1,0 +1,350 @@
+package io.github.kouzakiumi.dsh_pocket.settings
+
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ContentResolver
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.core.design.DshConfirmDialog
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
+import kotlinx.coroutines.*
+
+internal class WorkspaceFileActions(
+    val busy: Boolean,
+    val notice: String?,
+    val copy: (String) -> Unit,
+    val save: (String, WorkspaceFileStat?) -> Unit,
+    val pickUpload: (() -> Unit)?,
+    val cancel: (() -> Unit)?,
+    val open: (() -> Unit)?,
+    val share: (() -> Unit)?,
+)
+
+private data class Export(val path: String, val expected: WorkspaceFileStat?) {
+    val mime: String get() = MimeTypeMap.getSingleton()
+        .getMimeTypeFromExtension(path.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
+}
+private data class SavedDocument(val uri: Uri, val mime: String)
+private data class Pick(val uri: Uri, val name: String, val bytes: Long?)
+private data class Batch(val upload: WorkspaceFileUpload, val files: List<Pick>)
+
+private fun ContentResolver.describe(uri: Uri): Pick {
+    require(uri.scheme == ContentResolver.SCHEME_CONTENT)
+    return query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use {
+        require(it.moveToFirst())
+        val name = it.getString(it.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) ?: error("Missing name")
+        if (!validWorkspaceUploadName(name)) throw DshRemoteException("UPLOAD_INVALID_NAME", "Invalid name")
+        val size = it.getColumnIndex(OpenableColumns.SIZE)
+        val bytes = if (size < 0 || it.isNull(size)) null else it.getLong(size).takeIf { n -> n >= 0 }
+        if ((bytes ?: 0) > WORKSPACE_FILE_TRANSFER_LIMIT) tooLarge()
+        Pick(uri, name, bytes)
+    } ?: error("Unreadable file")
+}
+
+/** Delete the directory entry immediately. Only these two descriptors can see the
+ * staging bytes, and cancellation or process death releases them automatically. */
+private suspend fun <T> File.staging(block: suspend (OutputStream, InputStream) -> T): T {
+    val tmp = File.createTempFile("workspace-", ".part", this)
+    try {
+        return tmp.outputStream().use { sink ->
+            tmp.inputStream().use { source ->
+                check(tmp.delete())
+                block(sink, source)
+            }
+        }
+    } finally {
+        if (tmp.exists()) tmp.delete()
+    }
+}
+
+private fun tooLarge(): Nothing = throw DshRemoteException("WORKSPACE_UPLOAD_TOO_LARGE", "File too large")
+
+internal suspend fun copyWorkspaceStream(input: InputStream, output: OutputStream, limit: Long): Long {
+    val buffer = ByteArray(64 * 1024)
+    var written = 0L
+    while (true) {
+        currentCoroutineContext().ensureActive()
+        val n = input.read(buffer)
+        if (n == -1) break
+        check(n > 0)
+        if (written + n > limit) tooLarge()
+        currentCoroutineContext().ensureActive()
+        output.write(buffer, 0, n)
+        written += n
+    }
+    output.flush()
+    return written
+}
+
+private suspend fun Context.export(
+    file: Export,
+    uri: Uri,
+    files: WorkspaceFileClient,
+    progress: (Long, Long?) -> Unit,
+) {
+    require(uri.scheme == ContentResolver.SCHEME_CONTENT)
+    publishWorkspaceFile(cacheDir, files, file.path, file.expected, progress) {
+        checkNotNull(contentResolver.openOutputStream(uri, "wt"))
+    }
+}
+
+/** Open the user's destination only after all windows and the final stat agree. */
+internal suspend fun publishWorkspaceFile(
+    directory: File,
+    files: WorkspaceFileClient,
+    path: String,
+    expected: WorkspaceFileStat?,
+    progress: (Long, Long?) -> Unit = { _, _ -> },
+    destination: () -> OutputStream,
+) {
+    directory.staging { sink, source ->
+        val stat = files.copyTo(path, sink, expected, progress = progress)
+        sink.flush()
+        currentCoroutineContext().ensureActive()
+        destination().use {
+            check(copyWorkspaceStream(source, it, WORKSPACE_FILE_TRANSFER_LIMIT) == stat.bytes)
+        }
+    }
+}
+
+private suspend fun Context.sendFile(batch: Batch, pick: Pick): String {
+    check(batch.upload.active)
+    return checkNotNull(contentResolver.openInputStream(pick.uri)).use { input ->
+        if (pick.bytes != null) batch.upload.upload(pick.name, pick.bytes, input)
+        else cacheDir.staging { sink, source ->
+            // Providers may not know a document's size. The wire requires a
+            // byte count at open, so spool this one file without buffering it in RAM.
+            val size = copyWorkspaceStream(input, sink, WORKSPACE_FILE_TRANSFER_LIMIT)
+            batch.upload.upload(pick.name, size, source)
+        }
+    }
+}
+
+private fun L10n.transferFailure(error: Exception, upload: Boolean) = when ((error as? DshRemoteException)?.code) {
+    "UPLOAD_INVALID_NAME" -> stateRemoteUploadNameInvalid
+    "WORKSPACE_UPLOAD_TOO_LARGE" -> stateRemoteUploadTooLarge
+    "WORKSPACE_UPLOAD_UNSUPPORTED" -> stateRemoteUploadUnsupported
+    "UPLOAD_LIMIT" -> stateRemoteUploadLimit
+    "UPLOAD_WORKSPACE_CHANGED" -> stateRemoteUploadWorkspaceChanged
+    "UPLOAD_WORKSPACE_UNAVAILABLE" -> stateRemoteUploadWorkspaceUnavailable
+    "workspace-file/changed" -> viewArtifactChanged
+    "workspace-file/too-large" -> viewArtifactLarge
+    "workspace-file/not-found" -> viewArtifactMissing
+    else -> if (upload) fileUploadFailed else commonSaveFailedRetry
+}
+
+/**
+ * Remembered inside a single request key. Never restore a pending picker
+ * across a connection, location, or process change. A stale picker result
+ * without that exact request is ignored, including when session IDs repeat.
+ */
+@Composable
+internal fun workspaceFileActions(
+    carrier: DshCarrier,
+    sessionId: String,
+    files: WorkspaceFileClient,
+    strings: L10n,
+    current: () -> Boolean,
+    uploaded: () -> Unit,
+): WorkspaceFileActions {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var pendingExport by remember { mutableStateOf<Export?>(null) }
+    var pendingUpload by remember { mutableStateOf<WorkspaceFileUpload?>(null) }
+    var confirmation by remember { mutableStateOf<Batch?>(null) }
+    var job by remember { mutableStateOf<Job?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var saved by remember { mutableStateOf<SavedDocument?>(null) }
+    fun idle() = current() && job == null && pendingExport == null && pendingUpload == null && confirmation == null
+    fun transfer(block: suspend CoroutineScope.() -> Unit) {
+        if (!idle()) return
+        val operation = scope.launch(start = CoroutineStart.LAZY, block = block)
+        job = operation
+        operation.invokeOnCompletion { if (job === operation) job = null }
+        operation.start()
+    }
+    val saveLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val target = pendingExport
+        pendingExport = null
+        val uri = result.data?.data
+        if (target != null && idle() && result.resultCode == Activity.RESULT_OK && uri != null) {
+            transfer {
+                try {
+                    withContext(Dispatchers.IO) {
+                        context.export(target, uri, files) { done, total ->
+                            if (current() && job?.isActive == true) notice = if (total == null) "$done B" else "$done / $total B"
+                        }
+                    }
+                    if (current()) {
+                        saved = SavedDocument(uri, target.mime)
+                        notice = strings.commonSaved
+                    }
+                } catch (e: CancellationException) {
+                    notice = strings.commonCancelled
+                    throw e
+                } catch (e: Exception) {
+                    notice = strings.transferFailure(e, upload = false)
+                }
+            }
+        }
+    }
+    val pickLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val upload = pendingUpload
+        pendingUpload = null
+        if (upload != null && uris.isNotEmpty() && idle()) {
+            transfer {
+                try {
+                    check(upload.active && uris.size <= 32)
+                    val picks = withContext(Dispatchers.IO) { uris.distinct().map { context.contentResolver.describe(it) } }
+                    if (current() && upload.active) confirmation = Batch(upload, picks)
+                    else notice = strings.fileUploadFailed
+                } catch (e: CancellationException) {
+                    notice = strings.commonCancelled
+                    throw e
+                } catch (e: Exception) {
+                    notice = strings.transferFailure(e, upload = true)
+                }
+            }
+        }
+    }
+
+    confirmation?.let { batch ->
+        DshConfirmDialog(
+            title = strings.fileUploadToHost,
+            message = strings.fileUploadToHostHint + "\n\n" +
+                batch.files.joinToString("\n", limit = 6) { it.name },
+            confirmLabel = strings.commonConfirm,
+            dismissLabel = strings.commonCancel,
+            onDismiss = { confirmation = null },
+            onConfirm = {
+                if (confirmation === batch && current()) {
+                    confirmation = null
+                    transfer {
+                        val sent = mutableListOf<String>()
+                        try {
+                            for ((index, pick) in batch.files.withIndex()) {
+                                ensureActive()
+                                check(current() && batch.upload.active)
+                                notice = strings.fileUploadProgress(index + 1L, batch.files.size.toLong(), pick.name)
+                                sent += withContext(Dispatchers.IO) { context.sendFile(batch, pick) }
+                            }
+                            if (current() && batch.upload.active) {
+                                android.widget.Toast.makeText(context, strings.fileUploadDone(sent.joinToString()), android.widget.Toast.LENGTH_LONG).show()
+                                uploaded()
+                            }
+                        } catch (e: CancellationException) {
+                            notice = strings.commonCancelled
+                            throw e
+                        } catch (e: Exception) {
+                            val done = if (sent.isEmpty()) "" else strings.fileUploadDone(sent.joinToString()) + "\n"
+                            notice = done + strings.transferFailure(e, upload = true)
+                        }
+                    }
+                }
+            },
+        )
+    }
+
+    fun handOff(document: SavedDocument, share: Boolean) {
+        if (!idle() || saved !== document) return
+        val intent = if (share) {
+            Intent(Intent.ACTION_SEND).setType(document.mime).putExtra(Intent.EXTRA_STREAM, document.uri)
+        } else Intent(Intent.ACTION_VIEW).setDataAndType(document.uri, document.mime)
+        intent.clipData = ClipData.newRawUri(null, document.uri)
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            context.startActivity(Intent.createChooser(intent, if (share) strings.commonShare else strings.commonOpenWith))
+        } catch (_: Exception) {
+            notice = strings.viewArtifactOpenFailed
+        }
+    }
+
+    val upload = WorkspaceFileUpload.capture(carrier, sessionId)
+    return WorkspaceFileActions(
+        busy = !idle(),
+        notice = notice,
+        copy = { path ->
+            if (idle()) {
+                try {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText(strings.botsCopyPath, path))
+                    notice = strings.commonCopied
+                } catch (_: Exception) {
+                    notice = strings.featuresLoadFailed
+                }
+            }
+        },
+        save = { path, expected ->
+            if (idle() && files.canDownload && validWorkspaceFilePath(path)) {
+                val target = Export(path, expected)
+                pendingExport = target
+                saved = null
+                notice = null
+                try {
+                    saveLauncher.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = target.mime
+                        putExtra(Intent.EXTRA_TITLE, path.substringAfterLast('/'))
+                    })
+                } catch (_: Exception) {
+                    pendingExport = null
+                    notice = strings.commonSaveFailedRetry
+                }
+            }
+        },
+        pickUpload = if (upload == null) null else ({
+            if (idle() && upload.active) {
+                pendingUpload = upload
+                notice = null
+                try {
+                    pickLauncher.launch(arrayOf("*/*"))
+                } catch (_: Exception) {
+                    pendingUpload = null
+                    notice = strings.fileUploadFailed
+                }
+            }
+        }),
+        cancel = job?.let { active ->
+            {
+                if (job === active) {
+                    active.cancel()
+                    notice = strings.commonCancelled
+                }
+            }
+        },
+        open = saved?.let { doc -> { handOff(doc, false) } },
+        share = saved?.let { doc -> { handOff(doc, true) } },
+    )
+}
+
+@Composable
+internal fun WorkspaceFileProgress(actions: WorkspaceFileActions, strings: L10n) {
+    if (actions.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    actions.notice?.let { Text(it, Modifier.padding(horizontal = 16.dp).testTag("workspace-notice")) }
+    if (actions.cancel != null || actions.open != null) {
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
+            actions.cancel?.let { TextButton(onClick = it) { Text(strings.commonCancel) } }
+            actions.open?.let { TextButton(onClick = it) { Text(strings.commonOpenWith) } }
+            actions.share?.let { TextButton(onClick = it) { Text(strings.commonShare) } }
+        }
+    }
+}

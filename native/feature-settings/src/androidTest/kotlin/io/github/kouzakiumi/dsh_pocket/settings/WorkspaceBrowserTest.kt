@@ -1,6 +1,24 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.ui.test.*
+import androidx.core.app.ActivityOptionsCompat
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import org.junit.Assert.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
@@ -34,5 +52,180 @@ class WorkspaceBrowserTest {
         compose.onNodeWithText("Next").assertIsNotEnabled()
         compose.onNodeWithContentDescription("Back").performClick()
         waitFor(hasTestTag("file-notes"))
+    }
+
+    private val strings = L10n.forTag("en")
+
+    private class Host(val respond: suspend (String, JsonObject) -> String) : DshCarrier {
+        override val kind = "fixture"
+        val calls = CopyOnWriteArrayList<String>()
+        override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("unexpected follow")
+        override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+            calls += endpoint
+            return DshRpcResult.Ok(Json.parseToJsonElement(respond(endpoint, args)))
+        }
+        // Reconnects may have the same configuration and session id.
+        override fun equals(other: Any?) = other is Host
+        override fun hashCode() = 1
+    }
+
+    private fun awaitNode(matcher: SemanticsMatcher) {
+        compose.waitUntil(5_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun pagesPinTheFirstRevisionWhenGoingBackAndRetryStartsAtOne() {
+        val reads = CopyOnWriteArrayList<Int>()
+        val host = Host { endpoint, args ->
+            when (endpoint) {
+                "workspaceFiles/list" -> """{"entries":[{"name":"log","type":"file"}]}"""
+                "workspaceFiles/read" -> {
+                    val offset = args.getValue("range").jsonObject.getValue("offset").jsonPrimitive.int
+                    reads += offset
+                    when (reads.size) {
+                        1 -> """{"text":"first","lines":1,"eof":false,"version":"v1"}"""
+                        2 -> """{"text":"second","lines":1,"eof":true,"version":"v1"}"""
+                        3 -> """{"text":"stale","lines":1,"eof":true,"version":"v2"}"""
+                        else -> """{"text":"fresh","lines":1,"eof":true,"version":"v2"}"""
+                    }
+                }
+                else -> error(endpoint)
+            }
+        }
+        compose.setContent { DshTheme(darkTheme = false) { WorkspaceBrowser(host, "s", strings) {} } }
+        awaitNode(hasTestTag("file-log"))
+        compose.onNodeWithTag("file-log").performClick()
+        awaitNode(hasText("first"))
+        compose.onNodeWithTag("workspace-next").performClick()
+        awaitNode(hasText("second"))
+        compose.onNodeWithTag("workspace-previous").performClick()
+        awaitNode(hasTestTag("workspace-retry"))
+        compose.onNodeWithText("stale").assertDoesNotExist()
+        compose.onNodeWithTag("workspace-retry").performClick()
+        awaitNode(hasText("fresh"))
+        assertEquals(listOf(1, 2, 1, 1), reads.toList())
+    }
+
+    @Test fun workspaceSearchOpensRelativeHitAndTogglesMarkdownAndSource() {
+        val host = Host { endpoint, args ->
+            when (endpoint) {
+                "workspaceFiles/list" -> """{"entries":[]}"""
+                "fileReferences/list" -> {
+                    assertEquals(JsonPrimitive("s"), args["agentId"])
+                    assertEquals(JsonPrimitive("guide"), args["query"])
+                    """[{"kind":"file","path":"docs/guide.md"},{"kind":"file","path":"../escape"}]"""
+                }
+                "workspaceFiles/read" -> {
+                    assertEquals(JsonPrimitive("docs/guide.md"), args["path"])
+                    """{"text":"# Guide","lines":1,"eof":true,"version":"v1"}"""
+                }
+                else -> error(endpoint)
+            }
+        }
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                WorkspaceBrowser(host, "s", strings, {}, renderMarkdown = { text -> Text(text.removePrefix("# ")) })
+            }
+        }
+        awaitNode(hasTestTag("workspace-search"))
+        compose.onNodeWithTag("workspace-upload").assertDoesNotExist()
+        compose.onNodeWithTag("workspace-search").performTextReplacement("guide")
+        awaitNode(hasTestTag("file-docs/guide.md"))
+        compose.onNodeWithTag("file-../escape").assertDoesNotExist()
+        compose.onNodeWithTag("file-docs/guide.md").performScrollTo().performClick()
+        awaitNode(hasText("Guide"))
+        compose.onNodeWithTag("workspace-source").performClick()
+        compose.onNodeWithText("# Guide").assertExists()
+        compose.onNodeWithContentDescription("Back").performClick()
+        awaitNode(hasTestTag("file-docs/guide.md"))
+        compose.onNodeWithTag("workspace-search").assertTextContains("guide")
+    }
+
+    @Test fun tsvPreviewRendersRowsAndPreservesSource() {
+        val host = Host { endpoint, _ ->
+            when (endpoint) {
+                "workspaceFiles/list" -> """{"entries":[{"name":"data.tsv","type":"file"}]}"""
+                "workspaceFiles/read" -> """{"text":"key\tvalue\na\t12","lines":2,"eof":true}"""
+                else -> error(endpoint)
+            }
+        }
+        compose.setContent { DshTheme(darkTheme = false) { WorkspaceBrowser(host, "s", strings) {} } }
+        awaitNode(hasTestTag("file-data.tsv"))
+        compose.onNodeWithTag("file-data.tsv").performClick()
+        awaitNode(hasTestTag("workspace-table-0"))
+        compose.onNodeWithText("value").assertExists()
+        compose.onNodeWithTag("workspace-source").performClick()
+        compose.onNodeWithText("key\tvalue\na\t12").assertExists()
+    }
+
+    @Test fun delayedFirstHostReadCannotReplaceASecondHostWithSameId() {
+        val pending = CompletableDeferred<Unit>()
+        val delayed = CompletableDeferred<Unit>()
+        val resumed = CompletableDeferred<Unit>()
+        val original = Host { endpoint, _ ->
+            check(endpoint == "workspaceFiles/list")
+            pending.complete(Unit)
+            withContext(NonCancellable) { delayed.await(); resumed.complete(Unit) }
+            """{"entries":[{"name":"old","type":"file"}]}"""
+        }
+        val replacement = Host { _, _ -> """{"entries":[{"name":"new","type":"file"}]}""" }
+        val active = mutableStateOf<DshCarrier>(original, referentialEqualityPolicy())
+        try {
+            compose.setContent { DshTheme(darkTheme = false) { WorkspaceBrowser(active.value, "s", strings) {} } }
+            compose.waitUntil(5_000) { pending.isCompleted }
+            compose.runOnIdle { active.value = replacement }
+            awaitNode(hasTestTag("file-new"))
+            delayed.complete(Unit)
+            compose.waitUntil(5_000) { resumed.isCompleted }
+            compose.onNodeWithTag("file-old").assertDoesNotExist()
+            compose.onNodeWithTag("file-new").assertExists()
+            assertEquals(listOf("workspaceFiles/list"), replacement.calls.toList())
+        } finally {
+            delayed.complete(Unit)
+        }
+    }
+
+    @Test fun safPickerResultAfterSwitchDoesNotReadEitherHost() {
+        val first = Host { endpoint, _ ->
+            when (endpoint) {
+                "workspaceFiles/list" -> """{"entries":[{"name":"file.txt","type":"file"}]}"""
+                "workspaceFiles/read" -> """{"text":"notes","lines":1,"eof":true}"""
+                else -> error(endpoint)
+            }
+        }
+        val second = Host { _, _ -> """{"entries":[{"name":"other","type":"file"}]}""" }
+        val active = mutableStateOf<DshCarrier>(first, referentialEqualityPolicy())
+        val pending = AtomicInteger(-1)
+        val registry = object : ActivityResultRegistry() {
+            override fun <I, O> onLaunch(
+                requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?,
+            ) {
+                val intent = input as Intent
+                assertEquals(Intent.ACTION_CREATE_DOCUMENT, intent.action)
+                assertEquals("file.txt", intent.getStringExtra(Intent.EXTRA_TITLE))
+                pending.set(requestCode)
+            }
+        }
+        val owner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry: ActivityResultRegistry = registry
+        }
+        compose.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                DshTheme(darkTheme = false) { WorkspaceBrowser(active.value, "s", strings) {} }
+            }
+        }
+        awaitNode(hasTestTag("file-file.txt"))
+        compose.onNodeWithTag("file-file.txt").performClick()
+        awaitNode(hasText("notes"))
+        compose.onNodeWithTag("workspace-save").performClick()
+        compose.waitUntil(5_000) { pending.get() != -1 }
+        compose.runOnIdle { active.value = second }
+        awaitNode(hasTestTag("file-other"))
+        compose.runOnIdle {
+            registry.dispatchResult(pending.get(), Activity.RESULT_OK, Intent().setData(Uri.parse("content://test/old")))
+        }
+        compose.waitForIdle()
+        assertEquals(listOf("workspaceFiles/list", "workspaceFiles/read"), first.calls.toList())
+        assertEquals(listOf("workspaceFiles/list"), second.calls.toList())
+        compose.onNodeWithTag("file-other").assertExists()
     }
 }
