@@ -160,7 +160,8 @@ internal fun NativeConversations(
                         )
                     }
                 } else if (engine == null) LocalSignIn(model, strings) { remote = true }
-                else EngineStatus(engine, strings, login = model, onRemote = { remote = true }, back = onSettings)
+                else EngineStatus(engine, strings, login = model, onRemote = { remote = true },
+                    onDiagnostics = { inbox.offer(ShellEntry.Page(ShellPage.Diagnostics)) }, back = onSettings)
             }
         }
         return

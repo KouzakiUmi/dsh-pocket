@@ -289,7 +289,9 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                 }
             }
             composable<EnginePage> {
-                if (engine != null) EngineStatus(engine, strings) { nav.popBackStack() }
+                if (engine != null) EngineStatus(engine, strings,
+                    onDiagnostics = if (model.device != null) ({ openPage(ShellPage.Diagnostics) }) else null,
+                ) { nav.popBackStack() }
             }
             composable<Conversations> {
                 if (standalone) CompositionLocalProvider(LocalChatPreferences provides options.chat) {
@@ -345,6 +347,10 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
             } else LaunchedEffect(nav, delivery, entry) {
                 if (model.inbox.current !== delivery || delivery.routed || entry == ShellEntry.Loading) return@LaunchedEffect
                 val page = (entry as? ShellEntry.Page)?.page
+                if (page == ShellPage.Diagnostics && model.device == null) {
+                    delivery.entry = ShellEntry.Invalid
+                    return@LaunchedEffect
+                }
                 when (page) {
                     in devicePages -> openPage(checkNotNull(page))
                     ShellPage.Settings, ShellPage.Appearance -> nav.navigate(Home) { launchSingleTop = true }

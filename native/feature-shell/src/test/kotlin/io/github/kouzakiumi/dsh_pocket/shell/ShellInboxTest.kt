@@ -13,6 +13,7 @@ class ShellInboxTest {
         assertEquals(ShellPage.Providers, ShellPage.parse("dshgo://open/models"))
         assertEquals(ShellPage.Remote, ShellPage.parse("dshgo://open/remote"))
         assertEquals(ShellPage.Notifications, ShellPage.parse("dshgo://open/notifications"))
+        assertEquals(ShellPage.Diagnostics, ShellPage.parse("dshgo://open/diagnostics"))
         assertEquals(ShellPage.PhoneSkills, ShellPage.parse("dshgo://open/phone-skills"))
         assertEquals(ShellPage.EngineSettings, ShellPage.parse("dshgo://open/engine-settings"))
         assertNull(ShellPage.parse("dshgo://open/phone-unlocks?grant=all"))

@@ -18,7 +18,7 @@ val sharedServices by tasks.registering(Sync::class) {
         for (name in listOf("MicArbiter", "SpeechGate", "TurnGate", "TurnPause")) {
             include("$sharedPackage/nativemedia/$name.kt")
         }
-        include("$sharedPackage/diagnostics/SystemImeEvidence.kt", "$sharedPackage/diagnostics/SystemImeLogcat.kt")
+        include("$sharedPackage/diagnostics/*.kt")
         exclude("**/*Plugin.kt", "**/PhoneTraceChannel.kt")
     }
     from("../src/main/kotlin") { include("$sharedPackage/runtime/**/*.kt") }

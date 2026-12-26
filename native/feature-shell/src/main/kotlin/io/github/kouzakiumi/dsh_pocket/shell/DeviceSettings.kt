@@ -26,7 +26,7 @@ import kotlin.math.roundToInt
 
 internal val devicePages = setOf(
     ShellPage.Interface, ShellPage.Notifications, ShellPage.Performance, ShellPage.Background,
-    ShellPage.SystemAccess, ShellPage.Privacy, ShellPage.About, ShellPage.Licenses, ShellPage.Search,
+    ShellPage.SystemAccess, ShellPage.Privacy, ShellPage.Diagnostics, ShellPage.About, ShellPage.Licenses, ShellPage.Search,
 )
 
 private fun ShellPage.title(s: L10n): String = when (this) {
@@ -57,6 +57,7 @@ private fun ShellPage.title(s: L10n): String = when (this) {
     ShellPage.Background -> s.phoneEngineKeepAlive
     ShellPage.SystemAccess -> s.accessPageTitle
     ShellPage.Privacy -> s.hubPrivacy
+    ShellPage.Diagnostics -> s.phoneEngineDiagnostics
     ShellPage.About -> s.hubAbout
     ShellPage.Licenses -> s.hubSettingsLicenses
     else -> s.phoneTitle(checkNotNull(phone))
@@ -69,6 +70,7 @@ private fun ShellPage.keywords(s: L10n): String = when (this) {
     ShellPage.Notifications -> "${s.searchKwNotifications} ${s.pluginsQuestions} ${s.commonWaitingApproval}"
     ShellPage.SystemAccess -> s.searchKwSystemAccess
     ShellPage.Privacy -> s.searchKwPrivacy
+    ShellPage.Diagnostics -> "${s.phoneEngineLogs} ${s.systemImeTitle} ${s.phoneDiagnosticsExport}"
     ShellPage.About -> s.searchKwAbout
     ShellPage.Licenses -> s.searchKwLicenses
     ShellPage.Background -> s.searchKwBackground
@@ -85,7 +87,7 @@ internal fun DeviceSettingsLinks(strings: L10n, device: DeviceSettingsHost?, nav
         DshSettingsRow(strings.voiceSettingsTitle, onClick = { navigate(ShellPage.Voice) })
         for (page in devicePages) {
             if (page == ShellPage.Search || page == ShellPage.Licenses) continue
-            if (page == ShellPage.Background && device == null) continue
+            if ((page == ShellPage.Background || page == ShellPage.Diagnostics) && device == null) continue
             DshSettingsRow(page.title(strings), Modifier.testTag("settings-${page.name}"), onClick = { navigate(page) })
         }
     }
@@ -111,6 +113,10 @@ internal fun DeviceSettingsPage(
     var license by remember { mutableStateOf<String?>(null) }
     var problem by remember { mutableStateOf(false) }
     val device = model.device
+    if (page == ShellPage.Diagnostics && device != null) {
+        DiagnosticsPage(device, strings, back)
+        return
+    }
     fun launch(intent: Intent) {
         problem = runCatching { context.startActivity(intent) }.isFailure
     }
@@ -134,7 +140,8 @@ internal fun DeviceSettingsPage(
                 }
                 val matches = ShellPage.entries.filter { entry ->
                     entry != ShellPage.Search && entry != ShellPage.Settings && (hasEngine || entry != ShellPage.Engine) &&
-                        (device != null || (entry != ShellPage.Background && entry != ShellPage.Account && entry.phone == null)) &&
+                        (device != null || (entry != ShellPage.Background && entry != ShellPage.Diagnostics &&
+                            entry != ShellPage.Account && entry.phone == null)) &&
                         (entry.title(strings) + " " + entry.keywords(strings)).contains(search.trim(), ignoreCase = true)
                 }
                 if (matches.isEmpty()) item { Text(strings.searchNoResults, Modifier.padding(16.dp)) }

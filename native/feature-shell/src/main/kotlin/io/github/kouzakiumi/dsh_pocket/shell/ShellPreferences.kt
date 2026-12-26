@@ -13,6 +13,9 @@ interface DeviceSettingsHost {
     fun background(): Map<String, Any?>
     fun protection(audio: Boolean? = null, location: Boolean? = null)
     fun localTurn(running: Boolean)
+    fun diagnostics(): DeviceReport
+    fun publishDiagnostics(): Boolean
+    suspend fun collectIme(activity: android.app.Activity): Map<String, Any?>
 }
 
 internal enum class SwitchKey(val pref: String) {

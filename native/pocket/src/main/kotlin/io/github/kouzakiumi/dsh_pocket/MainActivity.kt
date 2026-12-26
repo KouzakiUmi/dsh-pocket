@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Intent
 import android.os.Bundle
 import android.webkit.WebView
+import io.github.kouzakiumi.dsh_pocket.diagnostics.CrashEvidence
 import io.github.kouzakiumi.dsh_pocket.islands.IslandWebViews
 import io.github.kouzakiumi.dsh_pocket.settings.PluginWebHost
 import io.github.kouzakiumi.dsh_pocket.settings.PluginWebViews
@@ -35,6 +36,7 @@ class PocketApplication : Application(), StandaloneChatHost, VoicePlatform by Po
 
     override fun onCreate() {
         super.onCreate()
+        CrashEvidence.install(this)
         AppVisibility.register(this)
         QrRuntime.install(MlKitRuntime::initialize)
         PluginWebHost.views = object : PluginWebViews {
