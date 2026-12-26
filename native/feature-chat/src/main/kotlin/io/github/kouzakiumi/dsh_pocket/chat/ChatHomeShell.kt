@@ -85,8 +85,8 @@ import java.time.ZoneId
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
-/** Whether the session list itself is still arriving. Existing rows stay visible either way. */
-enum class ChatHomeStatus { Loading, Ready, Failed }
+/** Existing rows survive transient failures. The host replaces the list when sign-in is required. */
+enum class ChatHomeStatus { Loading, Ready, Failed, SignInRequired }
 
 /** The shell's saved state. Read [workspaceId] to know where the list is scoped. */
 @Stable

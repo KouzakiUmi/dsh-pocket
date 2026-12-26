@@ -95,10 +95,10 @@ internal class ChatHostModel : ViewModel() {
                 val cookie = withContext(Dispatchers.IO) { loginLocalEngine(port, token) }
                 ensureActive()
                 val connectedHost = Host("http://127.0.0.1:$port/", cookie)
+                // Publishing the host replaces the login route. The chat list starts both
+                // readers in foreground(true) once the login lifecycle has been disposed.
                 host = connectedHost
                 emitNotifications(notifications.onHostChanged(connectedHost.key))
-                refresh()
-                followWorkspace()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -134,8 +134,7 @@ internal class ChatHostModel : ViewModel() {
             followWorkspace()
         } else {
             login?.cancel()
-            directoryTask?.cancel()
-            workspaceTask?.cancel()
+            stopDirectory()
         }
     }
 
@@ -143,14 +142,14 @@ internal class ChatHostModel : ViewModel() {
         sessionAlerts?.stop()
         schedules(false)
         login?.cancel()
-        directoryTask?.cancel()
-        workspaceTask?.cancel()
+        stopDirectory()
         selection?.close()
         selection = null
         emitNotifications(notifications.onHostChanged(null))
         val previous = host
         host = null
         requestedSession = null
+        status = ChatHomeStatus.Loading
         workspace = null
         workspaceFailed = false
         sessions = emptyList()
@@ -164,30 +163,62 @@ internal class ChatHostModel : ViewModel() {
 
     override fun onCleared() = disconnect()
 
+    // A rejected login stays paused across Activity stops. Only an explicit sign-in starts
+    // a new directory. An already selected chat owns its own authentication and draft.
+    private val directoryHost: Host?
+        get() = host?.takeIf { visible && status != ChatHomeStatus.SignInRequired }
+
+    private fun stopDirectory() {
+        directoryTask?.cancel()
+        workspaceTask?.cancel()
+    }
+
+    private fun launchDirectoryTask(
+        source: Host,
+        onFailure: () -> Unit,
+        work: suspend CoroutineScope.() -> Unit,
+    ): Job = viewModelScope.launch {
+        try {
+            work()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (failure: Exception) {
+            ensureActive()
+            if (source !== directoryHost) return@launch
+            if (selection == null && failure is DshHttpException && failure.requiresSignIn) {
+                // The other reader must not publish a late baseline or select a requested chat.
+                status = ChatHomeStatus.SignInRequired
+                stopDirectory()
+            } else {
+                onFailure()
+            }
+        }
+    }
+
+    fun signInToDirectoryAgain(previous: DshCarrier) {
+        if (visible && carrier === previous && selection == null && status == ChatHomeStatus.SignInRequired) {
+            disconnect()
+        }
+    }
+
     fun followWorkspace() {
-        val source = host ?: return
+        val source = directoryHost ?: return
         workspaceTask?.cancel()
         workspaceFailed = false
-        workspaceTask = viewModelScope.launch {
-            try {
-                workspaceFeed(source.carrier).collect {
-                    ensureActive()
-                    if (source === host && visible) {
-                        workspace = it
-                        val current = selection
-                        if (current != null && current.id in it.archivedIds) {
-                            current.close()
-                            selection = null
-                            syncViewedNotificationTarget()
-                        }
-                    }
+        workspaceTask = launchDirectoryTask(source, onFailure = { workspaceFailed = true }) {
+            workspaceFeed(source.carrier).collect {
+                ensureActive()
+                if (source !== directoryHost) return@collect
+                workspace = it
+                val current = selection
+                if (current != null && current.id in it.archivedIds) {
+                    current.close()
+                    selection = null
+                    syncViewedNotificationTarget()
                 }
-                workspaceFailed = true
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                if (source === host && visible) workspaceFailed = true
             }
+            ensureActive()
+            if (source === directoryHost) workspaceFailed = true
         }
     }
 
@@ -220,34 +251,29 @@ internal class ChatHostModel : ViewModel() {
     }
 
     private fun directory(operation: suspend SessionDirectory.() -> String?) {
-        val source = host ?: return
-        if (!visible || directoryTask?.isActive == true) return
+        val source = directoryHost ?: return
+        if (directoryTask?.isActive == true) return
         status = ChatHomeStatus.Loading
         val original = selection
-        directoryTask = viewModelScope.launch {
-            try {
-                val created = source.directory.operation()
-                ensureActive()
-                val rows = source.directory.listSessions().filterNot { it.isSubagent }
-                ensureActive()
-                if (source !== host || !visible) return@launch
-                sessions = rows
-                status = ChatHomeStatus.Ready
-                val target = created ?: requestedSession
-                requestedSession = null
-                if (target != null && original === selection && rows.any { it.sessionId == target }) {
-                    // A library restore may precede the next workspace baseline.
-                    if (target != selection?.id) select(target)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                if (source === host) status = ChatHomeStatus.Failed
+        directoryTask = launchDirectoryTask(source, onFailure = { status = ChatHomeStatus.Failed }) {
+            val created = source.directory.operation()
+            ensureActive()
+            val rows = source.directory.listSessions().filterNot { it.isSubagent }
+            ensureActive()
+            if (source !== directoryHost) return@launchDirectoryTask
+            sessions = rows
+            status = ChatHomeStatus.Ready
+            val target = created ?: requestedSession
+            requestedSession = null
+            if (target != null && original === selection && rows.any { it.sessionId == target }) {
+                // A library restore may precede the next workspace baseline.
+                if (target != selection?.id) select(target)
             }
         }
     }
 
     fun open(id: String) {
+        if (directoryHost == null) return
         if (sessions.none { it.sessionId == id } || id in workspace?.archivedIds.orEmpty()) return
         if (selection?.id != id) select(id)
     }

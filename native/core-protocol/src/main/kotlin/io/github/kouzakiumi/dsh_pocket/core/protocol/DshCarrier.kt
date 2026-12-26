@@ -20,7 +20,12 @@ class DshHttpException(
     val statusCode: Int,
     override val message: String,
     val body: String = "",
-) : DshException(message)
+) : DshException(message) {
+    val requiresSignIn: Boolean get() = httpRequiresSignIn(statusCode)
+}
+
+/** The engine applies the same authentication check to HTTP calls and socket upgrades. */
+internal fun httpRequiresSignIn(status: Int?): Boolean = status == 401 || status == 403
 
 /** Socket, DNS, TLS, timeout, or executor failure. */
 class DshTransportException(message: String, cause: Throwable? = null) : DshException(message, cause)

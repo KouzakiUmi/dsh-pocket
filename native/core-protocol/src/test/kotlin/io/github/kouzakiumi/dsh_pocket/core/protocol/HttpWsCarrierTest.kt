@@ -130,6 +130,29 @@ class HttpWsCarrierTest {
         }
     }
 
+    @Test(timeout = 30_000) fun directoryRequiresSignInOnlyForHttpAuthenticationFailures(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            val carrier = HttpWsCarrier(server.url("/").toString())
+            val directory = SessionDirectory.from(carrier)
+            try {
+                val statuses = listOf(401, 403, 404, 429, 503)
+                for (status in statuses) {
+                    server.enqueue(MockResponse().setResponseCode(status).setBody("401 unauthorized"))
+                    try {
+                        directory.listSessions()
+                        fail("expected HTTP $status")
+                    } catch (failure: DshHttpException) {
+                        assertEquals(status, failure.statusCode)
+                        assertEquals(status == 401 || status == 403, failure.requiresSignIn)
+                    }
+                }
+                assertEquals(statuses.size, server.requestCount)
+            } finally {
+                carrier.close()
+            }
+        }
+    }
+
     @Test fun redirectsAreNotFollowed() = runBlocking {
         MockWebServer().use { primary ->
             MockWebServer().use { secondary ->

@@ -294,6 +294,26 @@ private fun BackgroundNoticeRow(
 @Composable
 private fun ChatListContent(model: ChatHostModel, strings: L10n, onSettings: () -> Unit, navigate: (Any) -> Unit) {
     Surface(Modifier.fillMaxSize()) {
+        if (model.status == ChatHomeStatus.SignInRequired) {
+            // Replace the entire home, including any open drawer, menu or edit dialog.
+            val expired = model.carrier ?: return@Surface
+            Column(
+                Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    strings.stateEngineAuthFailed,
+                    Modifier.testTag("directory-auth-failed").semantics { liveRegion = LiveRegionMode.Polite },
+                    color = MaterialTheme.colorScheme.error,
+                )
+                Button(
+                    onClick = { model.signInToDirectoryAgain(expired) },
+                    modifier = Modifier.testTag("directory-sign-in"),
+                ) { Text(strings.remoteSignInAgain) }
+            }
+            return@Surface
+        }
         val workspace = model.workspace
         val chat = model.selection
         val shell = rememberChatHomeShellState()
@@ -354,13 +374,17 @@ private fun ChatListContent(model: ChatHostModel, strings: L10n, onSettings: () 
                         }
                     }
                     if (model.status == ChatHomeStatus.Failed) {
-                        TextButton(onClick = model::refresh) { Text(strings.shellChatsLoadFailed + " · " + strings.commonRetry) }
+                        TextButton(onClick = model::refresh, modifier = Modifier.testTag("directory-retry")) {
+                            Text(strings.shellChatsLoadFailed + " · " + strings.commonRetry)
+                        }
                     } else if (model.workspaceFailed) {
                         TextButton(onClick = model::followWorkspace) { Text(strings.remoteWorkspace + " · " + strings.commonRetry) }
                     } else if (model.status == ChatHomeStatus.Loading) {
                         CircularProgressIndicator(Modifier.padding(12.dp).size(22.dp))
                     } else {
-                        TextButton(onClick = model::refresh) { Text(strings.webRefresh) }
+                        TextButton(onClick = model::refresh, modifier = Modifier.testTag("directory-refresh")) {
+                            Text(strings.webRefresh)
+                        }
                     }
                 }
                 ChatBackgroundNotice(model, strings)

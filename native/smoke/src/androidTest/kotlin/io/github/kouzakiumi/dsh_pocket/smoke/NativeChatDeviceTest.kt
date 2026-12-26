@@ -72,11 +72,18 @@ class NativeChatDeviceTest {
     private val decisions = LinkedBlockingQueue<JSONObject>()
     private val decisionCount = AtomicInteger()
     private val signInRequired = AtomicBoolean()
+    private val logins = AtomicInteger()
+    private val listRequests = AtomicInteger()
+    private val listStatus = AtomicInteger(200)
+    private val muxStatus = AtomicInteger(101)
 
-    private fun signInAndSelectMain(port: Int) {
+    private fun signIn(port: Int) {
         node("engine-port").performTextInput(port.toString())
         node("engine-token").performTextInput("fixture")
         node("engine-login").performScrollTo().performClick()
+    }
+
+    private fun selectMain() {
         node("open-session-list").performClick()
         node("home-session-main").assertExists()
         compose.onNodeWithTag("home-session-child").assertDoesNotExist()
@@ -85,6 +92,16 @@ class NativeChatDeviceTest {
     }
 
     private fun withMainChat(
+        expectedConnections: Int,
+        refuseFirstDecision: Boolean = false,
+        exercise: (Int) -> Unit,
+    ) = withChatHost(expectedConnections, refuseFirstDecision) { port ->
+        signIn(port)
+        selectMain()
+        exercise(port)
+    }
+
+    private fun withChatHost(
         expectedConnections: Int,
         refuseFirstDecision: Boolean = false,
         exercise: (Int) -> Unit,
@@ -137,6 +154,7 @@ class NativeChatDeviceTest {
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     if (request.path == "/?token=fixture") {
+                        logins.incrementAndGet()
                         signInRequired.set(false)
                         return MockResponse().setResponseCode(303)
                             .addHeader("Set-Cookie", "dsh-auth-smoke=isolated; Path=/; HttpOnly")
@@ -144,7 +162,16 @@ class NativeChatDeviceTest {
                     if (signInRequired.get() || request.getHeader("Cookie") != "dsh-auth-smoke=isolated") {
                         return MockResponse().setResponseCode(401)
                     }
-                    if (request.path == "/api/remote.mux") return MockResponse().withWebSocketUpgrade(listener)
+                    if (request.path == "/api/remote.mux") {
+                        val status = muxStatus.get()
+                        if (status != 101) return MockResponse().setResponseCode(status)
+                        return MockResponse().withWebSocketUpgrade(listener)
+                    }
+                    if (request.path == "/api/session/list") {
+                        listRequests.incrementAndGet()
+                        val status = listStatus.get()
+                        if (status != 200) return MockResponse().setResponseCode(status)
+                    }
                     val rpc = JSONObject(request.body.readUtf8())
                     val value = when (request.path) {
                         "/api/session/list" -> JSONObject().put("items", JSONArray()
@@ -187,7 +214,6 @@ class NativeChatDeviceTest {
             node("notice-Channels").performScrollTo().performClick()
             node("engine-port").assertExists()
             assertTrue(prefs.getBoolean("flutter.onboarding_official_channels_seen", false))
-            signInAndSelectMain(server.port)
             exercise(server.port)
             node("disconnect").performClick()
             node("engine-token").assert(hasText("fixture").not())
@@ -498,6 +524,77 @@ class NativeChatDeviceTest {
             assertSingleConnection()
         }
 
+    private fun assertBlankSignIn() {
+        val empty = SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(""))
+        node("engine-port").assert(empty)
+        node("engine-token").assert(empty)
+        node("engine-login").assertIsNotEnabled()
+    }
+
+    @Test fun directoryAndWorkspaceRefusalsWaitForManualSignInOnTheCurrentHost() = withChatHost(1) { port ->
+        listStatus.set(401)
+        signIn(port)
+        node("directory-auth-failed").assertIsDisplayed()
+        val signInButton = node("directory-sign-in").assertIsEnabled()
+        val oldClick = checkNotNull(signInButton.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        compose.onNodeWithTag("directory-retry").assertDoesNotExist()
+        compose.onNodeWithTag("open-session-list").assertDoesNotExist()
+        compose.onNodeWithTag("home-new-chat").assertDoesNotExist()
+        compose.onNodeWithTag("engine-token").assertDoesNotExist()
+
+        // A resumed Activity must not retry the refused login even if the list is reachable again.
+        moveToBackground()
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { oldClick() }
+        listStatus.set(200)
+        returnToForeground()
+        node("directory-sign-in").assertIsDisplayed().performClick()
+        assertBlankSignIn()
+        assertEquals(1, logins.get())
+        assertEquals(1, listRequests.get())
+
+        // Same port and cookie, now only the workspace handshake is rejected.
+        muxStatus.set(403)
+        signIn(port)
+        node("directory-auth-failed").assertIsDisplayed()
+        compose.runOnIdle { oldClick() }
+        node("directory-sign-in").assertIsDisplayed()
+        assertEquals(2, logins.get())
+        assertEquals(0, follows.get())
+        assertEquals(0, events.get())
+        node("directory-sign-in").performClick()
+        assertBlankSignIn()
+
+        muxStatus.set(101)
+        signIn(port)
+        selectMain()
+        assertEquals(3, logins.get())
+        compose.onNodeWithTag("directory-sign-in").assertDoesNotExist()
+    }
+
+    @Test fun temporaryDirectoryFailureRetriesAndAnOpenChatKeepsItsDraft() = withChatHost(1) { port ->
+        listStatus.set(503)
+        signIn(port)
+        node("directory-retry").assertIsEnabled()
+        compose.onNodeWithTag("directory-sign-in").assertDoesNotExist()
+        listStatus.set(200)
+        node("directory-retry").performClick()
+        node("directory-refresh").assertIsEnabled()
+        assertEquals(2, listRequests.get())
+        selectMain()
+
+        node("composer-field").performTextInput("keep this draft")
+        listStatus.set(401)
+        node("directory-refresh").performClick()
+        node("directory-retry").assertExists()
+        compose.onNodeWithTag("directory-sign-in").assertDoesNotExist()
+        node("composer-field").assert(hasText("keep this draft"))
+        listStatus.set(200)
+        node("directory-retry").performClick()
+        node("directory-refresh").assertIsEnabled()
+        assertEquals(1, logins.get())
+        assertEquals(4, listRequests.get())
+    }
+
     @Test fun refusedReconnectRequiresManualLoginAndIsolatesTheSameAddressAndCookie() = withMainChat(
         expectedConnections = 2,
         refuseFirstDecision = true,
@@ -520,12 +617,10 @@ class NativeChatDeviceTest {
         assertTrue(signInRequired.get())
         node("chat-status-sign-in").performClick()
 
-        val empty = SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(""))
-        node("engine-port").assert(empty)
-        node("engine-token").assert(empty)
-        node("engine-login").assertIsNotEnabled()
-        signInAndSelectMain(port)
-        node("composer-field").assert(empty)
+        assertBlankSignIn()
+        signIn(port)
+        selectMain()
+        node("composer-field").assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
         compose.onNodeWithTag("chat-status-banner").assertDoesNotExist()
         val second = take(eventStreams)
         sendApproval(second, "shared", "echo new")

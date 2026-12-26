@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.nativeclient
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHost
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HttpUnary
+import io.github.kouzakiumi.dsh_pocket.core.protocol.httpRequiresSignIn
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionWatch.Action
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionWatch.Reason
 import java.io.Closeable
@@ -356,7 +357,7 @@ class SessionTransport(
         private fun failed(status: Int? = null) {
             if (active !== this || closed.get()) return
             disconnect()
-            if (status == 401 || status == 403) {
+            if (httpRequiresSignIn(status)) {
                 credential = null
                 needsAuth = true
                 onAuthRequired()
@@ -537,7 +538,7 @@ class SessionTransport(
 
                 private fun complete(status: Int?, data: JSONObject?) = post {
                     if (active !== this@Connection || pages.remove(id) !== call) return@post
-                    if (status == 401 || status == 403) return@post failed(status)
+                    if (httpRequiresSignIn(status)) return@post failed(status)
                     if (historyReply != null) historyReply(data)
                     else mux.page(id, data, status)?.let(::dispatch)
                 }

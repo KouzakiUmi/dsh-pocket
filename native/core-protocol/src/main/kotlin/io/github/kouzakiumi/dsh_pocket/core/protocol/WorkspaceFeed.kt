@@ -107,7 +107,7 @@ private fun DshException.isFatalWorkspaceFeedFailure(): Boolean = when {
     this is DshRemoteException -> true
     this is DshCarrierRefusedException -> true
     this is DshClosedException -> true
-    this is DshHttpException && (statusCode == 401 || statusCode == 403) -> true
+    this is DshHttpException -> requiresSignIn
     else -> false
 }
 
