@@ -345,8 +345,9 @@ internal class ChatHostModel : ViewModel() {
                        answers: List<QuestionAnswer>, failure: String): Boolean {
         if (!current(chat, actions)) return false
         if (question !in actions.continuedQuestions.value) return false
-        if (!chat.replyingContinued.add(question.callId)) return false
-        chat.runOperation(actions, failure, { chat.replyingContinued.remove(question.callId) }) {
+        val reply = actions to question.callId
+        if (!chat.replyingContinued.add(reply)) return false
+        chat.runOperation(actions, failure, { chat.replyingContinued.remove(reply) }) {
             try {
                 check(actions.answerContinued(question, answers))
             } finally {
@@ -406,7 +407,7 @@ internal class ChatHostModel : ViewModel() {
     }
 
     private fun current(chat: Conversation, actions: SessionActions) =
-        visible && selection === chat && host?.key == chat.hostKey && chat.session.state.value.actions === actions
+        visible && selection === chat && host?.key == chat.hostKey && chat.owns(actions)
 
     private fun checkCurrent(chat: Conversation, actions: SessionActions) {
         if (!current(chat, actions)) throw RetiredSessionOperation()
@@ -419,11 +420,9 @@ internal class ChatHostModel : ViewModel() {
             try {
                 checkCurrent(this@runOperation, actions)
                 work()
-            } catch (_: RetiredSessionOperation) {
-                if (selection === this@runOperation) error = failure
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                if (e is CancellationException && e !is RetiredSessionOperation) throw e
+                // A foreground restore reuses this Conversation but replaces its actions.
                 if (current(this@runOperation, actions)) error = failure
             } finally {
                 finish()
@@ -525,7 +524,7 @@ internal class Conversation(
     val session = NativeChatSession(id, url, cookie, binding = binding) { active && it == id }
     val key = "$hostKey/$id"
     val questionDrafts = QuestionDraftStore()
-    val replyingContinued = mutableSetOf<String>()
+    val replyingContinued = mutableSetOf<Pair<SessionActions, String>>()
     var commandResult by mutableStateOf<String?>(null)
     var draftVersion by mutableIntStateOf(0)
     var clearToken by mutableIntStateOf(0)
@@ -540,7 +539,16 @@ internal class Conversation(
         clearToken++
     }
 
-    fun foreground(visible: Boolean) = session.foreground(visible)
+    fun owns(actions: SessionActions): Boolean = active && session.state.value.actions === actions
+
+    fun foreground(visible: Boolean) {
+        session.foreground(visible)
+        if (!visible) {
+            // The next snapshot issues fresh tickets. Keep the text draft and the user's grant.
+            questionDrafts.clearAll()
+        }
+    }
+
     fun close() {
         active = false
         grant = null

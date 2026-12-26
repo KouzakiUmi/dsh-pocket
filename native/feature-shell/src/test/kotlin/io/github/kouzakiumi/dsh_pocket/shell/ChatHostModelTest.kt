@@ -15,6 +15,7 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.HostEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatFrame
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestion
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestionRequest
+import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestionRequestedEvent
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -286,12 +287,63 @@ class ChatHostModelTest {
             }
         }
 
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            webSocket.close(code, reason)
+        }
+
+        fun pushQuestion(eventId: String) {
+            val target = checkNotNull(eventsStreamId)
+            val questions = JSONArray().put(JSONObject().put("id", "q").put("question", "Name?"))
+            checkNotNull(socket).send(JSONObject().put("type", "item").put("streamId", target)
+                .put("value", JSONObject().put("type", "waterfall").put("eventId", eventId)
+                    .put("agentId", "s").put("event", "user-questions/request")
+                    .put("request", JSONObject().put("questions", questions))).toString())
+        }
+
         fun pushApproval(eventId: String) {
             val target = checkNotNull(eventsStreamId)
             checkNotNull(socket).send(JSONObject().put("type", "item").put("streamId", target)
                 .put("value", JSONObject().put("type", "waterfall").put("eventId", eventId)
                     .put("agentId", "s").put("event", "approval/request")
                     .put("request", JSONObject().put("toolName", "bash"))).toString())
+        }
+    }
+
+    @Test(timeout = 30_000) fun foregroundRestoreKeepsGrantButRetiresTicketStateAndOldReplyGuards() = runBlocking {
+        MockWebServer().use { server ->
+            val first = ShellPeer()
+            server.enqueue(MockResponse().withWebSocketUpgrade(first))
+            val chat = Conversation("s", server.url("/").toString(), "cookie=a", "host", draft = "draft")
+            try {
+                val initial = withTimeout(5_000) { chat.session.state.first { it.actions != null } }
+                val old = checkNotNull(initial.actions)
+                val grant = AutoAllowGrant(chat.hostKey, chat.id)
+                chat.grant = grant
+                first.pushQuestion("event")
+                val ticket = withTimeout(5_000) { old.pending.first { it.isNotEmpty() }.single() }
+                val question = (ticket.event as UserQuestionRequestedEvent).request
+                chat.questionDrafts.save(ticket, listOf(QuestionDraft(customText = "old", customOpen = true)))
+                assertEquals("old", chat.questionDrafts.initial(ticket, question).single().customText)
+                assertTrue(chat.owns(old))
+                assertTrue(chat.replyingContinued.add(old to "call"))
+                chat.foreground(false)
+                assertFalse(chat.owns(old))
+                assertTrue(chat.questionDrafts.initial(ticket, question).single().customText.isEmpty())
+
+                server.enqueue(MockResponse().withWebSocketUpgrade(ShellPeer()))
+                chat.foreground(true)
+                val resumed = withTimeout(5_000) { chat.session.state.first { it.actions != null } }
+                val fresh = checkNotNull(resumed.actions)
+                assertFalse(chat.owns(old))
+                assertTrue(chat.owns(fresh))
+                assertSame(grant, chat.grant)
+                assertEquals("draft", chat.draft)
+                assertTrue(chat.replyingContinued.add(fresh to "call"))
+                chat.replyingContinued.remove(old to "call")
+                assertFalse(chat.replyingContinued.add(fresh to "call"))
+            } finally {
+                chat.close()
+            }
         }
     }
 
