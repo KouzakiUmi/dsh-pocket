@@ -162,7 +162,12 @@ internal class ShellNotificationDispatcher(
             when (effect) {
                 is ShellNotificationEffect.PostSystem -> {
                     val spec = ShellNotificationPublisherPolicy.toSpec(effect, strings)
-                    if (runCatching { sink.notify(spec) }.getOrDefault(false)) tracked.add(spec.tag)
+                    if (runCatching { sink.notify(spec) }.getOrDefault(false)) {
+                        tracked.add(spec.tag)
+                    } else if (!effect.alert.kind.attention && spec.tag in tracked) {
+                        // A blocked replacement channel must not leave a previous success visible.
+                        cancel(spec.tag, spec.id)
+                    }
                 }
                 is ShellNotificationEffect.CancelSystem -> {
                     val tag = ShellNotificationPublisherPolicy.tagFor(effect.attention, effect.group, effect.key)

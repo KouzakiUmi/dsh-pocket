@@ -357,73 +357,50 @@ class ShellNotificationPublisherTest {
         val requestTag = ShellNotificationPublisherPolicy.requestTag("h1|s1", "turn")
         assertNotEquals(turnTag, requestTag)
 
-        // Post both a turn result and a request with the exact same group and key="turn".
-        dispatcher.publish(
-            listOf(
-                postEffect(kind = ShellAlertKind.DONE, key = "turn", publicText = "Done 1"),
-                postEffect(kind = ShellAlertKind.APPROVAL, key = "turn", publicText = "Approve 1"),
-            ),
-        )
-        assertEquals(
-            setOf(ActiveShellNotification(turnTag, 1), ActiveShellNotification(requestTag, 1)),
-            sink.activeNotifications().toSet(),
-        )
+        // Exercise the real channel and cancellation decisions for two identical wire keys.
+        val adapter = ShellNotificationAdapter()
+        adapter.onHostChanged("h1")
+        fun post(kind: ShellAlertKind, seq: Int? = null) {
+            val alert = postEffect(kind = kind, key = "turn", publicText = kind.name).alert
+            dispatcher.publish(adapter.onAlert(alert.copy(endSeq = seq)))
+        }
+        fun visibleTags() = sink.activeNotifications().map { it.tag }.toSet()
 
-        // Channel switch DONE -> FAILED on key="turn" reuses the exact same turn tag/id.
-        dispatcher.publish(
-            listOf(
-                postEffect(
-                    kind = ShellAlertKind.FAILED,
-                    key = "turn",
-                    publicText = "Failed 2",
-                    channelId = ChatNotificationPolicy.CHANNEL_FAILED,
-                    cancelExistingFirst = true,
-                    colorArgb = ChatNotificationPolicy.FAILED_COLOR_ARGB,
-                    category = Notification.CATEGORY_ERROR,
-                ),
-            ),
-        )
-        val failedSpec = sink.posted.last()
-        assertEquals(turnTag, failedSpec.tag)
-        assertEquals(ChatNotificationPolicy.CHANNEL_FAILED, failedSpec.channelId)
-        assertTrue(failedSpec.cancelExistingFirst)
-        assertEquals(
-            setOf(ActiveShellNotification(turnTag, 1), ActiveShellNotification(requestTag, 1)),
-            sink.activeNotifications().toSet(),
-        )
+        post(ShellAlertKind.DONE, 1)
+        post(ShellAlertKind.QUESTION)
+        assertEquals(setOf(turnTag, requestTag), visibleTags())
+        post(ShellAlertKind.FAILED, 2)
+        assertEquals(turnTag, sink.posted.last().tag)
+        assertEquals(ChatNotificationPolicy.CHANNEL_FAILED, sink.posted.last().channelId)
+        assertTrue(sink.posted.last().cancelExistingFirst)
+        post(ShellAlertKind.STOPPED, 3)
+        assertEquals(ChatNotificationPolicy.CHANNEL_DONE, sink.posted.last().channelId)
+        assertTrue(sink.posted.last().cancelExistingFirst)
+        assertEquals(setOf(turnTag, requestTag), visibleTags())
 
-        // STOPPED overwrites FAILED on the same turn tag/id using CHANNEL_DONE.
-        dispatcher.publish(
-            listOf(
-                postEffect(
-                    kind = ShellAlertKind.STOPPED,
-                    key = "turn",
-                    publicText = "Stopped 3",
-                    channelId = ChatNotificationPolicy.CHANNEL_DONE,
-                    cancelExistingFirst = true,
-                ),
-            ),
-        )
-        val stoppedSpec = sink.posted.last()
-        assertEquals(turnTag, stoppedSpec.tag)
-        assertEquals(ChatNotificationPolicy.CHANNEL_DONE, stoppedSpec.channelId)
-        assertEquals("Stopped 3", stoppedSpec.text)
+        dispatcher.publish(adapter.onWithdraw("h1|s1", "turn"))
+        assertEquals(requestTag to 1, sink.cancelled.last())
+        assertEquals(setOf(turnTag), visibleTags())
 
-        // CancelSystem defaults to request-only so same-key turn notification stays active.
-        dispatcher.publish(
-            listOf(
-                ShellNotificationEffect.CancelSystem("h1|s1", notificationIdOf("turn"), "turn", emptyList()),
-            ),
-        )
-        assertEquals(listOf(requestTag to 1), sink.cancelled)
-        assertEquals(setOf(ActiveShellNotification(turnTag, 1)), sink.activeNotifications().toSet())
-
+        post(ShellAlertKind.QUESTION)
         dispatcher.publish(listOf(
-            postEffect(kind = ShellAlertKind.QUESTION, key = "turn"),
             ShellNotificationEffect.CancelSystem("h1|s1", 1, "turn", emptyList(), attention = false),
         ))
         assertEquals(turnTag to 1, sink.cancelled.last())
-        assertEquals(listOf(ActiveShellNotification(requestTag, 1)), sink.activeNotifications())
+        assertEquals(setOf(requestTag), visibleTags())
+    }
+
+    @Test fun blockedFailureChannelRetiresOldSuccessWithoutClearingTheApproval() {
+        val sink = FakeSink()
+        val dispatcher = ShellNotificationDispatcher(sink)
+        dispatcher.publish(listOf(
+            postEffect(kind = ShellAlertKind.DONE, key = "turn"),
+            postEffect(kind = ShellAlertKind.APPROVAL, key = "turn"),
+        ))
+        sink.allowPost = false
+        dispatcher.publish(listOf(postEffect(kind = ShellAlertKind.FAILED, key = "turn", cancelExistingFirst = true)))
+        assertEquals(ShellNotificationPublisherPolicy.turnTag("h1|s1", "turn") to 1, sink.cancelled.single())
+        assertEquals(ShellNotificationPublisherPolicy.requestTag("h1|s1", "turn"), sink.activeNotifications().single().tag)
     }
 
     @Test fun ignoresNonShadeEffects() {
