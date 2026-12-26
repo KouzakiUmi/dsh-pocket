@@ -72,5 +72,10 @@ internal class SessionPeer(server: MockWebServer) : WebSocketListener() {
         assertTrue(socket.send(JSONObject().put("type", "error").put("streamId", id).put("error", error).toString()))
     }
 
+    fun error(id: String) {
+        val error = JSONObject().put("code", "gateway/internal")
+        assertTrue(socket.send(JSONObject().put("type", "error").put("streamId", id).put("error", error).toString()))
+    }
+
     fun restart() = assertTrue(socket.close(1012, "restart"))
 }

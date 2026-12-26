@@ -85,7 +85,9 @@ class SessionInteractionTest {
 
         fun endWs(streamId: String) = peer.end(streamId)
 
-        fun errorWs(streamId: String) = peer.refuse(streamId)
+        fun errorWs(streamId: String) = peer.error(streamId)
+
+        fun refuseWs(streamId: String) = peer.refuse(streamId)
 
         fun peerOpenFrames(endpoint: String): List<JSONObject> =
             peer.receivedFrames.filter { it.optString("type") == "open" && it.optString("endpoint") == endpoint }
@@ -642,6 +644,14 @@ class SessionInteractionTest {
             withTimeout(5_000) {
                 actions.continuedQuestions.first { list -> list.map { it.callId } == listOf("c-final") }
             }
+
+            // Permanent refusal clears the cut but must not hot-loop the control stream.
+            host.refuseWs(control3)
+            withTimeout(5_000) { actions.continuedQuestions.first { it.isEmpty() } }
+            kotlinx.coroutines.delay(700)
+            assertEquals(3, host.peerOpenFrames("session/control").size)
+            assertEquals(1, host.peerOpenFrames("session/follow").size)
+            assertSame(actions, host.actions())
 
             // Waterfall interactions on the same connection survive control stream retries.
             host.pushQuestion("wf-after-control", JSONObject().put("questions", JSONArray().put(

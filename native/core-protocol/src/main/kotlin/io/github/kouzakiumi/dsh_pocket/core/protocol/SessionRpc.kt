@@ -318,6 +318,8 @@ internal class SessionControls(
 
                 override fun onError() = onControlDetached(token, opener, retry = true)
 
+                override fun onRefused() = onControlDetached(token, opener, retry = false)
+
                 override fun onLost() = onControlDetached(token, opener, retry = false)
             })
             if (token === controlListenerToken && sender != null) controlStream = handle

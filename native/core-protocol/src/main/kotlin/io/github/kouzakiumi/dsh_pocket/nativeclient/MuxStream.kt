@@ -13,6 +13,9 @@ interface MuxStreamListener {
     /** Stream-scoped refusal/failure (`error` frame or malformed item). Does not kill other streams. */
     fun onError()
 
+    /** Permanent stream refusal. One-shot streams report failure; supervisors may stop retrying. */
+    fun onRefused() = onError()
+
     /** The physical socket or mux was lost; the stream will not resume by itself. */
     fun onLost()
 }

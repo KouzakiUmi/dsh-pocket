@@ -237,8 +237,10 @@ class ChatHostModelTest {
         val oldBinding = bindings.of(identity, "cookie=old")
         val newBinding = bindings.of(identity, "cookie=new")
         assertNotEquals(oldBinding, newBinding)
-        assertEquals(oldBinding, bindings.of(identity, "cookie=old"))
+        val reopened = bindings.of(identity, "cookie=old")
+        assertNotEquals(oldBinding, reopened)
         assertTrue(newBinding > oldBinding)
+        assertTrue(reopened > newBinding)
     }
 
     private class ShellPeer : WebSocketListener() {

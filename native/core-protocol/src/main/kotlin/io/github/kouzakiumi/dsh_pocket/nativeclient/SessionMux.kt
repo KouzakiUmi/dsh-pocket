@@ -114,7 +114,11 @@ class SessionMux {
                 }
                 else -> {
                     rawStreams.remove(id)
-                    raw.listener.onError()
+                    if (remoteFailure(jObj(frame, "error")).reason == Reason.REFUSED) {
+                        raw.listener.onRefused()
+                    } else {
+                        raw.listener.onError()
+                    }
                 }
             }
             return emptyList()
