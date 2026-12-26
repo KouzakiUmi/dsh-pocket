@@ -83,8 +83,11 @@ class WorkspaceManagerTest {
         node("group-name").performTextReplacement(" $name ")
         val confirm = clickLater("confirm-group")
         compose.runOnIdle { confirm(); confirm() }
-        node("group-a").assertTextEquals(name).performClick()
-        node("ungroup").performClick()
+        // The old editor's IME window may still be animating after the retained
+        // confirmation. Reopen the enabled row by its actual accessibility action.
+        node("group-name").assertDoesNotExist()
+        node("group-a").assertTextEquals(name).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        node("ungroup").performScrollTo().assertIsDisplayed().performClick()
         node("group-a").assertTextEquals(strings.remoteWorkspaceGroup)
         node("list").performScrollToNode(hasTestTag("workspace-pin-b"))
         node("pin-b").performClick()

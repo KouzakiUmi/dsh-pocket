@@ -5,6 +5,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.sessionModelDormant
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentFeedLink
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPush
 import kotlin.time.Duration
