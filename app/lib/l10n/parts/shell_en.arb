@@ -109,6 +109,7 @@
   "shellSearchAfterConnecting": "Connect to search",
   "shellChatsLoadFailed": "Couldn’t load chats",
   "shellBackgroundStartFailed": "Couldn’t start the background service. Keep the app open to stay connected.",
+  "shellBackgroundTransportRetry": "A model request was retried after a network error while the app was in the background.",
   "shellSearchHostChats": "Search chats on “{name}”",
   "shellSearchTitlesHint": "Search titles, including archived chats",
   "shellSearchContentHint": "Search titles and content, including archived chats",

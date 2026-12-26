@@ -109,6 +109,7 @@
   "shellSearchAfterConnecting": "Conéctate para buscar",
   "shellChatsLoadFailed": "No se pudieron cargar los chats",
   "shellBackgroundStartFailed": "No se pudo iniciar el servicio en segundo plano. Mantén la app abierta para conservar la conexión.",
+  "shellBackgroundTransportRetry": "Con la app en segundo plano, se reintentó una solicitud al modelo por un error de red.",
   "shellSearchHostChats": "Buscar chats en \"{name}\"",
   "shellSearchTitlesHint": "Busca por título, incluidos chats archivados",
   "shellSearchContentHint": "Busca por título y contenido, incluidos chats archivados",

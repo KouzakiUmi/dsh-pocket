@@ -44053,6 +44053,12 @@ abstract class L10n {
   /// **'后台保活服务启动失败。请保持应用在前台，以免聊天连接中断。'**
   String get shellBackgroundStartFailed;
 
+  /// No description provided for @shellBackgroundTransportRetry.
+  ///
+  /// In zh, this message translates to:
+  /// **'应用在后台时，模型请求遇到网络问题，已自动重试。'**
+  String get shellBackgroundTransportRetry;
+
   /// No description provided for @shellSearchHostChats.
   ///
   /// In zh, this message translates to:

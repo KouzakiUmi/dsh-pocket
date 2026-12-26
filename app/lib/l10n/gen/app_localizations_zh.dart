@@ -24136,6 +24136,9 @@ class L10nZh extends L10n {
   String get shellBackgroundStartFailed => '后台保活服务启动失败。请保持应用在前台，以免聊天连接中断。';
 
   @override
+  String get shellBackgroundTransportRetry => '应用在后台时，模型请求遇到网络问题，已自动重试。';
+
+  @override
   String shellSearchHostChats(String name) {
     return '搜索「$name」上的对话';
   }

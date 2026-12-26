@@ -24263,6 +24263,10 @@ class L10nKo extends L10n {
       '백그라운드 서비스를 시작하지 못했어요. 연결을 유지하려면 앱을 열어 두세요.';
 
   @override
+  String get shellBackgroundTransportRetry =>
+      '앱이 백그라운드에 있는 동안 네트워크 오류로 모델 요청을 자동으로 다시 시도했어요.';
+
+  @override
   String shellSearchHostChats(String name) {
     return '\'$name\'의 채팅 검색';
   }

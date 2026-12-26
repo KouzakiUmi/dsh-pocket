@@ -14916,6 +14916,7 @@
   "shellSearchAfterConnecting": "连接后才能搜索",
   "shellChatsLoadFailed": "对话列表加载失败",
   "shellBackgroundStartFailed": "后台保活服务启动失败。请保持应用在前台，以免聊天连接中断。",
+  "shellBackgroundTransportRetry": "应用在后台时，模型请求遇到网络问题，已自动重试。",
   "shellSearchHostChats": "搜索「{name}」上的对话",
   "@shellSearchHostChats": {
     "placeholders": {
