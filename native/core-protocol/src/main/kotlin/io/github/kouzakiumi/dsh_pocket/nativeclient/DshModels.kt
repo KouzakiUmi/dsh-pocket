@@ -441,6 +441,10 @@ class UserQuestionRequest(
     val timed: Boolean = false,
     val raw: JSONObject = JSONObject(),
 ) {
+    /** A foreground wait needs both a timed flag and a usable tool-call identifier. */
+    val timedWaitCallId: String?
+        get() = waitCallId?.takeIf { timed && it.isNotBlank() }
+
     /** Host-owned blocking deadline id; a tool `wait` never uses watchTimeout or local rejection. */
     val timeoutId: String?
         get() {

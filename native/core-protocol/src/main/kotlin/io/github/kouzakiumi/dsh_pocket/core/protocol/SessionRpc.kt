@@ -388,8 +388,8 @@ internal class SessionControls(
         val question = (ticket.event as? UserQuestionRequestedEvent)?.request ?: return null
         val args = JSONObject().put("agentId", actions.sessionId)
         val endpoint = if (claimWait) {
-            val callId = question.waitCallId
-            if (!question.timed || callId.isNullOrBlank() || ticket in questionStreams.values) return null
+            val callId = question.timedWaitCallId ?: return null
+            if (ticket in questionStreams.values) return null
             args.put("callId", callId)
             "userQuestions/attachWait"
         } else {

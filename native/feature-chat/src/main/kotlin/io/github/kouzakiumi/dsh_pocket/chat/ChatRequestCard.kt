@@ -93,8 +93,8 @@ import kotlinx.coroutines.launch
  * - State is keyed by [PendingHostRequest] object identity so a redelivery (even with the
  *   same `eventId`) always resets selections and free-text drafts cleanly.
  * - Question submissions always validate through [HostOutcome.Answers.of].
- * - [onHold] when non-null performs holds for both edit gestures and the pause button; when null,
- *   edit gestures fall back to [onQuestionEdit].
+ * - Blocking deadlines support [onHold] on edit or pause. Timed tool waits use [claimWait]
+ *   and never send a hold or a local timeout rejection.
  * - Zero `PlatformView`, zero hardcoded UI prose.
  */
 @Composable
@@ -289,121 +289,64 @@ private fun QuestionRequestCardBody(
     val style = DshThemeTokens.style
     val scheme = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
-    val waitCallId = QuestionWaitLogic.claimableCallId(request)
-    val isTimedWait = waitCallId != null
+    val isTimedWait = request.timedWaitCallId != null
     val isWaitOrTimed = request.timed || !request.raw.isNull("wait")
-    val hasClaimWait = claimWait != null
+    val observer = when {
+        isTimedWait -> claimWait
+        !isWaitOrTimed && request.timeoutId != null -> watchTimeout
+        else -> null
+    }
     var drafts by remember(identityKey, draftStore) {
         mutableStateOf(draftStore?.initial(identityKey, request) ?: ChatRequestLogic.initialDrafts(request))
     }
     var deadlineState by remember(identityKey) { mutableStateOf(QuestionDeadlineState()) }
-    var waitState by remember(identityKey, waitCallId) { mutableStateOf(QuestionWaitState()) }
+    var waitState by remember(identityKey, observer != null) { mutableStateOf(QuestionWaitState()) }
     var nowMs by remember(identityKey) { mutableStateOf(System.nanoTime() / 1_000_000L) }
     val currentOnHold by rememberUpdatedState(onHold)
-    val currentWatch by rememberUpdatedState(watchTimeout)
-    val currentClaimWait by rememberUpdatedState(claimWait)
+    val currentObserver by rememberUpdatedState(observer)
     val complete = ChatRequestLogic.isComplete(request, drafts)
 
-    LaunchedEffect(identityKey, request.timeoutId, isWaitOrTimed) {
-        if (isWaitOrTimed) return@LaunchedEffect
-        val watch = currentWatch ?: return@LaunchedEffect
-        if (request.timeoutId == null) return@LaunchedEffect
-        val handle = try {
-            watch(object : QuestionTimeoutListener {
-                override fun onRemaining(remainingMs: Long) {
-                    deadlineState = QuestionDeadlineLogic.apply(
-                        deadlineState, QuestionTimeoutEvent.Remaining(remainingMs), System.nanoTime() / 1_000_000L,
-                    )
-                }
-
-                override fun onHeld() {
-                    deadlineState = QuestionDeadlineLogic.apply(deadlineState, QuestionTimeoutEvent.Held, 0L)
-                }
-
-                override fun onEnd() {
-                    deadlineState = QuestionDeadlineLogic.apply(deadlineState, QuestionTimeoutEvent.Ended, 0L)
-                }
-
-                override fun onError() {
-                    deadlineState = QuestionDeadlineLogic.apply(deadlineState, QuestionTimeoutEvent.Failed, 0L)
-                }
-            })
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            null
-        }
-        try {
-            awaitCancellation()
-        } finally {
-            runCatching { handle?.close() }
-        }
-    }
-
-    LaunchedEffect(identityKey, waitCallId, hasClaimWait) {
-        val claim = currentClaimWait
-        if (waitCallId == null || claim == null) {
-            waitState = QuestionWaitState()
-            return@LaunchedEffect
-        }
+    // Callback wrappers may change on every composition. Only the ticket and availability
+    // of its observer determine the stream lifetime.
+    LaunchedEffect(identityKey, observer != null) {
+        val open = currentObserver ?: return@LaunchedEffect
         val stateLock = Any()
         var active = true
-        val handle = try {
-            claim(object : QuestionTimeoutListener {
-                override fun onRemaining(remainingMs: Long) {
-                    synchronized(stateLock) {
-                        if (!active) return
-                        waitState = QuestionWaitLogic.apply(
-                            waitState, QuestionTimeoutEvent.Remaining(remainingMs), System.nanoTime() / 1_000_000L,
-                        )
-                    }
-                }
-
-                override fun onHeld() {
-                    synchronized(stateLock) {
-                        if (!active) return
-                        waitState = QuestionWaitLogic.apply(waitState, QuestionTimeoutEvent.Held, 0L)
-                    }
-                }
-
-                override fun onEnd() {
-                    synchronized(stateLock) {
-                        if (!active) return
-                        waitState = QuestionWaitLogic.apply(waitState, QuestionTimeoutEvent.Ended, 0L)
-                    }
-                }
-
-                override fun onError() {
-                    synchronized(stateLock) {
-                        if (!active) return
-                        waitState = QuestionWaitLogic.apply(waitState, QuestionTimeoutEvent.Failed, 0L)
-                    }
-                }
+        fun update(event: QuestionTimeoutEvent) {
+            synchronized(stateLock) {
+                if (!active) return
+                val now = System.nanoTime() / 1_000_000L
+                if (isTimedWait) waitState = QuestionWaitLogic.apply(waitState, event, now)
+                else deadlineState = QuestionDeadlineLogic.apply(deadlineState, event, now)
+            }
+        }
+        var handle: Closeable? = null
+        try {
+            handle = open(object : QuestionTimeoutListener {
+                override fun onRemaining(remainingMs: Long) = update(QuestionTimeoutEvent.Remaining(remainingMs))
+                override fun onHeld() = update(QuestionTimeoutEvent.Held)
+                override fun onEnd() = update(QuestionTimeoutEvent.Ended)
+                override fun onError() = update(QuestionTimeoutEvent.Failed)
             })
+            awaitCancellation()
         } catch (cancelled: CancellationException) {
-            active = false
             throw cancelled
         } catch (_: Exception) {
-            active = false
-            null
-        }
-        try {
-            awaitCancellation()
+            update(QuestionTimeoutEvent.Failed)
         } finally {
             synchronized(stateLock) { active = false }
             runCatching { handle?.close() }
         }
     }
 
-    val deadlineTicking = !isWaitOrTimed && deadlineState.remainingMs != null && !deadlineState.held
-    val waitTicking = isTimedWait && hasClaimWait && waitState.remainingMs != null && !waitState.closed
-    LaunchedEffect(deadlineTicking, waitTicking, identityKey) {
-        if (deadlineTicking || waitTicking) {
+    val left = if (isWaitOrTimed) null else deadlineState.remainingAt(nowMs)
+    val waitLeft = if (isTimedWait && observer != null) waitState.remainingAt(nowMs) else null
+    val ticking = (left ?: waitLeft ?: 0L) > 0L
+    LaunchedEffect(identityKey, ticking) {
+        if (!ticking) return@LaunchedEffect
+        while (true) {
             nowMs = System.nanoTime() / 1_000_000L
-            while (true) {
-                delay(1_000L)
-                nowMs = System.nanoTime() / 1_000_000L
-            }
+            delay(1_000L)
         }
     }
 
@@ -459,8 +402,6 @@ private fun QuestionRequestCardBody(
                     color = scheme.onSurface,
                     modifier = Modifier.weight(1f),
                 )
-                val left = if (isWaitOrTimed) null else deadlineState.remainingAt(nowMs)
-                val waitLeft = if (isTimedWait && hasClaimWait) waitState.remainingAt(nowMs) else null
                 if (left != null && left > 0L) {
                     TextButton(
                         onClick = { launchHold() },
@@ -468,14 +409,14 @@ private fun QuestionRequestCardBody(
                         modifier = Modifier.testTag("chat_request_question_pause"),
                     ) {
                         Text(
-                            text = "${strings.viewUiTimerPause} · ${strings.viewTimerAlarmSeconds((left + 999L) / 1000L)}",
+                            text = "${strings.viewUiTimerPause} · ${strings.viewTimerAlarmSeconds(countdownSeconds(left))}",
                             maxLines = 1,
                             modifier = Modifier.testTag("chat_request_question_countdown"),
                         )
                     }
                 } else if (waitLeft != null) {
                     Text(
-                        text = strings.viewTimerAlarmSeconds((waitLeft + 999L) / 1000L),
+                        text = strings.viewTimerAlarmSeconds(countdownSeconds(waitLeft)),
                         style = MaterialTheme.typography.labelMedium,
                         color = scheme.onSurfaceVariant,
                         maxLines = 1,

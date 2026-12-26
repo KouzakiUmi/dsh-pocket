@@ -768,6 +768,7 @@ class SessionInteractionTest {
                 "unmarked" to timedWait("call-unmarked", timed = null),
                 "no-call" to timedWait(null),
                 "empty-call" to timedWait(""),
+                "blank-call" to timedWait("   "),
             )
             for ((id, body) in invalid) {
                 host.pushQuestion(id, body)

@@ -3,7 +3,6 @@ package io.github.kouzakiumi.dsh_pocket.chat
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -263,7 +262,8 @@ class ChatRequestCardTest {
         listeners.single().onRemaining(30_000L)
         rule.waitForIdle()
         rule.onNodeWithTag("chat_request_question_pause").assertIsEnabled()
-        rule.onNodeWithTag("chat_request_question_countdown").assertTextContains("Pause")
+        rule.onNodeWithTag("chat_request_question_countdown", useUnmergedTree = true)
+            .assertTextContains("Pause", substring = true)
 
         // First hold returns false: countdown stays visible and next tap retries.
         rule.onNodeWithTag("chat_request_question_pause").performClick()
@@ -307,7 +307,7 @@ class ChatRequestCardTest {
         rule.waitUntil(5_000) { listeners.isNotEmpty() }
         listeners.single().onRemaining(5_000L)
         rule.waitForIdle()
-        rule.onNodeWithTag("chat_request_question_pause").assertExists()
+        rule.onNodeWithTag("chat_request_question_pause").assertIsEnabled()
         listeners.single().onEnd()
         rule.waitForIdle()
         rule.onNodeWithTag("chat_request_question_pause").assertDoesNotExist()

@@ -137,7 +137,7 @@ class NativeChatDeviceTest {
                 .put("request", JSONObject()
                     .put("questions", JSONArray().put(JSONObject().put("id", "q").put("question", "Which file?")))
                     .put("wait", JSONObject().put("timed", true).put("callId", "tool"))))
-            node("chat_request_question_countdown").assertExists()
+            node("chat_request_question_wait_countdown").assertExists()
             compose.onNodeWithTag("chat_request_question_pause").assertDoesNotExist()
             val claim = checkNotNull(claims.poll(10, TimeUnit.SECONDS))
             val args = claim.getJSONObject("payload").getJSONObject("args")

@@ -211,6 +211,9 @@ class QuestionDraftStore {
     internal fun size(): Int = drafts.size
 }
 
+/** Round a positive fraction up without overflowing on a large Host duration. */
+internal fun countdownSeconds(ms: Long): Long = if (ms <= 0L) 0L else 1L + (ms - 1L) / 1_000L
+
 /** Pure countdown state of one blocking question (mirrors Dart `question_card.dart`). */
 data class QuestionDeadlineState(
     val remainingMs: Long? = null,
@@ -220,7 +223,7 @@ data class QuestionDeadlineState(
 ) {
     /** Remaining ms on the device clock at [nowMs], or null when held or no deadline is known. */
     fun remainingAt(nowMs: Long): Long? =
-        if (held || remainingMs == null) null else (remainingMs - (nowMs - anchoredAtMs)).coerceAtLeast(0L)
+        if (held || remainingMs == null) null else (remainingMs - (nowMs - anchoredAtMs).coerceAtLeast(0L)).coerceAtLeast(0L)
 }
 
 sealed interface QuestionTimeoutEvent {
@@ -264,10 +267,6 @@ data class QuestionWaitState(
 }
 
 object QuestionWaitLogic {
-    /** Non-blank `waitCallId` when the request is a foreground timed wait eligible for `attachWait`. */
-    fun claimableCallId(request: UserQuestionRequest): String? =
-        if (request.timed) request.waitCallId?.takeIf { it.isNotBlank() } else null
-
     /**
      * Applies one stream observation to a timed wait countdown.
      * Unlike blocking deadlines, timed waits cannot be held and both normal end and failure

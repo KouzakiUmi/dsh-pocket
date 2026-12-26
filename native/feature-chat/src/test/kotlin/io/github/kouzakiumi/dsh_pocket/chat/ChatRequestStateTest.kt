@@ -265,14 +265,23 @@ class ChatRequestStateTest {
     }
 
     @Test
+    fun countdownSecondsRoundsUpWithoutOverflow() {
+        assertEquals(0L, countdownSeconds(0L))
+        assertEquals(1L, countdownSeconds(1L))
+        assertEquals(1L, countdownSeconds(1_000L))
+        assertEquals(2L, countdownSeconds(1_001L))
+        assertEquals(9_223_372_036_854_776L, countdownSeconds(Long.MAX_VALUE))
+    }
+
+    @Test
     fun questionWaitLogicChecksEligibilityAndClearsCountdownOnEndOrFailure() {
         val qs = listOf(UserQuestion("q1", "Wait?", options = listOf(QuestionOption("Ok"))))
-        assertEquals("call-1", QuestionWaitLogic.claimableCallId(UserQuestionRequest("e", "s", qs, waitCallId = "call-1", timed = true)))
-        assertNull(QuestionWaitLogic.claimableCallId(UserQuestionRequest("e", "s", qs, waitCallId = "", timed = true)))
-        assertNull(QuestionWaitLogic.claimableCallId(UserQuestionRequest("e", "s", qs, waitCallId = "   ", timed = true)))
-        assertNull(QuestionWaitLogic.claimableCallId(UserQuestionRequest("e", "s", qs, waitCallId = null, timed = true)))
-        assertNull(QuestionWaitLogic.claimableCallId(UserQuestionRequest("e", "s", qs, waitCallId = "call-1", timed = false)))
-        assertNull(QuestionWaitLogic.claimableCallId(UserQuestionRequest("e", "s", qs, waitCallId = null, timed = false)))
+        assertEquals("call-1", UserQuestionRequest("e", "s", qs, waitCallId = "call-1", timed = true).timedWaitCallId)
+        assertNull(UserQuestionRequest("e", "s", qs, waitCallId = "", timed = true).timedWaitCallId)
+        assertNull(UserQuestionRequest("e", "s", qs, waitCallId = "   ", timed = true).timedWaitCallId)
+        assertNull(UserQuestionRequest("e", "s", qs, waitCallId = null, timed = true).timedWaitCallId)
+        assertNull(UserQuestionRequest("e", "s", qs, waitCallId = "call-1", timed = false).timedWaitCallId)
+        assertNull(UserQuestionRequest("e", "s", qs, waitCallId = null, timed = false).timedWaitCallId)
 
         val t0 = 50_000L
         assertNull(QuestionWaitState().remainingAt(t0))
