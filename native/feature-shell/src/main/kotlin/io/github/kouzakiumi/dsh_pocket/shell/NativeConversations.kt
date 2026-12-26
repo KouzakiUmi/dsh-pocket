@@ -55,6 +55,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.kouzakiumi.dsh_pocket.chat.*
 import io.github.kouzakiumi.dsh_pocket.core.design.DshHoldToConfirmDialog
+import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
@@ -618,7 +620,25 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     val continued = if (actions == null) emptyList() else key(actions) {
         actions.continuedQuestions.collectAsStateWithLifecycle().value
     }
-    val images = rememberChatImageInput(chat.key) { model.error = strings.stateChatAttachmentInvalid }
+    val images = rememberChatImageInput(chat.key) {
+        if (model.selection === chat) model.error = strings.stateChatAttachmentInvalid
+    }
+    var picking by remember(chat) { mutableStateOf(false) }
+    if (picking) {
+        DshBottomSheet(onDismissRequest = { picking = false }, modifier = Modifier.testTag("chat-add-attachment")) {
+            fun pick(action: () -> Unit) {
+                if (!picking || model.selection !== chat) return
+                picking = false
+                action()
+            }
+            DshSettingsRow(title = strings.chatGallery, modifier = Modifier.testTag("chat-pick-images"),
+                showChevron = false, onClick = { pick(images::pick) })
+            DshSettingsRow(title = strings.chatFile, modifier = Modifier.testTag("chat-pick-files"),
+                showChevron = false, onClick = { pick(images::pickFiles) })
+            DshSettingsRow(title = strings.commonCancel, modifier = Modifier.testTag("chat-picker-close"),
+                showChevron = false, onClick = { picking = false })
+        }
+    }
     var chooseModel by remember(actions) { mutableStateOf(false) }
     var confirmGrant by remember(actions) { mutableStateOf(false) }
     var currentModel by remember(chat) { mutableStateOf<String?>(null) }
@@ -758,7 +778,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                         "/new" -> if (create != null) create() else model.error = strings.chatCommandFailed
                         else -> model.command(chat, actions, draft, strings.chatCommandFailed)
                     }
-                } else model.send(chat, actions, draft, images.images, strings.stateSendFailed) {
+                } else model.send(chat, actions, draft, images.images, images.files, strings) {
                     draft.attachments.forEach { images.remove(it.id) }
                 }
             }
@@ -790,7 +810,8 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         onDismissError = { model.error = null },
         onLoadHistory = { model.history(chat, frame, strings.stateChatHistoryFailed) },
         onOpenDrawer = drawer, onNewChat = create,
-        onAddAttachment = images::pick, onRemoveAttachment = images::remove, onReceiveImages = images::receive,
+        onAddAttachment = { if (model.selection === chat && !chat.busy) picking = true },
+        onRemoveAttachment = images::remove, onReceiveImages = images::receive,
         onFork = actions?.let { available -> { item ->
             item.seq?.let { model.fork(chat, available, it, null, strings.stateChatForkUnavailable) }
         } },

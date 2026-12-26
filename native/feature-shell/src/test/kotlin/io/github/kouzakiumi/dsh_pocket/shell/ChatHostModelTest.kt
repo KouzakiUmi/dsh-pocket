@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
 import io.github.kouzakiumi.dsh_pocket.chat.QuestionDraft
+import io.github.kouzakiumi.dsh_pocket.chat.ChatFileDraft
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicApproval
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicDone
@@ -123,6 +124,28 @@ class ChatHostModelTest {
         assertEquals(first.requestId, first.forSubmission("draft", listOf("1")).requestId)
         assertNotEquals(first.requestId, first.forSubmission("edited", listOf("1")).requestId)
         assertNotEquals(first.requestId, first.forSubmission("draft", listOf("2")).requestId)
+    }
+
+    @Test fun retryPreservesConfirmedAttachmentsWithoutStagingThemTwice(): Unit = runBlocking {
+        val files = listOf("a", "b").map { ChatFileDraft(it, "$it.txt", byteArrayOf(1)) }
+        val first = Attempt("draft", listOf("a", "picture", "b"))
+        val sent = mutableListOf<String>()
+        val failure = runCatching {
+            first.stage(files) { file ->
+                sent.add(file.id)
+                if (file.id == "b") throw DshTransportException("lost")
+                "first"
+            }
+        }
+        assertTrue(failure.exceptionOrNull() is DshTransportException)
+        val again = first.forSubmission(first.text, first.attachments)
+        assertEquals(listOf("first", "second"), again.stage(files) { sent.add(it.id); "second" })
+        assertEquals(listOf("a", "b", "b"), sent)
+        assertEquals(listOf("first", "second"), again.stage(files) { error("replayed file") })
+        val edited = first.forSubmission("edited", first.attachments)
+        assertEquals(listOf("a", "b"), edited.stage(files) { it.id })
+        assertTrue(runCatching { Attempt("", emptyList()).stage(files) { error("stale") } }
+            .exceptionOrNull() is IllegalArgumentException)
     }
 
     @Test fun sessionSwitchRestoresDraftAndRetryOnlyOnTheOriginalHost() {

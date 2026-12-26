@@ -17,7 +17,7 @@ SUITES = {
         ),
         "core-platform": (
             "L10nRulesTest", "GeneratedL10nTest", "FlutterPrefsCodecTest", "MemorySecretStoreTest", "ChatViewPrefsTest",
-            "BackgroundWorkPolicyTest", "NetworkAccessRunTest", "ChatNotificationPolicyTest",
+            "BackgroundWorkPolicyTest", "NetworkAccessRunTest", "ChatNotificationPolicyTest", "NativeShareRulesTest",
         ),
         "core-design": ("ThemePackParserTest", "PaletteAndFontsTest"),
         "feature-chat": ("ChatMarkdownParserTest", "ChatComposerModelTest", "ChatRequestStateTest", "ChatTimelineModelTest", "ChatScreenStateTest", "ChatHomeShellModelTest", "ChatModelSheetLogicTest", "ChatImageRulesTest"),
@@ -39,7 +39,7 @@ SUITES = {
         ),
         "core-platform": (
             "FlutterSharedPrefsStoreInstrumentedTest", "FlutterSecureSecretStoreInstrumentedTest",
-            "SecretStoreRecoveryTest", "ChatViewPrefsInstrumentedTest",
+            "SecretStoreRecoveryTest", "ChatViewPrefsInstrumentedTest", "NativeShareIntakeInstrumentedTest",
         ),
         "feature-hive": ("HiveCanvasTest", "HiveRoomScreenTest", "HiveRouteTest"),
         "feature-settings": ("SessionLibraryTest", "PluginSettingsTest", "McpSettingsTest", "ScheduleSettingsTest", "SkillSettingsTest", "AgentSettingsTest", "ChannelSettingsTest", "WorkspaceBrowserTest"),

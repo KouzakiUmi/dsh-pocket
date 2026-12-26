@@ -6,6 +6,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.kouzakiumi.dsh_pocket.chat.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAttachmentUploadFailed
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateSendFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
@@ -501,16 +503,33 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun send(chat: Conversation, actions: SessionActions, submission: ChatDraftSubmission,
-             images: List<PromptImage>, failure: String, accepted: () -> Unit) {
-        if (!current(chat, actions) || chat.busy || images.size != submission.attachments.size) return
+             images: List<PromptImage>, files: List<ChatFileDraft>, strings: L10n, accepted: () -> Unit) {
+        if (!current(chat, actions) || chat.busy || images.size + files.size != submission.attachments.size) return
         val text = withQuote(submission.quote, submission.text)
         val ids = submission.attachments.map { it.id }
+        if (files.map { it.id }.distinct().size != files.size || files.any { it.id !in ids }) return
         val attempt = chat.retry.forSubmission(text, ids)
         chat.retry = attempt
         chat.busy = true
-        chat.runOperation(actions, failure, { chat.busy = false }) {
+        chat.runOperation(actions, strings.stateSendFailed, { chat.busy = false }) {
+            val receipts = try {
+                attempt.stage(files) { file ->
+                    checkCurrent(chat, actions)
+                    val receipt = withContext(Dispatchers.Default) {
+                        actions.commands.stageFile(file.name, file.bytes)
+                    }
+                    checkCurrent(chat, actions)
+                    receipt
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (current(chat, actions)) error = strings.stateAttachmentUploadFailed
+                return@runOperation
+            }
+            checkCurrent(chat, actions)
             withContext(Dispatchers.Default) {
-                actions.commands.prompt(text, images = images, requestId = attempt.requestId,
+                actions.commands.prompt(text, images = images, fileReceiptIds = receipts, requestId = attempt.requestId,
                     timeZone = java.util.TimeZone.getDefault().id)
             }
             checkCurrent(chat, actions)
@@ -679,7 +698,20 @@ internal suspend fun createInWorkspace(
     }
 }
 
-internal class Attempt(val text: String, val attachments: List<String>, val requestId: String = UUID.randomUUID().toString())
+internal class Attempt(val text: String, val attachments: List<String>, val requestId: String = UUID.randomUUID().toString()) {
+    private val confirmed = mutableMapOf<String, String>()
+
+    // Manual retries of the same submission keep its request ID and already staged receipts.
+    // Never retain the actual draft bytes in a previous session's retry state.
+    suspend fun stage(files: List<ChatFileDraft>, upload: suspend (ChatFileDraft) -> String): List<String> =
+        files.map { file ->
+            require(file.id in attachments)
+            confirmed[file.id] ?: upload(file).also { receipt ->
+                require(receipt.isNotBlank())
+                confirmed[file.id] = receipt
+            }
+        }
+}
 internal fun Attempt?.forSubmission(text: String, ids: List<String>): Attempt =
     this?.takeIf { it.text == text && it.attachments == ids } ?: Attempt(text, ids)
 

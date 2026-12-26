@@ -481,6 +481,18 @@ class NativeChatDeviceTest {
     @Test fun anUnboundLegacyIdCannotRestoreOnAManuallyAuthenticatedEngine() =
         withSavedView(saved = null) { chooseMainAfterRejectedRestore() }
 
+    @Test fun attachmentTrayOffersFilesAndImagesWithoutSendingOrChangingSession() = withMainChat(1) {
+        node("composer-plus").performClick()
+        node("chat-pick-images").assertIsEnabled()
+        node("chat-pick-files").assertIsEnabled()
+        node("chat-picker-close").performClick()
+        compose.waitUntil(10_000) { gone("chat-add-attachment") }
+        node("composer-field").assertExists()
+        assertTrue(prompts.isEmpty())
+        workspacePublisher()
+        assertWorkspaceChatUnchanged()
+    }
+
     @Test fun invalidWorkspaceReplacementDismissesAnOpenSessionEditorAndOffersReadOnlyRetry() = withMainChat(1) {
         val publish = workspacePublisher()
         node("chat-nav-drawer").performClick()

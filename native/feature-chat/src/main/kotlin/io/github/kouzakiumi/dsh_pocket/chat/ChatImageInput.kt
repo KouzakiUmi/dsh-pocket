@@ -26,6 +26,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.kouzakiumi.dsh_pocket.core.platform.entry.IncomingShareFile
+import io.github.kouzakiumi.dsh_pocket.core.platform.entry.NativeShareIntake
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PromptImage
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -53,18 +55,29 @@ internal const val MaxChatImageSide = 2560
 private const val ThumbnailSide = 128
 private const val JpegQuality = 88
 
+internal sealed interface LoadedChatPart {
+    val byteCount: Int
+}
+
 /** One decoded pick, ready to show and send. */
-internal class LoadedChatImage(val image: PromptImage, val byteCount: Int, val preview: Any?)
+internal class LoadedChatImage(val image: PromptImage, override val byteCount: Int, val preview: Any?) : LoadedChatPart
+
+private class LoadedChatFile(val file: IncomingShareFile) : LoadedChatPart {
+    override val byteCount get() = file.bytes.size
+}
+
+/** Kept only by this chat's attachment tray until the user submits or removes the file. */
+class ChatFileDraft(val id: String, val name: String, val bytes: ByteArray)
 
 /** Blocking read of one `content:` URI; null when it is not a usable image. */
 internal fun interface ChatImageLoader {
     fun load(uri: Uri): LoadedChatImage?
 }
 
-private class ChatImageEntry(val attachment: ChatComposerAttachment, val loaded: LoadedChatImage)
+private class ChatInputEntry(val attachment: ChatComposerAttachment, val loaded: LoadedChatPart)
 
 /**
- * The pending images of one conversation. [attachments] and [images] are parallel.
+ * One shared count and memory budget for the images and files of this conversation.
  * Confine calls to the main thread.
  */
 @Stable
@@ -73,18 +86,32 @@ class ChatImageInput internal constructor(
     private val loader: ChatImageLoader,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     main: CoroutineDispatcher = Dispatchers.Main.immediate,
+    private val readFile: suspend (Uri, Int) -> IncomingShareFile? = { _, _ -> null },
 ) {
     private val scope = CoroutineScope(SupervisorJob() + main)
-    private var entries by mutableStateOf(emptyList<ChatImageEntry>())
+    private var entries by mutableStateOf(emptyList<ChatInputEntry>())
     private var pending by mutableIntStateOf(0)
     private var generation = 0
     private var queue = Mutex()
     private var closed = false
     internal var onFailure: (() -> Unit)? = null
     internal var openPicker: (() -> Unit)? = null
+    internal var openFiles: (() -> Unit)? = null
+    internal val pickerKey = UUID.randomUUID().toString()
 
     val attachments: List<ChatComposerAttachment> by derivedStateOf { entries.map { it.attachment } }
-    val images: List<PromptImage> by derivedStateOf { entries.map { it.loaded.image } }
+    val images: List<PromptImage> by derivedStateOf { entries.mapNotNull { (it.loaded as? LoadedChatImage)?.image } }
+    val files: List<ChatFileDraft> by derivedStateOf {
+        entries.mapNotNull { entry ->
+            val file = (entry.loaded as? LoadedChatFile)?.file ?: return@mapNotNull null
+            ChatFileDraft(entry.attachment.id, file.name, file.bytes)
+        }
+    }
+
+    fun pickFiles() {
+        if (closed) return
+        if (entries.size >= MaxChatImages) onFailure?.invoke() else openFiles?.invoke()
+    }
 
     /** True while picks are still being read. Hold sending until it is false. */
     val busy: Boolean get() = pending > 0
@@ -103,7 +130,11 @@ class ChatImageInput internal constructor(
      * Adds pasted or picked images in order. Only `content:` URIs are read; anything
      * unreadable or over a limit is left out and reported once per call.
      */
-    fun receive(uris: List<Uri>) {
+    fun receive(uris: List<Uri>) = enqueue(uris, files = false)
+
+    fun receiveFiles(uris: List<Uri>) = enqueue(uris, files = true)
+
+    private fun enqueue(uris: List<Uri>, files: Boolean) {
         if (closed || uris.isEmpty()) return
         val owner = generation
         val turn = queue
@@ -119,16 +150,22 @@ class ChatImageInput internal constructor(
                             failed = true
                             break
                         }
-                        val loaded = if (uri.scheme == ContentResolver.SCHEME_CONTENT) load(uri) else null
+                        val remaining = MaxChatImagesTotalBytes - entries.sumOf { it.loaded.byteCount }
+                        val loaded = if (uri.scheme == ContentResolver.SCHEME_CONTENT && remaining > 0) {
+                            load(uri, files, minOf(MaxChatImageBytes, remaining))
+                        } else null
                         // A clear or session change while reading discards the result.
                         if (owner != generation) break
-                        if (loaded == null || !fits(loaded.byteCount)) {
+                        if (loaded == null || loaded.byteCount !in 1..minOf(MaxChatImageBytes, remaining)) {
                             failed = true
                             continue
                         }
                         val id = UUID.randomUUID().toString()
-                        val name = loaded.image.name ?: "image"
-                        entries = entries + ChatImageEntry(ChatComposerAttachment(id, name, loaded.preview), loaded)
+                        val chip = when (loaded) {
+                            is LoadedChatImage -> ChatComposerAttachment(id, loaded.image.name ?: "image", loaded.preview)
+                            is LoadedChatFile -> ChatComposerAttachment(id, loaded.file.name)
+                        }
+                        entries = entries + ChatInputEntry(chip, loaded)
                     }
                 }
             } finally {
@@ -157,13 +194,14 @@ class ChatImageInput internal constructor(
         scope.cancel()
     }
 
-    private fun fits(byteCount: Int): Boolean =
-        byteCount <= MaxChatImageBytes &&
-            entries.sumOf { it.loaded.byteCount.toLong() } + byteCount <= MaxChatImagesTotalBytes
-
-    private suspend fun load(uri: Uri): LoadedChatImage? = withContext(io) {
+    private suspend fun load(uri: Uri, files: Boolean, limit: Int): LoadedChatPart? = withContext(io) {
         try {
-            loader.load(uri)
+            if (!files) return@withContext loader.load(uri)
+            val file = readFile(uri, limit) ?: return@withContext null
+            if (file.bytes.size !in 1..limit) return@withContext null
+            if (sniffImageType(file.bytes) != null || file.mime?.startsWith("image/") == true) {
+                prepareChatImage(file.bytes, file.name)
+            } else LoadedChatFile(file)
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
@@ -195,22 +233,39 @@ internal class ChatImageHolder : ViewModel() {
  */
 @Composable
 fun rememberChatImageInput(sessionKey: String, onFailure: () -> Unit): ChatImageInput {
-    val resolver = LocalContext.current.applicationContext.contentResolver
+    val app = LocalContext.current.applicationContext
     val holder: ChatImageHolder = viewModel { ChatImageHolder() }
     val input = remember(holder, sessionKey) {
-        holder.forSession(sessionKey) { ChatImageInput(sessionKey, ContentChatImageLoader(resolver)) }
+        holder.forSession(sessionKey) {
+            ChatImageInput(sessionKey, ContentChatImageLoader(app.contentResolver),
+                readFile = { uri, budget -> NativeShareIntake.readFile(app, uri, budget) })
+        }
     }
     // The picker outlives recompositions and even the activity: remember who asked.
     var pickingFor by rememberSaveable { mutableStateOf<String?>(null) }
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(MaxChatImages),
     ) { uris ->
-        if (pickingFor == input.sessionKey) input.receive(uris)
+        if (pickingFor == input.pickerKey) input.receive(uris)
         pickingFor = null
     }
+    var filesFor by rememberSaveable { mutableStateOf<String?>(null) }
+    val documents = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (filesFor == input.pickerKey) input.receiveFiles(uris)
+        filesFor = null
+    }
     input.onFailure = onFailure
+    input.openFiles = {
+        filesFor = input.pickerKey
+        try {
+            documents.launch(arrayOf("*/*"))
+        } catch (_: RuntimeException) {
+            filesFor = null
+            input.onFailure?.invoke()
+        }
+    }
     input.openPicker = {
-        pickingFor = input.sessionKey
+        pickingFor = input.pickerKey
         try {
             launcher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         } catch (_: RuntimeException) {
@@ -222,6 +277,7 @@ fun rememberChatImageInput(sessionKey: String, onFailure: () -> Unit): ChatImage
         onDispose {
             input.onFailure = null
             input.openPicker = null
+            input.openFiles = null
         }
     }
     return input

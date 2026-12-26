@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PromptImage
+import io.github.kouzakiumi.dsh_pocket.core.platform.entry.IncomingShareFile
 import java.io.ByteArrayOutputStream
 import java.util.Base64
 import java.util.concurrent.CountDownLatch
@@ -86,6 +87,35 @@ class ChatImageInputTest {
         settle(input)
         assertEquals(listOf("a"), names(input))
         assertEquals(1, compose.runOnUiThread { failures })
+    }
+
+    @Test fun filesAndImagesShareOneOrderedBudgetAndSeparatePayloads() {
+        val limits = mutableListOf<Int>()
+        val input = compose.runOnUiThread {
+            ChatImageInput("session", ChatImageLoader { loaded("photo", MaxChatImageBytes) },
+                readFile = { uri, budget ->
+                    limits.add(budget)
+                    IncomingShareFile(checkNotNull(uri.lastPathSegment), "text/plain", "notes".toByteArray())
+                }).also { it.onFailure = { failures++ } }
+        }
+        ui {
+            input.receive(listOf(uri("photo")))
+            input.receiveFiles(listOf(Uri.parse("file:///secret"), uri("notes.txt")))
+        }
+        settle(input)
+        ui {
+            assertEquals(listOf(MaxChatImagesTotalBytes - MaxChatImageBytes), limits)
+            assertEquals(listOf("photo", "notes.txt"), input.attachments.map { it.name })
+            assertEquals("photo", input.images.single().name)
+            val document = input.files.single()
+            assertEquals("notes", document.bytes.decodeToString())
+            assertEquals(input.attachments.last().id, document.id)
+            input.remove(document.id)
+            assertTrue(input.files.isEmpty())
+            assertEquals("photo", input.images.single().name)
+            assertEquals(1, failures)
+            input.close()
+        }
     }
 
     @Test fun aFailingReadIsReportedOnce() {
