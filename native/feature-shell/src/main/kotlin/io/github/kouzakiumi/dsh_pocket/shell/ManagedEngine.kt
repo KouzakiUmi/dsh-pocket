@@ -16,6 +16,7 @@ class ManagedEngineRun(
     baseUrl: String,
     private val token: String,
     val safeMode: Boolean = false,
+    private val readNetworkBlock: (() -> Long?)? = null,
     private val ownsProcess: () -> Boolean,
 ) {
     internal val port = parseManagedPort(baseUrl)
@@ -23,6 +24,12 @@ class ManagedEngineRun(
     init { require(token.isNotBlank()) { "Missing engine credential" } }
 
     fun current(): Boolean = ownsProcess()
+
+    /** Only a verified, non-exempt local run can attribute a system block. Called off main. */
+    internal fun networkBlockedAt(): Long? {
+        if (!current()) return null
+        return runCatching { readNetworkBlock?.invoke() }.getOrNull()?.takeIf { current() }
+    }
 
     internal suspend fun signIn(exchange: suspend (Int, String) -> String = ::loginLocalEngine): String {
         check(current()) { "Engine run changed" }

@@ -552,7 +552,7 @@ private fun AgentOnlyHome(
 }
 
 @Composable
-private fun ChatBackgroundNotice(model: ChatHostModel, strings: L10n) {
+private fun ChatBackgroundNotice(model: ChatHostModel, strings: L10n, inbox: ShellInbox) {
     // A rejection can arrive while STOPPED. Keep the row up to date before the first
     // foreground composition can count a lower-priority transport notice.
     val failure by NativeShellBackgroundService.failure.collectAsState()
@@ -569,6 +569,26 @@ private fun ChatBackgroundNotice(model: ChatHostModel, strings: L10n) {
         }
     } else {
         val notice = model.selection?.transportNotice ?: return
+        if (notice.checking != null) return
+        val blockedAt = notice.restrictedAt
+        if (blockedAt != null && model.managedLocal) {
+            BackgroundNoticeRow(
+                strings.stateBackgroundRestricted, "background-transport-retry",
+                strings.phoneBackgroundGotIt, "background-transport-dismiss", error = false,
+                settings = {
+                    TextButton(modifier = Modifier.testTag("background-transport-settings"), onClick = {
+                        if (model.owns(carrier) && model.selection?.transportNotice === notice &&
+                            notice.restrictedAt == blockedAt && inbox.current == null
+                        ) {
+                            notice.dismiss(blockedAt)
+                            inbox.offer(ShellEntry.Page(ShellPage.Background))
+                        }
+                    }) { Text(strings.phoneBackgroundAllow) }
+                },
+            ) { notice.dismiss(blockedAt) }
+            SideEffect { notice.presented(blockedAt) }
+            return
+        }
         val retry = notice.pending ?: return
         BackgroundNoticeRow(
             strings.shellBackgroundTransportRetry, "background-transport-retry",
@@ -580,7 +600,8 @@ private fun ChatBackgroundNotice(model: ChatHostModel, strings: L10n) {
 
 @Composable
 private fun BackgroundNoticeRow(
-    message: String, messageTag: String, action: String, actionTag: String, error: Boolean, onClick: () -> Unit,
+    message: String, messageTag: String, action: String, actionTag: String, error: Boolean,
+    settings: (@Composable () -> Unit)? = null, onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(color = if (error) colors.errorContainer else colors.secondaryContainer) {
@@ -594,6 +615,7 @@ private fun BackgroundNoticeRow(
                     .semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.bodyMedium,
             )
+            settings?.invoke()
             TextButton(
                 onClick = onClick,
                 modifier = Modifier.testTag(actionTag),
@@ -797,7 +819,7 @@ private fun ChatListContent(
                         error = true, onClick = view::dismissFailure,
                     )
                 }
-                ChatBackgroundNotice(model, strings)
+                ChatBackgroundNotice(model, strings, inbox)
                 if (chat == null) {
                     model.error?.let { message ->
                         BackgroundNoticeRow(message, "entry-failed", strings.commonClose, "entry-dismiss", true) {
