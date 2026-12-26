@@ -235,29 +235,50 @@ internal fun NativeConversations(
 }
 
 @Composable
-private fun BackgroundStartFailure(model: ChatHostModel, strings: L10n) {
+private fun ChatBackgroundNotice(model: ChatHostModel, strings: L10n) {
     val failure by NativeShellBackgroundService.failure.collectAsStateWithLifecycle()
-    val attempt = failure ?: return
+    val attempt = failure
     val carrier = model.carrier ?: return
     val context = LocalContext.current
-    Surface(color = MaterialTheme.colorScheme.errorContainer) {
+    // Keep the actionable service failure first. A model retry needs no service action.
+    if (attempt != null) {
+        BackgroundNoticeRow(
+            strings.shellBackgroundStartFailed, "background-start-failed",
+            strings.commonRetry, "background-start-retry", error = true,
+        ) {
+            if (model.carrier === carrier) NativeShellBackgroundService.retry(context, attempt)
+        }
+    } else {
+        val notice = model.selection?.transportNotice ?: return
+        val retry = notice.pending ?: return
+        BackgroundNoticeRow(
+            strings.shellBackgroundTransportRetry, "background-transport-retry",
+            strings.phoneBackgroundGotIt, "background-transport-dismiss", error = false,
+        ) { notice.dismiss(retry) }
+    }
+}
+
+@Composable
+private fun BackgroundNoticeRow(
+    message: String, messageTag: String, action: String, actionTag: String, error: Boolean, onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(color = if (error) colors.errorContainer else colors.secondaryContainer) {
         Row(
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                strings.shellBackgroundStartFailed,
-                modifier = Modifier.weight(1f).testTag("background-start-failed")
+                message,
+                modifier = Modifier.weight(1f).testTag(messageTag)
                     .semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.bodyMedium,
             )
             TextButton(
-                onClick = {
-                    if (model.carrier === carrier) NativeShellBackgroundService.retry(context, attempt)
-                },
-                modifier = Modifier.testTag("background-start-retry"),
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
-            ) { Text(strings.commonRetry) }
+                onClick = onClick,
+                modifier = Modifier.testTag(actionTag),
+                colors = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current),
+            ) { Text(action) }
         }
     }
 }
@@ -334,7 +355,7 @@ private fun ChatListContent(model: ChatHostModel, strings: L10n, onSettings: () 
                         TextButton(onClick = model::refresh) { Text(strings.webRefresh) }
                     }
                 }
-                BackgroundStartFailure(model, strings)
+                ChatBackgroundNotice(model, strings)
                 if (chat == null) {
                     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally) {
