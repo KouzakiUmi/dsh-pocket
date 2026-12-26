@@ -6,6 +6,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -127,11 +128,16 @@ fun AgentRoute(
         val visible = remember(state.backends, disabled) { state.backends.filterNot { it.id in disabled } }
         val chat = state.chat
         val images = remember(chat?.activity?.attachment) { chat?.let(model::images) }
-        AgentScreen(state.copy(backends = visible), strings, controller.actions(images, onBack))
+        val hidden by rememberUpdatedState(disabled)
+        AgentScreen(state.copy(backends = visible), strings, controller.actions(images, { it !in hidden }, onBack))
     }
 }
 
-internal fun AgentController.actions(loadImage: AgentImageReader? = null, onBack: () -> Unit) = AgentScreenActions(
+internal fun AgentController.actions(
+    loadImage: AgentImageReader? = null,
+    enabled: (String) -> Boolean = { true },
+    onBack: () -> Unit,
+) = AgentScreenActions(
     loadImage = loadImage,
     controls = this.controlActions(),
     activity = this.activity,
@@ -150,5 +156,6 @@ internal fun AgentController.actions(loadImage: AgentImageReader? = null, onBack
     onRespond = this::respond,
     onAnswer = this::answerQuestion,
     onComposerAnswer = this::answerFromComposer,
+    onHandoff = { shown, target, draft -> enabled(target) && continueInAgent(shown, target, draft) },
     onDismissNotice = this::dismissNotice,
 )

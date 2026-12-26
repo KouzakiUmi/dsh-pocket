@@ -80,6 +80,7 @@ internal fun AgentDetails(
     strings: L10n,
     onControls: () -> Unit,
     onActivity: (AgentPanel) -> Unit,
+    onHandoff: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
     val header = chat.header(strings, narrow = false, backend = backend)
@@ -104,6 +105,10 @@ internal fun AgentDetails(
                     DshSettingsRow(strings.agentControlMode,
                         subtitle = caps.modes.firstOrNull { it.id == caps.mode }?.label ?: caps.mode,
                         danger = isBypassMode(caps.mode), onClick = onControls.takeIf { connected && caps.modes.isNotEmpty() })
+                }
+                if (connected && chat.key != null && onHandoff != null) {
+                    DshSettingsRow(strings.agentHandoffTitle, Modifier.testTag(AgentHandoffTags.Open),
+                        enabled = !chat.sending && !chat.configuring, onClick = onHandoff)
                 }
             }
             if (connected) AgentActivityButtons(chat, strings, onActivity)

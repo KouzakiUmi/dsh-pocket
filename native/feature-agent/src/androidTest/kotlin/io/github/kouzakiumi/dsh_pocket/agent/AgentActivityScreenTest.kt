@@ -108,6 +108,37 @@ class AgentActivityScreenTest {
     )
     private fun calls(op: String) = compose.runOnIdle { host.requests.filter { it.first == op }.map { it.second } }
 
+    @Test fun handoffStartsOnlyAfterReviewAndOpensAnEditableUnsentDraft() {
+        host.replies["list"] = {
+            """{"backends":[{"id":"claude","label":"Claude","installed":true},
+                {"id":"codex","label":"Codex","installed":true},{"id":"old","installed":true,"stale":true}]}"""
+        }
+        host.replies["handoff"] = { """{"userMessages":[{"text":"my request"}]}""" }
+        show("", "")
+        compose.runOnIdle { host.controller.refresh() }
+        click("chat-title-pill")
+        node(AgentHandoffTags.Open).performScrollTo().performClick()
+        node(AgentHandoffTags.target("claude")).assertDoesNotExist()
+        node(AgentHandoffTags.target("old")).assertDoesNotExist()
+        click(AgentHandoffTags.target("codex"))
+        assertEquals("claude/s", calls("handoff").single().text("key"))
+        assertEquals(1, calls("open").size)
+        compose.onNodeWithText("my request", substring = true).assertExists()
+        val stale = checkNotNull(node(AgentHandoffTags.Start).fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        click(AgentHandoffTags.Back)
+        compose.runOnIdle { stale() }
+        assertEquals(1, calls("open").size)
+        click(AgentHandoffTags.target("codex"))
+        host.replies["open"] = { """{"key":"codex/t","backendId":"codex","sessionId":"t","events":[]}""" }
+        click(AgentHandoffTags.Start)
+        assertEquals(2, calls("open").size)
+        assertEquals(0, calls("submit").size)
+        node(AgentHandoffTags.Sheet).assertDoesNotExist()
+        compose.onNodeWithText("my request", substring = true).assertExists()
+        node(ChatComposerTags.Field).performTextInput(" more")
+        compose.onNodeWithText("more", substring = true).assertExists()
+    }
+
     @Test fun aPlainAnswerStaysEditableUntilTheHostAcceptsIt() {
         val receipt = CompletableDeferred<String>()
         host.replies["question"] = { receipt.await() }

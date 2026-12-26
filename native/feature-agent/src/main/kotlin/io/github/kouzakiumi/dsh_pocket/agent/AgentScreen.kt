@@ -118,6 +118,7 @@ data class AgentScreenActions(
     val onDismissNotice: () -> Unit = {},
     val loadImage: (suspend (ImageAttachment) -> ByteArray)? = null,
     val onComposerAnswer: ((AgentQuestionRequest, String, () -> Unit) -> Unit)? = null,
+    val onHandoff: ((AgentChat, String, String) -> Boolean)? = null,
 )
 
 object AgentTags {
@@ -145,7 +146,7 @@ fun AgentScreen(state: AgentUiState, strings: L10n, actions: AgentScreenActions,
         val history = state.history
         val backendName: (String) -> String = { id -> state.backends.firstOrNull { it.id == id }?.label ?: id }
         if (chat != null) {
-            key(chat.draftKey) { ChatPage(chat, backendName(chat.backendId), state.notice, strings, actions) }
+            key(chat.draftKey) { ChatPage(chat, backendName(chat.backendId), state, strings, actions) }
             return@Column
         }
         when {
@@ -352,8 +353,9 @@ private fun HistoryPage(history: AgentHistory, strings: L10n, actions: AgentScre
 private class AgentSendMenu(val turn: AgentWorkId, val text: String, val images: List<String>, val quote: String?)
 
 @Composable
-private fun ChatPage(chat: AgentChat, backend: String, notice: AgentNotice?, strings: L10n, actions: AgentScreenActions) {
-    val draft = rememberTextFieldState()
+private fun ChatPage(chat: AgentChat, backend: String, page: AgentUiState, strings: L10n, actions: AgentScreenActions) {
+    val notice = page.notice
+    val draft = rememberTextFieldState(initialText = chat.initialDraft)
     val focus = remember { FocusRequester() }
     val timeline = rememberChatTimelineState()
     var quote by remember { mutableStateOf<String?>(null) }
@@ -440,6 +442,13 @@ private fun ChatPage(chat: AgentChat, backend: String, notice: AgentNotice?, str
         }
     }
     var details by remember { mutableStateOf(false) }
+    var handoff by remember(chat.activity.visit) { mutableStateOf<AgentWorkId?>(null) }
+    handoff?.let { owner ->
+        key(owner) {
+            AgentHandoffSheet(chat, backend, page, strings, actions, current = { handoff === owner },
+                dismiss = { if (handoff === owner) handoff = null })
+        }
+    }
     // The composer footer may fold away as the sheet takes focus. The dialog belongs to the visit.
     var controls by remember(chat.connection) { mutableStateOf(false) }
     fun openControls() {
@@ -451,7 +460,10 @@ private fun ChatPage(chat: AgentChat, backend: String, notice: AgentNotice?, str
     if (details) AgentDetails(chat, backend, strings, ::openControls, onActivity = {
         details = false
         actions.activity.open(chat, it)
-    }, onDismiss = { details = false })
+    }, onHandoff = if (actions.onHandoff != null) ({
+        details = false
+        handoff = AgentWorkId()
+    }) else null, onDismiss = { details = false })
     val modelPicker: (@Composable () -> Unit)? = if (chat.hasModelPicker) ({
         AgentControlChip(chat, strings, mode = false, onOpen = ::openControls)
     }) else null
