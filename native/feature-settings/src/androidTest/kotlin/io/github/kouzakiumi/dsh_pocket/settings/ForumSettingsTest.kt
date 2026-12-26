@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.settings
 
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.runtime.mutableStateOf
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import java.util.concurrent.atomic.AtomicInteger
@@ -14,6 +15,28 @@ import org.junit.Test
 
 class ForumSettingsTest {
     @get:Rule val rule = createComposeRule()
+
+    @Test fun returningToTheForumComposerRestoresTheUnsentTitleAndMessage() {
+        val api = ForumApi("https://forum.example.test", ForumGrant("draft-login", "owner"))
+        val open = mutableStateOf(true)
+        val strings = L10n.forTag("en")
+        val draft = ForumDraft()
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                if (open.value) ForumComposer(api, strings, JsonObject(emptyMap()), draft, { open.value = false }) {
+                    error("unexpected post")
+                }
+            }
+        }
+        rule.onNodeWithTag("forum-title").performTextInput("Editing")
+        rule.onNodeWithTag("forum-body").performTextInput("Later")
+        rule.runOnIdle { open.value = false }
+        rule.onNodeWithTag("forum-composer").assertDoesNotExist()
+        rule.runOnIdle { open.value = true }
+        rule.onNodeWithTag("forum-title").assertTextContains("Editing")
+        rule.onNodeWithTag("forum-body").assertTextContains("Later")
+        rule.runOnIdle { forumDrafts.retire(api) }
+    }
 
     @Test fun publicationWaitsForConfirmationAndCancellationLeavesTheDraft() {
         val writes = AtomicInteger()

@@ -16,6 +16,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -56,7 +58,7 @@ private suspend fun forumImage(context: Context, uri: Uri) = withContext(Dispatc
     } finally { bitmap.recycle() }
 }
 
-private enum class ForumPrompt { Image, Send, Discard }
+private enum class ForumPrompt { Image, Send }
 
 @Composable
 internal fun ForumComposer(
@@ -73,9 +75,14 @@ internal fun ForumComposer(
         else -> s.remoteForumReplyCaption(reply.field("username").orEmpty(), topic.info.forumTitle())
     }
     val action = if (topic == null) s.remoteForumPublish else s.commonReply
-    var title by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf(draft.category?.takeIf { id -> categories.any { it.id() == id } }) }
-    var body by remember { mutableStateOf("") }
+    val initial = remember { forumDrafts.saved(api, topic?.id) }
+    var title by remember { mutableStateOf(initial?.title.orEmpty()) }
+    var category by remember { mutableStateOf(initial?.category ?: draft.category) }
+    var editor by remember {
+        val text = initial?.body.orEmpty()
+        mutableStateOf(TextFieldValue(text, TextRange(text.length)))
+    }
+    val body = editor.text
     var pendingImage by remember { mutableStateOf<Uri?>(null) }
     var prompt by remember { mutableStateOf<ForumPrompt?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -83,12 +90,18 @@ internal fun ForumComposer(
     val enabled = api.signedIn && !busy && prompt == null
 
     fun back() {
-        if (busy) return
-        if (body.isNotEmpty() || title.isNotEmpty()) prompt = ForumPrompt.Discard else onBack()
+        if (!busy) onBack()
+    }
+    fun save() {
+        forumDrafts.save(api, topic?.id, ForumTextDraft(title, editor.text, category))
+        error = null
     }
     fun attach(text: String) {
-        body = listOf(body.trimEnd(), text).filter { it.isNotBlank() }.joinToString("\n\n") + "\n"
-        error = null
+        val next = editor.insertForumBlock(text)
+        if (next.text.length > 100_000) error = s.remoteForumErrUploadImage else {
+            editor = next
+            save()
+        }
     }
     fun validate() {
         error = when {
@@ -118,16 +131,20 @@ internal fun ForumComposer(
         if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         item { Text(api.base, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.labelMedium) }
         if (topic == null) item {
-            OutlinedTextField(title, { title = it.take(512); error = null }, singleLine = true, enabled = enabled,
+            OutlinedTextField(title, { title = it.take(512); save() }, singleLine = true, enabled = enabled,
                 label = { Text(s.remoteForumTitle) }, modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth().testTag("forum-title"))
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (row in categories) FilterChip(selected = category == row.id(), enabled = enabled,
-                    onClick = { category = row.id(); error = null }, label = { Text(row.field("name").orEmpty().forumPlain()) })
+                    onClick = { category = row.id(); save() }, label = { Text(row.field("name").orEmpty().forumPlain()) })
             }
         }
         item {
-            OutlinedTextField(body, { if (it.length <= 100_000) body = it; error = null }, enabled = enabled,
+            OutlinedTextField(editor, { if (it.text.length <= 100_000) {
+                val changed = editor.text != it.text
+                editor = it
+                if (changed) save()
+            } }, enabled = enabled,
                 label = { Text(if (topic == null) s.remoteForumComposerHint else s.remoteForumReplyHint) },
                 minLines = 6, maxLines = 15, modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth().testTag("forum-body"))
         }
@@ -152,16 +169,14 @@ internal fun ForumComposer(
     if (request != null) {
         val (heading, detail, label) = when (request) {
             ForumPrompt.Image -> Triple(s.remoteForumImage, api.base + "\n\n" + caption, s.commonSend)
-            ForumPrompt.Discard -> Triple(s.botsDiscardTitle, s.pluginConfigUnsaved, s.botsDiscard)
             ForumPrompt.Send -> Triple(action, api.base + "\n\n" + title.ifBlank { caption }.take(100) + "\n" + body.take(220), action)
         }
         DshConfirmDialog(heading, detail, label, s.commonCancel,
-            destructive = request == ForumPrompt.Discard,
+            destructive = false,
             onDismiss = { pendingImage = null; prompt = null }, onConfirm = {
                 if (prompt == request && !busy) {
                     prompt = null
-                    if (request == ForumPrompt.Discard) onBack()
-                    else {
+                    if (api.signedIn) {
                         busy = true
                         error = null
                         scope.launch {
@@ -171,8 +186,10 @@ internal fun ForumComposer(
                                     ensureActive()
                                     attach(api.upload(bytes, "image/jpeg", "jpg"))
                                 } else {
+                                    val sent = forumDrafts.saved(api, topic?.id)
                                     val topicId = api.publish(title.trim(), body.trim(), category, topic?.id, reply?.id("post_number"))
                                     ensureActive()
+                                    forumDrafts.clearSent(api, topic?.id, sent)
                                     posted(topicId)
                                 }
                             } catch (failure: Exception) {
