@@ -40,4 +40,24 @@ class BotDetailsTest {
         assertEquals(1, folders.folders().size)
         assertEquals(31L, obj("""{"input":2,"cacheRead":3,"cacheWrite":6,"output":20,"calls":45}""").totals())
     }
+
+    @Test fun creationOmitsEmptyOverridesAndLimitsRoomMembershipToTwelveDistinctBots() {
+        assertEquals(obj("""{"name":"Ada","color":"blue","model":"local/writer"}"""),
+            newBotPayload(" Ada ", " ", "", "blue", ModelSelection("local", "writer")))
+        assertTrue(runCatching { newBotPayload(" ", "", "", "blue", null) }.isFailure)
+        assertTrue(runCatching { newRoomPayload("", listOf("a", "a")) }.isFailure)
+        assertTrue(runCatching { newRoomPayload("", (1..13).map { it.toString() }) }.isFailure)
+        assertEquals(obj("""{"members":["b","a"],"greet":true}"""), newRoomPayload(" ", listOf("b", "a")))
+    }
+
+    @Test fun homeRespectsMainOrderBeforeRecentMessagesAndCreationTimes() {
+        val team = obj("""{"mainBotIds":["z","c"],"bots":[{"id":"a","createdAt":3},{"id":"b","createdAt":9},
+            {"id":"c"},{"id":"z"}]}""")
+        val inbox = BotInbox()
+        fun ids() = team.sortedConversations(false, inbox).map { it.textValue("id") }
+        assertEquals(listOf("z", "c", "b", "a"), ids())
+        inbox.start("boot", 0)
+        inbox.accept(obj("""{"kind":"message","seq":2,"botId":"a","time":10}"""), null)
+        assertEquals(listOf("z", "c", "a", "b"), ids())
+    }
 }
