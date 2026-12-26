@@ -324,6 +324,9 @@ void main() {
 
     await tester.tap(find.text('docs'));
     await pumpFrames(tester);
+    expect(find.byKey(const ValueKey('mcp-name')), findsOneWidget);
+    expect(find.byKey(const ValueKey('mcp-url')), findsOneWidget);
+    expect(find.text(appL10n.commonSave), findsOneWidget);
     expect(find.text('名称保存后不能改'), findsOneWidget);
     expect(find.text('已保存，留空就不变'), findsOneWidget);
     await tester.tap(find.text('保存'));
@@ -678,6 +681,9 @@ void main() {
     await show(tester, overrides: [mcpServerRowApiProvider.overrideWithValue(api)]);
     await tapShown(tester, find.text('docs'));
     await tapShown(tester, find.byKey(const ValueKey('mcp-advanced')));
+    expect(find.text(appL10n.mcpAdvanced), findsWidgets);
+    expect(find.text('docs'), findsOneWidget);
+    expect(find.byKey(const ValueKey('mcp-advanced-save')), findsOneWidget);
     // A server that signs in also shows its OAuth timeouts.
     expect(find.text('等待授权（秒）'), findsOneWidget);
     await tester.tap(find.text('用到时再加载'));

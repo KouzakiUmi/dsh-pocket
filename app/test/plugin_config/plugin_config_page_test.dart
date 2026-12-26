@@ -17,6 +17,7 @@ import 'package:dsh_app/state/hosts_state.dart' show HostRef;
 import 'package:dsh_app/state/plugin_config/plugin_config_state.dart';
 import 'package:dsh_app/state/plugins_state.dart' show installedPluginsProvider;
 import 'package:dsh_app/ui/engine_settings/engine_settings_hub.dart';
+import 'package:dsh_app/ui/engine_settings/schema_form.dart' show SchemaFieldTile;
 import 'package:dsh_app/ui/plugins/config/plugin_config_page.dart';
 import 'package:dsh_app/ui/plugins/seats/plugin_seat_page.dart';
 import 'package:dsh_app/ui/plugins/seats/plugin_settings_tiles.dart';
@@ -157,6 +158,7 @@ void main() {
         seatWebOpenerProvider.overrideWithValue((context, ref, target) => opened.add(target)),
       ],
     );
+    expect(find.byType(SchemaFieldTile), findsWidgets);
     expect(find.text('城市'), findsOneWidget);
     expect(find.text('单位'), findsOneWidget);
     expect(find.text('在网页版设置'), findsNothing, reason: 'the page is the settings; no card leads off it');

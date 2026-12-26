@@ -139,7 +139,6 @@ void main() {
   group('page', () {
     setUp(() => SharedPreferences.setMockInitialValues({}));
 
-    // These two guard the Flutter page; Android uses NativePhoneAlwaysAllowPage.
     Widget flutterPage() => ProviderScope(
       overrides: [operatingSystemProvider.overrideWithValue('ios')],
       child: const PhoneAlwaysAllowPage(),

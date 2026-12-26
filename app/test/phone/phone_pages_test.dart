@@ -299,12 +299,15 @@ void main() {
   });
 
   group('应用名单', () {
-    // The Flutter page stays for non-Android platforms; Android is
-    // native_phone_app_rules_test.dart.
     final flutterOnly = [operatingSystemProvider.overrideWithValue('linux')];
 
     testWidgets('banks and payment are off limits; WeChat confirms each step', (tester) async {
-      await pumpPhone(tester, const PhoneAppRulesPage(), overrides: flutterOnly);
+      await pumpPhone(
+        tester,
+        const PhoneAppRulesPage(),
+        overrides: [operatingSystemProvider.overrideWithValue('ios')],
+      );
+      expect(find.byType(ListPageRow), findsWidgets);
       final deny = groupTitled('不碰');
       for (final app in ['支付宝', '云闪付', '招商银行', '中国工商银行']) {
         expect(find.descendant(of: deny, matching: find.text(app)), findsOneWidget);

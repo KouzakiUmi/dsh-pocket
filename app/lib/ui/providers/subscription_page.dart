@@ -8,7 +8,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
-import '../../state/android_features.dart';
 import '../../state/models_state.dart';
 import '../../state/providers_state.dart' show formatTokens;
 import '../../state/read_list_cache.dart' show ReadListStatus;
@@ -23,33 +22,20 @@ import '../features/feature_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
-import 'native_subscription_page.dart';
 import 'model_context_page.dart';
 import 'provider_widgets.dart';
 import 'subscription_sheet.dart';
 
-class SubscriptionPage extends ConsumerWidget {
+class SubscriptionPage extends ConsumerStatefulWidget {
   const SubscriptionPage({super.key, required this.subscription});
 
   final Subscription subscription;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
-      ? NativeSubscriptionPage(subscription: subscription)
-      : _FlutterSubscriptionPage(subscription: subscription);
+  ConsumerState<SubscriptionPage> createState() => _SubscriptionPageState();
 }
 
-/// The original Flutter presentation, kept intact on every non-Android host.
-class _FlutterSubscriptionPage extends ConsumerStatefulWidget {
-  const _FlutterSubscriptionPage({required this.subscription});
-
-  final Subscription subscription;
-
-  @override
-  ConsumerState<_FlutterSubscriptionPage> createState() => _FlutterSubscriptionPageState();
-}
-
-class _FlutterSubscriptionPageState extends ConsumerState<_FlutterSubscriptionPage> {
+class _SubscriptionPageState extends ConsumerState<SubscriptionPage> {
   bool _busy = false;
 
   bool get _official => widget.subscription == Subscription.chatgptOfficial;

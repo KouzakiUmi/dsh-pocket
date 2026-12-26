@@ -56,14 +56,17 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   group('the page', () {
-    // These cases guard the retained Flutter page; Android uses the native one.
     Widget flutterPage([Widget? child]) => ProviderScope(
       overrides: [operatingSystemProvider.overrideWithValue('linux')],
       child: child ?? const PhoneUnlockPage(),
     );
 
     testWidgets('all three off by default, with the 不碰 list next door', (tester) async {
-      await pumpPhone(tester, flutterPage());
+      await pumpPhone(
+        tester,
+        const PhoneUnlockPage(),
+        overrides: [operatingSystemProvider.overrideWithValue('ios')],
+      );
       expect(find.text('解除限制'), findsWidgets);
       for (final (unlock, title, hint) in [
         (PhoneUnlock.systemPages, '系统设置', '含权限页、安装器、安全中心、通知栏'),

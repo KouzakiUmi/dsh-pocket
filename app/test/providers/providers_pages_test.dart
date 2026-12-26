@@ -8,6 +8,7 @@ import 'package:dsh_app/state/providers_state.dart';
 import 'package:dsh_app/ui/common/list_page_row.dart';
 import 'package:dsh_app/ui/common/page_hero.dart';
 import 'package:dsh_app/ui/common/status_chip.dart';
+import 'package:dsh_app/ui/providers/new_chat_defaults_card.dart' show NewChatDefaultsCard;
 import 'package:dsh_app/ui/providers/provider_detail_page.dart';
 import 'package:dsh_app/ui/providers/provider_form_page.dart';
 import 'package:dsh_app/ui/providers/provider_widgets.dart' show Monogram;
@@ -54,6 +55,7 @@ void main() {
   group('list', () {
     testWidgets('defaults first, then DeepSeek and each provider with its state, then 添加渠道', (tester) async {
       await _pump(tester, const ProvidersPage(), providerOverrides(sampleBackend(), account: signedInAccount));
+      expect(find.byType(NewChatDefaultsCard), findsOneWidget);
       expect(find.text('4 个渠道 · 2 个可用'), findsOneWidget);
       expect(find.textContaining('新渠道的模型'), findsNothing);
       expect(find.text('账号 · 雾蓝'), findsOneWidget);

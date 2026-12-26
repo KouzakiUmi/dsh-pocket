@@ -12,9 +12,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../state/android_features.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/providers_state.dart';
@@ -25,7 +23,6 @@ import '../common/smooth_size.dart';
 import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/theme.dart';
-import 'native_provider_model_page.dart';
 import 'provider_widgets.dart';
 
 /// Quick picks under 「上下文长度」: the sizes models are sold in.
@@ -46,7 +43,7 @@ const initialThinkingLevels = {'low', 'medium', 'high'};
 const offeredThinkingLevels = ['low', 'medium', 'high', 'xhigh', 'max'];
 
 /// Pops with the edited [ProviderModelSpec]; null when left without saving.
-class ProviderModelPage extends ConsumerWidget {
+class ProviderModelPage extends StatefulWidget {
   const ProviderModelPage({super.key, required this.model, this.defaults = const ModelDefaults(), this.onSave});
 
   final ProviderModelSpec model;
@@ -59,26 +56,12 @@ class ProviderModelPage extends ConsumerWidget {
   final Future<void> Function(ProviderModelSpec model)? onSave;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
-      ? NativeProviderModelPage(model: model, defaults: defaults, onSave: onSave)
-      : _FlutterProviderModelPage(model: model, defaults: defaults, onSave: onSave);
+  State<ProviderModelPage> createState() => _ProviderModelPageState();
 }
 
 enum _F { context, maxOutput, effort }
 
-/// The original Flutter presentation, kept intact on every non-Android host.
-class _FlutterProviderModelPage extends StatefulWidget {
-  const _FlutterProviderModelPage({super.key, required this.model, this.defaults = const ModelDefaults(), this.onSave});
-
-  final ProviderModelSpec model;
-  final ModelDefaults defaults;
-  final Future<void> Function(ProviderModelSpec model)? onSave;
-
-  @override
-  State<_FlutterProviderModelPage> createState() => _FlutterProviderModelPageState();
-}
-
-class _FlutterProviderModelPageState extends State<_FlutterProviderModelPage> {
+class _ProviderModelPageState extends State<ProviderModelPage> {
   ProviderModelSpec get _model => widget.model;
 
   late final _name = TextEditingController(text: _model.name ?? '');

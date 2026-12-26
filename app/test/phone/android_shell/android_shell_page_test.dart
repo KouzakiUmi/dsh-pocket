@@ -17,8 +17,6 @@ import '../harness.dart' show leaveAndResume, openPhoneFold, pumpPhone, settlePh
 import '../support.dart' show FakePhoneNative, phoneStatus;
 import 'support.dart';
 
-// These cases guard the Flutter page that non-Android platforms keep; the
-// Android native page is covered by ../native_android_shell_test.dart.
 const _flutterOs = 'linux';
 
 class _Phone extends PhoneController {

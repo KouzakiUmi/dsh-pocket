@@ -5,6 +5,7 @@
 // three-way page.
 
 import 'package:dsh_app/l10n/l10n.dart';
+import 'package:dsh_app/state/android_features.dart' show operatingSystemProvider;
 import 'package:dsh_app/ui/phone/background_preview.dart';
 import 'package:dsh_app/state/phone_state.dart';
 import 'package:dsh_app/ui/common/app_sheet.dart';
@@ -55,7 +56,15 @@ void main() {
 
   testWidgets('a root risk confirmation cannot dispatch after status becomes unavailable', (tester) async {
     final native = FakePhoneNative(status: {...privilegedStatus(), 'statusRevision': 1});
-    await pumpPhone(tester, const PhoneDndPage(), overrides: flutterPhoneOs, native: native);
+    await pumpPhone(
+      tester,
+      const PhoneDndPage(),
+      overrides: [operatingSystemProvider.overrideWithValue('ios')],
+      native: native,
+    );
+    expect(find.byKey(const ValueKey('phone-dnd-options')), findsOneWidget);
+    expect(find.byKey(const ValueKey('phone-dnd-more-channels')), findsOneWidget);
+    expect(find.text(appL10n.phoneDndTitle), findsWidgets);
     await open(tester, 'Root');
     await tester.tap(find.text('用 Root 开启'));
     await tester.pumpAndSettle();
