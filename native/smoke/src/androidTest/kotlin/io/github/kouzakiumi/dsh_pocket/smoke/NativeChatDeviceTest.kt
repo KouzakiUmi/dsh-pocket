@@ -1,6 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.smoke
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
+import androidx.lifecycle.Lifecycle
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import io.github.kouzakiumi.dsh_pocket.shell.NativeMainActivity
 import java.net.InetAddress
@@ -28,7 +30,18 @@ class NativeChatDeviceTest {
         return compose.onNodeWithTag(tag)
     }
 
-    @Test fun loginAndSelectOneMainSessionThenSubmitExactlyOnce() {
+    private val prompts = LinkedBlockingQueue<JSONObject>()
+    private val follows = AtomicInteger()
+    private val events = AtomicInteger()
+    private val eventStreams = LinkedBlockingQueue<Pair<WebSocket, String>>()
+    private val controlStreams = LinkedBlockingQueue<String>()
+    private val replies = LinkedBlockingQueue<JSONObject>()
+    private val claims = LinkedBlockingQueue<JSONObject>()
+    private val cancels = LinkedBlockingQueue<String>()
+    private val decisions = LinkedBlockingQueue<JSONObject>()
+    private val decisionCount = AtomicInteger()
+
+    private fun withMainChat(expectedConnections: Int, exercise: () -> Unit) {
         val app = compose.activity.application
         check(app.packageName == "io.github.kouzakiumi.dsh_pocket.smoke")
         val prefs = app.getSharedPreferences("FlutterSharedPreferences", 0)
@@ -36,14 +49,6 @@ class NativeChatDeviceTest {
             .remove("flutter.onboarding_official_channels_seen")
             .remove("flutter.onboarding_setup_step")
             .remove("flutter.onboarding_local_declined").commit())
-        val prompts = LinkedBlockingQueue<JSONObject>()
-        val follows = AtomicInteger()
-        val events = AtomicInteger()
-        val eventStreams = LinkedBlockingQueue<Pair<WebSocket, String>>()
-        val controlStreams = LinkedBlockingQueue<String>()
-        val replies = LinkedBlockingQueue<JSONObject>()
-        val claims = LinkedBlockingQueue<JSONObject>()
-        val cancels = LinkedBlockingQueue<String>()
         val listener = object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) {
                 val frame = JSONObject(text)
@@ -51,9 +56,9 @@ class NativeChatDeviceTest {
                 if (frame.optString("type") != "open") return
                 val value = when (frame.getString("endpoint")) {
                     "\$events" -> {
-                        events.incrementAndGet()
+                        val connection = events.incrementAndGet()
                         eventStreams.add(webSocket to frame.getString("streamId"))
-                        JSONObject().put("type", "ready").put("clientId", "device-test")
+                        JSONObject().put("type", "ready").put("clientId", "device-test-$connection")
                     }
                     "session/control" -> {
                         controlStreams.add(frame.getString("streamId"))
@@ -92,6 +97,18 @@ class NativeChatDeviceTest {
                         "/api/session/list" -> JSONObject().put("items", JSONArray()
                             .put(JSONObject().put("sessionId", "main"))
                             .put(JSONObject().put("sessionId", "child").put("origin", "subagent")))
+                        "/api/\$events/result" -> {
+                            val args = rpc.getJSONObject("payload").getJSONObject("args")
+                            val first = decisionCount.incrementAndGet() == 1
+                            decisions.add(args)
+                            if (first) {
+                                val refusal = JSONObject().put("ok", false)
+                                    .put("error", JSONObject().put("code", "refused"))
+                                return MockResponse().setBody(JSONObject().put("type", "server-response")
+                                    .put("rpcId", rpc.getString("rpcId")).put("result", refusal).toString())
+                            }
+                            true
+                        }
                         "/api/userQuestions/answer" -> {
                             replies.add(rpc.getJSONObject("payload").getJSONObject("args"))
                             false
@@ -123,69 +140,115 @@ class NativeChatDeviceTest {
             node("home-session-main").assertExists()
             compose.onNodeWithTag("home-session-child").assertDoesNotExist()
             node("home-session-main").performClick()
-            node("composer-field").performTextInput("hello fixture")
-            compose.waitUntil(15_000) {
-                compose.onAllNodes(hasTestTag("composer-primary") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
-            }
-            node("composer-primary").performClick()
-            val sent = checkNotNull(prompts.poll(10, TimeUnit.SECONDS))
-            assertEquals("main", sent.getString("sessionId"))
-            assertTrue(sent.getString("requestId").isNotBlank())
-            assertEquals("hello fixture", sent.getJSONArray("content").getJSONObject(0).getString("text"))
-            compose.waitUntil(10_000) {
-                compose.onAllNodes(hasTestTag("composer-field") and hasText("hello fixture")).fetchSemanticsNodes().isEmpty()
-            }
-
-            // Drive the real shell through the existing session socket, including card disposal.
-            val (socket, streamId) = checkNotNull(eventStreams.poll(10, TimeUnit.SECONDS))
-            fun event(value: JSONObject, target: String = streamId) {
-                assertTrue(socket.send(JSONObject().put("type", "item").put("streamId", target)
-                    .put("value", value).toString()))
-            }
-            event(JSONObject().put("type", "waterfall").put("eventId", "timed")
-                .put("agentId", "main").put("event", "user-questions/request")
-                .put("request", JSONObject()
-                    .put("questions", JSONArray().put(JSONObject().put("id", "q").put("question", "Which file?")))
-                    .put("wait", JSONObject().put("timed", true).put("callId", "tool"))))
-            node("chat_request_question_countdown").assertExists()
-            compose.onNodeWithTag("chat_request_question_pause").assertDoesNotExist()
-            val claim = checkNotNull(claims.poll(10, TimeUnit.SECONDS))
-            val args = claim.getJSONObject("payload").getJSONObject("args")
-            assertEquals("main", args.getString("agentId"))
-            assertEquals("tool", args.getString("callId"))
-            // Host continuation replaces the live card. A declined late reply must be visible
-            // and leave the selected option available for a deliberate retry.
-            val control = checkNotNull(controlStreams.poll(10, TimeUnit.SECONDS))
-            val question = JSONObject().put("id", "q").put("question", "Which file?")
-                .put("options", JSONArray().put(JSONObject().put("label", "README")))
-            val continued = JSONObject().put("callId", "tool").put("state", "continued")
-                .put("questions", JSONArray().put(question))
-            val view = JSONObject().put("active", JSONArray().put(continued)).put("settled", JSONArray())
-            val block = JSONObject().put("asOfSeq", 1).put("values", JSONObject().put("userQuestions", view))
-            event(JSONObject().put("type", "baseline").put("value", JSONObject()
-                .put("projections", JSONObject().put("main", block))), control)
-            compose.waitUntil(10_000) {
-                cancels.contains(claim.getString("streamId")) &&
-                    compose.onAllNodes(hasTestTag("chat_request_question_card")).fetchSemanticsNodes().isEmpty()
-            }
-            event(JSONObject().put("type", "cancel").put("eventId", "timed"))
-            node("chat_question_0_option_0").performScrollTo().performClick()
-            compose.onNodeWithTag("chat-status-banner").assertDoesNotExist()
-            node("chat_continued_question_submit").performScrollTo().assertIsEnabled().performClick()
-            val reply = checkNotNull(replies.poll(10, TimeUnit.SECONDS))
-            assertEquals("tool", reply.getString("callId"))
-            assertEquals("README", reply.getJSONObject("answer").getJSONArray("answers")
-                .getJSONObject(0).getJSONArray("selected").getString(0))
-            node("chat-status-banner").assertExists()
-            node("chat_question_0_option_0").assertIsSelected()
-            node("chat_continued_question_submit").assertIsEnabled()
-            assertTrue(replies.isEmpty())
-            assertTrue(claims.isEmpty())
+            node("chat-auto-approve").assertIsOff()
+            exercise()
             node("disconnect").performClick()
             node("engine-token").assert(hasText("fixture").not())
-            assertEquals(1, follows.get())
-            assertEquals(1, events.get())
+            assertEquals(expectedConnections, follows.get())
+            assertEquals(expectedConnections, events.get())
             assertTrue(prompts.isEmpty())
         }
+    }
+
+    @Test fun loginAndSelectOneMainSessionThenSubmitExactlyOnce() = withMainChat(1) {
+        node("composer-field").performTextInput("hello fixture")
+        compose.waitUntil(15_000) {
+            compose.onAllNodes(hasTestTag("composer-primary") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
+        node("composer-primary").performClick()
+        val sent = checkNotNull(prompts.poll(10, TimeUnit.SECONDS))
+        assertEquals("main", sent.getString("sessionId"))
+        assertTrue(sent.getString("requestId").isNotBlank())
+        assertEquals("hello fixture", sent.getJSONArray("content").getJSONObject(0).getString("text"))
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasTestTag("composer-field") and hasText("hello fixture")).fetchSemanticsNodes().isEmpty()
+        }
+
+        // Drive the real shell through the existing session socket, including card disposal.
+        val (socket, streamId) = checkNotNull(eventStreams.poll(10, TimeUnit.SECONDS))
+        fun event(value: JSONObject, target: String = streamId) {
+            assertTrue(socket.send(JSONObject().put("type", "item").put("streamId", target)
+                .put("value", value).toString()))
+        }
+        event(JSONObject().put("type", "waterfall").put("eventId", "timed")
+            .put("agentId", "main").put("event", "user-questions/request")
+            .put("request", JSONObject()
+                .put("questions", JSONArray().put(JSONObject().put("id", "q").put("question", "Which file?")))
+                .put("wait", JSONObject().put("timed", true).put("callId", "tool"))))
+        node("chat_request_question_countdown").assertExists()
+        compose.onNodeWithTag("chat_request_question_pause").assertDoesNotExist()
+        val claim = checkNotNull(claims.poll(10, TimeUnit.SECONDS))
+        val args = claim.getJSONObject("payload").getJSONObject("args")
+        assertEquals("main", args.getString("agentId"))
+        assertEquals("tool", args.getString("callId"))
+        // Host continuation replaces the live card. A declined late reply must be visible
+        // and leave the selected option available for a deliberate retry.
+        val control = checkNotNull(controlStreams.poll(10, TimeUnit.SECONDS))
+        val question = JSONObject().put("id", "q").put("question", "Which file?")
+            .put("options", JSONArray().put(JSONObject().put("label", "README")))
+        val continued = JSONObject().put("callId", "tool").put("state", "continued")
+            .put("questions", JSONArray().put(question))
+        val view = JSONObject().put("active", JSONArray().put(continued)).put("settled", JSONArray())
+        val block = JSONObject().put("asOfSeq", 1).put("values", JSONObject().put("userQuestions", view))
+        event(JSONObject().put("type", "baseline").put("value", JSONObject()
+            .put("projections", JSONObject().put("main", block))), control)
+        compose.waitUntil(10_000) {
+            cancels.contains(claim.getString("streamId")) &&
+                compose.onAllNodes(hasTestTag("chat_request_question_card")).fetchSemanticsNodes().isEmpty()
+        }
+        event(JSONObject().put("type", "cancel").put("eventId", "timed"))
+        node("chat_question_0_option_0").performScrollTo().performClick()
+        compose.onNodeWithTag("chat-status-banner").assertDoesNotExist()
+        node("chat_continued_question_submit").performScrollTo().assertIsEnabled().performClick()
+        val reply = checkNotNull(replies.poll(10, TimeUnit.SECONDS))
+        assertEquals("tool", reply.getString("callId"))
+        assertEquals("README", reply.getJSONObject("answer").getJSONArray("answers")
+            .getJSONObject(0).getJSONArray("selected").getString(0))
+        node("chat-status-banner").assertExists()
+        node("chat_question_0_option_0").assertIsSelected()
+        node("chat_continued_question_submit").assertIsEnabled()
+        assertTrue(replies.isEmpty())
+        assertTrue(claims.isEmpty())
+    }
+
+    @Test fun refusedAutoApprovalStaysManualWhenTheHostRedeliversAfterResume() = withMainChat(2) {
+        fun approval(stream: Pair<WebSocket, String>, id: String) {
+            val event = JSONObject().put("type", "waterfall").put("agentId", "main")
+                .put("eventId", id).put("event", "approval/request")
+                .put("request", JSONObject().put("toolName", "bash"))
+            assertTrue(stream.first.send(JSONObject().put("type", "item").put("streamId", stream.second)
+                .put("value", event).toString()))
+        }
+        fun decision(connection: Int, event: String, value: String) {
+            val args = checkNotNull(decisions.poll(10, TimeUnit.SECONDS))
+            assertEquals("device-test-$connection", args.getString("clientId"))
+            assertEquals(event, args.getString("eventId"))
+            assertEquals(value, args.getJSONObject("outcome").getString("value"))
+        }
+
+        val original = checkNotNull(eventStreams.poll(10, TimeUnit.SECONDS))
+        node("chat-auto-approve").performClick()
+        node("dsh_hold_confirm_button").performSemanticsAction(SemanticsActions.OnLongClick)
+        node("chat-auto-approve").assertIsOn()
+        approval(original, "refused")
+        decision(1, "refused", "allowed-once")
+        node("chat-status-banner").assertExists()
+        node("chat_request_reject").performScrollTo().performClick()
+        decision(1, "refused", "rejected")
+
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        val resumed = checkNotNull(eventStreams.poll(10, TimeUnit.SECONDS))
+        node("chat-auto-approve").assertIsOn()
+        approval(resumed, "refused")
+        approval(resumed, "fresh")
+        decision(2, "fresh", "allowed-once")
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasTestTag("chat_request_approval_card")).fetchSemanticsNodes().size == 1
+        }
+        node("chat_request_reject").performScrollTo().performClick()
+        decision(2, "refused", "rejected")
+        assertEquals(4, decisionCount.get())
+        assertTrue(decisions.isEmpty())
     }
 }

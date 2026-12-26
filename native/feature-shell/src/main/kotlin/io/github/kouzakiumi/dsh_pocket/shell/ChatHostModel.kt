@@ -305,9 +305,12 @@ internal class ChatHostModel : ViewModel() {
     }
 
     fun reply(chat: Conversation, actions: SessionActions, request: PendingHostRequest,
-              outcome: HostOutcome, failure: String, onFailure: (() -> Unit)? = null): Boolean {
+              outcome: HostOutcome, failure: String): Boolean {
         if (!current(chat, actions) || request !in actions.pending.value || !chat.replying.add(request)) return false
-        chat.runOperation(actions, failure, { chat.replying.remove(request) }, onFailure) {
+        // A restored or redelivered decision must always remain manual, including a previous
+        // Reject or Pass. A lost response does not prove that the Host missed the decision.
+        (request.event as? ApprovalRequestedEvent)?.let { host?.approvalAttempts?.record(it.request) }
+        chat.runOperation(actions, failure, { chat.replying.remove(request) }) {
             actions.respond(request, outcome)
         }
         return true
@@ -353,6 +356,15 @@ internal class ChatHostModel : ViewModel() {
         return true
     }
 
+    fun manualRequests(chat: Conversation, pending: List<PendingHostRequest>): List<PendingHostRequest> {
+        val source = host ?: return pending
+        val grant = chat.grant ?: return pending
+        return pending.filterNot { ticket ->
+            val request = (ticket.event as? ApprovalRequestedEvent)?.request ?: return@filterNot false
+            source.approvalAttempts.outcome(chat.id, grant, source.key, request) != null
+        }
+    }
+
     fun approveGranted(chat: Conversation, actions: SessionActions, pending: List<PendingHostRequest>, failure: String) {
         val source = host ?: return
         if (!current(chat, actions)) return
@@ -365,10 +377,9 @@ internal class ChatHostModel : ViewModel() {
         val claimed = attempts.claimAutoAllow(chat.id, chat.grant, source.key, byEvent.values.map { it.second })
         for ((request, outcome) in claimed) {
             val ticket = byEvent[request.eventId]?.first ?: continue
-            val started = reply(chat, actions, ticket, outcome, failure) {
-                attempts.release(chat.id, request.eventId)
+            if (!reply(chat, actions, ticket, outcome, failure)) {
+                attempts.releaseUnsent(chat.id, request.eventId)
             }
-            if (!started) attempts.release(chat.id, request.eventId)
         }
     }
 
@@ -402,19 +413,17 @@ internal class ChatHostModel : ViewModel() {
     }
 
     private fun Conversation.runOperation(actions: SessionActions, failure: String, finish: () -> Unit,
-                                    onFailure: (() -> Unit)? = null, work: suspend () -> Unit) {
+                                    work: suspend () -> Unit) {
         error = null
         viewModelScope.launch {
             try {
                 checkCurrent(this@runOperation, actions)
                 work()
             } catch (_: RetiredSessionOperation) {
-                onFailure?.invoke()
                 if (selection === this@runOperation) error = failure
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                onFailure?.invoke()
                 if (current(this@runOperation, actions)) error = failure
             } finally {
                 finish()
@@ -468,15 +477,22 @@ internal class SessionDrafts {
 }
 
 /**
- * Auto-allow claims owned by one authenticated Host instance and isolated per session.
- * A claim is taken before replying so in-flight recompositions never send twice; failed replies
- * release only that session's eventId so the manual card stays answerable and an explicit retry
- * (or a later pass) can send once more. Successful claims are kept against redeliveries.
+ * One authenticated Host owns this ledger. Only a claim that never started can be released.
+ * Once a decision starts, explicit refusals and same-host redeliveries need a manual answer.
  */
 internal class ApprovalAttempts {
     private val bySession = mutableMapOf<String, MutableSet<String>>()
 
     fun attempted(sessionId: String): Set<String> = bySession[sessionId]?.toSet().orEmpty()
+
+    fun outcome(sessionId: String, grant: AutoAllowGrant?, hostKey: String, request: ApprovalRequest): HostOutcome? {
+        if (request.sessionId != sessionId) return null
+        return autoAllowOutcome(grant, hostKey, request, bySession[sessionId].orEmpty())
+    }
+
+    fun record(request: ApprovalRequest) {
+        bySession.getOrPut(request.sessionId) { mutableSetOf() }.add(request.eventId)
+    }
 
     fun claimAutoAllow(
         sessionId: String,
@@ -486,15 +502,14 @@ internal class ApprovalAttempts {
     ): List<Pair<ApprovalRequest, HostOutcome>> {
         val claimed = mutableListOf<Pair<ApprovalRequest, HostOutcome>>()
         for (request in pending) {
-            val outcome = autoAllowOutcome(grant, hostKey, request, attempted(sessionId)) ?: continue
-            if (bySession.getOrPut(sessionId) { mutableSetOf() }.add(request.eventId)) {
-                claimed.add(request to outcome)
-            }
+            val decision = outcome(sessionId, grant, hostKey, request) ?: continue
+            record(request)
+            claimed.add(request to decision)
         }
         return claimed
     }
 
-    fun release(sessionId: String, eventId: String) {
+    fun releaseUnsent(sessionId: String, eventId: String) {
         val claimed = bySession[sessionId] ?: return
         claimed.remove(eventId)
         if (claimed.isEmpty()) bySession.remove(sessionId)

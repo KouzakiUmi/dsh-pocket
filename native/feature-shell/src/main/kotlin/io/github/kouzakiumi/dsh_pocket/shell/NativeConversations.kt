@@ -307,6 +307,9 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     var currentModel by remember(chat) { mutableStateOf<String?>(null) }
     val uriHandler = LocalUriHandler.current
     val editScope = rememberCoroutineScope()
+    val manualRequests = remember(chat, actions, requests, chat.grant) {
+        model.manualRequests(chat, requests)
+    }
     LaunchedEffect(chat, actions, requests, chat.grant) {
         if (actions != null) model.approveGranted(chat, actions, requests, strings.stateChatAutoApproveFailed)
     }
@@ -317,7 +320,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             }
             Text(strings.chatAllowSessionBypass, style = MaterialTheme.typography.labelMedium,
                 modifier = Modifier.weight(1f))
-            Switch(checked = chat.grant != null, onCheckedChange = { enabled ->
+            Switch(modifier = Modifier.testTag("chat-auto-approve"), checked = chat.grant != null, onCheckedChange = { enabled ->
                 if (enabled) confirmGrant = true else chat.grant = null
             })
         }
@@ -340,7 +343,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         draftRevision = chat.draftVersion,
         title = frame.title ?: model.sessions.firstOrNull { it.sessionId == chat.id }?.title.orEmpty(),
         items = frame.items,
-        pendingRequests = requests,
+        pendingRequests = manualRequests,
         continuedQuestions = continued,
         questionDrafts = chat.questionDrafts,
         connection = when (frame.phase) {

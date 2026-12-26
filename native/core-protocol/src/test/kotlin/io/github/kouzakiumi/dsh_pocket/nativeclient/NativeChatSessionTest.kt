@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.nativeclient
 
+import io.github.kouzakiumi.dsh_pocket.core.protocol.HostOutcome
 import io.github.kouzakiumi.dsh_pocket.core.protocol.RetiredSessionOperation
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineStart
@@ -52,6 +53,43 @@ class NativeChatSessionTest {
                 assertNull(chat.state.value.actions)
                 assertTrue(runCatching { actions.commands.cancel() }.exceptionOrNull() is RetiredSessionOperation)
                 assertEquals(2, server.requestCount)
+            }
+        }
+    }
+
+    @Test(timeout = 30_000) fun resumeRequiresFreshSnapshotAndRejectsOldApprovalWithReusedId() = runBlocking {
+        MockWebServer().use { server ->
+            val first = SessionPeer(server)
+            NativeChatSession("s", server.url("/").toString(), "test=fixture") { true }.use { chat ->
+                suspend fun deliver(peer: SessionPeer, client: String): NativeChatFrame {
+                    val events = peer.next().getString("streamId")
+                    peer.item(events, JSONObject().put("type", "ready").put("clientId", client))
+                    val follow = peer.follow("s")
+                    peer.item(events, JSONObject().put("type", "waterfall").put("eventId", "shared")
+                        .put("agentId", "s").put("event", "approval/request")
+                        .put("request", JSONObject().put("toolName", "bash")))
+                    assertNull(chat.state.value.actions)
+                    peer.item(follow, JSONObject().put("type", "snapshot").put("cursor", 0)
+                        .put("records", JSONArray()).put("header", JSONObject().put("id", "s")))
+                    return withTimeout(5_000) { chat.state.first { it.actions != null } }
+                }
+
+                val old = checkNotNull(deliver(first, "old").actions)
+                val ticket = old.pending.value.single()
+                chat.foreground(false)
+                chat.foreground(false)
+                assertEquals(NativeChatFrame.Phase.PAUSED, chat.state.value.phase)
+                assertTrue(old.pending.value.isEmpty())
+                val next = SessionPeer(server)
+                chat.foreground(true)
+                chat.foreground(true)
+                val current = checkNotNull(deliver(next, "new").actions)
+                assertNotSame(old, current)
+                assertNotSame(ticket, current.pending.value.single())
+                assertTrue(runCatching { current.respond(ticket, HostOutcome.AllowOnce) }
+                    .exceptionOrNull() is RetiredSessionOperation)
+                assertEquals(2, server.requestCount)
+                assertEquals(1, next.receivedFrames.count { it.optString("endpoint") == "session/follow" })
             }
         }
     }
@@ -122,8 +160,8 @@ class NativeChatSessionTest {
                 val ws1 = withContext(Dispatchers.IO) { checkNotNull(server.takeRequest(5, TimeUnit.SECONDS)) }
                 assertEquals("cookie=old", ws1.getHeader("Cookie"))
                 val eventsId1 = peer1.openFrame("\$events").getString("streamId")
-                val followId1 = peer1.openFrame("session/follow").getString("streamId")
                 peer1.send(eventsId1, JSONObject().put("type", "ready").put("clientId", "client-1"))
+                val followId1 = peer1.openFrame("session/follow").getString("streamId")
                 peer1.send(followId1, JSONObject().put("type", "snapshot").put("header", JSONObject().put("id", "s"))
                     .put("cursor", 1).put("records", JSONArray().put(message(1, "hello"))))
                 val first = withTimeout(5_000) { chat1.state.first { it.phase == NativeChatFrame.Phase.READY && it.actions != null } }
@@ -175,8 +213,8 @@ class NativeChatSessionTest {
                 val ws2 = withContext(Dispatchers.IO) { checkNotNull(server.takeRequest(5, TimeUnit.SECONDS)) }
                 assertEquals("cookie=new", ws2.getHeader("Cookie"))
                 val eventsId2 = peer2.openFrame("\$events").getString("streamId")
-                val followId2 = peer2.openFrame("session/follow").getString("streamId")
                 peer2.send(eventsId2, JSONObject().put("type", "ready").put("clientId", "client-2"))
+                val followId2 = peer2.openFrame("session/follow").getString("streamId")
                 peer2.send(followId2, JSONObject().put("type", "snapshot").put("header", JSONObject().put("id", "s"))
                     .put("cursor", 1).put("records", JSONArray().put(message(1, "hello"))))
                 val next = withTimeout(5_000) {

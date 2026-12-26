@@ -134,7 +134,7 @@ class ChatHostModelTest {
         assertEquals(null, firstHost.take("same-id"))
     }
 
-    @Test fun failedAutoAllowReleasesClaimSoRetrySendsOnlyOnce() {
+    @Test fun unsentAutoAllowReleasesClaimSoRetrySendsOnlyOnce() {
         val attempts = ApprovalAttempts()
         val grant = AutoAllowGrant("host-1", "s1")
         val request = ApprovalRequest(eventId = "e1", sessionId = "s1", toolName = "bash")
@@ -145,9 +145,8 @@ class ChatHostModelTest {
             attempts.claimAutoAllow("s1", grant, "host-1", pending))
         assertTrue(attempts.claimAutoAllow("s1", grant, "host-1", pending).isEmpty())
 
-        // Failed respond releases only the claim; the card is no longer marked auto-answered.
-        // (Old code never released here, so the next claim below stayed empty.)
-        attempts.release("s1", "e1")
+        // A stale ticket rejected before dispatch never started an automatic decision.
+        attempts.releaseUnsent("s1", "e1")
         assertFalse("e1" in attempts.attempted("s1"))
         assertEquals(listOf(request to HostOutcome.AllowOnce),
             attempts.claimAutoAllow("s1", grant, "host-1", pending))
@@ -155,6 +154,24 @@ class ChatHostModelTest {
         // While the retry is in flight — and after it succeeds without release — it never re-sends.
         assertTrue(attempts.claimAutoAllow("s1", grant, "host-1", pending).isEmpty())
         assertEquals(setOf("e1"), attempts.attempted("s1"))
+    }
+
+    @Test fun refusedOrRedeliveredDecisionsStayManualButFreshRequestsStillQualify() {
+        val attempts = ApprovalAttempts()
+        val grant = AutoAllowGrant("host", "s")
+        fun request(id: String) = ApprovalRequest(id, "s", "bash")
+        val automatic = request("auto")
+        assertEquals(HostOutcome.AllowOnce, attempts.outcome("s", grant, "host", automatic))
+        attempts.claimAutoAllow("s", grant, "host", listOf(automatic))
+        attempts.record(request("manual"))
+        // A refusal replaces the ticket. A reconnect also replaces the request object.
+        val restored = listOf(request("auto"), request("manual"))
+        for (request in restored) assertNull(attempts.outcome("s", grant, "host", request))
+        val fresh = request("fresh")
+        assertNull(attempts.outcome("other", grant, "host", fresh))
+        assertEquals(listOf(fresh to HostOutcome.AllowOnce),
+            attempts.claimAutoAllow("s", grant, "host", restored + fresh))
+        assertTrue(attempts.claimAutoAllow("s", grant, "host", restored + fresh).isEmpty())
     }
 
     @Test fun duplicatePendingEntriesAndMismatchedScopeOnlyClaimOnce() {
@@ -183,8 +200,8 @@ class ChatHostModelTest {
         assertEquals(1, firstHost.claimAutoAllow("s1", grant1, "host-1", listOf(inS1)).size)
         assertEquals(1, firstHost.claimAutoAllow("s2", grant2, "host-1", listOf(inS2)).size)
 
-        // Releasing s1's failed attempt never releases s2's in-flight/succeeded claim.
-        firstHost.release("s1", "shared-event")
+        // Releasing s1's unsent attempt never releases s2's in-flight/succeeded claim.
+        firstHost.releaseUnsent("s1", "shared-event")
         assertTrue(firstHost.claimAutoAllow("s2", grant2, "host-1", listOf(inS2)).isEmpty())
         assertEquals(1, firstHost.claimAutoAllow("s1", grant1, "host-1", listOf(inS1)).size)
 
