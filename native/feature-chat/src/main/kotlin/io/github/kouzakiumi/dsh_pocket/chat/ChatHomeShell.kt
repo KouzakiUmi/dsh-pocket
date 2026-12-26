@@ -3,13 +3,17 @@ package io.github.kouzakiumi.dsh_pocket.chat
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -27,17 +31,19 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
@@ -50,6 +56,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +69,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalDensity
@@ -71,12 +79,15 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
-import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
@@ -99,14 +110,21 @@ class ChatHomeShellState(query: String = "", workspaceId: String? = null) {
     /** The chosen workspace; null shows all conversations. */
     var workspaceId: String? by mutableStateOf(workspaceId)
 
+    var filter: ChatHomeFilter by mutableStateOf(ChatHomeFilter.All)
+    internal val seen = ChatHomeSeen()
+
     /** True while the list stands beside the chat, so a menu button has nothing to open. */
     var sidebarPersistent: Boolean by mutableStateOf(false)
         internal set
 
     companion object {
         val Saver: Saver<ChatHomeShellState, Any> = listSaver(
-            save = { listOf(it.search.text.toString(), it.workspaceId.orEmpty()) },
-            restore = { ChatHomeShellState(it[0], it[1].ifEmpty { null }) },
+            save = { listOf(it.search.text.toString(), it.workspaceId.orEmpty(), it.filter.name) },
+            restore = { saved ->
+                ChatHomeShellState(saved[0], saved[1].ifEmpty { null }).apply {
+                    filter = ChatHomeFilter.entries.firstOrNull { it.name == saved.getOrNull(2) } ?: ChatHomeFilter.All
+                }
+            },
         )
     }
 }
@@ -123,6 +141,13 @@ object ChatHomeTags {
     const val ManageWorkspaces = "home-manage-workspaces"
     const val NewChat = "home-new-chat"
     const val Settings = "home-settings"
+    const val Library = "home-library"
+    const val Host = "home-host"
+    const val Agents = "home-agents"
+    const val HostDetails = "home-host-details"
+    const val Features = "home-features"
+    const val AddWorkspace = "home-add-workspace"
+    fun filter(filter: ChatHomeFilter) = "home-filter-${filter.name}"
     fun session(id: String) = "home-session-$id"
 }
 
@@ -136,6 +161,7 @@ private val SidebarWidth = 320.dp
  * navigates. Apply `imePadding()` inside [content], not around the shell, so the keyboard does
  * not change the layout.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatHomeShell(
     sessions: List<SessionSummary>,
@@ -151,7 +177,8 @@ fun ChatHomeShell(
     pinnedIds: List<String> = emptyList(),
     archivedIds: Set<String> = emptySet(),
     pendingIds: Set<String> = emptySet(),
-    unreadIds: Set<String> = emptySet(),
+    /** A host reading board, if available, takes precedence over this login's local baseline. */
+    unreadIds: Set<String>? = null,
     status: ChatHomeStatus = ChatHomeStatus.Ready,
     onRetry: () -> Unit = {},
     onSessionLongPress: ((SessionSummary) -> Unit)? = null,
@@ -161,6 +188,16 @@ fun ChatHomeShell(
     prefs: WorkspacePrefs = WorkspacePrefs(),
     /** When supplied, the caller validates the login and updates [ChatHomeShellState.workspaceId]. */
     onWorkspaceSelected: ((String?) -> Unit)? = null,
+    hostLabel: String? = null,
+    onSwitchHost: (() -> Unit)? = null,
+    onOpenLibrary: (() -> Unit)? = null,
+    onOpenAgents: (() -> Unit)? = null,
+    onHostDetails: (() -> Unit)? = null,
+    hostKind: String = "local",
+    hostStatus: String? = null,
+    onSettingsSearch: (() -> Unit)? = null,
+    onOpenFeatures: (() -> Unit)? = null,
+    onAddWorkspace: (() -> Unit)? = null,
     content: @Composable (openDrawer: () -> Unit) -> Unit,
 ) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
@@ -182,26 +219,39 @@ fun ChatHomeShell(
             scope.launch { drawer.close() }
         }
     }
+    // Track changes even when the compact panel isn't mounted. The shell state belongs
+    // to this login; neither the baseline nor session IDs go through saved instance state.
+    var localUnread by remember(state) { mutableStateOf(emptySet<String>()) }
+    LaunchedEffect(state, sessions, currentSessionId, status) {
+        if (status == ChatHomeStatus.Ready) localUnread = state.seen.update(sessions, currentSessionId)
+    }
     // A new search or scope starts at the top; restoring keeps the old position.
     LaunchedEffect(state, list) {
-        snapshotFlow { state.search.text.toString() to state.workspaceId }
+        snapshotFlow { Triple(state.search.text.toString(), state.workspaceId, state.filter) }
             .drop(1)
             .collect { list.scrollToItem(0) }
     }
 
-    val groups = chatHomeGroups(
-        sessions = sessions,
-        untitled = labels.untitled,
-        now = now,
-        zone = zone,
-        query = state.search.text.toString(),
-        workspaces = workspaces,
-        workspaceId = state.workspaceId,
-        pinnedIds = pinnedIds,
-        archivedIds = archivedIds,
-    )
+    fun leave(action: (() -> Unit)?): (() -> Unit)? = action?.let {
+        {
+            closeDrawer()
+            it()
+        }
+    }
     val sidebar: @Composable () -> Unit = {
+        val rows = remember(sessions, workspaces, state.workspaceId, archivedIds) {
+            chatHomeRows(sessions, workspaces, state.workspaceId, archivedIds)
+        }
+        val unread = unreadIds ?: localUnread
+        val query = if (onOpenLibrary == null) state.search.text.toString() else ""
+        val groups = remember(rows, labels, now.atZone(zone).toLocalDate(), zone, query, pinnedIds,
+            state.filter, pendingIds, unread) {
+            rows.sections(labels.untitled, now, zone, query, pinnedIds, state.filter, pendingIds, unread)
+        }
         Sidebar(
+            sessions = sessions,
+            archivedIds = archivedIds,
+            rows = rows,
             groups = groups,
             labels = labels,
             state = state,
@@ -211,7 +261,7 @@ fun ChatHomeShell(
             onWorkspaceSelected = onWorkspaceSelected,
             currentSessionId = currentSessionId,
             pendingIds = pendingIds,
-            unreadIds = unreadIds,
+            unreadIds = unread,
             status = status,
             onRetry = onRetry,
             onOpenSession = {
@@ -228,14 +278,33 @@ fun ChatHomeShell(
                 closeDrawer()
                 onOpenSettings()
             },
+            hostLabel = hostLabel,
+            onSwitchHost = leave(onSwitchHost),
+            onOpenLibrary = leave(onOpenLibrary),
+            onOpenAgents = leave(onOpenAgents),
+            onHostDetails = leave(onHostDetails),
+            hostKind = hostKind,
+            hostStatus = hostStatus,
+            onSettingsSearch = leave(onSettingsSearch),
+            onOpenFeatures = leave(onOpenFeatures),
+            onAddWorkspace = onAddWorkspace,
         )
     }
 
     BoxWithConstraints(modifier.fillMaxSize()) {
         val persistent = chatHomeSidebarFits(maxWidth.value, maxHeight.value)
-        val drawerWidth = min(SidebarWidth, maxWidth - 56.dp)
+        val drawerWidth = min(SidebarWidth, (maxWidth - 56.dp).coerceAtLeast(1.dp))
         SideEffect { state.sidebarPersistent = persistent }
         val density = LocalDensity.current
+        val closedOffset = -with(density) { drawerWidth.roundToPx().toFloat() }
+        // Show rows on the first drag frame. targetValue can stay Closed until the
+        // finger crosses the midpoint. Fully closed drawers must expose no actions.
+        val drawerVisible by remember(drawer, closedOffset) {
+            derivedStateOf {
+                drawer.isOpen || drawer.isAnimationRunning || drawer.targetValue == DrawerValue.Open ||
+                    drawer.currentOffset > closedOffset
+            }
+        }
         var previousLayout by remember { mutableStateOf(persistent to density.density) }
         LaunchedEffect(persistent, density.density) {
             val layout = persistent to density.density
@@ -250,10 +319,14 @@ fun ChatHomeShell(
             drawerContent = {
                 // Keep a measured drawer width while wide. A zero-width drawer loses
                 // its closed anchor and can reappear open when shrinking the window.
-                ModalDrawerSheet(Modifier.width(drawerWidth)) {
-                    if (!persistent && (drawer.isOpen || drawer.targetValue == DrawerValue.Open ||
-                        drawer.isAnimationRunning)
-                    ) sidebar()
+                val style = DshThemeTokens.style
+                val radius = style.scaleRadius(28f)
+                ModalDrawerSheet(
+                    Modifier.width(drawerWidth),
+                    drawerShape = DshShapeTokens.cornerShape(0f, radius, radius, 0f, style.shapes.cornerStyle),
+                    drawerContainerColor = DshThemeTokens.surfaces.sheet.fallbackFill,
+                ) {
+                    if (!persistent && drawerVisible) sidebar()
                 }
             },
         ) {
@@ -261,7 +334,7 @@ fun ChatHomeShell(
                 if (persistent) {
                     Surface(
                         Modifier.width(SidebarWidth).fillMaxHeight(),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        color = DshThemeTokens.surfaces.sheet.fallbackFill,
                     ) {
                         Box(Modifier.windowInsetsPadding(
                             WindowInsets.systemBars.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical),
@@ -278,6 +351,9 @@ fun ChatHomeShell(
 
 @Composable
 private fun Sidebar(
+    sessions: List<SessionSummary>,
+    archivedIds: Set<String>,
+    rows: List<SessionSummary>,
     groups: List<ChatHomeGroup>,
     labels: ChatHomeLabels,
     state: ChatHomeShellState,
@@ -295,90 +371,273 @@ private fun Sidebar(
     onManageWorkspaces: (() -> Unit)?,
     onNewSession: () -> Unit,
     onOpenSettings: () -> Unit,
+    hostLabel: String?,
+    onSwitchHost: (() -> Unit)?,
+    onOpenLibrary: (() -> Unit)?,
+    onOpenAgents: (() -> Unit)?,
+    onHostDetails: (() -> Unit)?,
+    hostKind: String,
+    hostStatus: String?,
+    onSettingsSearch: (() -> Unit)?,
+    onOpenFeatures: (() -> Unit)?,
+    onAddWorkspace: (() -> Unit)?,
 ) {
-    Column(Modifier.fillMaxSize().imePadding().testTag(ChatHomeTags.Sidebar)) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = 20.dp, end = 10.dp, top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                labels.chatList,
-                modifier = Modifier.weight(1f).semantics { heading() },
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            TextButton(onNewSession, Modifier.testTag(ChatHomeTags.NewChat), enabled = status == ChatHomeStatus.Ready) {
-                Icon(ChatComposerIcons.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Text(labels.newChat, Modifier.padding(start = 4.dp), maxLines = 1)
+    var pickingWorkspace by remember(state) { mutableStateOf(false) }
+    if (pickingWorkspace) {
+        ChatHomeWorkspaceSheet(
+            workspaces, labels, prefs, state.workspaceId, onDismiss = { pickingWorkspace = false },
+            onSelected = { id ->
+                if (onWorkspaceSelected == null) state.workspaceId = id else onWorkspaceSelected(id)
+            },
+            onAdd = onAddWorkspace, onManage = onManageWorkspaces, sessions = sessions, archivedIds = archivedIds,
+            local = hostKind == "local",
+        )
+    }
+    val header: @Composable () -> Unit = {
+        DrawerBrand(labels, status == ChatHomeStatus.Ready, onNewSession)
+        if (onOpenLibrary != null) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 6.dp)
+                    .heightIn(min = 40.dp).drawerPill(40f)
+                    .clickable(role = Role.Button, onClick = onOpenLibrary).testTag(ChatHomeTags.Library)
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ChatGlyph(0xe03a, size = 20, color = DshThemeTokens.colors.textTertiary)
+                Text(labels.search, style = MaterialTheme.typography.bodyMedium, color = DshThemeTokens.colors.textTertiary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        } else SearchField(state.search, labels)
+        if (onOpenAgents != null) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                DrawerCapsule(labels.engine, active = true)
+                Spacer(Modifier.weight(1f))
+                IconButton(onOpenAgents, Modifier.testTag(ChatHomeTags.Agents).size(40.dp)) {
+                    ChatGlyph(0xe03b, labels.manageAgents, 18, MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
-        SearchField(state.search, labels)
-        if (workspaces.isNotEmpty() || state.workspaceId != null || onManageWorkspaces != null) {
-            WorkspaceFilter(state, workspaces, labels, prefs, onWorkspaceSelected, onManageWorkspaces)
+        if (workspaces.isNotEmpty() || state.workspaceId != null || onManageWorkspaces != null || onAddWorkspace != null) {
+            val workspace = workspaces.firstOrNull { it.workspaceId == state.workspaceId }
+            val title = if (state.workspaceId == null) labels.allChats
+                else workspace?.drawerTitle(labels.defaultWorkspace) ?: labels.workspace
+            Row(
+                Modifier.padding(horizontal = 10.dp).heightIn(min = 36.dp).clip(MaterialTheme.shapes.medium)
+                    .clickable(role = Role.Button) { pickingWorkspace = true }.testTag(ChatHomeTags.Workspace)
+                    .semantics { contentDescription = labels.switchWorkspace(title) }.padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ChatGlyph(if (state.workspaceId == null) 0xe0c5 else 0xe089, size = 18,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(title, Modifier.weight(1f, fill = false).padding(start = 8.dp, end = 2.dp),
+                    style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                ChatGlyph(0xe007, size = 18, color = DshThemeTokens.colors.textTertiary)
+            }
         }
-
+        if (rows.isNotEmpty() || state.filter != ChatHomeFilter.All) {
+            val pending = remember(rows, pendingIds) { rows.count { it.sessionId in pendingIds } }
+            val unread = remember(rows, unreadIds) { rows.count { it.sessionId in unreadIds } }
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                    .padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for (filter in ChatHomeFilter.entries) {
+                    val label = when (filter) {
+                        ChatHomeFilter.All -> labels.all
+                        ChatHomeFilter.Running -> labels.running
+                        ChatHomeFilter.Pending -> if (pending == 0) labels.pending else "${labels.pending} $pending"
+                        ChatHomeFilter.Unread -> if (unread == 0) labels.unread else "${labels.unread} $unread"
+                    }
+                    DrawerCapsule(label, filter == state.filter, Modifier.testTag(ChatHomeTags.filter(filter))
+                        .semantics { contentDescription = labels.filterLabel(label) }) { state.filter = filter }
+                }
+            }
+        }
         if (status == ChatHomeStatus.Failed) {
             Row(
                 Modifier.fillMaxWidth().padding(start = 20.dp, end = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    labels.loadFailed,
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
+                Text(labels.loadFailed, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error)
                 TextButton(onRetry) { Text(labels.retry) }
             }
         }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            when {
-                groups.isNotEmpty() -> LazyColumn(Modifier.fillMaxSize().testTag(ChatHomeTags.SessionList), state = list) {
-                    for (group in groups) {
-                        sectionTitle(group.section, labels)?.let { title ->
-                            item(key = "section-${group.section.name}") { SectionTitle(title) }
-                        }
-                        items(group.sessions, key = { "session-${it.sessionId}" }) { session ->
-                            SessionRow(
-                                session = session,
-                                labels = labels,
-                                current = session.sessionId == currentSessionId,
-                                pending = session.sessionId in pendingIds,
-                                unread = session.sessionId in unreadIds,
-                                onClick = { onOpenSession(session.sessionId) },
-                                onLongClick = onSessionLongPress?.let { action -> { action(session) } },
-                            )
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize().imePadding().testTag(ChatHomeTags.Sidebar)) {
+        // The identity bar stays reachable. In landscape and split screen the header
+        // scrolls with the rows, so a large font can't squeeze the list to zero.
+        val compact = maxHeight < 480.dp
+        Column(Modifier.fillMaxSize()) {
+            if (!compact) header()
+            LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag(ChatHomeTags.SessionList), state = list) {
+                if (compact) item(key = "home-controls") { Column { header() } }
+                for (group in groups) {
+                    sectionTitle(group.section, labels)?.let { title ->
+                        item(key = "section-${group.section.name}") { SectionTitle(title) }
+                    }
+                    items(group.sessions, key = { "session-${it.sessionId}" }) { session ->
+                        SessionRow(
+                            session = session,
+                            labels = labels,
+                            current = session.sessionId == currentSessionId,
+                            pending = session.sessionId in pendingIds,
+                            unread = session.sessionId in unreadIds,
+                            onClick = { onOpenSession(session.sessionId) },
+                            onLongClick = onSessionLongPress?.let { action -> { action(session) } },
+                        )
+                    }
+                }
+                if (groups.isEmpty()) item(key = "home-empty") {
+                    val area = if (compact) Modifier.fillMaxWidth() else Modifier.fillParentMaxSize()
+                    Box(area, contentAlignment = Alignment.Center) {
+                        when (status) {
+                            ChatHomeStatus.Loading -> Column(
+                                Modifier.padding(vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                                Text(labels.loading, style = MaterialTheme.typography.bodySmall)
+                            }
+                            ChatHomeStatus.Ready -> when {
+                                onOpenLibrary == null && state.search.text.isNotBlank() ->
+                                    EmptyList(labels.noMatches, labels.noMatchesHint, 0xe06f)
+                                state.filter == ChatHomeFilter.Running -> EmptyList(labels.noRunning, null, 0xe06b)
+                                state.filter == ChatHomeFilter.Pending -> EmptyList(labels.noPending, null, 0xe042)
+                                state.filter == ChatHomeFilter.Unread -> EmptyList(labels.noUnread, null, 0xe050)
+                                state.workspaceId != null -> EmptyList(labels.workspaceEmpty, labels.workspaceEmptyHint, 0xe089)
+                                else -> EmptyList(labels.noChats, null, 0xe0ca)
+                            }
+                            else -> Unit
                         }
                     }
                 }
-                status == ChatHomeStatus.Loading -> Column(
-                    Modifier.fillMaxWidth().padding(top = 56.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
-                    Text(labels.loading, style = MaterialTheme.typography.bodySmall)
-                }
-                status == ChatHomeStatus.Ready -> when {
-                    state.search.text.isNotBlank() -> EmptyList(labels.noMatches, labels.noMatchesHint)
-                    state.workspaceId != null -> EmptyList(labels.workspaceEmpty, labels.workspaceEmptyHint)
-                    else -> EmptyList(labels.noChats, null)
-                }
+            }
+            DrawerIdentityBar(labels, hostLabel, hostKind, hostStatus, onHostDetails, onSwitchHost,
+                onOpenFeatures, onOpenSettings, onSettingsSearch)
+        }
+    }
+}
+
+@Composable
+private fun Modifier.drawerPill(height: Float): Modifier {
+    val style = DshThemeTokens.style
+    val shape = DshShapeTokens.cornerShape(style.scaleRadius(height / 2f), style = style.shapes.cornerStyle)
+    val pill = DshThemeTokens.surfaces.pill
+    return clip(shape).background(pill.fallbackFill).border(style.borderWidth, pill.hairline, shape)
+}
+
+@Composable
+private fun DrawerBrand(labels: ChatHomeLabels, enabled: Boolean, onNewSession: () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 20.dp, end = 10.dp, top = 8.dp, bottom = 4.dp)) {
+        val style = MaterialTheme.typography.labelLarge
+        val measurer = rememberTextMeasurer()
+        val width = measurer.measure(labels.newChat, style, maxLines = 1).size.width
+        val compact = with(LocalDensity.current) { width.toDp() } + 51.dp > maxWidth
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.weight(1f).padding(end = 8.dp).semantics { heading() },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AsyncImage("file:///android_asset/pocket/umi.png", null, Modifier.size(23.dp))
+                Text(labels.brand, Modifier.padding(start = 6.dp),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold, fontSize = 18.sp),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            val skin = DshThemeTokens.style
+            Button(
+                onNewSession, Modifier.testTag(ChatHomeTags.NewChat).heightIn(min = 36.dp),
+                enabled = enabled,
+                shape = DshShapeTokens.cornerShape(skin.scaleRadius(18f), style = skin.shapes.cornerStyle),
+                contentPadding = if (compact) PaddingValues(8.dp) else PaddingValues(start = 12.dp, end = 15.dp),
+            ) {
+                ChatGlyph(0xe03f, if (compact) labels.newChat else null, 20, androidx.compose.material3.LocalContentColor.current)
+                if (!compact) Text(labels.newChat, Modifier.padding(start = 4.dp), style = style, maxLines = 1)
             }
         }
-        HorizontalDivider()
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = 52.dp)
-                .clickable(role = Role.Button, onClick = onOpenSettings)
-                .testTag(ChatHomeTags.Settings)
-                .padding(horizontal = 20.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(labels.settings, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-            Icon(DshIcons.ChevronRight, contentDescription = null, modifier = Modifier.size(18.dp))
+    }
+}
+
+@Composable
+private fun DrawerCapsule(label: String, active: Boolean, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
+    val colors = MaterialTheme.colorScheme
+    val style = DshThemeTokens.style
+    val shape = DshShapeTokens.cornerShape(style.scaleRadius(16f), style = style.shapes.cornerStyle)
+    val idleFill = colors.onSurface.copy(alpha = if (DshThemeTokens.isDark) 0.07f else 0.05f)
+    Box(
+        modifier.heightIn(min = 32.dp).clip(shape).background(if (active) colors.onSurface else idleFill)
+            .then(if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick))
+            .semantics { selected = active }.padding(horizontal = 12.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+            color = if (active) colors.surface else colors.onSurfaceVariant, maxLines = 1)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun DrawerIdentityBar(
+    labels: ChatHomeLabels, hostLabel: String?, hostKind: String, hostStatus: String?,
+    onHostDetails: (() -> Unit)?, onSwitchHost: (() -> Unit)?, onOpenFeatures: (() -> Unit)?,
+    onOpenSettings: () -> Unit, onSettingsSearch: (() -> Unit)?,
+) {
+    val colors = DshThemeTokens.colors
+    Row(
+        Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 9.dp, bottom = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (onSwitchHost != null) {
+            val (glyph, tint) = when (hostKind) {
+                "local" -> 0xe07a to 0
+                "ssh" -> 0xe04d to 6
+                else -> 0xe079 to 1
+            }
+            val details = if (hostKind == "local") labels.hostDetails else labels.networkDetails
+            val action = if (onHostDetails == null) Modifier else Modifier
+                .clickable(role = Role.Button, onClick = onHostDetails).testTag(ChatHomeTags.HostDetails)
+            Box(Modifier.padding(start = 6.dp).size(44.dp).clip(CircleShape).then(action),
+                contentAlignment = Alignment.Center) {
+                Box(Modifier.size(36.dp).background(colors.identity[tint], CircleShape), contentAlignment = Alignment.Center) {
+                    ChatGlyph(glyph, if (onHostDetails == null) null else details, 19, colors.onIdentity[tint])
+                }
+            }
+            Row(
+                Modifier.weight(1f).heightIn(min = 44.dp).clip(MaterialTheme.shapes.medium)
+                    .clickable(role = Role.Button, onClickLabel = labels.switchHost, onClick = onSwitchHost)
+                    .testTag(ChatHomeTags.Host).padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Column(Modifier.weight(1f, fill = false)) {
+                    Text(hostLabel?.takeIf { it.isNotBlank() } ?: labels.switchHost,
+                        style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (!hostStatus.isNullOrBlank()) Row(
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(Modifier.size(6.dp).background(colors.success, CircleShape))
+                        Text(hostStatus, color = colors.textTertiary, style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                ChatGlyph(0xe009, size = 18, color = colors.textTertiary)
+            }
+        } else Spacer(Modifier.weight(1f))
+        if (onOpenFeatures != null) {
+            Box(Modifier.size(44.dp).drawerPill(44f).clickable(role = Role.Button, onClick = onOpenFeatures)
+                .testTag(ChatHomeTags.Features), contentAlignment = Alignment.Center) {
+                ChatGlyph(0xe00c, labels.features)
+            }
+            Spacer(Modifier.width(8.dp))
+        }
+        Box(Modifier.size(44.dp).drawerPill(44f)
+            .combinedClickable(role = Role.Button, onClick = onOpenSettings, onLongClick = onSettingsSearch)
+            .testTag(ChatHomeTags.Settings), contentAlignment = Alignment.Center) {
+            ChatGlyph(0xe03c, labels.settings)
         }
     }
 }
@@ -393,7 +652,9 @@ private fun sectionTitle(section: ChatHomeSection, labels: ChatHomeLabels): Stri
 }
 
 @Composable
-private fun SearchField(search: TextFieldState, labels: ChatHomeLabels) {
+private fun SearchField(
+    search: TextFieldState, labels: ChatHomeLabels, tag: String = ChatHomeTags.Search, hint: String = labels.search,
+) {
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier
@@ -409,8 +670,8 @@ private fun SearchField(search: TextFieldState, labels: ChatHomeLabels) {
             state = search,
             modifier = Modifier
                 .weight(1f)
-                .testTag(ChatHomeTags.Search)
-                .semantics { contentDescription = labels.search },
+                .testTag(tag)
+                .semantics { contentDescription = hint },
             textStyle = textStyle,
             lineLimits = TextFieldLineLimits.SingleLine,
             cursorBrush = SolidColor(colors.primary),
@@ -418,7 +679,7 @@ private fun SearchField(search: TextFieldState, labels: ChatHomeLabels) {
                 Box {
                     if (search.text.isEmpty()) {
                         Text(
-                            labels.search,
+                            hint,
                             style = textStyle.copy(color = DshThemeTokens.colors.textTertiary),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -436,93 +697,116 @@ private fun SearchField(search: TextFieldState, labels: ChatHomeLabels) {
                     .semantics { contentDescription = labels.clearSearch },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(DshIcons.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                ChatGlyph(0xe002, size = 16)
+            }
+        }
+    }
+}
+
+/** Shared by the drawer and new-chat workspace button. Selection belongs to the caller's login. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChatHomeWorkspaceSheet(
+    workspaces: List<Workspace>,
+    labels: ChatHomeLabels,
+    prefs: WorkspacePrefs,
+    selectedId: String?,
+    onDismiss: () -> Unit,
+    onSelected: (String?) -> Unit,
+    onAdd: (() -> Unit)? = null,
+    onManage: (() -> Unit)? = null,
+    sessions: List<SessionSummary> = emptyList(),
+    archivedIds: Set<String> = emptySet(),
+    local: Boolean = false,
+) {
+    val search = remember { TextFieldState() }
+    val query = search.text.toString().trim()
+    val searchable = workspaces.size >= 5 || search.text.isNotEmpty()
+    fun displayPath(path: String) = drawerPath(path, local, labels.phoneStorage, labels.phonePath)
+    val sections = remember(workspaces, prefs, labels, query, local) {
+        workspaceSections(workspaces, prefs, labels.pinned, labels.other, query,
+            titleOf = { it.drawerTitle(labels.defaultWorkspace) }, pathOf = ::displayPath)
+    }
+    val listed = remember(sessions, archivedIds) {
+        sessions.asSequence().filterNot { it.isSubagent || it.blank || it.sessionId in archivedIds }
+            .map { it.sessionId }.toHashSet()
+    }
+    // Ignore events from a previous workspace snapshot, including a row whose ID got reused.
+    val scope = key(workspaces) { rememberCoroutineScope() }
+    var dismissed by remember { mutableStateOf(false) }
+    fun finish(action: () -> Unit = {}) {
+        if (dismissed || !scope.isActive) return
+        dismissed = true
+        onDismiss()
+        action()
+    }
+    val list = rememberLazyListState()
+    LaunchedEffect(list, query) { list.scrollToItem(0) }
+    DshBottomSheet(onDismissRequest = { finish() }, title = labels.workspace, closeContentDescription = labels.close) {
+        if (searchable) SearchField(search, labels, "home-workspace-search", labels.workspace)
+        LazyColumn(
+            Modifier.fillMaxWidth().weight(1f, fill = searchable).imePadding().testTag("home-workspace-options"),
+            state = list, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        ) {
+            if (query.isEmpty()) {
+                item(key = "all") {
+                    WorkspaceChoice(labels.allChats, 0xe0c5, "home-workspace-all", selectedId == null,
+                        listed.size.takeIf { it > 0 }?.toString()) { finish { onSelected(null) } }
+                }
+            } else if (sections.isEmpty()) item(key = "no-matches") {
+                EmptyList(labels.noResults, null, 0xe06f)
+            }
+            for ((index, section) in sections.withIndex()) {
+                section.title?.let { title ->
+                    item(key = "section-$index") {
+                        Text(
+                            title, Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                .testTag("home-workspace-section-$index").semantics { heading() },
+                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                items(section.rows, key = { "workspace-${it.workspaceId}" }) { workspace ->
+                    val count = remember(workspace.sessionIds, listed) { workspace.sessionIds.toSet().count { it in listed } }
+                    val path = displayPath(workspace.path)
+                    val subtitle = if (count == 0) path else "$path · $count"
+                    WorkspaceChoice(
+                        workspace.drawerTitle(labels.defaultWorkspace), 0xe089, "home-workspace-${workspace.workspaceId}",
+                        selectedId == workspace.workspaceId, subtitle,
+                    ) { finish { onSelected(workspace.workspaceId) } }
+                }
+            }
+            if (onAdd != null || onManage != null) item(key = "actions") {
+                HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                if (onAdd != null) {
+                    WorkspaceChoice(labels.addWorkspace, 0xe040, ChatHomeTags.AddWorkspace) { finish(onAdd) }
+                }
+                if (onManage != null && (workspaces.isNotEmpty() || onAdd == null)) {
+                    WorkspaceChoice(labels.manageWorkspaces, 0xe03b, ChatHomeTags.ManageWorkspaces) { finish(onManage) }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun WorkspaceFilter(
-    state: ChatHomeShellState,
-    workspaces: List<Workspace>,
-    labels: ChatHomeLabels,
-    prefs: WorkspacePrefs,
-    onSelected: ((String?) -> Unit)?,
-    onManage: (() -> Unit)?,
+private fun WorkspaceChoice(
+    title: String, glyph: Int, tag: String, current: Boolean = false, hint: String? = null, pick: () -> Unit,
 ) {
-    var menu by remember { mutableStateOf<Any?>(null) }
-    val selected = workspaces.firstOrNull { it.workspaceId == state.workspaceId }
-    val current = when {
-        state.workspaceId == null -> labels.allChats
-        selected == null -> labels.workspace
-        else -> selected.title.ifBlank { selected.path }
-    }
-    val description = labels.switchWorkspace(current)
-    Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
-        TextButton(
-            onClick = { menu = Any() },
-            modifier = Modifier.testTag(ChatHomeTags.Workspace).semantics { contentDescription = description },
-        ) {
-            Text(current, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Icon(DshIcons.ChevronRight, contentDescription = null, modifier = Modifier.padding(start = 4.dp).size(16.dp))
-        }
-        val shown = menu
-        DropdownMenu(expanded = shown != null, onDismissRequest = { menu = null }) {
-            // A click from the previous registry must not select a reused ID.
-            val scope = key(workspaces) { rememberCoroutineScope() }
-            fun pick(id: String?) {
-                if (!scope.isActive || shown == null || menu !== shown) return
-                menu = null
-                if (onSelected == null) state.workspaceId = id else onSelected(id)
-            }
-            DropdownMenuItem(
-                text = { Text(labels.allChats) },
-                onClick = { pick(null) },
-                modifier = Modifier.testTag("home-workspace-all").semantics { this.selected = state.workspaceId == null },
-            )
-            if (onManage != null) {
-                DropdownMenuItem(
-                    text = { Text(labels.manageWorkspaces) },
-                    modifier = Modifier.testTag(ChatHomeTags.ManageWorkspaces),
-                    onClick = {
-                        if (scope.isActive && shown != null && menu === shown) {
-                            menu = null
-                            onManage()
-                        }
-                    },
-                )
-                HorizontalDivider()
-            }
-            val sections = remember(workspaces, prefs, labels) {
-                workspaceSections(workspaces, prefs, labels.pinned, labels.other)
-            }
-            for ((index, section) in sections.withIndex()) {
-                section.title?.let { title ->
-                    Text(
-                        title,
-                        Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                            .testTag("home-workspace-section-$index").semantics { heading() },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                for (workspace in section.rows) key(workspace.workspaceId) {
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                workspace.title.ifBlank { workspace.path },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                        onClick = { pick(workspace.workspaceId) },
-                        modifier = Modifier.testTag("home-workspace-${workspace.workspaceId}").semantics {
-                            this.selected = state.workspaceId == workspace.workspaceId
-                        },
-                    )
-                }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(MaterialTheme.shapes.medium)
+            .clickable(role = Role.Button, onClick = pick).testTag(tag).semantics { selected = current }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        ChatGlyph(if (current) 0xe02f else glyph, size = 20, color = if (current) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!hint.isNullOrBlank()) {
+                Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -554,10 +838,10 @@ private fun SessionRow(
     var row = Modifier
         .fillMaxWidth()
         .padding(horizontal = 10.dp)
-        .heightIn(min = 48.dp)
-    if (current) row = row.background(fill, DshShapeTokens.radiusSm)
+        .heightIn(min = 44.dp).clip(MaterialTheme.shapes.medium)
+    if (current) row = row.background(fill)
     row = row
-        .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+        .combinedClickable(role = Role.Button, onClick = onClick, onLongClick = onLongClick)
         .testTag(ChatHomeTags.session(session.sessionId))
         .semantics { selected = current }
         .padding(horizontal = 10.dp, vertical = 8.dp)
@@ -565,36 +849,31 @@ private fun SessionRow(
         Text(
             chatHomeTitle(session, labels.untitled),
             modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 21.sp,
+                fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         // One mark: something to confirm outranks a running turn, which outranks unread.
-        val mark = when {
-            pending -> labels.pending
-            session.running -> labels.running
-            unread -> labels.unread
-            else -> null
-        }
-        if (mark != null) {
-            Text(
-                mark,
-                modifier = Modifier.padding(start = 8.dp),
-                style = MaterialTheme.typography.labelSmall,
-                color = if (pending) colors.error else colors.primary,
-                maxLines = 1,
-            )
+        if (pending) {
+            Text(labels.pending, modifier = Modifier.padding(start = 10.dp), style = MaterialTheme.typography.labelMedium,
+                color = DshThemeTokens.colors.warning, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        } else if (session.running || unread) {
+            Box(Modifier.padding(start = 10.dp).size(7.dp)
+                .background(if (session.running) colors.primary else colors.onSurfaceVariant, CircleShape)
+                .semantics { contentDescription = if (session.running) labels.running else labels.unread })
         }
     }
 }
 
 @Composable
-private fun EmptyList(title: String, hint: String?) {
+private fun EmptyList(title: String, hint: String?, glyph: Int) {
     Column(
-        Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 56.dp),
+        Modifier.fillMaxWidth().padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        ChatGlyph(glyph, size = 28, color = DshThemeTokens.colors.textTertiary)
         Text(title, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
         if (hint != null) {
             Text(

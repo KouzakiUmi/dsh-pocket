@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.chat
 
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -12,6 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.ForcedSize
@@ -19,13 +21,19 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
@@ -52,6 +60,7 @@ class ChatHomeShellTest {
     private val now = Instant.parse("2026-12-24T12:00:00Z")
     private val events = mutableListOf<String>()
     private var width by mutableStateOf(400)
+    private var height by mutableStateOf(800)
     private lateinit var state: ChatHomeShellState
 
     private fun session(id: String, title: String) = SessionSummary(
@@ -74,9 +83,14 @@ class ChatHomeShellTest {
         manage: (() -> Unit)? = null,
         prefs: WorkspacePrefs = WorkspacePrefs(),
         onSelect: ((String?) -> Unit)? = null,
+        host: Boolean = false,
+        pending: Set<String> = emptySet(),
+        unread: Set<String>? = null,
+        current: String? = "a",
+        add: (() -> Unit)? = null,
     ) {
         DeviceConfigurationOverride(
-            DeviceConfigurationOverride.ForcedSize(DpSize(width.dp, 800.dp)),
+            DeviceConfigurationOverride.ForcedSize(DpSize(width.dp, height.dp)),
         ) {
             DshTheme(darkTheme = false) {
                 state = rememberChatHomeShellState()
@@ -91,13 +105,25 @@ class ChatHomeShellTest {
                     prefs = prefs,
                     onWorkspaceSelected = onSelect,
                     onManageWorkspaces = manage,
-                    currentSessionId = "a",
+                    currentSessionId = current,
+                    pendingIds = pending,
+                    unreadIds = unread,
+                    onAddWorkspace = add,
+                    hostLabel = "Work laptop",
+                    hostKind = "computer",
+                    hostStatus = "Connected",
+                    onSwitchHost = if (host) ({ events += "switch" }) else null,
+                    onHostDetails = if (host) ({ events += "details" }) else null,
+                    onOpenLibrary = if (host) ({ events += "library" }) else null,
+                    onOpenFeatures = if (host) ({ events += "features" }) else null,
+                    onOpenAgents = if (host) ({ events += "agents" }) else null,
+                    onSettingsSearch = if (host) ({ events += "search-settings" }) else null,
                     status = status,
                     onRetry = { events += "retry" },
                     now = now,
                     zone = ZoneOffset.UTC,
                 ) { openDrawer ->
-                    Column {
+                    Column(Modifier.fillMaxSize().testTag("body")) {
                         Button(openDrawer, Modifier.testTag("menu")) { Text("menu") }
                         var count by remember { mutableIntStateOf(0) }
                         Button({ count++ }, Modifier.testTag("count")) { Text("$count") }
@@ -135,6 +161,14 @@ class ChatHomeShellTest {
         row("a").assertIsDisplayed()
         back()
         row("a").assertIsNotDisplayed()
+    }
+
+    @Test fun horizontalDragOpensThenClosesWithoutSelectingARow() {
+        compose.setContent { Shell(host = true) }
+        tag("body").performTouchInput { swipeRight() }
+        tag(ChatHomeTags.Sidebar).assertIsDisplayed().performTouchInput { swipeLeft() }
+        tag(ChatHomeTags.Sidebar).assertIsNotDisplayed()
+        assertEquals(emptyList<String>(), recorded())
     }
 
     @Test fun newChatAndSettings() {
@@ -249,5 +283,94 @@ class ChatHomeShellTest {
         compose.runOnIdle { status = ChatHomeStatus.Ready }
         compose.onNodeWithText(labels.noChats).assertIsDisplayed()
         assertEquals(listOf("retry"), recorded())
+    }
+
+    @Test fun productionSearchAndIdentityBarRouteAndCloseTheCompactDrawer() {
+        compose.setContent { Shell(host = true) }
+        for (action in listOf(ChatHomeTags.Library, ChatHomeTags.Agents, ChatHomeTags.Host,
+            ChatHomeTags.HostDetails, ChatHomeTags.Features)) {
+            openDrawer()
+            tag(ChatHomeTags.Search).assertDoesNotExist()
+            tag(action).assertIsDisplayed().performClick()
+            tag(ChatHomeTags.Sidebar).assertIsNotDisplayed()
+        }
+        openDrawer()
+        tag(ChatHomeTags.Settings).performSemanticsAction(SemanticsActions.OnLongClick)
+        tag(ChatHomeTags.Sidebar).assertIsNotDisplayed()
+        openDrawer()
+        tag(ChatHomeTags.Settings).performClick()
+        assertEquals(listOf("library", "agents", "switch", "details", "features", "search-settings", "settings"),
+            recorded())
+    }
+
+    @Test fun filtersKeepTheirSelectionWhenRequestsClearAndOnlyCountVisibleRows() {
+        var pending by mutableStateOf(setOf("a", "outside"))
+        val rows = listOf(sessions.first().copy(running = true), sessions.last())
+        compose.setContent { Shell(rows = rows, pending = pending, unread = setOf("b", "gone")) }
+        openDrawer()
+        tag(ChatHomeTags.filter(ChatHomeFilter.Running)).performClick()
+        row("a").assertIsDisplayed()
+        row("b").assertDoesNotExist()
+        val waiting = tag(ChatHomeTags.filter(ChatHomeFilter.Pending))
+        waiting.assertTextEquals("${labels.pending} 1").performClick()
+        row("a").assertIsDisplayed()
+        compose.runOnIdle { pending = emptySet() }
+        waiting.assertIsSelected()
+        compose.onNodeWithText(labels.noPending).assertIsDisplayed()
+        tag(ChatHomeTags.filter(ChatHomeFilter.Unread)).assertTextEquals("${labels.unread} 1").performClick()
+        row("a").assertDoesNotExist()
+        row("b").assertIsDisplayed()
+        tag(ChatHomeTags.filter(ChatHomeFilter.All)).performClick()
+        row("a").assertIsDisplayed().assertIsSelected()
+        assertEquals(emptyList<String>(), recorded())
+    }
+
+    @Test fun closedDrawerTracksActivityAndTheViewedChatCountsAsSeen() {
+        var rows by mutableStateOf(sessions)
+        var current by mutableStateOf("a")
+        compose.setContent { Shell(rows = rows, current = current) }
+        compose.runOnIdle { rows = sessions.map { it.copy(updatedAt = now.plusSeconds(1)) } }
+        openDrawer()
+        tag(ChatHomeTags.filter(ChatHomeFilter.Unread)).performClick()
+        row("b").assertIsDisplayed().performClick()
+        compose.runOnIdle { current = "b" }
+        openDrawer()
+        tag(ChatHomeTags.filter(ChatHomeFilter.Unread)).assertIsSelected()
+        compose.onNodeWithText(labels.noUnread).assertIsDisplayed()
+        assertEquals(listOf("open:b"), recorded())
+    }
+
+    @Test fun searchableWorkspaceSheetMatchesPinnedGroupAndRoutesAdd() {
+        val folders = ('a'..'e').map { Workspace("$it", "/tmp/$it", "Folder $it", emptyList()) }
+        val prefs = WorkspacePrefs(pinned = listOf("e"), groups = mapOf("e" to "Team"))
+        compose.setContent { Shell(folders = folders, prefs = prefs, add = { events += "add" }) }
+        openDrawer()
+        tag(ChatHomeTags.Workspace).performClick()
+        tag("home-workspace-search").performTextInput("teAm")
+        tag("home-workspace-all").assertDoesNotExist()
+        tag("home-workspace-a").assertDoesNotExist()
+        tag("home-workspace-options").performScrollToNode(hasTestTag("home-workspace-e"))
+        tag("home-workspace-e").performClick()
+        compose.runOnIdle { assertEquals("e", state.workspaceId) }
+        tag(ChatHomeTags.Workspace).performClick()
+        tag("home-workspace-search").performTextInput("unknown")
+        compose.onNodeWithText(labels.noResults).assertIsDisplayed()
+        tag("home-workspace-options").performScrollToNode(hasTestTag(ChatHomeTags.AddWorkspace))
+        tag(ChatHomeTags.AddWorkspace).performClick()
+        tag("home-workspace-search").assertDoesNotExist()
+        assertEquals(listOf("add"), recorded())
+    }
+
+    @Test fun landscapeScrollsControlsAwayAndKeepsIdentityReachable() {
+        width = 720
+        height = 330
+        compose.setContent { Shell(host = true) }
+        openDrawer()
+        tag(ChatHomeTags.Settings).assertIsDisplayed()
+        tag(ChatHomeTags.SessionList).performScrollToNode(hasTestTag(ChatHomeTags.session("b")))
+        row("b").assertIsDisplayed()
+        tag(ChatHomeTags.Settings).assertIsDisplayed()
+        row("b").performClick()
+        assertEquals(listOf("open:b"), recorded())
     }
 }

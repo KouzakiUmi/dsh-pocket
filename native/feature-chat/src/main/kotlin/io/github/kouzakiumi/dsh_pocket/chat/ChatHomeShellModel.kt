@@ -16,9 +16,55 @@ import java.time.temporal.TemporalAdjusters
 
 enum class ChatHomeSection { Pinned, Today, Yesterday, ThisWeek, Earlier, Results }
 
+enum class ChatHomeFilter { All, Running, Pending, Unread }
+
+/**
+ * One login owns the baseline, not the composable drawer (which unmounts when closed).
+ * The first directory snapshot counts as read, including chats in other workspaces.
+ * Only remember timestamps and IDs, never titles, messages or a previous host's state.
+ */
+internal class ChatHomeSeen {
+    private var baseline: Instant? = null
+    private val seen = mutableMapOf<String, Instant>()
+
+    fun update(sessions: List<SessionSummary>, currentId: String?): Set<String> {
+        val initial = baseline ?: sessions.maxOfOrNull { it.updatedAt }?.also { baseline = it }
+            ?: return emptySet()
+        val listed = mutableSetOf<String>()
+        val unread = mutableSetOf<String>()
+        for (session in sessions) {
+            val id = session.sessionId
+            if (session.isSubagent || !listed.add(id)) continue
+            if (id == currentId) {
+                seen[id] = maxOf(session.updatedAt, seen[id] ?: Instant.MIN)
+            } else if (!session.running && session.updatedAt > (seen[id] ?: initial)) {
+                unread.add(id)
+            }
+        }
+        seen.keys.retainAll(listed)
+        return unread
+    }
+}
+
 data class ChatHomeGroup(val section: ChatHomeSection, val sessions: List<SessionSummary>)
 
 internal data class WorkspaceSection(val title: String?, val rows: List<Workspace>)
+
+fun Workspace.drawerTitle(defaultTitle: String): String = when (val name = title.trim()) {
+    "default-workspace" -> defaultTitle
+    "" -> path.trimEnd('/').substringAfterLast('/').ifEmpty { path }
+    else -> name
+}
+
+internal fun drawerPath(path: String, local: Boolean, phoneStorage: String, phonePath: (String) -> String): String =
+    when {
+        !local -> path
+        path == "/sdcard" -> phoneStorage
+        path.startsWith("/sdcard/") -> phonePath(path.removePrefix("/sdcard/"))
+        path == "/root" -> "~"
+        path.startsWith("/root/") -> "~" + path.removePrefix("/root")
+        else -> path
+    }
 
 /** Like Dart workspaceSections, preserve the Host's order within each local section. */
 internal fun workspaceSections(
@@ -26,6 +72,9 @@ internal fun workspaceSections(
     prefs: WorkspacePrefs,
     pinnedTitle: String,
     otherTitle: String,
+    query: String = "",
+    titleOf: (Workspace) -> String = { it.title },
+    pathOf: (String) -> String = { it },
 ): List<WorkspaceSection> {
     val pins = prefs.pinned.toSet()
     val pinned = mutableListOf<Workspace>()
@@ -39,10 +88,21 @@ internal fun workspaceSections(
             else -> groups.getOrPut(group) { mutableListOf() }.add(row)
         }
     }
-    return buildList {
+    val sections = buildList {
         if (pinned.isNotEmpty()) add(WorkspaceSection(pinnedTitle, pinned))
         for ((name, rows) in groups) add(WorkspaceSection(name, rows))
         if (rest.isNotEmpty()) add(WorkspaceSection(if (isEmpty()) null else otherTitle, rest))
+    }
+    val term = query.trim()
+    if (term.isEmpty()) return sections
+    // A pin can still match its saved group. Filter after grouping to preserve host order.
+    return sections.mapNotNull { section ->
+        val matches = section.rows.filter {
+            titleOf(it).contains(term, ignoreCase = true) || it.path.contains(term, ignoreCase = true) ||
+                pathOf(it.path).contains(term, ignoreCase = true) ||
+                prefs.groups[it.workspaceId]?.contains(term, ignoreCase = true) == true
+        }
+        if (matches.isEmpty()) null else section.copy(rows = matches)
     }
 }
 
@@ -64,32 +124,64 @@ fun chatHomeGroups(
     workspaceId: String? = null,
     pinnedIds: List<String> = emptyList(),
     archivedIds: Set<String> = emptySet(),
-): List<ChatHomeGroup> {
+    filter: ChatHomeFilter = ChatHomeFilter.All,
+    pendingIds: Set<String> = emptySet(),
+    unreadIds: Set<String> = emptySet(),
+): List<ChatHomeGroup> = chatHomeRows(sessions, workspaces, workspaceId, archivedIds)
+    .sections(untitled, now, zone, query, pinnedIds, filter, pendingIds, unreadIds)
+
+/** Scope before counting or filtering. Search and filter changes reuse the sorted inventory. */
+internal fun chatHomeRows(
+    sessions: List<SessionSummary>,
+    workspaces: List<Workspace>,
+    workspaceId: String?,
+    archivedIds: Set<String>,
+): List<SessionSummary> {
     val members = workspaceId?.let { id ->
         workspaces.firstOrNull { it.workspaceId == id }?.sessionIds?.toHashSet() ?: emptySet<String>()
     }
-    val visible = sessions
+    return sessions.asSequence()
         .filter { !it.blank && !it.isSubagent && it.sessionId !in archivedIds }
         .filter { members == null || it.sessionId in members }
         .distinctBy { it.sessionId }
         .sortedWith(compareByDescending<SessionSummary> { it.updatedAt }.thenBy { it.sessionId })
+        .toList()
+}
 
+internal fun List<SessionSummary>.sections(
+    untitled: String,
+    now: Instant,
+    zone: ZoneId,
+    query: String,
+    pinnedIds: List<String>,
+    filter: ChatHomeFilter,
+    pendingIds: Set<String>,
+    unreadIds: Set<String>,
+): List<ChatHomeGroup> {
     val terms = query.split(Regex("\\s+")).filter { it.isNotEmpty() }
-    if (terms.isNotEmpty()) {
-        val matches = visible.filter { session ->
-            val title = chatHomeTitle(session, untitled)
-            terms.all { title.contains(it, ignoreCase = true) }
+    if (terms.isNotEmpty() || filter != ChatHomeFilter.All) {
+        // Status results form one flat list in activity order, irrespective of pin order.
+        val matches = this.filter { session ->
+            val eligible = when (filter) {
+                ChatHomeFilter.All -> true
+                ChatHomeFilter.Running -> session.running
+                ChatHomeFilter.Pending -> session.sessionId in pendingIds
+                ChatHomeFilter.Unread -> session.sessionId in unreadIds
+            }
+            eligible && (terms.isEmpty() || chatHomeTitle(session, untitled).let { title ->
+                terms.all { title.contains(it, ignoreCase = true) }
+            })
         }
         return if (matches.isEmpty()) emptyList() else listOf(ChatHomeGroup(ChatHomeSection.Results, matches))
     }
 
-    val byId = visible.associateBy { it.sessionId }
+    val byId = associateBy { it.sessionId }
     val pinned = pinnedIds.distinct().mapNotNull { byId[it] }
     val pinnedSet = pinned.mapTo(HashSet()) { it.sessionId }
     val today = now.atZone(zone).toLocalDate()
     // Weeks start on Monday.
     val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-    val days = visible.filterNot { it.sessionId in pinnedSet }.groupBy { session ->
+    val days = filterNot { it.sessionId in pinnedSet }.groupBy { session ->
         val date = session.updatedAt.atZone(zone).toLocalDate()
         val age = ChronoUnit.DAYS.between(date, today)
         when {

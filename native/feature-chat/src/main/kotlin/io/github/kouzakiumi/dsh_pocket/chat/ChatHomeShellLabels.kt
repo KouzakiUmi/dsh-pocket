@@ -2,7 +2,11 @@ package io.github.kouzakiumi.dsh_pocket.chat
 
 import androidx.compose.runtime.Immutable
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentBackendDsh
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentsManage
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.botsNoResults
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClear
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClose
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonNewChat
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonOther
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonPin
@@ -11,21 +15,35 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRunning
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonSettings
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonUntitledChat
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonYesterday
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.desktopWindowTrayTip
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hubSettingsAllFeatures
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.phoneEngineTitle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.remoteDirectoryPhonePath
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.remoteDirectoryPhoneStorage
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.remoteNetworkDetails
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.remoteSwitchHost
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.remoteWorkspace
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.remoteWorkspaceAdd
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.remoteWorkspaceAllChats
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.remoteWorkspaceManage
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.remoteWorkspaceSwitcherSemantics
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellAll
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellChatList
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellChatsLoadFailed
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellFilterLabel
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellLoadingChats
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellNoChatsYet
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellNoMatchingChats
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellNoPendingChats
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellNoRunningChats
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellNoUnreadChats
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellPending
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellSearchChats
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellSearchDifferentKeywords
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellUnread
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellWorkspaceNewChatsHint
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellWorkspaceNoChats
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateDefaultWorkspace
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateDrawerEarlier
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateDrawerThisWeek
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateDrawerToday
@@ -60,6 +78,24 @@ data class ChatHomeLabels(
     val noMatchesHint: String,
     val workspaceEmpty: String,
     val workspaceEmptyHint: String,
+    val engine: String,
+    val hostDetails: String,
+    val networkDetails: String,
+    val addWorkspace: String,
+    val noResults: String,
+    val manageAgents: String,
+    val close: String,
+    val brand: String,
+    val features: String,
+    val switchHost: String,
+    val all: String,
+    val filterLabel: (String) -> String,
+    val noRunning: String,
+    val noPending: String,
+    val noUnread: String,
+    val defaultWorkspace: String,
+    val phoneStorage: String,
+    val phonePath: (String) -> String,
 ) {
     companion object {
         fun from(l10n: L10n) = ChatHomeLabels(
@@ -90,6 +126,24 @@ data class ChatHomeLabels(
             noMatchesHint = l10n.shellSearchDifferentKeywords,
             workspaceEmpty = l10n.shellWorkspaceNoChats,
             workspaceEmptyHint = l10n.shellWorkspaceNewChatsHint,
+            engine = l10n.agentBackendDsh,
+            hostDetails = l10n.phoneEngineTitle,
+            networkDetails = l10n.remoteNetworkDetails,
+            addWorkspace = l10n.remoteWorkspaceAdd,
+            noResults = l10n.botsNoResults,
+            manageAgents = l10n.agentsManage,
+            close = l10n.commonClose,
+            brand = l10n.desktopWindowTrayTip,
+            features = l10n.hubSettingsAllFeatures,
+            switchHost = l10n.remoteSwitchHost,
+            all = l10n.shellAll,
+            filterLabel = { l10n.shellFilterLabel(it) },
+            noRunning = l10n.shellNoRunningChats,
+            noPending = l10n.shellNoPendingChats,
+            noUnread = l10n.shellNoUnreadChats,
+            defaultWorkspace = l10n.stateDefaultWorkspace,
+            phoneStorage = l10n.remoteDirectoryPhoneStorage,
+            phonePath = { l10n.remoteDirectoryPhonePath(it) },
         )
     }
 }
