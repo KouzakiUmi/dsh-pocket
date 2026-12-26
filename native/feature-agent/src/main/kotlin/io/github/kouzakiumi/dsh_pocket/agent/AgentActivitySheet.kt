@@ -226,6 +226,7 @@ private fun QueuedInputs(chat: AgentChat, strings: L10n, actions: AgentActivityC
         items(chat.timeline.queue, key = { it.id }) { item ->
             val resend = item.dropped && item.ref !in chat.activity.resent
             val label = when {
+                item.ref in chat.activity.uncertain -> strings.agentSubmitUnsure
                 resend -> strings.agentControlQueuedDropped
                 item.steer -> strings.chatSteerNextStep
                 else -> strings.chatQueuedAfterTurn

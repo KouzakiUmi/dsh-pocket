@@ -356,7 +356,8 @@ data class AgentContextUsage(
                 AgentTokenItem(it.agentString(nameKey).orEmpty(), it.agentLong("tokens") ?: 0, it.agentString("server"))
             }
             return AgentContextUsage(
-                used = map.agentLong("used") ?: 0,
+                used = map.agentLong("used")?.takeIf { it >= 0 }
+                    ?: throw DshProtocolException("agent-backends: invalid context usage"),
                 max = map.agentLong("max"),
                 categories = items("categories"),
                 sections = items("sections"),
@@ -412,6 +413,7 @@ data class AgentSubagentPage(
     companion object {
         fun fromJson(json: JsonElement?): AgentSubagentPage {
             val map = json.agentObjectOrEmpty()
+            if (map["events"] !is JsonArray) throw DshProtocolException("agent-backends: history without events")
             return AgentSubagentPage(
                 events = map.agentObjects("events"),
                 parentAgentId = map.agentString("parentAgentId"),

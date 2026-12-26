@@ -39,12 +39,14 @@ sealed interface AgentAction {
 }
 
 data class AgentActivityState(
+    val attachment: AgentWorkId = AgentWorkId(),
     val visit: AgentWorkId = AgentWorkId(),
     val panel: AgentPanel? = null,
     val confirmation: AgentAction? = null,
     val pending: Set<AgentAction> = emptySet(),
     val failed: AgentAction? = null,
     val resent: Set<AgentWorkId> = emptySet(),
+    val uncertain: Set<AgentWorkId> = emptySet(),
 ) {
     fun stopping(ref: AgentWorkId) = pending.any {
         (it is AgentAction.StopTask && it.ref === ref) || (it is AgentAction.StopLane && it.ref === ref)
@@ -100,7 +102,8 @@ internal fun AgentChat.reconcileActivity(old: AgentChat): AgentChat {
         if (remaining.size != next.pending.size) next = next.copy(pending = remaining.toSet())
     }
     if (next.resent.isNotEmpty() && old.timeline.queue !== timeline.queue) {
-        next = next.copy(resent = next.resent.intersect(timeline.queue.map { it.ref }.toSet()))
+        val visible = timeline.queue.map { it.ref }.toSet()
+        next = next.copy(resent = next.resent.intersect(visible), uncertain = next.uncertain.intersect(visible))
     }
     return if (next === activity) this else copy(activity = next)
 }
@@ -188,7 +191,7 @@ class AgentActivityController internal constructor(
             update {
                 it.copy(
                     pending = it.pending - action,
-                    failed = if (visible && !accepted) action else it.failed,
+                    failed = if (visible && !accepted && action.current(now)) action else it.failed,
                 )
             }
         }
@@ -197,7 +200,8 @@ class AgentActivityController internal constructor(
     internal fun retryQueued(shown: AgentChat, item: AgentQueued) {
         val chat = current(shown) ?: return
         if (chat.activity.panel != AgentPanel.Queue || item.ref in chat.activity.resent ||
-            chat.timeline.queue.none { it === item && it.dropped } || item.text.isBlank() || chat.sending || chat.configuring
+            chat.timeline.queue.none { it === item && it.dropped } || item.text.isBlank() || chat.sending ||
+            chat.configuring || !chat.takesInputNow
         ) return
         update { it.open(null) }
         resend(item)

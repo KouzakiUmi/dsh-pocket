@@ -83,7 +83,19 @@ class AgentTimeline(private val lane: Boolean = false) {
         cursor = 0
     }
 
-    fun apply(events: List<JsonObject>) = events.forEach { applyOne(it) }
+    fun apply(events: List<JsonObject>) {
+        var index = 0
+        while (index < events.size) {
+            val event = events[index]
+            val log = activity
+            if (log != null && event.text("type") == "task.output" && event.text("parentCallId") == null) {
+                index = log.output(events, index)
+            } else {
+                applyOne(event)
+                index++
+            }
+        }
+    }
 
     internal fun cost(report: AgentSessionCost?) {
         activity?.cost(report)

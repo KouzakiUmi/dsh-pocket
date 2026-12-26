@@ -218,17 +218,17 @@ class AgentController(
     }
 
     fun startNew(backendId: String) {
-        open(AgentChat(backendId)) { operations.create(backendId, lang = lang) }
+        openChat(AgentChat(backendId)) { operations.create(backendId, lang = lang) }
     }
 
     fun resume(session: AgentSessionSummary, backendId: String) {
-        open(AgentChat(backendId, sessionId = session.id, title = session.title)) {
+        openChat(AgentChat(backendId, sessionId = session.id, title = session.title)) {
             operations.resume(backendId, session.id, cwd = session.cwd.ifEmpty { null }, lang = lang)
         }
     }
 
     fun attach(session: AgentLiveSession) {
-        open(
+        openChat(
             AgentChat(
                 session.backendId, sessionId = session.sessionId, key = session.key, title = session.title,
                 instanceId = session.instanceId,
@@ -278,10 +278,18 @@ class AgentController(
             return
         }
         val owner = generation
-        fun currentRetry() = owner == generation && (retry == null ||
-            mutable.value.chat?.timeline?.queue?.any { it === retry } == true)
-        fun rememberRetry(item: AgentQueued) = updateChat(owner) {
-            it.copy(activity = it.activity.copy(resent = it.activity.resent + item.ref))
+        fun currentRetry(): Boolean {
+            if (owner != generation) return false
+            if (retry == null) return true
+            val current = mutable.value.chat ?: return false
+            return current.activity.attachment === chat.activity.attachment &&
+                current.timeline.queue.any { it === retry }
+        }
+        fun rememberRetry(item: AgentQueued, uncertain: Boolean = false) = updateChat(owner) {
+            it.copy(activity = it.activity.copy(
+                resent = it.activity.resent + item.ref,
+                uncertain = if (uncertain) it.activity.uncertain + item.ref else it.activity.uncertain,
+            ))
         }
         updateChat(owner) { it.copy(sending = true) }
         mutable.update { it.copy(notice = null) }
@@ -297,7 +305,7 @@ class AgentController(
                 } else current.placement
                 val receipt = operations.submit(key, text, newId(), placement, images)
                 if (!currentRetry()) return@launch
-                if (receipt.accepted) {
+                if (receipt.accepted && !receipt.dropped) {
                     // A retry came from the queue. It must never clear a new composer draft.
                     if (retry != null) rememberRetry(retry)
                     else updateChat(owner) { it.copy(acceptedCount = it.acceptedCount + 1) }
@@ -310,7 +318,7 @@ class AgentController(
                 if (currentRetry()) notice(AgentNotice.Failed(error.message))
             } catch (_: Exception) {
                 if (currentRetry()) {
-                    if (retry != null) rememberRetry(retry)
+                    if (retry != null) rememberRetry(retry, uncertain = true)
                     notice(AgentNotice.SubmitUnsure)
                 }
             } finally {
@@ -488,7 +496,7 @@ class AgentController(
         false
     }
 
-    private fun open(chat: AgentChat, expected: AgentLiveSession? = null, request: suspend () -> AgentAttachment) {
+    private fun openChat(chat: AgentChat, expected: AgentLiveSession? = null, request: suspend () -> AgentAttachment) {
         val previous = mutable.value.chat?.key
         val owner = ++generation
         configRequest = null
@@ -647,6 +655,8 @@ class AgentController(
         when (push) {
             is AgentPush.Events -> {
                 if (push.key != chat.key || chat.connection != AgentConnection.Connected) return
+                val instance = push.turn?.text("instanceId")
+                if (chat.instanceId != null && instance != null && instance != chat.instanceId) return
                 if (push.reset) timeline.reset()
                 timeline.apply(push.events)
                 timeline.cost(AgentSessionCost.fromJson(push.cost))

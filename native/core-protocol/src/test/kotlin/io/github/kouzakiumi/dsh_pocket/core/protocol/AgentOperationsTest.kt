@@ -173,6 +173,7 @@ class AgentOperationsTest {
         operations.reconnectMcpServer("k", "github")
         operations.setMcpServerEnabled("k", "github", false)
         operations.rename("k", "Release")
+        reply = { if (it == "context") """{"used":0}""" else "{}" }
         operations.contextUsage("k", full = true)
         operations.compact("k")
         assertEquals(5.minutes, sent.last().timeout)
@@ -214,6 +215,18 @@ class AgentOperationsTest {
             "task-stop" to """{"key":"claude/one","taskId":"job"}""",
             "subagent-stop" to """{"key":"claude/one","agentId":"child"}""",
         )
+    }
+
+    @Test fun missingUsageAndUnreadableHistoryAreNotEmptySuccesses() {
+        assertThrows(DshProtocolException::class.java) { runBlocking { operations.contextUsage("k") } }
+        assertThrows(DshProtocolException::class.java) { runBlocking { operations.subagentHistory("k", "child") } }
+        val usage = AgentContextUsage.fromJson(json("""{"used":500,"max":1000,
+            "categories":[{"name":"Messages","tokens":40}],
+            "files":[{"path":"dir/readme.md","tokens":9}],
+            "tools":[{"name":"run","tokens":8,"server":"ci"}]}"""))
+        assertEquals(AgentTokenItem("dir/readme.md", 9), usage.files.single())
+        assertEquals(AgentTokenItem("run", 8, "ci"), usage.tools.single())
+        assertEquals(AgentTokenItem("Messages", 40), usage.categories.single())
     }
 
     @Test fun subagentHistoryPagesBack(): Unit = runBlocking {

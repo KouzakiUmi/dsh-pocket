@@ -59,7 +59,7 @@ class AgentActivityTest {
         """{"key":"$key","backendId":"acp:custom","sessionId":"s","instanceId":"i",
             "capabilities":{$capabilities},"cost":{"amount":3,"currency":"CNY","source":"backend"},"events":[$events]}"""
 
-    private fun open(events: String = job, capabilities: String = caps) {
+    private fun openSession(events: String = job, capabilities: String = caps) {
         replies["open"] = { attachment(events, capabilities) }
         controller.startNew("acp:custom")
     }
@@ -75,7 +75,7 @@ class AgentActivityTest {
     @After fun close() = scope.cancel()
 
     @Test fun snapshotsFilterHiddenJobsAndRecycledIdsHaveNoPriorOutputOrAuthority() {
-        open("""$job,{"type":"task.start","taskId":"hidden","hidden":true},
+        openSession("""$job,{"type":"task.start","taskId":"hidden","hidden":true},
             {"type":"task.start","taskId":"fg","background":false}""")
         val original = task
         push(
@@ -112,15 +112,23 @@ class AgentActivityTest {
     @Test fun outputStaysBoundedAndDoesNotSplitASurrogateOrShowTerminalControlCodes() {
         assertEquals("z", "a😀z".outputTail(2))
         assertEquals(listOf("new", "done"), agentOutputLines("\u001b[31mold\u001b[0m\rnew\r\ndone"))
-        open()
+        openSession()
         push("""{"type":"task.output","taskId":"job","text":"${"x".repeat(AGENT_OUTPUT_TAIL)}"}""")
         push("""{"type":"task.output","taskId":"job","text":"final"}""")
         assertEquals(AGENT_OUTPUT_TAIL, task.output.length)
         assertTrue(task.output.endsWith("final"))
     }
 
+    @Test fun aChildAndAStaleProcessCannotContributeOutputToTheCurrentTask() {
+        openSession()
+        val fragment = """{"type":"task.output","taskId":"job","text":"root"}"""
+        push(fragment, """{"type":"task.output","taskId":"job","parentCallId":"c","text":"child"}""", fragment)
+        check(pushes.tryEmit(AgentPush.Events(key, listOf(json(fragment)), turn = json("""{"instanceId":"old","turnToken":7}"""))))
+        assertEquals("rootroot", task.output)
+    }
+
     @Test fun stopNeedsCurrentConfirmationAndAnAcceptedReceiptWaitsForTheTerminalEvent() {
-        open()
+        openSession()
         activity.open(chat, AgentPanel.Tasks)
         activity.confirm(chat)
         activity.ask(chat, AgentAction.StopTask(task))
@@ -136,6 +144,7 @@ class AgentActivityTest {
         activity.confirm(chosen)
         assertTrue(chat.activity.stopping(task.ref))
         reply.complete("""{"stopped":true}""")
+        push("""{"type":"task.update","taskId":"job","patch":{"description":"process name changed"}}""")
         activity.ask(chat, AgentAction.StopTask(task))
         assertNull(chat.activity.confirmation)
         assertEquals(json("""{"key":"$key","taskId":"job"}"""), sent("task-stop").single())
@@ -147,7 +156,7 @@ class AgentActivityTest {
     }
 
     @Test fun renameEvenWithinOneFrameAndReplacementBothRevokeTheStop() {
-        open()
+        openSession()
         activity.open(chat, AgentPanel.Tasks)
         activity.ask(chat, AgentAction.StopTask(task))
         val renamed = chat
@@ -166,7 +175,7 @@ class AgentActivityTest {
     }
 
     @Test fun aRefusalCanBeRetriedButItsLateReplacementFailureIsDiscarded() {
-        open()
+        openSession()
         replies["task-stop"] = { """{"stopped":false}""" }
         activity.open(chat, AgentPanel.Tasks)
         activity.ask(chat, AgentAction.StopTask(task))
@@ -185,7 +194,7 @@ class AgentActivityTest {
     }
 
     @Test fun aLateFileNeverReplacesStreamingOutputOrAnIdenticallyNamedTask(): Unit = runBlocking {
-        open()
+        openSession()
         for (next in listOf("""{"type":"task.output","taskId":"job","text":"live"}""", job)) {
             push(job)
             val reply = CompletableDeferred<String>()
@@ -201,13 +210,13 @@ class AgentActivityTest {
     }
 
     @Test fun pauseResetReconnectAndSameKeyReopenRetireOldControls() {
-        open()
+        openSession()
         val replacements = listOf<() -> Unit>(
             { activity.foreground(false); activity.foreground(true) },
             { push(job, reset = true) },
             { push("""{"type":"session.reset"}""", job) },
             { replies["attach"] = { attachment(job, caps) }; check(pushes.tryEmit(AgentPush.Down)) },
-            { open() },
+            { openSession() },
         )
         for (change in replacements) {
             activity.open(chat, AgentPanel.Tasks)
@@ -223,7 +232,7 @@ class AgentActivityTest {
     }
 
     @Test fun absentCapabilitiesAndClosedSessionsCannotSendControlsOrReads(): Unit = runBlocking {
-        open("$job,$child", "")
+        openSession("$job,$child", "")
         activity.open(chat, AgentPanel.Output(task.ref))
         assertNull(activity.output(chat, task))
         activity.ask(chat, AgentAction.StopTask(task))
@@ -243,7 +252,7 @@ class AgentActivityTest {
     }
 
     @Test fun childMessagesStayInTheirLaneEvenBeforeTheRealAgentIdArrives() {
-        open("""{"type":"subagent.start","agentId":"c","parentCallId":"c"}""")
+        openSession("""{"type":"subagent.start","agentId":"c","parentCallId":"c"}""")
         push(
             """{"type":"assistant.delta","attemptId":"a","parentCallId":"c","delta":{"kind":"text","text":"private"}}""",
             """{"type":"tool.call","parentCallId":"c","callId":"tool","name":"read"}""",
@@ -279,7 +288,7 @@ class AgentActivityTest {
     }
 
     @Test fun historyIsReadInOrderAndAReusedCallCannotAcceptAnOldPageOrStop(): Unit = runBlocking {
-        open(child)
+        openSession(child)
         activity.open(chat, AgentPanel.Lane(lane.ref))
         replies["subagent-history"] = {
             """{"events":[{"type":"user.message","parentCallId":"c","text":"new"}],
@@ -306,7 +315,7 @@ class AgentActivityTest {
     }
 
     @Test fun stopSubagentNeverCancelsTheParentOrSibling() {
-        open("""$child,{"type":"subagent.start","agentId":"other","parentCallId":"other-call"}""")
+        openSession("""$child,{"type":"subagent.start","agentId":"other","parentCallId":"other-call"}""")
         val selected = chat.timeline.lanes.first()
         activity.open(chat, AgentPanel.Lane(selected.ref))
         activity.ask(chat, AgentAction.StopLane(selected))
@@ -319,7 +328,7 @@ class AgentActivityTest {
     }
 
     @Test fun usageUsesSessionTotalsAndLatestRequestWithoutCountingChildren() {
-        open(
+        openSession(
             """{"type":"session.ready","contextWindow":400},
                {"type":"context.usage","used":100},
                {"type":"usage","usage":{"input":7,"output":4,"cacheRead":3}},
@@ -347,7 +356,7 @@ class AgentActivityTest {
     }
 
     @Test fun detailsAndCompactionArePinnedToTheOriginalModelAndVisit(): Unit = runBlocking {
-        open()
+        openSession()
         activity.open(chat, AgentPanel.Usage)
         val pending = CompletableDeferred<String>()
         replies["context"] = { pending.await() }
@@ -368,7 +377,7 @@ class AgentActivityTest {
     }
 
     @Test fun queueFollowsClaimsAndDiscardsAndOnlyDroppedTextIsExplicitlyResubmitted() {
-        open("""{"type":"pending.changed","items":[{"id":"a","text":"retry"},{"id":"b","text":"gone"}]}""")
+        openSession("""{"type":"pending.changed","items":[{"id":"a","text":"retry"},{"id":"b","text":"gone"}]}""")
         activity.open(chat, AgentPanel.Queue)
         activity.retryQueued(chat, chat.timeline.queue.first())
         assertTrue(sent("submit").isEmpty())
@@ -386,5 +395,20 @@ class AgentActivityTest {
         push("""{"type":"user.message","id":"resubmitted","text":"retry"}""")
         assertTrue(chat.timeline.queue.isEmpty())
         assertNull(chat.activity.panel)
+    }
+
+    @Test fun aLostQueueRetryReceiptCannotMasqueradeAsAConfirmedDeliveryOrReplay() {
+        val dropped = """{"type":"pending.changed","items":[{"id":"a","text":"retry"}],"dropped":["a"]}"""
+        openSession(dropped)
+        val item = chat.timeline.queue.single()
+        replies["submit"] = { throw DshTransportException("unknown") }
+        activity.open(chat, AgentPanel.Queue)
+        activity.retryQueued(chat, item)
+        push(dropped)
+        activity.open(chat, AgentPanel.Queue)
+        activity.retryQueued(chat, chat.timeline.queue.single())
+        assertEquals(1, sent("submit").size)
+        assertTrue(item.ref in chat.activity.uncertain)
+        assertEquals(AgentNotice.SubmitUnsure, controller.state.value.notice)
     }
 }

@@ -96,14 +96,16 @@ internal fun AgentUsagePanel(chat: AgentChat, strings: L10n, actions: AgentActiv
                                 val used = usage.used ?: context.used
                                 val max = usage.max ?: context.max
                                 val fraction = agentContextFraction(used, max)
-                                if (fraction == null) Text(strings.activityUsageWaiting)
+                                if (fraction == null) Text(strings.agentLaneTokens(used))
                                 else UsageMeter(fraction, "$used / $max")
                             }
                             ContextDetails(context, strings)
                             TextButton(refresh) { Text(strings.activityQuotaRefresh) }
                         }
                     }
-                } else if (live == null) Text(strings.activityUsageWaiting)
+                } else if (live == null) {
+                    Text(usage.used?.let { strings.agentLaneTokens(it) } ?: strings.activityUsageWaiting)
+                }
                 usage.compactionError?.let {
                     Text(it.ifBlank { strings.chatCommandCompactionFailed }, color = MaterialTheme.colorScheme.error)
                 }

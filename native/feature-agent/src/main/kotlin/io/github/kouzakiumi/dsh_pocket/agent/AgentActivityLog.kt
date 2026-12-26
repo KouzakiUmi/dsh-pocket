@@ -160,7 +160,7 @@ internal class AgentActivityLog {
 
     fun apply(type: String, event: JsonObject) {
         when (type) {
-            "task.start", "task.update", "task.output", "task.end", "tasks.snapshot" -> task(type, event)
+            "task.start", "task.update", "task.end", "tasks.snapshot" -> task(type, event)
             "subagent.start", "subagent.progress", "subagent.end" -> lane(type, event)
             "tool.result" -> finishCall(event)
             "pending.changed" -> pending(event)
@@ -216,6 +216,28 @@ internal class AgentActivityLog {
         }
     }
 
+    /** A replay can contain many tiny fragments. Copy the retained tail once per run. */
+    fun output(events: List<JsonObject>, start: Int): Int {
+        val id = events[start].id("taskId") ?: return start + 1
+        var end = start + 1
+        while (end < events.size) {
+            val next = events[end]
+            if (next.text("type") != "task.output" || next.text("taskId") != id || next.text("parentCallId") != null) break
+            end++
+        }
+        val task = jobs[id] ?: return end
+        var first = end
+        var needed = AGENT_OUTPUT_TAIL
+        while (first > start && needed > 0) needed -= events[--first].text("text").orEmpty().length
+        val tail = buildString {
+            if (needed > 0) append(task.output.takeLast(needed))
+            for (i in first until end) append(events[i].text("text").orEmpty().takeLast(AGENT_OUTPUT_TAIL))
+        }.outputTail()
+        jobs[id] = task.copy(output = tail.dropWhile { it.isLowSurrogate() })
+        taskView = null
+        return end
+    }
+
     private fun task(type: String, event: JsonObject) {
         taskView = null
         if (type == "tasks.snapshot") {
@@ -262,7 +284,6 @@ internal class AgentActivityLog {
                     } else task.control,
                 )
             }
-            "task.output" -> task.copy(output = (task.output + event.text("text").orEmpty().outputTail()).outputTail())
             "task.end" -> task.copy(
                 status = event.text("status") ?: "completed",
                 progress = event.text("summary") ?: task.progress,
