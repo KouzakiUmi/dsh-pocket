@@ -54,7 +54,7 @@ class HttpWsCarrier(
     private val links = ConcurrentHashMap.newKeySet<OkHttpMuxLink>()
 
     private val client = OkHttpClient.Builder()
-        .apply { if (directLoopback) proxy(java.net.Proxy.NO_PROXY) }
+        .apply { if (host.loopback) proxy(java.net.Proxy.NO_PROXY) }
         .retryOnConnectionFailure(false)
         .followRedirects(false)
         .followSslRedirects(false)

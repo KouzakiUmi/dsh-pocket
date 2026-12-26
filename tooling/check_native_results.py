@@ -11,7 +11,7 @@ SUITES = {
         "core-protocol": (
             "SessionOwnerTest", "SessionWhitelistTest", "SessionSyncTest", "NativeTurnTrackerTest",
             "SessionTransportTest", "SessionTransportAuthTest",
-            "SessionTransportHistoryTest", "SessionTransportPingTest",
+            "SessionTransportHistoryTest", "SessionTransportPingTest", "CarrierSessionTest",
             "HttpWsCarrierTest", "LegacyDartCarrierBridgeTest", "DirectoryPickerTest", "DeviceHubTest",
             "SessionInteractionTest", "SessionCommandsTest", "HostOutcomeTest", "SessionDirectoryTest", "NativeChatSessionTest", "LocalEngineLoginTest", "AgentOperationsTest", "AgentSocketChannelTest", "WorkspaceFeedTest",
         ),

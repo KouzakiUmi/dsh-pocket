@@ -28,7 +28,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.time.Duration.Companion.minutes
-import okhttp3.Call
 
 internal fun interface SessionRpc {
     suspend fun call(endpoint: String, args: JsonObject): JsonElement?
@@ -145,14 +144,14 @@ internal class SessionControls(
         require(controlRetryBaseMs > 0) { "controlRetryBaseMs must be positive" }
     }
     private var clientId: String? = null
-    private var sender: HttpUnary? = null
+    private var sender: SessionSender? = null
     private val active = mutableMapOf<String, SessionActions>()
     private val ready = mutableSetOf<String>()
     private val requests = linkedMapOf<String, PendingHostRequest>()
     private val answered = mutableSetOf<String>()
     private val held = mutableSetOf<PendingHostRequest>()
     private val submitting = mutableMapOf<String, PendingHostRequest>()
-    private val running = mutableMapOf<Call, SessionActions>()
+    private val running = mutableMapOf<SessionDispatch, SessionActions>()
     private val inFlight = mutableSetOf<Pair<SessionActions, String>>()
     private var streamOpener: MuxStreamOpener? = null
     private var controlStream: Closeable? = null
@@ -233,7 +232,7 @@ internal class SessionControls(
         active.keys.toList().forEach { retire(it) }
     }
 
-    fun host(event: HostEvent?, unary: HttpUnary?, opener: MuxStreamOpener? = null, subscribed: (String) -> Boolean) {
+    fun host(event: HostEvent?, unary: SessionSender?, opener: MuxStreamOpener? = null, subscribed: (String) -> Boolean) {
         when (event) {
             null -> disconnect()
             is HostReadyEvent -> {
@@ -480,7 +479,7 @@ internal class SessionControls(
         active[session]?.publish(requests.values.filter { it.sessionId == session })
     }
 
-    private fun current(actions: SessionActions): HttpUnary {
+    private fun current(actions: SessionActions): SessionSender {
         if (active[actions.sessionId] !== actions || !eligible(actions.sessionId)) throw RetiredSessionOperation()
         return sender ?: throw RetiredSessionOperation()
     }
@@ -520,17 +519,18 @@ internal class SessionControls(
 
     suspend fun stageBinary(actions: SessionActions, name: String, bytes: ByteArray): JsonObject? {
         val unary = synchronized(lock) { current(actions) }
-        var dispatched: Call? = null
+        var dispatched: SessionDispatch? = null
         try {
-            val result = unary.upload(actions.sessionId, name, bytes) { call, callback ->
+            val result = unary.upload(actions.sessionId, name, bytes) { call ->
                 synchronized(lock) {
                     current(actions)
                     dispatched = call
                     running[call] = actions
-                    call.enqueue(callback)
+                    call.start()
                 }
             }
             return when (result) {
+                null -> null
                 is DshRpcResult.Ok -> result.value as? JsonObject ?: throw DshProtocolException("Invalid receipt")
                 is DshRpcResult.Error -> throw result.error
             }
@@ -583,9 +583,9 @@ internal class SessionControls(
             "userQuestions/answer" -> "continued:" + (args["callId"] as? JsonPrimitive)?.content.orEmpty()
             else -> null
         }?.let { actions to it }
-        var dispatched: Call? = null
+        var dispatched: SessionDispatch? = null
         try {
-            val result = unary.call(endpoint, args, timeout) { call, callback ->
+            val result = unary.call(endpoint, args, timeout) { call ->
                 synchronized(lock) {
                     current(actions)
                     if (ticket != null && requests[ticket.eventId] !== ticket) throw RetiredSessionOperation()
@@ -596,7 +596,7 @@ internal class SessionControls(
                     if (key != null && !inFlight.add(key)) throw DshProtocolException("Operation already in flight")
                     dispatched = call
                     running[call] = actions
-                    call.enqueue(callback)
+                    call.start()
                     if (settle && ticket != null) {
                         held.remove(ticket)
                         // Claim exactly once on this connection, including ambiguous network failures.

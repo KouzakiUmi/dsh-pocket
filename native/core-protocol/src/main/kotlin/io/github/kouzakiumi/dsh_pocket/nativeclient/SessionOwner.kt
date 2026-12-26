@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.nativeclient
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ForkOutcome
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.RetiredSessionOperation
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionCommands
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionActions
@@ -156,6 +157,7 @@ class SessionOwner(
 
     private val sessions = mutableMapOf<String, Registration>()
     private var host: HttpUrl? = null
+    private var carrier: DshCarrier? = null
     private var binding: Int? = null
     private var hostHeader: String? = null
     private var transport: SessionTransport? = null
@@ -228,17 +230,33 @@ class SessionOwner(
         require(session.isNotBlank())
         require(attempt == null || attempt > 0)
         require(cookie == null || (cookie.isNotBlank() && cookie.all { it in ' '..'~' }))
+        return register(life, binding, url, hostHeader, cookie, null, session, quiet, attempt)
+    }
+
+    /** Authenticated tunnel identities can only enter through an interactive native owner. */
+    @Synchronized
+    internal fun openCarrier(life: Int, binding: Int, carrier: DshCarrier, session: String): Opened {
+        require(!loopbackOnly && controls != null && binding > 0 && session.isNotBlank())
+        require(carrier.allowsEndpoint("\$events") && carrier.allowsEndpoint("session/follow"))
+        return register(life, binding, null, null, null, carrier, session, false, null)
+    }
+
+    private fun register(
+        life: Int, binding: Int, url: HttpUrl?, hostHeader: String?, cookie: String?,
+        carrier: DshCarrier?, session: String, quiet: Boolean, attempt: Int?,
+    ): Opened {
         checkLifetime(life)
-        if (url != this.host || binding != this.binding || hostHeader != this.hostHeader) {
+        if (carrier !== this.carrier || url != this.host || binding != this.binding || hostHeader != this.hostHeader) {
             // SessionTransport validates the forwarded authority against the socket URL.
             // Build first: a rejected candidate must not retire the live one.
-            val candidate = createTransport(url, hostHeader, cookie, life, generation + 1)
+            val candidate = createTransport(url, hostHeader, cookie, carrier, life, generation + 1)
             // Never move a watch between transport queues, even for identical IDs.
             controls?.disconnect()
             transport?.close()
             sessions.clear()
             paused = false
             this.host = url
+            this.carrier = carrier
             this.binding = binding
             this.hostHeader = hostHeader
             generation++
@@ -499,6 +517,7 @@ class SessionOwner(
         transport?.close()
         transport = null
         host = null
+        carrier = null
         binding = null
         hostHeader = null
     }
@@ -510,9 +529,9 @@ class SessionOwner(
     private fun live(life: Int, source: Int) = attached && life == lifetime && source == generation
 
     private fun createTransport(
-        url: HttpUrl, authority: String?, cookie: String?, life: Int, source: Int,
+        url: HttpUrl?, authority: String?, cookie: String?, carrier: DshCarrier?, life: Int, source: Int,
     ) = SessionTransport(
-        url.toString(), cookie, hostHeader = authority,
+        url?.toString(), cookie, hostHeader = authority, carrier = carrier,
         onConnectionStarted = {
             synchronized(this) {
                 if (live(life, source)) {

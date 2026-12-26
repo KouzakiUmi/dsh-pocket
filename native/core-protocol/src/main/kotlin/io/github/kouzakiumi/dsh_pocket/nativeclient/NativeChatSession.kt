@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.nativeclient
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ForkOutcome
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionActions
 import java.io.Closeable
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,14 +35,26 @@ class NativeChatFrame internal constructor(
  * Host or cookie changes are handled by [close] and a new instance (new [binding]) rather than
  * mutating the binding in place; [SessionOwner.open] ignores a new cookie under the same binding.
  */
-class NativeChatSession(
+class NativeChatSession private constructor(
     private val session: String,
-    baseUrl: String,
-    cookie: String,
-    hostHeader: String? = null,
-    binding: Int = 1,
+    binding: Int,
     eligible: (String) -> Boolean,
+    startReader: (SessionOwner, Int) -> Unit,
 ) : Closeable {
+    constructor(
+        session: String, baseUrl: String, cookie: String, hostHeader: String? = null,
+        binding: Int = 1, eligible: (String) -> Boolean,
+    ) : this(session, binding, eligible, { owner, life ->
+        owner.open(life, binding, baseUrl, hostHeader, cookie, session)
+    })
+
+    /** A verified non-HTTP carrier stays owned by its host. Closing chat closes its mux only. */
+    constructor(
+        session: String, carrier: DshCarrier, binding: Int = 1, eligible: (String) -> Boolean,
+    ) : this(session, binding, eligible, { owner, life ->
+        owner.openCarrier(life, binding, carrier, session)
+    })
+
     private val frames = MutableStateFlow(
         NativeChatFrame(session, null, emptyList(), false, null, false, null, NativeChatFrame.Phase.LOADING),
     )
@@ -65,7 +78,7 @@ class NativeChatSession(
             if (!closed && !background) unavailable(NativeChatFrame.Phase.RECONNECTING)
         }
         try {
-            owner.open(life, binding, baseUrl, hostHeader, cookie, session)
+            startReader(owner, life)
         } catch (failure: Exception) {
             owner.close()
             throw failure

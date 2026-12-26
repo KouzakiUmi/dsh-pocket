@@ -1,7 +1,9 @@
 package io.github.kouzakiumi.dsh_pocket.nativeclient
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHost
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HttpUnary
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSender
 import io.github.kouzakiumi.dsh_pocket.core.protocol.httpRequiresSignIn
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionWatch.Action
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionWatch.Reason
@@ -35,7 +37,7 @@ import org.json.JSONObject
  * off the UI thread. Read the transcript inside onPublish, or copy its rows.
  */
 class SessionTransport(
-    baseUrl: String,
+    baseUrl: String?,
     cookie: String? = null,
     private val readyTimeoutMs: Long = 15_000,
     private val retryDelayMs: Long = 500,
@@ -47,15 +49,20 @@ class SessionTransport(
     private val onPageCanceled: () -> Unit = {},
     hostHeader: String? = null,
     remotePingIntervalMs: Long = 15_000,
-    remotePageTimeoutMs: Long = 120_000,
+    private val remotePageTimeoutMs: Long = 120_000,
+    private val carrier: DshCarrier? = null,
     private val onPublish: (SessionWatch) -> Unit,
 ) : Closeable {
-    private val host = DshHost(baseUrl, hostHeader)
+    init {
+        require((baseUrl == null) != (carrier == null))
+        require(carrier == null || (cookie == null && hostHeader == null))
+    }
+    private val host = baseUrl?.let { DshHost(it, hostHeader) }
     private var credential = cookie?.also(DshHost.Companion::validateCookie)
     // A loopback forwarder can lose the remote engine while remaining up locally.
-    private val directLoopback = host.directLoopback
+    private val directLoopback = host?.directLoopback == true
     private val client = OkHttpClient.Builder()
-        .apply { if (directLoopback) proxy(java.net.Proxy.NO_PROXY) }
+        .apply { if (host?.loopback == true) proxy(java.net.Proxy.NO_PROXY) }
         .followRedirects(false)
         .followSslRedirects(false)
         .pingInterval(
@@ -78,7 +85,7 @@ class SessionTransport(
     }.build()
 
     // Installed before the first subscribe only by a native interactive owner.
-    internal var onHostEvent: ((HostEvent?, HttpUnary?, MuxStreamOpener?) -> Unit)? = null
+    internal var onHostEvent: ((HostEvent?, SessionSender?, MuxStreamOpener?) -> Unit)? = null
     internal var onFollowLost: ((SessionWatch) -> Unit)? = null
 
     private val closed = AtomicBoolean()
@@ -181,6 +188,7 @@ class SessionTransport(
 
     /** Only an explicit credential refresh may restart an auth-refused connection. */
     fun resume(cookie: String) {
+        require(carrier == null) { "Tunnel authentication belongs to the connection owner" }
         DshHost.validateCookie(cookie)
         post {
             if (!needsAuth) return@post
@@ -261,7 +269,7 @@ class SessionTransport(
         subscriptions.values.forEach { it.clearTimers() }
     }
 
-    private fun request(path: String): Request.Builder = host.request(path, credential)
+    private fun request(path: String): Request.Builder = checkNotNull(host).request(path, credential)
 
     // Scrollback, forks and receipt scans must be able to progress independently.
     private data class HistoryKey(val watch: SessionWatch, val mode: HistoryMode)
@@ -275,9 +283,10 @@ class SessionTransport(
             onHostEvent?.let { observe ->
                 // Share the connection pool and dispatcher with this reader. Credentials
                 // belong to this exact socket. A resumed login creates a new Connection.
-                val unary = HttpUnary(client.newBuilder().retryOnConnectionFailure(false)
+                val unary = if (carrier != null) SessionSender.Tunnel(carrier)
+                else SessionSender.Http(HttpUnary(client.newBuilder().retryOnConnectionFailure(false)
                     .readTimeout(0, TimeUnit.MILLISECONDS).callTimeout(120, TimeUnit.SECONDS)
-                    .build(), host, credential)
+                    .build(), checkNotNull(host), credential))
                 reader.onHostEvent = { event -> observe(event, unary, if (event == null) null else rawOpener) }
             }
         }
@@ -287,14 +296,29 @@ class SessionTransport(
         @Volatile private var disposed = false
         private lateinit var socket: WebSocket
         private val scrollback = mutableMapOf<HistoryKey, Pair<String, (HistoryPage?) -> Unit>>()
-        private val pages = mutableMapOf<String, Call>()
+        private val pages = mutableMapOf<String, () -> Unit>()
+        private val tunnel: CarrierSessionLink? = carrier?.let { remote ->
+            CarrierSessionLink(remote, readyTimeoutMs, remotePageTimeoutMs, ::post, deliver = { frame ->
+                // Callbacks may be synchronous during open, so never block the serial queue.
+                if (!disposed && incoming.tryAcquire()) {
+                    post {
+                        incoming.release()
+                        if (active === this) {
+                            val wire = try { frame.toWireValue() as JSONObject } catch (_: Exception) { return@post failed() }
+                            receive(wire)
+                        }
+                    }
+                } else if (!disposed) post { failed() }
+            }, lost = ::failed)
+        }
         private var deadline: ScheduledFuture<*>? = null
 
         fun open() {
             onConnectionStarted()
             // close() can win while the owner callback waits for its monitor.
             if (closed.get() || disposed) return
-            socket = client.newWebSocket(request("api/remote.mux").build(), this)
+            if (tunnel != null) tunnel.open { if (active === this && !disposed) send(mux.opening) }
+            else socket = client.newWebSocket(request("api/remote.mux").build(), this)
             deadline = later(readyTimeoutMs) { failed() }
             subscriptions.keys.forEach(::subscribe)
         }
@@ -338,6 +362,7 @@ class SessionTransport(
             scrollback.keys.toList().forEach(::cancelHistory)
             pages.values.forEach(::cancelPage)
             pages.clear()
+            tunnel?.close()
             if (!::socket.isInitialized) return
             // Only idle sockets need to flush queued stream cancels. A new
             // subscriber never waits for this peer to acknowledge the close.
@@ -349,8 +374,8 @@ class SessionTransport(
             } else socket.cancel()
         }
 
-        private fun cancelPage(call: Call) {
-            call.cancel()
+        private fun cancelPage(cancel: () -> Unit) {
+            cancel()
             onPageCanceled()
         }
 
@@ -375,7 +400,8 @@ class SessionTransport(
         }
 
         private fun send(frame: JSONObject) {
-            if (active === this && !socket.send(frame.toString())) failed()
+            if (active !== this) return
+            if (tunnel != null) tunnel.send(frame) else if (!socket.send(frame.toString())) failed()
         }
 
         override fun onOpen(webSocket: WebSocket, response: Response) = post {
@@ -407,6 +433,10 @@ class SessionTransport(
 
         private fun receive(text: String) {
             val frame = try { JSONObject(text) } catch (_: JSONException) { return failed() }
+            receive(frame)
+        }
+
+        private fun receive(frame: JSONObject) {
             if (jStr(frame, "streamId").isNullOrEmpty() || jStr(frame, "type") !in FRAME_TYPES) {
                 return failed()
             }
@@ -515,11 +545,21 @@ class SessionTransport(
 
         private fun page(action: Action.Page, historyReply: ((JSONObject?) -> Unit)? = null) {
             val id = action.rpcId
+            fun completePage(status: Int?, data: JSONObject?) {
+                if (active !== this || pages.remove(id) == null) return
+                if (httpRequiresSignIn(status)) return failed(status)
+                if (historyReply != null) historyReply(data)
+                else mux.page(id, data, status)?.let(::dispatch)
+            }
+            onPageStarted()
+            if (tunnel != null) {
+                pages[id] = tunnel.page(action, ::completePage)
+                return
+            }
             val request = request("api/session/page")
                 .post(action.body.toString().toRequestBody(JSON)).build()
             val call = pageClient.newCall(request)
-            pages[id] = call
-            onPageStarted()
+            pages[id] = call::cancel
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) = complete(null, null)
 
@@ -536,12 +576,7 @@ class SessionTransport(
                     complete(response.code, data)
                 }
 
-                private fun complete(status: Int?, data: JSONObject?) = post {
-                    if (active !== this@Connection || pages.remove(id) !== call) return@post
-                    if (httpRequiresSignIn(status)) return@post failed(status)
-                    if (historyReply != null) historyReply(data)
-                    else mux.page(id, data, status)?.let(::dispatch)
-                }
+                private fun complete(status: Int?, data: JSONObject?) = post { completePage(status, data) }
             })
         }
     }

@@ -18,7 +18,8 @@ internal class DshHost(baseUrl: String, private val hostHeader: String?) {
             require(uri.port == -1 || uri.port in 1..65535)
         }
     }
-    val directLoopback = base.host in LOOPBACK && hostHeader == null
+    val loopback = base.host in LOOPBACK
+    val directLoopback = loopback && hostHeader == null
 
     fun request(path: String, cookie: String?): Request.Builder =
         Request.Builder().url(base.newBuilder().addPathSegments(path).build()).apply {
