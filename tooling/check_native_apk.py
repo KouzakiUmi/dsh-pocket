@@ -66,6 +66,9 @@ def verify_assets(apk):
     for name in (
         f"lib/{ABI}/libtawcroot.so", f"lib/{ABI}/libonnxruntime.so",
         "assets/phone/skills.mjs", "assets/phone/skill_draft.md", "assets/alpha4/office/SKILL.md",
+        "assets/licenses/THIRD_PARTY_NOTICES.md", "assets/licenses/LICENSE-ds-harness-remote",
+        "assets/licenses/jsch/LICENSE.txt", "assets/licenses/jsch/LICENSE.jBCrypt.txt", "assets/licenses/jsch/LICENSE.JZlib.txt",
+        "assets/licenses/webrtc-150.7871.04.md", f"lib/{ABI}/libjingle_peerconnection_so.so",
         "assets/pocket-github/gh", "assets/dsh-pocket-plugins.zip", "assets/guardian/dsh-pocket-guardian.zip",
         *("assets/agent-host/" + name for name in AGENT_FILES),
         *("assets/" + path.relative_to(ROOT / "app/assets").as_posix()

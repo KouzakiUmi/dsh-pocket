@@ -23,7 +23,10 @@ val sharedServices by tasks.registering(Sync::class) {
 val guestAssets = layout.buildDirectory.dir("generated/guest/assets").get().asFile
 val prepareGuestAssets by tasks.registering(Sync::class) {
     from("../../app/assets") {
-        include("engine/auth/**", "guardian/dsh-pocket-guardian.zip", "skills/**")
+        include("engine/auth/**", "guardian/dsh-pocket-guardian.zip", "skills/**", "licenses/**")
+    }
+    from(listOf("../../THIRD_PARTY_NOTICES.md", "../../packages/dsh_remote/LICENSE-ds-harness-remote")) {
+        into("licenses")
     }
     from("../../runtime/agent-host") {
         include("bin/**", "lib/**", "package.json", "LICENSE")

@@ -29,6 +29,13 @@ class PocketApplication : Application(), StandaloneChatHost {
 class MainActivity : NativeMainActivity() {
     private val promptOwner = Any()
 
+    internal fun attachPhonePrompts(control: PhoneControl) {
+        if (isDestroyed || isFinishing || !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return
+        if (PhoneControl.peek() !== control) return
+        control.prompts.attachActivity(promptOwner, this)
+        control.onAppVisibilityChanged(resumed = true)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         val source = intent
         LaunchStart.onActivityCreate(this)

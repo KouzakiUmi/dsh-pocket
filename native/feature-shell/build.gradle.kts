@@ -43,6 +43,7 @@ dependencies {
     implementation(project(":feature-agent"))
     implementation(project(":feature-ssh"))
     implementation(project(":feature-computer"))
+    implementation(project(":feature-relay"))
     api(libs.activity)
     implementation(libs.lifecycle.runtime)
     implementation(libs.lifecycle.viewmodel)

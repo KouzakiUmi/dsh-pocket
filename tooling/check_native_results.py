@@ -26,7 +26,8 @@ SUITES = {
         "core-noise": ("NoiseIkTest",),
         "core-qr": ("QrInputTest",),
         "feature-ssh": ("SshBookTest", "ManagedDshTest", "SshForwardTest", "SshLocalFixtureTest"),
-        "feature-computer": ("GatewayFixtureTest", "ComputerStoreTest", "ComputerConnectionTest"),
+        "feature-computer": ("GatewayFixtureTest", "ComputerStoreTest", "ComputerConnectionTest", "ComputerAgentCarrierTest"),
+        "feature-relay": ("RelayAccountTest", "RelayProtocolTest", "RelayTransportTest", "RelayCarrierTest"),
         "feature-chat": ("ChatMarkdownParserTest", "ChatComposerModelTest", "ChatRequestStateTest", "ChatTimelineModelTest", "ChatScreenStateTest", "ChatHomeShellModelTest", "ChatModelSheetLogicTest", "ChatImageRulesTest"),
         "feature-hive": ("HiveCanvasLayoutTest", "HiveRoomModelTest", "HiveWatchClientTest", "HiveSeatControlsTest", "HiveSeatClientTest"),
         "feature-shell": (
@@ -43,6 +44,7 @@ SUITES = {
         "core-design": ("DshThemeAndComponentsTest",),
         "feature-ssh": ("SshSettingsTest",),
         "feature-computer": ("ComputerSettingsTest",),
+        "feature-relay": ("RelaySettingsTest",),
         "feature-chat": (
             "ChatMarkdownTest", "ChatComposerTest", "ChatRequestCardTest", "ChatTimelineTest", "ChatScreenTest",
             "ChatHomeShellTest", "ChatModelSheetTest", "ChatImageInputTest", "WorkspaceManagerTest", "WorkspaceFolderPickerTest",

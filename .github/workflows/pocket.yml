@@ -84,6 +84,16 @@ jobs:
           dart test test/hive_watch_test.dart test/hive_test.dart test/room_test.dart test/agent_feeds_test.dart test/agent_transcript_test.dart test/agent_backend_ops_test.dart \
             test/session_watch_prepare_stream_test.dart test/watch_history_ownership_test.dart test/watch_generation_recovery_test.dart \
             test/host_request_forwarder_test.dart test/transcript_incremental_test.dart test/prompt_echo_test.dart test/messages_api_test.dart test/message_display_parts_test.dart
+      - name: Compare shared remote fixtures and session contracts
+        working-directory: packages/dsh_remote
+        run: |
+          dart pub get --enforce-lockfile
+          dart test --concurrency=2 test/protocol_test.dart test/binary_protocol_test.dart test/noise_test.dart \
+            test/device_pairing_test.dart test/device_pairing_flow_test.dart test/gateway_test.dart \
+            test/control_lease_test.dart test/control_recovery_protocol_test.dart test/relay_attach_test.dart \
+            test/relay_protocol_errors_test.dart test/webrtc_transport_test.dart test/remote_client_test.dart \
+            test/stream_transfer_test.dart test/workspace_upload_test.dart test/workspace_download_test.dart \
+            test/account_refresh_owner_test.dart test/account_cross_instance_logout_test.dart test/settings_response_replay_test.dart
       - name: Exercise chat, room and settings screens
         working-directory: app
         run: |
@@ -138,6 +148,11 @@ jobs:
             test/share/share_content_test.dart
             test/state/run_pulse_test.dart test/state/run_pulse_background_test.dart test/state/run_pulse_sampling_test.dart
             test/remote/ssh_recovery_ownership_test.dart test/remote/hosts_state_test.dart
+            test/remote/relay_account_storage_scope_test.dart test/remote/relay_login_origin_test.dart
+            test/remote/relay_cancellation_test.dart test/remote/relay_host_switch_ownership_test.dart
+            test/remote/pairing_test.dart test/remote/webrtc_peer_cleanup_test.dart
+            test/remote/ssh_auth_abort_test.dart test/remote/ssh_key_callback_lifetime_test.dart
+            test/remote/ssh_attach_form_test.dart test/remote/ssh_start_completion_test.dart
             test/desktop/computer_link_test.dart test/desktop/paired_computer_test.dart
             test/state/native_session_stats_test.dart test/state/native_session_provider_test.dart
             test/settings/native_session_section_test.dart test/settings/native_diagnostics_page_test.dart test/chat/native_activity_strip_test.dart
@@ -351,7 +366,7 @@ jobs:
           if [[ "${{ matrix.suite }}" == compose ]]; then
             ./gradlew --continue --max-workers=2 :core-design:connectedDebugAndroidTest \
               :core-platform:connectedDebugAndroidTest :feature-chat:connectedDebugAndroidTest \
-              :feature-ssh:connectedDebugAndroidTest :feature-computer:connectedDebugAndroidTest \
+              :feature-ssh:connectedDebugAndroidTest :feature-computer:connectedDebugAndroidTest :feature-relay:connectedDebugAndroidTest \
               :feature-hive:connectedDebugAndroidTest :feature-settings:connectedDebugAndroidTest \
               :feature-terminal:connectedDebugAndroidTest :feature-agent:connectedDebugAndroidTest
             python3 -I ../tooling/check_native_results.py device compose
