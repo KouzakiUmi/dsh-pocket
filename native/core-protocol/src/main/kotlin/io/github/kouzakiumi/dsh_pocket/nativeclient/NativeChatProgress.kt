@@ -1,5 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.nativeclient
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -24,7 +26,21 @@ data class NativeChatProgress(
     val turnStartedAt: Long? = null,
     val stepStartedAt: Long? = null,
     val retry: Int? = null,
+    val timeline: NativeTimelineProjection? = null,
 )
+
+/** Null projection means no seed yet. A projection with a null value explicitly cleared the tree.
+ * The immutable JSON is restricted to the Timeline plugin, never the entire session projection. */
+class NativeTimelineProjection(val asOfSeq: Int, val value: JsonObject?) {
+    internal companion object {
+        fun fromWire(seq: Int, raw: Any?): NativeTimelineProjection {
+            val view = (raw as? JSONObject)?.let {
+                runCatching { Json.parseToJsonElement(it.toString()) as? JsonObject }.getOrNull()
+            }
+            return NativeTimelineProjection(seq, view)
+        }
+    }
+}
 
 /** Each host event is a new edge, even if its value returns to the same state. */
 class NativeGoalActivation internal constructor(
@@ -59,6 +75,9 @@ internal class NativeProgressFold(private val base: SessionProjections) {
         todos = todos(jArr(base.values, "todos")),
         planActive = jBool(plan, "active") == true,
         planPending = jBool(plan, "pending") == true,
+        timeline = if (base.has("timeline")) NativeTimelineProjection.fromWire(
+            base.asOfSeq, base.values.opt("timeline"),
+        ) else null,
     )
         private set
 

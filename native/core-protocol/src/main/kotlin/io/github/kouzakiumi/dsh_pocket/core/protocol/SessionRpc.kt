@@ -6,6 +6,7 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.HostReadyEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.HostRequestCancelledEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.MuxStreamListener
 import io.github.kouzakiumi.dsh_pocket.nativeclient.MuxStreamOpener
+import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeTimelineProjection
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionProjections as WireProjections
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionHeader
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestionRequestedEvent
@@ -68,6 +69,9 @@ class SessionActions internal constructor(
     /** Timed questions from the Host's `userQuestions` projection that only accept a late reply. */
     private val continued = MutableStateFlow<List<ContinuedQuestion>>(emptyList())
     val continuedQuestions = continued.asStateFlow()
+    private val timelineProjection = MutableStateFlow<NativeTimelineProjection?>(null)
+    val timeline = timelineProjection.asStateFlow()
+    internal fun publishTimeline(value: NativeTimelineProjection?) { timelineProjection.value = value }
     internal fun publishContinued(values: List<ContinuedQuestion>) { continued.value = values }
 
     /** A first edit can hold a blocking question, never a timed tool wait or an approval. */
@@ -160,6 +164,12 @@ internal class SessionControls(
     private var controlRetryAttempt = 0
     private var controlHasBaseline = false
     private val controlCut = mutableMapOf<String, WireProjections>()
+    // Timeline owns its sequence. A newer change to another projection must not swallow its
+    // delta. Defer converting payloads for unrelated resident sessions until they are selected.
+    private class TimelineCut(val seq: Int, val raw: Any?) {
+        val projection by lazy { NativeTimelineProjection.fromWire(seq, raw) }
+    }
+    private val timelines = mutableMapOf<String, TimelineCut>()
     private val followProjections = mutableMapOf<String, WireProjections>()
     private val questionStreams = mutableMapOf<Closeable, PendingHostRequest>()
 
@@ -168,6 +178,7 @@ internal class SessionControls(
         active[session]?.let { return it }
         return SessionActions(session, this).also {
             active[session] = it
+            it.publishTimeline(timelines[session]?.projection)
             refresh(session)
             publishContinuedFor(session)
         }
@@ -186,6 +197,7 @@ internal class SessionControls(
         closeQuestionStreams { it.sessionId == session }
         if (!keepSnapshot) {
             controlCut.remove(session)
+            timelines.remove(session)
             followProjections.remove(session)
         }
         val previous = active.remove(session)
@@ -193,6 +205,7 @@ internal class SessionControls(
             running.filterValues { it === previous }.keys.forEach { it.cancel() }
             previous.publish(emptyList())
             previous.publishContinued(emptyList())
+            previous.publishTimeline(null)
         }
     }
 
@@ -221,6 +234,7 @@ internal class SessionControls(
         controlStream?.let { runCatching { it.close() } }
         controlStream = null
         controlCut.clear()
+        timelines.clear()
         followProjections.clear()
         controlHasBaseline = false
         closeQuestionStreams { true }
@@ -300,6 +314,12 @@ internal class SessionControls(
                                 }
                                 controlCut.clear()
                                 controlCut.putAll(next)
+                                timelines.clear()
+                                for ((id, block) in next) {
+                                    val cut = TimelineCut(block.asOfSeq, block.values.opt("timeline"))
+                                    timelines[id] = cut
+                                    active[id]?.publishTimeline(cut.projection)
+                                }
                                 controlHasBaseline = true
                                 active.keys.toList().forEach { publishContinuedFor(it) }
                             }
@@ -319,6 +339,12 @@ internal class SessionControls(
                                     listOf(name to map.opt("value"))
                                 }
                                 if (entries.isEmpty()) return
+                                val timeline = entries.lastOrNull { it.first == "timeline" }
+                                if (timeline != null && seq > (timelines[sessionId]?.seq ?: -1)) {
+                                    val cut = TimelineCut(seq, timeline.second)
+                                    timelines[sessionId] = cut
+                                    active[sessionId]?.publishTimeline(cut.projection)
+                                }
                                 var next = controlCut[sessionId] ?: WireProjections(-1, JSONObject(), null)
                                 for ((name, value) in entries) next = next.withValue(name, value, seq)
                                 controlCut[sessionId] = next
@@ -349,6 +375,7 @@ internal class SessionControls(
             controlStream = null
             previous?.let { runCatching { it.close() } }
             controlCut.clear()
+            timelines.clear()
             controlHasBaseline = false
             active.keys.toList().forEach { publishContinuedFor(it) }
             if (retry && sender != null && streamOpener === opener) scheduleControlRetryLocked(opener)
