@@ -514,6 +514,8 @@ void main() {
 
     testWidgets('no monospace anywhere in the form', (tester) async {
       await _open(tester, sampleBackend(), existing: CustomProvider.fromProfile(gateway));
+      expect(find.byType(TextField), findsNWidgets(3));
+      expect(find.text('保存'), findsOneWidget);
       await _type(tester, 'API Key', 'sk-visible');
       await tester.tap(find.byTooltip('显示'));
       await settle(tester);

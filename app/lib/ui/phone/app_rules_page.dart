@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
-import '../../state/android_features.dart';
 import '../../state/phone_state.dart';
 import '../common/app_dialog.dart';
 import '../common/app_sheet.dart';
@@ -13,7 +12,6 @@ import '../features/feature_kit.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
-import 'native_phone_app_rules_page.dart';
 import 'phone_widgets.dart';
 
 extension AppRuleText on AppRule {
@@ -54,15 +52,12 @@ List<String> listedPackages(PhoneState state) {
 }
 
 /// 应用名单: banks and payment apps are off limits by default, WeChat asks at
-/// every step. Loosening a rule first shows the risk. Android renders the
-/// same rules natively ([NativePhoneAppRulesPage]); other platforms keep this
-/// Flutter page.
+/// every step. Loosening a rule first shows the risk.
 class PhoneAppRulesPage extends ConsumerWidget {
   const PhoneAppRulesPage({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    if (ref.watch(operatingSystemProvider) == 'android') return const NativePhoneAppRulesPage();
     final l10n = context.l10n;
     final state = ref.watch(phoneProvider);
     final policies = state.policies;

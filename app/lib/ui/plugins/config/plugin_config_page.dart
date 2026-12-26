@@ -1,4 +1,4 @@
-// A plugin's configuration as a native page (docs/design/plugin-config.md):
+// A plugin's configuration page (docs/design/plugin-config.md):
 // every field its Config declares, drawn by the schema form engine. Live
 // fields take effect as they change; the others wait for 保存, which reloads
 // the plugin with progress, and a failed reload can be retried, put back or
@@ -15,7 +15,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../l10n/l10n.dart';
-import '../../../state/android_features.dart' show operatingSystemProvider;
 import '../../../state/engine_settings_state.dart';
 import '../../../state/plugin_config/plugin_config_state.dart';
 import '../../../state/plugins_state.dart';
@@ -40,7 +39,6 @@ import '../../web/web_target.dart';
 import '../seats/seat_links.dart' show seatWebOpenerProvider;
 import 'plugin_config_entries.dart' show pluginConfigNamedByBundle, pluginConfigTitle, retryPluginList;
 import 'plugin_config_layout.dart';
-import 'native_plugin_config_page.dart';
 import 'plugin_config_save_bar.dart';
 
 /// A plugin form's fields read and write [PluginConfigController].
@@ -158,7 +156,7 @@ class _PageFrame {
   int get hashCode => Object.hashAll(_key);
 }
 
-class PluginConfigPage extends ConsumerWidget {
+class PluginConfigPage extends ConsumerStatefulWidget {
   const PluginConfigPage({super.key, required this.ns, this.title});
 
   /// The plugin entry's profile id (its settings namespace).
@@ -166,24 +164,10 @@ class PluginConfigPage extends ConsumerWidget {
   final String? title;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final native = ref.watch(operatingSystemProvider) == 'android';
-    return native ? NativePluginConfigPage(ns: ns, title: title) : _FlutterPluginConfigPage(ns: ns, title: title);
-  }
+  ConsumerState<PluginConfigPage> createState() => _PluginConfigPageState();
 }
 
-/// The independent Flutter implementation for every non-Android platform.
-class _FlutterPluginConfigPage extends ConsumerStatefulWidget {
-  const _FlutterPluginConfigPage({super.key, required this.ns, this.title});
-
-  final String ns;
-  final String? title;
-
-  @override
-  ConsumerState<_FlutterPluginConfigPage> createState() => _FlutterPluginConfigPageState();
-}
-
-class _FlutterPluginConfigPageState extends ConsumerState<_FlutterPluginConfigPage> {
+class _PluginConfigPageState extends ConsumerState<PluginConfigPage> {
   final _search = TextEditingController();
   final _dirty = ValueNotifier(false);
   late final _guarded = Listenable.merge([_search, _dirty]);
@@ -540,8 +524,7 @@ class _FlutterPluginConfigPageState extends ConsumerState<_FlutterPluginConfigPa
   }
 }
 
-/// The Flutter card cache key, also used by the Android mirror's structural
-/// skeleton. Values and save progress deliberately do not invalidate it.
+/// Card cache key. Values and save progress deliberately do not invalidate it.
 List<Object?> pluginConfigGroupsCacheKey(
   String ns,
   PluginConfigLayout layout,

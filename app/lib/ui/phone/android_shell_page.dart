@@ -7,14 +7,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../phone/android_shell_channel.dart';
-import '../../state/android_features.dart' show operatingSystemProvider;
 import '../../state/phone_state.dart';
 import '../common/app_dialog.dart';
 import '../common/list_page_row.dart';
 import '../common/risk_notice.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
-import 'native_android_shell_page.dart';
 import 'phone_widgets.dart';
 
 String androidShellErrorText(L10n l10n, String code) => switch (code) {
@@ -45,31 +43,21 @@ String androidShellErrorText(L10n l10n, String code) => switch (code) {
 };
 
 /// Setup is separate from screen control; only its master switch gates enabling.
-/// Android renders [NativeAndroidShellPage]; other platforms keep the Flutter page.
-class AndroidShellPage extends ConsumerWidget {
+class AndroidShellPage extends ConsumerStatefulWidget {
   const AndroidShellPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
-      ? const NativeAndroidShellPage()
-      : const _FlutterAndroidShellPage();
+  ConsumerState<AndroidShellPage> createState() => _AndroidShellPageState();
 }
 
-/// The pairing/connection form stays a Flutter dialog on every platform.
+/// Collect the pairing or connection details in a dialog.
 Future<AndroidShellAdbInput?> showAndroidShellAdbInput(BuildContext context, {required bool pairing}) =>
     showAppDialog<AndroidShellAdbInput>(
       context: context,
       builder: (_) => _AdbInputDialog(pairing: pairing),
     );
 
-class _FlutterAndroidShellPage extends ConsumerStatefulWidget {
-  const _FlutterAndroidShellPage();
-
-  @override
-  ConsumerState<_FlutterAndroidShellPage> createState() => _FlutterAndroidShellPageState();
-}
-
-class _FlutterAndroidShellPageState extends ConsumerState<_FlutterAndroidShellPage> {
+class _AndroidShellPageState extends ConsumerState<AndroidShellPage> {
   static const _channel = AndroidShellChannel();
   static const _margin = EdgeInsets.fromLTRB(16, 12, 16, 12);
 

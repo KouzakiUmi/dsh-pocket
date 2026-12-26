@@ -20,8 +20,6 @@ import 'harness.dart' as harness;
 import 'harness.dart' show containerOf, settlePhone;
 import 'support.dart';
 
-// These regressions exercise the retained Flutter page and chat card. Android
-// native rendering has its own native_phone_skills_page_test.dart suite.
 Future<void> pumpPhone(
   WidgetTester tester,
   Widget home, {
@@ -331,6 +329,9 @@ void main() {
   testWidgets('the page: 从做过的事里学 on by default, a learned skill with its state, turning learning off', (tester) async {
     final native = FakePhoneNative()..skills['phone-wechat-voice'] = _skill(state: 'active', uses: 12);
     await pumpPhone(tester, const PhoneSkillsPage(), native: native);
+    expect(find.text('手机技能'), findsWidgets);
+    expect(find.byKey(const ValueKey('phone-skills-learn')), findsOneWidget);
+    expect(find.byKey(const ValueKey('phone-skills-import')), findsOneWidget);
     expect(find.text('从做过的事里学'), findsOneWidget);
     expect(find.text('微信发语音'), findsOneWidget);
     expect(find.text('常用 · 用了 12 次'), findsOneWidget);

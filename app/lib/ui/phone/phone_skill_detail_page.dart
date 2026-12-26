@@ -7,7 +7,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../phone/phone_channel.dart';
-import '../../state/android_features.dart';
 import '../../state/composer_insert.dart';
 import '../../state/phone_skills_state.dart';
 import '../../state/sessions_state.dart';
@@ -18,7 +17,6 @@ import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'phone_skill_chat.dart';
-import 'native_phone_skill_pages.dart';
 import 'phone_skill_script_page.dart';
 import 'phone_skills_page.dart';
 import 'phone_widgets.dart';
@@ -37,27 +35,16 @@ List<(String, String Function(PhoneSkillSections))> skillSections(BuildContext c
 
 /// One skill (§6.3): what it is, how it has gone, its five sections as DSH
 /// reads them; 改一改, 在对话里用, 恢复上一版, 删除.
-class PhoneSkillDetailPage extends ConsumerWidget {
+class PhoneSkillDetailPage extends ConsumerStatefulWidget {
   const PhoneSkillDetailPage({super.key, required this.name});
 
   final String name;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
-      ? NativePhoneSkillDetailPage(name: name)
-      : _FlutterPhoneSkillDetailPage(name: name);
+  ConsumerState<PhoneSkillDetailPage> createState() => _PhoneSkillDetailPageState();
 }
 
-class _FlutterPhoneSkillDetailPage extends ConsumerStatefulWidget {
-  const _FlutterPhoneSkillDetailPage({required this.name});
-
-  final String name;
-
-  @override
-  ConsumerState<_FlutterPhoneSkillDetailPage> createState() => _FlutterPhoneSkillDetailPageState();
-}
-
-class _FlutterPhoneSkillDetailPageState extends ConsumerState<_FlutterPhoneSkillDetailPage> {
+class _PhoneSkillDetailPageState extends ConsumerState<PhoneSkillDetailPage> {
   bool _restoring = false;
 
   @override
@@ -294,7 +281,7 @@ class _RecentDots extends StatelessWidget {
 /// 改一改 (§6.3): a skill's name, what it does, when to use it and its five
 /// sections, or a draft's five sections before it is accepted. Saving runs
 /// the same checks as a draft; a refusal says what to fix.
-class PhoneSkillEditPage extends ConsumerWidget {
+class PhoneSkillEditPage extends ConsumerStatefulWidget {
   const PhoneSkillEditPage.skill({super.key, required PhoneSkill this.skill}) : draft = null, onHandled = null;
 
   const PhoneSkillEditPage.draft({super.key, required PhoneSkillDraft this.draft, this.onHandled}) : skill = null;
@@ -304,23 +291,10 @@ class PhoneSkillEditPage extends ConsumerWidget {
   final VoidCallback? onHandled;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
-      ? NativePhoneSkillEditPage(key: ObjectKey(skill ?? draft), skill: skill, draft: draft, onHandled: onHandled)
-      : _FlutterPhoneSkillEditPage(skill: skill, draft: draft, onHandled: onHandled);
+  ConsumerState<PhoneSkillEditPage> createState() => _PhoneSkillEditPageState();
 }
 
-class _FlutterPhoneSkillEditPage extends ConsumerStatefulWidget {
-  const _FlutterPhoneSkillEditPage({this.skill, this.draft, this.onHandled});
-
-  final PhoneSkill? skill;
-  final PhoneSkillDraft? draft;
-  final VoidCallback? onHandled;
-
-  @override
-  ConsumerState<_FlutterPhoneSkillEditPage> createState() => _FlutterPhoneSkillEditPageState();
-}
-
-class _FlutterPhoneSkillEditPageState extends ConsumerState<_FlutterPhoneSkillEditPage> {
+class _PhoneSkillEditPageState extends ConsumerState<PhoneSkillEditPage> {
   late final PhoneSkillSections _from = widget.skill?.sections ?? widget.draft!.sections;
   late final _display = TextEditingController(text: widget.skill?.display ?? widget.draft!.display);
   late final _description = TextEditingController(text: widget.skill?.description ?? widget.draft!.description);
