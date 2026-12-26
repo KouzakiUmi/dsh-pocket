@@ -80,8 +80,7 @@ internal fun generationModels(plugins: List<MediaPlugin>): List<GenerationModel>
                 val data = byId[id] ?: continue
                 val kind = data.engineText("kind") ?: continue
                 if (caps != null && kind in caps && caps.engineBool(kind) != true) continue
-                val profile = data.engineText("profile")
-                if (profile != null && row.profile.isNotEmpty() && profile != row.profile) continue
+                if (!data.acceptsProfile(row.profile)) continue
                 val label = data.engineText("label") ?: continue
                 if (!modelId.matches(id) || label.isBlank() || label != label.trim() ||
                     label.length > 160 || label.encodeToByteArray().size > 160 ||

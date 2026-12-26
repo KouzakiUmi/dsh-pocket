@@ -76,7 +76,7 @@ internal enum class ShellPage(val engineNamespace: String? = null, val phone: Ph
                 "subagent-settings" -> Subagent
                 "agent-loop" -> AgentLoop
                 "shell-settings" -> Shell
-                "interface", "chat-text-size", "slim-mode" -> Interface
+                "interface", "general", "chat-text-size", "slim-mode" -> Interface
                 "all-features" -> Search
                 "notifications" -> Notifications
                 "performance" -> Performance
