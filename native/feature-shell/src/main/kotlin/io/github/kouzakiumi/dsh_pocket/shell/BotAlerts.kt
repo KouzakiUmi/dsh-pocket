@@ -100,6 +100,7 @@ internal class BotInbox {
     }
     fun last(id: String?) = id?.let { latest[it] }
     fun unread(id: String) = counts[id] ?: 0
+    val total get() = counts.values.sum()
     fun seen(id: String) { counts.remove(id) }
 }
 
@@ -112,6 +113,7 @@ internal class BotAlerts(
     private val strings: () -> L10n, private val prefs: () -> ShellNotificationPrefs,
 ) {
     val inbox = BotInbox()
+    val sessions = BotSessionIndex()
     val events = MutableSharedFlow<Pair<String, JsonObject>>()
     var connected by mutableStateOf(false)
         private set
@@ -132,6 +134,7 @@ internal class BotAlerts(
         if (value) viewing?.let(::seen)
     }
     fun retry() { generation++ }
+    suspend fun followSessions() = sessions.follow(client) { strings().locale.tag }
     fun seen(id: String) {
         inbox.seen(id)
         clear(id)
@@ -205,16 +208,19 @@ internal class BotAlerts(
             try {
                 val hello = client.hello()
                 if (hello["api"] != JsonPrimitive(1)) return
+                sessions.hello(hello)
                 found = true
                 client.events().collect { (type, data) ->
                     if (!client.current() || closed) throw CancellationException()
                     if (type == "hello") {
+                        sessions.hello(data)
                         connected = true
                         backoff = 1000L
                     }
                     events.emit(type to data)
                     when (type) {
                         "hello" -> sync(data)
+                        "revision" -> sessions.refresh(data)
                         "notice" -> {
                             val before = inbox.cursor
                             notice(data)
@@ -250,7 +256,7 @@ internal fun rememberBotAlerts(
     val active by rememberUpdatedState(current)
     val settings by rememberUpdatedState(prefs)
     val labels by rememberUpdatedState(strings)
-    val alerts = remember(login, publisher, profile) {
+    val alerts = remember(login, publisher, profile, carrier) {
         BotAlerts(BotClient(carrier) { active() }, login, profile, FlutterSharedPrefsStore(context),
             publisher, { labels }, { settings })
     }
@@ -266,6 +272,7 @@ internal fun rememberBotAlerts(
     }
     DisposableEffect(alerts) { onDispose { alerts.dispose() } }
     LaunchedEffect(alerts, prefs) { alerts.updatePrefs() }
+    LaunchedEffect(alerts) { alerts.followSessions() }
     LaunchedEffect(alerts, alerts.generation) { alerts.run() }
     LaunchedEffect(alerts, alerts.foreground, alerts.pendingOpen) {
         if (alerts.pendingOpen && alerts.foreground && current()) {

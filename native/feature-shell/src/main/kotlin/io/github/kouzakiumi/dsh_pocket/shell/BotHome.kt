@@ -107,9 +107,8 @@ internal fun BotHome(
                                 if (main) Text(s.botsMainTag, style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.primary)
                                 if (time != null) Text(time, style = MaterialTheme.typography.labelSmall)
-                                if (unread > 0) Badge(Modifier.semantics { contentDescription = s.botsUnreadCount(unread.toLong()) }) {
-                                    Text(unread.toString())
-                                }
+                                if (unread > 0) BotUnreadBadge(unread,
+                                    Modifier.semantics { contentDescription = s.botsUnreadCount(unread.toLong()) })
                             }
                         }, showChevron = false, enabled = !busy, onClick = { open(address) })
                 }
