@@ -1,9 +1,69 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import io.github.kouzakiumi.dsh_pocket.settings.CommunityMarketEntry
 import org.junit.Assert.*
 import org.junit.Test
 
 class ShellInboxTest {
+    @Test fun communityDropsUntrustedLinksAndKeepsThePromptAsAnUnsentDraft() {
+        val source = """
+            {
+              "schema":1,"revision":4,
+              "plugins":[{"name":"@org/useful"},{"name":"bad/package"},{"name":"https://example.org/run"}],
+              "prompts":[{"title":"Debug","prompt":"  Check this   \n\n"},{"title":"missing"}],
+              "groups":[{"title":"Blank"},{"title":"insecure","url":"javascript:void()"},
+                {"title":"bad QR","url":"https://example.org","qr":"http://example.org"},
+                {"title":"QQ","kind":"QQ","url":"https://example.org","copy":"123"},
+                {"title":"Account","qr":"handle"}],
+              "updates":[{"title":"old","date":"2025-12-01","url":"file:///tmp/private"},
+                {"title":"now","date":"2026-01-01T00:00:00Z"},{"title":"wrong","date":"yesterday"}]
+            }
+        """.trimIndent()
+        val feed = CommunityFeed.parse(source)
+        val plugin = feed.plugins.single().open()
+        assertEquals(ShellPage.Plugins, plugin.page)
+        assertEquals("@org/useful", plugin.plugin)
+        val draft = feed.prompts.single().draft()
+        assertEquals("Check this\n\n", draft.share?.text)
+        assertFalse(draft.voice)
+        val inbox = ShellInbox()
+        inbox.offer(draft)
+        assertTrue(inbox.awaitingSelection)
+        assertEquals(listOf("QQ", "Account"), feed.groups.map { it.title })
+        assertEquals("qq", feed.groups.first().kind)
+        assertEquals("https://example.org", feed.groups.first().qrData)
+        assertEquals("123", feed.groups.first().copy)
+        assertEquals("handle", feed.groups.last().qrData)
+        assertTrue(communityQr(checkNotNull(feed.groups.first().qrData)).width > 20)
+        assertEquals(listOf("now", "old"), feed.updates.map { it.title })
+        assertNull(feed.updates.last().url)
+    }
+
+    @Test fun communityRequiresTheOriginalSchemaAndLimitsIndividualSections() {
+        for (text in listOf("{}", "[]", """{"schema":2,"revision":0}""", """{"schema":1,"revision":"0"}""",
+            """{"schema":1,"revision":-1}""", """{"schema":1,"revision":1}""" + " ".repeat(COMMUNITY_MAX_BYTES))) {
+            assertTrue(runCatching { CommunityFeed.parse(text) }.isFailure)
+        }
+        val rows = (1..64).joinToString { """{"title":"row $it","prompt":"do $it","date":"2026-01-01"}""" }
+        val feed = CommunityFeed.parse("""{"schema":1,"revision":1,"prompts":[$rows],"updates":[$rows]}""")
+        assertEquals(50, feed.prompts.size)
+        assertEquals(8, feed.updates.size)
+    }
+
+    @Test fun communityResolvesOnlyKnownMarketPicksAndRanksRecentActivityBeforeLikes() {
+        val listings = ('a'..'g').map { CommunityMarketEntry(it.toString(), it.uppercase(), "summary") }
+        val picks = listOf("a", "unknown", "b", "c").map { CommunityPlugin(it, "note $it") }
+        val stats = parseCommunityStats("""
+            {"schema":1,"plugins":{"a":{"l":99},"b":{"d":5,"t":3},"c":{"d":2,"l":2,"t":3},
+                "d":{"d":4},"e":{"d":3},"f":{"d":1},"g":{"t":4}}}
+        """)
+        val matched = communityListings(picks, listings, stats)
+        assertEquals(listOf("C", "B", "A"), matched.map { it.title })
+        assertEquals("note c", matched.first().summary)
+        assertEquals(listOf("C", "B", "A", "D", "E"), communityListings(emptyList(), listings, stats).map { it.title })
+        assertEquals(listOf("A", "B", "C"), communityListings(picks, listings, emptyMap()).map { it.title })
+    }
+
     @Test fun linksOnlySelectKnownPages() {
         assertEquals(ShellPage.Settings, ShellPage.parse("dshgo://open/settings"))
         assertEquals(ShellPage.Interface, ShellPage.parse("dshgo://open/chat-text-size"))
@@ -19,6 +79,11 @@ class ShellInboxTest {
         assertEquals(ShellPage.Providers, ShellPage.parse("dshgo://open/models"))
         assertEquals(ShellPage.Remote, ShellPage.parse("dshgo://open/remote"))
         assertEquals(ShellPage.Notifications, ShellPage.parse("dshgo://open/notifications"))
+        assertEquals(ShellPage.Community, ShellPage.parse("dshgo://open/community"))
+        assertEquals(ShellPage.Forum, ShellPage.parse("dshgo://open/forum"))
+        assertTrue(ShellPage.Community.communityDestination)
+        assertTrue(ShellPage.Forum.communityDestination)
+        assertFalse(ShellPage.Community.availableBeforeLogin)
         assertEquals(ShellPage.Diagnostics, ShellPage.parse("dshgo://open/diagnostics"))
         assertEquals(ShellPage.Wallpaper, ShellPage.parse("dshgo://open/wallpaper"))
         assertEquals(ShellPage.LaunchScreen, ShellPage.parse("dshgo://open/launch-screen"))

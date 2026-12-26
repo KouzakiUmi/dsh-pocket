@@ -15,7 +15,7 @@ internal enum class SettingsGroup(val hue: Int, val links: List<Pair<ShellPage, 
         Performance to 0xe03b, Background to 0xe0c2, SystemAccess to 0xe085, Privacy to 0xe081,
     )),
     Hosts(6, listOf(Engine to 0xe077, Remote to 0xe07b, EngineSettings to 0xe03b)),
-    Help(7, listOf(Forum to 0xe0d6, Diagnostics to 0xe0b1, About to 0xe062));
+    Help(7, listOf(Community to 0xe0d6, Diagnostics to 0xe0b1, About to 0xe062));
 
     fun title(s: L10n): String = when (this) {
         Ai -> s.hubGroupAi
@@ -39,11 +39,11 @@ internal data class SettingsAvailability(
     }
 
     fun visibleLinks(group: SettingsGroup) = group.links.filter { (page, _) ->
-        supported(page) && !(simple && page == Forum)
+        supported(page) && !(simple && page.communityDestination)
     }
 
     // A hidden community search result explains where to bring it back.
-    fun destination(page: ShellPage) = if (simple && page == Forum) Interface else page
+    fun destination(page: ShellPage) = if (simple && page.communityDestination) Interface else page
 }
 
 internal fun settingsSuggestions(s: L10n) = listOf(
@@ -68,7 +68,7 @@ private fun ShellPage.path(s: L10n): String {
     return listOfNotNull(
         s.commonSettings, group?.title(s), parent?.title(s),
         when (this) {
-            Language, ChatTextSize, Agents, Forum, Theme -> null
+            Language, ChatTextSize, Agents, Community, Theme -> null
             else -> title(s)
         },
     ).joinToString(" › ")
@@ -112,7 +112,7 @@ private fun searchWords(title: String, path: String, keywords: String) = NativeS
 internal fun settingsSearchIndex(strings: L10n, availability: SettingsAvailability): NativeSettingsSearchIndex {
     val locales = L10nLocale.entries.map { L10n.of(it) }
     val pages = ShellPage.entries.filter(availability::supported).map { target ->
-        val feature = target == Workspaces || target == Schedules
+        val feature = target == Workspaces || target == Schedules || target == Forum
         val words = locales.map { labels ->
             searchWords(target.title(labels), target.path(labels) + " " + target.name, target.keywords(labels))
         }

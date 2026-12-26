@@ -34,7 +34,7 @@ import kotlin.math.roundToInt
 internal val devicePages = setOf(
     ShellPage.Interface, ShellPage.Notifications, ShellPage.Performance, ShellPage.Background,
     ShellPage.SystemAccess, ShellPage.Privacy, ShellPage.Diagnostics, ShellPage.About, ShellPage.Licenses, ShellPage.Search,
-    ShellPage.Forum, ShellPage.Appearance, ShellPage.Wallpaper, ShellPage.LaunchScreen, ShellPage.Launcher,
+    ShellPage.Community, ShellPage.Forum, ShellPage.Appearance, ShellPage.Wallpaper, ShellPage.LaunchScreen, ShellPage.Launcher,
 )
 
 internal fun ShellPage.title(s: L10n): String = when (this) {
@@ -72,7 +72,8 @@ internal fun ShellPage.title(s: L10n): String = when (this) {
     ShellPage.SystemAccess -> s.accessPageTitle
     ShellPage.Privacy -> s.hubPrivacy
     ShellPage.Diagnostics -> s.phoneEngineDiagnostics
-    ShellPage.Forum -> s.hubSettingsCommunity
+    ShellPage.Community -> s.hubSettingsCommunity
+    ShellPage.Forum -> s.catalogForum
     ShellPage.SharedLinks -> s.remoteHostedMyLinks
     ShellPage.Wallpaper -> s.wallpaperTitle
     ShellPage.LaunchScreen -> s.launchScreenTitle
@@ -83,7 +84,8 @@ internal fun ShellPage.title(s: L10n): String = when (this) {
 }
 
 internal fun ShellPage.keywords(s: L10n): String = when (this) {
-    ShellPage.Interface -> "${s.searchKwInterface},${s.hubHardwareEnterSends},${s.hubSettingsVisualReplies},${s.slimTitle},${s.searchKwSlimMode}"
+    ShellPage.Interface -> "${s.searchKwInterface},${s.hubHardwareEnterSends},${s.hubSettingsVisualReplies}," +
+        "${s.slimTitle},${s.searchKwSlimMode},${s.hubQuickPanel},${s.hubQuickPanelSwipe},${s.searchKwQuickPanel}"
     ShellPage.Appearance -> "${s.searchKwTheme},${s.hubSettingsUiFont},${s.hubSettingsMonoFont},${s.shellAccentColor}"
     ShellPage.ChatTextSize -> "${s.searchKwTextSize},${s.searchSuggestTextSize}"
     ShellPage.Language -> "${s.searchKwLanguage},${s.engineLanguageTitle}"
@@ -107,7 +109,8 @@ internal fun ShellPage.keywords(s: L10n): String = when (this) {
     ShellPage.SystemAccess -> s.searchKwSystemAccess
     ShellPage.Privacy -> s.searchKwPrivacy
     ShellPage.Diagnostics -> "${s.searchKwDiagnostics},${s.phoneEngineLogs},${s.systemImeTitle},${s.phoneDiagnosticsExport}"
-    ShellPage.Forum -> "${s.searchKwCommunity},${s.catalogForum},${s.catalogForumSummary}"
+    ShellPage.Community -> "${s.searchKwCommunity},${s.catalogCommunitySummary}"
+    ShellPage.Forum -> s.catalogForumSummary
     ShellPage.SharedLinks -> "${s.searchKwSharedLinks},${s.stateShareCode}"
     ShellPage.Wallpaper -> s.searchKwWallpaper
     ShellPage.LaunchScreen -> s.searchKwLaunchScreen
@@ -129,15 +132,15 @@ internal fun DeviceSettingsLinks(strings: L10n, device: DeviceSettingsHost?, sim
     DshSettingsSection(title = strings.commonSettings) {
         DshSettingsRow(strings.voiceSettingsTitle, onClick = { navigate(ShellPage.Voice) })
         for (page in devicePages) {
-            if (page in setOf(ShellPage.Search, ShellPage.Licenses, ShellPage.Forum,
+            if (page in setOf(ShellPage.Search, ShellPage.Licenses, ShellPage.Community, ShellPage.Forum,
                 ShellPage.Appearance, ShellPage.Wallpaper, ShellPage.LaunchScreen, ShellPage.Launcher)) continue
             if ((page == ShellPage.Background || page == ShellPage.Diagnostics) && device == null) continue
             DshSettingsRow(page.title(strings), Modifier.testTag("settings-${page.name}"), onClick = { navigate(page) })
         }
     }
     DshSettingsSection(title = strings.catalogCommunitySharingSection) {
-        if (!simple) DshSettingsRow(strings.catalogForum, subtitle = strings.catalogForumSummary,
-            onClick = { navigate(ShellPage.Forum) })
+        if (!simple) DshSettingsRow(strings.catalogCommunity, subtitle = strings.catalogCommunitySummary,
+            onClick = { navigate(ShellPage.Community) })
         DshSettingsRow(strings.remoteHostedMyLinks, subtitle = strings.stateShareCode,
             onClick = { navigate(ShellPage.SharedLinks) })
     }

@@ -36,6 +36,42 @@ class ManagedEngineTest {
     private val app get() = RuntimeEnvironment.getApplication()
     private val url = "http://127.0.0.1:2323"
 
+    @Test fun communityReadsTheShippedFeedAndPreservesNewerFlutterCacheAcrossOfflineStarts(): Unit = runBlocking {
+        val prefs = FlutterSharedPrefsStore(app)
+        val bundle = app.assets.open("community.json").bufferedReader().use { it.readText() }
+        val shipped = CommunityFeed.parse(bundle)
+        assertTrue(shipped.prompts.isNotEmpty())
+        assertTrue(shipped.plugins.isNotEmpty())
+        assertTrue(shipped.groups.isEmpty())
+        var now = 200000000L
+        val attempted = mutableListOf<String>()
+        var rev = 6L
+        val source = CommunityStore(prefs, { bundle }, now = { now }, fetch = { url ->
+            attempted += url
+            if (url.contains("raw.githubusercontent.com")) "broken"
+            else """{"schema":1,"revision":$rev}"""
+        })
+        assertEquals(shipped, source.cached())
+        assertEquals(6L, source.refresh(shipped)?.revision)
+        assertEquals(2, attempted.size)
+        assertEquals("jsdelivr", prefs.string("community.source"))
+        assertEquals(now, prefs.long("community.fetchedAt"))
+        val fromCache = checkNotNull(source.cached())
+        assertEquals(6L, fromCache.revision)
+        now += 6 * 60 * 60 * 1000 - 1
+        assertEquals(fromCache, source.refresh(fromCache))
+        assertEquals(2, attempted.size)
+        rev = 4
+        now++
+        assertEquals(fromCache, source.refresh(fromCache))
+        assertEquals(3, attempted.size)
+        assertTrue(attempted.last().contains("cdn.jsdelivr.net"))
+        val offline = CommunityStore(prefs, { bundle }, fetch = { error("offline") })
+        assertEquals(fromCache, offline.refresh(offline.cached(), force = true))
+        prefs.putString("community.feed", "broken")
+        assertEquals(shipped, offline.cached())
+    }
+
     @Test fun settingsEditorsPreserveFlutterTextScaleAndRecentSearchStorage() {
         val store = FlutterSharedPrefsStore(app)
         assertTrue(store.putDouble("chat_text_scale", 17.5 / 16))
