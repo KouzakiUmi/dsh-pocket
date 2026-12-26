@@ -1,17 +1,27 @@
 # DSH Pocket Android 原生重构交接 · 2026-12-26
 
-## 2026-12-26 收尾状态
+## 2.3.23 发布复核 · room/q9g3o
 
-- 远端 `origin/main = c41218e7` 已发布 `v2.3.22+12260103`；发布链 CI [51818467768](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/51818467768) 的 `verify`、`build`、`settings-ui`、`sign`、`release`、`delta`、`metadata` 全部成功。
-- 本地 `main` 的恢复流程集成落点为 `5745d2d0`。本轮在 `05479331` 的定时提问基础上补齐回前台后的审批隔离和回归接线。此前在 `c41218e7` 之上完成 CLI 身份修复（`08f333f9`）、设置行禁用语义与自动审批重试（`8df1e1e6`）、原生 binding 与提问续答闭环（`24ed4928`、`0467c316`）以及永久拒绝/绑定边界补修（`544f8839`）。尚未推送，相关验证**待 CI**；本次收尾不授权推送、发布或安装。
-- 主聊天原生读取、历史超大消息分片、`workspace/not-found` 时一次默认目录回退、Kiro 取消下载清理均已落地；分别见根目录[发布说明](../../RELEASE_NOTES.md)中的已发布条目，以及 `cc4eac04`、`f4e7d0a9`、`0a90f9fc`、`da835b0f`。
-- 下方续接记录及“上一轮交接快照”保留当时的调查、授权范围和行踪证据；其中 CI 进行中、渠道增量未集成、workspace 回退尚缺等描述均为历史状态，不能当作当前待办。当前仍未完成的生产门禁以[审批与后台核对表](android-native-approval-audit.md)和文末接续清单为准。
+[正式版 v2.3.23+12261045](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.23%2B12261045) 与本轮发布时的远端 `main` 均指向 `8245d304`。本次保留 Flutter 正式入口和既有聊天读取资格。独立原生壳仍是验证入口。下方分阶段记录中的版本、验证状态和推送授权只描述当时的操作。
+
+- [候选验证 51883051259](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/51883051259) 通过 Android 集成、旧界面、Compose 和 verify 四个作业。Node 通过 533 个测试，Android 11 模拟器完成 129 个 Compose 用例，Flutter 主套件通过 3,484 个、跳过 5 个。
+- [正式发布 51885572612](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/51885572612) 的两组设备测试、verify、构建、签名、发布、metadata 和 delta 均成功。独立的 android-tests 仅在候选分支运行，已在相同提交通过。
+- [发布说明](../../RELEASE_NOTES.md) 与 GitHub Release 正文一致。正式 APK 为 `dsh-pocket-2.3.23-arm64.apk`，签名作业、发布资产与更新清单的 SHA-256 均为 `3009ee5541567c4cab28ef754f971badd29941968787b1624a0fcfb6d52aa51a`。两份增量补丁分别对应 2.3.22 和 2.3.21 的正式包。
+- 手机只做轻量检查，重型验证交给 CI。未在手机安装 APK，也未使用真实模型账号验证第三方服务行为。所有本轮临时本地分支和工作树均已清理，参考树及既有 `ukffv` 工作树保留。
+
+| 工作 | 来源和主线落点 |
+| --- | --- |
+| 正式宿主保活与通知 | 短笛 `e98028e2` 经 `b64dc499` 接入本机和远端服务。蓝山 `aaceed5e` 经 `c94d0973` 接入 ChatNotifier。共用策略位于 [core-platform](../../native/core-platform)，独立壳仍需接入服务及系统通知 |
+| CI 失败修复 | 瑰夏 `5736f2ca` 修正双题草稿夹具。短笛 `633c20f9`、蓝山 `7a1cc4d1` 经 `98daca00` 修正禁用控件触摸与审批等待。瑰夏 `3d167bb8` 恢复通知的结束序号、轮次和来源会话，原先失败的六条通知回归已通过 |
+| Agent 身份 | 短笛 `91c5ed06` 与蓝山 `050d3d7a` 的回归经 `9fcddc02`、`a9eaa2d6` 合入。瑰夏 `8245d304` 将身份过滤接入 Agent Host 和 Bridge 两份启动、直连与网关路径，核对打包清单和回环结果。升级时须重启已有进程并更新远端宿主 |
+
+下一步按[审批与后台核对表](android-native-approval-audit.md)接入独立壳的后台服务、通知撤回与重连，继续真机锁屏和覆盖安装验收。避免并行启动两个会话读取者。
 
 ## 两轮集成复核 · room/q9g3o
 
 本地 `main` 的补修提交为 `05a213fc`。此前续答只比对会话、调用编号和题目内容。撤回再投或重连后，即使内容完全相同，新卡片也必须重新选择。现在仅在同一连接中持续存在且内容不变的题目复用卡片，提交时和发出请求前均核对投递身份。正常刷新保留选择。
 
-`SessionInteractionTest` 覆盖正常刷新、撤回重投、新连接下拒绝旧答复和新卡片成功提交，`ChatRequestCardTest` 覆盖重投后清空旧选择。已核对两轮共七个原生测试类及九份 Dart 套件的 CI 接线。手机只做轻量检查，重型验证交给 CI。编译和运行结果**待 CI 验证**。
+`SessionInteractionTest` 覆盖正常刷新、撤回重投、新连接下拒绝旧答复和新卡片成功提交，`ChatRequestCardTest` 覆盖重投后清空旧选择。已核对两轮共七个原生测试类及九份 Dart 套件的 CI 接线。手机只做轻量检查，重型验证交给 CI。该批回归已在 2.3.23 候选 CI 通过。
 
 ## 2026-12-26 审批恢复与通知回归 · room/q9g3o
 
@@ -24,9 +34,9 @@
 | 短笛 `7179e909` | 经 `b11f6af0` 合入 [NativeChatDeviceTest](../../native/smoke/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/smoke/NativeChatDeviceTest.kt)。模拟主机拒绝、手动处理和回前台重投，核对新旧客户端、定时提问认领、撤销授权后的手动审批 |
 | 蓝山 `c7b80aea` | 经 `5745d2d0` 合入 [Pocket CI](../../.github/workflows/pocket.yml)。后台暂停用例进入会话清单，后台联网提示单独运行行为用例，保留缺少基准图的 golden 组供独立验收 |
 
-手机只做轻量检查，重型验证交给 CI。已检查提交祖先、工作树、CI 脚本语法、九份 Dart 套件的路径及直接本地导入、三份原生测试的报告清单、界面标签和 `git diff --check`。运行结果**待 CI 验证**。本轮三个临时分支和工作树已清理。保留参考基线、原有未跟踪文件及两个历史 `ukffv` 工作树。
+手机只做轻量检查，重型验证交给 CI。已检查提交祖先、工作树、CI 脚本语法、九份 Dart 套件的路径及直接本地导入、三份原生测试的报告清单、界面标签和 `git diff --check`。该批回归经修正后在 2.3.23 候选 CI 通过。本轮三个临时分支和工作树已清理。保留参考基线、原有未跟踪文件及两个历史 `ukffv` 工作树。
 
-正式应用和版本号未改，未推送、发布或安装。独立壳退后台仍会停止订阅。下一步按[核对表](android-native-approval-audit.md)接入已有的后台工作信号和系统通知，验收锁屏、撤回及恢复时的去重。
+此阶段未改正式应用和版本号，后续发布见文首。独立壳退后台仍会停止订阅。下一步按[核对表](android-native-approval-audit.md)接入已有的后台工作信号和系统通知，验收锁屏、撤回及恢复时的去重。
 
 ## 2026-12-26 前台定时提问 · room/q9g3o
 
@@ -40,9 +50,9 @@
 
 整体验收时，瑰夏在 `05479331` 补齐等待转续答的交接。主机先发 `continued` 时，客户端立即释放同一会话、同一调用的等待，迟到的原答复拒绝不会恢复旧卡片。续答发送前再次核对题目和选项，防止同一调用换题后误发旧答案。主机返回 `false` 时，界面显示提交失败并保留当前卡片的选择。`SessionInteractionTest` 覆盖事件顺序与换题，`NativeChatDeviceTest` 覆盖等待、续答和失败提示。
 
-手机只做轻量检查，重型验证交给 CI。`git diff --check`、回调与测试标签、[CI 报告清单](../../tooling/check_native_results.py) 已核对。`SessionInteractionTest`、`ChatRequestStateTest` 和设备用例 `ChatRequestCardTest`、`ChatScreenTest`、`NativeChatDeviceTest` **待 CI 验证**。已清理本轮三个临时工作树和分支，保留旧 `ukffv` 工作树、参考基线及原有未跟踪文件。
+手机只做轻量检查，重型验证交给 CI。`git diff --check`、回调与测试标签、[CI 报告清单](../../tooling/check_native_results.py) 已核对。`SessionInteractionTest`、`ChatRequestStateTest` 和设备用例 `ChatRequestCardTest`、`ChatScreenTest`、`NativeChatDeviceTest` 已在 2.3.23 候选 CI 通过。已清理本轮三个临时工作树和分支，保留旧 `ukffv` 工作树、参考基线及原有未跟踪文件。
 
-正式应用入口和 Dart 宿主请求路径未改，版本仍为 `2.3.22+1`。本轮未推送、发布或安装。后续优先核对后台审批保活、通知抑制和回前台重投，详见[审批与后台核对表](android-native-approval-audit.md)。
+此阶段基线为 `2.3.22+1`，保留正式应用入口和 Dart 宿主请求路径。后续优先核对后台审批保活、通知抑制和回前台重投，详见[审批与后台核对表](android-native-approval-audit.md)。
 
 ## 2026-12-26 续接记录 · room/2n8yv
 
