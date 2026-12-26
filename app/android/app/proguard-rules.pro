@@ -19,6 +19,8 @@
 # ONNX JNI looks up exception/value classes and constructors by their original names.
 # Without these, an inference error aborts the process instead of throwing OrtException.
 -keep class ai.onnxruntime.** { *; }
+# Sherpa's JNI looks up the nested recognizer configuration and result members by name.
+-keep class com.k2fsa.sherpa.onnx.** { *; }
 
 # Bouncy Castle is only called directly (the ADB certificate in phone.background,
 # libadb's pairing cipher) and no BC provider is registered, so R8 keeps what those
