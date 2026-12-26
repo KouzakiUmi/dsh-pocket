@@ -100,28 +100,89 @@ data class ChatFileChange(
     val hunks: List<ChatFileHunk> = emptyList(),
 )
 
-/** Extract only declared files and successful structured tool changes on demand. */
+private fun workspaceRoot(cwd: String?) =
+    cwd?.trimEnd('/')?.takeIf { it.startsWith('/') && validWorkspaceFilePath(it.drop(1)) }
+
+private fun relativeWorkspaceFile(path: String, root: String?): String? {
+    if (path.length > 4096) return null
+    val name = if (path.startsWith('/')) {
+        if (root == null || !path.startsWith("$root/")) return null
+        path.substring(root.length + 1)
+    } else path.removePrefix("./")
+    return name.takeIf { validWorkspaceFilePath(it) && ':' !in it.substringBefore('/') && !it.startsWith("~/") }
+}
+
+private const val MEDIA_KEY = "dsh-go/media"
+
+private fun Any?.field(key: String): Any? = when (this) {
+    is JSONObject -> opt(key)
+    is Map<*, *> -> get(key)
+    else -> null
+}
+
+internal data class ChatMediaResult(
+    val video: Boolean,
+    val status: ToolStatus,
+    val files: List<String>,
+    val error: String? = null,
+)
+
+/** A successful tool call may only have queued a job. Never follow a URL, poster or prompt. */
+internal fun chatMediaResult(tool: ToolChatItem, cwd: String?): ChatMediaResult? {
+    val media = tool.meta.field(MEDIA_KEY) ?: return null
+    val version = media.field("v")
+    if (version != null && (version as? Number)?.toDouble() != 1.0) return null
+    val kind = media.field("kind")
+    val status = when (media.field("status")) {
+        "running" -> ToolStatus.RUNNING
+        "failed" -> ToolStatus.FAILED
+        "done", null -> ToolStatus.SUCCEEDED
+        else -> return null
+    }
+    if (tool.status != ToolStatus.SUCCEEDED && !(tool.status == ToolStatus.FAILED && status == ToolStatus.FAILED)) return null
+    if (status != ToolStatus.SUCCEEDED) {
+        if (kind != "image" && kind != "video") return null
+        val error = media.field("error")
+        val code = error.field("code") as? String
+        return ChatMediaResult(kind == "video", status, emptyList(),
+            if (code == "policy" && error.field("text") == "output") "policy-output" else code)
+    }
+    val items = when (val raw = media.field("items")) {
+        is JSONArray -> List(minOf(raw.length(), MAX_FILE_ROWS)) { raw.opt(it) }
+        is List<*> -> raw.take(MAX_FILE_ROWS)
+        else -> return null
+    }
+    val root = workspaceRoot(cwd)
+    val files = items.mapNotNull { item ->
+        val path = item.field("path") as? String ?: return@mapNotNull null
+        relativeWorkspaceFile(path, root)?.takeIf { it.mediaKind() != null }
+    }.distinct()
+    val first = files.firstOrNull() ?: return null
+    return ChatMediaResult(first.mediaKind() == "video", status, files)
+}
+
+private fun String.mediaKind() = when (substringAfterLast('.', "").lowercase()) {
+    "jpg", "jpeg", "gif", "png", "webp", "bmp", "heif", "heic", "avif" -> "image"
+    "mp4", "m4v", "mov", "3gp", "mkv", "webm" -> "video"
+    else -> null
+}
+
+/** Extract only declared files and successful structured tool results on demand. */
 fun chatWorkspaceFiles(frame: NativeChatFrame): List<String> {
     if (frame.phase != NativeChatFrame.Phase.READY && frame.phase != NativeChatFrame.Phase.PAUSED) return emptyList()
     return chatWorkspaceFiles(frame.items, frame.cwd, frame.presentedFiles)
 }
 
 internal fun chatWorkspaceFiles(items: List<ChatItem>, cwd: String?, presented: List<String>): List<String> {
-    val root = cwd?.trimEnd('/')?.takeIf { it.startsWith('/') && validWorkspaceFilePath(it.drop(1)) }
-    fun relative(path: String): String? {
-        if (path.length > 4096) return null
-        val name = if (path.startsWith('/')) {
-            if (root == null || !path.startsWith("$root/")) return null
-            path.substring(root.length + 1)
-        } else path.removePrefix("./")
-        return name.takeIf { validWorkspaceFilePath(it) && ':' !in it.substringBefore('/') && !it.startsWith("~/") }
-    }
-
+    val root = workspaceRoot(cwd)
+    fun relative(path: String) = relativeWorkspaceFile(path, root)
     val latest = linkedMapOf<String, Boolean>()
     val tools = items.asReversed().asSequence().filterIsInstance<ToolChatItem>()
-        .filter { it.status == ToolStatus.SUCCEEDED && (it.name == "present" || it.name in FILE_TOOLS) }
+        .filter { it.status == ToolStatus.SUCCEEDED &&
+            (it.name == "present" || it.name in FILE_TOOLS || it.meta.field(MEDIA_KEY) != null) }
     for (tool in tools.take(64)) {
         if (latest.size >= 64) break
+        chatMediaResult(tool, cwd)?.files?.forEach { latest.putIfAbsent(it, true) }
         if (tool.name == "present") {
             val files = tool.arguments.toJsonObjectOrNull()?.optJSONArray("files") ?: continue
             for (index in 0 until minOf(files.length(), 64)) {

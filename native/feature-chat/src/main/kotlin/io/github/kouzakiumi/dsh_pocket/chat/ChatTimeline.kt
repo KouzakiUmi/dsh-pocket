@@ -84,6 +84,8 @@ fun ChatTimeline(
     replyActions: (@Composable (AssistantChatItem) -> Unit)? = null,
     visualOwner: AssistantChatItem? = null,
     onVisualDraft: ((String) -> Unit)? = null,
+    workspaceCwd: String? = null,
+    onWorkspaceFile: ((String) -> Unit)? = null,
 ) {
     var previousKeys by remember { mutableStateOf(emptyList<String>()) }
     val keys = remember(items) { chatTimelineKeys(items, previousKeys) }
@@ -163,6 +165,8 @@ fun ChatTimeline(
                     onTool = onTool,
                     onNotice = onNotice,
                     onFileChange = onFileChange,
+                    workspaceCwd = workspaceCwd,
+                    onWorkspaceFile = onWorkspaceFile,
                     onImageAttachment = onImageAttachment,
                     onFileAttachment = onFileAttachment,
                     loadImage = loadImage,

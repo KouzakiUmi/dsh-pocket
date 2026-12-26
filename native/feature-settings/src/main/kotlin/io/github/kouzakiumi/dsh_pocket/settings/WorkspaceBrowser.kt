@@ -39,8 +39,19 @@ fun WorkspaceBrowser(
     onBack: () -> Unit,
     renderMarkdown: (@Composable (String) -> Unit)?,
     sessionFiles: (() -> List<String>)? = null,
+    initialFile: String? = null,
 ) {
-    BrowserForLogin(WorkspaceFileOwner(carrier, sessionId), strings, onBack, renderMarkdown, sessionFiles)
+    val owner = WorkspaceFileOwner(carrier, sessionId)
+    if (initialFile != null) {
+        val original = remember(initialFile) { owner }
+        if (original != owner || !validWorkspaceFilePath(initialFile) || ':' in initialFile.substringBefore('/') ||
+            initialFile.startsWith("~/") || workspaceFileKind(initialFile) !in setOf(WorkspaceFileKind.Image, WorkspaceFileKind.Video)
+        ) {
+            LaunchedEffect(owner, initialFile) { onBack() }
+            return
+        }
+    }
+    BrowserForLogin(owner, strings, onBack, renderMarkdown, sessionFiles, initialFile)
 }
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -51,12 +62,17 @@ private fun BrowserForLogin(
     onBack: () -> Unit,
     renderMarkdown: (@Composable (String) -> Unit)?,
     sessionFiles: (() -> List<String>)?,
+    initialFile: String?,
 ) {
-    key(owner) {
+    key(owner, initialFile) {
         val carrier = owner.carrier
         val sessionId = owner.sessionId
         val reader = remember { WorkspaceReader(carrier, sessionId) }
-        val state = remember { WorkspaceFileState() }
+        val state = remember {
+            WorkspaceFileState().apply {
+                if (initialFile != null) open(request, WorkspaceFileEntry(initialFile, directory = false, bytes = null))
+            }
+        }
         val request = state.request
         val target = request.location
         val focus = LocalFocusManager.current
@@ -66,7 +82,7 @@ private fun BrowserForLogin(
         fun up() {
             if (current()) {
                 focus.clearFocus()
-                state.up(request, onBack)
+                if (target.path == initialFile) onBack() else state.up(request, onBack)
             }
         }
         fun openEntry(entry: WorkspaceFileEntry) {
