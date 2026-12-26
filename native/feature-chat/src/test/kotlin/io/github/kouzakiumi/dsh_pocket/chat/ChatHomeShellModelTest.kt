@@ -211,5 +211,7 @@ class ChatHomeShellModelTest {
         assertTrue(chatHomeSidebarFits(920f, 480f))
         assertTrue(!chatHomeSidebarFits(919f, 800f))
         assertTrue(!chatHomeSidebarFits(1000f, 479f))
+        assertTrue(!chatHomeSidebarFits(1280f, 800f, detailOpen = true))
+        assertTrue(chatHomeSidebarFits(1340f, 800f, detailOpen = true))
     }
 }

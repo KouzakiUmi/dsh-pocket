@@ -39,38 +39,56 @@ fun JobsPage(
     onBack: () -> Unit,
     current: () -> Boolean,
 ) {
-    key(PresetOwnerKey(carrier), sessionId) {
-        val owner by rememberUpdatedState(current)
-        val host = remember { PresetHost(carrier) { owner() } }
-        val client = remember { JobsClient(host, sessionId) }
-        DisposableEffect(host) { onDispose { host.retire() } }
+    val state = rememberSessionJobs(carrier, sessionId, strings, current)
+    SessionJobsTab(state, strings, onBack)
+}
+
+/** The optional detail tab and the full list share one job/list stream. */
+class SessionJobs internal constructor(internal val client: JobsClient, internal val host: PresetHost) {
+    internal var rows by mutableStateOf<List<BackgroundJob>?>(null)
+    internal var error by mutableStateOf<String?>(null)
+    internal var attempt by mutableIntStateOf(0)
+    val count: Int get() = rows?.size ?: 0
+}
+
+@Composable
+fun rememberSessionJobs(
+    carrier: DshCarrier, sessionId: String, strings: L10n, current: () -> Boolean,
+): SessionJobs = key(PresetOwnerKey(carrier), sessionId) {
+    val owner by rememberUpdatedState(current)
+    val host = remember { PresetHost(carrier) { owner() } }
+    val state = remember { SessionJobs(JobsClient(host, sessionId), host) }
+    DisposableEffect(host) { onDispose { host.retire() } }
+    LaunchedEffect(state, state.attempt) {
+        try {
+            state.client.watch { if (host.live()) state.rows = it }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (failure: Exception) {
+            if (host.live()) state.error = failure.jobError(strings, "job/list", strings.featuresJobsReadFailed)
+        }
+    }
+    state
+}
+
+@Composable
+fun SessionJobsTab(state: SessionJobs, strings: L10n, onBack: () -> Unit) {
+    if (!state.host.live()) return
+    key(state) {
         var selected by remember { mutableStateOf<BackgroundJob?>(null) }
         val job = selected
-        // Leaving this route also invalidates current. The shell owns the back stack.
-        if (!host.live()) return@key
         if (job != null) {
             BackHandler { selected = null }
-            JobOutputPage(client, job, strings) { selected = null }
+            JobOutputPage(state.client, job, strings) { selected = null }
         } else {
-            JobsList(client, strings, onBack) { if (host.live()) selected = it }
+            JobsList(state, strings, onBack) { if (state.host.live()) selected = it }
         }
     }
 }
 
 @Composable
-private fun JobsList(client: JobsClient, s: L10n, back: () -> Unit, open: (BackgroundJob) -> Unit) {
-    var jobs by remember { mutableStateOf<List<BackgroundJob>?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var attempt by remember { mutableIntStateOf(0) }
-    LaunchedEffect(attempt) {
-        try {
-            client.watch { jobs = it }
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (failure: Exception) {
-            error = failure.jobError(s, "job/list", s.featuresJobsReadFailed)
-        }
-    }
+private fun JobsList(state: SessionJobs, s: L10n, back: () -> Unit, open: (BackgroundJob) -> Unit) {
+    val error = state.error
     DshSettingsScaffold(
         s.featuresJobs, Modifier.testTag("jobs-page"), onNavigateBack = back, backContentDescription = s.commonBack,
     ) {
@@ -78,14 +96,14 @@ private fun JobsList(client: JobsClient, s: L10n, back: () -> Unit, open: (Backg
             Text(s.featuresJobsSubtitle, Modifier.padding(horizontal = 16.dp),
                 style = MaterialTheme.typography.bodySmall, color = DshThemeTokens.colors.textTertiary)
         }
-        val rows = jobs
+        val rows = state.rows
         when {
             error != null -> item {
                 DshSettingsSection {
                     DshSettingsRow(s.commonRetry, Modifier.testTag("jobs-retry"), subtitle = error, onClick = {
-                        jobs = null
-                        error = null
-                        attempt++
+                        state.rows = null
+                        state.error = null
+                        state.attempt++
                     })
                 }
             }

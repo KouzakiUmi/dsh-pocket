@@ -203,4 +203,7 @@ internal fun List<SessionSummary>.sections(
  * Flutter `AdaptiveLayout`: the list stays beside the chat on an expanded window that still
  * leaves the chat 600dp next to the 320dp list; a phone on its side stays compact.
  */
-fun chatHomeSidebarFits(widthDp: Float, heightDp: Float): Boolean = widthDp >= 920f && heightDp >= 480f
+fun chatHomeSidebarFits(widthDp: Float, heightDp: Float, detailOpen: Boolean = false): Boolean {
+    val right = if (detailOpen) (widthDp * .3f - 2f).coerceIn(360f, 420f) else 0f
+    return widthDp >= 320f + 600f + right && heightDp >= 480f
+}

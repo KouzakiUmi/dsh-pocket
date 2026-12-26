@@ -145,6 +145,7 @@ data class ChatScreenCallbacks(
     val onCall: (() -> Unit)? = null,
     val onHive: (() -> Unit)? = null,
     val modelPicker: (@Composable () -> Unit)? = null,
+    val progressDock: (@Composable () -> Unit)? = null,
     val queuedPrompts: (@Composable () -> Unit)? = null,
     val workspaceCwd: String? = null,
     val onWorkspaceFile: ((String) -> Unit)? = null,
@@ -184,6 +185,7 @@ fun ChatScreen(
     strings: L10n,
     callbacks: ChatScreenCallbacks,
     modifier: Modifier = Modifier,
+    timeline: ChatTimelineState? = null,
 ) {
     val currentState by rememberUpdatedState(state)
     val currentCallbacks by rememberUpdatedState(callbacks)
@@ -223,7 +225,7 @@ fun ChatScreen(
                 currentCallbacks.onDraftChanged(it)
             }
         }
-        val timelineState = rememberChatTimelineState()
+        val timelineState = timeline ?: rememberChatTimelineState()
         val commandDraft by remember(draftState) {
             derivedStateOf { draftState.text.firstOrNull { !it.isWhitespace() } == '/' }
         }
@@ -454,6 +456,7 @@ fun ChatScreen(
                 }
 
                 currentCallbacks.queuedPrompts?.invoke()
+                currentCallbacks.progressDock?.invoke()
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()

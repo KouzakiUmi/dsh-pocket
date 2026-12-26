@@ -45,7 +45,7 @@ private enum class Picker { Attachments, Model, Preset, Permission, Media }
 @Composable
 internal fun NewChatPage(
     model: ChatHostModel, draft: NewConversation, strings: L10n, ready: Boolean, images: ChatImageInput,
-    drawer: (() -> Unit)?, onPanel: () -> Unit, onFeatures: () -> Unit, onHive: () -> Unit, onAgents: () -> Unit,
+    drawer: (() -> Unit)?, onFeatures: () -> Unit, onHive: () -> Unit, onAgents: () -> Unit,
     workspaceTitle: String, onWorkspace: () -> Unit, onMediaSettings: () -> Unit,
 ) {
     val host = model.carrier ?: return
@@ -94,7 +94,7 @@ internal fun NewChatPage(
         ChatTopBar(
             ChatScreenState(title = strings.commonNewChat, sessionReady = ready,
                 subtitle = if (ready) strings.remoteConnected else strings.viewEmptyConnecting),
-            strings, onOpenDrawer = drawer, menuTag = "open-session-list", onTitle = onPanel,
+            strings, onOpenDrawer = drawer, menuTag = "open-session-list",
             onHive = onHive, modelPicker = chooseModel,
             onCall = if (voice.showCallButton && enabled) ({ call = true }) else null,
         )

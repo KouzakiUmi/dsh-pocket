@@ -131,7 +131,11 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     var modelRevision by mutableIntStateOf(0)
         private set
     fun credentialsChanged(source: DshCarrier) {
-        if (owns(source) && managedLocal) modelRevision++
+        if (owns(source) && managedLocal) {
+            modelRevision++
+            selection?.chosenModel = null
+            refresh()
+        }
     }
     val defaultCwd get() = host?.connection?.defaultCwd
     val localOrigin get() = host?.run?.takeIf { it.current() }?.let { "http://127.0.0.1:${it.port}" }
@@ -157,6 +161,9 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     val drawer get() = host?.drawer
     val newChat get() = host?.newChat
     val hostKind get() = host?.connection?.remote?.kind ?: "local"
+    val pluginPreferenceHost: String? get() = host?.connection?.let { connection ->
+        connection.remote?.let { it.kind + ":" + it.id } ?: "local:local".takeIf { managedLocal }
+    }
     val chatDirectory get() = host?.takeIf { it.connection.hasDsh }?.directory
     val chatView get() = host?.view
     fun setMemberChat(source: DshCarrier, key: String?): Boolean {

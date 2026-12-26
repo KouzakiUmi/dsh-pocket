@@ -198,6 +198,7 @@ fun ChatHomeShell(
     onSettingsSearch: (() -> Unit)? = null,
     onOpenFeatures: (() -> Unit)? = null,
     onAddWorkspace: (() -> Unit)? = null,
+    detailOpen: Boolean = false,
     content: @Composable (openDrawer: () -> Unit) -> Unit,
 ) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
@@ -292,7 +293,7 @@ fun ChatHomeShell(
     }
 
     BoxWithConstraints(modifier.fillMaxSize()) {
-        val persistent = chatHomeSidebarFits(maxWidth.value, maxHeight.value)
+        val persistent = chatHomeSidebarFits(maxWidth.value, maxHeight.value, detailOpen)
         val drawerWidth = min(SidebarWidth, (maxWidth - 56.dp).coerceAtLeast(1.dp))
         SideEffect { state.sidebarPersistent = persistent }
         val density = LocalDensity.current

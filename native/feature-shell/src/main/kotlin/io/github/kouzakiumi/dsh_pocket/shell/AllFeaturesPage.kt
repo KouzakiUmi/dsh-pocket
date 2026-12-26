@@ -60,7 +60,7 @@ internal fun featureGroups(s: L10n, simple: Boolean): List<Pair<String, List<Poc
 
 @Composable
 internal fun AllFeaturesPage(
-    strings: L10n, hasChat: Boolean, title: String?, simple: Boolean, back: () -> Unit, open: (String) -> Unit,
+    strings: L10n, hasChat: Boolean, title: String?, simple: Boolean, back: () -> Unit, more: () -> Unit, open: (String) -> Unit,
 ) {
     val sections = remember(strings, simple) { featureGroups(strings, simple) }
     val colors = MaterialTheme.colorScheme
@@ -75,6 +75,9 @@ internal fun AllFeaturesPage(
                             else strings.catalogNoOpenChat) },
                         supportingContent = { Text(if (hasChat) strings.catalogOpenChat else strings.catalogOpenOrCreateChat) },
                         leadingContent = { ChatGlyph(0xe0c5, color = colors.primary) },
+                        trailingContent = {
+                            IconButton(more, Modifier.testTag("chat-more")) { ChatGlyph(0xe004, strings.commonMore) }
+                        },
                     )
                 }
             }

@@ -30,7 +30,8 @@ internal data class BotAddress(val id: String, val room: Boolean, val part: Stri
     companion object {
         fun from(row: JsonObject, room: Boolean): BotAddress? {
             val id = row.textValue("id")?.takeIf { it.isNotBlank() } ?: return null
-            return BotAddress(id, room, row.textValue("sessionId"), row.ids("members"))
+            val session = row.textValue("sessionId") ?: id.takeUnless { room }
+            return BotAddress(id, room, session, row.ids("members"))
         }
     }
 }

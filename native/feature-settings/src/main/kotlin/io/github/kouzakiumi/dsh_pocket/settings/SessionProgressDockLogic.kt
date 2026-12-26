@@ -27,10 +27,10 @@ internal fun NativeGoalActivation.matches(sessionId: String, ref: ProgressGoalRe
     ref != null && this.sessionId == sessionId && id == ref.id && revision == ref.revision
 
 internal class DockTodos(val rows: List<NativeProgressTodo>, running: Boolean, s: L10n) {
-    val done = rows.count { it.status == "completed" }
+    val done: Int = rows.count { it.status == "completed" }
     val current = rows.indexOfFirst { it.status == "in_progress" }.takeIf { it >= 0 }
         ?: rows.indexOfFirst { it.status != "completed" }
-    val count = "$done/${rows.size}"
+    val count: String = "$done/${rows.size}"
     val fraction = if (rows.isEmpty()) 0f else done.toFloat() / rows.size
     val label = when {
         current < 0 -> s.chatTodoAllDone

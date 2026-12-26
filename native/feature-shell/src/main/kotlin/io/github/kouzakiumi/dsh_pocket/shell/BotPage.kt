@@ -21,6 +21,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.collect
 import kotlinx.serialization.json.*
 
 private class BotDraft {
@@ -198,22 +199,27 @@ private fun BotThread(
     var failed by remember { mutableStateOf(false) }
     var refresh by remember { mutableIntStateOf(0) }
     var loaded by remember { mutableStateOf(false) }
-    LaunchedEffect(revision, pages, refresh) {
-        try {
-            var page = client.chat(address)
-            var rows = page.rows("items")
-            val cursors = mutableSetOf<JsonElement>()
-            for (index in 1 until pages) {
-                val cursor = page["cursor"]?.takeUnless { it == JsonNull } ?: break
-                check(cursors.add(cursor))
-                page = client.chat(address, cursor)
-                rows = page.rows("items") + rows
-            }
-            more = page["cursor"]?.let { it != JsonNull } == true
-            history = rows
-            loaded = true
-            failed = false
-        } catch (c: CancellationException) { throw c } catch (_: Exception) { failed = true }
+    // Feed updates are hints. Finish a slow HTTP page before reading the latest revision,
+    // rather than cancelling every fetch during a streamed answer.
+    val latestRevision by rememberUpdatedState(revision)
+    LaunchedEffect(client, address) {
+        snapshotFlow { Triple(latestRevision, pages, refresh) }.collect { (_, requested, _) ->
+            try {
+                var page = client.chat(address)
+                var rows = page.rows("items")
+                val cursors = mutableSetOf<JsonElement>()
+                for (index in 1 until requested) {
+                    val cursor = page["cursor"]?.takeUnless { it == JsonNull } ?: break
+                    check(cursors.add(cursor))
+                    page = client.chat(address, cursor)
+                    rows = page.rows("items") + rows
+                }
+                more = page["cursor"]?.let { it != JsonNull } == true
+                history = rows
+                loaded = true
+                failed = false
+            } catch (c: CancellationException) { throw c } catch (_: Exception) { failed = true }
+        }
     }
     val approvals = address.approvals(state)
     val work = state["work"] as? JsonObject

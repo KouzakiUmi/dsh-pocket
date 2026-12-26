@@ -46,6 +46,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatHostModelTest {
+    @Test fun titlePresentationAndTabsMatchTheOriginalWindowAndSession() {
+        assertEquals(DetailPresentation.Page, detailPresentation(915f, 412f))
+        assertEquals(DetailPresentation.Page, detailPresentation(599f, 900f))
+        assertEquals(DetailPresentation.Sheet, detailPresentation(600f, 900f))
+        assertEquals(DetailPresentation.Sheet, detailPresentation(839f, 480f))
+        assertEquals(DetailPresentation.Panel, detailPresentation(840f, 480f))
+        assertEquals(360, panelWidth(840f))
+        assertEquals(420, panelWidth(1800f))
+        assertEquals(DetailTab.entries.take(5), detailTabs(DetailTab.Trajectory, false, 0, false))
+        assertEquals(DetailTab.entries, detailTabs(DetailTab.Subagents, false, 2, true))
+        assertEquals(DetailTab.Jobs, detailTabs(DetailTab.Jobs, false, 0, false).last())
+        assertEquals(DetailTab.Subagents, detailTabs(DetailTab.Progress, true, 0, false).last())
+    }
+
     @Test fun botRepliesAndApprovalsStayWithTheOriginalRoomMemberAndPart() {
         fun json(text: String) = kotlinx.serialization.json.Json.parseToJsonElement(text) as kotlinx.serialization.json.JsonObject
         val state = json("""{
@@ -59,6 +73,9 @@ class ChatHostModelTest {
                 {"answerable":false,"botId":"one","id":"old","sessionId":"part-a"}
             ]}
         }""")
+        val legacy = checkNotNull(BotAddress.from(json("""{"id":"legacy"}"""), false))
+        assertTrue(legacy.accepts(json("""{"sessionId":"legacy"}""")))
+        assertFalse(legacy.accepts(json("""{}""")))
         val bot = checkNotNull(state.addressFor("one", false))
         val room = checkNotNull(state.addressFor("room", true))
         assertEquals("my", bot.approvals(state).single().textValue("id"))

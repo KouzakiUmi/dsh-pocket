@@ -260,7 +260,7 @@ class NativeChatDeviceTest {
             node("engine-port").assertExists()
             assertTrue(prefs.getBoolean("flutter.onboarding_official_channels_seen", false))
             exercise(server.port)
-            node("chat-title-pill").performClick()
+            openChatActions()
             node("disconnect").performScrollTo().performClick()
             node("engine-token").assert(hasText("fixture").not())
             assertEquals(expectedConnections, follows.get())
@@ -451,7 +451,7 @@ class NativeChatDeviceTest {
         }
         compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         compose.waitUntil(10_000) { gone("home-sidebar") }
-        node("chat-title-pill").performClick()
+        openChatActions()
         enabledNode("open-workspaces").performScrollTo().performClick()
         workspaceRpc("workspace-browse", "directoryPicker/list", JSONObject().put("path", "/home")
             .put("home", "/home").put("entries", JSONArray()))
@@ -644,7 +644,7 @@ class NativeChatDeviceTest {
         // Newly registered workspaces enter at the front of this existing stream.
         publish(JSONObject().put("type", "upsert").put("workspace", row("beta", "Second")))
         publish(JSONObject().put("type", "upsert").put("workspace", row("alpha", "First")))
-        node("chat-title-pill").performClick()
+        openChatActions()
         enabledNode("open-workspaces").performScrollTo().performClick()
         node("workspace-manager").assertExists()
         enabledNode("workspace-rename-alpha").performClick()
@@ -694,7 +694,7 @@ class NativeChatDeviceTest {
 
     @Test fun pickingTheHostHomeRegistersTheFolderAndFiltersTheDrawerAfterConfirmation() = withMainChat(1) {
         val publish = workspacePublisher()
-        node("chat-title-pill").performClick()
+        openChatActions()
         enabledNode("open-workspaces").performScrollTo().performClick()
         val home = "/Host Home"
         val crumbs = JSONArray().put(JSONObject().put("name", "/").put("path", "/"))
@@ -726,8 +726,36 @@ class NativeChatDeviceTest {
         assertWorkspaceChatUnchanged()
     }
 
-    private fun assertApprovalOff() {
+    private fun openChatActions() {
+        node("chat-title-pill").assertExists()
+        if (gone("chat-screen")) {
+            node("open-session-list").performSemanticsAction(SemanticsActions.OnClick)
+            node("home-features").performClick()
+        } else {
+            node("chat-title-pill").performClick()
+            node("session-detail").assertExists()
+        }
+        node("chat-more").performClick()
+    }
+
+    @Test fun titleOpensTrajectoryAndTabsWithoutReplacingTheEditorOrSubscription() = withMainChat(1) {
+        node("composer-field").performTextInput("unsent in detail")
         node("chat-title-pill").performClick()
+        node("session-detail").assertExists()
+        node("detail-Trajectory").assertIsSelected()
+        node("detail-Changes").performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasTestTag("detail-Changes") and isSelected()).fetchSemanticsNodes().isNotEmpty()
+        }
+        node("detail-back").performClick()
+        node("composer-field").assert(hasText("unsent in detail"))
+        assertEquals(1, follows.get())
+        assertEquals(1, events.get())
+        assertTrue(prompts.isEmpty())
+    }
+
+    private fun assertApprovalOff() {
+        openChatActions()
         node("chat-auto-approve").assertIsOff()
         node("close-chat-panel").performClick()
         compose.waitUntil(10_000) { gone("chat-side-panel") }
@@ -735,14 +763,14 @@ class NativeChatDeviceTest {
 
     private fun assertApprovalOn() {
         node("chat-revoke-approval").assertExists()
-        node("chat-title-pill").performClick()
+        openChatActions()
         node("chat-auto-approve").assertIsOn()
         node("close-chat-panel").performClick()
         compose.waitUntil(10_000) { gone("chat-side-panel") }
     }
 
     private fun enableAutoApprove() {
-        node("chat-title-pill").performClick()
+        openChatActions()
         node("chat-auto-approve").performClick()
         node("dsh_hold_confirm_button").performSemanticsAction(SemanticsActions.OnLongClick)
         node("chat-auto-approve").assertIsOn()
@@ -1103,7 +1131,7 @@ class NativeChatDeviceTest {
 
         node("composer-field").performTextInput("keep this draft")
         listStatus.set(401)
-        node("chat-title-pill").performClick()
+        openChatActions()
         node("directory-refresh").performScrollTo().performClick()
         node("directory-retry").assertExists()
         compose.onNodeWithTag("directory-sign-in").assertDoesNotExist()
