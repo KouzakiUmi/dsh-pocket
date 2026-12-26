@@ -52,7 +52,10 @@ internal fun playbackTimes(rows: List<ReplayEntry>): LongArray {
 
 /** Text and verified inline image bytes only. A share cannot navigate, call tools or execute Markdown. */
 @Composable
-internal fun ReplayPage(replay: Replay, strings: L10n, onBack: () -> Unit, onEdit: (() -> Unit)?) = with(strings) {
+internal fun ReplayPage(
+    replay: Replay, strings: L10n, onBack: () -> Unit, onEdit: (() -> Unit)?,
+    onPreferences: (() -> Unit)? = null,
+) = with(strings) {
     BackHandler(onBack = onBack)
     val rows = replay.entries
     val times = remember(replay) { playbackTimes(rows) }
@@ -123,6 +126,9 @@ internal fun ReplayPage(replay: Replay, strings: L10n, onBack: () -> Unit, onEdi
                     if (row.interrupted) Text(viewContinueInterrupted)
                 }
             }
+        }
+        if (onPreferences != null) {
+            Button(onClick = onPreferences, modifier = Modifier.fillMaxWidth()) { Text(pluginsPersonalPreferences) }
         }
         if (onEdit != null && replay.conversation && rows.isNotEmpty()) {
             Button(onClick = onEdit, modifier = Modifier.fillMaxWidth()) { Text(viewReplayContinue) }
