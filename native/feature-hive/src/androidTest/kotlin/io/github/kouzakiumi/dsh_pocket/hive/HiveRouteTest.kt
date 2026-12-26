@@ -59,7 +59,7 @@ class HiveRouteTest {
         rule.setContent {
             DshTheme(darkTheme = false) {
                 HiveWorkSheet(HiveWorkTarget("local"), host, setOf("hidden"), en, true, {}) {
-                    text, agents, _, _ -> sent.add(text to agents)
+                    sent.add(it.text to checkNotNull(it.setup).seats.map { pick -> pick.candidate.agent })
                 }
             }
         }

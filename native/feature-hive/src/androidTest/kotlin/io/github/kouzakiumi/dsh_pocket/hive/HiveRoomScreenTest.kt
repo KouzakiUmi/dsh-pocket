@@ -28,7 +28,7 @@ class HiveRoomScreenTest {
     private fun buildHost(): HiveHostView {
         val log = HiveRoomLog().apply {
             know(HiveRoomRecord.fromJson(Json.parseToJsonElement("""{"id":"r1","at":[1],"time":100,"by":"you","open":{"title":"Release room"},"say":"Kick off"}"""))!!)
-            know(HiveRoomRecord.fromJson(Json.parseToJsonElement("""{"id":"r2","at":[2],"time":110,"by":"host","seat":{"id":"s1","agent":"dsh","node":"n1","label":"DSH","name":"Lemon"}}"""))!!)
+            know(HiveRoomRecord.fromJson(Json.parseToJsonElement("""{"id":"r2","at":[2],"time":110,"by":"host","seat":{"id":"s1","agent":"dsh","node":"host-a","label":"DSH","name":"Lemon"}}"""))!!)
             know(HiveRoomRecord.fromJson(Json.parseToJsonElement("""{"id":"r3","at":[3],"time":120,"by":"s1","add":{"id":"t1","title":"Ship build","steps":["build","verify"]}}"""))!!)
             know(HiveRoomRecord.fromJson(Json.parseToJsonElement("""{"id":"r4","at":[4],"time":130,"by":"s1","on":"r3","change":{"state":"need","who":"s1","step":1,"question":"Approve tag?","options":["Ship","Hold"]}}"""))!!)
         }

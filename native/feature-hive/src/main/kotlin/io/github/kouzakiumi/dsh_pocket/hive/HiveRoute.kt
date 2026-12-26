@@ -1,35 +1,26 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveAskFailed
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.remoteWorkspaceErrUnsupported
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-/**
- * Connected Compose entry point driving [HiveRoomScreen] from one [DshCarrier] via
- * [HiveWatchClient] and [AgentSocketChannel.link].
- *
- * - Opens one live Hive watch per [carrier] and permanently cancels/closes it on dispose
- *   or carrier rotation.
- * - Refreshes feeds on lifecycle `ON_RESUME` without repeating user writes.
- * - Preserves per-room drafts across room switches and failed sends; clears only on success.
- */
+/** A carrier may compare equal to another connection to the same address. */
+private class HiveCarrierKey(val carrier: DshCarrier) {
+    override fun equals(other: Any?) = other is HiveCarrierKey && other.carrier === carrier
+    override fun hashCode() = System.identityHashCode(carrier)
+}
+
+/** The shell must explicitly identify a managed local runtime before DSH full access is offered. */
 @Composable
 fun HiveRoute(
     carrier: DshCarrier,
@@ -38,174 +29,287 @@ fun HiveRoute(
     modifier: Modifier = Modifier,
     onOpenMemberChat: ((HiveHostSession) -> Unit)? = null,
     disabledLocally: Set<String> = emptySet(),
+    isLocalHost: Boolean = false,
 ) {
-    val client = remember(carrier) { HiveWatchClient(carrier) }
+    val client = remember(HiveCarrierKey(carrier)) { HiveWatchClient(carrier) }
+    key(client) {
+        HiveConnected(client, strings, onBack, modifier, onOpenMemberChat, disabledLocally, isLocalHost)
+    }
+}
+
+private data class StopTarget(val room: String, val name: String, val member: HiveMemberStop? = null)
+
+/** One live watch. A refresh only reopens feeds with their cursors. It never repeats a write. */
+@Composable
+internal fun HiveConnected(
+    client: HiveWatchClient,
+    strings: L10n,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    onOpenMemberChat: ((HiveHostSession) -> Unit)? = null,
+    disabledLocally: Set<String> = emptySet(),
+    isLocalHost: Boolean = false,
+) {
+    // Capture the displayed snapshot in callbacks, including ask identity and room revision.
     val host = client.view.collectAsState().value
     val watchError by client.error.collectAsState()
     val supported by client.supported.collectAsState()
     val connected by client.connected.collectAsState()
+    val connection by client.connection.collectAsState()
+    val owner = connection?.takeIf { connected && supported == true && it.hostId == host.id }
     val scope = rememberCoroutineScope()
+    val latestDisabled by rememberUpdatedState(disabledLocally)
+    val latestLocal by rememberUpdatedState(isLocalHost)
 
     var selectedRoomId by remember(client, host.id) { mutableStateOf<String?>(null) }
     var activeTab by remember(client, host.id) { mutableStateOf(HiveRoomTab.Board) }
     var selectedCellId by remember(client, host.id) { mutableStateOf<String?>(null) }
     var selectedDeviceIndex by remember(client, host.id) { mutableStateOf<Int?>(null) }
-    var actionError by remember(client, host.id) { mutableStateOf<String?>(null) }
-    var work by remember(client, host.id) { mutableStateOf<HiveWorkTarget?>(null) }
-    var sending by remember(client, host.id) { mutableStateOf(false) }
-    val draftsByRoom = remember(client, host.id) { mutableStateMapOf<String, String>() }
+    val drafts = remember(client, host.id) { mutableStateMapOf<String, String>() }
+    val recipients = remember(client, host.id) { mutableStateMapOf<String, String>() }
+    val answered = remember(client, owner) { mutableStateMapOf<Pair<String, HiveHostAsk>, Boolean>() }
+    val answeredTasks = remember(client, owner) { mutableStateMapOf<Pair<String, String>, String>() }
 
-    LaunchedEffect(client) {
-        client.start()
-    }
-    DisposableEffect(client) {
-        onDispose { client.closeAsync() }
-    }
+    // Retire dialogs, busy flags and delayed callbacks even on a same-id reconnect.
+    var actionError by remember(client, owner) { mutableStateOf<String?>(null) }
+    var work by remember(client, owner) { mutableStateOf<HiveWorkTarget?>(null) }
+    var managing by remember(client, owner) { mutableStateOf<HiveSeatTarget?>(null) }
+    var stopping by remember(client, owner) { mutableStateOf<StopTarget?>(null) }
+    val pending = remember(client, owner) { mutableStateMapOf<List<String>, Boolean>() }
 
+    LaunchedEffect(client) { client.start() }
+    DisposableEffect(client) { onDispose { client.closeAsync() } }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, client) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                client.refresh()
-            }
+            if (event == Lifecycle.Event.ON_RESUME) client.refresh()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val effectiveRoomId = selectedRoomId ?: host.rooms.keys.firstOrNull()
-    val currentDraft = effectiveRoomId?.let { draftsByRoom[it] }.orEmpty()
-
-    val writable = connected && supported == true && host.id.isNotBlank()
-    val pending = remember(client, host.id) { mutableSetOf<List<String>>() }
-    val answered = remember(client, host.id) { mutableSetOf<Pair<String, HiveHostAsk>>() }
+    val roomId = selectedRoomId ?: host.rooms.keys.firstOrNull()
+    val recipient = roomId?.let { recipients[it] }
+    val room = roomId?.let { host.rooms[it]?.view() }
+    val asks = remember(host.sessions) { host.sessions.flatMap { s -> s.asks.map { s.key to it } }.toSet() }
     LaunchedEffect(host) {
         if (selectedRoomId == null) selectedRoomId = host.rooms.keys.firstOrNull()
-        answered.retainAll(host.sessions.flatMap { session -> session.asks.map { session.key to it } }.toSet())
+        answered.keys.filterNot { it in asks }.forEach { answered.remove(it) }
     }
 
-    fun runAction(id: List<String>, block: suspend () -> Unit) {
-        if (!writable || !pending.add(id)) return
+    fun runAction(id: List<String>, error: String = strings.hiveAskFailed, action: suspend (HiveConnection) -> Unit) {
+        val origin = owner ?: return
+        if (client.connection.value !== origin || pending.put(id, true) != null) return
         scope.launch {
             actionError = null
             try {
-                check(client.connected.value && client.view.value.id == host.id)
-                block()
-            } catch (c: CancellationException) {
-                throw c
+                client.current(origin)
+                action(origin)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
-                actionError = strings.hiveAskFailed
+                if (client.connection.value === origin) actionError = error
             } finally {
                 pending.remove(id)
             }
         }
     }
 
-    work?.let { target ->
-        HiveWorkSheet(target, host, disabledLocally, strings, writable, onDismiss = { work = null }) {
-            text, agents, each, seat ->
-            val latest = client.view.value
-            check(client.connected.value && client.supported.value == true && latest.id == target.hostId)
-            val room = target.room
-            if (room == null) {
-                val choices = latest.roomCandidates(disabledLocally).map { it.id }
-                check(choices.containsAll(agents))
-                val created = client.openRoom(text, agents, each = each,
-                    modes = agents.associateWith { if (it == "codex") "auto" else "default" })
-                if (client.view.value.id == target.hostId) {
-                    selectedRoomId = created
-                    selectedCellId = null
-                    activeTab = HiveRoomTab.Board
-                }
+    fun answer(sessionKey: String, ask: HiveHostAsk, response: HiveRoomAskAnswer?) {
+        val source = host.sessions.singleOrNull { it.key == sessionKey && ask in it.asks } ?: return
+        val token = sessionKey to ask
+        if (token in answered) return
+        val target = source.room?.let { host.seatTarget(it, source.seat ?: return) }
+        if (source.room != null && (target?.key != sessionKey || source.room != roomId)) return
+        runAction(listOf("ask", sessionKey, ask.id)) { origin ->
+            val latest = client.current(origin)
+            val session = latest.sessions.single { it.key == sessionKey }
+            check(session.room == source.room && session.seat == source.seat && session.agent == source.agent)
+            check(ask in session.asks && (target == null || latest.seatTarget(target.room, target.seat) == target))
+            if (response == null) {
+                check(ask.kind == "permission" && ask.options.any { it.kind == "allow-once" })
+                val mode = if (source.agent == "codex") "full-access" else "bypassPermissions"
+                client.member(origin, checkNotNull(target), latestLocal).setMode(mode, riskAccepted = true)
             } else {
-                val view = checkNotNull(latest.rooms[room]).view()
-                check(seat == null || seat in view.seats)
-                if (target.task == null) client.addTask(room, text, seat)
-                else {
-                    check(view.tasks[target.task]?.state == HiveRoomTaskState.Open)
-                    client.assign(room, target.task, checkNotNull(seat))
-                }
+                check(response.optionId == null || ask.options.any { it.id == response.optionId })
+                client.answerAsk(sessionKey, ask.id, response.optionId, response.text)
+                if (client.connection.value === origin) answered[token] = true
             }
         }
     }
 
-    HiveRoomScreen(
-        state = HiveRoomScreenState(
-            host = host,
-            selectedRoomId = effectiveRoomId,
-            activeTab = activeTab,
-            selectedCellId = selectedCellId,
-            selectedDeviceIndex = selectedDeviceIndex,
-            loading = supported != false && !connected && host.rooms.isEmpty() && watchError == null,
-            error = actionError ?: watchError ?: strings.remoteWorkspaceErrUnsupported.takeIf { supported == false },
-            messageDraft = currentDraft,
-            sending = sending || !writable,
-        ),
-        strings = strings,
-        modifier = modifier,
-        callbacks = HiveRoomCallbacks(
-            onCreateRoom = if (writable) ({ work = HiveWorkTarget(host.id) }) else null,
-            onAddTask = if (writable) ({ room -> work = HiveWorkTarget(host.id, room) }) else null,
-            onAssign = if (writable) ({ room, task -> work = HiveWorkTarget(host.id, room, task) }) else null,
-            onSelectRoom = { roomId ->
-                selectedRoomId = roomId
-                selectedCellId = null
-                actionError = null
-            },
-            onSelectTab = { tab -> activeTab = tab },
-            onSelectCell = { cellId -> selectedCellId = cellId },
-            onSelectDevice = { index -> selectedDeviceIndex = index },
-            onOpenMemberChat = onOpenMemberChat,
-            onAnswerAsk = { answer ->
-                val session = host.sessions.firstOrNull { it.key == answer.sessionKey }
-                val ask = session?.asks?.firstOrNull { it.id == answer.askId }
-                if (ask != null && (answer.sessionKey to ask) !in answered) {
-                    runAction(listOf("ask", answer.sessionKey, answer.askId)) {
-                        check(client.view.value.sessions.any { it.key == answer.sessionKey && ask in it.asks })
-                        client.answerAsk(answer.sessionKey, answer.askId, answer.optionId, answer.text)
-                        answered.add(answer.sessionKey to ask)
+    if (owner != null) {
+        work?.let { target ->
+            HiveWorkSheet(
+                target, host, disabledLocally, strings, true, onDismiss = { work = null }, isLocalHost = isLocalHost,
+            ) { input ->
+                val latest = client.current(owner)
+                check(latest.id == target.hostId)
+                val id = target.room
+                if (id == null) {
+                    val created = client.createRoom(owner, input.text, checkNotNull(input.setup), latestDisabled, latestLocal)
+                    client.current(owner)
+                    selectedRoomId = created
+                    selectedCellId = null
+                    activeTab = HiveRoomTab.Board
+                } else {
+                    check(target.accepts(latest, latestDisabled, input.seat))
+                    if (target.task == null) client.addTask(id, input.text, input.seat)
+                    else client.assign(id, target.task, checkNotNull(input.seat))
+                    client.current(owner)
+                }
+            }
+        }
+
+        managing?.let { target ->
+            if (host.seatTarget(target.room, target.seat) != target || target.room != roomId) {
+                LaunchedEffect(target) {
+                    if (managing == target) {
+                        managing = null
+                        actionError = strings.sessionModelUnavailable
                     }
                 }
-            },
-            onStopMember = { sessionKey ->
-                runAction(listOf("member", sessionKey)) { client.stopMember(sessionKey) }
-            },
-            onStopRoom = { roomId ->
-                runAction(listOf("stop", roomId)) { client.stopRoom(roomId) }
-            },
-            onAnswerTask = { roomId, taskId, answer ->
-                runAction(listOf("task", roomId, taskId)) { client.answerTask(roomId, taskId, answer) }
-            },
-            onMessageDraftChange = { roomId, text ->
-                draftsByRoom[roomId] = text
-            },
-            onSendMessage = { roomId, text ->
-                if (writable && !sending && text.isNotBlank()) {
-                    sending = true
-                    scope.launch {
-                        actionError = null
-                        try {
-                            check(client.connected.value && client.view.value.id == host.id)
-                            client.say(roomId, text)
-                            // Clear only when the draft still matches the sent message.
-                            if (draftsByRoom[roomId] == text) {
-                                draftsByRoom[roomId] = ""
+            } else key(owner, target, isLocalHost) {
+                val member = remember { client.member(owner, target, isLocalHost) }
+                fun withSeat(action: (HiveHostView) -> Unit) {
+                    if (client.connection.value !== owner || managing != target) return
+                    val latest = client.view.value
+                    if (latest.seatTarget(target.room, target.seat) != target) return
+                    managing = null
+                    action(latest)
+                }
+                HiveSeatSheet(
+                    member, host, disabledLocally, strings, onDismiss = { managing = null },
+                    onSayTo = { withSeat { recipients[target.room] = target.seat } },
+                    onAddTask = { withSeat { work = HiveWorkTarget(target.host, target.room, seat = target.seat) } },
+                    onOpenChat = if (onOpenMemberChat != null && target.key != null) {
+                        { withSeat { latest -> latest.directSession(target)?.let(onOpenMemberChat) } }
+                    } else null,
+                )
+            }
+        }
+
+        stopping?.let { stop ->
+            val title = if (stop.member == null) strings.roomStopAll else strings.botsStopMember
+            AlertDialog(
+                onDismissRequest = { stopping = null },
+                title = { Text(title) },
+                text = { Text(stop.name) },
+                confirmButton = {
+                    TextButton({
+                        if (stopping == stop) {
+                            stopping = null
+                            val cancellation = stop.member
+                            if (cancellation != null) {
+                                runAction(listOf("member", checkNotNull(cancellation.target.key)), strings.stateChatStopFailed) {
+                                    cancellation.send()
+                                }
+                            } else runAction(listOf("stop", stop.room), strings.stateChatStopFailed) {
+                                check(client.current(it).rooms[stop.room]?.view()?.paused == false)
+                                client.stopRoom(stop.room)
                             }
-                        } catch (c: CancellationException) {
-                            throw c
-                        } catch (_: Exception) {
-                            actionError = strings.hiveAskFailed
-                        } finally {
-                            sending = false
+                        }
+                    }, Modifier.testTag("hive-stop-confirm")) { Text(title) }
+                },
+                dismissButton = { TextButton({ stopping = null }) { Text(strings.commonCancel) } },
+            )
+        }
+    }
+
+    key(owner, host.id) {
+        HiveRoomScreen(
+            state = HiveRoomScreenState(
+                host = host,
+                selectedRoomId = roomId,
+                activeTab = activeTab,
+                selectedCellId = selectedCellId,
+                selectedDeviceIndex = selectedDeviceIndex,
+                loading = supported != false && !connected && host.rooms.isEmpty() && watchError == null,
+                error = actionError ?: watchError ?: strings.remoteWorkspaceErrUnsupported.takeIf { supported == false },
+                messageDraft = roomId?.let { drafts[it] }.orEmpty(),
+                sending = owner == null || roomId == null || listOf("say", roomId) in pending ||
+                    recipient != null && room?.seats?.get(recipient)?.let { host.canAddress(it, disabledLocally) } != true,
+                recipient = recipient,
+                inactiveAsks = asks.filterTo(mutableSetOf()) {
+                    it in answered || listOf("ask", it.first, it.second.id) in pending
+                },
+                inactiveTasks = if (roomId == null || room == null) emptySet() else room.tasks.keys.filterTo(mutableSetOf()) {
+                    answeredTasks[roomId to it] == room.tasks.getValue(it).rev || listOf("task", roomId, it) in pending
+                },
+                answersEnabled = owner != null,
+            ),
+            strings = strings,
+            modifier = modifier,
+            callbacks = HiveRoomCallbacks(
+                onCreateRoom = if (owner != null) ({ work = HiveWorkTarget(host.id) }) else null,
+                onAddTask = if (owner != null) ({ id -> work = HiveWorkTarget(host.id, id) }) else null,
+                onAssign = if (owner != null) ({ id, task ->
+                    work = HiveWorkTarget(host.id, id, task, revision = host.rooms[id]?.view()?.tasks?.get(task)?.rev)
+                }) else null,
+                onSelectRoom = { id ->
+                    selectedRoomId = id
+                    selectedCellId = null
+                    actionError = null
+                },
+                onSelectTab = { activeTab = it },
+                onSelectCell = { selectedCellId = it },
+                onSelectDevice = { selectedDeviceIndex = it },
+                onManageMember = if (owner != null) ({ id, seat ->
+                    managing = host.seatTarget(id, seat)
+                    if (managing == null) actionError = strings.sessionModelUnavailable
+                }) else null,
+                onAnswerAsk = { response ->
+                    val ask = host.sessions.singleOrNull { it.key == response.sessionKey }
+                        ?.asks?.singleOrNull { it.id == response.askId }
+                    if (ask != null) answer(response.sessionKey, ask, response)
+                },
+                onAllowInRoom = if (owner != null) ({ key, ask -> answer(key, ask, null) }) else null,
+                onStopMember = if (owner != null && room != null && roomId != null) ({ sessionKey ->
+                    val seat = host.sessions.singleOrNull { it.key == sessionKey && it.room == roomId && it.busy }?.seat
+                    val target = seat?.let { host.seatTarget(roomId, it) }
+                    if (target != null && target.key == sessionKey) {
+                        runAction(listOf("member", sessionKey), strings.stateChatStopFailed) { origin ->
+                            val stop = client.member(origin, target).prepareStop()
+                            if (client.connection.value === origin && selectedRoomId == roomId && stopping == null) {
+                                stopping = StopTarget(roomId, room.seats.getValue(target.seat).displayName, stop)
+                            }
                         }
                     }
-                }
-            },
-            onRetry = {
-                actionError = null
-                client.refresh()
-            },
-            onBack = onBack,
-        ),
-    )
+                }) else null,
+                onStopRoom = if (owner != null && room != null) ({ id ->
+                    stopping = StopTarget(id, room.title.ifBlank { id })
+                }) else null,
+                onAnswerTask = if (owner != null) ({ id, task, response ->
+                    val revision = room?.tasks?.get(task)?.rev
+                    if (revision != null && answeredTasks[id to task] != revision) runAction(listOf("task", id, task)) { origin ->
+                        val latest = client.current(origin).rooms[id]?.view()?.tasks?.get(task)
+                        check(latest != null && latest.state == HiveRoomTaskState.Need && latest.rev == revision)
+                        client.answerTask(id, task, response)
+                        if (client.connection.value === origin) answeredTasks[id to task] = revision
+                    }
+                }) else null,
+                onMessageDraftChange = { id, text -> if (text.length <= 100_000) drafts[id] = text },
+                onClearRecipient = { recipients.remove(it) },
+                onSendMessage = { id, text ->
+                    if (id == roomId && text.isNotBlank()) runAction(listOf("say", id)) { origin ->
+                        val latest = client.current(origin)
+                        val view = checkNotNull(latest.rooms[id]).view()
+                        if (recipient != null) check(latest.canAddress(view.seats.getValue(recipient), latestDisabled))
+                        check(recipients[id] == recipient)
+                        client.say(id, text, recipient)
+                        client.current(origin)
+                        if (drafts[id] == text && recipients[id] == recipient) {
+                            drafts.remove(id)
+                            recipients.remove(id)
+                        }
+                    }
+                },
+                onRetry = {
+                    actionError = null
+                    client.refresh()
+                },
+                onBack = onBack,
+            ),
+        )
+    }
 }
