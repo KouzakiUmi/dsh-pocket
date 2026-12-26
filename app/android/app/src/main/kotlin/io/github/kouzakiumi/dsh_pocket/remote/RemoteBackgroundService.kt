@@ -18,8 +18,9 @@ import io.github.kouzakiumi.dsh_pocket.MainActivity
 import io.github.kouzakiumi.dsh_pocket.R
 import io.github.kouzakiumi.dsh_pocket.notify.umiIcons
 import io.github.kouzakiumi.dsh_pocket.i18n.AppStrings
+import io.github.kouzakiumi.dsh_pocket.core.platform.background.BackgroundWorkPolicy
+import io.github.kouzakiumi.dsh_pocket.core.platform.background.DemandWakeLock
 import io.github.kouzakiumi.dsh_pocket.runtime.ApproximateBackgroundLocation
-import io.github.kouzakiumi.dsh_pocket.runtime.DemandWakeLock
 import io.github.kouzakiumi.dsh_pocket.runtime.SilentBackgroundAudio
 
 /** Keeps the existing remote transport active in the background, independently of the local engine. */
@@ -27,7 +28,7 @@ internal class RemoteBackgroundService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private var wakeLock: PowerManager.WakeLock? = null
     private val wakeLockGate = DemandWakeLock(
-        idleGraceMs = IDLE_WAKELOCK_GRACE_MS,
+        idleGraceMs = BackgroundWorkPolicy.IDLE_WAKELOCK_GRACE_MS,
         acquire = ::acquireWakeLock,
         release = ::releaseWakeLock,
         schedule = { delay, task -> main.postDelayed(task, delay) },
@@ -184,7 +185,6 @@ internal class RemoteBackgroundService : Service() {
         private const val TAG = "DshRemoteBackground"
         private const val CHANNEL_ID = "dsh-remote-background"
         private const val NOTIFICATION_ID = 3092
-        private const val IDLE_WAKELOCK_GRACE_MS = 8_000L
 
         // Activity, MethodChannel and Service callbacks all run on the main thread.
         private var remoteActive = false
@@ -253,4 +253,9 @@ internal fun remoteBackgroundNeedsWakeLock(
     remoteWorkActive: Boolean,
     audioEnabled: Boolean,
     locationEnabled: Boolean,
-): Boolean = backgroundActive && (remoteWorkActive || audioEnabled || locationEnabled)
+): Boolean = BackgroundWorkPolicy.remoteNeedsWakeLock(
+    backgroundActive = backgroundActive,
+    remoteWorkActive = remoteWorkActive,
+    audioEnabled = audioEnabled,
+    locationEnabled = locationEnabled,
+)

@@ -258,6 +258,7 @@ configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configu
 dependencies {
     implementation(project(":native"))
     implementation(project(":core-protocol"))
+    implementation(project(":core-platform"))
     // The Compose shell has no launcher in Pocket until the chat migration.
     debugImplementation(project(":feature-shell"))
     // MIT. 1.27.0 exactly: sherpa-onnx 1.13.4 (pubspec.yaml) links ORT 1.27.0's symbols.
