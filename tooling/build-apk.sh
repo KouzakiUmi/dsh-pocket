@@ -104,6 +104,17 @@ if ((!dry)); then
     rm -rf "$ROOT/runtime/out-tawcroot" # Never package a stale library.
     echo "build-apk: building without libtawcroot.so. The tawcroot launch option will be unavailable." >&2
   fi
+  if [[ $mode == release && ${DSH_ROOT_RELEASE:-} == 1 ]]; then
+    # The native app packages both archives directly. Prepare them once for all selected ABIs.
+    ndk=$(cd "$ROOT/runtime/tawcroot" && python3 -B -c 'import build; print(build.default_ndk(build.RUNTIME))')
+    python3 -I "$ROOT/guardian/build.py" --ndk "$ndk" --output "$APP/assets/guardian/dsh-pocket-guardian.zip"
+    plugins=${POCKET_PLUGIN_SNAPSHOT:-$ROOT/tooling/pocket-plugins}
+    plugins=$(realpath "$plugins")
+    seed="$APP/android/app/src/main/assets/dsh-pocket-plugins.zip"
+    if [[ ! -s $seed || $plugins/package-lock.json -nt $seed || $plugins/package.json -nt $seed ]]; then
+      python3 -I "$ROOT/tooling/bundle_plugins.py" --source "$plugins"
+    fi
+  fi
   aapt2=$(command -v aapt2 || (cd "$ROOT/tooling" &&
     python3 -B -c 'from release_assets import find_aapt2; print(find_aapt2() or "", end="")'))
   [[ -n $aapt2 ]] || echo "build-apk: aapt2 missing. APK identity and version readback skipped." >&2
@@ -126,6 +137,9 @@ for f in "${flavors[@]}"; do
   [[ -s $apk ]] || die "$f: no APK at $apk"
   if [[ $mode == release ]]; then
     python3 -I "$ROOT/tooling/check_apk_jni.py" "$apk" || die "$f: see proguard-rules.pro"
+    if [[ ${DSH_ROOT_RELEASE:-} == 1 ]]; then
+      python3 -I "$ROOT/tooling/bundle_plugins.py" --source "$plugins" --check-apk "$apk"
+    fi
   fi
   if [[ -n $aapt2 ]]; then
     badge=$("$aapt2" dump badging "$apk" | sed -n '/^package:/p') || die "$f: could not read APK manifest"
