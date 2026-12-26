@@ -62,6 +62,9 @@ class ShellNotificationAdapterTest {
     @Test fun deliveryGateSuppressesCurrentSessionUserStopAndAutoApprovals() {
         val viewed = ShellSessionTarget("h1", "s1")
         val prefs = ShellNotificationPrefs()
+        assertTrue(prefs.liveEnabled)
+        assertFalse(prefs.copy(live = false).liveEnabled)
+        assertFalse(prefs.copy(enabled = false).liveEnabled)
 
         assertEquals(
             ShellAlertDelivery.NONE,

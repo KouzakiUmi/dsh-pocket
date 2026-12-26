@@ -35,7 +35,10 @@ internal data class ShellNotificationPrefs(
     val failed: Boolean = true,
     val approval: Boolean = true,
     val question: Boolean = true,
+    val live: Boolean = true,
 ) {
+    val liveEnabled get() = enabled && live
+
     fun allows(kind: ShellAlertKind): Boolean {
         if (!enabled) return false
         return when (kind) {

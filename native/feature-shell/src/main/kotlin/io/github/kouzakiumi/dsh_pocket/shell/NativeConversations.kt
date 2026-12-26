@@ -224,8 +224,12 @@ internal fun NativeConversations(
     val selected = model.selection
     // Collect directly in a Composition-scoped effect (not collectAsStateWithLifecycle) so
     // background turn starts and completions keep updating the wake-lock gate while STOPPED.
-    val device = (context as? StandaloneChatHost)?.deviceSettings?.takeIf { model.managedLocal }
+    val settings = (context as? StandaloneChatHost)?.deviceSettings
+    val device = settings?.takeIf { model.managedLocal }
+    val liveStrings by rememberUpdatedState(strings)
     LaunchedEffect(selected, device, login) {
+        val liveOwner = Any()
+        var live = false
         var active = false
         var binding: java.io.Closeable? = null
         val phone = if (device != null && !model.safeMode) (context as? StandaloneChatHost)?.phoneSettings() else null
@@ -249,8 +253,16 @@ internal fun NativeConversations(
                     NativeShellBackgroundService.setWorkActive(active)
                     device?.localTurn(active)
                 }
+                // A refused or child transcript can still report a running turn.
+                val showLive = frame.running && frame.phase == NativeChatFrame.Phase.READY &&
+                    model.selection === selected && model.owns(carrier)
+                if (showLive != live) {
+                    live = showLive
+                    settings?.liveTurn(liveOwner, live, liveStrings)
+                }
             }
         } finally {
+            if (live) settings?.liveTurn(liveOwner, false, liveStrings)
             binding?.close()
             NativeShellBackgroundService.setWorkActive(false)
             if (active) device?.localTurn(false)
