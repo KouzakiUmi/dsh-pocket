@@ -16,7 +16,7 @@ import kotlinx.coroutines.launch
 
 /** Public page links only identify a page. They never carry credentials, chat IDs or actions. */
 internal enum class ShellPage {
-    Settings, Appearance, Theme, Engine, Workspaces, Schedules, Plugins, Channels;
+    Settings, Appearance, Theme, Engine, Workspaces, Schedules, Plugins, Channels, Providers;
 
     companion object {
         fun parse(link: String): ShellPage? {
@@ -35,6 +35,7 @@ internal enum class ShellPage {
                 "schedules" -> Schedules
                 "plugins", "plugin-inventory" -> Plugins
                 "agent-channels" -> Channels
+                "models" -> Providers
                 else -> null
             }
         }

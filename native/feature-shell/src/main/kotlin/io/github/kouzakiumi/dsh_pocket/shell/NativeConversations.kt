@@ -45,6 +45,7 @@ import kotlinx.serialization.Serializable
 import io.github.kouzakiumi.dsh_pocket.settings.WorkspaceBrowser
 import io.github.kouzakiumi.dsh_pocket.settings.AgentSettings
 import io.github.kouzakiumi.dsh_pocket.settings.ChannelSettings
+import io.github.kouzakiumi.dsh_pocket.settings.ProviderSettings
 import io.github.kouzakiumi.dsh_pocket.settings.SkillSettings
 import io.github.kouzakiumi.dsh_pocket.terminal.TerminalRoute
 import io.github.kouzakiumi.dsh_pocket.settings.ScheduleSettings
@@ -73,6 +74,7 @@ import kotlinx.coroutines.flow.first
 @Serializable private object WorkspaceBrowserPage
 @Serializable private object AgentSettingsPage
 @Serializable private object ChannelSettingsPage
+@Serializable private object ProviderSettingsPage
 @Serializable private object SkillSettingsPage
 @Serializable private object TerminalRoutePage
 @Serializable private object ScheduleSettingsPage
@@ -262,6 +264,10 @@ internal fun NativeConversations(
                 })
         }
         composable<ChannelSettingsPage> { ChannelSettings(carrier, strings, back) }
+        composable<ProviderSettingsPage> {
+            val local = remember(model, carrier) { model.providerStore(carrier) }
+            ProviderSettings(carrier, strings, local, model.workOnly, back)
+        }
         composable<AgentSettingsPage> { AgentSettings(carrier, strings, back, availability = availability) }
         composable<WorkspaceBrowserPage> {
             val selected = model.selection
@@ -415,6 +421,7 @@ private fun ChatListContent(
                             }
                             ShellPage.Plugins -> navigate(PluginSettingsPage)
                             ShellPage.Channels -> navigate(ChannelSettingsPage)
+                            ShellPage.Providers -> navigate(ProviderSettingsPage)
                             ShellPage.Schedules -> navigate(ScheduleSettingsPage)
                             else -> Unit
                         }
@@ -488,6 +495,8 @@ private fun ChatListContent(
                                 onClick = { expanded = false; navigate(WorkspaceBrowserPage) }, modifier = Modifier.testTag("open-files"))
                             DropdownMenuItem(text = { Text(strings.hiveTitle) },
                                 onClick = { expanded = false; navigate(RoomsRoute) }, modifier = Modifier.testTag("open-hive"))
+                            DropdownMenuItem(text = { Text(strings.hubSettingsProviders) },
+                                onClick = { expanded = false; navigate(ProviderSettingsPage) }, modifier = Modifier.testTag("open-providers"))
                         }
                     }
                     if (model.status == ChatHomeStatus.Failed) {

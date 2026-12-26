@@ -13,6 +13,7 @@ import io.github.kouzakiumi.dsh_pocket.shell.NativeMainActivity
 import io.github.kouzakiumi.dsh_pocket.shell.StandaloneChatHost
 
 class PocketApplication : Application(), StandaloneChatHost {
+    override val workOnly = BuildConfig.ROOT_RELEASE
     override val managedEngine: ManagedEngineHost by lazy { PocketEngineSettings(this) }
     override val launcher = MainActivity::class.java
 

@@ -3,6 +3,7 @@ package io.github.kouzakiumi.dsh_pocket.shell
 import android.app.Application
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.ChatViewPrefs
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.SecretStore
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HttpWsCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
@@ -26,6 +27,29 @@ class ManagedTestApplication : Application(), StandaloneChatHost {
 class ManagedEngineTest {
     private val app get() = RuntimeEnvironment.getApplication()
     private val url = "http://127.0.0.1:2323"
+
+    @Test fun providerWritesStayInsideTheCurrentDeviceLogin(): Unit = runBlocking {
+        val records = mutableMapOf("ssh_secret" to "unrelated")
+        val backing = object : SecretStore {
+            override suspend fun contains(key: String) = key in records
+            override suspend fun read(key: String) = records[key]
+            override suspend fun readAll() = records.toMap()
+            override suspend fun write(key: String, value: String) { records[key] = value }
+            override suspend fun delete(key: String) { records.remove(key) }
+            override suspend fun deleteAll() = records.clear()
+        }
+        var live = true
+        val editor = ManagedProviderStore(backing) { live }
+        editor.write("provider_key_route", "new")
+        assertTrue(runCatching { editor.read("provider_key_route") }.isFailure)
+        assertTrue(runCatching { editor.readAll() }.isFailure)
+        assertTrue(runCatching { editor.deleteAll() }.isFailure)
+        assertTrue(runCatching { editor.delete("ssh_secret") }.isFailure)
+        live = false
+        assertTrue(runCatching { editor.delete("provider_key_route") }.isFailure)
+        assertTrue(runCatching { editor.write("deepseek_api_key", "late") }.isFailure)
+        assertEquals(mapOf("ssh_secret" to "unrelated", "provider_key_route" to "new"), records)
+    }
 
     @Test fun rejectCredentialsInUrlsAndNonCanonicalLocalAddresses() {
         for (invalid in listOf(

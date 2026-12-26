@@ -10,6 +10,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonUntitledChat
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAttachmentUploadFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateSendFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSecureSecretStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
 import java.io.Closeable
@@ -20,11 +21,13 @@ import kotlinx.coroutines.flow.first
 /** Only the standalone application owns writes. The Flutter application's debug preview does not. */
 interface StandaloneChatHost {
     val managedEngine: ManagedEngineHost? get() = null
+    val workOnly: Boolean get() = false
     val launcher: Class<out NativeMainActivity> get() = NativeMainActivity::class.java
 }
 
 internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     val engine = (app as? StandaloneChatHost)?.managedEngine
+    val workOnly = (app as? StandaloneChatHost)?.workOnly == true
     private var stopObserving: (() -> Unit)? = null
     private val prefs = FlutterSharedPrefsStore(app)
     private val bindings = SessionBindings()
@@ -86,6 +89,12 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     private var visible = false
     val carrier: DshCarrier? get() = host?.carrier
     val managedLocal get() = host?.run?.current() == true
+    fun providerStore(source: DshCarrier): ManagedProviderStore? {
+        val owner = host?.takeIf { it.carrier === source && it.run?.current() == true } ?: return null
+        return ManagedProviderStore(FlutterSecureSecretStore(getApplication<Application>())) {
+            host === owner && owner.current()
+        }
+    }
     val drawer get() = host?.drawer
     val chatView get() = host?.view
     fun setMemberChat(source: DshCarrier, key: String?): Boolean {

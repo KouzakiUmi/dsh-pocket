@@ -10,6 +10,8 @@ class ShellInboxTest {
         assertEquals(ShellPage.Appearance, ShellPage.parse("dshgo://open/mono-font"))
         assertEquals(ShellPage.Workspaces, ShellPage.parse("dshgo://open/workspaces"))
         assertEquals(ShellPage.Channels, ShellPage.parse("dshgo://open/agent-channels"))
+        assertEquals(ShellPage.Providers, ShellPage.parse("dshgo://open/models"))
+        assertNull(ShellPage.parse("dshgo://open/models?key=external"))
         for (uri in listOf(
             "https://open/appearance", "dshgo://share/appearance", "dshgo://open",
             "dshgo://open:80/settings", "dshgo://name@open/settings", "dshgo://open/settings?x=1",
