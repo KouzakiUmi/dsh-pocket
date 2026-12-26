@@ -1,6 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.phoneui
 
 import android.app.Activity
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import java.io.Closeable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.Serializable
 
@@ -139,6 +141,7 @@ sealed interface PhoneChange {
     data class Task(val id: Long, val command: TaskCommand) : PhoneChange
     data class Acknowledge(val batchToken: String) : PhoneChange
     data object RetryStorage : PhoneChange
+    class SelectOperator(val choice: PhoneOperatorChoice) : PhoneChange
     data object ClearOperator : PhoneChange
     data object ScreenRead : PhoneChange
 
@@ -164,7 +167,7 @@ val PhoneChange.urgent get() = when (this) {
     is PhoneChange.Mode -> channel == PhoneChannel.Off
     is PhoneChange.Master -> !enabled
     is PhoneChange.Shell -> !enabled
-    PhoneChange.StopShell -> true
+    PhoneChange.ClearOperator, PhoneChange.StopShell -> true
     else -> false
 }
 
@@ -195,6 +198,9 @@ class PreviewFrame(
 interface PhoneSettingsHost {
     val skills: PhoneSkillsHost
     val checks: PhoneChecksHost
+    /** Shell binds only the current verified main chat on this device. */
+    fun bindOperator(carrier: DshCarrier, sessionId: String, current: () -> Boolean): Closeable? = null
+    suspend fun operatorChoices(): List<PhoneOperatorChoice> = emptyList()
     suspend fun attach(activity: Activity)
     fun events(): Flow<PhoneEvent>
     suspend fun read(): PhoneSnapshot

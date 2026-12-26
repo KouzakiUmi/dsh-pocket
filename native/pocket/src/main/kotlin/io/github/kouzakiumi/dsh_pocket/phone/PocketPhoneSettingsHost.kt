@@ -7,6 +7,7 @@ import android.net.Uri
 import android.provider.Settings
 import io.github.kouzakiumi.dsh_pocket.MainActivity
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.notify.LiveActivity
 import io.github.kouzakiumi.dsh_pocket.phone.a11y.OverlayPrefs
 import io.github.kouzakiumi.dsh_pocket.phone.background.BackgroundPreview
@@ -26,6 +27,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import java.io.Closeable
 import kotlin.coroutines.resume
 
 /** The only setting writer. Shares the app's controller, runtime, safety gate and preference stores. */
@@ -38,6 +40,27 @@ class PocketPhoneSettingsHost(context: Context) : PhoneSettingsHost {
     override val checks: PhoneChecksHost = PocketPhoneChecks(app)
     private val selection = PrivilegedActionGate()
     private val shellSelection = PrivilegedActionGate()
+    private val operatorSelection = PrivilegedActionGate()
+    @Volatile private var operator: PocketPhoneOperator? = null
+    @Volatile private var revoked = false
+
+    @Synchronized
+    override fun bindOperator(carrier: DshCarrier, sessionId: String, current: () -> Boolean): Closeable? {
+        if (carrier.kind != "http" || PhoneCaller.identifier(sessionId) == null || !current()) return null
+        operator?.close()
+        val binding = PocketPhoneOperator(app, carrier, sessionId, current,
+            consent = { prefs.boolean(DISCLOSURE) == true },
+            selected = { if (revoked) null else prefs.string(OPERATOR) })
+        operator = binding
+        return Closeable {
+            synchronized(this@PocketPhoneSettingsHost) {
+                if (operator === binding) operator = null
+                binding.close()
+            }
+        }
+    }
+
+    override suspend fun operatorChoices() = operator?.choices().orEmpty()
 
     override suspend fun attach(activity: Activity) {
         val phone = withContext(Dispatchers.IO) { controller }
@@ -122,8 +145,10 @@ class PocketPhoneSettingsHost(context: Context) : PhoneSettingsHost {
     }
 
     private fun decodeOperator(text: String): String? {
-        val obj = kotlinx.serialization.json.Json.parseToJsonElement(text) as? JsonObject
-        return (obj?.get("model") as? JsonPrimitive)?.takeIf { it.isString }?.content
+        val obj = kotlinx.serialization.json.Json.parseToJsonElement(text) as? JsonObject ?: return null
+        val model = (obj["model"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
+        val provider = (obj["provider"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
+        return "$provider / $model"
     }
 
     override suspend fun history() = withContext(Dispatchers.IO) {
@@ -167,6 +192,16 @@ class PocketPhoneSettingsHost(context: Context) : PhoneSettingsHost {
     }.conflate().flowOn(Dispatchers.Main.immediate)
 
     override suspend fun apply(change: PhoneChange): PhoneResult {
+        if (change == PhoneChange.ClearOperator) {
+            synchronized(this) {
+                operatorSelection.select()
+                revoked = true
+            }
+            PhoneControl.peek()?.operatorBridge?.retire()
+            return withContext(shortControl + NonCancellable) {
+                PhoneResult(prefs.remove(OPERATOR) && !prefs.contains(OPERATOR))
+            }
+        }
         val phone = PhoneControl.peek() ?: return PhoneResult(false)
         val ticket = if (change is PhoneChange.Mode || change is PhoneChange.Master ||
             change == PhoneChange.PrepareRoot) selection.select() else selection.snapshot()
@@ -225,7 +260,29 @@ class PocketPhoneSettingsHost(context: Context) : PhoneSettingsHost {
                 OverlayPrefs.write(app, mapOf("idleOpacity" to change.value))
                 PhoneResult(true)
             }
-            PhoneChange.ClearOperator -> withContext(shortControl) { PhoneResult(prefs.remove(OPERATOR)) }
+            is PhoneChange.SelectOperator -> {
+                val slot = operatorSelection.select()
+                val binding = operator ?: return PhoneResult(false)
+                val before = withContext(shortControl) { prefs.string(OPERATOR) }
+                // Catalog and key verification must never block an urgent revoke or task stop.
+                if (!binding.validate(change.choice)) return PhoneResult(false)
+                withContext(shortControl) {
+                    if (!live() || operator !== binding || !operatorSelection.current(slot) ||
+                        !binding.canChoose() || prefs.string(OPERATOR) != before) return@withContext PhoneResult(false)
+                    val value = change.choice.preference()
+                    revoked = true
+                    phone.operatorBridge.retire()
+                    val stored = prefs.putString(OPERATOR, value) && prefs.string(OPERATOR) == value
+                    val saved = stored && binding.canChoose() && synchronized(this@PocketPhoneSettingsHost) {
+                        if (live() && operator === binding && operatorSelection.current(slot)) {
+                            revoked = false
+                            true
+                        } else false
+                    }
+                    if (!saved) prefs.remove(OPERATOR)
+                    PhoneResult(saved)
+                }
+            }
             is PhoneChange.Shell -> withContext(shortControl) {
                 val now = shell()
                 if (!now.supported || now.enabled != change.before.enabled || now.backend != change.before.backend ||

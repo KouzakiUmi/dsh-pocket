@@ -10,7 +10,9 @@ import java.util.concurrent.atomic.AtomicReference
 /** The engine's original MCP call drives the loop, without occupying a device execution lane between steps. */
 internal class PhoneOperatorBridge(private val clock: () -> Long, private val traceProcessId: String? = null) {
     interface Client {
-        /** A null completion means the channel could not deliver a valid Dart tool result. */
+        /** Pure admission checks only. The native shell owns one exact main chat. */
+        fun accepts(sessionId: String): Boolean = true
+        /** A null completion means the client could not deliver a valid tool result. */
         fun start(arguments: Map<String, Any?>, complete: (Any?) -> Unit)
         fun cancel(invocation: String)
     }
@@ -70,6 +72,7 @@ internal class PhoneOperatorBridge(private val clock: () -> Long, private val tr
         fun reject(output: ToolOutput) = PhoneCallWork({ call.run { _, _, _ -> output } })
         val host = client ?: return reject(unavailable())
         val caller = call.caller?.takeIf { it.runLifecycle == 1 } ?: return reject(unavailable())
+        if (!host.accepts(caller.sessionId)) return reject(unavailable())
         val goal = call.args["goal"] as? String
         if (goal.isNullOrBlank() || call.args.keys.any { it != "goal" && it != "hint" } ||
             ("hint" in call.args && call.args["hint"] !is String))
@@ -101,6 +104,10 @@ internal class PhoneOperatorBridge(private val clock: () -> Long, private val tr
 
     /** Recheck the exact invocation on main when a previously posted start is about to be delivered. */
     fun startBudgetMs(host: Client, id: String) = current(host, id)?.startBudgetMs()
+
+    /** Use only the native receipts. Never let model text claim completion or a write. */
+    fun handoff(host: Client, id: String) = current(host, id)?.cancel(
+        ToolOutput("快档已交回主模型。请核对当前页面与回执，不要重试结果未确认的操作。", true)) == true // l10n:keep agent tool result
 
     fun abort(host: Client, id: String) = current(host, id)?.cancel(
         ToolOutput("本次快档调用已中止。请先核对在途动作的结果。", true)) == true // l10n:keep agent tool result
@@ -355,6 +362,7 @@ internal class PhoneOperatorBridge(private val clock: () -> Long, private val tr
             try {
                 changed(task.snapshot())
                 // Even a cancelled first admission must enter run once to discharge its pending count.
+                if (!client.accepts(caller.sessionId)) cancel(unavailable())
                 synchronized(lock) { if (terminal == null) activeName = "screen" }
                 val background = record.core.lastObservedScreen() == PhoneScreen.BACKGROUND
                 val initial = sessions.run(first, PhoneToolCatalog.SCREEN, mapOf("background" to background, "image" to false))
@@ -432,7 +440,8 @@ internal class PhoneOperatorBridge(private val clock: () -> Long, private val tr
                     val result = try {
                         val child = sessions.admit(caller, parentDeadlineMs = deadline)
                         synchronized(lock) {
-                            if (terminal != null || remaining() == 0L || child.task !== first.task ||
+                            if (terminal != null || remaining() == 0L || !client.accepts(caller.sessionId) ||
+                                child.task !== first.task ||
                                 child.epoch != first.epoch || child.scopeEpoch != first.scopeEpoch ||
                                 !task.isCurrent(checkNotNull(owner))) sessions.expire(child)
                             else {

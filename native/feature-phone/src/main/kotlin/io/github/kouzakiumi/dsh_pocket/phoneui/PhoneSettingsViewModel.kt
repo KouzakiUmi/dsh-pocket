@@ -47,6 +47,7 @@ internal data class PhoneUiState(
     /** A change in status cannot make an old confirmation valid again. */
     private fun PhoneChange.stillCurrent(status: PhoneStatus): Boolean = when (this) {
         is PhoneChange.Master -> !status.enabled
+        is PhoneChange.SelectOperator -> status.enabled && status.bridgeListening && !status.busy
         is PhoneChange.Policy -> edit !is PolicyEdit.Lift || !edit.enabled || !status.busy
         is PhoneChange.Shell -> status.enabled
         is PhoneChange.Mode -> status.enabled && channel in status.background.channels
@@ -78,6 +79,9 @@ internal data class PhoneUiState(
                 TaskCommand.Cleanup -> current.status.recovery.any { it.id == change.id && it.canClean }
                 else -> current.status.visibleTasks.any { it.id == change.id && it.active }
             }
+            is PhoneChange.SelectOperator -> current.status.enabled && current.status.bridgeListening &&
+                !current.status.busy && current.engine.phase == "running" && !current.engine.safeMode &&
+                current.options.disclosureAccepted && !loading
             PhoneChange.ScreenRead -> current.status.enabled && current.status.a11y.ready
             else -> true
         }
@@ -86,6 +90,7 @@ internal data class PhoneUiState(
 
 internal fun PhoneChange.needsConfirmation(snapshot: PhoneSnapshot): Boolean = when (this) {
     is PhoneChange.Master -> enabled && !snapshot.options.disclosureAccepted
+    is PhoneChange.SelectOperator -> true
     is PhoneChange.Policy -> when (edit) {
         is PolicyEdit.Confirm -> edit.mode == Confirmation.Always
         is PolicyEdit.Rule -> edit.next.ordinal > before.rule(edit.pkg).ordinal
@@ -136,7 +141,10 @@ internal class PhoneSettingsViewModel(val host: PhoneSettingsHost) : ViewModel()
                             engineEvent++
                             ui = ui.copy(
                                 snapshot = ui.snapshot?.copy(engine = change.value),
-                                pending = ui.pending?.takeUnless { it is PhoneChange.Master && change.value.safeMode },
+                                pending = ui.pending?.takeUnless {
+                                    it is PhoneChange.Master && change.value.safeMode ||
+                                        it is PhoneChange.SelectOperator && (change.value.safeMode || change.value.phase != "running")
+                                },
                                 needsRestart = ui.needsRestart && change.value.running,
                             )
                         }
@@ -331,6 +339,7 @@ private fun L10n.feedback(change: PhoneChange, result: PhoneResult, engine: Engi
             is PolicyEdit.Lift -> if (edit.enabled) phoneUnlockOnNotice(label(edit.item)) else phoneUnlockOffNotice(label(edit.item))
             else -> commonSaved
         }
+        is PhoneChange.SelectOperator, PhoneChange.ClearOperator -> commonSaved
         PhoneChange.StopShell -> commonStopped
         else -> null
     }

@@ -299,10 +299,7 @@ internal fun LazyListScope.advanced(scope: PhoneScope, snapshot: PhoneSnapshot):
     item("advanced-check", "navigation") {
         with(strings) {
             DshSettingsSection {
-                DshSettingsRow(phoneOperatorModelTitle, subtitle = options.operatorModel ?: phoneOperatorModelOffDetail)
-                // Only the original verified local operator may offer a model. Always allow revocation.
-                if (options.operatorConfigured) DshSettingsRow(phoneOperatorModelOff, subtitle = phoneOperatorModelOffDetail,
-                    onClick = { change(PhoneChange.ClearOperator) }, enabled = idle)
+                OperatorPicker(snapshot)
                 Link(PhonePage.SelfCheck)
                 val dismiss = policies.autoDismissEnabled
                 if (dismiss != null) DshSettingsSwitchRow(phoneAutoDismissTitle, dismiss,

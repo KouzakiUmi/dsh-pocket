@@ -37,6 +37,7 @@ fun PhoneSettings(
     onOpenEngine: (() -> Unit)? = null,
     onUsePhoneSkill: ((String) -> Unit)? = null,
     onOpenPhoneSession: ((String) -> Unit)? = null,
+    onManageProviders: (() -> Unit)? = null,
     onBack: () -> Unit,
 ) {
     val activity = LocalActivity.current
@@ -75,7 +76,7 @@ fun PhoneSettings(
         if (stack.size > 1) stack = stack.dropLast(1) else onBack()
     }
     BackHandler { back() }
-    val scope = PhoneScope(strings, state, model, activity, isLocalHost, onOpenEngine, ::navigate, ::back)
+    val scope = PhoneScope(strings, state, model, activity, isLocalHost, onOpenEngine, onManageProviders, ::navigate, ::back)
     val current = state.snapshot
     key(model, page) {
         if (current != null && page == PhonePage.Skills && current.status.enabled) {
@@ -140,6 +141,7 @@ internal class PhoneScope(
     val activity: Activity?,
     val local: Boolean,
     val engine: (() -> Unit)?,
+    val providers: (() -> Unit)?,
     val go: (PhonePage) -> Unit,
     val back: () -> Unit,
 ) {
