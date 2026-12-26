@@ -1,0 +1,174 @@
+package io.github.kouzakiumi.dsh_pocket.ssh
+
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.SecretStore
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+internal class FakeVault : SecretStore {
+    val entries = LinkedHashMap<String, String>()
+    var rejectRead: String? = null
+    var rejectWrite: String? = null
+    override suspend fun contains(key: String) = key in entries
+    override suspend fun read(key: String): String? {
+        if (rejectRead == key) error("unreadable ciphertext")
+        return entries[key]
+    }
+
+    override suspend fun write(key: String, value: String) {
+        if (key == rejectWrite) error("write refused")
+        entries[key] = value
+    }
+
+    override suspend fun delete(key: String) { entries.remove(key) }
+    override suspend fun readAll(): Map<String, String> = error("do not enumerate other credentials")
+    override suspend fun deleteAll(): Unit = error("do not clear the store")
+}
+
+internal class BookFixture(var raw: String? = null) {
+    var refuseCommit = false
+    val vault = FakeVault()
+    val book = SshBook(
+        { raw },
+        { next -> raw = next; !refuseCommit },
+        vault,
+    )
+}
+
+internal val fixtureHost = SshHost("ssh-test", "Desk", LOOPBACK, "fixture", port = 2222)
+internal val fixturePin = HostPin("ssh-ed25519", sshFingerprint("server".toByteArray()))
+internal val fixturePassword = SshSecrets(password = "fixture-secret")
+
+class SshBookTest {
+    @Test fun renameKeepsTheSourceButChangingAPasswordRetiresIt(): Unit = runBlocking {
+        val book = BookFixture().book
+        val trusted = fixtureHost.copy(pin = fixturePin)
+        book.save(null, trusted, fixturePassword)
+        val source = book.origin(trusted)
+        val renamed = trusted.copy(name = "Home")
+        book.save(trusted, renamed, fixturePassword)
+        assertTrue(source.current())
+        assertEquals(fixturePassword.password, source.credentials(trusted).password)
+        book.save(renamed, renamed, SshSecrets(password = "new"))
+        assertFalse(source.current())
+    }
+
+    @Test fun readsFlutterFieldsPreservesExtensionsAndScopesCredentials(): Unit = runBlocking {
+        val state = BookFixture(
+            """[{"id":"ssh-test","name":"Desk","host":"127.0.0.1","port":2222,
+                "user":"fixture","future":42}]""",
+        )
+        state.vault.entries["remote.ssh.ssh-test.password"] = "fixture-secret"
+        val host = state.book.hosts().single()
+        assertEquals(fixtureHost, host)
+        assertEquals("fixture-secret", state.book.credentials(host).password)
+        state.book.pin(host, fixturePin)
+        val trusted = state.book.hosts().single()
+        assertEquals(fixturePin, trusted.pin)
+        assertTrue("future" in Json.parseToJsonElement(state.raw!!).jsonArray.single().jsonObject)
+        assertFalse(state.raw!!.contains("fixture-secret"))
+        assertTrue(runCatching { state.book.pin(host, fixturePin.copy(fingerprint = "other")) }.isFailure)
+        assertEquals(trusted, state.book.hosts().single())
+    }
+
+    @Test fun authSwitchAndRemovalOnlyTouchThisHost(): Unit = runBlocking {
+        val state = BookFixture()
+        val other = "remote.ssh.ssh-other.password"
+        state.vault.entries[other] = "unrelated"
+        state.book.save(null, fixtureHost, fixturePassword)
+        val next = fixtureHost.copy(privateKey = true, attachOnly = true, remotePort = 8765)
+        val secrets = SshSecrets(
+            privateKey = "-----BEGIN OPENSSH PRIVATE KEY-----\nfixture-key\n-----END OPENSSH PRIVATE KEY-----",
+            passphrase = "fixture-passphrase",
+            attachToken = " fixture-token ",
+        )
+        state.book.save(fixtureHost, next, secrets)
+        assertEquals(next, state.book.hosts().single())
+        val loaded = state.book.credentials(next)
+        assertEquals("", loaded.password)
+        assertEquals("fixture-token", loaded.attachToken)
+        assertEquals(secrets.privateKey, loaded.privateKey)
+        assertEquals(secrets.passphrase, loaded.passphrase)
+        assertFalse(state.raw!!.contains("fixture-"))
+        assertFalse(loaded.toString().contains("fixture-"))
+        assertFalse("remote.ssh.ssh-test.password" in state.vault.entries)
+        state.book.remove(next)
+        assertTrue(state.book.hosts().isEmpty())
+        assertEquals(mapOf(other to "unrelated"), state.vault.entries)
+    }
+
+    @Test fun missingOrCorruptMetadataAndFailedSecretReadsNeverOverwriteExistingBytes(): Unit = runBlocking {
+        for (raw in listOf(
+            "broken", "[null]", """[{"id":"a","host":"h","user":"u","dshMode":"attachOnly"}]""",
+            """[{"id":"a","host":"h","user":"u","dshMode":"unknown"}]""",
+            """[{"id":"a","host":"h","user":"u","hostKeyType":"ssh-ed25519"}]""",
+            """[{"id":"a","host":"h","user":"u"},{"id":"a","host":"b","user":"v"}]""",
+        )) {
+            val state = BookFixture(raw)
+            assertTrue(runCatching { state.book.hosts() }.isFailure)
+            assertTrue(runCatching { state.book.save(null, fixtureHost, fixturePassword) }.isFailure)
+            assertEquals(raw, state.raw)
+            assertTrue(state.vault.entries.isEmpty())
+        }
+        val state = BookFixture()
+        state.book.save(null, fixtureHost, fixturePassword)
+        val known = state.raw
+        val before = state.vault.entries.toMap()
+        state.vault.rejectRead = "remote.ssh.ssh-test.passphrase"
+        assertTrue(runCatching { state.book.credentials(fixtureHost) }.isFailure)
+        assertTrue(runCatching { state.book.save(fixtureHost, fixtureHost, SshSecrets("replacement")) }.isFailure)
+        assertEquals(known, state.raw)
+        assertEquals(before, state.vault.entries)
+        state.vault.rejectRead = null
+        assertEquals(fixturePassword.password, state.book.credentials(fixtureHost).password)
+    }
+
+    @Test fun failedCommitOrSecondSecretWriteRollsBackThePreviousCredential(): Unit = runBlocking {
+        for (prefsFailure in listOf(false, true)) {
+            val state = BookFixture()
+            state.book.save(null, fixtureHost, fixturePassword)
+            val stored = state.raw
+            val before = state.vault.entries.toMap()
+            val origin = state.book.origin(fixtureHost)
+            state.refuseCommit = prefsFailure
+            if (!prefsFailure) state.vault.rejectWrite = "remote.ssh.ssh-test.attachToken"
+            val error = runCatching {
+                state.book.save(
+                    fixtureHost, fixtureHost.copy(attachOnly = true),
+                    SshSecrets("replacement", attachToken = "new-token"),
+                )
+            }.exceptionOrNull()
+            assertEquals(Problem.SAVE, (error as SshFailure).reason)
+            assertEquals(stored, state.raw)
+            assertEquals(before, state.vault.entries)
+            assertTrue(origin.current())
+        }
+    }
+
+    @Test fun changingDestinationCannotCarryOldSecretsOrPins(): Unit = runBlocking {
+        val original = fixtureHost.copy(pin = fixturePin, attachOnly = true)
+        val draft = SshDraft(original, SshSecrets(password = "hidden", attachToken = "existing"))
+        assertEquals("", draft.password)
+        assertEquals("", draft.token)
+        assertEquals("hidden", draft.snapshot().second.password)
+        draft.remotePort = "3090"
+        assertEquals(Problem.ATTACH, (runCatching { draft.snapshot() }.exceptionOrNull() as SshFailure).reason)
+        draft.token = "new-token"
+        draft.port = "2223"
+        assertNull(draft.pin)
+        assertFalse(draft.keepPassword)
+        assertEquals(Problem.PASSWORD, (runCatching { draft.snapshot() }.exceptionOrNull() as SshFailure).reason)
+        draft.password = "new"
+        draft.accept(draft.snapshot().first, fixturePin.copy(fingerprint = "changed"))
+        draft.port = " 2222 "
+        assertEquals(fixturePin, draft.pin)
+        draft.reset()
+        assertNull(draft.pin)
+    }
+}
