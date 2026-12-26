@@ -15,9 +15,12 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatStopVoiceInput
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatTranscribingEllipsis
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatVoiceInput
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonDone
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonEdit
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonSend
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonStopping
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatSynchronizing
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewAppFullscreen
 
 /** Every string the composer shows or announces. */
 @Immutable
@@ -40,6 +43,9 @@ data class ChatComposerLabels(
     val removeQuote: String,
     val removeAttachment: (name: String) -> String,
     val quote: (text: String) -> String,
+    val fullscreen: String = L10n.forTag(languageCode).viewAppFullscreen,
+    val edit: String = L10n.forTag(languageCode).commonEdit,
+    val done: String = L10n.forTag(languageCode).commonDone,
 ) {
     companion object {
         fun from(l10n: L10n) = ChatComposerLabels(

@@ -61,6 +61,29 @@ class ChatComposerModelTest {
         assertFalse(controls(voice = ComposerVoiceState.Transcribing).enabled)
     }
 
+    @Test fun localFullscreenEditingStaysSeparateFromSendingAndDictation() {
+        assertTrue(ready.copy(connected = false).canExpandDraft(noVoice))
+        assertTrue(running.canExpandDraft(ComposerVoiceState.Idle))
+        assertFalse(ready.copy(sendAllowed = false).canExpandDraft(noVoice))
+        assertFalse(ready.copy(busy = true).canExpandDraft(noVoice))
+        val keys = ComposerKeyHandler()
+        for (voice in listOf(ComposerVoiceState.Starting, ComposerVoiceState.Listening, ComposerVoiceState.Transcribing)) {
+            assertFalse(ready.canExpandDraft(voice))
+            assertEquals(ComposerKeyAction.Consume, keys.handle(enter(ctrl = true), ready, false, false, voice))
+        }
+    }
+
+    @Test fun changingCandidateBarHeightDoesNotFoldTheModelPicker() {
+        val keyboard = ComposerKeyboard()
+        assertFalse(keyboard.update(0))
+        assertFalse(keyboard.update(420))
+        assertFalse(keyboard.update(330))
+        assertFalse(keyboard.update(210))
+        assertTrue(keyboard.update(160))
+        assertTrue(keyboard.update(0))
+        assertFalse(keyboard.update(320))
+    }
+
     @Test fun hintPriority() {
         assertEquals(ComposerHint.Disconnected, composerHint(ready.copy(connected = false), noVoice, true))
         assertEquals(ComposerHint.Synchronizing, composerHint(ready.copy(sessionReady = false), noVoice, true))

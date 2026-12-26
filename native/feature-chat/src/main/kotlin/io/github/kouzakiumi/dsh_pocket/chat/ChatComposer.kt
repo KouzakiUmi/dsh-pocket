@@ -3,6 +3,9 @@ package io.github.kouzakiumi.dsh_pocket.chat
 import android.content.ContentResolver
 import android.net.Uri
 import android.view.KeyEvent as AndroidKeyEvent
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,13 +17,18 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
@@ -34,7 +42,9 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,8 +52,12 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,10 +65,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -66,14 +83,18 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -82,20 +103,24 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeSendButtonShape
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeSendButtonStyle
@@ -112,6 +137,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSteerHint
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatTakePhoto
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mediaInstallTitle
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** A pending attachment chip. [preview] is any Coil model, or null for a name only. */
@@ -134,6 +160,9 @@ object ChatComposerTags {
     const val Field = "composer-field"
     const val Primary = "composer-primary"
     const val Plus = "composer-plus"
+    const val Fullscreen = "composer-fullscreen"
+    const val Done = "composer-done"
+    const val Footer = "composer-footer"
     const val CancelVoice = "composer-cancel-voice"
     const val Quote = "composer-quote"
 }
@@ -191,6 +220,8 @@ fun ChatComposer(
     waitHint: String? = null,
     maxLines: Int? = null,
     accessory: (@Composable () -> Unit)? = null,
+    /** The phone model picker joins the bottom row while typing or editing a wrapped draft. */
+    footer: (@Composable () -> Unit)? = null,
 ) {
     val style = DshThemeTokens.style
     val colors = MaterialTheme.colorScheme
@@ -231,11 +262,34 @@ fun ChatComposer(
     val enterSends = LocalChatPreferences.current.hardwareEnterSends
     val keyStatus = if (enterSends && !status.hardwareEnterSends) status.copy(hardwareEnterSends = true) else status
     val keys = remember(draft, keyStatus) { ComposerKeyHandler() }
+    val requester = focusRequester ?: remember(draft) { FocusRequester() }
+    val canExpand = status.canExpandDraft(voiceState)
+    // A new session or external voice input must never inherit an open editor.
+    val voiceActive = controls.dictating || voiceState == ComposerVoiceState.Starting
+    var fullscreen by remember(draft, voiceActive) { mutableStateOf(false) }
+    var refocus by remember(draft, voiceActive) { mutableStateOf<TextRange?>(null) }
+    var focused by remember(draft) { mutableStateOf(false) }
+    var keyboardDown by remember(draft, focused) { mutableStateOf(false) }
+    val window = LocalWindowInfo.current
+    LaunchedEffect(draft, focused, ime, density, window) {
+        if (!focused) return@LaunchedEffect
+        val keyboard = ComposerKeyboard()
+        snapshotFlow { ime.getBottom(density) }.collect { height ->
+            // A model sheet taking the keyboard temporarily should not close its own trigger.
+            if (window.isWindowFocused) keyboardDown = keyboard.update(height)
+        }
+    }
+    fun resize(open: Boolean) {
+        if (open == fullscreen || (open && !canExpand)) return
+        keys.reset()
+        refocus = draft.selection
+        fullscreen = open
+    }
     val contentResolver = LocalContext.current.contentResolver
     val receiveImages by rememberUpdatedState(onReceiveImages)
     val slashListener by rememberUpdatedState(onSlashQuery)
-    LaunchedEffect(draft) {
-        snapshotFlow { slashQuery(draft.text) }
+    LaunchedEffect(draft, fullscreen) {
+        snapshotFlow { if (fullscreen) null else slashQuery(draft.text) }
             .distinctUntilChanged()
             .collect { slashListener?.invoke(it) }
     }
@@ -246,15 +300,21 @@ fun ChatComposer(
         val enter = event.key == Key.Enter || event.key == Key.NumPadEnter
         // A forwarded Enter must not let BasicTextField end an active IME composition.
         if (composing && enter) return true
-        if (!composing && onPreviewKey?.invoke(event) == true) return true
-        if (enter && event.isShiftPressed && !event.isCtrlPressed && !event.isMetaPressed && !event.isAltPressed) {
-            if (event.nativeKeyEvent.repeatCount == 0) draft.edit {
+        if (fullscreen && event.key == Key.Escape) {
+            if (!composing && event.nativeKeyEvent.repeatCount == 0) resize(false)
+            return true
+        }
+        if (!fullscreen && !composing && onPreviewKey?.invoke(event) == true) return true
+        val shiftEnter = event.isShiftPressed && !event.isCtrlPressed && !event.isMetaPressed && !event.isAltPressed
+        if (enter && (fullscreen || shiftEnter)) {
+            if (!controls.readOnly && event.nativeKeyEvent.repeatCount == 0) draft.edit {
                 val start = selection.min
                 replace(start, selection.max, "\n")
                 placeCursorBeforeCharAt(start + 1)
             }
             return true
         }
+        if (fullscreen) return false
         val native = event.nativeKeyEvent
         val action = keys.handle(
             ComposerKeyPress(
@@ -288,10 +348,13 @@ fun ChatComposer(
     var fieldModifier = Modifier
         .fillMaxWidth()
         .testTag(ChatComposerTags.Field)
-        .onFocusChanged { if (!it.isFocused) keys.reset() }
+        .onFocusChanged {
+            focused = it.isFocused
+            if (!it.isFocused) keys.reset()
+        }
         .onPreviewKeyEvent(::handleKey)
-    if (focusRequester != null) fieldModifier = fieldModifier.focusRequester(focusRequester)
-    if (onReceiveImages != null) {
+        .focusRequester(requester)
+    if (onReceiveImages != null && !controls.readOnly) {
         fieldModifier = fieldModifier.contentReceiver { content ->
             val images = mutableListOf<Uri>()
             val rest = content.consume { item ->
@@ -303,56 +366,76 @@ fun ChatComposer(
         }
     }
 
-    val shape = DshShapeTokens.cornerShape(style.composerRadius, style = style.shapes.cornerStyle)
-    val chrome = DshThemeTokens.surfaces.chrome
-    Column(
-        modifier
-            .fillMaxWidth()
-            .testTag(ChatComposerTags.Root)
-            .clip(shape)
-            .background(style.composerFill ?: chrome.fallbackFill)
-            .border(1.dp, style.composerBorder ?: chrome.hairline, shape),
-    ) {
+    // Mount one editor at a time. Both placements edit the same caller-owned draft,
+    // including pasted content, selection, external changes and the acceptance gate.
+    val editor: @Composable (Dp) -> Unit = { inset ->
+        BasicTextField(
+            state = draft,
+            modifier = if (fullscreen) fieldModifier.fillMaxSize() else fieldModifier,
+            readOnly = controls.readOnly,
+            textStyle = textStyle,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+            lineLimits = if (fullscreen) TextFieldLineLimits.MultiLine()
+                else TextFieldLineLimits.MultiLine(maxHeightInLines = lines),
+            cursorBrush = SolidColor(colors.primary),
+            decorator = TextFieldDecorator { inner ->
+                Box(Modifier.padding(horizontal = inset, vertical = verticalPad)) {
+                    if (draftEmpty) {
+                        Text(
+                            if (fullscreen) labels.hint else hint,
+                            style = textStyle.copy(color = DshThemeTokens.colors.textTertiary),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    inner()
+                }
+            },
+        )
+        refocus?.let { range ->
+            LaunchedEffect(draft, fullscreen) {
+                requester.requestFocus()
+                // Detaching a focused field can collapse its selection.
+                if (draft.selection != range && draft.composition == null && range.max <= draft.text.length) {
+                    draft.edit { selection = range }
+                }
+                refocus = null
+            }
+        }
+    }
+    if (fullscreen) {
+        Spacer(modifier.fillMaxWidth().height(KeySlot))
+        FullscreenDraft(labels, onDone = { resize(false) }) { editor(0.dp) }
+        return
+    }
+
+    val showModel = footer != null && !voiceActive
+    ComposerSurface(modifier, draft, textStyle, lines > 1, typing = showModel && focused && !keyboardDown) { open, onKeys ->
         if (quote != null) QuoteRow(quote, labels, onRemoveQuote)
         if (attachments.isNotEmpty()) AttachmentRow(attachments, labels, onRemoveAttachment)
         ComposerRow(
-            draft = draft,
-            measureStyle = textStyle,
-            horizontalPad = 12.dp,
-            multiline = lines > 1,
+            open = open,
+            onKeys = onKeys,
             leading = {
                 if (controls.dictating && voice != null) {
                     SmallKey(DshIcons.Close, labels.cancel, ChatComposerTags.CancelVoice, voice.onCancel)
-                } else if (onPlus != null) {
-                    SmallKey(ChatComposerIcons.Add, labels.addAttachment, ChatComposerTags.Plus, onPlus)
-                } else {
-                    Spacer(Modifier.size(width = 6.dp, height = KeySlot))
+                } else key(draft, canExpand, onPlus != null) {
+                    AttachmentKey(labels, onPlus, if (canExpand) ({ resize(true) }) else null)
                 }
             },
-            field = {
-                BasicTextField(
-                    state = draft,
-                    modifier = fieldModifier,
-                    readOnly = controls.readOnly,
-                    textStyle = textStyle,
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                    lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = lines),
-                    cursorBrush = SolidColor(colors.primary),
-                    decorator = TextFieldDecorator { inner ->
-                        Box(Modifier.padding(horizontal = 12.dp, vertical = verticalPad)) {
-                            if (draftEmpty) {
-                                Text(
-                                    hint,
-                                    style = textStyle.copy(color = DshThemeTokens.colors.textTertiary),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+            field = { editor((2f + 12f * open).dp) },
+            footer = if (showModel && open > 0.5f) ({
+                Box(
+                    Modifier.testTag(ChatComposerTags.Footer)
+                        .graphicsLayer { alpha = (open - 0.5f) * 2f }
+                        .pointerInput(keyboardDown) {
+                            if (keyboardDown) awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                focusManager.clearFocus()
                             }
-                            inner()
-                        }
-                    },
-                )
-            },
+                        },
+                ) { footer?.invoke() }
+            }) else null,
             trailing = {
                 accessory?.invoke()
                 PrimaryKey(
@@ -370,6 +453,35 @@ fun ChatComposer(
                 )
             },
         )
+    }
+}
+
+/** The editor owns Back and Tab traversal while the conversation stays mounted behind it. */
+@Composable
+private fun FullscreenDraft(labels: ChatComposerLabels, onDone: () -> Unit, editor: @Composable () -> Unit) {
+    Dialog(
+        onDismissRequest = onDone,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        Surface(Modifier.fillMaxSize().testTag(ChatComposerTags.Fullscreen)) {
+            Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
+                Column(Modifier.widthIn(max = DshSpace.floatingWidth).fillMaxSize().padding(horizontal = 16.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(labels.edit, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                        IconButton(onClick = onDone, modifier = Modifier.testTag(ChatComposerTags.Done)) {
+                            Box(
+                                Modifier.size(KeySize).background(MaterialTheme.colorScheme.primary, composerKeyShape()),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(ChatComposerIcons.Done, labels.done, Modifier.size(20.dp),
+                                    tint = MaterialTheme.colorScheme.onPrimary)
+                            }
+                        }
+                    }
+                    Box(Modifier.weight(1f).fillMaxWidth()) { editor() }
+                }
+            }
+        }
     }
 }
 
@@ -434,26 +546,69 @@ private fun AttachmentChoice(label: String, icon: ImageVector, modifier: Modifie
 private fun isImage(resolver: ContentResolver, uri: Uri): Boolean =
     resolver.getType(uri) in setOf("image/png", "image/jpeg", "image/gif", "image/webp")
 
-/**
- * Keys beside a one-line draft; once it wraps, the text takes the full width and the keys
- * drop below. The field stays the same node, so focus and the input connection survive.
- */
+/** Measure wrapping against the resting width. Measuring against the animated width can oscillate. */
 @Composable
-private fun ComposerRow(
+private fun ComposerSurface(
+    modifier: Modifier,
     draft: TextFieldState,
     measureStyle: TextStyle,
-    horizontalPad: Dp,
     multiline: Boolean,
+    typing: Boolean,
+    content: @Composable (open: Float, onKeys: (Int) -> Unit) -> Unit,
+) {
+    val style = DshThemeTokens.style
+    val chrome = DshThemeTokens.surfaces.chrome
+    val measurer = rememberTextMeasurer()
+    val keyWidth = with(LocalDensity.current) { KeySlot.roundToPx() }
+    val fieldPadding = with(LocalDensity.current) { 2.dp.roundToPx() * 2 }
+    var trailingWidth by remember(keyWidth) { mutableIntStateOf(keyWidth) }
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val textWidth = (constraints.maxWidth - keyWidth - trailingWidth - fieldPadding).coerceAtLeast(1)
+        val wraps by remember(draft, textWidth, measureStyle, measurer) {
+            derivedStateOf {
+                val text = draft.text
+                text.isNotEmpty() && (text.length > AlwaysWraps || text.contains('\n') ||
+                    measurer.measure(text.toString(), style = measureStyle,
+                        constraints = Constraints(maxWidth = textWidth), maxLines = 2).lineCount > 1)
+            }
+        }
+        val expanded = maxHeight >= 150.dp && (typing || (multiline && wraps))
+        // The original composer shares one 280ms easeInOutCubic transition for all moving parts.
+        val open by animateFloatAsState(
+            targetValue = if (expanded) 1f else 0f,
+            animationSpec = tween(280, easing = CubicBezierEasing(0.645f, 0.045f, 0.355f, 1f)),
+            label = "composer",
+        )
+        val radius = style.composerRadius + (style.scaleRadius(DshShapeTokens.lg.value) - style.composerRadius) * open
+        val shape = DshShapeTokens.cornerShape(radius, style = style.shapes.cornerStyle)
+        Column(
+            Modifier.fillMaxWidth().testTag(ChatComposerTags.Root)
+                .clip(shape)
+                .background(style.composerFill ?: chrome.fallbackFill)
+                .border(1.dp, style.composerBorder ?: chrome.hairline, shape),
+        ) {
+            content(open) { trailingWidth = it }
+        }
+    }
+}
+
+/** Keep the same field node as the keys slide under it, preserving focus and the IME connection. */
+@Composable
+private fun ComposerRow(
+    open: Float,
+    onKeys: (Int) -> Unit,
     leading: @Composable () -> Unit,
     field: @Composable () -> Unit,
+    footer: (@Composable () -> Unit)?,
     trailing: @Composable () -> Unit,
 ) {
-    val measurer = rememberTextMeasurer()
     Layout(
         content = {
             Box(Modifier.layoutId("leading")) { leading() }
             Box(Modifier.layoutId("field")) { field() }
-            Row(Modifier.layoutId("trailing"), verticalAlignment = Alignment.CenterVertically) { trailing() }
+            Row(Modifier.layoutId("trailing").onSizeChanged { onKeys(it.width) },
+                verticalAlignment = Alignment.CenterVertically) { trailing() }
+            if (footer != null) Box(Modifier.layoutId("footer")) { footer() }
         },
     ) { measurables, constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
@@ -463,34 +618,33 @@ private fun ComposerRow(
         )
         val width = constraints.maxWidth
         val rest = (width - start.width - end.width).coerceAtLeast(0)
-        val textWidth = (rest - horizontalPad.roundToPx() * 2).coerceAtLeast(1)
-        val text = draft.text
-        // A sliver of a split screen keeps the text between the keys.
-        val tall = !constraints.hasBoundedHeight || constraints.maxHeight >= 150.dp.roundToPx()
-        val expanded = multiline && tall && text.isNotEmpty() && (
-            text.length > AlwaysWraps || text.contains('\n') ||
-                measurer.measure(
-                    text.toString(),
-                    style = measureStyle,
-                    constraints = Constraints(maxWidth = textWidth),
-                ).lineCount > 1
-            )
-        val fieldWidth = if (expanded) width else rest
+        val foot = measurables.getOrNull(3)?.measure(loose.copy(maxWidth = rest))
+        val fieldWidth = rest + ((width - rest) * open).roundToInt()
+        val keyRow = maxOf(start.height, end.height, foot?.height ?: 0)
+        val extra = ((keyRow + 2.dp.roundToPx()) * open).roundToInt()
+        val fieldHeight = if (constraints.hasBoundedHeight) {
+            (constraints.maxHeight - extra).coerceAtLeast(0)
+        } else constraints.maxHeight
         val body = measurables[1].measure(
-            Constraints(minWidth = fieldWidth, maxWidth = fieldWidth, maxHeight = constraints.maxHeight),
+            Constraints(minWidth = fieldWidth, maxWidth = fieldWidth, maxHeight = fieldHeight),
         )
-        val keyRow = maxOf(start.height, end.height)
-        val height = if (expanded) body.height + keyRow else maxOf(body.height, keyRow)
+        val height = maxOf(keyRow, body.height + extra).coerceIn(constraints.minHeight, constraints.maxHeight)
         layout(width, height) {
-            if (expanded) {
-                body.placeRelative(0, 0)
-            } else {
-                body.placeRelative(start.width, (height - body.height) / 2)
-            }
-            start.placeRelative(0, height - start.height)
-            end.placeRelative(width - end.width, height - end.height)
+            val restTop = (keyRow - body.height).coerceAtLeast(0) / 2
+            body.placeRelative((start.width * (1 - open)).roundToInt(), (restTop * (1 - open)).roundToInt())
+            fun centered(childHeight: Int) = height - keyRow + (keyRow - childHeight) / 2
+            start.placeRelative(0, centered(start.height))
+            foot?.placeRelative(start.width, centered(foot.height))
+            end.placeRelative(width - end.width, centered(end.height))
         }
     }
+}
+
+@Composable
+private fun composerKeyShape(): Shape = when (DshThemeTokens.style.components.sendButtonShape) {
+    ThemeSendButtonShape.circle -> CircleShape
+    ThemeSendButtonShape.squircle -> RoundedCornerShape(12.dp)
+    ThemeSendButtonShape.square -> RoundedCornerShape(4.dp)
 }
 
 @Composable
@@ -560,11 +714,7 @@ private fun PrimaryKey(
             else -> null
         },
         onHoldEnd = if (mode == ComposerKeyMode.Mic) voice?.onRelease else null,
-        shape = when (style.components.sendButtonShape) {
-            ThemeSendButtonShape.circle -> CircleShape
-            ThemeSendButtonShape.squircle -> RoundedCornerShape(12.dp)
-            ThemeSendButtonShape.square -> RoundedCornerShape(4.dp)
-        },
+        shape = composerKeyShape(),
         fill = fill,
         outline = if (outlined) colors.primary else null,
     ) {
@@ -573,6 +723,38 @@ private fun PrimaryKey(
         } else {
             Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = ink)
         }
+    }
+}
+
+@Composable
+private fun AttachmentKey(labels: ChatComposerLabels, onPlus: (() -> Unit)?, onExpand: (() -> Unit)?) {
+    var armed by remember { mutableStateOf(false) }
+    val feedback = LocalHapticFeedback.current
+    val colors = MaterialTheme.colorScheme
+    ComposerKeyBox(
+        label = labels.addAttachment,
+        tag = ChatComposerTags.Plus,
+        enabled = onPlus != null || onExpand != null,
+        onTap = onPlus,
+        onHold = onExpand,
+        holdLabel = labels.fullscreen,
+        preview = { active ->
+            armed = active
+            if (active) feedback.performHapticFeedback(HapticFeedbackType.LongPress)
+        },
+        shape = composerKeyShape(),
+        fill = if (armed) colors.primaryContainer else colors.onSurface.copy(alpha = 0.06f),
+    ) {
+        Icon(
+            if (armed) ChatComposerIcons.Send else ChatComposerIcons.Add,
+            contentDescription = null,
+            modifier = Modifier.size(22.dp),
+            tint = when {
+                armed -> colors.onPrimaryContainer
+                onPlus != null -> colors.onSurface
+                else -> colors.onSurface.copy(alpha = 0.38f)
+            },
+        )
     }
 }
 
@@ -600,12 +782,14 @@ private fun ComposerKeyBox(
     label: String,
     tag: String,
     enabled: Boolean,
-    onTap: () -> Unit,
+    onTap: (() -> Unit)?,
     shape: Shape,
     fill: Color,
     outline: Color? = null,
     onHold: (() -> Unit)? = null,
     onHoldEnd: ((interrupted: Boolean) -> Unit)? = null,
+    holdLabel: String? = null,
+    preview: ((Boolean) -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val isEnabled by rememberUpdatedState(enabled)
@@ -622,13 +806,18 @@ private fun ComposerKeyBox(
                 if (!enabled) {
                     disabled()
                 } else {
-                    onClick { tap(); true }
-                    if (onHold != null) onLongClick { hold?.invoke(); true }
+                    if (onTap != null) onClick { tap?.invoke(); true }
+                    if (onHold != null) onLongClick(label = holdLabel) {
+                        // An accessibility action has no matching pointer-up to release the microphone.
+                        if (onHoldEnd != null) tap?.invoke() else hold?.invoke()
+                        true
+                    }
                 }
             }
             .pointerInput(Unit) {
                 awaitEachGesture {
-                    awaitFirstDown().consume()
+                    val down = awaitFirstDown()
+                    down.consume()
                     if (!isEnabled) return@awaitEachGesture
                     val long = hold
                     val end = holdEnd
@@ -644,7 +833,16 @@ private fun ComposerKeyBox(
                         settled = true
                     }
                     if (settled) {
-                        if (up && isEnabled) tap()
+                        if (up && isEnabled) tap?.invoke()
+                    } else if (preview != null) {
+                        // Unlike the microphone, + previews on hold and commits only on lift.
+                        preview(true)
+                        val released = try {
+                            awaitLift(down.position)
+                        } finally {
+                            preview(false)
+                        }
+                        if (released && isEnabled) hold?.invoke()
                     } else {
                         long?.invoke()
                         var released = false
@@ -668,9 +866,13 @@ private fun ComposerKeyBox(
  * Waits for the finger to lift wherever it is: starting dictation hides the keyboard, which
  * moves the key away from under it. False when the system cancelled the gesture.
  */
-private suspend fun AwaitPointerEventScope.awaitLift(): Boolean {
+private suspend fun AwaitPointerEventScope.awaitLift(origin: Offset? = null): Boolean {
     while (true) {
         val event = awaitPointerEvent()
+        if (origin != null) {
+            val change = event.changes.singleOrNull() ?: return false
+            if (change.isConsumed || (change.position - origin).getDistance() > 32.dp.toPx()) return false
+        }
         if (event.changes.none { it.pressed }) {
             val lifted = event.changes.none { it.isConsumed }
             event.changes.forEach { it.consume() }
@@ -681,23 +883,30 @@ private suspend fun AwaitPointerEventScope.awaitLift(): Boolean {
 
 @Composable
 private fun QuoteRow(quote: String, labels: ChatComposerLabels, onRemove: () -> Unit) {
-    val description = labels.quote(quote)
+    // Both visible and spoken text use the preview. The original stays with the draft for sending.
+    val line = remember(quote) { chatQuotePreview(quote) }
+    val description = labels.quote(line)
+    val colors = MaterialTheme.colorScheme
     Row(
-        Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp),
+        Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 12.dp)
+            .heightIn(min = 32.dp).background(colors.onSurface.copy(alpha = 0.05f), CircleShape),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Icon(ChatComposerIcons.Quote, contentDescription = null, modifier = Modifier.padding(8.dp).size(16.dp),
+            tint = colors.onSurfaceVariant)
         Text(
-            quote,
+            line,
             modifier = Modifier
                 .weight(1f)
+                .padding(vertical = 6.dp)
                 .testTag(ChatComposerTags.Quote)
                 .semantics { contentDescription = description },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 2,
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.onSurfaceVariant,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        RemoveMark(labels.removeQuote, onRemove)
+        RemoveMark(labels.removeQuote, size = 32.dp, onClick = onRemove)
     }
 }
 
@@ -739,10 +948,10 @@ private fun AttachmentRow(
 }
 
 @Composable
-private fun RemoveMark(label: String, onClick: () -> Unit) {
+private fun RemoveMark(label: String, size: Dp = 40.dp, onClick: () -> Unit) {
     Box(
         Modifier
-            .size(40.dp)
+            .size(size)
             .clip(CircleShape)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = label },
