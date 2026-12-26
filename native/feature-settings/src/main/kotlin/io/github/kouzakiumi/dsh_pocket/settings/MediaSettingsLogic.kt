@@ -96,6 +96,19 @@ internal data class MediaService(
     val origin get() = mediaOrigin(baseUrl, profile)
     val keyPath get() = listOf("services", id, "apiKey")
 
+    fun requestPreview(catalog: JsonObject): String? {
+        val target = origin ?: return null
+        val spec = (catalog["profiles"] as? JsonObject)?.get(profile)
+        if (spec != null) {
+            val path = (spec as? JsonObject)?.engineText("path") ?: return null
+            if (!path.startsWith('/') || path.startsWith("//") || path.length > 2048 ||
+                path.any { it.isWhitespace() || it.isISOControl() || it in "?#\\" }) return null
+            return target + path
+        }
+        return if (profile == "openai-gpt-image" || profile == "openai-compatible")
+            baseUrl.trimEnd('/') + "/images/generations" else null
+    }
+
     // Preserve future fields and untouched representations (including older array-valued models).
     fun merge(previous: JsonObject?) = buildJsonObject {
         previous?.forEach { (key, value) -> put(key, value) }

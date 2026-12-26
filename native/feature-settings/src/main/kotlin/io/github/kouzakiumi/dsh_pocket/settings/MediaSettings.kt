@@ -3,6 +3,7 @@ package io.github.kouzakiumi.dsh_pocket.settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -90,12 +91,16 @@ private fun MediaGroup(
     val models = remember(plugin) { plugin.catalogModels() }
     val presets = remember(plugin) { plugin.presets(all, models.orEmpty(), !s.locale.tag.startsWith("zh")) }
     var editing by remember(plugin) { mutableStateOf<MediaService?>(null) }
-    val note = when {
-        section.locked || section.ns in state.denied -> s.engineFieldLocked
-        !data.writable || !section.canWrite || services == null || !services.editable -> s.engineSettingsReadOnly
+    val catalogNote = when {
         services?.spec?.mediaCatalog == null -> s.mediaSettingsCatalogMissing
         models == null -> s.mediaSettingsCatalogBroken
         models.isEmpty() -> s.mediaSettingsCatalogEmpty
+        else -> null
+    }
+    val note = when {
+        section.locked || section.ns in state.denied -> s.engineFieldLocked
+        !data.writable || !section.canWrite || services == null || !services.editable -> s.engineSettingsReadOnly
+        catalogNote != null -> catalogNote
         plugin.services.isEmpty() -> s.mediaSettingsNoServices
         else -> null
     }
@@ -169,6 +174,7 @@ private fun MediaGroup(
     }
     editing?.let { service ->
         MediaServiceForm(s, service, plugin.services.find { it.id == service.id }, models.orEmpty(), all, editable,
+            plugin.catalog, catalogNote,
             dismiss = { editing = null }, submit = { next ->
                 editing = null
                 state.change(data, section, if (next == null) plugin.delete(service.id) else listOf(plugin.save(next)))
@@ -194,9 +200,10 @@ private fun <T> MediaChoices(
 @Composable
 private fun MediaServiceForm(
     s: L10n, initial: MediaService, previous: MediaService?, models: Map<String, JsonObject>, all: List<MediaService>,
-    editable: Boolean, dismiss: () -> Unit, submit: (MediaService?) -> Unit,
+    editable: Boolean, catalog: JsonObject, catalogNote: String?, dismiss: () -> Unit, submit: (MediaService?) -> Unit,
 ) {
     var row by remember(initial) { mutableStateOf(initial) }
+    var checking by remember(initial) { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var targets by remember { mutableStateOf(emptyList<String>()) }
     val invalid = when {
@@ -218,6 +225,10 @@ private fun MediaServiceForm(
                 OutlinedTextField(row.baseUrl, { row = row.copy(baseUrl = it.trim()) }, singleLine = true,
                     enabled = editable, label = { Text(s.mediaSettingsBaseUrl) })
                 Text(s.mediaConfigUrlHint, style = MaterialTheme.typography.bodySmall)
+                Text(s.mediaConfigPreview)
+                val preview = row.requestPreview(catalog)
+                SelectionContainer { Text(if (preview == null) s.mediaConfigPreviewUnavailable else "POST $preview") }
+                Text(s.mediaConfigPreviewNote, style = MaterialTheme.typography.bodySmall)
                 OutlinedTextField(row.keyRef, { row = row.copy(keyRef = it.trim()) }, singleLine = true,
                     enabled = editable, label = { Text(s.mediaSettingsKeyRef) })
                 val donors = all.filter { it !== previous && it.provider == row.provider && it.keyRef.isNotBlank() }
@@ -241,6 +252,22 @@ private fun MediaServiceForm(
                         onCheckedChange = { row = row.copy(models = if (it) row.models + id else row.models - id) })
                 }
                 if (invalid != null) Text(invalid, color = MaterialTheme.colorScheme.error)
+                if (previous != null) {
+                    TextButton({ checking = !checking }) { Text(s.mediaConfigCheck) }
+                    if (checking) {
+                        val issues = buildList {
+                            if (previous.origin == null) add(s.mediaConfigUrlInvalid)
+                            if (!previous.configured) add(s.mediaConfigCheckMissingKey)
+                            if (!previous.enabled) add(s.mediaConfigCheckDisabled)
+                            if (catalogNote != null) add(catalogNote)
+                            if (previous.models.isEmpty() || previous.models.any { models[it]?.acceptsProfile(previous.profile) != true }) {
+                                add(s.mediaConfigCheckModels)
+                            }
+                        }
+                        Text(issues.joinToString("\n").ifEmpty { s.mediaConfigCheckReady })
+                        Text(s.mediaConfigCheckNote, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
                 if (previous != null && editable) TextButton({ deleting = true }) {
                     Text(s.mediaSettingsDelete, color = MaterialTheme.colorScheme.error)
                 }
