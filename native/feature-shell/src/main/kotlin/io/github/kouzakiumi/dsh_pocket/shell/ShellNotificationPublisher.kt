@@ -37,7 +37,6 @@ internal data class ShellNotificationSpec(
     val postedAtMs: Long,
     val visibility: Int = Notification.VISIBILITY_PRIVATE,
     val autoCancel: Boolean = true,
-    val resumeIntentFlags: Int = ShellNotificationPublisherPolicy.RESUME_INTENT_FLAGS,
 )
 
 /** One active notification reported by [NotificationManager.getActiveNotifications]. */
@@ -74,6 +73,8 @@ internal object ShellNotificationPublisherPolicy {
     const val TURN_SILENT_GROUP = "shell.turn.silent"
     const val REQUEST_NOTIFICATION_ID = 1
     const val CHANNEL_GROUP_ID = "dsh-chat"
+    const val RESUME_ACTION = "io.github.kouzakiumi.dsh_pocket.shell.RESUME_CHAT"
+    const val RESUME_PENDING_FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_ONE_SHOT
     const val RESUME_INTENT_FLAGS: Int =
         Intent.FLAG_ACTIVITY_NEW_TASK or
             Intent.FLAG_ACTIVITY_CLEAR_TOP or
@@ -267,7 +268,13 @@ private class AndroidShellNotificationSink(private val context: Context) : Shell
     }
 
     override fun cancel(tag: String, id: Int) {
-        manager?.cancel(tag, id)
+        // Removing a notification alone leaves previously obtained PendingIntents usable.
+        // Look it up by the same identity even during cleanup after a process restart.
+        try {
+            resumePendingIntent(tag, id, PendingIntent.FLAG_NO_CREATE)?.cancel()
+        } finally {
+            manager?.cancel(tag, id)
+        }
     }
 
     override fun activeNotifications(): List<ActiveShellNotification> =
@@ -298,25 +305,25 @@ private class AndroidShellNotificationSink(private val context: Context) : Shell
                 .setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
         }
         spec.category?.let(builder::setCategory)
-        resumePendingIntent(spec.resumeIntentFlags)?.let(builder::setContentIntent)
+        resumePendingIntent(spec.tag, spec.id, PendingIntent.FLAG_CANCEL_CURRENT)?.let(builder::setContentIntent)
         return builder.build()
     }
 
-    private fun resumePendingIntent(flags: Int): PendingIntent? = runCatching {
-        val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
-            ?: Intent(context, NativeMainActivity::class.java).apply {
-                action = Intent.ACTION_MAIN
-                addCategory(Intent.CATEGORY_LAUNCHER)
-            }
-        launch.addFlags(flags)
+    private fun resumePendingIntent(tag: String, id: Int, operation: Int): PendingIntent? = runCatching {
+        // Categories participate in Intent.filterEquals, extras do not. Use the already opaque
+        // notification tag so replacing one result never invalidates a pending request.
+        val launch = Intent(context, NativeMainActivity::class.java)
+            .setAction(ShellNotificationPublisherPolicy.RESUME_ACTION)
+            .addCategory(tag)
+            .addFlags(ShellNotificationPublisherPolicy.RESUME_INTENT_FLAGS)
         PendingIntent.getActivity(
             context,
-            ShellNotificationPublisherPolicy.REQUEST_NOTIFICATION_ID,
+            id,
             launch,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            ShellNotificationPublisherPolicy.RESUME_PENDING_FLAGS or operation,
         )
     }.getOrElse { failure ->
-        Log.w(TAG, "Could not create resume PendingIntent", failure)
+        Log.w(TAG, "Could not resolve resume PendingIntent", failure)
         null
     }
 

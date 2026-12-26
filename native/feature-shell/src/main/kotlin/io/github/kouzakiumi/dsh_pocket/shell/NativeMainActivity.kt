@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
 import android.app.Application
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -10,8 +11,12 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.RadioButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
@@ -50,9 +55,20 @@ import kotlinx.serialization.Serializable
 open class NativeMainActivity : ComponentActivity() {
     protected open val engineSettings: EngineSettingsHost? = null
     override fun onCreate(savedInstanceState: Bundle?) {
+        // A live task just resumes via SINGLE_TOP. Only a new standalone shell needs a route.
+        // This launcher is exported, so keep caller input out of Navigation and SavedStateHandle.
+        val resumeChat = application is StandaloneChatHost &&
+            intent?.action == ShellNotificationPublisherPolicy.RESUME_ACTION
+        if (resumeChat) {
+            setIntent(
+                Intent(this, NativeMainActivity::class.java)
+                    .setAction(ShellNotificationPublisherPolicy.RESUME_ACTION)
+                    .setFlags(intent.flags),
+            )
+        }
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { NativeShell(engine = engineSettings) }
+        setContent { NativeShell(engine = engineSettings, resumeChat = resumeChat) }
     }
 }
 
@@ -115,7 +131,8 @@ internal class ShellModel(app: Application, private val saved: SavedStateHandle)
 }
 
 @Composable
-private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel = viewModel()) {
+private fun NativeShell(engine: EngineSettingsHost?, resumeChat: Boolean, model: ShellModel = viewModel()) {
+    var openChat by rememberSaveable { mutableStateOf(resumeChat) }
     val result by model.appearance.collectAsStateWithLifecycle()
     val overrideMode by model.overrideMode.collectAsStateWithLifecycle()
     val settings = result?.getOrNull()
@@ -228,6 +245,12 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel = viewMod
                     }
                 }
             }
+        }
+        // Use the normal entry so onboarding, manual login and Back all behave as on Home.
+        // Consume once, including when the Activity is recreated after the user went Back.
+        if (openChat && standalone) LaunchedEffect(nav) {
+            nav.navigate(Conversations) { launchSingleTop = true }
+            openChat = false
         }
     }
 }

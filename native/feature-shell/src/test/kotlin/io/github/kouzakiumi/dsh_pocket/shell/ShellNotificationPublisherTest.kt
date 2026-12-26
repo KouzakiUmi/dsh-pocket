@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
 import android.app.Notification
+import android.app.PendingIntent
 import android.content.Intent
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicApproval
@@ -159,19 +160,23 @@ class ShellNotificationPublisherTest {
         assertEquals(999L, first.postedAtMs)
         assertEquals(Notification.VISIBILITY_PRIVATE, first.visibility)
         assertTrue(first.autoCancel)
-        assertEquals(
-            Intent.FLAG_ACTIVITY_NEW_TASK or
-                Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                Intent.FLAG_ACTIVITY_SINGLE_TOP,
-            first.resumeIntentFlags,
-        )
-        assertEquals(0, first.resumeIntentFlags and Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
 
         val second = sink.posted[1]
         assertEquals("DSH Pocket", second.title)
         assertEquals(ShellNotificationPublisherPolicy.DEFAULT_PUBLIC_TEXT, second.text)
         assertFalse(second.onlyAlertOnce)
         assertFalse(second.cancelExistingFirst)
+    }
+
+    @Test fun resumeIsImmutableSingleUseAndReusesTheExistingTask() {
+        assertEquals(
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP,
+            ShellNotificationPublisherPolicy.RESUME_INTENT_FLAGS,
+        )
+        assertEquals(
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_ONE_SHOT,
+            ShellNotificationPublisherPolicy.RESUME_PENDING_FLAGS,
+        )
     }
 
     @Test fun terminalAlertsUseTurnTagsGenericPublicContentAndExpectedChannels() {
@@ -236,12 +241,6 @@ class ShellNotificationPublisherTest {
         assertEquals(2_000L, doneSpec.postedAtMs)
         assertEquals(Notification.VISIBILITY_PRIVATE, doneSpec.visibility)
         assertTrue(doneSpec.autoCancel)
-        assertEquals(
-            Intent.FLAG_ACTIVITY_NEW_TASK or
-                Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                Intent.FLAG_ACTIVITY_SINGLE_TOP,
-            doneSpec.resumeIntentFlags,
-        )
 
         val stoppedSpec = sink.posted[1]
         assertEquals(ShellNotificationPublisherPolicy.turnTag("h1|s2", "turn"), stoppedSpec.tag)
@@ -348,6 +347,36 @@ class ShellNotificationPublisherTest {
             ),
             zhSink.posted.map { it.text },
         )
+    }
+
+    @Test fun switchingHostsRetiresBothReturnEntriesBeforeReusingTheSameSessionAndEventIds() {
+        val sink = FakeSink(failActiveRead = true)
+        val dispatcher = ShellNotificationDispatcher(sink)
+        val adapter = ShellNotificationAdapter()
+        fun postBoth(host: String) {
+            for (kind in listOf(ShellAlertKind.APPROVAL, ShellAlertKind.DONE)) {
+                val alert = postEffect(hostKey = host, sessionId = "main", kind = kind, key = "turn").alert
+                dispatcher.publish(adapter.onAlert(alert))
+            }
+        }
+
+        dispatcher.publish(adapter.onHostChanged("first"))
+        postBoth("first")
+        val old = sink.posted.map { it.tag to it.id }.toSet()
+        assertEquals(2, old.size)
+        dispatcher.publish(adapter.onHostChanged("second"))
+        assertEquals(old, sink.cancelled.toSet())
+
+        postBoth("second")
+        postBoth("first") // Late frames from the old host cannot recreate its entry.
+        assertEquals(4, sink.posted.size)
+        val current = sink.posted.takeLast(2).map { it.tag to it.id }.toSet()
+        assertEquals(2, current.size)
+        assertTrue(old.intersect(current).isEmpty())
+        dispatcher.publish(listOf(ShellNotificationEffect.CancelGroup("first|main")))
+        assertEquals(2, sink.cancelled.size)
+        dispatcher.publish(adapter.onHostChanged(null))
+        assertEquals(old + current, sink.cancelled.toSet())
     }
 
     @Test fun sameKeyTurnResultsOverwriteWithinGroupAndStayIndependentFromRequests() {
