@@ -79,6 +79,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatEarlierHistor
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateLoading
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HostOutcome
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PendingHostRequest
+import io.github.kouzakiumi.dsh_pocket.core.protocol.PromptMode
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ContinuedQuestion
 import io.github.kouzakiumi.dsh_pocket.core.protocol.QuestionAnswer
 import io.github.kouzakiumi.dsh_pocket.core.protocol.QuestionTimeoutListener
@@ -125,7 +126,8 @@ data class ChatScreenCallbacks(
     val onImageAttachment: ((ImageAttachment) -> Unit)? = null,
     val onFileAttachment: ((FileAttachment) -> Unit)? = null,
     val loadImage: (suspend (ImageAttachment) -> ByteArray)? = null,
-    val onSendOptions: (() -> Unit)? = null,
+    /** Stable for one live registration so a menu cannot submit to a replacement host. */
+    val onSendOptions: ((ChatDraftSubmission, PromptMode) -> Unit)? = null,
     val onSlashQuery: ((String?) -> Unit)? = null,
     val voice: ChatComposerVoice? = null,
     val onDismissError: (() -> Unit)? = null,
@@ -240,16 +242,39 @@ fun ChatScreen(
             }
         }
 
+        fun currentDraft() = chatDraftSubmission(currentState, draftState.text.toString(), localQuote)
+        fun submitted(draft: ChatDraftSubmission) {
+            lastSubmittedDraft = draft.text
+            lastSubmittedQuote = draft.quote
+        }
         val submitDraft: () -> Unit = {
-            val submission = chatDraftSubmission(
-                state = currentState,
-                draftText = draftState.text.toString(),
-                quote = localQuote,
-            )
-            if (submission != null) {
-                lastSubmittedDraft = submission.text
-                lastSubmittedQuote = submission.quote
-                currentCallbacks.onSend(submission)
+            currentDraft()?.let {
+                submitted(it)
+                currentCallbacks.onSend(it)
+            }
+        }
+
+        // A bare slash command uses its own action path, never a prompt delivery mode.
+        val options = callbacks.onSendOptions?.takeIf {
+            state.running && !state.stopping && !state.busy && state.sendAllowed &&
+                (!commandDraft || localQuote != null || state.attachments.isNotEmpty())
+        }
+        var held by remember(options, state.draftRevision, state.draftClearToken) {
+            mutableStateOf<ChatDraftSubmission?>(null)
+        }
+        if (options != null) held?.let { draft ->
+            ChatSendModeSheet(strings, onDismiss = { held = null }) { steer ->
+                if (held !== draft) return@ChatSendModeSheet
+                held = null
+                val now = currentState
+                if (currentCallbacks.onSendOptions === options && now.sessionKey == state.sessionKey &&
+                    now.running && !now.stopping && appliedRevision == now.draftRevision &&
+                    now.draftRevision == state.draftRevision && now.draftClearToken == state.draftClearToken &&
+                    currentDraft() == draft
+                ) {
+                    submitted(draft)
+                    options(draft, if (steer) PromptMode.STEER else PromptMode.QUEUE)
+                }
             }
         }
 
@@ -460,7 +485,11 @@ fun ChatScreen(
                             currentCallbacks.onRemoveQuote?.invoke()
                         },
                         onPlus = callbacks.onAddAttachment,
-                        onSendOptions = callbacks.onSendOptions,
+                        onSendOptions = if (options == null) null else ({
+                            if (currentCallbacks.onSendOptions === options && currentState.running &&
+                                !currentState.stopping && appliedRevision == currentState.draftRevision
+                            ) held = currentDraft()
+                        }),
                         voice = callbacks.voice,
                         onSlashQuery = callbacks.onSlashQuery,
                         onReceiveImages = callbacks.onReceiveImages,
