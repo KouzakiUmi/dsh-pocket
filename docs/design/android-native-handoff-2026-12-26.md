@@ -1,5 +1,9 @@
 # DSH Pocket Android 原生重构交接 · 2026-12-26
 
+## 独立壳后台请求提醒 · room/rrv33
+
+本地 `main` 已在 `955044b6` 的保活基础上接入待审批和提问提醒，代码落点 `effb1633`。见[本轮交接](../../HANDOFF.md)及[审批与后台核对表](android-native-approval-audit.md)。手机只做轻量检查，重型验证交给 CI。独立壳改动待 CI 验证，未推送。以下为历史记录。
+
 ## 2.3.23 发布复核 · room/q9g3o
 
 [正式版 v2.3.23+12261045](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.23%2B12261045) 与本轮发布时的远端 `main` 均指向 `8245d304`。本次保留 Flutter 正式入口和既有聊天读取资格。独立原生壳仍是验证入口。下方分阶段记录中的版本、验证状态和推送授权只描述当时的操作。
