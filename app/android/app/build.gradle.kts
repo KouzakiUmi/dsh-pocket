@@ -69,10 +69,11 @@ abstract class PrepareSpeechBindings : DefaultTask() {
         }
     }
 }
+val speechJni = layout.buildDirectory.dir("generated/speech/jniLibs").get().asFile
 val prepareSpeech = tasks.register<PrepareSpeechBindings>("prepareSpeechBindings") {
     archive.set(layout.file(speechArchive.elements.map { it.single().asFile }))
     classes.set(layout.buildDirectory.file("generated/speech/sherpa-onnx-1.13.4.jar"))
-    nativeLibs.set(layout.buildDirectory.dir("generated/speech/jniLibs"))
+    nativeLibs.set(speechJni)
 }
 val rootRelease = providers.environmentVariable("DSH_ROOT_RELEASE").orNull == "1"
 val rootKeyProperties = if (rootRelease) providers.environmentVariable("DSH_ROOT_KEY_PROPERTIES").orNull else null
@@ -243,7 +244,7 @@ android {
             // Ignore old generated Java registrants left by a previous SDK checkout.
             java.setSrcDirs(listOf("src/main/kotlin"))
             assets.srcDir(guestAssets)
-            jniLibs.srcDir(prepareSpeech.flatMap { it.nativeLibs })
+            jniLibs.srcDir(speechJni)
             jniLibs.srcDir(File(tawcrootOut, "jniLibs"))
         }
         // Share runtime channel fixtures with Flutter without bundling them in the APK.
