@@ -40,7 +40,7 @@ fun SessionProgressPage(
     }
 }
 
-private enum class GoalDialog { Actions, Edit, Clear }
+internal enum class GoalDialog { Actions, Edit, Clear }
 
 @Composable
 private fun ProgressContent(client: SessionProgressClient, s: L10n, back: () -> Unit, running: Boolean) {
@@ -177,18 +177,28 @@ private fun ProgressContent(client: SessionProgressClient, s: L10n, back: () -> 
     }
 
     if (goal == null || goal.ref != opened?.ref || !goal.editable) return
+    ProgressGoalDialog(s, goal, dialog, !busy && client.writable, { dialog = it }) { action, text ->
+        apply(goal, action, text)
+    }
+}
+
+@Composable
+internal fun ProgressGoalDialog(
+    s: L10n, goal: ProgressGoal, dialog: GoalDialog?, enabled: Boolean,
+    show: (GoalDialog?) -> Unit, apply: (GoalAction, String) -> Unit,
+) {
     when (dialog) {
-        GoalDialog.Actions -> GoalSheet(s, goal, !busy && client.writable, close = { dialog = null }) { action ->
+        GoalDialog.Actions -> GoalSheet(s, goal, enabled, close = { show(null) }) { action ->
             when (action) {
-                GoalAction.Edit -> dialog = GoalDialog.Edit
-                GoalAction.Clear -> dialog = GoalDialog.Clear
-                else -> apply(goal, action)
+                GoalAction.Edit -> show(GoalDialog.Edit)
+                GoalAction.Clear -> show(GoalDialog.Clear)
+                else -> apply(action, "")
             }
         }
-        GoalDialog.Edit -> GoalEditor(s, goal.objective, close = { dialog = null }) { apply(goal, GoalAction.Edit, it) }
+        GoalDialog.Edit -> GoalEditor(s, goal.objective, close = { show(null) }) { apply(GoalAction.Edit, it) }
         GoalDialog.Clear -> DshConfirmDialog(
             s.chatClearGoalTitle, goal.objective, s.commonClear, s.commonCancel,
-            onConfirm = { apply(goal, GoalAction.Clear) }, onDismiss = { dialog = null }, destructive = true,
+            onConfirm = { apply(GoalAction.Clear, "") }, onDismiss = { show(null) }, destructive = true,
         )
         null -> Unit
     }

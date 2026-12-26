@@ -91,11 +91,12 @@ class SessionProgressPageTest {
     }
 }
 
-private class ProgressPageCarrier : DshCarrier {
+internal class ProgressPageCarrier : DshCarrier {
     override val kind = "fixture"
     var objective: String? = "fix login"
     private var revision = 1
     val writes = mutableListOf<String>()
+    val calls = mutableListOf<String>()
 
     private fun goal() = buildJsonObject {
         put("id", "goal")
@@ -109,6 +110,7 @@ private class ProgressPageCarrier : DshCarrier {
     override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("Not supported")
 
     override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+        calls.add(endpoint)
         val value = when (endpoint) {
             "session/projections" -> buildJsonObject {
                 put("asOfSeq", revision)
