@@ -5,11 +5,23 @@ plugins {
     alias(libs.plugins.serialization)
 }
 
+val systemLabels = layout.buildDirectory.dir("generated/shell-labels/res").get().asFile
+val generateSystemLabels by tasks.registering(Exec::class) {
+    val generator = file("../../tooling/pocket-l10n/pocket_l10n.py")
+    val catalogs = file("../../app/lib/l10n")
+    inputs.file(generator)
+    inputs.files(fileTree(catalogs) { include("app_*.arb") })
+    outputs.dir(systemLabels)
+    commandLine("python3", "-I", generator, "android-labels", "--arb-dir", catalogs,
+        "--out", systemLabels)
+}
+
 android {
     namespace = "io.github.kouzakiumi.dsh_pocket.shell"
     compileSdk = 36
     defaultConfig { minSdk = 26 }
     buildFeatures { compose = true }
+    sourceSets.getByName("main").res.srcDir(systemLabels)
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -17,6 +29,7 @@ android {
     testOptions.unitTests.isIncludeAndroidResources = true
 }
 
+tasks.named("preBuild") { dependsOn(generateSystemLabels) }
 kotlin { compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 } }
 
 dependencies {
