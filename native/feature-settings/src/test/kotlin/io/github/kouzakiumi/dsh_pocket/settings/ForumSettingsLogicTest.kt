@@ -10,6 +10,37 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ForumSettingsLogicTest {
+    @Test fun lateSuccessCannotDeleteAnEditedOrDifferentOwnersDraft() {
+        val first = ForumApi("https://forum.example.test", ForumGrant("a", "one"))
+        val other = ForumApi(first.base, ForumGrant("b", "two"))
+        val elsewhere = ForumApi("https://elsewhere.example.test", first.grant)
+        val sent = ForumTextDraft("subject", "message", null)
+        val drafts = ForumDraftBook()
+        drafts.save(first, 53, sent)
+        assertNull(drafts.saved(other, 53))
+        assertNull(drafts.saved(elsewhere, 53))
+        assertNull(drafts.saved(first, 54))
+        assertNull(drafts.saved(first, null))
+        for (newer in listOf(sent.copy(category = 7), sent.copy(title = "new"), sent.copy(body = "edit"))) {
+            drafts.save(first, 53, newer)
+            drafts.clearSent(first, 53, sent)
+            assertEquals(newer, drafts.saved(first, 53))
+        }
+        drafts.save(first, null, sent)
+        drafts.clearSent(first, null, sent)
+        assertNull(drafts.saved(first, null))
+        drafts.retire(first)
+        assertNull(drafts.saved(first, 53))
+    }
+
+    @Test fun attachmentReplacesTheSelectionAtTheCaretWithOneMarkdownBlock() {
+        val editor = androidx.compose.ui.text.input.TextFieldValue("before selected after", androidx.compose.ui.text.TextRange(15, 7))
+        val next = editor.insertForumBlock("[link]")
+        assertEquals("before \n[link]\n after", next.text)
+        assertEquals(15, next.selection.start)
+        assertEquals(15, next.selection.end)
+    }
+
     private fun fixture(name: String) = File(checkNotNull(System.getProperty("forum.fixtures")), name).readText()
 
     @Test fun forumRoutesAndAccountBoundaries() {

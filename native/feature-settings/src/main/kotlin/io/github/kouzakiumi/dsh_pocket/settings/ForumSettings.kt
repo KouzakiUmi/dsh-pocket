@@ -53,6 +53,7 @@ fun ForumSettings(
     var welcome by remember { mutableStateOf<String?>(null) }
     var incoming by remember { mutableStateOf<ForumLink?>(null) }
     var account by remember { mutableStateOf(false) }
+    var returnAfterLogin by remember { mutableStateOf<Pair<String, ForumLink>?>(null) }
     var waiting by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<ForumConfirm?>(null) }
@@ -66,6 +67,14 @@ fun ForumSettings(
     val home = remember(host) { ForumFeedState(false) }
     val alerts = remember(host) { ForumFeedState(true) }
     var notifications by remember(host) { mutableStateOf(false) }
+
+    LaunchedEffect(host) {
+        val destination = returnAfterLogin
+        if (host?.signedIn == true && destination != null) {
+            returnAfterLogin = null
+            if (destination.first == host.base && topics.isEmpty()) topics.add(destination.second)
+        }
+    }
 
     suspend fun restore() {
         val base = withContext(Dispatchers.IO) { prefs.string(FORUM_ADDRESS)?.let(::forumBase) ?: FORUM_DEFAULT }
@@ -107,6 +116,7 @@ fun ForumSettings(
             }
         } else {
             account = false
+            returnAfterLogin = null
             notifications = false
             topics.clear()
             if (destination.topic != null) topics.add(destination)
@@ -136,6 +146,7 @@ fun ForumSettings(
                     if (e is CancellationException) throw e
                 }
                 if (api === host) {
+                    forumDrafts.retire(host)
                     api = ForumApi(host.base, null)
                     confirm = null
                     welcome = s.stateSignInExpired
@@ -159,7 +170,7 @@ fun ForumSettings(
 
     fun back() {
         when {
-            account -> { account = false; address = host.base }
+            account -> { account = false; address = host.base; if (!waiting) returnAfterLogin = null }
             topics.isNotEmpty() -> topics.removeAt(topics.lastIndex)
             notifications -> notifications = false
             else -> onBack()
@@ -200,7 +211,8 @@ fun ForumSettings(
                 }, reload = { welcome = null; refresh++ })
             topic != null -> key(topic) {
                 ForumTopicPage(host, s, topic, welcome, ::back, ::visit, onShare,
-                    onLogin = { account = true }, reply = { draft = it }, refreshUser = { refresh++ })
+                    onLogin = { returnAfterLogin = host.base to topic; account = true },
+                    reply = { draft = it }, refreshUser = { refresh++ })
             }
             else -> key(notifications) {
                 ForumFeedPage(host, s, site, user, if (notifications) alerts else home, welcome, ::back, ::visit,
@@ -246,12 +258,14 @@ fun ForumSettings(
             }
             ForumConfirm.Logout -> execute(s.stateForumServerError) {
                 auth.clear(host.base, checkNotNull(host.grant))
+                forumDrafts.retire(host)
                 api = ForumApi(host.base, null)
                 // Forget locally even when best-effort revocation is offline.
                 try { host.revoke() } catch (e: Exception) { if (e is CancellationException) throw e }
             }
             ForumConfirm.Address -> execute(s.remoteForumErrAddress) {
                 auth.cancel(host.base)
+                returnAfterLogin = null
                 withContext(Dispatchers.IO) {
                     check(if (base == FORUM_DEFAULT) prefs.remove(FORUM_ADDRESS) else prefs.putString(FORUM_ADDRESS, base))
                 }
