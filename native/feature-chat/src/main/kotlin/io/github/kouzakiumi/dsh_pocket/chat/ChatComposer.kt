@@ -111,6 +111,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSteer
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSteerHint
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatTakePhoto
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mediaInstallTitle
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** A pending attachment chip. [preview] is any Coil model, or null for a name only. */
