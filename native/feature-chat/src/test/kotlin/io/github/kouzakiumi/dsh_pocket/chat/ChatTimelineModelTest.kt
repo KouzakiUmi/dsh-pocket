@@ -200,9 +200,17 @@ class ChatTimelineModelTest {
             "diffs",
             JSONArray().put(JSONObject().put("path", "old.txt").put("oldText", "x").put("newText", "")),
         )
-        val change = chatFileChanges(tool("apply_patch", JSONObject().put("input", patch).toString(), meta)).single()
+        val deletion = tool("apply_patch", JSONObject().put("input", patch).toString(), meta)
+        val change = chatFileChanges(deletion).single()
         assertTrue(change.deleted)
         assertFalse(change.created)
+        val files = chatWorkspaceFiles(
+            listOf(tool("write", """{"file_path":"old.txt"}"""), deletion,
+                tool("present", """{"files":[{"path":"./chart.png"},{"path":"/work-other/private"}]}"""),
+                tool("read", """{"file_path":"read-only.txt"}""")),
+            cwd = "/work/", presented = listOf("/work/result.pdf", "/work/../outside", "../bad", "chart.png"),
+        )
+        assertEquals(listOf("result.pdf", "chart.png"), files)
     }
 
     @Test fun groupedCountsAreUnknownWhenAnyHunkExceedsBudget() {
