@@ -25,6 +25,7 @@ class GatewayFixtureTest {
     private val text = link.getString("text")
 
     @Test fun sharedGoldenLinkAndExactHelloAndReply() {
+        assertEquals(true, isComputerPairOffer(text))
         val offer = checkNotNull(ComputerOffer.parse(text))
         assertEquals(parsed.getString("k"), offer.computer.key)
         assertEquals(parsed.getString("s"), offer.secret)
@@ -95,6 +96,9 @@ class GatewayFixtureTest {
             text.replace("&k=", "&k=bad"), text.replace("&s=", "&bad="),
             text.replace("&s=", "&s=="), text + "&v=1", text + "&k=x", text + "#extra",
             text.substringBefore("&a="), text.substringBefore("&a=") + "&a=localhost:0,1.2.3.4:99999",
-        )) assertNull(ComputerOffer.parse(bad))
+        )) {
+            assertNull(ComputerOffer.parse(bad))
+            assertFalse(isComputerPairOffer(bad))
+        }
     }
 }

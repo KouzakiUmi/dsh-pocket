@@ -165,6 +165,7 @@ internal class ComputerStore(private val prefs: PrefsStore, secure: SecretStore)
         if (!found && !allowNew) throw ComputerFailure("unknown")
         if (!found && next != null) changed.put(next.json())
         if (!prefs.putString(COMPUTERS, changed.toString())) throw ComputerFailure("storage")
+        Unit
     }
 
     companion object {
@@ -173,3 +174,6 @@ internal class ComputerStore(private val prefs: PrefsStore, secure: SecretStore)
         private val identityLock = Mutex()
     }
 }
+
+/** Safe preflight for the shell's intent router. Parsing never contacts a peer or persists the link. */
+fun isComputerPairOffer(text: String): Boolean = ComputerOffer.parse(text) != null

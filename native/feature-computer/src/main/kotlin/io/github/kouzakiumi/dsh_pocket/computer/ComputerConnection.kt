@@ -5,6 +5,7 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -88,6 +89,8 @@ private class LiveComputer(
     private val failed = MutableStateFlow(false)
     private val listeners = ConcurrentHashMap.newKeySet<ServerSocket>()
     private val sockets = ConcurrentHashMap.newKeySet<Socket>()
+    // DSH authorization probes use a separate Agent Host stream. Keep slots for those.
+    private val dshSlots = Semaphore(16)
     private var discovery: ComputerDiscovery? = null
     override val id = computer.id
     override val lost = failed.asStateFlow()
@@ -118,12 +121,15 @@ private class LiveComputer(
             cookie = agentsCookie
         } else {
             remotePort = target.port
-            localPort = listen(Service.DSH)
+            val digest = target.tokenDigest()
+            // Desktop resolves the running DSH again for *each* open stream. Recheck
+            // before sending a launch token or forwarding bytes from any old carrier.
+            localPort = listen(Service.DSH) {
+                api.dsh(startInstalled = false)?.matches(remotePort, digest) == true
+            }
             cookie = login(localPort, remotePort, target.token)
             if (cookie.isBlank()) throw ComputerFailure("refused")
-            // The gateway resolves the DSH endpoint at stream-open time. Never publish a
-            // login whose port or launch credential changed while the browser signed in.
-            val digest = target.tokenDigest()
+            // A replacement during sign-in cannot inherit this login either.
             if (api.dsh(startInstalled = false)?.matches(remotePort, digest) != true) {
                 throw ComputerFailure("changed")
             }
@@ -172,7 +178,7 @@ private class LiveComputer(
 
     private fun known(store: ComputerStore) = store.all().any { it.key == computer.key }
 
-    private fun listen(service: Service): Int {
+    private fun listen(service: Service, authorize: (suspend () -> Boolean)? = null): Int {
         val listener = ServerSocket()
         listeners.add(listener)
         listener.bind(InetSocketAddress("127.0.0.1", 0), 24)
@@ -190,15 +196,24 @@ private class LiveComputer(
                         local.release()
                         continue
                     }
+                    if (service == Service.DSH && !dshSlots.tryAcquire()) {
+                        sockets.remove(local)
+                        local.release()
+                        continue
+                    }
                     val worker = scope.launch {
                         try {
                             local.tcpNoDelay = true
-                            wire.forward(local, service)
+                            if (authorize != null && !authorize()) lose()
+                            else if (current()) wire.forward(local, service)
+                        } catch (e: ComputerFailure) {
+                            if (e.code == "refused") lose()
                         } catch (_: Exception) {
                             // An HTTP/WebSocket peer may disconnect independently.
                         }
                     }
                     worker.invokeOnCompletion {
+                        if (service == Service.DSH) dshSlots.release()
                         sockets.remove(local)
                         local.release()
                     }

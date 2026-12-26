@@ -3,6 +3,7 @@ package io.github.kouzakiumi.dsh_pocket.computer
 import io.github.kouzakiumi.dsh_pocket.noise.MAX_NOISE_MESSAGE_BYTES
 import io.github.kouzakiumi.dsh_pocket.noise.NoiseIkSession
 import io.github.kouzakiumi.dsh_pocket.noise.NoiseRole
+import io.github.kouzakiumi.dsh_pocket.noise.NoiseSessionError
 import io.github.kouzakiumi.dsh_pocket.noise.X25519KeyPair
 import java.io.Closeable
 import java.io.DataInputStream
@@ -142,6 +143,8 @@ internal suspend fun dialComputer(
             return wire
         } catch (e: ComputerFailure) {
             throw e // Authenticated refusals are final, especially with one-time pairing secrets.
+        } catch (_: NoiseSessionError) {
+            throw ComputerFailure("identity")
         } catch (_: IOException) {
             currentCoroutineContext().ensureActive()
         } finally {

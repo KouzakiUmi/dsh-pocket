@@ -39,7 +39,7 @@ private val local: InetAddress = InetAddress.getByName("127.0.0.1")
 /** In-process fixture peer. Uses only synthetic desktop identities and an IPv4 loopback listener. */
 private class DesktopPeer(
     private val agentsOnly: Boolean = false,
-    private val changed: Boolean = false,
+    @Volatile var changed: Boolean = false,
     private val refusal: String? = null,
     private val silent: Boolean = false,
 ) : Closeable {
@@ -194,7 +194,7 @@ class ComputerConnectionTest {
                 assertNotEquals(held.agentsPort, held.localPort)
                 assertEquals("dsh-auth-49111=authorized", held.cookie)
                 assertEquals("dsh-go-agents-auth=host-token", held.agentsCookie)
-                assertEquals(5, peer.requests.size)
+                assertEquals(6, peer.requests.size)
                 peer.close()
                 withTimeout(4_000) { held.lost.first { it } }
                 assertFalse(held.current())
@@ -224,6 +224,28 @@ class ComputerConnectionTest {
             assertFalse(peer.hello.await().has("pair"))
             assertEquals(2, peer.requests.size)
             assertReleased(port)
+        }
+    }
+
+    @Test fun changedProcessCannotReceiveDataFromAnOldDshSocket() = runBlocking {
+        DesktopPeer().use { peer ->
+            store.remember(peer.computer, true)
+            lateinit var held: ComputerForward
+            connector.connect(peer.computer) { held = it; true }
+            try {
+                peer.changed = true
+                Socket(local, held.localPort).use { stale ->
+                    // The listener must check identity before opening a stream to DSH.
+                    runCatching { stale.getOutputStream().write("GET /stale HTTP/1.1\r\n\r\n".toByteArray()) }
+                    withTimeout(4_000) { held.lost.first { it } }
+                    assertFalse(held.current())
+                    assertEquals("GET /dsh-go/v1/dsh HTTP/1.1", peer.requests.last())
+                    assertEquals(1, peer.requests.count { it.startsWith("GET /?token") })
+                }
+            } finally {
+                held.close()
+            }
+            peer.awaitClose()
         }
     }
 
