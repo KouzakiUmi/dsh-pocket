@@ -1,7 +1,8 @@
-package io.github.kouzakiumi.dsh_pocket.runtime
+package io.github.kouzakiumi.dsh_pocket.core.platform.background
 
 /**
- * This app's own network access as the system reports it, turned into runtime log lines.
+ * Network access for a locally managed engine running under this app's UID.
+ * A loopback endpoint alone does not establish that ownership.
  *
  * Android cuts a uid off per firewall chain (Doze, App Standby, Data Saver, the Android 15+
  * background chain, vendor deny chains). The engine inside proot runs as this uid and only sees
@@ -10,25 +11,33 @@ package io.github.kouzakiumi.dsh_pocket.runtime
  * below TOP_SLEEPING, the background chain's threshold), so a block while DSH runs points at the
  * vendor's battery / background-network policy.
  */
-internal class NetworkAccess {
-    class Watch
+class NetworkAccess {
+    class Watch internal constructor()
+
+    /** Keep the latest block's start after it lifts, but only within the same registration and run. */
+    data class Snapshot(val runId: Int?, val isBlocked: Boolean = false, val blockedAt: Long? = null)
 
     private var activeWatch: Watch? = null
-    private var blocked = false
-    private var since: Long? = null
+    private var state = Snapshot(null)
 
-    val isBlocked: Boolean
-        @Synchronized get() = blocked
+    @Synchronized
+    fun snapshot(): Snapshot = state
 
-    /** Wall-clock ms of the latest block's start (kept after it lifts: the app asks on its way back). */
-    val blockedAt: Long?
-        @Synchronized get() = since
+    /** The service can survive an engine restart. Retire its old callbacks before registering again. */
+    @Synchronized
+    fun setRun(runId: Int?): Boolean {
+        if (state.runId == runId) return false
+        activeWatch = null
+        state = Snapshot(runId)
+        return true
+    }
 
     /** Identity is fixed before registration, including callbacks arriving during registration. */
     @Synchronized
-    fun startWatch(): Watch = Watch().also {
-        activeWatch = it
-        blocked = false
+    fun startWatch(): Watch? {
+        val runId = state.runId ?: return null
+        state = Snapshot(runId)
+        return Watch().also { activeWatch = it }
     }
 
     @Synchronized
@@ -37,9 +46,8 @@ internal class NetworkAccess {
     /** One `onBlockedStatusChanged`; the line to log when it changes what was known, else null. */
     @Synchronized
     fun onBlocked(watch: Watch, nowBlocked: Boolean, inForeground: Boolean, now: Long = System.currentTimeMillis()): String? {
-        if (activeWatch !== watch || nowBlocked == blocked) return null
-        blocked = nowBlocked
-        if (nowBlocked) since = now
+        if (activeWatch !== watch || nowBlocked == state.isBlocked) return null
+        state = state.copy(isBlocked = nowBlocked, blockedAt = if (nowBlocked) now else state.blockedAt)
         val where = if (inForeground) "app in foreground" else "app in background"
         return if (nowBlocked) {
             "[dsh-app] the system blocked this app's network ($where); engine requests fail until it is lifted"
@@ -48,12 +56,14 @@ internal class NetworkAccess {
         }
     }
 
-    /** The service stopped watching: nothing is known any more (no log line). */
+    /** Return true if retiring this registration cleared previously observable evidence. */
     @Synchronized
-    fun reset(watch: Watch) {
-        if (activeWatch !== watch) return
+    fun reset(watch: Watch): Boolean {
+        if (activeWatch !== watch) return false
         activeWatch = null
-        blocked = false
+        val changed = state.blockedAt != null
+        state = Snapshot(state.runId)
+        return changed
     }
 
     companion object {

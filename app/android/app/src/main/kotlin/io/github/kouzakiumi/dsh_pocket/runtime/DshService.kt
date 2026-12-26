@@ -22,6 +22,7 @@ import io.github.kouzakiumi.dsh_pocket.MainActivity
 import io.github.kouzakiumi.dsh_pocket.R
 import io.github.kouzakiumi.dsh_pocket.core.platform.background.BackgroundWorkPolicy
 import io.github.kouzakiumi.dsh_pocket.core.platform.background.DemandWakeLock
+import io.github.kouzakiumi.dsh_pocket.core.platform.background.NetworkAccess
 import io.github.kouzakiumi.dsh_pocket.notify.LiveActivity
 import io.github.kouzakiumi.dsh_pocket.notify.umiIcons
 import io.github.kouzakiumi.dsh_pocket.phone.PhoneControl
@@ -141,16 +142,17 @@ class DshService : Service() {
                 routeStandalone(this, shared = notification === liveCard)
                 protection.attach(this)
                 wakeLockGate.update(true)
-                registerNetworkCallback(controller)
                 logBackgroundPolicy(controller)
-                if (!controller.startRequestedProcess() &&
-                    controller.phase !in setOf(RuntimeController.Phase.STARTING, RuntimeController.Phase.RUNNING)) {
+                val started = controller.startRequestedProcess()
+                if (!started && controller.phase !in setOf(RuntimeController.Phase.STARTING, RuntimeController.Phase.RUNNING)) {
                     protection.detach(this)
                     running = false
                     wakeLockGate.releaseNow()
                     stopForegroundCompat()
                     stopSelf(startId)
                 } else {
+                    // New runs schedule a refresh themselves. A service recreation can rejoin an existing run.
+                    if (!started) syncNetworkCallback(controller)
                     syncWakeLock()
                 }
             }
@@ -175,13 +177,7 @@ class DshService : Service() {
         running = false
         installSink?.let { RuntimeController.get(this).removeSink(it) }
         installSink = null
-        networkWatch?.let { RuntimeController.get(this).onNetworkWatchStopped(it) }
-        networkWatch = null
-        networkCallback?.let { callback ->
-            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-            runCatching { cm.unregisterNetworkCallback(callback) }
-        }
-        networkCallback = null
+        unregisterNetworkCallback()
         wakeLockGate.releaseNow()
         releaseWakeLock()
         super.onDestroy()
@@ -204,10 +200,21 @@ class DshService : Service() {
         locationForeground = enabled
     }.isSuccess
 
-    private fun registerNetworkCallback(controller: RuntimeController) {
-        if (networkCallback != null) return
+    private fun unregisterNetworkCallback() {
+        networkWatch?.let { RuntimeController.get(this).onNetworkWatchStopped(it) }
+        networkWatch = null
+        networkCallback?.let { callback ->
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            runCatching { cm.unregisterNetworkCallback(callback) }
+        }
+        networkCallback = null
+    }
+
+    private fun syncNetworkCallback(controller: RuntimeController) {
+        if (networkWatch?.let(controller::isCurrentNetworkWatch) == true) return
+        unregisterNetworkCallback()
+        val watch = controller.onNetworkWatchStarted() ?: return
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val watch = controller.onNetworkWatchStarted()
         networkWatch = watch
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
@@ -432,6 +439,11 @@ class DshService : Service() {
             val service = activeService ?: return
             if (Looper.myLooper() == Looper.getMainLooper()) service.syncWakeLock()
             else notificationMain.post { activeService?.syncWakeLock() }
+        }
+
+        /** Called on the main looper. Always use the current service, even for a delayed refresh. */
+        internal fun refreshNetworkWatch(controller: RuntimeController) {
+            if (running) activeService?.syncNetworkCallback(controller)
         }
 
         /** The service is in the foreground (so the controller may start DSH directly). */

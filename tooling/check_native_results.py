@@ -17,7 +17,7 @@ SUITES = {
         ),
         "core-platform": (
             "L10nRulesTest", "GeneratedL10nTest", "FlutterPrefsCodecTest", "MemorySecretStoreTest",
-            "BackgroundWorkPolicyTest", "ChatNotificationPolicyTest",
+            "BackgroundWorkPolicyTest", "NetworkAccessRunTest", "ChatNotificationPolicyTest",
         ),
         "core-design": ("ThemePackParserTest", "PaletteAndFontsTest"),
         "feature-chat": ("ChatMarkdownParserTest", "ChatComposerModelTest", "ChatRequestStateTest", "ChatTimelineModelTest", "ChatScreenStateTest", "ChatHomeShellModelTest", "ChatModelSheetLogicTest", "ChatImageRulesTest"),
