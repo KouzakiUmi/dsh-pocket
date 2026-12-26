@@ -23,6 +23,20 @@ class VoiceSettingsTest {
         assertEquals(2, catalog.seconds)
     }
 
+    @Test fun savedKeysStayOnTheSameOperationOriginAndPath() {
+        val profile = VoiceProfile(true, "https://speech.example/v1", "whisper-1")
+        assertEquals("https://speech.example/v1/audio/transcriptions", profile.endpoint().toString())
+        assertTrue(profile.sameService(profile.copy(base = "https://speech.example/v1/")))
+        assertFalse(profile.sameService(profile.copy(input = false, voice = "alloy")))
+        for (base in listOf("https://other.example/v1", "https://speech.example/v2", "https://speech.example:8443/v1")) {
+            assertFalse(profile.sameService(profile.copy(base = base)))
+        }
+        for (base in listOf("http://speech.example", "https://user@speech.example/v1", "https://speech.example?key=value",
+            "https://speech.example/v1/../v2", "https://speech.example/#fragment")) {
+            assertFalse(profile.copy(base = base).valid())
+        }
+    }
+
     @Test fun headerRequiresOptInAndEditsKeepOtherSettings() {
         assertFalse(callButtonEnabled(null))
         val json = """{"showInChatHeader":"true","pause":"patient","backdrop":"sea"}"""

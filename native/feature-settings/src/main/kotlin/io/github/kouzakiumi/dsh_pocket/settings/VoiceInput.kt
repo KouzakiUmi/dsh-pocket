@@ -8,7 +8,6 @@ import java.util.Base64
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 
@@ -22,7 +21,7 @@ interface VoicePlatform {
     ): ByteArray?
 }
 
-internal data class VoiceProvider(val id: String, val name: String, val phase: String) {
+internal data class VoiceProvider(val id: String, val name: String, val phase: String, val cloud: Boolean = false) {
     val ready get() = phase in setOf("ready", "standby", "waking")
     val preparing get() = phase in setOf("checking", "downloading", "loading", "cancelling")
 }
@@ -35,8 +34,10 @@ internal data class VoiceCatalog(
 
 private fun JsonElement?.value() = (this as? JsonPrimitive)?.contentOrNull
 
-/** The caller supplies only the managed local carrier. A saved choice never grants remote audio access. */
-internal fun localVoiceCatalog(value: JsonObject): VoiceCatalog {
+internal fun localVoiceCatalog(value: JsonObject) = parseVoiceCatalog(value, relay = false)
+
+/** Local fallback never grants remote audio access. Relay choices require a prompt on every recording. */
+internal fun parseVoiceCatalog(value: JsonObject, relay: Boolean): VoiceCatalog {
     val selection = value["selection"] as? JsonObject
     val bytes = value["maxAudioBytes"].value()?.toLongOrNull() ?: 4L * 1024 * 1024
     val duration = value["maxDurationSeconds"].value()?.toDoubleOrNull() ?: 120.0
@@ -44,11 +45,16 @@ internal fun localVoiceCatalog(value: JsonObject): VoiceCatalog {
         duration.toInt(), 120).coerceAtLeast(0)
     val providers = (value["providers"] as? JsonArray).orEmpty().mapNotNull { element ->
         val item = element as? JsonObject ?: return@mapNotNull null
-        if (item["location"].value() != "host-local") return@mapNotNull null
+        val location = item["location"].value()
+        if (location != "host-local" && !(relay && location == "cloud")) return@mapNotNull null
         val id = item["id"].value()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
         val phase = (item["preparation"] as? JsonObject)?.get("phase").value() ?: "ready"
-        VoiceProvider(id, item["name"].value() ?: id, phase)
+        val label = (item["name"].value() ?: id).take(120).filterNot {
+            it.isISOControl() || it.category == CharCategory.FORMAT || it.category == CharCategory.LINE_SEPARATOR
+        }
+        VoiceProvider(id, label, phase, location == "cloud")
     }
+    require(providers.distinctBy { it.id }.size == providers.size)
     return VoiceCatalog(providers, selection?.get("providerId").value(), selection?.get("language").value(), seconds)
 }
 
@@ -57,9 +63,10 @@ private fun DshRpcResult.unwrap() = when (this) {
     is DshRpcResult.Error -> throw error
 }
 
-internal suspend fun DshCarrier.voiceCatalog(): VoiceCatalog {
+internal suspend fun DshCarrier.voiceCatalog(relay: Boolean = false): VoiceCatalog {
+    check(relay == (kind == "remote-relay"))
     check(allowsEndpoint("speech/catalog") && allowsEndpoint("speech/transcribe"))
-    return localVoiceCatalog(call("speech/catalog", timeout = 5.seconds).unwrap() as JsonObject)
+    return parseVoiceCatalog(call("speech/catalog", timeout = 5.seconds).unwrap() as JsonObject, relay)
 }
 
 internal suspend fun DshCarrier.updateVoice(provider: VoiceProvider) {
@@ -75,20 +82,21 @@ internal suspend fun DshCarrier.updateVoice(provider: VoiceProvider) {
     }).unwrap()
 }
 
-internal suspend fun DshCarrier.transcribeVoice(catalog: VoiceCatalog, wav: ByteArray): String =
-    withContext(Dispatchers.Default) {
-        require(catalog.usable && wav.size in 45..(44 + 32000 * catalog.seconds))
-        val args = buildJsonObject {
+internal suspend fun DshCarrier.transcribeVoice(catalog: VoiceCatalog, wav: ByteArray, current: () -> Boolean): String {
+    require(catalog.usable && wav.size in 45..(44 + 32000 * catalog.seconds))
+    val args = withContext(Dispatchers.Default) {
+        buildJsonObject {
             putJsonObject("request") {
                 put("providerId", requireNotNull(catalog.selected))
                 catalog.language?.let { put("language", it) }
                 put("audioBase64", Base64.getEncoder().encodeToString(wav))
             }
         }
-        ensureActive()
-        val reply = call("speech/transcribe", args, timeout = 90.seconds).unwrap() as JsonObject
-        (reply["text"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim().orEmpty()
     }
+    check(current())
+    val reply = call("speech/transcribe", args, timeout = 90.seconds).unwrap() as JsonObject
+    return (reply["text"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim().orEmpty()
+}
 
 internal fun L10n.recognitionError(code: Int) = when (code) {
     1 -> voiceErrorNetworkTimeout

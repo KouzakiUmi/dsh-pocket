@@ -4,9 +4,13 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.MediaDataSource
+import android.media.MediaPlayer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.Locale
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.currentCoroutineContext
@@ -61,7 +65,7 @@ internal fun speechChunks(text: String, maximum: Int): Sequence<String> = sequen
 }
 
 /** A player belongs to one explicit read. No cached text, files or cross-session replay. */
-internal suspend fun speakOnDevice(app: Context, strings: L10n, text: String) {
+private suspend fun withSpeechFocus(app: Context, play: suspend (AudioAttributes) -> Unit) {
     val job = currentCoroutineContext().job
     val audio = requireNotNull(app.getSystemService(AudioManager::class.java))
     val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
@@ -70,6 +74,16 @@ internal suspend fun speakOnDevice(app: Context, strings: L10n, text: String) {
         .setAudioAttributes(attrs)
         .setOnAudioFocusChangeListener { if (it < 0) job.cancel() }
         .build()
+    check(audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+    try {
+        play(attrs)
+    } finally {
+        runCatching { audio.abandonAudioFocusRequest(focus) }
+    }
+}
+
+internal suspend fun speakOnDevice(app: Context, strings: L10n, text: String, current: () -> Boolean) {
+    val job = currentCoroutineContext().job
     val ready = CompletableDeferred<Int>()
     val reader = TextToSpeech(app) { ready.complete(it) }
     try {
@@ -81,27 +95,82 @@ internal suspend fun speakOnDevice(app: Context, strings: L10n, text: String) {
             val offline = reader.voices?.firstOrNull { it.locale.language == locale.language && !it.isNetworkConnectionRequired }
             check(offline != null && reader.setVoice(offline) == TextToSpeech.SUCCESS)
         }
-        reader.setAudioAttributes(attrs)
-        check(audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
-        for ((index, part) in speechChunks(text, minOf(1000, TextToSpeech.getMaxSpeechInputLength())).withIndex()) {
-            job.ensureActive()
-            val id = "read-$index"
-            val finished = CompletableDeferred<Boolean>()
-            reader.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) = Unit
-                override fun onDone(utteranceId: String?) { if (utteranceId == id) finished.complete(true) }
-                @Deprecated("Android legacy callback")
-                override fun onError(utteranceId: String?) { if (utteranceId == id) finished.complete(false) }
-                override fun onError(utteranceId: String?, errorCode: Int) {
-                    if (utteranceId == id) finished.complete(false)
-                }
-            })
-            check(reader.speak(part, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.SUCCESS)
-            check(withTimeout(300_000) { finished.await() })
+        withSpeechFocus(app) { attrs ->
+            reader.setAudioAttributes(attrs)
+            for ((index, part) in speechChunks(text, minOf(1000, TextToSpeech.getMaxSpeechInputLength())).withIndex()) {
+                job.ensureActive()
+                if (!current()) return@withSpeechFocus
+                val id = "read-$index"
+                val finished = CompletableDeferred<Boolean>()
+                reader.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) = Unit
+                    override fun onDone(utteranceId: String?) { if (utteranceId == id) finished.complete(true) }
+                    @Deprecated("Android legacy callback")
+                    override fun onError(utteranceId: String?) { if (utteranceId == id) finished.complete(false) }
+                    override fun onError(utteranceId: String?, errorCode: Int) {
+                        if (utteranceId == id) finished.complete(false)
+                    }
+                })
+                check(reader.speak(part, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.SUCCESS)
+                check(withTimeout(300_000) { finished.await() })
+            }
         }
     } finally {
         runCatching { reader.stop() }
         runCatching { reader.shutdown() }
-        runCatching { audio.abandonAudioFocusRequest(focus) }
     }
+}
+
+/** Decode bytes only. No URLs from server responses, external players or temporary recordings. */
+private class SpeechBytes(private val data: ByteArray) : MediaDataSource() {
+    override fun getSize() = data.size.toLong()
+    override fun close() = Unit
+    override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+        if (size == 0) return 0
+        if (position < 0 || position >= data.size) return -1
+        val start = position.toInt()
+        val count = minOf(size, data.size - start)
+        data.copyInto(buffer, offset, start, start + count)
+        return count
+    }
+}
+
+internal suspend fun playCloudVoice(app: Context, bytes: ByteArray, pcm: Boolean, current: () -> Boolean) {
+    val encoded = if (pcm) {
+        // DeepSeek PCM is mono, 24 kHz, signed little-endian 16 bit.
+        require(bytes.size % 2 == 0)
+        ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+            .put("RIFF".toByteArray()).putInt(36 + bytes.size).put("WAVEfmt ".toByteArray())
+            .putInt(16).putShort(1).putShort(1).putInt(24000).putInt(48000)
+            .putShort(2).putShort(16).put("data".toByteArray()).putInt(bytes.size)
+            .array() + bytes
+    } else {
+        val magic = String(bytes, 0, minOf(12, bytes.size), Charsets.ISO_8859_1)
+        require((magic.startsWith("RIFF") && magic.startsWith("WAVE", 8)) || magic.startsWith("OggS") ||
+            magic.startsWith("ID3") || magic.startsWith("fLaC") || magic.startsWith("ftyp", 4) ||
+            (bytes.size > 1 && bytes[0] == (-1).toByte() && bytes[1].toInt() and 0xe0 == 0xe0))
+        bytes
+    }
+    val player = MediaPlayer()
+    val prepared = CompletableDeferred<Unit>()
+    val finished = CompletableDeferred<Unit>()
+    try {
+        player.setOnPreparedListener { prepared.complete(Unit) }
+        player.setOnCompletionListener { finished.complete(Unit) }
+        player.setOnErrorListener { _, _, _ ->
+            val failure = IllegalStateException()
+            prepared.completeExceptionally(failure)
+            finished.completeExceptionally(failure)
+            true
+        }
+        player.setDataSource(SpeechBytes(encoded))
+        player.prepareAsync()
+        withTimeout(10_000) { prepared.await() }
+        withSpeechFocus(app) {
+            currentCoroutineContext().ensureActive()
+            if (!current()) return@withSpeechFocus
+            player.start()
+            withTimeout(300_000) { finished.await() }
+        }
+    } finally { player.release() }
 }
