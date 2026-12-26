@@ -55,7 +55,12 @@ internal object AgentActivityTags {
 }
 
 @Composable
-internal fun AgentActivityBar(chat: AgentChat, strings: L10n, actions: AgentActivityController) {
+internal fun AgentActivityBar(
+    chat: AgentChat,
+    strings: L10n,
+    actions: AgentActivityController,
+    loadImage: AgentImageReader?,
+) {
     if (chat.connection != AgentConnection.Connected) return
     val log = chat.timeline
     val usage = log.usage
@@ -98,12 +103,18 @@ internal fun AgentActivityBar(chat: AgentChat, strings: L10n, actions: AgentActi
         }
     }
     val panel = chat.activity.panel ?: return
-    key(chat.activity.visit) { ActivitySheet(chat, panel, strings, actions) }
+    key(chat.activity.visit) { ActivitySheet(chat, panel, strings, actions, loadImage) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ActivitySheet(chat: AgentChat, panel: AgentPanel, strings: L10n, actions: AgentActivityController) {
+private fun ActivitySheet(
+    chat: AgentChat,
+    panel: AgentPanel,
+    strings: L10n,
+    actions: AgentActivityController,
+    loadImage: AgentImageReader?,
+) {
     val title = when (panel) {
         AgentPanel.Tasks -> strings.agentControlTasks
         AgentPanel.Lanes -> strings.agentCmdAgents
@@ -136,7 +147,7 @@ private fun ActivitySheet(chat: AgentChat, panel: AgentPanel, strings: L10n, act
                 AgentOutput(chat, it, strings, actions)
             }
             is AgentPanel.Lane -> chat.timeline.lanes.firstOrNull { it.ref === panel.ref }?.let {
-                AgentLanePanel(chat, it, strings, actions)
+                AgentLanePanel(chat, it, strings, actions, loadImage)
             }
         }
     }

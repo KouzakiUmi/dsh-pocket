@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,7 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Icon
@@ -100,6 +99,8 @@ internal fun ChatTimelineItem(
                 onQuote = onQuote,
                 onLink = onLink,
                 onImage = onImage,
+                onImageAttachment = onImageAttachment,
+                loadImage = loadImage,
             )
             is ToolChatItem -> ToolMessage(
                 item = item,
@@ -148,21 +149,7 @@ private fun UserMessage(
                     }
                 }
             }
-            if (item.images.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    item.images.forEach { image ->
-                        ImageAttachmentTile(
-                            image = image,
-                            label = labels.image,
-                            loadImage = loadImage,
-                            onClick = onImageAttachment?.let { callback -> { callback(image) } },
-                        )
-                    }
-                }
-            }
+            ImageAttachments(item.images, labels.image, loadImage, onImageAttachment)
             item.files.forEach { file ->
                 FileAttachmentTile(
                     file = file,
@@ -202,6 +189,8 @@ private fun AssistantMessage(
     onQuote: ((String) -> Unit)?,
     onLink: (String) -> Unit,
     onImage: (String) -> Unit,
+    onImageAttachment: ((ImageAttachment) -> Unit)?,
+    loadImage: (suspend (ImageAttachment) -> ByteArray)?,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (item.reasoning.isNotBlank()) {
@@ -225,7 +214,7 @@ private fun AssistantMessage(
                 onImage = onImage,
             )
         }
-        if (item.text.isNotBlank()) {
+        if (item.text.isNotBlank() || item.images.isNotEmpty()) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = DshThemeTokens.style.cardShape(),
@@ -234,7 +223,7 @@ private fun AssistantMessage(
                 border = DshThemeTokens.style.assistantBorder?.let { androidx.compose.foundation.BorderStroke(1.dp, it) },
             ) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BoundedMessage(item.text, labels) {
+                    if (item.text.isNotBlank()) BoundedMessage(item.text, labels) {
                         ChatMarkdown(
                             labels = labels.markdown,
                             text = item.text,
@@ -247,6 +236,7 @@ private fun AssistantMessage(
                             onVisualDraft = onVisualDraft,
                         )
                     }
+                    ImageAttachments(item.images, labels.image, loadImage, onImageAttachment)
                     if (onFork != null && item.seq != null || onQuote != null || replyActions != null) {
                         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             if (onFork != null && item.seq != null) {
@@ -413,14 +403,10 @@ private fun ToolMessage(
                         )
                     }
                 }
-                item.resultParts.filterIsInstance<ImagePart>().forEach { part ->
-                    ImageAttachmentTile(
-                        image = part.attachment,
-                        label = labels.image,
-                        loadImage = loadImage,
-                        onClick = onImageAttachment?.let { callback -> { callback(part.attachment) } },
-                    )
-                }
+                ImageAttachments(
+                    item.resultParts.mapNotNull { (it as? ImagePart)?.attachment },
+                    labels.image, loadImage, onImageAttachment,
+                )
                 item.resultParts.filterIsInstance<FilePart>().forEach { part ->
                     FileAttachmentTile(
                         file = part.attachment,
@@ -558,6 +544,22 @@ private fun FileChangeCard(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ImageAttachments(
+    images: List<ImageAttachment>,
+    label: String,
+    loadImage: (suspend (ImageAttachment) -> ByteArray)?,
+    onClick: ((ImageAttachment) -> Unit)?,
+) {
+    if (images.isEmpty()) return
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(images.size) { index ->
+            val image = images[index]
+            ImageAttachmentTile(image, label, loadImage, onClick?.let { callback -> { callback(image) } })
         }
     }
 }
