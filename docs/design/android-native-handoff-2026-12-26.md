@@ -1,5 +1,21 @@
 # DSH Pocket Android 原生重构交接 · 2026-12-26
 
+## 会话列表的登录恢复
+
+本地 `main` 从 `f15aa4d0` 接续。目录重构和回归在 `195ad95f`，后台联网测试修正在 `f22e7524`。远端 `main` 和正式版 2.3.23 仍为 `8245d304`，`origin/ci/pocket-native-verify` 为 `334f0ef4`。未推送、发布或安装。
+
+[ChatHostModel](../../native/feature-shell/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/shell/ChatHostModel.kt) 在登录成功后交给聊天列表的前台生命周期启动两路读取。会话目录和工作区共用取消与错误处理。未选中会话时，HTTP 401 或 403 会暂停两路读取，返回前台也不再自动重试。[NativeConversations](../../native/feature-shell/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/shell/NativeConversations.kt) 用认证提示替换列表和抽屉。点击“重新登录”时再核对前台、连接对象、当前选择和认证状态。普通列表错误可手动刷新。已打开的主聊天沿用 `017a0556`，目录错误不会清空草稿或断开会话。正式应用的读取资格与发送、审批路径保持不变。
+
+| 上批验证与缺口 | 本地主线处理 |
+| --- | --- |
+| [verify](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/51928083066/job/160550591899) 的 background-net 在编译时失败。测试替身的事件字段被推断为只读的 Iterable | `f22e7524` 在 [background_net_test.dart](../../app/test/notify/background_net_test.dart) 显式声明可追加的 List，保留原行为断言 |
+| [Compose](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/51928083066/job/160550592047) 的请求和结果两条用例在系统通知栏找不到可点击的节点 | 已有 `f15aa4d0` 改为用 UI Automator 点击通知正文。仍检查返回原 Activity 和一次性入口失效 |
+| 上批仅覆盖 `334f0ef4`，android-tests 和 legacy 通过 | `195ad95f` 的 HttpWsCarrierTest 检查状态码分类。[NativeChatDeviceTest](../../native/smoke/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/smoke/NativeChatDeviceTest.kt) 增加两条回环用例，覆盖 401、403、503、前后台切换、重复登录时旧按钮失效、列表请求次数和已打开会话的草稿 |
+
+手机只做轻量检查，重型验证交给 CI。已核对六种语言文案、调用链、[必查测试类](../../tooling/check_native_results.py)、工作流和发布说明。改动处的语法解析与 `git diff --check` 通过。**待 CI 验证**。获专用分支推送授权后，核对实际 SHA 上的 verify、Compose、legacy 和 android-tests，复查两条通知点击用例及 `017a0556` 的聊天登录回归。真实引擎回收、锁屏与同址重启仍待真机验收。
+
+已刷新并核对 66 个远端分支、6 个本地分支和 4 个工作树。复用 `76c88a73`、`c0bb8118` 和 `d1cf6c30` 的传输、目录与工作区实现。旧路径的 Host 转发、终态拒绝、取消和只读行逻辑已在 DshHost 与 SessionTransport 核对。未创建临时分支或工作树，保留参考树、两个 ukffv 工作树及原有文档改动。渠道补丁仍为 `daf9871f`，移植记录见下文。
+
 ## 从通知返回独立壳 · room/2dsk0
 
 `00938537` 按通知隔离返回入口，撤回和替换时让旧入口失效。存活的任务复用原会话，冷启动先走引导或登录。`474aeebf` 和 `a7fd826a` 合入冷启动、审批和结果回归。`50f8e5c1` 补充系统通知栏点击、跨主机同名会话和首页重建检查。`bd23ef8c` 让点击用例核对实际返回入口与冷启动动作是否一致。详见[当前交接](../../HANDOFF.md)。手机只做轻量检查，重型验证交给 CI。仅合入本地 `main`，待 CI 验证。
