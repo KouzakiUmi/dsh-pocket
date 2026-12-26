@@ -162,6 +162,7 @@ fun buildChatTimelineLabels(strings: L10n): ChatTimelineLabels = ChatTimelineLab
     collapse = strings.agentPlanReviewCollapse,
     fullText = strings.botsFullText,
     close = strings.commonClose,
+    visualStrings = strings,
     markdown = ChatMarkdownLabels.fromL10n(
         strings, wrap = strings.chatWrapLines, unwrap = strings.chatUnwrapLines,
         imageFallback = strings.chatImage,

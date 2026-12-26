@@ -37,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -204,6 +205,10 @@ fun ChatScreen(
             }
         }
         val timelineState = rememberChatTimelineState()
+        val commandDraft by remember(draftState) {
+            derivedStateOf { draftState.text.firstOrNull { !it.isWhitespace() } == '/' }
+        }
+        val visualOwner = if (!commandDraft && LocalChatPreferences.current.visualReplies) state.answerableReply() else null
         var localQuote by remember { mutableStateOf(state.quote) }
         var lastSubmittedDraft by remember { mutableStateOf<String?>(null) }
         var lastSubmittedQuote by remember { mutableStateOf<String?>(null) }
@@ -314,6 +319,17 @@ fun ChatScreen(
                         onFileAttachment = callbacks.onFileAttachment,
                         imageModel = callbacks.imageModel,
                         replyActions = callbacks.replyActions,
+                        visualOwner = visualOwner,
+                        onVisualDraft = { answer ->
+                            val now = currentState
+                            if (visualOwner != null && visualOwner === now.answerableReply() &&
+                                state.sessionKey == now.sessionKey && appliedRevision == now.draftRevision
+                            ) {
+                                appendVisualAnswer(draftState.text.toString(), answer)?.let {
+                                    draftState.setTextAndPlaceCursorAtEnd(it)
+                                }
+                            }
+                        },
                     )
                 }
 

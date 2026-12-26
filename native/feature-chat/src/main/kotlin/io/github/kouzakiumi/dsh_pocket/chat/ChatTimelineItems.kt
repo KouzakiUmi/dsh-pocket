@@ -63,6 +63,7 @@ internal fun ChatTimelineItem(
     onFileAttachment: ((FileAttachment) -> Unit)?,
     imageModel: (ImageAttachment) -> Any?,
     replyActions: (@Composable (AssistantChatItem) -> Unit)? = null,
+    onVisualDraft: ((String) -> Unit)? = null,
 ) {
     Box(
         Modifier
@@ -87,6 +88,7 @@ internal fun ChatTimelineItem(
                 labels = labels,
                 onFork = onFork,
                 replyActions = replyActions,
+                onVisualDraft = onVisualDraft,
                 onQuote = onQuote,
                 onLink = onLink,
                 onImage = onImage,
@@ -187,6 +189,7 @@ private fun AssistantMessage(
     itemKey: String,
     labels: ChatTimelineLabels,
     replyActions: (@Composable (AssistantChatItem) -> Unit)?,
+    onVisualDraft: ((String) -> Unit)?,
     onFork: ((AssistantChatItem) -> Unit)?,
     onQuote: ((String) -> Unit)?,
     onLink: (String) -> Unit,
@@ -231,6 +234,9 @@ private fun AssistantMessage(
                             onLink = onLink,
                             onImage = onImage,
                             useReadingFont = true,
+                            visualStrings = if (item.settledReply && LocalChatPreferences.current.visualReplies)
+                                labels.visualStrings else null,
+                            onVisualDraft = onVisualDraft,
                         )
                     }
                     if (onFork != null && item.seq != null || onQuote != null || replyActions != null) {
