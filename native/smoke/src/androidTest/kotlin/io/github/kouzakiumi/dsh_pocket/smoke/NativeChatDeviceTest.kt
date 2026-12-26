@@ -276,6 +276,8 @@ class NativeChatDeviceTest {
     @Test fun pinAndUnpinFollowTheHostWithoutReopeningTheSelectedChat() = withMainChat(1) {
         val publish = workspacePublisher()
         node("chat-nav-drawer").performClick()
+        // An empty registry exposes this selector only once the first baseline owns the actions.
+        node("home-workspace").assertExists()
         fun editMain() {
             node("home-session-main").assertIsSelected().performSemanticsAction(SemanticsActions.OnLongClick)
             node("session-cancel").assertExists()
