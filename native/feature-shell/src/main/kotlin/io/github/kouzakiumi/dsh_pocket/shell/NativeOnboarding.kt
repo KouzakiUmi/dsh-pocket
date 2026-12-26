@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.ChatViewPrefs
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSecureSecretStore
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
@@ -109,8 +110,8 @@ internal class OnboardingPrefs(private val store: PrefsStore) {
         val id = remote?.id ?: "local"
         val prior = runCatching { JSONObject(store.string("active_host").orEmpty()) }.getOrNull()
         if (prior == null || prior.optString("kind") != kind || prior.optString("id") != id) {
-            // Until the old session is bound, active_host is still its only proof of ownership.
-            check(!store.contains("last_session_id") || store.contains("last_session_selection"))
+            // An unfinished migration still needs the original host to establish draft ownership.
+            check(ChatViewPrefs.canReplaceActiveHost(store))
             check(store.putString("active_host", JSONObject().put("kind", kind).put("id", id).toString()))
         }
         if (remote == null || store.string("onboarding_setup_step") != null ||

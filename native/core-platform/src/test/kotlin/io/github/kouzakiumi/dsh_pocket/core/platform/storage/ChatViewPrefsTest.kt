@@ -101,6 +101,42 @@ class ChatViewPrefsTest {
         assertEquals(legacy, store.values["chat_drafts_v1"])
     }
 
+    @Test fun boundFlutterDraftFollowsTheOriginalHostOnlyOnce() {
+        val legacy = """{"s":{"t":"remote text","at":1},"other":{"t":"unowned","at":2}}"""
+        store.values["chat_drafts_v1"] = legacy
+        store.values["active_host"] = """{"kind":"relay","id":"mac"}"""
+        store.values["last_session_selection"] = """{"host":"relay:mac","sessionId":"s"}"""
+        store.refuseWrite = true
+        assertTrue(local.loadDrafts().isEmpty())
+        assertFalse(ChatViewPrefs.canReplaceActiveHost(store))
+        store.refuseWrite = false
+        assertTrue(local.loadDrafts().isEmpty())
+        assertTrue(ChatViewPrefs.canReplaceActiveHost(store))
+        store.values["active_host"] = """{"kind":"local","id":"local"}"""
+        assertTrue(local.saveSelection("s"))
+        assertTrue(local.loadDrafts().isEmpty())
+        assertEquals(mapOf("s" to "remote text"), remote.loadDrafts())
+        assertEquals(legacy, store.values["chat_drafts_v1"])
+    }
+
+    @Test fun aHostMismatchOrExistingDraftsRetireTheLegacySource() {
+        for (existing in listOf(null, "[]", """[["s","edited"]]""")) {
+            store.values.clear()
+            store.values["chat_drafts_v1"] = """{"s":{"t":"old","at":1}}"""
+            store.values["last_session_selection"] = """{"host":"relay:mac","sessionId":"s"}"""
+            val host = """{"kind":"relay","id":"mac"}"""
+            if (existing != null) {
+                store.values["active_host"] = host
+                store.values["chat_drafts_v2.relay:mac"] = existing
+            }
+            remote.loadDrafts()
+            store.values["active_host"] = host
+            assertTrue(remote.saveSelection("s"))
+            remote.loadDrafts()
+            assertEquals(existing, store.values["chat_drafts_v2.relay:mac"])
+        }
+    }
+
     @Test fun aBoundSelectionAlwaysWinsEvenIfUnreadableForeignOrExplicitlyCleared() {
         store.values["active_host"] = """{"kind":"local","id":"local"}"""
         store.values["last_session_id"] = "stale"
