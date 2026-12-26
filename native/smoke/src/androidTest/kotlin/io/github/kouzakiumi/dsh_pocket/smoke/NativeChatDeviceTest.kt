@@ -64,7 +64,7 @@ class NativeChatDeviceTest {
     private val eventStreams = LinkedBlockingQueue<Pair<WebSocket, String>>()
     private val followStreams = LinkedBlockingQueue<Pair<WebSocket, String>>()
     private val workspaceStreams = LinkedBlockingQueue<Pair<WebSocket, String>>()
-    private val workspaceWrites = LinkedBlockingQueue<Pair<String, JSONObject>>()
+    private val workspaceCalls = LinkedBlockingQueue<Pair<String, JSONObject>>()
     private val workspaceReplies = LinkedBlockingQueue<JSONObject>()
     // The fixture snapshot ends at cursor 0, so the first live log record is seq 1.
     private var followSeq = 0
@@ -203,8 +203,10 @@ class NativeChatDeviceTest {
                             JSONObject()
                         }
                         else -> {
-                            if (path == null || !path.startsWith("/api/workspace/")) return MockResponse().setResponseCode(404)
-                            workspaceWrites.add(path to rpc)
+                            if (request.method != "POST" || path == null ||
+                                (path != "/api/directoryPicker/list" && !path.startsWith("/api/workspace/"))
+                            ) return MockResponse().setResponseCode(404)
+                            workspaceCalls.add(path to rpc)
                             workspaceReplies.poll() ?: return MockResponse().setResponseCode(404)
                         }
                     }
@@ -232,7 +234,7 @@ class NativeChatDeviceTest {
             assertTrue(decisions.isEmpty())
             assertTrue(claims.isEmpty())
             assertTrue(replies.isEmpty())
-            assertTrue(workspaceWrites.isEmpty())
+            assertTrue(workspaceCalls.isEmpty())
             assertTrue(workspaceReplies.isEmpty())
         }
     }
@@ -252,13 +254,17 @@ class NativeChatDeviceTest {
         return compose.onNodeWithTag(tag)
     }
 
-    private fun writeWorkspace(tag: String, method: String, reply: JSONObject, vararg fields: Pair<String, String>) {
+    private fun workspaceRpc(tag: String, method: String, reply: JSONObject): JSONObject {
         workspaceReplies.add(reply)
         enabledNode(tag).performClick()
-        val (path, rpc) = take(workspaceWrites)
-        assertEquals("/api/workspace/$method", path)
-        assertEquals("workspace/$method", rpc.getString("method"))
-        val args = rpc.getJSONObject("payload").getJSONObject("args")
+        val (path, rpc) = take(workspaceCalls)
+        assertEquals("/api/$method", path)
+        assertEquals(method, rpc.getString("method"))
+        return rpc.getJSONObject("payload").getJSONObject("args")
+    }
+
+    private fun writeWorkspace(tag: String, method: String, reply: JSONObject, vararg fields: Pair<String, String>) {
+        val args = workspaceRpc(tag, "workspace/$method", reply)
         assertEquals(1, args.length())
         val request = args.getJSONObject("request")
         assertEquals(fields.size, request.length())
@@ -342,7 +348,7 @@ class NativeChatDeviceTest {
         node("workspace-confirm-remove").assertExists()
         node("workspace-cancel").performClick()
         compose.waitUntil(10_000) { gone("workspace-confirm-remove") }
-        assertTrue(workspaceWrites.isEmpty())
+        assertTrue(workspaceCalls.isEmpty())
         enabledNode("workspace-remove-alpha").performClick()
         writeWorkspace("workspace-confirm-remove", "delete", JSONObject().put("deleted", true),
             "workspaceId" to "alpha")
@@ -356,7 +362,41 @@ class NativeChatDeviceTest {
         publish(JSONObject().put("type", "replace").put("value", replacement))
         compose.waitUntil(10_000) { gone("workspace-confirm-remove") && gone("workspace-manager") }
         compose.runOnIdle { staleClick() }
-        assertTrue(workspaceWrites.isEmpty())
+        assertTrue(workspaceCalls.isEmpty())
+        assertWorkspaceChatUnchanged()
+    }
+
+    @Test fun pickingTheHostHomeRegistersTheFolderAndFiltersTheDrawerAfterConfirmation() = withMainChat(1) {
+        val publish = workspacePublisher()
+        node("chat-tools").performClick()
+        enabledNode("open-workspaces").performClick()
+        val home = "/Host Home"
+        val crumbs = JSONArray().put(JSONObject().put("name", "/").put("path", "/"))
+            .put(JSONObject().put("name", "Host Home").put("path", home))
+        val listing = JSONObject().put("path", home).put("home", home).put("crumbs", crumbs)
+            .put("entries", JSONArray())
+        val args = workspaceRpc("workspace-browse", "directoryPicker/list", listing)
+        assertEquals("The first listing must omit the path", 0, args.length())
+        node("folder-path").assertTextEquals(home)
+
+        val added = JSONObject().put("workspaceId", "picked").put("path", home)
+            .put("title", "Picked folder").put("sessionIds", JSONArray())
+        writeWorkspace("folder-pick", "create", JSONObject().put("workspace", added).put("created", true),
+            "path" to home)
+        compose.onNodeWithTag("folder-picker").assertExists()
+        publish(JSONObject().put("type", "upsert").put("workspace", added))
+        node("workspace-manager").assertExists()
+        compose.onNodeWithTag("folder-picker").assertDoesNotExist()
+        enabledNode("workspace-rename-picked").assertExists()
+        node("workspace-close").performClick()
+        compose.waitUntil(10_000) { gone("workspace-manager") }
+
+        // An existing chat is not moved into a newly registered folder.
+        node("chat-nav-drawer").performClick()
+        node("home-workspace").assert(hasText("Picked folder"))
+        compose.onNodeWithTag("home-session-main").assertDoesNotExist()
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.waitUntil(10_000) { gone("home-sidebar") }
         assertWorkspaceChatUnchanged()
     }
 
