@@ -1,6 +1,9 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import android.view.WindowManager.LayoutParams.FLAG_SECURE
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -18,9 +21,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.SecureFlagPolicy
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -47,81 +47,89 @@ internal fun ChatFileDiff(change: ChatFileChange, strings: L10n, onClose: () -> 
         Toast.makeText(context, result, Toast.LENGTH_SHORT).show()
     }
 
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(
-        usePlatformDefaultWidth = false, securePolicy = SecureFlagPolicy.SecureOn,
-    )) {
-        Surface(Modifier.fillMaxSize().testTag("chat-file-diff")) {
-            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onClose) { Icon(DshIcons.Close, strings.commonClose) }
-                    Text(strings.activityDiffTitle, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    IconButton(onClick = { wrap = !wrap }) {
-                        Icon(MarkdownIcons.WrapText, if (wrap) strings.activityDiffNoWrap else strings.activityDiffWrap,
-                            tint = if (wrap) MaterialTheme.colorScheme.primary else colors.textTertiary)
+    BackHandler(onBack = onClose)
+    val window = LocalActivity.current?.window
+    if (window == null) {
+        LaunchedEffect(Unit) { onClose() }
+        return
+    }
+    DisposableEffect(window) {
+        val added = (window.attributes.flags and FLAG_SECURE) == 0
+        if (added) window.addFlags(FLAG_SECURE)
+        onDispose { if (added) window.clearFlags(FLAG_SECURE) }
+    }
+
+    Surface(Modifier.fillMaxSize().testTag("chat-file-diff")) {
+        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onClose) { Icon(DshIcons.Close, strings.commonClose) }
+                Text(strings.activityDiffTitle, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                IconButton(onClick = { wrap = !wrap }) {
+                    Icon(MarkdownIcons.WrapText, if (wrap) strings.activityDiffNoWrap else strings.activityDiffWrap,
+                        tint = if (wrap) MaterialTheme.colorScheme.primary else colors.textTertiary)
+                }
+                if (patch != null) IconButton(onClick = { copy(patch, strings.activityDiffCopied) }) {
+                    Icon(MarkdownIcons.Copy, strings.activityDiffCopy)
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    SelectionContainer {
+                        Text(change.path, style = MaterialTheme.typography.titleSmall, maxLines = 2,
+                            overflow = TextOverflow.Ellipsis)
                     }
-                    if (patch != null) IconButton(onClick = { copy(patch, strings.activityDiffCopied) }) {
-                        Icon(MarkdownIcons.Copy, strings.activityDiffCopy)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        change.added?.let { Text("+$it", style = code, color = colors.diffAddFg) }
+                        change.removed?.let { Text("−$it", style = code, color = colors.diffDelFg) }
+                        Text(when {
+                            change.created -> strings.activityDiffNewFile
+                            change.deleted -> strings.alpha4PatchDeleted
+                            else -> strings.activityDiffUnknownLines
+                        }, style = MaterialTheme.typography.labelSmall, color = colors.textTertiary)
                     }
                 }
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        SelectionContainer {
-                            Text(change.path, style = MaterialTheme.typography.titleSmall, maxLines = 2,
-                                overflow = TextOverflow.Ellipsis)
+                TextButton(onClick = { copy(change.path, strings.chatPathCopied) }) {
+                    Text(strings.activityDiffCopyPath)
+                }
+            }
+            val notice = when {
+                change.hunks.any { it.limited } -> strings.viewUiTextTruncated
+                change.added == null && change.hunks.any { it.rows.isNotEmpty() } -> strings.alpha4SomePatchHunks
+                change.added == null -> strings.alpha4NoPatchHunks
+                patch == null && change.hunks.all { it.rows.isEmpty() } -> strings.activityDiffEmpty
+                else -> null
+            }
+            if (notice != null) Text(notice, Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(8.dp))
+            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).background(colors.codeWellBg)) {
+                val rowWidth = Modifier.widthIn(min = maxWidth)
+                val horizontal = rememberScrollState()
+                // Share one horizontal offset across rows and preserve the vertical anchor on wrap.
+                LazyColumn(Modifier.fillMaxSize().then(if (wrap) Modifier else Modifier.horizontalScroll(horizontal))) {
+                    change.hunks.forEachIndexed { index, hunk ->
+                        if (change.hunks.size > 1) item {
+                            Text(strings.activityDiffBlockMarker(index + 1L, change.hunks.size.toLong()),
+                                rowWidth.background(colors.codeWellHeader).padding(horizontal = 12.dp, vertical = 6.dp),
+                                style = code, color = colors.diffHunkFg)
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            change.added?.let { Text("+$it", style = code, color = colors.diffAddFg) }
-                            change.removed?.let { Text("−$it", style = code, color = colors.diffDelFg) }
-                            Text(when {
-                                change.created -> strings.activityDiffNewFile
-                                change.deleted -> strings.alpha4PatchDeleted
-                                else -> strings.activityDiffUnknownLines
-                            }, style = MaterialTheme.typography.labelSmall, color = colors.textTertiary)
+                        hunk.preview?.let { preview ->
+                            item {
+                                Text(preview, rowWidth.padding(12.dp), softWrap = wrap, style = code,
+                                    color = colors.codeWellFg, maxLines = 24, overflow = TextOverflow.Ellipsis)
+                            }
                         }
-                    }
-                    TextButton(onClick = { copy(change.path, strings.chatPathCopied) }) {
-                        Text(strings.activityDiffCopyPath)
-                    }
-                }
-                val notice = when {
-                    change.hunks.any { it.limited } -> strings.viewUiTextTruncated
-                    change.added == null && change.hunks.any { it.rows.isNotEmpty() } -> strings.alpha4SomePatchHunks
-                    change.added == null -> strings.alpha4NoPatchHunks
-                    patch == null && change.hunks.all { it.rows.isEmpty() } -> strings.activityDiffEmpty
-                    else -> null
-                }
-                if (notice != null) Text(notice, Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(8.dp))
-                BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).background(colors.codeWellBg)) {
-                    val rowWidth = Modifier.widthIn(min = maxWidth)
-                    val horizontal = rememberScrollState()
-                    // Share one horizontal offset across rows and preserve the vertical anchor on wrap.
-                    LazyColumn(Modifier.fillMaxSize().then(if (wrap) Modifier else Modifier.horizontalScroll(horizontal))) {
-                        change.hunks.forEachIndexed { index, hunk ->
-                            if (change.hunks.size > 1) item {
-                                Text(strings.activityDiffBlockMarker(index + 1L, change.hunks.size.toLong()),
-                                    rowWidth.background(colors.codeWellHeader).padding(horizontal = 12.dp, vertical = 6.dp),
-                                    style = code, color = colors.diffHunkFg)
+                        items(hunk.rows.size) { rowIndex ->
+                            val row = hunk.rows[rowIndex]
+                            val (background, foreground) = when (row.first()) {
+                                '+' -> colors.diffAddBg to colors.diffAddFg
+                                '-' -> colors.diffDelBg to colors.diffDelFg
+                                else -> colors.codeWellBg to colors.codeWellFg
                             }
-                            hunk.preview?.let { preview ->
-                                item {
-                                    Text(preview, rowWidth.padding(12.dp), softWrap = wrap, style = code,
-                                        color = colors.codeWellFg, maxLines = 24, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                            items(hunk.rows.size) { rowIndex ->
-                                val row = hunk.rows[rowIndex]
-                                val (background, foreground) = when (row.first()) {
-                                    '+' -> colors.diffAddBg to colors.diffAddFg
-                                    '-' -> colors.diffDelBg to colors.diffDelFg
-                                    else -> colors.codeWellBg to colors.codeWellFg
-                                }
-                                SelectionContainer {
-                                    Text(row, rowWidth.background(background).padding(horizontal = 12.dp, vertical = 1.dp),
-                                        softWrap = wrap, color = foreground, style = code)
-                                }
+                            SelectionContainer {
+                                Text(row, rowWidth.background(background).padding(horizontal = 12.dp, vertical = 1.dp),
+                                    softWrap = wrap, color = foreground, style = code)
                             }
                         }
                     }

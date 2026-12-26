@@ -25,6 +25,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityDiffCopy
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityDiffNoWrap
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityDiffWrap
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.alpha4NoPatchHunks
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClose
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.remoteSignInAgain
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateEngineAuthFailed
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HostOutcome
@@ -99,6 +100,8 @@ class ChatScreenTest {
         rule.onNodeWithTag(card).performClick()
         rule.onNodeWithText(en.alpha4NoPatchHunks).assertIsDisplayed()
         rule.onNodeWithContentDescription(en.activityDiffCopy).assertDoesNotExist()
+        rule.onNodeWithContentDescription(en.commonClose).performClick()
+        rule.onNodeWithTag(card).assertIsDisplayed()
     }
 
     @Test
