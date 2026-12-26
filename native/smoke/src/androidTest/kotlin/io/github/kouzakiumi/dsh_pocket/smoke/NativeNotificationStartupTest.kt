@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -211,6 +212,33 @@ class NativeNotificationStartupTest {
             for (tap in taps.values) tap.cancel()
             for (tag in tags) manager.cancel(tag, id)
             manager.deleteNotificationChannel(channelId)
+        }
+    }
+
+    @Test fun launcherIdentitySurvivesASecondDeliveryAndRecreationWithoutRetainingItsContents() {
+        val app = targetApp()
+        val launch = Intent.makeMainActivity(ComponentName(app, NativeMainActivity::class.java))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("token", FORGED_TOKEN)
+        ActivityScenario.launch<NativeMainActivity>(launch).use { scenario ->
+            awaitTag("open-chats")
+            scenario.onActivity { activity ->
+                assertNull(activity.intent.extras)
+                activity.startActivity(Intent(activity, NativeMainActivity::class.java)
+                    .setAction(Intent.ACTION_VIEW).setData(android.net.Uri.parse("dshgo://open/dark-mode"))
+                    .putExtra("sessionId", "untrusted").addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            }
+            awaitTag("mode-system")
+            scenario.onActivity {
+                assertEquals(Intent.ACTION_MAIN, it.intent.action)
+                assertEquals(setOf(Intent.CATEGORY_LAUNCHER), it.intent.categories)
+                assertNull(it.intent.data)
+                assertNull(it.intent.extras)
+                it.onBackPressedDispatcher.onBackPressed()
+            }
+            awaitTag("open-chats")
+            scenario.recreate()
+            awaitTag("open-chats")
+            compose.onNodeWithTag("mode-system").assertDoesNotExist()
         }
     }
 
