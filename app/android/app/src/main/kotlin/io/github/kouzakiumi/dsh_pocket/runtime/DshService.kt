@@ -20,6 +20,8 @@ import android.os.Looper
 import android.os.PowerManager
 import io.github.kouzakiumi.dsh_pocket.MainActivity
 import io.github.kouzakiumi.dsh_pocket.R
+import io.github.kouzakiumi.dsh_pocket.core.platform.background.BackgroundWorkPolicy
+import io.github.kouzakiumi.dsh_pocket.core.platform.background.DemandWakeLock
 import io.github.kouzakiumi.dsh_pocket.notify.LiveActivity
 import io.github.kouzakiumi.dsh_pocket.notify.umiIcons
 import io.github.kouzakiumi.dsh_pocket.phone.PhoneControl
@@ -33,7 +35,7 @@ class DshService : Service() {
     private var locationForeground = false
     private var wakeLock: PowerManager.WakeLock? = null
     private val wakeLockGate = DemandWakeLock(
-        idleGraceMs = IDLE_WAKELOCK_GRACE_MS,
+        idleGraceMs = BackgroundWorkPolicy.IDLE_WAKELOCK_GRACE_MS,
         acquire = ::acquireWakeLock,
         release = ::releaseWakeLock,
         schedule = { delay, task -> main.postDelayed(task, delay) },
@@ -376,7 +378,6 @@ class DshService : Service() {
                 .setOnlyAlertOnce(true)
                 .build()
 
-        private const val IDLE_WAKELOCK_GRACE_MS = 8_000L
         private val notificationMain = Handler(Looper.getMainLooper())
         @Volatile private var running = false
         @Volatile private var activeService: DshService? = null
@@ -584,77 +585,11 @@ internal fun dshServiceNeedsWakeLock(
     phoneTaskActive: Boolean,
     voiceDownloadActive: Boolean,
     protectionEnabled: Boolean = false,
-): Boolean = installing ||
-    phase == RuntimeController.Phase.INSTALLING ||
-    phase == RuntimeController.Phase.STARTING ||
-    turnRunning ||
-    phoneTaskActive ||
-    voiceDownloadActive ||
-    protectionEnabled
-
-/**
- * Demand-driven WakeLock gate (main-thread / single-threaded caller).
- * Acquires immediately when active, waits [idleGraceMs] after becoming idle before releasing,
- * and releases immediately on [releaseNow] (stop, foreground, or destroy).
- */
-internal class DemandWakeLock(
-    private val idleGraceMs: Long,
-    private val acquire: () -> Boolean,
-    private val release: () -> Unit,
-    private val schedule: (Long, Runnable) -> Unit,
-    private val cancel: (Runnable) -> Unit,
-) {
-    private var held = false
-    private var releasePending = false
-    private var lastActive = false
-    private val releaseTask = Runnable {
-        releasePending = false
-        if (!lastActive && held) {
-            held = false
-            release()
-        }
-    }
-
-    val isHeld: Boolean get() = held
-    val isGracePending: Boolean get() = releasePending
-
-    fun update(active: Boolean) {
-        lastActive = active
-        if (active) {
-            if (releasePending) {
-                cancel(releaseTask)
-                releasePending = false
-            }
-            if (!held && acquire()) {
-                held = true
-            }
-            return
-        }
-        if (!held) return
-        if (idleGraceMs <= 0L) {
-            if (releasePending) {
-                cancel(releaseTask)
-                releasePending = false
-            }
-            held = false
-            release()
-            return
-        }
-        if (!releasePending) {
-            releasePending = true
-            schedule(idleGraceMs, releaseTask)
-        }
-    }
-
-    fun releaseNow() {
-        lastActive = false
-        if (releasePending) {
-            cancel(releaseTask)
-            releasePending = false
-        }
-        if (held) {
-            held = false
-            release()
-        }
-    }
-}
+): Boolean = BackgroundWorkPolicy.localNeedsWakeLock(
+    installing = installing || phase == RuntimeController.Phase.INSTALLING,
+    starting = phase == RuntimeController.Phase.STARTING,
+    turnRunning = turnRunning,
+    phoneTaskActive = phoneTaskActive,
+    voiceDownloadActive = voiceDownloadActive,
+    protectionEnabled = protectionEnabled,
+)

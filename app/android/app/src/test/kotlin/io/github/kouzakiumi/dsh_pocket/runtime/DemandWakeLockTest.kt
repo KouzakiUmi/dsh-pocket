@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.runtime
 
+import io.github.kouzakiumi.dsh_pocket.core.platform.background.DemandWakeLock
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -107,6 +108,31 @@ class DemandWakeLockTest {
 
         // Even if a queued task still runs, it must not double-release.
         staleTask.run()
+        assertEquals(1, fake.releases)
+    }
+
+    @Test fun staleCallbackFromCancelledRoundCannotReleaseNewRound() {
+        val fake = FakeClockScheduler()
+        val gate = fake.gate(graceMs = 8_000L)
+
+        gate.update(true)
+        gate.update(false)
+        val round1Task = checkNotNull(fake.pendingTask)
+
+        gate.update(true)
+        gate.update(false)
+        val round2Task = checkNotNull(fake.pendingTask)
+        assertNotSame(round1Task, round2Task)
+
+        // Late delivery of round 1's cancelled callback must leave round 2 held until its own timer runs.
+        round1Task.run()
+        assertTrue(gate.isHeld)
+        assertTrue(gate.isGracePending)
+        assertEquals(0, fake.releases)
+
+        round2Task.run()
+        assertFalse(gate.isHeld)
+        assertFalse(gate.isGracePending)
         assertEquals(1, fake.releases)
     }
 
