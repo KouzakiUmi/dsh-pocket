@@ -13,6 +13,7 @@ val sharedServices by tasks.registering(Sync::class) {
             include("$sharedPackage/$folder/**/*.kt")
         }
         include("$sharedPackage/theme/ThemeAccent.kt", "$sharedPackage/links/LinkTrampolineActivity.kt")
+        include("$sharedPackage/diagnostics/SystemImeEvidence.kt", "$sharedPackage/diagnostics/SystemImeLogcat.kt")
         exclude("**/*Plugin.kt", "**/PhoneTraceChannel.kt")
     }
     from("../src/main/kotlin") { include("$sharedPackage/runtime/**/*.kt") }
