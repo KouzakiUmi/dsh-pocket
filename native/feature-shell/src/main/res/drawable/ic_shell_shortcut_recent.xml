@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-FileCopyrightText: Google -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- See THIRD_PARTY_NOTICES.md. -->
+<!-- Original launcher glyph on the light shortcut container tone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path
+        android:fillColor="#FFDEE8FF"
+        android:pathData="M24,1A23,23 0,1 1,24 47A23,23 0,1 1,24 1Z" />
+    <group android:translateX="9" android:translateY="9" android:scaleX="1.25" android:scaleY="1.25">
+        <path
+            android:fillColor="#FF4B67B4"
+            android:pathData="M20.016,3.984V15.984H5.156L3.984,17.156V3.984H20.016ZM20.016,2.016H3.984C2.906,2.016 2.016,2.906 2.016,3.984V19.594C2.016,20.484 3.094,20.953 3.703,20.297L6,18H20.016C21.094,18 21.984,17.109 21.984,15.984V3.984C21.984,2.906 21.094,2.016 20.016,2.016Z" />
+    </group>
+</vector>
