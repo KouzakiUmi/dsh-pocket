@@ -29,11 +29,16 @@ class ShellNotificationPublisherTest {
     ) : ShellNotificationSink {
         val posted = mutableListOf<ShellNotificationSpec>()
         val cancelled = mutableListOf<Pair<String, Int>>()
+        var blockedChannels = emptySet<String>()
         private val live = LinkedHashMap<Pair<String, Int>, ShellNotificationSpec>()
+
+        override fun canPost(channelId: String) = channelId !in blockedChannels
+
+        fun removeFromShade() = live.clear()
 
         override fun notify(spec: ShellNotificationSpec): Boolean {
             if (failNotify) throw SecurityException("denied by system")
-            if (!allowPost) return false
+            if (!allowPost || !canPost(spec.channelId)) return false
             posted.add(spec)
             live[spec.tag to spec.id] = spec
             return true
@@ -430,6 +435,111 @@ class ShellNotificationPublisherTest {
         dispatcher.publish(listOf(postEffect(kind = ShellAlertKind.FAILED, key = "turn", cancelExistingFirst = true)))
         assertEquals(ShellNotificationPublisherPolicy.turnTag("h1|s1", "turn") to 1, sink.cancelled.single())
         assertEquals(ShellNotificationPublisherPolicy.requestTag("h1|s1", "turn"), sink.activeNotifications().single().tag)
+    }
+
+    @Test fun blockingOneChannelRevokesOnlyItsEntriesAndRestoresRequestsSilentlyOnce() {
+        val sink = FakeSink(failActiveRead = true)
+        val dispatcher = ShellNotificationDispatcher(sink)
+        val approval = postEffect(key = "turn", canApprove = false, publicText = "Waiting", postedAtMs = 123L)
+        val done = postEffect(kind = ShellAlertKind.DONE, key = "turn")
+        dispatcher.publish(listOf(approval, done))
+        val (request, result) = sink.posted
+
+        sink.blockedChannels = setOf(ChatNotificationPolicy.CHANNEL_DONE)
+        repeat(2) { dispatcher.refreshAccess() }
+        assertEquals(listOf(result.tag to result.id), sink.cancelled)
+        sink.blockedChannels = setOf(ChatNotificationPolicy.CHANNEL_ATTENTION)
+        repeat(2) { dispatcher.refreshAccess() }
+        assertEquals(listOf(result.tag to result.id, request.tag to request.id), sink.cancelled)
+        assertEquals(2, sink.posted.size)
+
+        val question = postEffect(
+            kind = ShellAlertKind.QUESTION, key = "q", publicText = "Answer needed", postedAtMs = 456L,
+        )
+        dispatcher.publish(listOf(question))
+        dispatcher.refreshAccess()
+        assertEquals(2, sink.posted.size)
+        sink.blockedChannels = emptySet()
+        repeat(2) { dispatcher.refreshAccess() }
+        val restored = sink.posted.drop(2)
+        assertEquals(2, restored.size)
+        val questionTag = ShellNotificationPublisherPolicy.requestTag("h1|s1", "q")
+        assertEquals(
+            mapOf(request.tag to ("Waiting" to 123L), questionTag to ("Answer needed" to 456L)),
+            restored.associate { it.tag to (it.text to it.postedAtMs) },
+        )
+        assertTrue(restored.all { it.onlyAlertOnce && it.title == "DSH Pocket" })
+    }
+
+    @Test fun globalBlockRetiresMissingEntriesAndRestoresOnlyTheSurvivingRequest() {
+        val sink = FakeSink()
+        val dispatcher = ShellNotificationDispatcher(sink)
+        val adapter = ShellNotificationAdapter()
+        dispatcher.publish(adapter.onHostChanged("h1"))
+        fun request(session: String, key: String) = postEffect(sessionId = session, key = key, canApprove = false).alert
+        dispatcher.publish(adapter.onAlert(request("s1", "clear")))
+        dispatcher.publish(adapter.onAlert(request("s10", "withdraw")))
+        dispatcher.publish(adapter.onAlert(request("s10", "keep")))
+        val failure = postEffect(sessionId = "s10", kind = ShellAlertKind.FAILED, key = "turn")
+        dispatcher.publish(adapter.onAlert(failure.alert))
+        val original = sink.posted.toList()
+        assertEquals(4, original.size)
+        // Android can remove the shade entries before notifying the app. Their taps must still retire.
+        sink.removeFromShade()
+        sink.blockedChannels = ShellNotificationPublisherPolicy.CHANNEL_IDS.toSet()
+        dispatcher.refreshAccess()
+        assertEquals(original.map { it.tag to it.id }.toSet(), sink.cancelled.toSet())
+        dispatcher.clear("h1|s1")
+        dispatcher.publish(adapter.onWithdraw("h1|s10", "withdraw"))
+        dispatcher.publish(adapter.onAlert(postEffect(kind = ShellAlertKind.DONE, key = "turn").alert))
+        sink.blockedChannels = emptySet()
+        repeat(2) { dispatcher.refreshAccess() }
+        val restored = sink.posted.drop(original.size).single()
+        assertEquals(ShellNotificationPublisherPolicy.requestTag("h1|s10", "keep"), restored.tag)
+        assertTrue(restored.onlyAlertOnce)
+    }
+
+    @Test fun hostReplacementAndDisposalForgetEvenNeverPostedRequests() {
+        val sink = FakeSink(failActiveRead = true)
+        val dispatcher = ShellNotificationDispatcher(sink)
+        val adapter = ShellNotificationAdapter()
+        sink.blockedChannels = setOf(ChatNotificationPolicy.CHANNEL_ATTENTION)
+        for (host in listOf("h1", "h2")) {
+            dispatcher.publish(adapter.onHostChanged(host))
+            dispatcher.publish(adapter.onAlert(postEffect(hostKey = host, canApprove = false).alert))
+        }
+        sink.blockedChannels = emptySet()
+        dispatcher.refreshAccess()
+        assertEquals(ShellNotificationPublisherPolicy.requestTag("h2|s1", "e1"), sink.posted.single().tag)
+
+        sink.blockedChannels = setOf(ChatNotificationPolicy.CHANNEL_ATTENTION)
+        dispatcher.refreshAccess()
+        dispatcher.publish(listOf(postEffect(hostKey = "h2", key = "new", canApprove = false)))
+        dispatcher.clear()
+        sink.blockedChannels = emptySet()
+        dispatcher.refreshAccess()
+        assertEquals(1, sink.posted.size)
+    }
+
+    @Test fun rejectionDuringPostCanRecoverWithoutReplayingResultsOrUnrelatedRequests() {
+        for (throwOnNotify in listOf(false, true)) {
+            val sink = FakeSink()
+            val dispatcher = ShellNotificationDispatcher(sink)
+            dispatcher.publish(listOf(postEffect(key = "unrelated", canApprove = false)))
+            sink.removeFromShade() // A user dismissal alone must not cause another post.
+            if (throwOnNotify) sink.failNotify = true else sink.allowPost = false
+            dispatcher.publish(listOf(
+                postEffect(kind = ShellAlertKind.QUESTION, key = "retry"),
+                postEffect(kind = ShellAlertKind.DONE, key = "turn"),
+            ))
+            assertEquals(1, sink.posted.size)
+            sink.allowPost = true
+            sink.failNotify = false
+            repeat(2) { dispatcher.refreshAccess() }
+            assertEquals(2, sink.posted.size)
+            assertEquals(ShellNotificationPublisherPolicy.requestTag("h1|s1", "retry"), sink.posted.last().tag)
+            assertTrue(sink.posted.last().onlyAlertOnce)
+        }
     }
 
     @Test fun ignoresNonShadeEffects() {
