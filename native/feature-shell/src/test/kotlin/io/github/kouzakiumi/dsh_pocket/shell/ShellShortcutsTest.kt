@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ShortcutManager
+import android.service.quicksettings.TileService
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonNewChat
 import kotlinx.coroutines.runBlocking
@@ -19,8 +20,23 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowTileService
 
 class ShellShortcutTestApplication : Application(), StandaloneChatHost
+
+// Robolectric 4.15.1's ShadowTileService does not extend ShadowService. Intercept
+// only the platform teardown call that would cast one to the other on API 27.
+@Implements(TileService::class)
+class TileLifecycleShadow : ShadowTileService() {
+    var destroyed = false
+        private set
+
+    @Implementation
+    protected fun onDestroy() { destroyed = true }
+}
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = ShellShortcutTestApplication::class)
@@ -93,7 +109,7 @@ class ShellShortcutsTest {
     }
 
     @Test
-    @Config(sdk = [27])
+    @Config(sdk = [27], shadows = [TileLifecycleShadow::class])
     fun quickSettingsUnlocksAndForwardsOnlyNewChatThroughThePrivateActivityOnAndroidO() {
         val controller = Robolectric.buildService(ShellShortcutTileService::class.java).create()
         val service = controller.get()
@@ -109,5 +125,6 @@ class ShellShortcutsTest {
         assertEquals(ShellShortcut.NewChat, ShellShortcuts.take(forward))
         entry.destroy()
         controller.destroy()
+        assertTrue(Shadow.extract<TileLifecycleShadow>(service).destroyed)
     }
 }
