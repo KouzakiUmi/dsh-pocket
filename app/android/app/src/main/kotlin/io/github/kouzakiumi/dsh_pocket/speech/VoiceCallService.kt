@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -31,11 +32,18 @@ internal class VoiceCallServiceState {
         private set
     var startedAtMs: Long = 0L
         private set
+    var generation: Long = 0L
+        private set
+
+    fun ownsAction(owner: Long) = active && running && generation == owner
 
     fun beginStart(title: String?, muted: Boolean, nowMs: Long): Boolean {
         this.title = title?.trim()?.take(120).orEmpty()
         this.muted = muted
-        if (!active) startedAtMs = nowMs
+        if (!active) {
+            startedAtMs = nowMs
+            generation++
+        }
         active = true
         if (running || startPending) return false
         startPending = true
@@ -98,11 +106,15 @@ class VoiceCallService : Service() {
         }
         when (intent.action) {
             ACTION_TOGGLE_MUTE -> {
-                if (running === this && state.active) callbacks?.onToggleMute()
+                if (running === this && state.ownsAction(intent.getLongExtra(OWNER, -1))) callbacks?.onToggleMute()
                 else if (running !== this) stopSelf(startId)
                 return START_NOT_STICKY
             }
             ACTION_HANG_UP -> {
+                if (running !== this || !state.ownsAction(intent.getLongExtra(OWNER, -1))) {
+                    if (running !== this) stopSelf(startId)
+                    return START_NOT_STICKY
+                }
                 val cb = callbacks
                 stopServiceSelf()
                 cb?.onHangUp()
@@ -222,16 +234,18 @@ class VoiceCallService : Service() {
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        fun action(name: String) = Intent(this, VoiceCallService::class.java).setAction(name)
+            .setData(Uri.parse("dsh-voice://call/" + state.generation)).putExtra(OWNER, state.generation)
         val toggleMute = PendingIntent.getService(
             this,
             ACTION_MUTE_REQUEST_CODE,
-            Intent(this, VoiceCallService::class.java).setAction(ACTION_TOGGLE_MUTE),
+            action(ACTION_TOGGLE_MUTE),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val hangUp = PendingIntent.getService(
             this,
             ACTION_HANG_UP_REQUEST_CODE,
-            Intent(this, VoiceCallService::class.java).setAction(ACTION_HANG_UP),
+            action(ACTION_HANG_UP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val title = state.title.ifEmpty { AppStrings.get(this, R.string.voice_call_title) }
@@ -256,7 +270,8 @@ class VoiceCallService : Service() {
 
     companion object {
         private const val TAG = "DshVoiceCall"
-        private const val CHANNEL_ID = "dsh-voice-call"
+        internal const val CHANNEL_ID = "dsh-voice-call"
+        private const val OWNER = "owner"
         private const val NOTIFICATION_ID = 3094
         private const val ACTION_MUTE_REQUEST_CODE = 3095
         private const val ACTION_HANG_UP_REQUEST_CODE = 3096
@@ -297,7 +312,11 @@ class VoiceCallService : Service() {
 
         fun updateMuted(muted: Boolean) {
             if (state.updateMuted(muted)) {
-                running?.refreshNotification()
+                runCatching { running?.refreshNotification() }.onFailure {
+                    val cb = callbacks
+                    stop()
+                    cb?.onBackgroundChanged(false)
+                }
             }
         }
 

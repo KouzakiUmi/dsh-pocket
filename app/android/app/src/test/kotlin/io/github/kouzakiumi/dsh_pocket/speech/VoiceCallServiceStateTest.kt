@@ -7,6 +7,22 @@ import org.junit.Test
 
 class VoiceCallServiceStateTest {
     @Test
+    fun commandsAreBoundToThePromotedCallEvenWhenTheTitleAndStartTimeRepeat() {
+        val state = VoiceCallServiceState()
+        state.beginStart("a", false, 1L)
+        val first = state.generation
+        assertFalse(state.ownsAction(first))
+        state.onForegroundPromoted()
+        assertTrue(state.ownsAction(first))
+        state.stop()
+        assertFalse(state.ownsAction(first))
+        state.beginStart("a", false, 1L)
+        state.onForegroundPromoted()
+        assertFalse(state.ownsAction(first))
+        assertTrue(state.ownsAction(state.generation))
+    }
+
+    @Test
     fun startPromoteMuteAndStopLifecycle() {
         val state = VoiceCallServiceState()
         assertTrue(state.beginStart("  Weekend chat  ", muted = false, nowMs = 1_000L))

@@ -3,6 +3,8 @@ package io.github.kouzakiumi.dsh_pocket.speech
 import android.content.Context
 import io.github.kouzakiumi.dsh_pocket.nativemedia.MicArbiter
 import io.github.kouzakiumi.dsh_pocket.settings.VoicePlatform
+import io.github.kouzakiumi.dsh_pocket.settings.VoiceCallDevice
+import io.github.kouzakiumi.dsh_pocket.settings.VoiceCallEvents
 import io.github.kouzakiumi.dsh_pocket.voice.VoiceDiagnostics
 import io.github.kouzakiumi.dsh_pocket.voice.WavRecorder
 import kotlinx.coroutines.CompletableDeferred
@@ -13,6 +15,13 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
 class PocketVoicePlatform : VoicePlatform {
+    override suspend fun openCall(
+        context: Context, pause: String, bargeIn: Boolean, speaker: Boolean, events: VoiceCallEvents,
+    ): VoiceCallDevice? {
+        val lease = claimMicrophone() ?: return null
+        return PocketCallDevice.open(context, lease, events, pause, bargeIn, speaker)
+    }
+
     override fun claimMicrophone(): AutoCloseable? {
         if (MicArbiter.dictating) return null
         val token = MicArbiter.beginDictation()
