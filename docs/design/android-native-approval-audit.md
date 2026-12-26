@@ -14,7 +14,7 @@
 
 ## CI 接线与验证边界
 
-独立壳的本地改动见[本轮交接](../../HANDOFF.md)。从 `d01ba1d3` 到 `50f8e5c1` 的后台服务、请求通知、任务结果提醒和通知返回入口改动均待 CI 验证。正式版 2.3.23 的成功记录只覆盖发布基线。
+独立壳的本地改动见[本轮交接](../../HANDOFF.md)。从 `d01ba1d3` 到 `bd23ef8c` 的后台服务、请求通知、任务结果提醒和通知返回入口改动均待 CI 验证。正式版 2.3.23 的成功记录只覆盖发布基线。
 
 正式应用的 DshService 和 RemoteBackgroundService 共用 [BackgroundWorkPolicy](../../native/core-platform/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/core/platform/background/BackgroundWorkPolicy.kt)，过期的延迟释放回调不会解除新一轮唤醒锁。ChatNotifier 共用 [ChatNotificationPolicy](../../native/core-platform/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/core/platform/notifications/ChatNotificationPolicy.kt)，负责通知渠道选择、锁屏内容、摘要和动作处理。当前会话的投递抑制与订阅仍由正式应用 Dart 层负责。
 

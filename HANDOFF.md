@@ -1,6 +1,6 @@
 # 从通知返回独立原生壳
 
-房间 `2dsk0` 从本地 `main` 的 `da57257d` 接续。代码和测试已合入本地 `main`，代码落点为 `50f8e5c1`。远端 `origin/main` 和正式版 2.3.23 仍是 `8245d304`。未推送、发布或安装。根目录发布说明和版本号仍对应正式版。正式入口、主聊天读取资格、发送和审批路径均未改动。
+房间 `2dsk0` 从本地 `main` 的 `da57257d` 接续。代码和测试已合入本地 `main`，功能落点为 `50f8e5c1`，整体验收补充的回归落点为 `bd23ef8c`。远端 `origin/main` 和正式版 2.3.23 仍是 `8245d304`。未推送、发布或安装。根目录发布说明和版本号仍对应正式版。正式入口、主聊天读取资格、发送和审批路径均未改动。
 
 ## 实现和边界
 
@@ -16,6 +16,7 @@
 | 章鱼 `2dsk0/agy` 的 `36b969d2` 经 `474aeebf` 合入 | [NativeNotificationStartupTest.kt](native/smoke/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/smoke/NativeNotificationStartupTest.kt)。用新 Activity 和回环服务验证伪造参数无法填充或发起登录，保留首次引导及普通启动检查 |
 | 海星 `2dsk0/kiro` 的 `e33d7b5c` 经 `a7fd826a` 合入 | [NativeChatDeviceTest.kt](native/smoke/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/smoke/NativeChatDeviceTest.kt)。验证后台审批和结果返回同一 Activity、连接不增加、没有自动答复 |
 | 章鱼只读复核，蝠鲼 `50f8e5c1` | 收紧新 Intent 的参数处理，补上首页重建、旧入口撤销和两个回环主机复用同名会话的检查。有效通知通过系统通知栏点击，避免应用在后台自行拉起页面。旧入口直接调用 `send()` 检查系统拒绝 |
+| 蝠鲼整体验收 `bd23ef8c` | NativeChatDeviceTest.kt 和 NativeNotificationStartupTest.kt 共用独立的预期入口。用 `FLAG_NO_CREATE` 查找真实通知的不可变单次入口，核对组件、动作和标签。点击后监听原 Activity 收到的动作，并检查通知标签、URI 和附加参数已剥离。启动清理等待期间保持 Compose 帧推进 |
 
 已刷新并逐条比对 66 个远端分支，核对全部工作树及通知相关历史。已有保活、请求提醒和结果提醒的交接可用 `git show da57257d:HANDOFF.md` 查看。两位成员的提交均是本地主线祖先，工作树清洁，已移除本轮临时树及对应分支。保留原有未跟踪文件、参考树和两个 ukffv 工作树。`ukffv/3a-dsh` 六个未提交渠道文件的补丁仍为 `daf9871f`，既有移植落点 `6d060158` 见[历史交接](docs/design/android-native-handoff-2026-12-26.md)。
 
