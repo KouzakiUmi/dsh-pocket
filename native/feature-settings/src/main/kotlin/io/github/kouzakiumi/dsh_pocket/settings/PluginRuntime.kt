@@ -55,6 +55,7 @@ internal class PluginRuntime(
         val catalog = panes.value ?: return
         if (!host.live()) return
         val panel = (catalog.panels + catalog.pluginPanels).firstOrNull { it.pkg == pkg && it.id == id }
+            ?.let { if (scope.session.isBlank()) it.copy(sessionScoped = false) else it }
         if (panel == null) notice(strings.plugslotsIssueUnknownPage("panel:$id")) else openPanel = panel
     }
 

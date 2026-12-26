@@ -51,7 +51,9 @@ internal fun paneScope(
         preferenceHost ?: if (local) "local:local" else null, version)
 }
 
-internal class VisibleConversationPlugins(val scope: PaneScope, val panes: ConversationPlugins, val live: () -> Boolean)
+internal class VisibleConversationPlugins(val scope: PaneScope, val panes: ConversationPlugins, val live: () -> Boolean) {
+    val revision = pluginSurfaceRevision.longValue
+}
 
 internal data class PanelLoad(val panes: ConversationPlugins? = null, val failed: Boolean = false)
 
@@ -62,9 +64,11 @@ internal fun loadPanes(
     scope: PaneScope, host: PresetHost, web: PluginWebHost, publish: Boolean, retry: Int = 0,
 ): PanelLoad {
     val context = LocalContext.current
-    val result by produceState(PanelLoad(), retry) {
+    val revision = pluginSurfaceRevision.longValue
+    val result by produceState(PanelLoad(), retry, revision) {
         val loaded = web.visiblePanes
-        if (!publish && retry == 0 && loaded != null && loaded.scope == scope && loaded.live()) {
+        if (!publish && retry == 0 && loaded != null && loaded.scope == scope && loaded.live() &&
+            loaded.revision == revision) {
             value = PanelLoad(loaded.panes)
             return@produceState
         }
@@ -405,7 +409,7 @@ private fun ConversationWebLinks(
 }
 
 @Composable
-internal fun NativeConversationPanel(panel: ConversationPanelEntry, runtime: PluginRuntime) {
+internal fun NativeConversationPanel(panel: ConversationPanelEntry, runtime: PluginRuntime, inline: Boolean = false) {
     val scope = runtime.scope
     val s = runtime.strings
     key(runtime, panel) {
@@ -427,7 +431,8 @@ internal fun NativeConversationPanel(panel: ConversationPanelEntry, runtime: Plu
                 if (runtime.host.live()) failed = true
             }
         }
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 4.dp, bottom = 16.dp)) {
+        val container = if (inline) Modifier.fillMaxWidth() else Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+        Column(container.padding(top = 4.dp, bottom = 16.dp)) {
             DshSettingsSection(title = panel.source, modifier = Modifier.testTag(panel.key)) {
                 val content = model
                 if (failed) PluginReadFailure(s.plugslotsPanelOffline, s, ::refresh)

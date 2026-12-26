@@ -134,13 +134,16 @@ fun PluginSettings(
     web: PluginWebHost? = null,
     safeMode: Boolean = false,
     linked: String? = null,
-) = key(carrier, safeMode, linked) {
+    preferenceHost: String? = if (local) "local:local" else null,
+    sessionId: String? = null,
+) = key(PresetOwnerKey(carrier), safeMode, linked, preferenceHost, sessionId) {
     val scope = rememberCoroutineScope()
     val gateway = remember { CarrierPluginSettingsGateway(carrier, current) }
     val controller = remember { PluginSettingsController(gateway, scope) }
     var market by remember { mutableStateOf(false) }
     var change by remember { mutableStateOf<PluginChange?>(null) }
     var island by remember { mutableStateOf<String?>(null) }
+    var webPlace by remember { mutableStateOf<PluginWebPlace?>(null) }
     val state by controller.state.collectAsState()
 
     LaunchedEffect(controller) {
@@ -159,13 +162,17 @@ fun PluginSettings(
     }
     val views = PluginWebHost.views
     val page = island
+    val place = webPlace
     change?.let { selection ->
         PluginChangeDialog(selection, strings, local, blocked, gateway, controller::load) {
             if (selection.entry == null && state.bundles.none { it.name == selection.name }) controller.navigateBack()
             change = null
         }
     }
-    if (web != null && views != null && page != null) {
+    if (web != null && views != null && place != null && !safeMode) {
+        AuthenticatedWeb(web, views, null, sessionId.takeIf { place.scoped }, local, strings, current,
+            onClose = { webPlace = null }, sidebar = place == PluginWebPlace.Sidebar, place = place)
+    } else if (web != null && views != null && page != null) {
         PluginWeb(web, views, page, local, strings, current) { island = null; controller.load() }
     } else if (market || linked != null) {
         PluginMarket(strings, state, onBack = { if (linked == null) market = false else onBack() },
@@ -177,6 +184,11 @@ fun PluginSettings(
             onMarket = { market = true },
             onChange = if (blocked == null) { next -> change = next } else null,
             onWeb = if (web != null && views != null && !safeMode) { name -> island = name } else null,
+            pluginDetails = if (web != null && !safeMode) { bundle ->
+                PluginDetailExtensions(carrier, bundle, strings, local, preferenceHost, web, current) {
+                    if (it == PluginWebPlace.Plugins) island = bundle.name else webPlace = it
+                }
+            } else null,
             strings = strings,
             onBack = {
                 if (!controller.navigateBack()) onBack()
@@ -217,6 +229,7 @@ internal fun PluginSettingsContent(
     onMarket: (() -> Unit)? = null,
     onChange: ((PluginChange) -> Unit)? = null,
     onWeb: ((String) -> Unit)? = null,
+    pluginDetails: (@Composable (PluginBundle) -> Unit)? = null,
 ) {
     val locale = strings.locale.tag
     val pageTitle = when (val page = state.page) {
@@ -420,6 +433,9 @@ internal fun PluginSettingsContent(
                                 DetailRow(err.code, err.diagnostic ?: err.code)
                             }
                         }
+                    }
+                    if (pluginDetails != null && bundle.canOpenInPane() && state.error == null && !state.loading) {
+                        item(key = "native-extensions") { pluginDetails(bundle) }
                     }
                     if (onWeb != null && bundle.enabled && (bundle.installed || bundle.optional) &&
                         validPluginName(bundle.name) && state.error == null && !state.loading && state.busyKeys.isEmpty()) {
