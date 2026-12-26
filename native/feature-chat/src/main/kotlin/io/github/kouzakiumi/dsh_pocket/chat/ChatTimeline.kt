@@ -85,8 +85,8 @@ fun ChatTimeline(
     visualOwner: AssistantChatItem? = null,
     onVisualDraft: ((String) -> Unit)? = null,
 ) {
-    val keys = remember(items) { chatTimelineKeys(items) }
     var previousKeys by remember { mutableStateOf(emptyList<String>()) }
+    val keys = remember(items) { chatTimelineKeys(items, previousKeys) }
 
     LaunchedEffect(state) {
         var first = true

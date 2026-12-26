@@ -20,7 +20,10 @@ data class ChatTimelineScrollDecision(
  * while a live draft is replaced; the occurrence suffix keeps Compose from
  * rejecting the whole list while remaining stable for unchanged duplicates.
  */
-fun chatTimelineKeys(items: List<ChatItem>): List<String> {
+fun chatTimelineKeys(items: List<ChatItem>, previous: List<String> = emptyList()): List<String> {
+    // Streaming usually changes just the text. Reuse the existing unique keys and avoid rebuilding
+    // a history-sized set on every chunk. A duplicate or changed row takes the normal path.
+    if (items.size == previous.size && items.indices.all { items[it].key == previous[it] }) return previous
     val used = HashSet<String>()
     val lastSuffix = HashMap<String, Int>()
     return items.map { item ->

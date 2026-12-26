@@ -51,6 +51,10 @@ class ChatTimelineModelTest {
         assertEquals(items.size, first.distinct().size)
         assertEquals(first, chatTimelineKeys(items))
         assertEquals("u1", first.first())
+        val streamed = listOf(items.first(), AssistantChatItem(id = "draft", text = "next", reasoning = ""))
+        val previous = chatTimelineKeys(listOf(items.first(), items.last()))
+        assertTrue(chatTimelineKeys(streamed, previous) === previous)
+        assertEquals(listOf("draft", "u1"), chatTimelineKeys(streamed.reversed(), previous))
     }
 
     @Test fun pinnedReaderFollowsInitialAndStreamingUpdates() {

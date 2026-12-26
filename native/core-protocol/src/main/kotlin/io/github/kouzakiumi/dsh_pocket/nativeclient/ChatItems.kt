@@ -17,7 +17,7 @@ class UserChatItem(
     val requestId: String? = null,
     val sourceKind: String = "user",
 ) : ChatItem {
-    override val key: String get() = "u$seq"
+    override val key: String = "u$seq"
 }
 
 class AssistantChatItem(
@@ -76,12 +76,11 @@ class ToolChatItem(
     val resultText: String
         get() = resultParts.filterIsInstance<TextPart>().joinToString("") { it.text }
 
-    override val key: String
-        get() = when {
-            name == "mcp__phone__task" && seq != null -> "phone-call:$seq:$callId"
-            callSeq == null -> "t$callId"
-            else -> "tool-call:$callSeq:$callId"
-        }
+    override val key: String = when {
+        name == "mcp__phone__task" && seq != null -> "phone-call:$seq:$callId"
+        callSeq == null -> "t$callId"
+        else -> "tool-call:$callSeq:$callId"
+    }
 }
 
 class NoticeChatItem(
@@ -92,5 +91,5 @@ class NoticeChatItem(
     val details: String? = null,
     val senderSessionId: String? = null,
 ) : ChatItem {
-    override val key: String get() = "n$seq"
+    override val key: String = "n$seq"
 }
