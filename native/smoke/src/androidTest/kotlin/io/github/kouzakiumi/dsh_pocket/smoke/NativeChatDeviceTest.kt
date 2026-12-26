@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.os.SystemClock
 import android.service.notification.StatusBarNotification
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.lifecycle.Lifecycle
@@ -292,16 +293,40 @@ class NativeChatDeviceTest {
         return activity
     }
 
-    private fun tapNotification(intent: PendingIntent, activity: Activity) {
-        intent.send()
-        pollUntil(message = "notification tap did not resume the same Activity") {
-            stageOf(activity) == Stage.RESUMED
-        }
-        assertSame(activity, compose.activity)
+    private fun assertRetired(note: StatusBarNotification) {
+        val intent = checkNotNull(note.notification.contentIntent)
+        assertThrows(PendingIntent.CanceledException::class.java) { intent.send() }
     }
 
-    private fun stageOf(activity: Activity): Stage {
-        lateinit var stage: Stage
+    private fun tapNotification(note: StatusBarNotification, activity: Activity) {
+        // Sending our own PendingIntent from HOME is subject to background launch restrictions.
+        // Let System UI send it. Match the actual localized text, not the ongoing service title.
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val text = checkNotNull(note.notification.extras.getCharSequence(Notification.EXTRA_TEXT)).toString()
+        assertTrue(automation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS))
+        try {
+            pollUntil(message = "notification not clickable in the shade") {
+                val root = automation.rootInActiveWindow ?: return@pollUntil false
+                val label = root.findAccessibilityNodeInfosByText(text)
+                    .firstOrNull { it.isVisibleToUser && it.text?.toString() == text } ?: return@pollUntil false
+                val row = generateSequence(label) { it.parent }.firstOrNull { it.isClickable }
+                row?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+            }
+            pollUntil(message = "notification tap did not resume the same Activity") {
+                stageOf(activity) == Stage.RESUMED
+            }
+        } finally {
+            if (stageOf(activity) == Stage.STOPPED) {
+                automation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            }
+        }
+        assertSame(activity, compose.activity)
+        node("composer-field").assertExists()
+        assertRetired(note)
+    }
+
+    private fun stageOf(activity: Activity): Stage? {
+        var stage: Stage? = null
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             stage = ActivityLifecycleMonitorRegistry.getInstance().getLifecycleStageOf(activity)
         }
@@ -359,7 +384,7 @@ class NativeChatDeviceTest {
             assertGenericContent(posted.single(), "secret-command", "echo ", "bash")
             assertSingleConnection()
 
-            tapNotification(checkNotNull(posted.single().notification.contentIntent), activity)
+            tapNotification(posted.single(), activity)
             compose.waitUntil(10_000) { requestNotifications().isEmpty() }
             node("chat_request_approval_card").assertExists()
             node("chat-auto-approve").assertIsOff()
@@ -371,6 +396,40 @@ class NativeChatDeviceTest {
             }
             assertTrue(requestNotifications().isEmpty())
         }
+
+    @Test fun retiredTapCannotOpenAnotherHostWithTheSameSessionAndRequestIds() {
+        fun postRequest(): StatusBarNotification {
+            sendApproval(take(eventStreams), "shared")
+            node("chat_request_approval_card").assertExists()
+            moveToBackground()
+            pollUntil(message = "missing shared request") { requestNotifications().size == 1 }
+            return requestNotifications().single()
+        }
+
+        lateinit var previous: StatusBarNotification
+        withMainChat(expectedConnections = 1) {
+            previous = postRequest()
+            returnToForeground()
+            compose.waitUntil(10_000) { requestNotifications().isEmpty() }
+        }
+
+        // withMainChat disconnected and closed the first server. Use a new login and server,
+        // deliberately reusing both "main" and "shared" while holding the first tap.
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        node("open-chats").assertExists()
+        withMainChat(expectedConnections = 2) {
+            val current = postRequest()
+            assertNotEquals(previous.tag, current.tag)
+            assertRetired(previous)
+            assertEquals(current.tag, requestNotifications().single().tag)
+            assertEquals(0, decisionCount.get())
+            returnToForeground()
+            compose.waitUntil(10_000) { requestNotifications().isEmpty() }
+            assertRetired(current)
+            node("chat_request_reject").performScrollTo().performClick()
+            assertDecision(2, "shared", "rejected")
+        }
+    }
 
     @Test fun questionArrivingInBackgroundNotifiesGenericallyAndHostWithdrawalClearsIt() =
         withMainChat(expectedConnections = 1) {
@@ -565,6 +624,8 @@ class NativeChatDeviceTest {
             val stopped = awaitTurnAlert("dsh-chat-done-2")
             assertEquals(done.tag, failed.tag)
             assertEquals(done.tag, stopped.tag)
+            assertRetired(done)
+            assertRetired(failed)
             assertNotEquals(
                 done.notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString(),
                 stopped.notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString(),
@@ -574,6 +635,7 @@ class NativeChatDeviceTest {
 
             returnToForeground()
             compose.waitUntil(10_000) { turnNotifications().isEmpty() }
+            assertRetired(stopped)
             assertSingleConnection()
         }
 
@@ -596,20 +658,17 @@ class NativeChatDeviceTest {
             val failure = awaitTurnAlert("dsh-chat-failed")
             val request = requestNotifications().single()
             assertGenericContent(request, "secret-command")
-            val requestIntent = checkNotNull(request.notification.contentIntent)
 
             // Even the event id "turn" must withdraw only the approval.
             assertTrue(stream.first.send(JSONObject().put("type", "item").put("streamId", stream.second)
                 .put("value", JSONObject().put("type", "cancel").put("eventId", "turn")).toString()))
             pollUntil(message = "withdrawn approval stayed") { requestNotifications().isEmpty() }
-            // The publisher runs on the main thread; let it finish releasing the withdrawn intent.
-            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-            assertThrows(PendingIntent.CanceledException::class.java) { requestIntent.send() }
+            assertRetired(request)
             val result = turnNotifications().single()
             assertEquals(failure.tag, result.tag)
             assertSingleConnection()
 
-            tapNotification(checkNotNull(result.notification.contentIntent), activity)
+            tapNotification(result, activity)
             compose.waitUntil(10_000) { turnNotifications().isEmpty() }
             assertSingleConnection()
         }

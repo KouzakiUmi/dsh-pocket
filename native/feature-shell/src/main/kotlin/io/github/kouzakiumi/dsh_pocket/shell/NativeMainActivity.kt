@@ -54,21 +54,29 @@ import kotlinx.serialization.Serializable
 /** Standalone smoke launcher. Pocket registers this activity privately in debug builds only. */
 open class NativeMainActivity : ComponentActivity() {
     protected open val engineSettings: EngineSettingsHost? = null
+
+    // This launcher is exported. Never pass caller extras, URIs or notification identifiers
+    // through to Navigation, SavedStateHandle or new-intent listeners.
+    private fun chatEntry(source: Intent?): Intent? {
+        if (application !is StandaloneChatHost ||
+            source?.action != ShellNotificationPublisherPolicy.RESUME_ACTION
+        ) return null
+        return Intent(this, NativeMainActivity::class.java)
+            .setAction(ShellNotificationPublisherPolicy.RESUME_ACTION)
+            .setFlags(source.flags)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        // A live task just resumes via SINGLE_TOP. Only a new standalone shell needs a route.
-        // This launcher is exported, so keep caller input out of Navigation and SavedStateHandle.
-        val resumeChat = application is StandaloneChatHost &&
-            intent?.action == ShellNotificationPublisherPolicy.RESUME_ACTION
-        if (resumeChat) {
-            setIntent(
-                Intent(this, NativeMainActivity::class.java)
-                    .setAction(ShellNotificationPublisherPolicy.RESUME_ACTION)
-                    .setFlags(intent.flags),
-            )
-        }
+        val entry = chatEntry(intent)
+        if (entry != null) setIntent(entry)
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { NativeShell(engine = engineSettings, resumeChat = resumeChat) }
+        setContent { NativeShell(engine = engineSettings, resumeChat = entry != null) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        // SINGLE_TOP brings the live task back. Never select a host or session from a tap.
+        super.onNewIntent(chatEntry(intent) ?: intent)
     }
 }
 

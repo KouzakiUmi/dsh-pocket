@@ -3,6 +3,7 @@ package io.github.kouzakiumi.dsh_pocket.smoke
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -12,7 +13,6 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.text.AnnotatedString
@@ -20,7 +20,6 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kouzakiumi.dsh_pocket.shell.NativeMainActivity
 import java.net.InetAddress
-import java.util.concurrent.TimeUnit
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -28,7 +27,7 @@ import okhttp3.mockwebserver.RecordedRequest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
 
@@ -39,42 +38,14 @@ class NativeNotificationStartupTest {
         check(it.packageName == "io.github.kouzakiumi.dsh_pocket.smoke")
     }
 
-    private fun resumeChatIntent(app: Context, port: Int, token: String, sessionId: String) =
-        Intent(app, NativeMainActivity::class.java)
-            .setAction(RESUME_CHAT_ACTION)
-            .putExtra("port", port)
-            .putExtra("engine_port", port)
-            .putExtra("token", token)
-            .putExtra("engine_token", token)
-            .putExtra("session_id", sessionId)
-            .putExtra("sessionId", sessionId)
-            .putExtra("conversation_id", sessionId)
-            .putExtra("group", "local")
-            .putExtra("key", "cold-start-fixture")
-
-    private fun withOnboardingPrefs(
-        app: Context,
-        welcomeSeen: Boolean?,
-        channelsSeen: Boolean?,
-        setupStep: String? = null,
-        localDeclined: Boolean? = null,
-        block: (SharedPreferences) -> Unit,
-    ) {
+    private fun withOnboardingPrefs(app: Context, seen: Boolean, block: (SharedPreferences) -> Unit) {
         val prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val keys = listOf(WELCOME_KEY, CHANNELS_KEY, SETUP_STEP_KEY, LOCAL_DECLINED_KEY)
         val previous = prefs.all.filterKeys { it in keys }
-        fun SharedPreferences.Editor.putOrRemoveBoolean(key: String, value: Boolean?) =
-            if (value == null) remove(key) else putBoolean(key, value)
-        fun SharedPreferences.Editor.putOrRemoveString(key: String, value: String?) =
-            if (value == null) remove(key) else putString(key, value)
-        check(
-            prefs.edit()
-                .putOrRemoveBoolean(WELCOME_KEY, welcomeSeen)
-                .putOrRemoveBoolean(CHANNELS_KEY, channelsSeen)
-                .putOrRemoveString(SETUP_STEP_KEY, setupStep)
-                .putOrRemoveBoolean(LOCAL_DECLINED_KEY, localDeclined)
-                .commit(),
-        )
+        val edit = prefs.edit()
+        for (key in keys) edit.remove(key)
+        if (seen) edit.putBoolean(WELCOME_KEY, true).putBoolean(CHANNELS_KEY, true)
+        check(edit.commit())
         try {
             block(prefs)
         } finally {
@@ -90,46 +61,42 @@ class NativeNotificationStartupTest {
         }
     }
 
-    private fun withRefusingLoopbackServer(block: (MockWebServer) -> Unit) {
+    private fun coldLaunch(app: Context, expected: String, verify: (ActivityScenario<NativeMainActivity>) -> Unit) {
         MockWebServer().use { server ->
             server.dispatcher = object : Dispatcher() {
-                override fun dispatch(request: RecordedRequest): MockResponse =
-                    MockResponse().setResponseCode(401)
+                override fun dispatch(request: RecordedRequest): MockResponse = MockResponse().setResponseCode(401)
             }
             server.start(InetAddress.getByName("127.0.0.1"), 0)
-            block(server)
+            // Simulate a fresh Activity without killing the instrumentation process. An external
+            // caller can copy the action, but cannot use extras to skip login or restore a chat.
+            val intent = resumeIntent(app)
+                .putExtra("port", server.port)
+                .putExtra("token", FORGED_TOKEN)
+                .putExtra("sessionId", "main")
+                .putExtra("preview", "dark")
+            ActivityScenario.launch<NativeMainActivity>(intent).use { scenario ->
+                awaitTag(expected)
+                for (tag in listOf("open-chats", "open-session-list", "disconnect", "login-error")) {
+                    compose.onNodeWithTag(tag).assertDoesNotExist()
+                }
+                scenario.onActivity { activity ->
+                    assertFalse(activity.intent.hasExtra("token"))
+                    assertFalse(activity.intent.hasExtra("preview"))
+                }
+                verify(scenario)
+            }
+            assertEquals("Cold entry must not contact the supplied port", 0, server.requestCount)
         }
     }
 
-    private fun hasTag(tag: String): Boolean =
-        compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
-
-    private fun assertNotHomeOrConnected() {
-        for (tag in listOf("theme-mode", "open-chats", "open-session-list", "disconnect", "chat-tools", "login-error")) {
-            compose.onNodeWithTag(tag).assertDoesNotExist()
-        }
+    private fun awaitTag(tag: String) {
+        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
     }
 
-    private fun assertBlankSignInFields(forgedPort: Int, forgedToken: String) {
-        val emptyEditable = SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(""))
-        compose.onNodeWithTag("engine-port")
-            .assertExists()
-            .assert(emptyEditable)
-            .assert(hasText(forgedPort.toString(), substring = true).not())
-        compose.onNodeWithTag("engine-token")
-            .assertExists()
-            .assert(emptyEditable)
-            .assert(hasText(forgedToken, substring = true).not())
-        compose.onNodeWithTag("engine-login")
-            .assertExists()
-            .assertIsNotEnabled()
-    }
-
-    private fun assertNoConnectionAttempt(server: MockWebServer) {
-        assertNull("RESUME_CHAT without login must not contact the forged port",
-            server.takeRequest(250, TimeUnit.MILLISECONDS))
-        assertEquals(0, server.requestCount)
-    }
+    private fun resumeIntent(app: Context) = Intent(app, NativeMainActivity::class.java)
+        .setAction(RESUME_CHAT_ACTION)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
     @Test fun launchClearsPreviousRequestsAndTurnsBeforeLoginAndKeepsUnrelatedNotifications() {
         val app = targetApp()
@@ -139,6 +106,13 @@ class NativeNotificationStartupTest {
         val unrelated = "other.request.previous-process"
         val tags = setOf(unrelated, null) + stale
         val id = 14627
+        // These tokens predate the Activity's dispatcher and cannot be found in its in-memory set.
+        val taps = stale.associateWith { tag ->
+            checkNotNull(PendingIntent.getActivity(
+                app, id, resumeIntent(app).addCategory(tag),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_CANCEL_CURRENT,
+            ))
+        }
         fun posted() = manager.activeNotifications.filter { it.id == id }.map { it.tag }.toSet()
         fun awaitTags(expected: Set<String?>) {
             val deadline = SystemClock.uptimeMillis() + 5_000L
@@ -157,65 +131,54 @@ class NativeNotificationStartupTest {
                     .setSmallIcon(android.R.drawable.stat_notify_sync)
                     .setContentTitle("Fixture")
                     .setOngoing(tag == null)
+                    .apply { if (tag != null) taps[tag]?.let { setContentIntent(it) } }
                     .build())
             }
             awaitTags(tags)
             ActivityScenario.launch(NativeMainActivity::class.java).use {
                 awaitTags(tags - stale)
+                for (tap in taps.values) assertThrows(PendingIntent.CanceledException::class.java) { tap.send() }
                 // Reading stale notifications must not create channels or prompt for access.
                 for (channel in absentChannels) assertNull(manager.getNotificationChannel(channel))
             }
         } finally {
+            for (tap in taps.values) tap.cancel()
             for (tag in tags) manager.cancel(tag, id)
             manager.deleteNotificationChannel(channelId)
         }
     }
 
-    @Test fun coldResumeChatWithoutLoginShowsOnboardingInsteadOfHomeAndDoesNotConnect() {
+    @Test fun coldResumeChatKeepsUnacknowledgedNoticesAndDoesNotConnect() {
         val app = targetApp()
-        withOnboardingPrefs(app, welcomeSeen = null, channelsSeen = null) { prefs ->
-            withRefusingLoopbackServer { server ->
-                val intent = resumeChatIntent(app, server.port, FORGED_TOKEN, FORGED_SESSION_ID)
-                ActivityScenario.launch<NativeMainActivity>(intent).use {
-                    compose.waitUntil(10_000) {
-                        hasTag("notice-Welcome") || hasTag("notice-Channels") || hasTag("engine-port")
-                    }
-                    compose.waitForIdle()
-                    assertNotHomeOrConnected()
-                    assertTrue(hasTag("notice-Welcome") || hasTag("notice-Channels") || hasTag("engine-port"))
-                    if (hasTag("engine-port")) {
-                        assertBlankSignInFields(server.port, FORGED_TOKEN)
-                    }
-                    assertFalse(prefs.getBoolean(WELCOME_KEY, false))
-                    assertFalse(prefs.getBoolean(CHANNELS_KEY, false))
-                    assertNoConnectionAttempt(server)
-                }
+        withOnboardingPrefs(app, seen = false) { prefs ->
+            coldLaunch(app, "notice-Welcome") {
+                compose.onNodeWithTag("notice-Channels").assertDoesNotExist()
+                compose.onNodeWithTag("engine-port").assertDoesNotExist()
+                assertFalse(prefs.getBoolean(WELCOME_KEY, false))
+                assertFalse(prefs.getBoolean(CHANNELS_KEY, false))
             }
         }
     }
 
-    @Test fun coldResumeChatAfterOnboardingShowsBlankSignInInsteadOfHomeAndOrdinaryLaunchStaysNormal() {
+    @Test fun coldResumeChatOpensBlankSignInOnceAndLeavesOrdinaryLaunchOnHome() {
         val app = targetApp()
-        withOnboardingPrefs(app, welcomeSeen = true, channelsSeen = true) {
-            withRefusingLoopbackServer { server ->
-                val intent = resumeChatIntent(app, server.port, FORGED_TOKEN, FORGED_SESSION_ID)
-                ActivityScenario.launch<NativeMainActivity>(intent).use {
-                    compose.waitUntil(10_000) { hasTag("engine-port") }
-                    compose.waitForIdle()
-                    assertNotHomeOrConnected()
-                    assertBlankSignInFields(server.port, FORGED_TOKEN)
-                    assertNoConnectionAttempt(server)
-                }
-                // A cold RESUME_CHAT launch must not leave sticky state that redirects a normal launch.
-                ActivityScenario.launch(NativeMainActivity::class.java).use {
-                    compose.waitUntil(10_000) { hasTag("theme-mode") }
-                    compose.waitForIdle()
-                    compose.onNodeWithTag("open-chats").assertExists()
-                    compose.onNodeWithTag("notice-Welcome").assertDoesNotExist()
-                    compose.onNodeWithTag("notice-Channels").assertDoesNotExist()
-                    compose.onNodeWithTag("engine-port").assertDoesNotExist()
-                    assertNoConnectionAttempt(server)
-                }
+        withOnboardingPrefs(app, seen = true) {
+            coldLaunch(app, "engine-port") { scenario ->
+                val empty = SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(""))
+                compose.onNodeWithTag("engine-port").assert(empty)
+                compose.onNodeWithTag("engine-token").assert(empty)
+                compose.onNodeWithTag("engine-login").assertIsNotEnabled()
+
+                scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                awaitTag("open-chats")
+                scenario.recreate()
+                awaitTag("open-chats")
+                compose.onNodeWithTag("engine-port").assertDoesNotExist()
+            }
+            ActivityScenario.launch(NativeMainActivity::class.java).use {
+                awaitTag("open-chats")
+                compose.onNodeWithTag("notice-Welcome").assertDoesNotExist()
+                compose.onNodeWithTag("engine-port").assertDoesNotExist()
             }
         }
     }
@@ -228,6 +191,5 @@ class NativeNotificationStartupTest {
         const val SETUP_STEP_KEY = "flutter.onboarding_setup_step"
         const val LOCAL_DECLINED_KEY = "flutter.onboarding_local_declined"
         const val FORGED_TOKEN = "forged-cold-start-token"
-        const val FORGED_SESSION_ID = "forged-cold-start-session"
     }
 }
