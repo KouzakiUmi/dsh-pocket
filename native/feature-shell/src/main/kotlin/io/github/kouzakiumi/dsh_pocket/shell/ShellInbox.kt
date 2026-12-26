@@ -33,7 +33,7 @@ internal enum class ShellPage(val engineNamespace: String? = null, val phone: Ph
     PhoneRestore(phone = PhonePage.Restore), PhoneBackground(phone = PhonePage.Guide),
     PhoneAccessibility(phone = PhonePage.AccessibilityGuide),
     Search, Interface, Notifications, Performance, Background, SystemAccess, Privacy, About, Licenses, Voice, VoiceReading,
-    Diagnostics, Forum, SharedLinks, Wallpaper, LaunchScreen;
+    Diagnostics, Forum, SharedLinks, Wallpaper, LaunchScreen, Personalization, ReplyPrefs;
 
     val voiceLink: String? get() = when (this) {
         Voice -> "voice"
@@ -65,6 +65,8 @@ internal enum class ShellPage(val engineNamespace: String? = null, val phone: Ph
                 "permission" -> Permissions
                 "agent-presets" -> Presets
                 "account" -> Account
+                "personalization" -> Personalization
+                "reply-prefs" -> ReplyPrefs
                 "voice" -> Voice
                 "voice-reading" -> VoiceReading
                 "phone-auto-collapse", "phone-edge-glow", "phone-system-island", "phone-return" -> PhoneAdvanced

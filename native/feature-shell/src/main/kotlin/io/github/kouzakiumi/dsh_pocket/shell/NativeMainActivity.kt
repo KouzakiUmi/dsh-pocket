@@ -323,9 +323,14 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                             (host?.owns(carrier) == true && host.selection === selected)) &&
                             (chat == null || (carrier != null && chat === selected))
                         val frame = remember(route) { chat?.session?.state?.value }
+                        val profile = remember(route) {
+                            if (host?.managedLocal == true && !host.safeMode)
+                                (model.getApplication<Application>() as? StandaloneChatHost)?.personalization() else null
+                        }
                         if (!current()) EntryProblem(strings.stateLinkOpenFailed, strings, ::close)
                         else ShareScreen(
                             strings, ::close, frame?.items.orEmpty(), frame?.title.orEmpty(), share.link, share.file,
+                            personalization = profile,
                             current = ::current, onEdit = { text ->
                                 if (current() && nav.currentBackStackEntry === route) {
                                     if (chat != null) {
@@ -354,6 +359,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                         NativeConversations(
                             strings, checkNotNull(model.sessionPublisher), model.inbox,
                             options = options,
+                            onVisualReplies = { value -> model.change { set(SwitchKey.VisualReplies, value) } },
                             onEngine = { openPage(ShellPage.Engine) },
                             onSettings = {
                                 if (managed) nav.navigate(Home) { launchSingleTop = true }

@@ -31,7 +31,9 @@ class PocketApplication : Application(), StandaloneChatHost, VoicePlatform by Po
     override val deviceSettings: DeviceSettingsHost by lazy { PocketDeviceSettings(this) }
     override fun phoneSettings() = PocketPhoneSettingsHost(this)
     override val phoneSkills by lazy { PocketPhoneSkills(this) }
-    override val localPermissions: PermissionLocalHost by lazy { PocketPermissionLocalHost(this) }
+    override val localPermissions: PermissionLocalHost get() = PocketPermissionLocalHost(this)
+    override fun personalization(): io.github.kouzakiumi.dsh_pocket.settings.PersonalizationHost =
+        PocketPersonalizationHost(this)
     override val launcher = MainActivity::class.java
 
     override fun onCreate() {

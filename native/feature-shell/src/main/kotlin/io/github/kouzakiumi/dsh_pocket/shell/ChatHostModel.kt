@@ -28,6 +28,7 @@ interface StandaloneChatHost {
     fun phoneSettings(): PhoneSettingsHost? = null
     val phoneSkills: LocalSkillGateway? get() = null
     val localPermissions: PermissionLocalHost? get() = null
+    fun personalization(): io.github.kouzakiumi.dsh_pocket.settings.PersonalizationHost? = null
     val workOnly: Boolean get() = false
     val launcher: Class<out NativeMainActivity> get() = NativeMainActivity::class.java
 }

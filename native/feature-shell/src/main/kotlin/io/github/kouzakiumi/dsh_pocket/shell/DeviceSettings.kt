@@ -47,6 +47,8 @@ private fun ShellPage.title(s: L10n): String = when (this) {
     ShellPage.Permissions -> s.featuresPermissions
     ShellPage.Presets -> s.featuresAgentPresets
     ShellPage.Account -> s.engineAccountTitle
+    ShellPage.Personalization -> s.hubPersonalization
+    ShellPage.ReplyPrefs -> s.hubSettingsPreferences
     ShellPage.Voice -> s.voiceSettingsTitle
     ShellPage.VoiceReading -> s.speechVoiceTitle
     ShellPage.WebSearch -> s.engineSearchTitle
@@ -87,6 +89,8 @@ private fun ShellPage.keywords(s: L10n): String = when (this) {
     ShellPage.Background -> s.searchKwBackground
     ShellPage.Remote -> "${s.remoteSshHosts} ${s.computerSectionTitle} ${s.remotePathRelay}"
     ShellPage.Account -> s.searchKwAccount
+    ShellPage.Personalization -> s.searchKwPersonalization
+    ShellPage.ReplyPrefs -> s.searchKwReplyPrefs
     ShellPage.Voice -> s.searchKwVoice
     ShellPage.VoiceReading -> s.searchKwVoiceReading
     else -> ""
@@ -110,7 +114,7 @@ internal fun DeviceSettingsLinks(strings: L10n, device: DeviceSettingsHost?, nav
     }
     DshSettingsSection(title = strings.catalogEngine) {
         for (page in listOf(ShellPage.Remote, ShellPage.EngineSettings, ShellPage.Account, ShellPage.Providers, ShellPage.Channels,
-            ShellPage.Permissions, ShellPage.Presets, ShellPage.Phone, ShellPage.SystemActions,
+            ShellPage.Permissions, ShellPage.Personalization, ShellPage.Presets, ShellPage.Phone, ShellPage.SystemActions,
             ShellPage.Plugins, ShellPage.Schedules, ShellPage.Workspaces)) {
             if ((page.phone != null || page == ShellPage.Account) && device == null) continue
             DshSettingsRow(page.title(strings), Modifier.testTag("settings-${page.name}"), onClick = { navigate(page) })

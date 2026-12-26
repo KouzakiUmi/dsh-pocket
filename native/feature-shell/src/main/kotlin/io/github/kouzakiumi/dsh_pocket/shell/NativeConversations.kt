@@ -50,6 +50,7 @@ import io.github.kouzakiumi.dsh_pocket.settings.VoiceCallDialog
 import io.github.kouzakiumi.dsh_pocket.settings.rememberVoiceSession
 import io.github.kouzakiumi.dsh_pocket.settings.PermissionSettings
 import io.github.kouzakiumi.dsh_pocket.settings.PresetSettings
+import io.github.kouzakiumi.dsh_pocket.settings.PersonalizationSettings
 import io.github.kouzakiumi.dsh_pocket.settings.UnavailableLocalSkillGateway
 import io.github.kouzakiumi.dsh_pocket.phoneui.PhoneSettings
 import io.github.kouzakiumi.dsh_pocket.settings.ChannelSettings
@@ -112,6 +113,7 @@ internal fun NativeConversations(
     publisher: ShellNotificationPublisher,
     inbox: ShellInbox,
     options: ShellOptions,
+    onVisualReplies: (Boolean) -> Unit,
     onEngine: () -> Unit,
     onSettings: () -> Unit,
     model: ChatHostModel = viewModel(),
@@ -228,14 +230,15 @@ internal fun NativeConversations(
     // A complete navigation graph belongs to exactly one login. In particular, a replaced
     // client's open editor must not be restored with a new host or a different service set.
     key(login) {
-        HostDestinations(strings, model, carrier, activityLifecycle, inbox, options, onEngine, onSettings)
+        HostDestinations(strings, model, carrier, activityLifecycle, inbox, options, onVisualReplies, onEngine, onSettings)
     }
 }
 
 @Composable
 private fun HostDestinations(
     strings: L10n, model: ChatHostModel, carrier: DshCarrier, activityLifecycle: Lifecycle,
-    inbox: ShellInbox, options: ShellOptions, onEngine: () -> Unit, onSettings: () -> Unit,
+    inbox: ShellInbox, options: ShellOptions, onVisualReplies: (Boolean) -> Unit,
+    onEngine: () -> Unit, onSettings: () -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
     val application = context as? StandaloneChatHost
@@ -375,10 +378,25 @@ private fun HostDestinations(
                         onBack = back)
                 }
                 ShellPage.Permissions -> PermissionSettings(
-                    carrier, selected?.id, strings, if (local) application?.localPermissions else null, ::current,
+                    carrier, selected?.id, strings, remember(entry, local) {
+                        if (local) application?.localPermissions else null
+                    }, ::current,
                     onPhoneControl = { if (current()) nav.navigate(HostSettingsPage(ShellPage.PhoneConfirm)) },
                     onEngine = onEngine, onBack = back,
                 )
+                ShellPage.Personalization, ShellPage.ReplyPrefs -> {
+                    val normal = local && !model.safeMode
+                    val profile = remember(entry, normal) { if (normal) application?.personalization() else null }
+                    if (profile == null && destination == ShellPage.ReplyPrefs)
+                        EntryProblem(strings.phoneControlRemoteHost, strings, back)
+                    else PersonalizationSettings(
+                        strings, profile, ::current, back,
+                        onPresets = { if (current()) nav.navigate(HostSettingsPage(ShellPage.Presets)) },
+                        visualReplies = options.visualReplies,
+                        onVisualReplies = { if (current() && model.managedLocal && !model.safeMode) onVisualReplies(it) },
+                        initialReply = destination == ShellPage.ReplyPrefs,
+                    )
+                }
                 ShellPage.Presets -> PresetSettings(
                     carrier, strings, model.sessions.firstOrNull { it.sessionId == selected?.id }?.cwd ?: model.defaultCwd,
                     isCurrent = ::current, onSession = ::openSession, onBack = back,
@@ -626,7 +644,8 @@ private fun ChatListContent(
                             ShellPage.Channels -> navigate(ChannelSettingsPage)
                             ShellPage.Providers -> navigate(ProviderSettingsPage)
                             ShellPage.Schedules -> navigate(ScheduleSettingsPage)
-                            ShellPage.Permissions, ShellPage.Presets, ShellPage.Account -> navigate(HostSettingsPage(entry.page))
+                            ShellPage.Permissions, ShellPage.Presets, ShellPage.Account,
+                            ShellPage.Personalization, ShellPage.ReplyPrefs -> navigate(HostSettingsPage(entry.page))
                             ShellPage.EngineSettings, ShellPage.WebSearch, ShellPage.Subagent,
                             ShellPage.AgentLoop, ShellPage.Shell -> navigate(EngineSettingsPage(entry.page.engineNamespace))
                             else -> Unit
