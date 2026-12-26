@@ -1,29 +1,27 @@
-# 从通知返回独立原生壳
+# 独立原生壳的后台保活失败提示与重试
 
-房间 `2dsk0` 从本地 `main` 的 `da57257d` 接续。代码和测试已合入本地 `main`，功能落点为 `50f8e5c1`，整体验收补充的回归落点为 `bd23ef8c`。远端 `origin/main` 和正式版 2.3.23 仍是 `8245d304`。未推送、发布或安装。根目录发布说明和版本号仍对应正式版。正式入口、主聊天读取资格、发送和审批路径均未改动。
+房间 `j5i43` 从本地 `main` 的 `4b1a8171` 接续，功能和回归已合入本地 `main`，集成落点为 `1e71b930`。远端 `origin/main` 和正式版 2.3.23 仍是 `8245d304`。未推送、发布或安装。正式入口、主聊天读取资格、发送和审批路径没有改动。上一轮通知返回入口的交接可用 `git show 4b1a8171:HANDOFF.md` 查看。
 
-## 实现和边界
+## 本轮行为
 
-- 独立壳的请求和结果通知直接打开 `NativeMainActivity`。每个返回入口仅可使用一次，按通知的脱敏标签区分主机、会话、请求和结果。替换时旧入口失效，撤回、回前台、断开和启动清理都会撤销对应入口。请求编号恰好为 `turn` 时，撤回该请求仍保留同会话的结果入口。
-- 任务仍在时复用原页面和连接。通知不指定主机或会话，不执行审批。新建独立壳时按正常聊天入口展示未读引导或空白登录页。忽略外部传入的端口、令牌、会话和导航参数。返回首页后旋转屏幕不会重复执行这次导航。
-- 范围限于已选主会话发出的提醒。保活服务的常驻通知沿用原入口。跨进程只能按系统仍列出的通知清理旧入口。用户已划掉通知、随后进程被杀时，外部若仍持有未使用的入口，无法保证撤销。它没有选会话或登录权限。真实进程回收、锁屏和多窗口仍待真机验证。
+- Android 拒绝启动保活服务、返回空值或服务无法进入前台运行时，返回聊天页会看到连接可能中断的提示和重试按钮。聊天订阅保持原状。提示不显示异常、主机或凭据。
+- 点击重试会重新请求服务。若成功时应用仍可见，服务立即停止。若此时已退到后台，服务按原有规则运行。前台重试成功不代表系统允许下一次后台启动。
+- 同一次退后台不会循环重试，下一次从前台转到后台仍自动尝试。断开连接或移除聊天入口会清除失败记录。旧按钮、取消后的服务回调不能覆盖后续请求。提示只保留在当前连接中，不跨进程恢复。
 
-## 本地主线对账
+## 合入记录
 
-| 来源及落点 | 文件和回归 |
+| 来源和本地落点 | 入口与回归 |
 | --- | --- |
-| 蝠鲼 `00938537` | feature-shell 的 [ShellNotificationPublisher.kt](native/feature-shell/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/shell/ShellNotificationPublisher.kt)、[NativeMainActivity.kt](native/feature-shell/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/shell/NativeMainActivity.kt) 和 ShellNotificationPublisherTest.kt。覆盖同名请求与结果、主机切换和系统通知列表读取失败时的清理 |
-| 章鱼 `2dsk0/agy` 的 `36b969d2` 经 `474aeebf` 合入 | [NativeNotificationStartupTest.kt](native/smoke/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/smoke/NativeNotificationStartupTest.kt)。用新 Activity 和回环服务验证伪造参数无法填充或发起登录，保留首次引导及普通启动检查 |
-| 海星 `2dsk0/kiro` 的 `e33d7b5c` 经 `a7fd826a` 合入 | [NativeChatDeviceTest.kt](native/smoke/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/smoke/NativeChatDeviceTest.kt)。验证后台审批和结果返回同一 Activity、连接不增加、没有自动答复 |
-| 章鱼只读复核，蝠鲼 `50f8e5c1` | 收紧新 Intent 的参数处理，补上首页重建、旧入口撤销和两个回环主机复用同名会话的检查。有效通知通过系统通知栏点击，避免应用在后台自行拉起页面。旧入口直接调用 `send()` 检查系统拒绝 |
-| 蝠鲼整体验收 `bd23ef8c` | NativeChatDeviceTest.kt 和 NativeNotificationStartupTest.kt 共用独立的预期入口。用 `FLAG_NO_CREATE` 查找真实通知的不可变单次入口，核对组件、动作和标签。点击后监听原 Activity 收到的动作，并检查通知标签、URI 和附加参数已剥离。启动清理等待期间保持 Compose 帧推进 |
+| 猎户 `d4b4bde7` | [NativeShellBackground.kt](native/feature-shell/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/shell/NativeShellBackground.kt) 按启动编号处理失败、取消和迟到回调。[NativeConversations.kt](native/feature-shell/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/shell/NativeConversations.kt) 绑定 Activity 可见状态，在聊天页核对当前连接后重试。新增六种语言的 `shellBackgroundStartFailed` 文案。 |
+| 双子 `j5i43/kiro` 的 `e00894ed` 经 `7385e726` 合入 | [NativeChatDeviceTest.kt](native/smoke/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/smoke/NativeChatDeviceTest.kt) 在测试应用中临时禁用保活组件。集成时修正首次事件流读取和按钮点击，检查连续拒绝、恢复组件后重试、再次退后台和返回前台的常驻通知及连接数。 |
+| 狮子 `j5i43/agy` 的 `2345f1f0` 经 `1e71b930` 合入 | [NativeShellBackgroundTest.kt](native/feature-shell/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/shell/NativeShellBackgroundTest.kt) 适配原状态测试，新增 5 个用例，覆盖同次隐藏去重、重试成功与再次失败、重试途中退后台、断开重连和旧回调。 |
 
-已刷新并逐条比对 66 个远端分支，核对全部工作树及通知相关历史。已有保活、请求提醒和结果提醒的交接可用 `git show da57257d:HANDOFF.md` 查看。两位成员的提交均是本地主线祖先，工作树清洁，已移除本轮临时树及对应分支。保留原有未跟踪文件、参考树和两个 ukffv 工作树。`ukffv/3a-dsh` 六个未提交渠道文件的补丁仍为 `daf9871f`，既有移植落点 `6d060158` 见[历史交接](docs/design/android-native-handoff-2026-12-26.md)。
+开工时比对全部 66 个远端分支和所有工作树，沿用主线已有的 `d01ba1d3`、`955044b6`。其他分支未发现缺失的独立壳保活重试实现。两位成员提交均已成为本地主线祖先，核实没有独有改动后移除了本轮临时工作树和分支。保留原有未跟踪文件、参考树和两个 ukffv 工作树。`ukffv/3a-dsh` 的六个未提交渠道文件仍为补丁 `daf9871f`，[既有移植记录](docs/design/android-native-handoff-2026-12-26.md)对应 `6d060158`。
 
 ## 验证与下一步
 
-手机只做轻量检查，重型验证交给 CI。已核对清单中的启动 Activity、通知动作、生命周期、取消调用、版本和发布说明，确认三组测试已接入 [Pocket CI](.github/workflows/pocket.yml) 及[结果检查](tooling/check_native_results.py)。`git diff --check` 通过。
+手机只做轻量检查，重型验证交给 CI。已核对服务声明、调用链、测试标签、六种语言新增键值与 Dart 访问器、版本和发布说明。`git diff --check` 通过。版本和发布说明仍对应正式版。
 
-1. **待 CI 验证**。取得推送授权后检查 Kotlin 编译、ShellNotificationPublisherTest、NativeChatDeviceTest 和 NativeNotificationStartupTest。重点看 Android 11 模拟器是否能展开通知栏、命中本地化文案并回到原 Activity。此前正式版 CI 不覆盖这些改动。
-2. **待真机验收**。另获安装授权后，在 Android 13 及以上验证通知授权和渠道禁用、锁屏点击、连续替换、断网重连、系统回收进程后从通知进入登录页。冷启动用例只模拟无登录状态，未杀测试进程。
-3. **建议下一项**。根据[后台核对表](docs/design/android-native-approval-audit.md)处理独立壳保活服务启动受限。`NativeShellBackground.kt` 中 `applyAction` 的启动异常路径当前重置状态并记录日志。检查如何在回到前台后给出明确提示和重试，防止断开或已换主机时重启旧服务。
+1. **待 CI 验证**。取得推送授权后，核对 [Pocket CI](.github/workflows/pocket.yml) 的本地化生成、Kotlin 编译、`testDebugUnitTest` 和 `:smoke:connectedDebugAndroidTest`。两组回归已纳入[结果检查](tooling/check_native_results.py)。重点看 Android 11 模拟器上组件禁用、恢复和通知清理的时序。
+2. **待真机验收**。测试中禁用组件只能模拟启动失败。另获安装授权后验证系统实际限制后台启动、前台提升失败、锁屏断网与进程回收。上一轮通知授权、通知点击和冷启动验收仍待完成。
+3. **建议下一项**。按[后台核对表](docs/design/android-native-approval-audit.md)对照正式宿主的 [background_net.dart](app/lib/runtime/background_net.dart)，核对独立壳后台限网提示。区分系统限网、服务启动失败和普通连接错误，先确认本机回环连接受影响的条件。
