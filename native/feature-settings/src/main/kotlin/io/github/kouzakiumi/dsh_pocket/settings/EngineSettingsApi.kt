@@ -32,6 +32,7 @@ internal class EngineSettingsApi(
     private val carrier: DshCarrier,
     private val locale: String,
     val local: Boolean = false,
+    private val mediaOnly: Boolean = false,
     private val current: () -> Boolean = { true },
 ) {
     private val owner = Any()
@@ -58,7 +59,7 @@ internal class EngineSettingsApi(
 
     private suspend fun describe(): EngineSnapshot {
         val response = call("settings/describe") as? JsonObject ?: engineFailure(EngineIssue.Malformed)
-        val sections = withContext(Dispatchers.Default) { readEngineSections(response, locale) }
+        val sections = withContext(Dispatchers.Default) { readEngineSections(response, locale, mediaOnly) }
         checkLive()
         val refs = sections.values.flatMap { section -> section.fields.mapNotNull { it.credential } }.distinct()
         val statuses = if (refs.isEmpty() || !carrier.allowsEndpoint("credentials/describe")) emptyMap() else {
@@ -144,6 +145,9 @@ internal class EngineSettingsApi(
         if (ns == SUBAGENT_MODELS) checkModels(before, edits)
         repeat(2) { attempt ->
             val fresh = describe()
+            if (mediaOnly && (!snapshot.sameMediaTargets(fresh) || snapshot.credentials != fresh.credentials)) {
+                engineFailure(if (secret) EngineIssue.Target else EngineIssue.Conflict)
+            }
             val fields = edits.map { target(snapshot, fresh, ns, it, secret) }
             val section = fresh.sections.getValue(ns)
             if (ns == SUBAGENT_MODELS && before.fields.any { old ->
@@ -152,7 +156,7 @@ internal class EngineSettingsApi(
             val operations = edits.mapIndexedNotNull { index, edit ->
                 val field = fields[index]
                 when {
-                    secret || ns == "web" || ns == SUBAGENT_MODELS -> edit
+                    secret || ns == "web" || ns == SUBAGENT_MODELS || mediaOnly && field.spec.kind == EngineKind.Json -> edit
                     edit.value == null || sameEngineValue(edit.value, field.inherited) ->
                         if (field.modified) EngineChange(edit.path, null) else null
                     sameEngineValue(edit.value, field.current) -> null
@@ -180,7 +184,7 @@ internal class EngineSettingsApi(
                 }
             } catch (error: DshRemoteException) {
                 when {
-                    error.code == "settings/conflict" && !secret && attempt == 0 -> return@repeat
+                    error.code == "settings/conflict" && !secret && !mediaOnly && attempt == 0 -> return@repeat
                     error.code == "settings/conflict" -> engineFailure(EngineIssue.Conflict)
                     error.message.contains("overridden by a home patch", true) -> engineFailure(EngineIssue.Locked)
                     else -> engineFailure(EngineIssue.Rejected)
@@ -201,6 +205,7 @@ internal class EngineSettingsApi(
                 checkLive()
                 engineFailure(EngineIssue.Unconfirmed)
             }
+            if (mediaOnly && secret && !fresh.sameMediaTargets(after)) engineFailure(EngineIssue.Unconfirmed)
             confirm(after, section, operations, secret, ref)
             return@withLock after
         }

@@ -112,7 +112,7 @@ private fun overlay(value: JsonElement?, base: JsonElement?, user: JsonElement?)
 }
 
 /** Project a redacted namespace once. Never expose raw documents or credential-reference rows to the UI. */
-internal fun readEngineSections(data: JsonObject, locale: String): Map<String, EngineSection> {
+internal fun readEngineSections(data: JsonObject, locale: String, mediaOnly: Boolean = false): Map<String, EngineSection> {
     val records = data["namespaces"] as? JsonArray ?: engineFailure(EngineIssue.Malformed)
     val sections = linkedMapOf<String, EngineSection>()
     val all = mutableSetOf<String>()
@@ -120,11 +120,15 @@ internal fun readEngineSections(data: JsonObject, locale: String): Map<String, E
         val row = record as? JsonObject ?: engineFailure(EngineIssue.Malformed)
         val ns = row.engineText("ns")?.takeIf(::validEngineKey) ?: engineFailure(EngineIssue.Malformed)
         if (!all.add(ns)) engineFailure(EngineIssue.Malformed)
-        if (ns in privateNamespaces || ns.startsWith("llm-")) continue
+        val mediaName = ns == "media" || ns == "dsh-media"
+        if (ns in privateNamespaces && !(mediaOnly && mediaName) || ns.startsWith("llm-")) continue
         val curated = enginePages.values.any { ns in it }
-        if (!curated && ns !in setOf("cot-translation", "plugin-market") && row["autoGenerate"] == JsonPrimitive(false)) continue
+        if (!mediaOnly && !curated && ns !in setOf("cot-translation", "plugin-market") &&
+            row["autoGenerate"] == JsonPrimitive(false)) continue
         val schema = row["schema"] as? JsonObject ?: continue
         val root = EngineSchema(schema, locale).read()
+        // A renamed media plugin must not also expose a generic editor for its key targets.
+        if (mediaOnly != (mediaName || root.members["services"]?.mediaCatalog != null)) continue
         val value = row["value"] as? JsonObject ?: engineFailure(EngineIssue.Malformed)
         val user = row["user"] as? JsonObject
         val base = row["base"] as? JsonObject
@@ -179,7 +183,8 @@ internal fun readEngineSections(data: JsonObject, locale: String): Map<String, E
                 ) else EngineField(item, spec, current, inherited, rawUser, group = heading, collapsed = folded))
             }
         }
-        collect(root, emptyList(), null, false)
+        if (mediaOnly) fields.addAll(mediaFields(root, value, base, user, slots.keys))
+        else collect(root, emptyList(), null, false)
         val locked = root.members.any { (key, spec) ->
             spec.kind != EngineKind.Secret && overlay(value[key], base?.get(key), user?.get(key))
         }

@@ -98,11 +98,13 @@ internal fun EngineEditor(
     local: Boolean,
     configured: Boolean,
     canClear: Boolean,
+    labelOverride: String? = null,
+    secretNote: String? = null,
     onDismiss: () -> Unit,
     onSubmit: (JsonElement?) -> Unit,
 ) {
     val field = edit.field
-    val label = s.fieldTitle(edit.section.ns, field)
+    val label = labelOverride ?: s.fieldTitle(edit.section.ns, field)
     val draft = remember(edit) { EngineDraft(field.spec, field.name, field.value) }
     var invalid by remember(edit) { mutableStateOf(false) }
     var confirming by remember(edit) { mutableStateOf(false) }
@@ -114,7 +116,7 @@ internal fun EngineEditor(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (field.secret) {
-                    Text(if (local) s.commonThisPhone else s.commonRemoteHost)
+                    Text(secretNote ?: if (local) s.commonThisPhone else s.commonRemoteHost)
                     Text(if (configured) s.engineFieldConfigured else s.engineFieldNotConfigured)
                 } else {
                     field.spec.help?.takeUnless { it == label }?.let { Text(it) }

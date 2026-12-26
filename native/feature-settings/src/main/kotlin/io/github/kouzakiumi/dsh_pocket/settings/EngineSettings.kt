@@ -18,14 +18,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
 
-private class EngineOwner(val host: DshCarrier) {
+internal class EngineOwner(val host: DshCarrier) {
     override fun equals(other: Any?) = other is EngineOwner && other.host === host
     override fun hashCode() = System.identityHashCode(host)
 }
 
 internal class EngineEdit(val snapshot: EngineSnapshot, val section: EngineSection, val field: EngineField)
 
-private class EngineScreen(
+internal class EngineScreen(
     val api: EngineSettingsApi,
     private val scope: CoroutineScope,
     private val initial: String?,
@@ -222,7 +222,7 @@ fun EngineSettings(
 }
 
 @Composable
-private fun EngineNotice(strings: L10n, state: EngineScreen) {
+internal fun EngineNotice(strings: L10n, state: EngineScreen) {
     val problem = state.problem
     if (state.edit != null || !state.busy && !state.saved && problem == null) return
     Surface(tonalElevation = 3.dp) {

@@ -127,6 +127,33 @@ class EngineSettingsLogicTest {
         assertFalse(failure.message.orEmpty().contains("fixture-secret"))
     }
 
+    @Test fun renamedMediaPluginKeepsExtensionsAndRejectsStaleKeyTargets(): Unit = runBlocking {
+        val source = fixture("app/test/media/fixtures/settings_describe_media_m0.json")
+            .getValue("namespaces").jsonArray.single().jsonObject
+        val ns = "studio"
+        peer.sections[ns] = JsonObject(source + ("ns" to JsonPrimitive(ns)))
+        val row = source.getValue("value").jsonObject.getValue("services").jsonArray.single().jsonObject
+        val office = JsonObject(row + mapOf("models" to JsonPrimitive("gpt-image-2"), "extension" to JsonPrimitive(7)))
+        peer.change(ns, "services", JsonArray(listOf(office)))
+        assertNull(api.load().sections[ns])
+        val media = EngineSettingsApi(peer, "en", mediaOnly = true)
+        val original = media.load()
+        val service = original.mediaPlugins().single().services.single()
+        val saved = media.saveSecret(original, ns, service.keyPath, "fixture-secret")
+        val plugin = saved.mediaPlugins().single()
+        val choice = generationModels(listOf(plugin)).single()
+        assertEquals("〔生成图像 · 1:1 · 2 张 · GPT Image 2〈office/gpt-image-2〉〕", choice.selection("1:1", 2, null).header)
+        val moved = service.copy(baseUrl = "https://example.test:9443/v1")
+        assertEquals(listOf("https://api.openai.com"), moved.confirmOrigins(service, plugin.services, "?"))
+        media.save(saved, ns, listOf(plugin.save(moved)))
+        val mutation = peer.mutations.single()
+        assertTrue("fixture-secret" !in mutation.toString())
+        val changed = mutation.getValue("ops").jsonArray.single().jsonObject.getValue("value").jsonArray.single()
+        assertEquals(JsonPrimitive(7), changed.jsonObject["extension"])
+        fails(EngineIssue.Target) { media.saveSecret(saved, ns, service.keyPath, null) }
+        assertEquals(1, peer.secretCalls)
+    }
+
     @Test fun realDescriptionResolvesLayersAndKeepsProviderAndPermissionOwnersSeparate(): Unit = runBlocking {
         val data = api.load()
         assertTrue(listOf("web", "subagent", "ui-chat", "plugin-market", "cot-translation").all { it in data.sections })

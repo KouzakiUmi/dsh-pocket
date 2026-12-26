@@ -53,6 +53,7 @@ internal data class EngineSpec(
     val inner: EngineSpec? = null,
     val tuple: List<EngineSpec> = emptyList(),
     val key: EngineSpec? = null,
+    val mediaCatalog: JsonElement? = null,
 ) {
     // A whole-object editor must never rewrite a credential, hidden child or disabled branch.
     val containsProtected: Boolean get() = disabled || kind in setOf(EngineKind.Secret, EngineKind.Hidden, EngineKind.Unsupported) ||
@@ -261,6 +262,8 @@ internal class EngineSchema(private val envelope: JsonObject, private val locale
             min = meta["min"].number(), max = meta["max"].number(), step = meta["step"].number(),
             pattern = (meta["pattern"] as? JsonObject)?.engineText("source"),
             flags = (meta["pattern"] as? JsonObject)?.engineText("flags").orEmpty(),
+            mediaCatalog = (meta["extra"] as? JsonObject)?.get(MEDIA_CATALOG)
+                ?: (metadata["extra"] as? JsonObject)?.get(MEDIA_CATALOG),
         )
         return when (kind) {
             EngineKind.Group -> {
