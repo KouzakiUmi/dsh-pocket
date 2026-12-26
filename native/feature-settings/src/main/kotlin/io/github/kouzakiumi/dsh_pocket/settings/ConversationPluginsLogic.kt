@@ -1,0 +1,191 @@
+package io.github.kouzakiumi.dsh_pocket.settings
+
+import kotlinx.serialization.json.*
+
+private const val TAB = "sidebar.right.pane.tab"
+private const val VIEW = "conversation.view"
+private const val MAIN = "main"
+private val chatSlots = listOf(
+    "conversation.session.header.actions", "conversation.session.header.utilities",
+    "conversation.input.dock", "conversation.input.left", "conversation.input.right",
+    "conversation.input.overlay", "conversation.composer.dock",
+)
+private val panelId = Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,39}")
+
+internal data class ConversationPanelEntry(
+    val pkg: String,
+    val id: String,
+    val title: String,
+    val source: String,
+    val sessionScoped: Boolean,
+    val sessionTab: Boolean,
+    val features: Boolean,
+) {
+    val key = "native|$pkg|$id"
+
+    fun bridgePath(): String {
+        require(validPluginName(pkg) && panelId.matches(id))
+        return "dsh-go/v1/views/$pkg/$id"
+    }
+}
+
+internal data class ConversationWebPage(
+    val slot: String, val pkg: String, val cell: String, val title: String,
+) {
+    val key = "$slot|$pkg|$cell"
+    val global get() = slot == MAIN
+}
+
+internal data class ConversationPlugins(
+    val panels: List<ConversationPanelEntry> = emptyList(),
+    val sources: List<PluginBundle> = emptyList(),
+    val pages: List<ConversationWebPage> = emptyList(),
+) {
+    val web get() = sources.isNotEmpty() || pages.isNotEmpty()
+    val choices get() = panels.size + if (web) 1 else 0
+    fun selected(picked: String?): ConversationPanelEntry? =
+        if (picked == "plugins" && web) null else panels.firstOrNull { it.key == picked } ?: panels.firstOrNull()
+
+    fun detail(): ConversationPlugins {
+        val tabs = panels.any { it.sessionTab } || pages.any { it.slot == TAB }
+        val detail = if (tabs) panels.filter { it.sessionTab }
+            else panels.filter { it.features }.map { it.copy(sessionScoped = false) }
+        return ConversationPlugins(detail, pages = pages.filter { !tabs || !it.global })
+    }
+}
+
+internal fun hiddenConversationPanels(raw: String?, host: String?): Set<String> {
+    if (host == null || raw.isNullOrBlank()) return emptySet()
+    val entries = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return emptySet()
+    return entries.mapNotNull { (key, value) ->
+        if (key.startsWith("$host|") && value is JsonArray && JsonPrimitive("panels") in value) {
+            key.removePrefix("$host|")
+        } else null
+    }.toSet()
+}
+
+internal fun panelQuery(locale: String, session: String? = null, version: String? = null): Map<String, String> = buildMap {
+    put("v", "1")
+    version?.substringBefore('+')?.substringBefore('-')?.takeIf { Regex("[0-9]+\\.[0-9]+\\.[0-9]+").matches(it) }
+        ?.let { put("app", it) }
+    put("locale", locale)
+    // Without "plugin" the bridge moves settings-only panels to session.tab for legacy clients.
+    put("surfaces", "panels,plugin")
+    put("components", "stack,row,text,metric,keyValue,divider,progress,badge")
+    if (session != null) {
+        require(session.isNotBlank() && session.none(Char::isISOControl))
+        put("sessionId", session)
+    }
+}
+
+internal fun PluginBundle.canOpenInPane() = enabled && (installed || optional) && error == null &&
+    !official && name != "dsh-go-bridge" && !name.startsWith("@deepseek-ai/") && validPluginName(name)
+
+private fun String.caption(max: Int): String {
+    val text = replace(Regex("[\\p{Cc}]+"), " ").trim()
+    return if (text.codePointCount(0, text.length) <= max) text else text.substring(0, text.offsetByCodePoints(0, max))
+}
+
+/** Match the conversation panel's order. Never turn arbitrary installed bundles or a
+ * plugin's settings-only declaration into a conversation panel. */
+internal fun conversationPluginsFrom(
+    bundles: List<PluginBundle>,
+    inventory: JsonObject?,
+    native: JsonObject?,
+    locale: String,
+): ConversationPlugins {
+    val enabled = bundles.filter { it.canOpenInPane() }.associateBy { it.name }
+    val panels = linkedMapOf<String, ConversationPanelEntry>()
+    if (native != null) {
+        check(native["v"].presetNumber() == 1L && native["plugins"] is JsonArray)
+        for (plugin in native.rows("plugins").distinctBy { it.field("pkg") }) {
+            val pkg = plugin.field("pkg") ?: continue
+            val bundle = enabled[pkg] ?: continue
+            if ((plugin.field("state") ?: "ok") != "ok" || plugin["native"].presetFlag() == false) continue
+            val source = (plugin.field("title") ?: bundle.title(locale)).caption(24)
+            for (panel in plugin.nested("contributes").rows("panels").filter { it["ready"].presetFlag() != false }.take(4)) {
+                val id = panel.field("id")?.takeIf { panelId.matches(it) } ?: continue
+                val placements = when (val raw = panel["placement"]) {
+                    null -> listOf("session.tab")
+                    is JsonArray -> raw.mapNotNull { it.presetString() }
+                    else -> listOfNotNull(raw.presetString())
+                }
+                val scoped = "session.tab" in placements || "chat.panel" in placements
+                if (!scoped && "features" !in placements) continue
+                val entry = ConversationPanelEntry(pkg, id, (panel.field("title") ?: id).caption(16), source, scoped,
+                    "session.tab" in placements, "features" in placements)
+                panels.putIfAbsent(entry.key, entry)
+            }
+        }
+    }
+    val declared = panels.values.toList()
+    if (inventory == null || inventory.nested("occupancy").flag("stale") ||
+        inventory.field("currentRev")?.let { it != inventory.field("bootRev") } == true
+    ) return ConversationPlugins(declared)
+    check(inventory["v"].presetNumber() == 1L)
+    val slots = inventory.nested("slots")
+    fun occupants(slot: String) = slots.rows(slot).filter {
+        !it.flag("official") && it.field("package")?.let(enabled::containsKey) == true
+    }
+    fun label(row: JsonObject) = LocalizedPluginText.fromJson(row["label"])?.resolve(locale)
+    val sources = chatSlots.flatMap(::occupants).mapNotNull { it.field("package")?.let(enabled::get) }.distinctBy { it.name }
+    val titles = occupants("$TAB.title").associateBy { it.field("package") to it.field("cell") }
+    fun pages(slot: String) = occupants(slot).mapNotNull { row ->
+        val bundle = row.field("package")?.let(enabled::get) ?: return@mapNotNull null
+        val cell = row.field("cell").orEmpty()
+        val tab = if (slot == TAB) titles[bundle.name to cell]?.let(::label) else null
+        ConversationWebPage(slot, bundle.name, cell, (tab ?: label(row) ?: bundle.title(locale)).caption(80))
+    }.distinctBy { it.key }
+    // When there are no conversation tabs, views precede global panels. A global
+    // panel never receives the containing chat's id.
+    val tabs = pages(TAB)
+    val views = pages(VIEW)
+    val visible = if (tabs.isEmpty()) views + pages(MAIN) else tabs + views
+    return ConversationPlugins(declared, sources, visible)
+}
+
+internal data class PanelLine(val label: String, val value: String? = null, val unsupported: Boolean = false)
+
+/** Render the declarative v1 display components only. Do not execute an effect, follow a
+ * URL, or expose a JSON object as text. The bridge caps a view at depth 8 and 120 nodes. */
+internal fun ConversationPanelEntry.lines(response: JsonObject): List<PanelLine> {
+    check(response["v"].presetNumber() == 1L && response.field("pkg") == pkg && response.field("id") == id)
+    val view = response["view"] as? JsonObject ?: error("Missing panel")
+    check(view.toString().toByteArray().size <= 32_768)
+    val data = response["data"]
+    fun value(raw: JsonElement?): String? {
+        var field = raw
+        if (raw is JsonObject) {
+            val path = raw.field("$")?.takeIf { it.startsWith("data.") } ?: return null
+            field = data
+            for (part in path.drop(5).split('.')) {
+                field = (field as? JsonObject)?.get(part) ?: return null
+            }
+        }
+        return (field as? JsonPrimitive)?.contentOrNull?.caption(2_048)?.takeIf { it.isNotEmpty() }
+    }
+    val lines = mutableListOf<PanelLine>()
+    var remaining = 120
+    fun visit(node: JsonObject, depth: Int) {
+        check(depth <= 8 && --remaining >= 0)
+        when (node.field("type")) {
+            "stack", "row" -> node.rows("children").forEach { visit(it, depth + 1) }
+            "divider" -> Unit
+            "text", "badge" -> value(node["text"] ?: node["label"])?.let { lines.add(PanelLine(it)) }
+            "metric", "progress" -> {
+                val label = value(node["label"])
+                val detail = value(node["value"])
+                if (label != null) lines.add(PanelLine(label, detail)) else if (detail != null) lines.add(PanelLine(detail))
+            }
+            "keyValue" -> for (item in node.rows("items")) {
+                check(--remaining >= 0)
+                val label = value(item["label"]) ?: continue
+                lines.add(PanelLine(label, value(item["value"])))
+            }
+            else -> lines.add(PanelLine("", unsupported = true))
+        }
+    }
+    visit(view, 1)
+    check(lines.isNotEmpty())
+    return lines
+}

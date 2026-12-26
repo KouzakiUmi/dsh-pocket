@@ -1,0 +1,136 @@
+package io.github.kouzakiumi.dsh_pocket.settings
+
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.Assert.*
+import org.junit.Test
+
+class ConversationPluginsLogicTest {
+    private fun MockWebServer.request() = checkNotNull(takeRequest(5, java.util.concurrent.TimeUnit.SECONDS))
+    private fun json(value: String) = Json.parseToJsonElement(value).jsonObject
+    private val bundles = listOf(
+        PluginBundle("tools", enabled = true, installed = true),
+        PluginBundle("@acme/meter", enabled = true, installed = true),
+        PluginBundle("disabled", installed = true),
+        PluginBundle("builtin", enabled = true, installed = true, official = true),
+    )
+    private val contributions = """{"v":1,"plugins":[
+        {"pkg":"tools","title":"Tools","contributes":{"panels":[
+            {"id":"chat","placement":"chat.panel"},
+            {"id":"detail","placement":"plugin"},
+            {"id":"notReady","ready":false},
+            {"id":"global","placement":["features"]},
+            {"id":"tab","title":"Meter"},
+            {"id":"fifth"}
+        ]}},
+        {"pkg":"disabled","contributes":{"panels":[{"id":"disabled"}]}},
+        {"pkg":"builtin","contributes":{"panels":[{"id":"builtin"}]}},
+        {"pkg":"unknown","contributes":{"panels":[{"id":"unknown"}]}},
+        {"pkg":"@acme/meter","native":false,"contributes":{"panels":[{"id":"off"}]}}
+    ]}"""
+    private val inventory = """{"v":1,"routeGuard":true,"currentRev":"a","bootRev":"a","slots":{
+        "conversation.session.header.utilities":[{"package":"disabled"},{"package":"tools"},{"package":"dsh-go-bridge"}],
+        "conversation.input.right":[{"package":"@acme/meter"},{"package":"tools"}],
+        "sidebar.right.pane.tab":[{"package":"tools","cell":"run"},{"package":"tools","cell":"run"}],
+        "sidebar.right.pane.tab.title":[{"package":"tools","cell":"run","label":{"zh":"运行","en":"Run"}}],
+        "conversation.view":[{"package":"@acme/meter","cell":"stats"},{"package":"tools","official":true}],
+        "main":[{"package":"tools","cell":"all"}]
+    }}"""
+
+    @Test fun sidePanelUsesEveryVisiblePlacementAndDetailsOnlyUseTheirOwnTabs() {
+        val panes = conversationPluginsFrom(bundles, json(inventory), json(contributions), "zh")
+        assertEquals(listOf("chat", "global", "tab"), panes.panels.map { it.id })
+        assertEquals(listOf("tools", "@acme/meter"), panes.sources.map { it.name })
+        assertEquals(listOf("run", "stats"), panes.pages.map { it.cell })
+        assertEquals("运行", panes.pages.first().title)
+        assertEquals("chat", panes.selected("removed")?.id)
+        assertEquals("global", panes.selected("native|tools|global")?.id)
+        assertFalse(panes.panels[1].sessionScoped)
+        assertNull(panes.selected("plugins"))
+        assertEquals(4, panes.choices)
+        assertEquals(listOf("tab"), panes.detail().panels.map { it.id })
+        assertTrue(panes.detail().sources.isEmpty())
+        assertEquals(2, panes.detail().pages.size)
+    }
+
+    @Test fun noConversationTabsMeansViewsThenGlobalPagesAndNoGuessingFromInstalledBundles() {
+        val pages = conversationPluginsFrom(bundles, json(inventory.replace("sidebar.right.pane.tab", "other")), null, "en")
+        assertEquals(listOf("stats", "all"), pages.detail().pages.map { it.cell })
+        assertTrue(pages.pages.last().global)
+        assertEquals(0, conversationPluginsFrom(bundles, null, null, "en").choices)
+        val chatOnly = ConversationPlugins(panels = listOf(ConversationPanelEntry("tools", "chat", "chat", "T", true, false, false)))
+        assertEquals(0, chatOnly.detail().choices)
+        assertEquals(0, conversationPluginsFrom(bundles, json(inventory.replace("\"currentRev\":\"a\"", "\"currentRev\":\"b\"")), null, "en").choices)
+        assertEquals(setOf("tools"), hiddenConversationPanels("""{"ssh:1|tools":["panels"],"ssh:2|other":["panels"],
+            "ssh:1|else":["composer.actions"]}""", "ssh:1"))
+    }
+
+    @Test fun readsBoundDisplayValuesWithoutRunningEffectsOrLeakingOtherData() {
+        val panel = ConversationPanelEntry("@acme/meter", "usage", "Usage", "Tools", true, true, false)
+        val response = json("""{"v":1,"pkg":"@acme/meter","id":"usage","view":{"type":"stack","children":[
+            {"type":"metric","label":"count","value":{"$":"data.count"}},
+            {"type":"text","text":{"$":"data.note"}},
+            {"type":"keyValue","items":[{"label":"v","value":"2.0.0"}]},
+            {"type":"actions","items":[{"label":"Run","action":"submit"}]}
+        ]},"data":{"count":0,"note":"start","secret":"hidden"}}""")
+        assertEquals(listOf(PanelLine("count", "0"), PanelLine("start"), PanelLine("v", "2.0.0"),
+            PanelLine("", unsupported = true)), panel.lines(response))
+        assertTrue(runCatching { panel.copy(id = "wrong").lines(response) }.isFailure)
+        assertTrue(runCatching { panel.copy(id = "../escape").bridgePath() }.isFailure)
+        assertTrue(runCatching { panel.copy(pkg = "other?x").bridgePath() }.isFailure)
+        assertTrue(runCatching { panelQuery("en", "bad\nrequest") }.isFailure)
+        assertEquals("2.3.25", panelQuery("en", version = "2.3.25-beta.1+2")["app"])
+    }
+
+    @Test fun localBridgeRequiresBothAnAnonymousDenialAndASignedGuardReport(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val web = PluginWebHost(server.port, "dsh-auth-test=fixture")
+            fun reply(status: Int, body: String = "") {
+                server.enqueue(MockResponse().setResponseCode(status).setBody(body))
+            }
+            reply(200, inventory)
+            assertTrue(runCatching { web.conversationPlugins(true, "en", bundles) { true } }.isFailure)
+            assertNull(server.request().getHeader("Cookie"))
+            reply(401)
+            reply(200, """{"v":1,"routeGuard":false}""")
+            assertTrue(runCatching { web.conversationPlugins(true, "en", bundles) { true } }.isFailure)
+            assertNull(server.request().getHeader("Cookie"))
+            assertEquals("dsh-auth-test=fixture", server.request().getHeader("Cookie"))
+            reply(403)
+            reply(200, inventory)
+            reply(200, contributions)
+            assertEquals(4, web.conversationPlugins(true, "en", bundles) { true }.choices)
+            assertNull(server.request().getHeader("Cookie"))
+            assertEquals("/dsh-go/v1/inventory", server.request().path)
+            val request = server.request()
+            assertEquals("/dsh-go/v1/contributions", request.requestUrl?.encodedPath)
+            assertEquals("panels,plugin", request.requestUrl?.queryParameter("surfaces"))
+            assertEquals("dsh-auth-test=fixture", request.getHeader("Cookie"))
+            assertTrue(runCatching { web.conversationPlugins(true, "en", bundles) { false } }.isFailure)
+            assertEquals(6, server.requestCount)
+        }
+    }
+
+    @Test fun sshViewsPreserveForwardedAuthorityAndNeverSendTheSessionToAGlobalPanel(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val web = PluginWebHost(server.port, "dsh-auth-test=fixture", 4100)
+            val panel = ConversationPanelEntry("@acme/meter", "usage", "Usage", "Meter", false, false, true)
+            repeat(2) { server.enqueue(MockResponse().setBody(
+                """{"v":1,"pkg":"@acme/meter","id":"usage","view":{"type":"text","text":"current"}}""")) }
+            web.conversationView(false, "zh", panel, "chat&other=1") { true }
+            web.conversationView(false, "zh", panel.copy(sessionScoped = true), "chat&other=1") { true }
+            val global = server.request()
+            assertEquals("127.0.0.1:4100", global.getHeader("Host"))
+            assertEquals("/dsh-go/v1/views/@acme/meter/usage", global.requestUrl?.encodedPath)
+            assertNull(global.requestUrl?.queryParameter("sessionId"))
+            val tab = server.request()
+            assertEquals("chat&other=1", tab.requestUrl?.queryParameter("sessionId"))
+            assertNull(tab.requestUrl?.queryParameter("other"))
+        }
+    }
+}

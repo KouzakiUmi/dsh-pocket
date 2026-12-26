@@ -1,0 +1,381 @@
+package io.github.kouzakiumi.dsh_pocket.settings
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.kouzakiumi.dsh_pocket.core.design.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+internal data class PaneScope(
+    val owner: PresetOwnerKey, val session: String, val locale: String, val local: Boolean, val preferenceHost: String?,
+    val version: String?,
+)
+
+@Composable
+private fun paneScope(
+    carrier: DshCarrier, sessionId: String, locale: String, local: Boolean, preferenceHost: String?,
+): PaneScope {
+    val context = LocalContext.current
+    val version = remember(context) { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
+    return PaneScope(PresetOwnerKey(carrier), sessionId, locale, local,
+        preferenceHost ?: if (local) "local:local" else null, version)
+}
+
+internal class VisibleConversationPlugins(val scope: PaneScope, val panes: ConversationPlugins, val live: () -> Boolean)
+
+private data class PanelLoad(val panes: ConversationPlugins? = null, val failed: Boolean = false)
+
+/** Only the mounted detail tab publishes its preloaded list. It belongs to one login,
+ * session and locale, and is retired even when a new carrier compares equal. */
+@Composable
+private fun loadPanes(
+    scope: PaneScope, host: PresetHost, web: PluginWebHost, publish: Boolean, retry: Int = 0,
+): PanelLoad {
+    val context = LocalContext.current
+    val result by produceState(PanelLoad(), retry) {
+        val loaded = web.visiblePanes
+        if (!publish && retry == 0 && loaded != null && loaded.scope == scope && loaded.live()) {
+            value = PanelLoad(loaded.panes)
+            return@produceState
+        }
+        try {
+            host.verify()
+            val gateway = CarrierPluginSettingsGateway(host.carrier, host::live)
+            val panes = if (!gateway.capabilities().canListBundles) ConversationPlugins() else {
+                val bundles = gateway.listBundles().filter { it.canOpenInPane() }
+                if (bundles.isEmpty()) ConversationPlugins() else {
+                    val hidden = withContext(Dispatchers.IO) {
+                        hiddenConversationPanels(FlutterSharedPrefsStore(context).string("native_plugins.off"), scope.preferenceHost)
+                    }
+                    host.verify()
+                    val all = web.conversationPlugins(scope.local, scope.locale, bundles, scope.version, host::live)
+                    val panels = all.panels.filterNot { it.pkg in hidden }
+                    if (PluginWebHost.views == null) ConversationPlugins(panels) else all.copy(panels = panels)
+                }
+            }
+            host.verify()
+            value = PanelLoad(panes)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            if (host.live()) value = PanelLoad(failed = true)
+        }
+    }
+    val panes = result.panes
+    if (publish && panes != null) DisposableEffect(panes, host) {
+        val visible = VisibleConversationPlugins(scope, panes, host::live)
+        web.visiblePanes = visible
+        onDispose { if (web.visiblePanes === visible) web.visiblePanes = null }
+    }
+    return result
+}
+
+@Composable
+private fun rememberPaneHost(carrier: DshCarrier, current: () -> Boolean): PresetHost {
+    val live by rememberUpdatedState(current)
+    val host = remember { PresetHost(carrier) { live() } }
+    DisposableEffect(host) { onDispose { host.retire() } }
+    return host
+}
+
+@NonRestartableComposable
+@Composable
+fun hasSessionPlugins(
+    carrier: DshCarrier,
+    sessionId: String,
+    current: () -> Boolean,
+    local: Boolean,
+    web: PluginWebHost?,
+    safeMode: Boolean,
+    preferenceHost: String?,
+    strings: L10n? = null,
+): Boolean {
+    if (sessionId.isBlank() || safeMode || web == null || !current()) return false
+    val locale = strings?.locale?.tag ?: LocalConfiguration.current.locales[0].toLanguageTag()
+    val scope = paneScope(carrier, sessionId, locale, local, preferenceHost)
+    return key(scope, web) {
+        val host = rememberPaneHost(carrier, current)
+        val panes = loadPanes(scope, host, web, publish = true).panes
+        panes != null && panes.detail().choices > 0
+    }
+}
+
+private class OpenPane(val plugin: String?)
+
+@NonRestartableComposable
+@Composable
+fun ConversationPluginsPane(
+    carrier: DshCarrier,
+    sessionId: String,
+    strings: L10n,
+    current: () -> Boolean,
+    onPlugins: () -> Unit,
+    local: Boolean = false,
+    web: PluginWebHost? = null,
+    safeMode: Boolean = false,
+    modifier: Modifier = Modifier,
+    preferenceHost: String? = if (local) "local:local" else null,
+    detail: Boolean = false,
+) {
+    if (!current()) return
+    val scope = paneScope(carrier, sessionId, strings.locale.tag, local, preferenceHost)
+    key(scope, web, safeMode, detail) {
+        val host = rememberPaneHost(carrier, current)
+        val settings = { if (host.live()) onPlugins() }
+        Box(modifier.fillMaxSize()) {
+            if (safeMode || web == null || sessionId.isBlank()) {
+                NoConversationPlugins(strings, settings)
+                return@Box
+            }
+            var retry by remember { mutableIntStateOf(0) }
+            val result = loadPanes(scope, host, web, publish = false, retry)
+            val panes = result.panes
+            var opened by remember { mutableStateOf<OpenPane?>(null) }
+            var picked by remember { mutableStateOf(web.selectedPane) }
+            val target = opened
+            val views = PluginWebHost.views
+            val onWeb: (String?) -> Unit = { if (host.live() && views != null) opened = OpenPane(it) }
+            val body: @Composable (ConversationPanelEntry) -> Unit = { panel ->
+                NativeConversationPanel(panel, strings, host) {
+                    web.conversationView(local, scope.locale, panel, sessionId, scope.version, host::live)
+                }
+            }
+            when {
+                result.failed -> PluginReadFailure(strings.pluginsListReadFailed, strings) { if (host.live()) retry++ }
+                panes == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                target != null && views != null -> {
+                    val live = { host.live() && opened === target }
+                    val close = { opened = null }
+                    if (target.plugin != null) PluginWeb(web, views, target.plugin, local, strings, live, close)
+                    else SessionWeb(web, sessionId, local, false, strings, live, close)
+                }
+                detail -> ConversationPluginDetails(panes.detail(), strings, onWeb, body)
+                else -> ConversationPluginContent(
+                    panes, strings, picked,
+                    select = { if (host.live()) { picked = it; web.selectedPane = it } },
+                    onPlugins = settings,
+                    onWeb = onWeb,
+                    content = body,
+                )
+            }
+        }
+    }
+}
+
+/** The full details tab is a page list. A sole native tab can fill the available height. */
+@Composable
+internal fun ConversationPluginDetails(
+    panes: ConversationPlugins,
+    strings: L10n,
+    onWeb: (String?) -> Unit,
+    content: @Composable (ConversationPanelEntry) -> Unit,
+) {
+    val single = panes.panels.size == 1 && panes.pages.isEmpty()
+    var selected by remember(panes) { mutableStateOf(if (single) panes.panels.first() else null) }
+    val panel = selected
+    if (panel != null) {
+        Column(Modifier.fillMaxSize()) {
+            if (!single) {
+                BackHandler { selected = null }
+                TextButton(onClick = { selected = null }) { Text(strings.commonBack) }
+            }
+            if (panel.title != panel.source) {
+                Text(panel.title, Modifier.padding(horizontal = 20.dp, vertical = 4.dp), style = MaterialTheme.typography.titleSmall)
+            }
+            Box(Modifier.weight(1f)) { content(panel) }
+        }
+    } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp)) {
+        item {
+            DshSettingsSection {
+                panes.panels.forEach { item ->
+                    DshSettingsRow(item.title, modifier = Modifier.testTag(item.key), leading = { PluginIcon(20) },
+                        onClick = { selected = item })
+                }
+                panes.pages.forEach { page -> ConversationPageLink(page, strings, onWeb) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConversationPageLink(page: ConversationWebPage, strings: L10n, onWeb: (String?) -> Unit) {
+    DshSettingsRow(page.title, modifier = Modifier.testTag(page.key), value = strings.commonWeb,
+        leading = { PluginIcon(20) }, onClick = { onWeb(if (page.global) page.pkg else null) })
+}
+
+@Composable
+internal fun ConversationPluginContent(
+    panes: ConversationPlugins,
+    strings: L10n,
+    picked: String?,
+    select: (String) -> Unit,
+    onPlugins: () -> Unit,
+    onWeb: (String?) -> Unit,
+    content: @Composable (ConversationPanelEntry) -> Unit,
+) {
+    if (panes.choices == 0) {
+        NoConversationPlugins(strings, onPlugins)
+        return
+    }
+    val selected = panes.selected(picked)
+    Column(Modifier.fillMaxSize()) {
+        if (panes.choices > 1) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                panes.panels.forEach { panel -> PaneChip(panel.key, panel.title, selected == panel, select) }
+                if (panes.web) PaneChip("plugins", strings.hubPlugins, selected == null, select)
+            }
+        }
+        Box(Modifier.fillMaxWidth().weight(1f)) {
+            if (selected == null) ConversationWebLinks(panes, strings, onWeb)
+            else key(selected.key) { content(selected) }
+        }
+    }
+}
+
+@Composable
+private fun PaneChip(id: String, title: String, selected: Boolean, select: (String) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val feedback = LocalHapticFeedback.current
+    CompositionLocalProvider(LocalContentColor provides if (selected) colors.onSurface else colors.onSurfaceVariant) {
+        Row(
+            Modifier.testTag("pane-$id").clip(CircleShape)
+                .background(colors.onSurface.copy(alpha = if (selected) .10f else .04f))
+                .selectable(selected, role = Role.Button) {
+                    feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    select(id)
+                }
+                .heightIn(min = 32.dp).padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            PluginIcon(16)
+            Text(title, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun PluginIcon(size: Int) {
+    val assets = LocalContext.current.assets
+    val family = remember(assets) { DshBundledFontLoader.loadBundledFontFamily(assets, FontResolver.FAMILY_DSH_ICONS) }
+    Text("\ue0a0", Modifier.clearAndSetSemantics {}, fontSize = size.sp, fontFamily = family)
+}
+
+@Composable
+private fun NoConversationPlugins(strings: L10n, onPlugins: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+    ) {
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant) {
+            PluginIcon(28)
+            Spacer(Modifier.height(12.dp))
+            Text(strings.shellPanelNoPlugins, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+        }
+        Spacer(Modifier.height(8.dp))
+        TextButton(onClick = onPlugins, modifier = Modifier.testTag("pane-find-plugins")) { Text(strings.hubPlugins) }
+    }
+}
+
+@Composable
+private fun ConversationWebLinks(panes: ConversationPlugins, strings: L10n, onWeb: (String?) -> Unit) {
+    LazyColumn(Modifier.fillMaxSize().testTag("chat-plugins-pane"), contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp)) {
+        if (panes.sources.isNotEmpty()) item {
+            val names = panes.sources.joinToString(strings.viewListSeparator) { it.title(strings.locale.tag) }
+            Text(strings.plugslotsChatWebFrom(names), Modifier.testTag("chat-plugins-sources")
+                .padding(horizontal = 20.dp).padding(bottom = 8.dp),
+                color = DshThemeTokens.colors.textTertiary, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+        }
+        item {
+            DshSettingsSection(Modifier.testTag("chat-plugins-ways-in")) {
+                panes.pages.forEachIndexed { index, page ->
+                    ConversationPageLink(page, strings, onWeb)
+                    if (index != panes.pages.lastIndex || panes.sources.isNotEmpty()) DshSettingsDivider(indented = true)
+                }
+                panes.sources.forEach { bundle ->
+                    DshSettingsRow(strings.commonSettings, modifier = Modifier.testTag("chat-plugins-settings|${bundle.name}"),
+                        value = if (panes.sources.size > 1) bundle.title(strings.locale.tag) else null,
+                        onClick = { onWeb(bundle.name) })
+                    DshSettingsDivider()
+                }
+                if (panes.sources.isNotEmpty()) {
+                    DshSettingsRow(strings.commonOpenInWeb, modifier = Modifier.testTag("chat-plugins-web-link"),
+                        value = strings.commonWeb, onClick = { onWeb(null) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NativeConversationPanel(
+    panel: ConversationPanelEntry, strings: L10n, host: PresetHost, read: suspend () -> List<PanelLine>,
+) {
+    var retry by remember { mutableIntStateOf(0) }
+    var lines by remember { mutableStateOf<List<PanelLine>?>(null) }
+    LaunchedEffect(retry) {
+        lines = null
+        lines = try {
+            host.verify()
+            val content = read()
+            host.verify()
+            content
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+    val rows = lines
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp)) {
+        item {
+            DshSettingsSection(title = panel.source, modifier = Modifier.testTag(panel.key)) {
+                when {
+                    rows == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                    rows.isEmpty() -> PluginReadFailure(strings.plugslotsPanelOffline, strings) { if (host.live()) retry++ }
+                    else -> rows.forEach { row ->
+                        if (row.unsupported) Text(strings.plugslotsCodeUnknownSurface, Modifier.padding(16.dp))
+                        else DshSettingsRow(row.label, subtitle = row.value)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PluginReadFailure(message: String, strings: L10n, retry: () -> Unit) {
+    Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(message)
+        TextButton(onClick = retry) { Text(strings.commonRetry) }
+    }
+}
