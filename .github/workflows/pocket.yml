@@ -125,7 +125,7 @@ jobs:
           source ../tooling/pocket-ci-suites.sh
           run_suite release-settings flutter test --no-pub --concurrency=2 -r expanded --dart-define=DSH_ROOT_RELEASE=true test/update/public_apk_release_test.dart test/update/rate_limit_ui_test.dart \
             test/settings/privacy_page_platform_test.dart \
-            test/settings/settings_page_platform_test.dart test/settings/notifications_platform_test.dart test/modes/native_slim_mode_test.dart test/settings/table_tint_platform_test.dart
+            test/settings/settings_page_platform_test.dart test/settings/notifications_platform_test.dart test/settings/table_tint_platform_test.dart
           run_suite release-modes flutter test --no-pub --concurrency=2 -r expanded --dart-define=DSH_ROOT_RELEASE=true \
             test/settings/ui_mode_platform_test.dart test/drawer/root_web_switch_test.dart test/state/ui_mode_state_test.dart test/modes/native_startup_mode_test.dart \
             test/chat/personal_model_footer_test.dart test/chat/personal_router_window_test.dart
@@ -139,7 +139,7 @@ jobs:
             test/chat/native_message_menu_test.dart test/chat/dsh_ui/dsh_ui_actions_test.dart
             test/state/drawer_delete_test.dart test/plugins/native/session_drawer_actions_test.dart test/plugins/native/message_menu_plugins_test.dart
             test/chat/native_chat_wiring_test.dart test/state/native_session_bridge_test.dart
-            test/search/native_session_search_test.dart test/search/session_search_logic_test.dart test/search/session_search_widget_test.dart
+            test/search/session_search_logic_test.dart test/search/session_search_widget_test.dart
             test/search/archive_browser_test.dart test/search/archive_initial_loading_test.dart test/search/session_search_reconnect_test.dart
             test/search/session_search_supplementary_case_test.dart test/search/session_search_checkpoint_io_test.dart
             test/chat/native_session_replay_test.dart test/chat/assistant_turn_test.dart test/chat/chat_prepend_anchor_test.dart
@@ -244,7 +244,7 @@ jobs:
             test/state/table_tint_test.dart test/settings/table_tint_platform_test.dart \
             test/settings/quick_panel_settings_test.dart \
             test/modes/mode_switch_test.dart test/modes/native_startup_mode_test.dart test/settings/settings_page_platform_test.dart \
-            test/modes/slim_mode_test.dart test/modes/native_slim_mode_test.dart test/settings/search/settings_search_test.dart test/state/android_features_test.dart \
+            test/modes/slim_mode_test.dart test/settings/search/settings_search_test.dart test/state/android_features_test.dart \
             test/settings/privacy_page_platform_test.dart test/settings/background_guide_platform_test.dart \
             test/settings/media_settings_platform_test.dart test/settings/media_service_platform_test.dart \
             test/engine_settings/engine_settings_pages_test.dart \

@@ -364,7 +364,7 @@ internal fun prepareChatImage(bytes: ByteArray, name: String?): LoadedChatImage?
     return LoadedChatImage(PromptImage.fromBytes(data, type, imageFileName(name, type)), data.size, thumbnail)
 }
 
-private fun decodeUpright(bytes: ByteArray, side: Int): Bitmap? =
+internal fun decodeUpright(bytes: ByteArray, side: Int): Bitmap? =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) decodeModern(bytes, side) else decodeLegacy(bytes, side)
 
 /** ImageDecoder applies the EXIF orientation itself. */

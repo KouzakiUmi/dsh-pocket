@@ -561,7 +561,7 @@ internal class SessionControls(
             return value.content
         }
         if (endpoint == "session/selectModel" || endpoint == "session/prompt" ||
-            endpoint == "session/cancel" || endpoint == "session/fork"
+            endpoint == "session/cancel" || endpoint == "session/fork" || endpoint == "session/attachment"
         ) {
             require(field("sessionId") == actions.sessionId) { "Command belongs to another session" }
         }

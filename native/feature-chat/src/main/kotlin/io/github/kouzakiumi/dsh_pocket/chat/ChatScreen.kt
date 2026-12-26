@@ -124,7 +124,7 @@ data class ChatScreenCallbacks(
     val onFileChange: ((ChatFileChange) -> Unit)? = null,
     val onImageAttachment: ((ImageAttachment) -> Unit)? = null,
     val onFileAttachment: ((FileAttachment) -> Unit)? = null,
-    val imageModel: (ImageAttachment) -> Any? = { null },
+    val loadImage: (suspend (ImageAttachment) -> ByteArray)? = null,
     val onSendOptions: (() -> Unit)? = null,
     val onSlashQuery: ((String?) -> Unit)? = null,
     val voice: ChatComposerVoice? = null,
@@ -324,7 +324,7 @@ fun ChatScreen(
                         },
                         onImageAttachment = callbacks.onImageAttachment,
                         onFileAttachment = callbacks.onFileAttachment,
-                        imageModel = callbacks.imageModel,
+                        loadImage = callbacks.loadImage,
                         replyActions = callbacks.replyActions,
                         visualOwner = visualOwner,
                         onVisualDraft = { answer ->

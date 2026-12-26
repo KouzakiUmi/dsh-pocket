@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.core.protocol
 
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantMessageEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.InboxSplicedEvent
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
 import io.github.kouzakiumi.dsh_pocket.nativeclient.LlmRetryEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionLogEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.StepStartedEvent
@@ -92,6 +93,43 @@ class SessionCommands internal constructor(
 ) {
     init {
         require(sessionId.isNotBlank()) { "sessionId must not be blank" }
+    }
+
+    /** The compatibility retry is limited to old hosts rejecting a full attachment reference. */
+    suspend fun image(reference: ImageAttachment): ByteArray {
+        val limit = 20 * 1024 * 1024
+        require(reference.attachmentId.isNotBlank() && (reference.bytes ?: 0L) in 0L..limit.toLong())
+        suspend fun read(full: Boolean) = rpc.call("session/attachment", buildJsonObject {
+            putJsonObject("request") {
+                put("sessionId", sessionId)
+                if (full) putJsonObject("attachment") {
+                    put("attachmentId", reference.attachmentId)
+                    put("mediaType", reference.mediaType)
+                    reference.bytes?.let { put("bytes", it) }
+                    reference.width?.let { put("width", it) }
+                    reference.height?.let { put("height", it) }
+                    reference.name?.let { put("name", it) }
+                } else put("attachmentId", reference.attachmentId)
+            }
+        }) as? JsonObject
+        val result = try {
+            read(true)
+        } catch (e: DshRemoteException) {
+            if (e.code != "gateway/arguments-invalid" && e.code != "gateway/input-invalid") throw e
+            read(false)
+        } ?: throw DshProtocolException("Missing session attachment")
+        val returnedId = (result["attachment"] as? JsonObject)?.stringValue("attachmentId")
+        val data = result.stringValue("data")
+        if (returnedId != null && returnedId != reference.attachmentId ||
+            data.isNullOrEmpty() || data.length > (limit + 2) / 3 * 4
+        ) throw DshProtocolException("Invalid session attachment")
+        val bytes = try {
+            Base64.getDecoder().decode(data)
+        } catch (_: IllegalArgumentException) {
+            throw DshProtocolException("Invalid attachment data")
+        }
+        if (bytes.size !in 1..limit) throw DshProtocolException("Invalid attachment size")
+        return bytes
     }
 
     /** Stage once for a later prompt. Never retry an uncertain upload on a second endpoint. */

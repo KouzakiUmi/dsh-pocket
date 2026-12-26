@@ -80,7 +80,7 @@ fun ChatTimeline(
     onFileChange: ((ChatFileChange) -> Unit)? = null,
     onImageAttachment: ((ImageAttachment) -> Unit)? = null,
     onFileAttachment: ((FileAttachment) -> Unit)? = null,
-    imageModel: (ImageAttachment) -> Any? = { null },
+    loadImage: (suspend (ImageAttachment) -> ByteArray)? = null,
     replyActions: (@Composable (AssistantChatItem) -> Unit)? = null,
     visualOwner: AssistantChatItem? = null,
     onVisualDraft: ((String) -> Unit)? = null,
@@ -165,7 +165,7 @@ fun ChatTimeline(
                     onFileChange = onFileChange,
                     onImageAttachment = onImageAttachment,
                     onFileAttachment = onFileAttachment,
-                    imageModel = imageModel,
+                    loadImage = loadImage,
                     replyActions = replyActions,
                     onVisualDraft = if (item === visualOwner) onVisualDraft else null,
                 )

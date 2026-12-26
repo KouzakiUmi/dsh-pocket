@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.core.protocol
 
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionLogEvent
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
@@ -37,6 +38,23 @@ class SessionCommandsTest {
         }
 
         val endpoints: List<String> get() = calls.map { it.endpoint }
+    }
+
+    @Test fun imageReadsSendOnlyTheReferenceAndRetryOldGatewaysById(): Unit = runBlocking {
+        val image = ImageAttachment("a", "image/png", bytes = 3, raw = JSONObject().put("private", true))
+        val rpc = FakeRpc { endpoint, args ->
+            assertEquals("session/attachment", endpoint)
+            val request = args["request"] as JsonObject
+            assertEquals(JsonPrimitive("s"), request["sessionId"])
+            if ("attachment" in request) {
+                assertEquals(setOf("attachmentId", "mediaType", "bytes"), (request["attachment"] as JsonObject).keys)
+                throw DshRemoteException("gateway/input-invalid", "unknown field")
+            }
+            assertEquals(JsonPrimitive("a"), request["attachmentId"])
+            buildJsonObject { put("data", "AQID") }
+        }
+        assertTrue(SessionCommands("s", rpc).image(image).contentEquals(byteArrayOf(1, 2, 3)))
+        assertEquals(2, rpc.calls.size)
     }
 
     @Test fun aFileNeedsAPlainNameAndAConfirmedReceipt(): Unit = runBlocking {

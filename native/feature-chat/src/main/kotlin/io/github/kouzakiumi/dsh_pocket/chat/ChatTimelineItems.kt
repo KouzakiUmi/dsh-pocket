@@ -1,5 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -22,17 +24,23 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
+import androidx.compose.ui.window.Dialog
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
@@ -61,7 +69,7 @@ internal fun ChatTimelineItem(
     onFileChange: ((ChatFileChange) -> Unit)?,
     onImageAttachment: ((ImageAttachment) -> Unit)?,
     onFileAttachment: ((FileAttachment) -> Unit)?,
-    imageModel: (ImageAttachment) -> Any?,
+    loadImage: (suspend (ImageAttachment) -> ByteArray)?,
     replyActions: (@Composable (AssistantChatItem) -> Unit)? = null,
     onVisualDraft: ((String) -> Unit)? = null,
 ) {
@@ -80,7 +88,7 @@ internal fun ChatTimelineItem(
                 onQuote = onQuote,
                 onImageAttachment = onImageAttachment,
                 onFileAttachment = onFileAttachment,
-                imageModel = imageModel,
+                loadImage = loadImage,
             )
             is AssistantChatItem -> AssistantMessage(
                 item = item,
@@ -103,7 +111,7 @@ internal fun ChatTimelineItem(
                 onFileChange = onFileChange,
                 onImageAttachment = onImageAttachment,
                 onFileAttachment = onFileAttachment,
-                imageModel = imageModel,
+                loadImage = loadImage,
             )
             is NoticeChatItem -> NoticeMessage(item, itemKey, labels, onNotice)
         }
@@ -119,7 +127,7 @@ private fun UserMessage(
     onQuote: ((String) -> Unit)?,
     onImageAttachment: ((ImageAttachment) -> Unit)?,
     onFileAttachment: ((FileAttachment) -> Unit)?,
-    imageModel: (ImageAttachment) -> Any?,
+    loadImage: (suspend (ImageAttachment) -> ByteArray)?,
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(
@@ -149,7 +157,7 @@ private fun UserMessage(
                         ImageAttachmentTile(
                             image = image,
                             label = labels.image,
-                            model = imageModel(image),
+                            loadImage = loadImage,
                             onClick = onImageAttachment?.let { callback -> { callback(image) } },
                         )
                     }
@@ -334,7 +342,7 @@ private fun ToolMessage(
     onFileChange: ((ChatFileChange) -> Unit)?,
     onImageAttachment: ((ImageAttachment) -> Unit)?,
     onFileAttachment: ((FileAttachment) -> Unit)?,
-    imageModel: (ImageAttachment) -> Any?,
+    loadImage: (suspend (ImageAttachment) -> ByteArray)?,
 ) {
     val summary = remember(item.callId, item.name, item.arguments) { chatToolSummary(item) }
     val changes = remember(item.callId, item.name, item.arguments, item.status, item.meta) { chatFileChanges(item) }
@@ -409,7 +417,7 @@ private fun ToolMessage(
                     ImageAttachmentTile(
                         image = part.attachment,
                         label = labels.image,
-                        model = imageModel(part.attachment),
+                        loadImage = loadImage,
                         onClick = onImageAttachment?.let { callback -> { callback(part.attachment) } },
                     )
                 }
@@ -558,26 +566,50 @@ private fun FileChangeCard(
 private fun ImageAttachmentTile(
     image: ImageAttachment,
     label: String,
-    model: Any?,
+    loadImage: (suspend (ImageAttachment) -> ByteArray)?,
     onClick: (() -> Unit)?,
-) {
+): Unit = key(loadImage, image.attachmentId) {
+    var preview by remember { mutableStateOf(false) }
+    val thumbnail = attachmentBitmap(image, loadImage, 320)
+    val open: (() -> Unit)? = onClick ?: if (thumbnail != null) ({ preview = true }) else null
     val modifier = Modifier
         .size(96.dp)
         .clip(RoundedCornerShape(12.dp))
         .background(MaterialTheme.colorScheme.surfaceVariant)
-        .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-    if (model != null) {
-        AsyncImage(
-            model = model,
-            contentDescription = label,
-            contentScale = ContentScale.Crop,
-            modifier = modifier,
-        )
+        .then(if (open != null) Modifier.clickable(onClick = open) else Modifier)
+    if (thumbnail != null) {
+        Image(thumbnail.asImageBitmap(), label, modifier, contentScale = ContentScale.Crop)
+        if (preview) Dialog(onDismissRequest = { preview = false }) {
+            val large = attachmentBitmap(image, loadImage, 1600)
+            Image(
+                (large ?: thumbnail).asImageBitmap(), image.name ?: label,
+                Modifier.fillMaxWidth().clickable { preview = false },
+                contentScale = ContentScale.Fit,
+            )
+        }
     } else {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
             Text(text = label, style = MaterialTheme.typography.labelMedium)
         }
     }
+}
+
+@Composable
+private fun attachmentBitmap(
+    image: ImageAttachment,
+    load: (suspend (ImageAttachment) -> ByteArray)?,
+    side: Int,
+): Bitmap? {
+    if (load == null) return null
+    return produceState<Bitmap?>(null, load, image.attachmentId, side) {
+        value = try {
+            withContext(Dispatchers.IO) { decodeUpright(load(image), side) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }.value
 }
 
 @Composable
