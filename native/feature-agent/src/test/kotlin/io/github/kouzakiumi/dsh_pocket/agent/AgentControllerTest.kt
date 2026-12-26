@@ -67,6 +67,37 @@ class AgentControllerTest {
         controller.startNew(backend)
     }
 
+    @Test fun handoffChecksTheLiveVisitAndEligibilityAndNeverSubmitsThePreview() = runBlocking {
+        replies["list"] = {
+            """{"backends":[
+                {"id":"claude","installed":true},{"id":"codex","installed":true},
+                {"id":"other","installed":true,"stale":true},
+                {"id":"installing","installed":true,"install":{"version":"1"}}
+            ]}"""
+        }
+        controller.refresh()
+        open()
+        val first = chat
+        for (target in listOf("claude", "other", "installing", "missing")) {
+            assertNull(controller.activity.handoff(first, target))
+            assertTrue(!controller.continueInAgent(first, target, "private"))
+        }
+        assertEquals(0, ops("handoff"))
+        replies["handoff"] = { """{"goals":[{"objective":"fix"}]}""" }
+        assertEquals("fix", controller.activity.handoff(first, "codex")?.goal)
+        controller.activity.foreground(false)
+        controller.activity.foreground(true)
+        assertTrue(!controller.continueInAgent(first, "codex", "stale"))
+        val current = chat
+        replies["open"] = { attachment("codex") }
+        assertTrue(controller.continueInAgent(current, "codex", "editable"))
+        assertTrue(!controller.continueInAgent(current, "codex", "duplicate"))
+        assertEquals("codex", chat.backendId)
+        assertEquals("editable", chat.initialDraft)
+        assertEquals(2, ops("open"))
+        assertEquals(0, ops("submit"))
+    }
+
     @Test fun sessionMetadataUsesTheAttachedChannelAndFolder() {
         replies["open"] = {
             """{"key":"claude/s1","backendId":"claude","sessionId":"s1","cwd":"C:\\Work\\Demo\\",

@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentContextUsage
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentHandoff
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSubagentPage
 import kotlinx.coroutines.CancellationException
@@ -219,6 +220,16 @@ class AgentActivityController internal constructor(
         it.activity.panel == AgentPanel.Usage && it.capabilities.context &&
             it.timeline.usage.revision == shown.timeline.usage.revision
     }) { operations.contextUsage(it, full = true) }
+
+    internal fun canHandoff(shown: AgentChat, target: String): Boolean {
+        val chat = current(shown) ?: return false
+        val page = state.value
+        if (page.loading || page.listFailed || chat.sending || chat.configuring) return false
+        return page.backends.singleOrNull { it.id == target }?.canTakeOver(chat.backendId) == true
+    }
+
+    internal suspend fun handoff(shown: AgentChat, target: String): AgentHandoff? =
+        read(shown, { canHandoff(shown, target) }) { operations.handoff(it) }
 
     internal suspend fun history(shown: AgentChat, lane: AgentLane, before: AgentSubagentPage?): AgentSubagentPage? {
         val id = lane.agentId ?: return null

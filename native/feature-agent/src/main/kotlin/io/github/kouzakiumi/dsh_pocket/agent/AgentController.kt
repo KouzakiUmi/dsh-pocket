@@ -92,6 +92,7 @@ data class AgentChat(
     val draftKey: String = UUID.randomUUID().toString(),
     val cwd: String = "",
     val channelName: String? = null,
+    val initialDraft: String = "",
 ) {
     /** Claude and Codex can be told something mid-turn; an ACP agent runs one prompt at a time. */
     internal val steers: Boolean get() = !backendId.startsWith("acp:")
@@ -233,6 +234,13 @@ class AgentController(
         openChat(AgentChat(backendId)) { operations.create(backendId, lang = lang) }
     }
 
+    /** Commit only at confirmation. The preview becomes editable text, never a submit. */
+    internal fun continueInAgent(shown: AgentChat, target: String, draft: String): Boolean {
+        if (draft.isBlank() || !activity.canHandoff(shown, target)) return false
+        openChat(AgentChat(target, initialDraft = draft)) { operations.create(target, lang = lang) }
+        return true
+    }
+
     fun resume(session: AgentSessionSummary, backendId: String) {
         openChat(AgentChat(backendId, sessionId = session.id, title = session.title, cwd = session.cwd)) {
             operations.resume(backendId, session.id, cwd = session.cwd.ifEmpty { null }, lang = lang)
@@ -339,7 +347,7 @@ class AgentController(
                 if (receipt.accepted && !receipt.dropped) {
                     // A retry came from the queue. It must never clear a new composer draft.
                     if (retry != null) rememberRetry(retry)
-                    else updateChat(owner) { it.copy(acceptedCount = it.acceptedCount + 1) }
+                    else updateChat(owner) { it.copy(acceptedCount = it.acceptedCount + 1, initialDraft = "") }
                 } else {
                     notice(AgentNotice.Failed(receipt.reason.orEmpty()))
                 }
