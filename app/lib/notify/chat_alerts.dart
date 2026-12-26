@@ -743,6 +743,7 @@ class HostAlertTracker {
         fullText: preview?.fullText,
         canApprove: preview != null,
         eventId: eventId,
+        sourceSessionId: agentId,
         requestToken: scope.requestToken,
       );
       _requestAlerts[eventId] = alert;
@@ -819,6 +820,9 @@ class HostAlertTracker {
       turnEndKind: outcome.reason.kind,
       cancelCause: outcome.reason.cancelCause,
       reply: _clipSnippet(reply, 200),
+      endSeq: outcome.seq,
+      turn: outcome.turn,
+      sourceSessionId: sessionId,
     );
     if (!current()) return;
     onAlert(alert);

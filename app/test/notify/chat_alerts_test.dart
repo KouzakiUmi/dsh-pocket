@@ -110,6 +110,7 @@ void main() {
       source.emit(approval('e1', 'sub1', tool: 'write'));
       await settle();
       expect(out.alerts.single.sessionId, 's1');
+      expect(out.alerts.single.sourceSessionId, 'sub1');
       expect(out.alerts.single.title, '修复登录按钮');
       expect(out.alerts.single.text, '等你确认：写入文件');
       source.emit(const HostRequestCancelledEvent('e1'));
@@ -138,7 +139,13 @@ void main() {
 
   group('turn ends', () {
     test('running → idle reads the outcome and alerts once per turn', () async {
-      source.outcomes['s1'] = outcome(18, 'completed', reply: '## 好了\n\n登录按钮已改成 **防抖**。', title: '修复登录按钮');
+      source.outcomes['s1'] = TurnOutcome(
+        seq: 18,
+        turn: 3,
+        reason: const TurnEndReason('completed'),
+        reply: '## 好了\n\n登录按钮已改成 **防抖**。',
+        title: '修复登录按钮',
+      );
       start();
       source.emit(const SessionStatusEvent('s1', true));
       source.emit(const SessionStatusEvent('s1', false));
@@ -147,6 +154,9 @@ void main() {
       final alert = out.alerts.single;
       expect(alert.kind, AlertKind.done);
       expect(alert.key, turnKey);
+      expect(alert.endSeq, 18);
+      expect(alert.turn, 3);
+      expect(alert.sourceSessionId, 's1');
       expect(alert.text, '已完成 · 好了 登录按钮已改成 防抖。');
 
       // A repeated idle edge reporting the same turn/end: deduped by seq.
