@@ -1,6 +1,8 @@
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.util.Properties
+import java.security.MessageDigest
+import java.util.zip.ZipFile
 
 plugins {
     id("com.android.application")
@@ -8,6 +10,70 @@ plugins {
 }
 
 val nativeCheck = providers.gradleProperty("nativeCheck").orNull == "true"
+
+// Official Apache-2.0 Kotlin binding for the optional bilingual call captions. The Maven
+// ORT dependency below is shared with SpeechGates. Do not package the AAR's second runtime,
+// unused C / C++ wrappers or 32-bit ABIs. Models are user downloads, never build inputs.
+repositories {
+    exclusiveContent {
+        forRepository {
+            ivy {
+                name = "SherpaSpeechRelease"
+                url = uri("https://github.com/k2-fsa/sherpa-onnx/releases/download")
+                patternLayout { artifact("v[revision]/[artifact]-[revision].[ext]") }
+                metadataSources { artifact() }
+            }
+        }
+        filter { includeModule("com.k2fsa.speech", "sherpa-onnx") }
+    }
+}
+val speechArchive = configurations.create("speechArchive") {
+    isCanBeConsumed = false
+    isTransitive = false
+}
+
+abstract class PrepareSpeechBindings : DefaultTask() {
+    @get:InputFile abstract val archive: RegularFileProperty
+    @get:OutputFile abstract val classes: RegularFileProperty
+    @get:OutputDirectory abstract val nativeLibs: DirectoryProperty
+
+    @TaskAction
+    fun unpack() {
+        val file = archive.get().asFile
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val chunk = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(chunk)
+                if (read < 0) break
+                digest.update(chunk, 0, read)
+            }
+        }
+        val sha256 = digest.digest().joinToString("") { "%02x".format(it) }
+        check(sha256 == "03f9c4df965f21c71269365a7951a7f23b5696fddd093fa318c80d65550ab780") {
+            "Unexpected sherpa-onnx 1.13.4 Android release digest"
+        }
+        ZipFile(file).use { zip ->
+            fun extract(name: String, destination: File) {
+                val entry = checkNotNull(zip.getEntry(name))
+                destination.parentFile.mkdirs()
+                zip.getInputStream(entry).use { source ->
+                    destination.outputStream().use { output -> source.copyTo(output) }
+                }
+            }
+            extract("classes.jar", classes.get().asFile)
+            for (abi in listOf("arm64-v8a", "x86_64")) {
+                val name = "$abi/libsherpa-onnx-jni.so"
+                extract("jni/$name", nativeLibs.get().asFile.resolve(name))
+            }
+        }
+    }
+}
+val prepareSpeech = tasks.register<PrepareSpeechBindings>("prepareSpeechBindings") {
+    archive.set(layout.file(speechArchive.elements.map { it.single().asFile }))
+    classes.set(layout.buildDirectory.file("generated/speech/sherpa-onnx-1.13.4.jar"))
+    nativeLibs.set(layout.buildDirectory.dir("generated/speech/jniLibs"))
+}
 val rootRelease = providers.environmentVariable("DSH_ROOT_RELEASE").orNull == "1"
 val rootKeyProperties = if (rootRelease) providers.environmentVariable("DSH_ROOT_KEY_PROPERTIES").orNull else null
 val keyPropsFile = rootProject.file(rootKeyProperties ?: "key.properties")
@@ -177,6 +243,7 @@ android {
             // Ignore old generated Java registrants left by a previous SDK checkout.
             java.setSrcDirs(listOf("src/main/kotlin"))
             assets.srcDir(guestAssets)
+            jniLibs.srcDir(prepareSpeech.flatMap { it.nativeLibs })
             jniLibs.srcDir(File(tawcrootOut, "jniLibs"))
         }
         // Share runtime channel fixtures with Flutter without bundling them in the APK.
@@ -196,7 +263,6 @@ android {
         // nativeLibraryDir so they can be executed.
         jniLibs {
             useLegacyPackaging = true
-            pickFirsts += "**/libonnxruntime.so"
             // Keep the Termux binaries byte-identical to runtime/out (their hashes are in the manifest).
             keepDebugSymbols += listOf("**/libproot.so", "**/libproot-loader.so", "**/libtalloc.so", "**/libandroid-shmem.so", "**/libtawcroot.so")
         }
@@ -260,7 +326,7 @@ kotlin {
     }
 }
 
-tasks.named("preBuild") { dependsOn(prepareGuestAssets) }
+tasks.named("preBuild") { dependsOn(prepareGuestAssets, prepareSpeech) }
 
 // bcpkix asks for [1.81,1.82) of these, which takes a version listing from Maven Central on
 // every fresh build and fails the build when that one request does.
@@ -281,6 +347,8 @@ dependencies {
     implementation(project(":core-qr"))
     implementation(project(":feature-shell"))
     implementation(project(":feature-settings"))
+    add(speechArchive.name, "com.k2fsa.speech:sherpa-onnx:1.13.4@aar")
+    implementation(files(prepareSpeech.flatMap { it.classes }).builtBy(prepareSpeech))
     // MIT. 1.27.0 exactly: sherpa-onnx 1.13.4 (pubspec.yaml) links ORT 1.27.0's symbols.
     // 1.23.2 crashed on Snapdragon 8 Elite with Android 16 (SME, onnxruntime#27884).
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.27.0")
