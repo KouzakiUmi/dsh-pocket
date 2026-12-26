@@ -67,6 +67,8 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         val drafts = SessionDrafts()
         val approvalAttempts = ApprovalAttempts()
         val drawer = ChatHomeShellState()
+        // Private to this login. Never serialize a member key as a route or an Intent.
+        var memberChat: String? = null
     }
 
     private var host by mutableStateOf<Host?>(null)
@@ -78,6 +80,15 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     val carrier: DshCarrier? get() = host?.carrier
     val drawer get() = host?.drawer
     val chatView get() = host?.view
+    fun setMemberChat(source: DshCarrier, key: String?): Boolean {
+        val owner = host?.takeIf { it.carrier === source } ?: return false
+        if (key != null && key.isBlank()) return false
+        owner.memberChat = key
+        return true
+    }
+
+    fun memberChat(source: DshCarrier): String? = host?.takeIf { it.carrier === source }?.memberChat
+
     private var requestedSession: String? = null
     private var inbox: ShellInbox? = null
     private var shortcutStrings: L10n? = null

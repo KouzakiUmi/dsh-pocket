@@ -212,6 +212,7 @@ internal fun NativeConversations(
                     onSettings()
                 },
             ) { route ->
+                if (route == AgentRoutePage) model.setMemberChat(carrier, null)
                 routeLeaving = true
                 model.foreground(false, keepSession = false)
                 nav.navigate(route) { launchSingleTop = true }
@@ -222,7 +223,12 @@ internal fun NativeConversations(
                 value = withContext(Dispatchers.IO) { availability.disabledBackends() }
             }
             val hidden = disabled
-            if (hidden == null) LinearProgressIndicator() else AgentRoute(carrier, strings, back, hidden)
+            if (hidden == null) LinearProgressIndicator() else {
+                val member = model.memberChat(carrier)
+                AgentRoute(carrier, strings, back, hidden, initialSessionKey = member, onInitialSessionHandled = {
+                    if (model.memberChat(carrier) == member) model.setMemberChat(carrier, null)
+                })
+            }
         }
         composable<PluginSettingsPage> { PluginSettings(carrier, strings, back) }
         composable<McpSettingsPage> { McpSettings(carrier, strings, back) }
@@ -258,13 +264,20 @@ internal fun NativeConversations(
             if (selected != null) WorkspaceBrowser(carrier, selected.id, strings, back)
             else LaunchedEffect(Unit) { back() }
         }
-        composable<RoomsRoute> {
+        composable<RoomsRoute> { source ->
             val disabled by produceState<Set<String>?>(null, availability) {
                 value = withContext(Dispatchers.IO) { availability.disabledBackends() }
             }
             val hidden = disabled
             if (hidden == null) LinearProgressIndicator()
-            else HiveRoute(carrier, strings, back, disabledLocally = hidden)
+            else HiveRoute(
+                carrier, strings, back, disabledLocally = hidden,
+                onOpenMemberChat = { member ->
+                    if (nav.currentBackStackEntry === source && model.setMemberChat(carrier, member.key)) {
+                        nav.navigate(AgentRoutePage) { launchSingleTop = true }
+                    }
+                },
+            )
         }
         composable<LibraryRoute> {
             SessionLibrary(carrier, strings, back, { id ->
