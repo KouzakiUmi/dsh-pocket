@@ -39,7 +39,9 @@ internal class VoiceCallServices(private val session: VoiceSession, private val 
     }
 
     private suspend fun engine(mode: String): CallInput? {
-        val host = session.localCarrier ?: session.remoteCarrier?.takeIf { mode == "engine" && it.kind == "remote-relay" }
+        val host = session.localCarrier ?: session.remoteCarrier?.takeIf {
+            mode == "engine" && it.kind == "remote-relay" && voiceSelection.allows(it)
+        }
             ?: return null
         val relay = host === session.remoteCarrier
         val catalog = host.voiceCatalog(relay)
@@ -52,12 +54,14 @@ internal class VoiceCallServices(private val session: VoiceSession, private val 
         return CallInput(notice) { audio ->
             check(session.current())
             if (audio.size > 44 + 32000 * catalog.seconds) throw CallUtteranceTooLong()
-            host.transcribeVoice(catalog, audio, session.current)
+            host.transcribeVoice(catalog, audio) { session.current() && (!relay || voiceSelection.allows(host)) }
         }
     }
 
     suspend fun input(): CallInput? {
-        val mode = withContext(Dispatchers.IO) { session.prefs.string(INPUT_KEY) ?: "auto" }
+        val mode = withContext(Dispatchers.IO) {
+            voiceSelection.resolve(session.prefs.string(INPUT_KEY), session.remoteCarrier)
+        }
         for (candidate in callRecognizerOrder(mode)) {
             if (!session.current()) return null
             try {

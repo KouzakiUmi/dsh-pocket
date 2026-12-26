@@ -92,7 +92,7 @@ fun VoiceSettings(
             val saved = withContext(Dispatchers.IO) {
                 Triple(prefs.string(INPUT_KEY) ?: "auto", prefs.string(OUTPUT_KEY), CallChoices.parse(prefs.string(CALL_KEY)))
             }
-            mode = saved.first
+            mode = voiceSelection.resolve(saved.first, remoteCarrier)
             source = voiceSource(saved.second)
             deepVoice = deepSeekVoice(saved.second)
             choices = saved.third
@@ -209,7 +209,15 @@ fun VoiceSettings(
                                 else -> voiceModeAutoHint
                             }
                             VoiceChoice(title, detail, choice == mode, enabled && (choice != "engine" || catalog?.usable == true)) {
-                                save { check(prefs.putString(INPUT_KEY, choice)) }
+                                if (choice == "engine" && relay) {
+                                    if (owns()) {
+                                        voiceSelection.select(host)
+                                        mode = choice
+                                    }
+                                } else save {
+                                    check(prefs.putString(INPUT_KEY, choice))
+                                    if (owns()) voiceSelection.select(null)
+                                }
                             }
                         }
                         DshSettingsRow(voiceModeCloud, subtitle = voiceCloudFooter,
@@ -290,7 +298,10 @@ fun VoiceSettings(
         cloudEditor = false
         save {
             profiles.save(profile, key)
-            if (profile.input) check(prefs.putString(INPUT_KEY, "cloud"))
+            if (profile.input) {
+                check(prefs.putString(INPUT_KEY, "cloud"))
+                if (owns()) voiceSelection.select(null)
+            }
             else check(prefs.putString(OUTPUT_KEY, editVoiceField(prefs.string(OUTPUT_KEY), "source", JsonPrimitive("openai"))))
         }
     }

@@ -146,7 +146,6 @@ class VoiceSession internal constructor(
         private set
     var level by mutableFloatStateOf(0f)
         private set
-    internal var reviewed by mutableStateOf<String?>(null)
     internal var error by mutableStateOf<String?>(null)
         private set
     internal var requestPermission: (() -> Unit)? = null
@@ -154,7 +153,6 @@ class VoiceSession internal constructor(
     private var waitingForPermission = false
     private var grantedWhilePaused = false
     private var hold = false
-    private var review = false
     private var generation = 0L
     private var input: Job? = null
     private var output: Job? = null
@@ -199,17 +197,12 @@ class VoiceSession internal constructor(
         } else if (foreground) begin() else grantedWhilePaused = true
     }
 
-    fun start(hold: Boolean) = startInput(hold, false)
-    internal fun dictateForReview() = startInput(false, true)
-
-    private fun startInput(held: Boolean, forReview: Boolean) {
+    fun start(hold: Boolean) {
         if (!active() || phase != VoicePhase.Idle || waitingForPermission) return
         stopReading()
         error = null
-        if (!forReview) reviewed = null
         phase = VoicePhase.Starting
-        review = forReview
-        hold = held
+        this.hold = hold
         if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             begin()
             return
@@ -224,14 +217,30 @@ class VoiceSession internal constructor(
         }
     }
 
-    private fun begin() {
+    private fun begin(fallback: Boolean = false) {
         val ticket = ++generation
         input = scope.launch {
             var failure = strings.voiceSettingsFailed
             try {
-                val mode = withContext(Dispatchers.IO) { prefs.string(INPUT_KEY) ?: "auto" }
+                val saved = withContext(Dispatchers.IO) { voiceSelection.resolve(prefs.string(INPUT_KEY), remoteCarrier) }
                 if (!active()) return@launch
+                if (saved == "unselected") {
+                    report(strings.voiceRemoteNotReady)
+                    return@launch
+                }
+                val mode = when {
+                    fallback && saved != "auto" -> return@launch
+                    fallback -> "engine"
+                    saved == "auto" && platform != null &&
+                        (account?.available() == true || profiles.deepSeekKey() != null) -> "deepseek"
+                    else -> saved
+                }
+                if (!active() || ticket != generation) return@launch
                 val relay = mode == "engine" && localCarrier == null && remoteCarrier != null
+                if (relay && !voiceSelection.allows(remoteCarrier)) {
+                    report(strings.voiceRemoteNotReady)
+                    return@launch
+                }
                 val host = if (relay) remoteCarrier else localCarrier
                 val direct = mode == "deepseek" || mode == "cloud"
                 val profile = if (mode == "cloud") profiles.service(input = true) else null
@@ -274,7 +283,10 @@ class VoiceSession internal constructor(
                     val audio = try {
                         platform.capture(catalog?.seconds ?: if (mode == "deepseek") 118 else 120, finish, ready = {
                             scope.launch {
-                                if (ticket == generation && phase == VoicePhase.Starting) phase = VoicePhase.Listening
+                                if (ticket == generation && phase == VoicePhase.Starting) {
+                                    phase = VoicePhase.Listening
+                                    if (fallback) onError(strings.voiceFallbackStarted)
+                                }
                             }
                         }, level = { value ->
                             scope.launch { if (ticket == generation && phase == VoicePhase.Listening) level = value }
@@ -284,7 +296,8 @@ class VoiceSession internal constructor(
                         if (stopSignal === finish) stopSignal = null
                     }
                     ensureActive()
-                    if (audio == null || !active() || ticket != generation) {
+                    if (audio == null || audio.size < 44 + 9600 || !active() || ticket != generation) {
+                        audio?.fill(0)
                         if (ticket == generation) report(strings.speechNotHeard)
                         return@launch
                     }
@@ -302,7 +315,9 @@ class VoiceSession internal constructor(
                                 val type = if (provider.cloud) strings.voiceRemoteCloud else strings.commonRemoteHost
                                 confirm(strings.remotePathRelay, "${strings.voiceRemoteHint}\n\n$type · ${provider.name}")
                             }
-                            checkNotNull(host).transcribeVoice(catalog, audio, ::active)
+                            checkNotNull(host).transcribeVoice(catalog, audio) {
+                                active() && ticket == generation && (!relay || voiceSelection.allows(remoteCarrier))
+                            }
                         }
                     } finally { audio.fill(0) }
                 } else {
@@ -312,14 +327,22 @@ class VoiceSession internal constructor(
                             report(strings.speechListenFailed)
                             return@launch
                         }
-                        recognize(ticket, preferDevice = mode == "auto")
+                        try {
+                            recognize(ticket, preferDevice = mode == "auto")
+                        } catch (problem: RecognitionFailed) {
+                            if (localCarrier == null || platform == null || !active() || ticket != generation ||
+                                !retryWithVoiceModel(mode, problem.code, phase == VoicePhase.Listening, partial)) throw problem
+                            phase = VoicePhase.Starting
+                            finalTimeout?.cancel()
+                            begin(fallback = true)
+                            return@launch
+                        }
                     } finally {
                         lease?.close()
                     }
                 }
                 if (!active() || ticket != generation) return@launch
                 if (text.isBlank()) report(strings.speechNotHeard)
-                else if (review) reviewed = listOfNotNull(reviewed?.trim()?.takeIf { it.isNotEmpty() }, text).joinToString(" ")
                 else onDraft(text)
             } catch (_: TimeoutCancellationException) {
                 if (ticket == generation) report(strings.voiceErrorSpeechTimeout)
@@ -336,7 +359,6 @@ class VoiceSession internal constructor(
     }
 
     private suspend fun recognize(ticket: Long, preferDevice: Boolean): String {
-        val pause = if (review) withContext(Dispatchers.IO) { callPause(prefs.string(CALL_KEY)) } else null
         val service = if (preferDevice && Build.VERSION.SDK_INT >= 31 &&
             SpeechRecognizer.isOnDeviceRecognitionAvailable(app)) {
             SpeechRecognizer.createOnDeviceSpeechRecognizer(app)
@@ -353,8 +375,6 @@ class VoiceSession internal constructor(
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, app.packageName)
-            if (pause != null) putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
-                when (pause) { "quick" -> 700L; "patient" -> 1600L; else -> 1000L })
         }
         try {
             service.setRecognitionListener(object : RecognitionListener {
@@ -436,15 +456,6 @@ class VoiceSession internal constructor(
         generation++
         input?.cancel()
         clearInput()
-        reviewed = null
-    }
-
-    internal fun confirmReview() {
-        val text = reviewed.orEmpty().trim()
-        if (active() && text.isNotEmpty()) {
-            reviewed = null
-            onDraft(text)
-        }
     }
 
     fun read(text: String) {

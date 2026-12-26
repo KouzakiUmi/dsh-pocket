@@ -6,6 +6,9 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatSession
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 
 /** All state changes happen on main, including callbacks from the host's recording thread.
  * The job outlives sheets and recompositions, but never the owning call route. */
@@ -136,7 +139,8 @@ internal class VoiceCallController(
             }
         }
         scope.launch {
-            voice.prefs.changes(setOf(INPUT_KEY, OUTPUT_KEY)).collectLatest {
+            val changed = voice.prefs.changes(setOf(INPUT_KEY, OUTPUT_KEY)).map { Unit }
+            merge(changed, voiceSelection.changes.drop(1).map { Unit }).collectLatest {
                 if (!live()) return@collectLatest
                 val selected = services.input() ?: return@collectLatest
                 val reader = services.output()
