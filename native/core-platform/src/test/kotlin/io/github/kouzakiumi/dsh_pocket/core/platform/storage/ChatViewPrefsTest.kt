@@ -84,6 +84,23 @@ class ChatViewPrefsTest {
         assertNull(ChatViewPrefs(store, "relay", "other").loadSelection())
     }
 
+    @Test fun switchingHostsCannotClaimOrReviveAnUnscopedDraft() {
+        val legacy = """{"s":{"t":"unfinished","at":1},"other":{"t":"private","at":2}}"""
+        store.values["chat_drafts_v1"] = legacy
+        store.values["last_session_id"] = "s"
+        assertTrue(remote.loadDrafts().isEmpty())
+        store.values["active_host"] = """{"kind":"relay","id":"mac"}"""
+        assertNull(remote.loadSelection())
+        assertTrue(remote.saveDraft("s", "remote"))
+        assertEquals(mapOf("s" to "unfinished"), local.loadDrafts())
+        assertTrue(local.saveDraft("s", ""))
+        assertTrue(local.loadDrafts().isEmpty())
+        assertEquals(mapOf("s" to "remote"), remote.loadDrafts())
+        assertFalse(remote.saveDraft("s", "x".repeat(65_537)))
+        assertTrue(remote.loadDrafts().isEmpty())
+        assertEquals(legacy, store.values["chat_drafts_v1"])
+    }
+
     @Test fun aBoundSelectionAlwaysWinsEvenIfUnreadableForeignOrExplicitlyCleared() {
         store.values["active_host"] = """{"kind":"local","id":"local"}"""
         store.values["last_session_id"] = "stale"

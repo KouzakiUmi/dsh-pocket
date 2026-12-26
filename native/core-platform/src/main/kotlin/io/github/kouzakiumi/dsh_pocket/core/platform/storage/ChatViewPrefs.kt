@@ -58,6 +58,7 @@ class ChatViewPrefs(private val store: PrefsStore, private val kind: String, pri
 
     private val workspaceKey = "workspaces.$kind.$id"
     private val owner = "$kind:$id"
+    private val draftKey = "chat_drafts_v2.$owner"
 
     fun loadWorkspace(): WorkspacePrefs = safely(WorkspacePrefs()) {
         val value = readObject(workspaceKey) ?: return@safely WorkspacePrefs()
@@ -85,6 +86,79 @@ class ChatViewPrefs(private val store: PrefsStore, private val kind: String, pri
         store.putString(workspaceKey, encoded.toString())
     }
 
+    /** Load before changing the login or selection. Only the last legacy session has a known owner. */
+    fun loadDrafts(): Map<String, String> = safely(emptyMap()) {
+        bindLegacySelection()
+        val rows = readJson(draftKey, MAX_DRAFT_RECORD) as? JSONArray ?: return@safely emptyMap()
+        if (rows.length() > MAX_DRAFTS) return@safely emptyMap()
+        buildMap {
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONArray(i) ?: continue
+                val session = row.opt(0) as? String ?: continue
+                val text = row.opt(1) as? String ?: continue
+                if (session.validDraftId() && text.isNotEmpty() && text.validDraft() && session !in this) {
+                    put(session, text)
+                }
+            }
+        }
+    }
+
+    /** Serialize with the other view writes. An empty array also records an explicit clear. */
+    fun saveDraft(sessionId: String, text: String): Boolean = safely(false) {
+        if (!sessionId.validDraftId()) return@safely false
+        val accepted = text.validDraft()
+        val drafts = loadDrafts().toMutableMap()
+        drafts.remove(sessionId)
+        if (accepted && text.isNotEmpty()) drafts[sessionId] = text
+        // An oversized replacement must not restore the old text on the next launch.
+        writeDrafts(drafts) && accepted
+    }
+
+    private fun writeDrafts(drafts: Map<String, String>): Boolean {
+        // Arrays preserve insertion order across Android and the JVM.
+        val rows = ArrayDeque<String>()
+        var room = MAX_DRAFT_RECORD - 2
+        for ((session, text) in drafts.entries.toList().asReversed()) {
+            val row = JSONArray().put(session).put(text).toString()
+            room -= row.length + 1
+            if (room < 0 || rows.size == MAX_DRAFTS) break
+            rows.addFirst(row)
+        }
+        return store.putString(draftKey, rows.joinToString(",", "[", "]"))
+    }
+
+    // rememberLogin may change active_host after this read. Bind the old ID before that happens,
+    // even if a different host logged in. A pre-existing drafts key (including []) always wins.
+    private fun bindLegacySelection() {
+        if (store.contains(SELECTION) || !store.contains(LEGACY_ID)) return
+        val previous = safely(null) { legacyView() }
+        val session = safely(null) { store.string(LEGACY_ID)?.takeIf { it.validEntry() } }
+        if (previous == null || session == null) {
+            saveSelection(null)
+            return
+        }
+        if (session.validDraftId() && !store.contains(previous.draftKey)) {
+            val text = safely(null) { legacyText(session) }
+            if (text != null && !previous.writeDrafts(mapOf(session to text))) return
+        }
+        previous.saveSelection(session)
+    }
+
+    private fun legacyText(session: String): String? {
+        val old = readJson(LEGACY_DRAFTS, MAX_DRAFT_RECORD) as? JSONObject ?: return null
+        val record = old.optJSONObject(session) ?: return null
+        val raw = record.opt("t") as? String ?: return null
+        if (record.opt("at") !is Number) return null
+        // Older Android clipboards could append picture bytes to typed text.
+        val text = if ('\u0000' in raw) {
+            raw.substringBefore('\u0000').substringBefore('\ufffd').trimEnd { it.isWhitespace() || it.isISOControl() }
+        } else raw
+        return text.takeIf { it.isNotEmpty() && it.validDraft() }
+    }
+
+    private fun String.validDraftId() = length <= 512 && validEntry()
+    private fun String.validDraft() = length <= 64 * 1024 && '\u0000' !in this
+
     fun loadSelection(): String? = safely(null) {
         // A missing, malformed or explicitly null ID in a bound record never revives a legacy ID.
         val session = if (store.contains(SELECTION)) {
@@ -111,19 +185,32 @@ class ChatViewPrefs(private val store: PrefsStore, private val kind: String, pri
         true
     }
 
-    private fun ownsLegacySelection(): Boolean {
-        // An authenticated loopback engine is never the old app-owned local host.
-        if (kind == "local" && id != "local") return false
-        if (kind !in setOf("local", "ssh", "relay", "computer")) return false
+    private fun ownsLegacySelection() = legacyView()?.owner == owner
+
+    private fun legacyView(): ChatViewPrefs? {
         // Before the host switcher existed, a local installation stored just last_session_id.
-        if (!store.contains("active_host")) return kind == "local" && id == "local"
-        val saved = readObject("active_host") ?: return false
-        return saved.opt("kind") == kind && saved.opt("id") == id
+        if (!store.contains("active_host")) return ChatViewPrefs(store, "local", "local")
+        val saved = readObject("active_host") ?: return null
+        val kind = saved.opt("kind") as? String ?: return null
+        val id = saved.opt("id") as? String ?: return null
+        // An authenticated loopback engine is never the old app-owned local host.
+        if (kind == "local" && id != "local") return null
+        if (kind !in setOf("local", "ssh", "relay", "computer") || !id.validEntry()) return null
+        return ChatViewPrefs(store, kind, id)
     }
 
-    private fun readObject(key: String): JSONObject? {
-        val input = JSONTokener(store.string(key) ?: return null)
-        val value = input.nextValue() as? JSONObject ?: return null
+    private fun readObject(key: String) = readJson(key) as? JSONObject
+
+    private fun readJson(key: String, limit: Int = Int.MAX_VALUE): Any? {
+        val raw = store.string(key) ?: return null
+        if (raw.length > limit) return null
+        val input = JSONTokener(raw)
+        val value = try {
+            input.nextValue()
+        } catch (_: StackOverflowError) {
+            // Android's recursive tokener has no nesting limit.
+            return null
+        }
         return value.takeIf { input.nextClean() == '\u0000' }
     }
 
@@ -141,6 +228,9 @@ class ChatViewPrefs(private val store: PrefsStore, private val kind: String, pri
     private companion object {
         const val SELECTION = "last_session_selection"
         const val LEGACY_ID = "last_session_id"
+        const val LEGACY_DRAFTS = "chat_drafts_v1"
+        const val MAX_DRAFTS = 30
+        const val MAX_DRAFT_RECORD = 2 * 1024 * 1024
     }
 }
 
