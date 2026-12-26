@@ -760,15 +760,14 @@ void main() {
     expect(dragStarts, 1, reason: 'vertical drag must be rejected by DrawerDragRecognizer');
   });
 
-  test('NativeActionPanelPlugin and shared engine register the native drawer list', () {
-    final plugin = File(
-      'android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeui/NativeActionPanelPlugin.kt',
-    ).readAsStringSync();
-    expect(plugin, contains('binding.register("dsh/native/session_list")'));
-    expect(plugin, contains('NativeSessionList(context, action)'));
-    final engine = File('android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/DshFlutterEngine.kt')
+  test('the Android home shell displays sessions and opens the selected conversation', () {
+    const packagePath = 'io/github/kouzakiumi/dsh_pocket';
+    final shell = File('../native/feature-shell/src/main/kotlin/$packagePath/shell/NativeConversations.kt')
         .readAsStringSync();
-    expect(engine, contains('NativeActionPanelPlugin()'));
+    expect(shell, contains('ChatHomeShell('));
+    expect(shell, contains('model.open(id)'));
+    final drawer = File('../native/feature-chat/src/main/kotlin/$packagePath/chat/ChatHomeShell.kt').readAsStringSync();
+    expect(drawer, contains('onOpenSession(session.sessionId)'));
   });
 }
 
