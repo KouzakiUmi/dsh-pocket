@@ -127,21 +127,27 @@ class ChatViewPrefs(private val store: PrefsStore, private val kind: String, pri
         return store.putString(draftKey, rows.joinToString(",", "[", "]"))
     }
 
-    // rememberLogin may change active_host after this read. Bind the old ID before that happens,
-    // even if a different host logged in. A pre-existing drafts key (including []) always wins.
+    // Read the original active_host before rememberLogin can replace it, even on another host.
     private fun bindLegacySelection() {
-        if (store.contains(SELECTION) || !store.contains(LEGACY_ID)) return
+        if (!migrateLegacyDraft() || store.contains(SELECTION) || !store.contains(LEGACY_ID)) return
         val previous = safely(null) { legacyView() }
-        val session = safely(null) { store.string(LEGACY_ID)?.takeIf { it.validEntry() } }
-        if (previous == null || session == null) {
-            saveSelection(null)
-            return
-        }
-        if (session.validDraftId() && !store.contains(previous.draftKey)) {
+        val session = previous?.loadSelection()
+        if (previous == null || session == null) saveSelection(null) else previous.saveSelection(session)
+    }
+
+    // Flutter keyed drafts by session alone. Only the last selection can establish ownership.
+    // Retire the source globally, even on a mismatch, so later selections cannot claim it.
+    private fun migrateLegacyDraft(): Boolean {
+        if (!draftMigrationPending(store)) return true
+        val previous = safely(null) { legacyView() }
+        val session = previous?.loadSelection()
+        if (previous != null && session != null && session != "new" && session.validDraftId() &&
+            !store.contains(previous.draftKey)
+        ) {
             val text = safely(null) { legacyText(session) }
-            if (text != null && !previous.writeDrafts(mapOf(session to text))) return
+            if (text != null && !previous.writeDrafts(mapOf(session to text))) return false
         }
-        previous.saveSelection(session)
+        return store.putString(DRAFTS_CHECKED, "1")
     }
 
     private fun legacyText(session: String): String? {
@@ -177,6 +183,7 @@ class ChatViewPrefs(private val store: PrefsStore, private val kind: String, pri
         expected == null || loadSelection() != expected || saveSelection(null)
 
     fun saveSelection(sessionId: String?): Boolean = safely(false) {
+        if (!migrateLegacyDraft()) return@safely false
         val record = JSONObject().put("host", owner)
             .put("sessionId", sessionId?.takeIf { it.validEntry() } ?: JSONObject.NULL)
         if (!store.putString(SELECTION, record.toString())) return@safely false
@@ -225,12 +232,19 @@ class ChatViewPrefs(private val store: PrefsStore, private val kind: String, pri
         fallback
     }
 
-    private companion object {
-        const val SELECTION = "last_session_selection"
-        const val LEGACY_ID = "last_session_id"
-        const val LEGACY_DRAFTS = "chat_drafts_v1"
-        const val MAX_DRAFTS = 30
-        const val MAX_DRAFT_RECORD = 2 * 1024 * 1024
+    companion object {
+        private const val SELECTION = "last_session_selection"
+        private const val LEGACY_ID = "last_session_id"
+        private const val LEGACY_DRAFTS = "chat_drafts_v1"
+        private const val MAX_DRAFTS = 30
+        private const val MAX_DRAFT_RECORD = 2 * 1024 * 1024
+        private const val DRAFTS_CHECKED = "chat_drafts_v1_checked"
+
+        private fun draftMigrationPending(store: PrefsStore) =
+            store.contains(LEGACY_DRAFTS) && !store.contains(DRAFTS_CHECKED)
+
+        fun canReplaceActiveHost(store: PrefsStore): Boolean =
+            !draftMigrationPending(store) && (!store.contains(LEGACY_ID) || store.contains(SELECTION))
     }
 }
 
