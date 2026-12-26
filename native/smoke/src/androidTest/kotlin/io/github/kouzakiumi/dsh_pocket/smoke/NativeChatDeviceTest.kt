@@ -41,7 +41,11 @@ class NativeChatDeviceTest {
     private val decisions = LinkedBlockingQueue<JSONObject>()
     private val decisionCount = AtomicInteger()
 
-    private fun withMainChat(expectedConnections: Int, exercise: () -> Unit) {
+    private fun withMainChat(
+        expectedConnections: Int,
+        refuseFirstDecision: Boolean = false,
+        exercise: () -> Unit,
+    ) {
         val app = compose.activity.application
         check(app.packageName == "io.github.kouzakiumi.dsh_pocket.smoke")
         val prefs = app.getSharedPreferences("FlutterSharedPreferences", 0)
@@ -101,7 +105,7 @@ class NativeChatDeviceTest {
                             val args = rpc.getJSONObject("payload").getJSONObject("args")
                             val first = decisionCount.incrementAndGet() == 1
                             decisions.add(args)
-                            if (first) {
+                            if (refuseFirstDecision && first) {
                                 val refusal = JSONObject().put("ok", false)
                                     .put("error", JSONObject().put("code", "refused"))
                                 return MockResponse().setBody(JSONObject().put("type", "server-response")
@@ -147,7 +151,32 @@ class NativeChatDeviceTest {
             assertEquals(expectedConnections, follows.get())
             assertEquals(expectedConnections, events.get())
             assertTrue(prompts.isEmpty())
+            assertTrue(decisions.isEmpty())
+            assertTrue(claims.isEmpty())
+            assertTrue(replies.isEmpty())
         }
+    }
+
+    private fun enableAutoApprove() {
+        node("chat-auto-approve").performClick()
+        node("dsh_hold_confirm_button").performSemanticsAction(SemanticsActions.OnLongClick)
+        node("chat-auto-approve").assertIsOn()
+    }
+
+    private fun sendApproval(stream: Pair<WebSocket, String>, id: String, command: String = "echo $id") {
+        val event = JSONObject().put("type", "waterfall").put("agentId", "main")
+            .put("eventId", id).put("event", "approval/request")
+            .put("request", JSONObject().put("toolName", "bash").put("command", command))
+        assertTrue(stream.first.send(JSONObject().put("type", "item").put("streamId", stream.second)
+            .put("value", event).toString()))
+    }
+
+    private fun assertDecision(connection: Int, event: String, value: String) {
+        val args = checkNotNull(decisions.poll(10, TimeUnit.SECONDS))
+        assertEquals("device-test-$connection", args.getString("clientId"))
+        assertEquals(event, args.getString("eventId"))
+        assertEquals("result", args.getJSONObject("outcome").getString("kind"))
+        assertEquals(value, args.getJSONObject("outcome").getString("value"))
     }
 
     @Test fun loginAndSelectOneMainSessionThenSubmitExactlyOnce() = withMainChat(1) {
@@ -211,44 +240,104 @@ class NativeChatDeviceTest {
         assertTrue(claims.isEmpty())
     }
 
-    @Test fun refusedAutoApprovalStaysManualWhenTheHostRedeliversAfterResume() = withMainChat(2) {
-        fun approval(stream: Pair<WebSocket, String>, id: String) {
-            val event = JSONObject().put("type", "waterfall").put("agentId", "main")
-                .put("eventId", id).put("event", "approval/request")
-                .put("request", JSONObject().put("toolName", "bash"))
-            assertTrue(stream.first.send(JSONObject().put("type", "item").put("streamId", stream.second)
-                .put("value", event).toString()))
-        }
-        fun decision(connection: Int, event: String, value: String) {
-            val args = checkNotNull(decisions.poll(10, TimeUnit.SECONDS))
-            assertEquals("device-test-$connection", args.getString("clientId"))
-            assertEquals(event, args.getString("eventId"))
-            assertEquals(value, args.getJSONObject("outcome").getString("value"))
-        }
-
+    @Test fun refusedAutoApprovalStaysManualWhenTheHostRedeliversAfterResume() = withMainChat(
+        expectedConnections = 2,
+        refuseFirstDecision = true,
+    ) {
         val original = checkNotNull(eventStreams.poll(10, TimeUnit.SECONDS))
-        node("chat-auto-approve").performClick()
-        node("dsh_hold_confirm_button").performSemanticsAction(SemanticsActions.OnLongClick)
-        node("chat-auto-approve").assertIsOn()
-        approval(original, "refused")
-        decision(1, "refused", "allowed-once")
+        enableAutoApprove()
+        sendApproval(original, "refused", "echo refused")
+        assertDecision(1, "refused", "allowed-once")
         node("chat-status-banner").assertExists()
         node("chat_request_reject").performScrollTo().performClick()
-        decision(1, "refused", "rejected")
+        assertDecision(1, "refused", "rejected")
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasTestTag("chat_request_approval_card")).fetchSemanticsNodes().isEmpty()
+        }
+        compose.onNodeWithTag("chat-status-banner").assertDoesNotExist()
 
         compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
         compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         val resumed = checkNotNull(eventStreams.poll(10, TimeUnit.SECONDS))
         node("chat-auto-approve").assertIsOn()
-        approval(resumed, "refused")
-        approval(resumed, "fresh")
-        decision(2, "fresh", "allowed-once")
+        sendApproval(resumed, "refused", "echo refused")
+        sendApproval(resumed, "fresh", "echo fresh")
+        assertDecision(2, "fresh", "allowed-once")
         compose.waitUntil(10_000) {
             compose.onAllNodes(hasTestTag("chat_request_approval_card")).fetchSemanticsNodes().size == 1
         }
+        compose.onNodeWithText("echo refused", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("echo fresh", substring = true).assertDoesNotExist()
+        compose.onNodeWithTag("chat-status-banner").assertDoesNotExist()
         node("chat_request_reject").performScrollTo().performClick()
-        decision(2, "refused", "rejected")
+        assertDecision(2, "refused", "rejected")
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasTestTag("chat_request_approval_card")).fetchSemanticsNodes().isEmpty()
+        }
         assertEquals(4, decisionCount.get())
         assertTrue(decisions.isEmpty())
     }
+
+    @Test fun timedQuestionStaysManualWithAutoApproveOnAndDisablingAutoApproveRequiresManualApproval() =
+        withMainChat(expectedConnections = 1, refuseFirstDecision = false) {
+            val stream = checkNotNull(eventStreams.poll(10, TimeUnit.SECONDS))
+            enableAutoApprove()
+
+            val timedQuestion = JSONObject().put("type", "waterfall")
+                .put("eventId", "timed-under-grant")
+                .put("agentId", "main")
+                .put("event", "user-questions/request")
+                .put("request", JSONObject()
+                    .put("questions", JSONArray().put(JSONObject()
+                        .put("id", "q1")
+                        .put("question", "Pick one?")
+                        .put("options", JSONArray()
+                            .put(JSONObject().put("label", "Alpha"))
+                            .put(JSONObject().put("label", "Beta")))))
+                    .put("wait", JSONObject().put("timed", true).put("callId", "wait-under-grant")))
+            assertTrue(stream.first.send(JSONObject().put("type", "item")
+                .put("streamId", stream.second).put("value", timedQuestion).toString()))
+
+            node("chat_request_question_countdown").assertExists()
+            compose.onNodeWithTag("chat_request_question_pause").assertDoesNotExist()
+            val claim = checkNotNull(claims.poll(10, TimeUnit.SECONDS))
+            val claimArgs = claim.getJSONObject("payload").getJSONObject("args")
+            assertEquals("main", claimArgs.getString("agentId"))
+            assertEquals("wait-under-grant", claimArgs.getString("callId"))
+            assertEquals(0, decisionCount.get())
+            assertTrue(decisions.isEmpty())
+
+            node("chat_question_0_option_0").performScrollTo().performClick()
+            node("chat_request_question_submit").performScrollTo().assertIsEnabled().performClick()
+            val answerArgs = checkNotNull(decisions.poll(10, TimeUnit.SECONDS))
+            assertEquals("device-test-1", answerArgs.getString("clientId"))
+            assertEquals("timed-under-grant", answerArgs.getString("eventId"))
+            val answerOutcome = answerArgs.getJSONObject("outcome")
+            assertEquals("result", answerOutcome.getString("kind"))
+            val firstAnswer = answerOutcome.getJSONObject("value").getJSONArray("answers").getJSONObject(0)
+            assertEquals("q1", firstAnswer.getString("id"))
+            assertEquals("Alpha", firstAnswer.getJSONArray("selected").getString(0))
+            compose.waitUntil(10_000) {
+                cancels.contains(claim.getString("streamId")) &&
+                    compose.onAllNodes(hasTestTag("chat_request_question_card")).fetchSemanticsNodes().isEmpty()
+            }
+
+            node("chat-auto-approve").performClick()
+            node("chat-auto-approve").assertIsOff()
+            sendApproval(stream, "manual-after-off", "echo manual")
+            node("chat_request_approval_card").assertExists()
+            compose.onNodeWithText("echo manual", substring = true).performScrollTo().assertIsDisplayed()
+            compose.waitForIdle()
+            assertEquals(1, decisionCount.get())
+            assertTrue(decisions.isEmpty())
+            node("chat_request_reject").performScrollTo().performClick()
+            assertDecision(1, "manual-after-off", "rejected")
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasTestTag("chat_request_approval_card")).fetchSemanticsNodes().isEmpty()
+            }
+            compose.onNodeWithTag("chat-status-banner").assertDoesNotExist()
+            assertEquals(2, decisionCount.get())
+            assertTrue(decisions.isEmpty())
+            assertTrue(claims.isEmpty())
+        }
 }
