@@ -49,8 +49,6 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -66,12 +64,14 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import coil3.compose.AsyncImage
 import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeSyntaxColors
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatImage
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCopied
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCopy
 import kotlinx.coroutines.Dispatchers
@@ -99,7 +99,7 @@ data class ChatMarkdownLabels(
             wrap: String = "",
             unwrap: String = "",
             formula: String = "",
-            imageFallback: String = "",
+            imageFallback: String = l10n.chatImage,
             alertTitles: Map<MarkdownAlertKind, String> = emptyMap(),
         ): ChatMarkdownLabels = ChatMarkdownLabels(
             copy = l10n.commonCopy,
@@ -368,6 +368,7 @@ private fun MarkdownBlockList(
                         url = block.url,
                         safe = block.safe,
                         fallbackLabel = labels.imageFallback,
+                        onLink = onLink,
                         onImage = onImage,
                     )
                 }
@@ -814,66 +815,65 @@ private fun MarkdownImageBlock(
     url: String,
     safe: Boolean,
     fallbackLabel: String,
+    onLink: (String) -> Unit,
     onImage: (String) -> Unit,
 ) {
     val style = DshThemeTokens.style
     val colors = DshThemeTokens.colors
-    val description = alt.ifBlank { fallbackLabel }.ifEmpty { null }
-    if (!safe) {
+    val description = alt.ifBlank { fallbackLabel }
+    val link = safe && !url.startsWith("data:", ignoreCase = true)
+    if (!safe || link) {
         Surface(
-            modifier = Modifier.fillMaxWidth().testTag("markdown_image_blocked"),
+            modifier = Modifier.fillMaxWidth().then(
+                if (link) Modifier.testTag("markdown_image_link").clickable { onLink(url) }
+                else Modifier.testTag("markdown_image_blocked"),
+            ),
             shape = DshShapeTokens.radiusMd,
             color = colors.codeWellBg,
             border = BorderStroke(style.borderWidth, colors.codeWellBorder),
             tonalElevation = 0.dp,
         ) {
             Text(
-                text = description.orEmpty(),
-                style = MaterialTheme.typography.bodySmall.copy(color = colors.textTertiary),
+                text = if (link) alt.ifBlank { url } else description,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (link) style.link ?: MaterialTheme.colorScheme.primary else colors.textTertiary,
+                textDecoration = if (link) TextDecoration.Underline else null,
                 modifier = Modifier.padding(DshSpace.md),
             )
         }
         return
     }
 
-    val model by produceState<Any?>(initialValue = if (url.startsWith("data:", ignoreCase = true)) null else url, url) {
-        value = if (url.startsWith("data:", ignoreCase = true)) {
-            withContext(Dispatchers.Default) { decodeDataImageBytes(url) }
-        } else {
-            url
+    // A streaming replacement must not inherit the previous image or its open preview.
+    key(url) {
+        val bytes by produceState<ByteArray?>(null) {
+            value = withContext(Dispatchers.Default) { decodeDataImageBytes(url) }
         }
-    }
-
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("markdown_image")
-            .clickable { onImage(url) }
-            .semantics {
-                if (description != null) contentDescription = description
-            },
-        shape = DshShapeTokens.radiusMd,
-        color = colors.codeWellBg,
-        border = BorderStroke(style.borderWidth, colors.codeWellBorder),
-        tonalElevation = 0.dp,
-    ) {
-        if (model != null) {
-            AsyncImage(
-                model = model,
-                contentDescription = description,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 64.dp, max = 360.dp),
-            )
-        } else {
-            Box(
-                modifier = Modifier.fillMaxWidth().height(96.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = description.orEmpty(),
-                    style = MaterialTheme.typography.bodySmall.copy(color = colors.textTertiary),
+        val image = bytes
+        if (image == null) {
+            Text(description, color = colors.textTertiary, modifier = Modifier.padding(DshSpace.md))
+            return@key
+        }
+        var preview by remember { mutableStateOf(false) }
+        AsyncImage(
+            model = image,
+            contentDescription = description,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp, max = 360.dp)
+                .clip(DshShapeTokens.radiusMd)
+                .testTag("markdown_image")
+                .clickable {
+                    preview = true
+                    onImage(url)
+                },
+        )
+        if (preview) {
+            Dialog(onDismissRequest = { preview = false }) {
+                AsyncImage(
+                    model = image,
+                    contentDescription = description,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxWidth().clickable { preview = false },
                 )
             }
         }
