@@ -1,28 +1,29 @@
-# Android 正式宿主的后台限网记录与引擎重启
+# 正式 Android 宿主在前台服务存活期间重启引擎
 
-本轮从本地 `main` 的 `007704e1` 接续，功能和回归已合入本地 `main`，集成提交为 `20eb4283`，空白会话与重启回归补强为 `87de6b99`。远端 `origin/main` 和正式版 2.3.23 仍为 `8245d304`。未推送、发布或安装。上轮已写好但未提交的交接和核对表原样保存在 `bc53eb1b`，可用 `git show bc53eb1b:HANDOFF.md` 查看。
+本轮从 `7807df51` 接续。网络回调重构和回归已合入本地 `main`，代码及测试落点为 `2c7e5088`。远端 `origin/main` 和正式版 2.3.23 仍为 `8245d304`。未推送、发布或安装。版本号和发布说明保持不变。
 
-## 当前行为
+## 已改文件与运行路径
 
-- 正式 Android 宿主的网络回调属于一次引擎运行和一次系统注册。限网解除后保留本次开始时间，方便回前台判断。手动停止、重置、退出或重启会撤回旧记录。即使前台服务没有重建，下一次运行也要重新注册。旧回调不能修改新记录或刷新新引擎的 DNS。
-- [主界面](app/lib/ui/shell/home_shell.dart)挂载 [BackgroundNetHost](app/lib/ui/notify/background_net_host.dart)。回到前台时，只有同一本机连接、运行编号和已选会话仍有效，且电池优化明确未豁免，才判断这次后台时段内的系统限网或模型传输重试。空白新聊天、远端连接、未知运行编号和过期的豁免查询不会触发这两类提示。切换会话或引擎会撤下旧提示。每类最多两次，首次完成任务的厂商引导保留。
-- [DshProcess](app/android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/runtime/DshProcess.kt) 直接启动本机引擎。个人 Root 模式传入应用 UID，[启动程序](guardian/native/root-session.c) 在执行引擎前调用 `drop_to_app(uid)`。运行编号只在当前应用进程内用于提示判断。手动登录回环地址的独立壳无法确认引擎 UID，继续只显示已有的模型重试提示。主聊天读取资格、订阅、发送、审批和通知内容均未改动。
-
-## 主线提交与文件
-
-| 落点 | 变更及回归 |
+| 本地主线提交 | 改动 |
 | --- | --- |
-| `99eae34b` | 将原 [NetworkAccess](native/core-platform/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/core/platform/background/NetworkAccess.kt) 移至 core-platform。一次读取运行编号、当前状态和时间。新增 [NetworkAccessRunTest](native/core-platform/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/core/platform/background/NetworkAccessRunTest.kt)，更新 [NetworkAccessTest](app/android/app/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/runtime/NetworkAccessTest.kt) 和 [CI 结果清单](tooling/check_native_results.py)。 |
-| `99eae34b`、`6dde63b5` | [RuntimeController](app/android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/runtime/RuntimeController.kt) 按 runGen 启停监测，[DshService](app/android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/runtime/DshService.kt) 在主线程重新注册。独立复核后修正旧服务销毁误清新服务运行标志、手动停止等待服务命令期间仍显示旧状态两处问题。 |
-| `1f973a67` | [RuntimeStatus](app/lib/runtime/runtime_bridge.dart) 解析 `networkRunId`，仅接收运行中的正整数。更新 [事件流回归](app/test/runtime/runtime_bridge_parsing_test.dart) 并接入 [Pocket CI](.github/workflows/pocket.yml) 的 `session_tests`。 |
-| `refactor/background-net-return` 的 `a373b80c`、`597d1dd8` 经 `20eb4283` 合入，`87de6b99` 补强 | [BackgroundNetController](app/lib/runtime/background_net.dart) 跟踪连接、运行编号、会话和后台起止时间。[后台提示回归](app/test/notify/background_net_test.dart) 覆盖同地址换连接、退回空白页、重启、异步豁免、重复退后台、销毁及 Riverpod 重建。 |
+| `a7f5e3c1` | [RuntimeController](app/android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/runtime/RuntimeController.kt) 和 [DshService](app/android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/runtime/DshService.kt) 通过 [RuntimeNetwork](app/android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/runtime/RuntimeNetwork.kt) 协调运行编号、系统注册和 DNS 写入。复用 [NetworkAccess](native/core-platform/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/core/platform/background/NetworkAccess.kt)。[RuntimePlugin](app/android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/runtime/RuntimePlugin.kt) 首次发送和控制器后续推送共用状态事件格式。 |
+| `a1c32309` 经 `bfdcc860` 合入 | [Flutter 回归](app/test/runtime/runtime_bridge_parsing_test.dart) 用同一条 RuntimeBridge 订阅回放[七个状态事件](app/test/fixtures/runtime_network_restart.json)，检查重启时清空旧记录、新限网解除后保留新时间。 |
+| `2c7e5088` | [RuntimeNetworkRestartTest](app/android/app/src/test/kotlin/io/github/kouzakiumi/dsh_pocket/runtime/RuntimeNetworkRestartTest.kt) 新增四项回归。[Gradle](app/android/app/build.gradle.kts) 把共享样本加入测试资源。[Android 集成作业](.github/workflows/pocket.yml)和[构建脚本](tooling/build-pocket.sh)均选中该类和已有 AutoRestartPolicyTest。Flutter 用例已在 session_tests。 |
 
-开工前刷新并比对 66 个远端分支，核对全部本地分支和原有四个工作树。按功能、符号、文件和测试追查全分支，复用 `13f1f9e0` 的监测逻辑。参考分支 `aaca44ea` 未包含独有的限网改动。协作提交均已成为本地 main 的祖先，核对无独有改动后已删除本轮临时分支和两个工作树。参考树和 ukffv 工作树原样保留，渠道补丁 `daf9871f` 的移植落点为 [既有交接](docs/design/android-native-handoff-2026-12-26.md)中的 `6d060158`。未动原有未跟踪文件。
+引擎退出时立即撤销旧回调。自动重启直接调用 `startProcess()`，即使服务没有收到新的 `ACTION_START`，也会在主线程按当前运行重新注册。旧 DNS 事件到达时和排队写入前都会检查归属。同一运行中服务换代时，旧服务销毁不会清掉新服务的限网记录。正式主聊天资格、读写路径和审批没有变化。独立壳仍不能仅凭回环地址认定本机引擎归属。
 
-## 验证与下一步
+## 验证边界
 
-手机只做轻量检查，重型验证交给 CI。已复核调用链、注册与撤销时序、Dart 字段、测试入口、结果清单、版本号和发布说明。`git diff --check` 通过。当前版本和发布说明仍对应 2.3.23。
+手机只做轻量检查，重型验证交给 CI。已核对调用链、两端事件字段、七帧 JSON 的值和类型、测试资源路径、CI 清单、版本号和发布说明。`git diff --check` 及构建脚本和 Android 集成步骤的 `bash -n` 语法检查通过。独立复核已覆盖生产改动和四项回归。
 
-1. **待 CI 验证**。获得推送授权后检查原生 `testDebugUnitTest` 的 NetworkAccessRunTest、Android 集成作业的 NetworkAccessTest、Flutter sessions 的 runtime_bridge_parsing_test 和 background-net 非 golden 用例。上轮独立壳后台服务、通知与模型重试的 CI 验证仍待完成。
-2. **待真机验收**。另获安装授权后，验证锁屏限网又解除、同一服务自动重启、停止后复用地址、个人 Root 重启、切换远端与豁免设置。当前回归覆盖状态与事件判断，尚未实际触发 Android 的系统限网或厂商后台限制。
-3. **建议下一次会话只做一项**。补正式宿主在服务存活时自动重启的集成回归。让旧注册的限网和 DNS 回调在新运行开始后到达，确认新注册只生效一次、旧事件无效且新状态能到达 Flutter。独立壳接入系统限网前仍需可核实的本机引擎归属，见[后台核对表](docs/design/android-native-approval-audit.md)。
+JVM 用例用可控队列和模拟的系统注册驱动生产组件，在临时目录核对 `etc/resolv.conf` 的实际内容。七帧样本覆盖先注册再就绪的时序。引擎先就绪时，注册会再推送一次当前状态，另有用例检查。Flutter 端用模拟平台通道解码同一份样本。尚未在 Android 上实际启动服务、终止引擎或触发系统限网。
+
+开工前刷新并核对全部 66 个远端分支、全部本地分支及四个工作树。按功能、符号、文件与测试核查历史，复用主线 `99eae34b`、`6dde63b5`、`1f973a67` 的实现。参考分支 `aaca44ea` 未包含独有的网络重启回归。协作分支 `refactor/network-restart-events` 已合入并删除，两个临时工作树已核对并移除。保留原有未跟踪文件、参考树及两个 ukffv 工作树。渠道补丁 `daf9871f` 的移植见[既有记录](docs/design/android-native-handoff-2026-12-26.md)。
+
+## 下一步
+
+1. **待 CI 验证**。获专用验证分支推送授权后，检查 Android 集成作业的 RuntimeNetworkRestartTest、AutoRestartPolicyTest、NetworkAccessTest，原生 NetworkAccessRunTest，Flutter 的 runtime_bridge_parsing_test 和 background-net 非 golden 组。此前独立壳后台服务、通知与重试的 CI 也仍待核对。
+2. **待真机验收**。另获安装授权后检查引擎运行超过一分钟后被系统回收、服务存活并自动启动新运行，核对切网、锁屏限网又解除、恢复同一会话、手动停止和个人 Root 重启。
+3. **下次会话建议只做一项**。按[后台核对表](docs/design/android-native-approval-audit.md)核查独立壳通知权限被撤销或渠道被禁用后的提醒撤回与恢复。先查全分支和实际入口，再补缺失的行为与回归。
+
+上轮限网归属说明可用 `git show 7807df51:HANDOFF.md` 查看。独立壳后台重试见 `bc53eb1b`，通知返回和同名会话隔离见 `git show 10a142b0:HANDOFF.md`。
