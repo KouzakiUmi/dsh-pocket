@@ -37,7 +37,6 @@ import '../common/expand_reveal.dart';
 import '../common/feature_tile.dart';
 import '../common/fade_in.dart';
 import '../common/list_page_row.dart';
-import '../common/native_action_panel.dart';
 import '../common/page_hero.dart';
 import '../common/segmented_pill.dart';
 import '../common/sheet_title_bar.dart';
@@ -1282,46 +1281,6 @@ String goalRounds(SessionGoal goal) => switch (goal.maxRounds) {
   null => appL10n.hubSessionTurn(goal.roundsStarted),
 };
 
-/// The two chat engines own different goals, but share the read-only display.
-List<PanelActionGroup> nativeProgressGroups(
-  BuildContext context, {
-  required List<TodoItem> todos,
-  String? objective,
-  String? phase,
-  String? blockedReason,
-  String? meta,
-  bool planActive = false,
-  bool planPending = false,
-}) {
-  final l = context.l10n;
-  final done = todos.where((todo) => todo.status == 'completed').length;
-  return [
-    if (phase != null)
-      PanelActionGroup([
-        PanelAction.info(
-          objective?.trim().isNotEmpty == true ? objective! : l.hubSessionGoal,
-          hint: [goalPhaseState(phase, blockedReason: blockedReason), ?meta].join(' · '),
-        ),
-      ], title: l.hubSessionGoal),
-    if (planActive || planPending)
-      PanelActionGroup([
-        PanelAction.info(
-          planActive ? l.hubSessionPlanMode : l.hubSessionPlanSwitching,
-          hint: planActive ? l.hubSessionPlanHint : null,
-        ),
-      ]),
-    if (todos.isNotEmpty)
-      PanelActionGroup([
-        PanelAction.info(
-          '${l.hubSessionTodos} · $done/${todos.length}',
-          meter: (done / todos.length, Theme.of(context).colorScheme.primary),
-        ),
-        for (final todo in todos)
-          PanelAction.info(todo.content.trim().isEmpty ? '—' : todo.content, hint: _todoState(l, todo)),
-      ]),
-  ];
-}
-
 String _todoState(L10n l, TodoItem todo) => switch (todo.status) {
   'completed' => l.commonCompleted,
   'in_progress' => l.commonInProgress,
@@ -1342,29 +1301,6 @@ class ProgressTab extends ConsumerWidget {
     final logged = ref.watch(chatProvider(sessionId).select((s) => s.todos));
     final todos = panels.todos ?? logged ?? const <TodoItem>[];
     final goal = panels.goal;
-    if (ref.watch(nativeActionsProvider)) {
-      final groups = nativeProgressGroups(
-        context,
-        todos: todos,
-        objective: goal?.objective,
-        phase: goal?.phase,
-        blockedReason: goal?.blockedReason,
-        meta: goal == null ? null : goalRounds(goal),
-        planActive: panels.planActive,
-        planPending: panels.planPending,
-      );
-      return SafeArea(
-        top: false,
-        child: NativeActionPanel(
-          key: ValueKey(sessionId),
-          scope: sessionId,
-          canCancel: false,
-          title: groups.isEmpty ? l10n.hubSessionNoGoal : null,
-          detail: groups.isEmpty ? l10n.hubSessionGoalHint : null,
-          groups: groups,
-        ),
-      );
-    }
     if (goal == null && todos.isEmpty && !panels.planActive && !panels.planPending) {
       return _Empty(l10n.hubSessionNoGoal, icon: AppIcons.todo, message: l10n.hubSessionGoalHint);
     }

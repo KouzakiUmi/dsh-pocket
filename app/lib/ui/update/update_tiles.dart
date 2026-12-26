@@ -10,7 +10,6 @@ import '../../update/update_config.dart';
 import '../common/app_dialog.dart';
 import '../fx/metal/metal_badge.dart';
 import '../settings/settings_widgets.dart';
-import '../settings/native_settings_page.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'update_sheet.dart';
@@ -84,35 +83,6 @@ class AppUpdateTiles extends ConsumerWidget {
           );
           if (saved == true && context.mounted) await checkForUpdates(context, ref);
         };
-
-  static List<NativeRow> nativeRows(BuildContext context, WidgetRef ref, NativeSettingsData data) {
-    final update = ref.watch(appUpdateProvider);
-    if (!update.checkable) return [];
-    final l = context.l10n;
-    final checking = update.check == UpdateCheckPhase.checking;
-    return [
-      if (privateUpdates && update.installable)
-        data.link(
-          'private-access',
-          l.privateUpdateAccess,
-          _accessAction(context, ref, update),
-          detail: _accessLabel(ref, l),
-        ),
-      data.link(
-        Spots.updateCheck.id,
-        Spots.updateCheck.title(l),
-        checking ? null : () => unawaited(checkForUpdates(context, ref)),
-        detail: checking ? l.commonInProgress : _status(l, update)?.$1,
-        spot: Spots.updateCheck,
-      ),
-      data.toggle(
-        Spots.updateAuto,
-        l.updateAutoCheckDaily,
-        update.autoCheck,
-        ref.read(appUpdateProvider.notifier).setAutoCheck,
-      ),
-    ];
-  }
 
   static (String, _StatusStyle)? _status(L10n l, AppUpdateState update) {
     if (update.hasUpdate) {

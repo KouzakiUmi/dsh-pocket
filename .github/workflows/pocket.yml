@@ -169,13 +169,13 @@ jobs:
             test/chat/activation_discovery_test.dart test/chat/chat_host_approval_test.dart
             test/chat/session_sync_draft_test.dart test/chat/session_sync_network_test.dart
             test/chat/session_sync_screen_test.dart test/chat/stream_rebuild_guard_test.dart
-            test/agents/agent_attachment_owner_test.dart test/workspace/native_workspace_ui_test.dart
+            test/agents/agent_attachment_owner_test.dart test/workspace/workspace_ui_test.dart
             test/workspace/session_creation_test.dart test/workspace/workspaces_state_test.dart
             test/system_entry/current_session_restore_test.dart test/system_entry/current_session_host_restore_test.dart
             test/system_entry/compose_inbox_test.dart test/system_entry/share_intake_test.dart
             test/system_entry/launcher_entries_test.dart test/links/page_links_markdown_test.dart
             test/chat/attachment_file_budget_test.dart test/chat/attachments_test.dart
-            test/chat/voice_reconnect_owner_test.dart test/session/native_session_artifacts_test.dart
+            test/chat/voice_reconnect_owner_test.dart test/session/session_artifacts_test.dart
             test/chat/native_composer_key_test.dart test/chat/native_composer_strip_test.dart
             test/chat/native_composer_editor_test.dart
             test/chat/native_subagent_grant_test.dart test/chat/subagent_send_opt_in_test.dart
@@ -232,18 +232,7 @@ jobs:
             test/remote/native_agent_provider_login_test.dart
             test/remote/native_agent_sign_in_test.dart
             test/remote/native_agent_settings_test.dart
-            test/phone/native_phone_always_allow_test.dart test/phone/phone_always_allow_test.dart
-            test/phone/native_phone_app_rules_test.dart
-            test/phone/native_phone_unlock_test.dart
-            test/phone/native_android_shell_test.dart
-            test/phone/native_phone_dnd_test.dart
-            test/phone/native_phone_skills_page_test.dart
-            test/phone/native_phone_skill_pages_test.dart
-            test/providers/native_providers_page_test.dart
-            test/providers/native_provider_pages_test.dart
-            test/providers/native_provider_model_test.dart
-            test/providers/native_provider_form_test.dart
-            test/providers/native_model_context_test.dart
+            test/phone/phone_always_allow_test.dart
           )
           # The share panel and message menu suites also include untracked golden images.
           run_suite sessions flutter test --no-pub --concurrency=2 -r expanded "${session_tests[@]}" "${single_mode_tests[@]}" \
@@ -255,7 +244,7 @@ jobs:
             test/chat/horizontal_drag_region_test.dart \
             test/chat/chat_rows_cache_test.dart test/chat/turn_settle_test.dart test/chat/process_geometry_test.dart \
             test/chat/native_draft_replay_test.dart test/chat/native_draft_bridge_test.dart test/chat/native_live_draft_test.dart test/chat/live_draft_probe_test.dart \
-            test/performance/native_performance_test.dart test/performance/performance_state_test.dart \
+            test/performance/performance_state_test.dart \
             test/performance/performance_ui_test.dart test/performance/refresh_rate_test.dart \
             test/settings/direct_engine_settings_test.dart test/settings/native_engine_panel_test.dart \
             test/settings/chat_text_size_test.dart test/settings/native_chat_text_size_test.dart test/settings/font_priority_test.dart \
@@ -267,12 +256,12 @@ jobs:
             test/modes/slim_mode_test.dart test/modes/native_slim_mode_test.dart test/settings/search/settings_search_test.dart test/state/android_features_test.dart \
             test/settings/native_privacy_page_test.dart test/settings/native_background_guide_test.dart \
             test/settings/native_media_settings_test.dart test/settings/native_media_service_test.dart \
-            test/engine_settings/native_engine_hub_test.dart test/engine_settings/native_engine_fields_test.dart test/engine_settings/native_subagent_settings_test.dart \
+            test/engine_settings/engine_settings_pages_test.dart \
             test/settings/native_notifications_test.dart test/settings/notification_settings_harmony_test.dart test/notify/live_resume_test.dart \
-            test/settings/settings_hub_geometry_test.dart test/plugin_config/plugin_config_page_test.dart test/plugin_config/native_plugin_config_test.dart \
+            test/settings/settings_hub_geometry_test.dart test/plugin_config/plugin_config_page_test.dart \
             test/l10n/language_switch_test.dart \
             test/settings/native_card_theme_test.dart test/agents/agent_effort_picker_test.dart test/agents/session_model_picker_test.dart test/agents/android_session_probe_test.dart \
-            test/agents/native_session_probe_test.dart test/agents/probe_session_server_test.dart \
+            test/agents/probe_session_server_test.dart \
             test/engine_settings/new_chat_defaults_test.dart \
             test/themes/controls_theme_test.dart test/common/search_capsule_geometry_test.dart test/drawer/drawer_geometry_test.dart \
             test/themes/theme_seams_wiring_test.dart test/theme/sliding_glass_test.dart test/common/sheet_glass_test.dart \
@@ -281,8 +270,8 @@ jobs:
             test/hive/hive_theme_test.dart test/hive/room_theme_test.dart test/hive/hive_recipient_test.dart \
             test/chat/dock/dock_stack_test.dart test/chat/dock/dock_geometry_test.dart \
             test/hive/hive_model_entry_test.dart \
-            test/hive/native_hive_canvas_test.dart test/engine/native_log_view_test.dart \
-            test/phone/native_phone_records_test.dart test/phone/phone_state_test.dart test/phone/phone_channel_test.dart \
+            test/engine/native_log_view_test.dart \
+            test/phone/phone_state_test.dart test/phone/phone_channel_test.dart \
             test/chat/native_output_page_test.dart test/chat/long_output_test.dart \
             test/chat/agent_lock_resume_test.dart test/agents/codex_context_test.dart \
             test/engine/runtime_upgrade_error_test.dart test/state/root_restart_handoff_test.dart \
@@ -293,8 +282,6 @@ jobs:
             --name '^(?!.*golden:)'
           run_suite share flutter test --no-pub -r expanded test/share/share_panel_test.dart \
             --name '\[(share-history-key|share-new-selection|link-undo)\]|whole export remains usable'
-          run_suite mcp-form flutter test --no-pub --concurrency=2 -r expanded \
-            test/plugins/mcp/native_mcp_server_form_test.dart test/plugins/mcp/native_mcp_advanced_test.dart
           run_suite github flutter test --no-pub --concurrency=2 -r expanded \
             test/github/github_account_provider_test.dart test/github/github_device_flow_test.dart \
             test/settings/pocket_github_banner_test.dart test/session/pull_request_panel_test.dart

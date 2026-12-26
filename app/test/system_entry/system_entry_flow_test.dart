@@ -17,7 +17,6 @@ import 'package:dsh_app/state/ui_mode_state.dart';
 import 'package:dsh_app/state/voice_state.dart';
 import 'package:dsh_app/ui/chat/chat_screen.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
-import 'package:dsh_app/ui/chat/native_composer_editor.dart';
 import 'package:dsh_app/ui/chat/widgets/attachments.dart';
 import 'package:dsh_app/ui/common/discard_guard.dart';
 import 'package:dsh_app/ui/phone/phone_skills_page.dart';
@@ -31,7 +30,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../chat/support/composer_fakes.dart';
-import '../chat/support/composer_views.dart';
 import '../chat/support/harness.dart';
 import '../phone/support.dart' show FakePhoneNative;
 
@@ -94,12 +92,9 @@ late _Native _shares;
 late _Native _entries;
 late FakeVoiceBridge _voice;
 
-ComposerViews? _editorViews;
-
 Future<ProviderContainer> _pump(WidgetTester tester, ChatHarness harness, {String os = 'android'}) async {
   usePhoneView(tester);
   mockClipboard(tester);
-  _editorViews = ComposerViews(permissive: true)..install();
   await tester.pumpWidget(
     testApp(
       const _Shell(),
@@ -130,10 +125,6 @@ bool _composerFocused(WidgetTester tester) =>
     tester.widget<Composer>(find.byType(Composer).first).focusNode?.hasFocus ?? false;
 
 Future<void> _enterComposerText(WidgetTester tester, String text) async {
-  if (find.byType(NativeComposerEditor).evaluate().isNotEmpty) {
-    await _editorViews!.enterEditorText(tester, text);
-    return;
-  }
   await tester.enterText(find.descendant(of: find.byType(Composer).first, matching: find.byType(TextField)), text);
 }
 

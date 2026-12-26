@@ -3,7 +3,9 @@
 // subagent models, the web-search switch, the plugin detail's 设置 row and
 // the plugin inventory.
 
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/settings_state.dart';
+import 'package:dsh_app/ui/settings/settings_widgets.dart' show SettingsSection;
 import 'package:dsh_app/ui/common/status_chip.dart';
 import 'package:dsh_app/ui/engine_settings/engine_settings_hub.dart';
 import 'package:dsh_app/ui/engine_settings/engine_settings_page.dart';
@@ -37,6 +39,24 @@ void main() {
       height: 1100,
     );
   }
+
+  testWidgets('engine settings render on OHOS, iOS and Linux', (tester) async {
+    for (final os in ['ohos', 'ios', 'linux']) {
+      final client = DshClient.withCarrier(FakeSettingsHost());
+      addTearDown(client.close);
+      await pumpPage(
+        tester,
+        os == 'ohos' ? const EngineSettingsHubPage() : const SubagentSettingsPage(),
+        overrides: [...engineOverrides(client), operatingSystemProvider.overrideWithValue(os)],
+      );
+      if (os == 'ohos') {
+        expect(find.byType(SettingsSection), findsWidgets);
+      } else {
+        expect(find.text('运行限制'), findsOneWidget, reason: os);
+        expect(find.text('允许 AI 给子代理选模型'), findsOneWidget, reason: os);
+      }
+    }
+  });
 
   List<Object?> lastOps() => host.mutates().last['ops']! as List<Object?>;
 

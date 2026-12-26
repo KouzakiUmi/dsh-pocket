@@ -26,7 +26,7 @@ Future<void> pumpPhone(
   FakePhoneNative? native,
   HostRef host = HostRef.local,
   Size size = const Size(390, 2400),
-) async {
+}) async {
   await harness.pumpPhone(tester, home, native: native, host: host, size: size, overrides: harness.flutterPhoneOs);
 }
 

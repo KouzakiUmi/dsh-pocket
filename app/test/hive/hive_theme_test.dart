@@ -1,16 +1,13 @@
-import 'package:dsh_app/state/hive_state.dart';
 import 'package:dsh_app/ui/hive/hive_bits.dart';
 import 'package:dsh_app/ui/hive/hive_how.dart';
 import 'package:dsh_app/ui/hive/hive_map.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../chat/support/harness.dart';
-import 'hive_sample.dart';
 
 Widget _app(ThemeData theme, Widget child) => MaterialApp(
   theme: theme,
@@ -166,34 +163,5 @@ void main() {
     expect(sendDecoration.shape, isA<SquircleBorder>());
     final sendIcon = tester.widget<Icon>(find.byIcon(AppIcons.send).first);
     expect(sendIcon.color, const Color(0xFFEEFFEE));
-  });
-
-  testWidgets('same-brightness ThemePack switch re-renders native Android hive ground texture', (tester) async {
-    const channel = MethodChannel('dsh/native/hive_ground');
-    final model = HiveModel.of(hiveSample());
-    final renders = <Map>[];
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
-      if (call.method == 'render') {
-        renders.add(call.arguments as Map);
-        return 77;
-      }
-      return null;
-    });
-    addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
-
-    await tester.pumpWidget(
-      _app(buildDarkTheme(themePack: packA), SizedBox(width: 390, child: HiveMap(model: model, height: 320))),
-    );
-    await tester.pump();
-    expect(renders, hasLength(1));
-    expect(renders.last['plate'], 0xFF1A2B24);
-
-    await tester.pumpWidget(
-      _app(buildDarkTheme(themePack: packB), SizedBox(width: 390, child: HiveMap(model: model, height: 320))),
-    );
-    await tester.pump();
-    expect(renders, hasLength(2));
-    expect(renders.last['dark'], renders.first['dark']);
-    expect(renders.last['plate'], 0xFF2E1E28);
   });
 }

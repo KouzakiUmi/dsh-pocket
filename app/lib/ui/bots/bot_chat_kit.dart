@@ -585,20 +585,17 @@ class BotReplyText extends StatelessWidget {
       onLongPress: more,
       child: assistantMessageSurface(
         context,
-        chatMessageBody(
-          context,
-          MessageSelection(
+        MessageSelection(
+          text: text,
+          onMore: more,
+          onQuote: streaming ? null : onQuote,
+          live: streaming,
+          child: MarkdownBody(
             text: text,
-            onMore: more,
-            onQuote: streaming ? null : onQuote,
-            live: streaming,
-            child: MarkdownBody(
-              text: text,
-              streaming: streaming,
-              selectable: false,
-              repairBareViews: true,
-              replyTypography: true,
-            ),
+            streaming: streaming,
+            selectable: false,
+            repairBareViews: true,
+            replyTypography: true,
           ),
         ),
       ),
