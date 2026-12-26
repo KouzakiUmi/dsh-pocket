@@ -217,6 +217,10 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         private set
     var status by mutableStateOf(ChatHomeStatus.Loading)
         private set
+    // Keep the original directory for lineage only. The main drawer, restoration and search
+    // must never turn a child address into a main session.
+    var hostSessions by mutableStateOf(emptyList<SessionSummary>())
+        private set
     var sessions by mutableStateOf(emptyList<SessionSummary>())
         private set
     var workspace by mutableStateOf<WorkspaceSnapshot?>(null)
@@ -410,6 +414,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         status = ChatHomeStatus.Loading
         workspace = null
         workspaceFailed = false
+        hostSessions = emptyList()
         sessions = emptyList()
         error = null
         loginFailed = false
@@ -764,9 +769,11 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 if (source !== directoryHost || inbox?.current !== delivery) return@launchDirectoryTask
                 delivery.createdId = checkNotNull(created)
             }
-            val rows = source.directory.listSessions().filterNot { it.isSubagent }
+            val all = source.directory.listSessions()
+            val rows = all.filterNot { it.isSubagent }
             ensureActive()
             if (source !== directoryHost) return@launchDirectoryTask
+            hostSessions = all
             sessions = rows
             status = ChatHomeStatus.Ready
             if (delivery != null) {

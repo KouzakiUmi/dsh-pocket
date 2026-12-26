@@ -14,6 +14,37 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AgentTimelineTest {
+    @Test fun lineageKeepsCatalogOrderThenUnlistedChildrenWithoutCrossingParents() {
+        fun row(id: String, parent: String?, time: Long, json: String = "{}") =
+            io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary(id, java.time.Instant.ofEpochMilli(time),
+                running = true, blank = false, agentAvailable = true,
+                parentSessionId = parent, origin = parent?.let { "subagent" },
+                projections = io.github.kouzakiumi.dsh_pocket.core.protocol.SessionProjections(
+                    0, kotlinx.serialization.json.Json.parseToJsonElement(json) as kotlinx.serialization.json.JsonObject))
+        val root = row("root", null, 0, """{"subagentCatalog":[
+            {"id":"external","mode":"external"},{"id":"child","label":"first"},{"id":"child"},
+            {"id":"foreign"},{"id":"main"},{"id":"root"}]}""")
+        val all = listOf(root,
+            row("later", "root", 7), row("older", "root", 6), row("child", "root", 20,
+                """{"subagent":{"mode":"one-shot","label":"other"},"subagentCatalog":[{"id":"root"}]}"""),
+            row("grandchild", "child", 8), row("foreign", "other", 1), row("main", null, 2))
+        val nodes = subagentLineage("root", all)
+        assertEquals(listOf("external", "child", "grandchild", "older", "later"), nodes.map { it.id })
+        assertEquals(HeaderAgents(false, 4, 3), headerAgents("root", all))
+        val disabled = row("root", null, 0, """{"agentTeam":{"enabled":false}}""")
+        assertEquals(HeaderAgents(false, 0, 0), headerAgents("root", listOf(disabled)))
+        val team = row("root", null, 0, """{"agentTeam":{"enabled":true},"subagentCatalog":[
+            {"id":"child","mode":"continuable"},{"id":"once","mode":"one-shot"}]}""")
+        assertEquals(HeaderAgents(true, 1, 1), headerAgents("root", listOf(team, row("child", "root", 6))))
+        assertEquals("external", nodes.first().mode)
+        assertEquals(false, nodes.first().running)
+        assertEquals("one-shot", nodes[1].mode)
+        assertEquals("first", nodes[1].label)
+        assertEquals(1, nodes[2].depth)
+        assertEquals("child", nodes[2].parent)
+        assertEquals(emptyList<SubagentNode>(), subagentLineage("child", listOf(root)))
+    }
+
     private val timeline = AgentTimeline()
 
     private fun apply(vararg events: String) =

@@ -42,7 +42,7 @@ private val pill = RoundedCornerShape(18.dp)
 internal fun ProgressDeck(
     s: L10n, cards: List<DockCard>, folded: Boolean, onFold: (Boolean) -> Unit,
     progress: NativeChatProgress, todos: DockTodos?, goal: ProgressGoal?, activity: DockActivity?,
-    busy: Boolean, reducedMotion: Boolean, onGoal: () -> Unit, onProgress: () -> Unit, onTrajectory: () -> Unit,
+    busy: Boolean, reducedMotion: Boolean, onGoal: () -> Unit, onTrajectory: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
     val stacked = folded && cards.size > 1
@@ -98,7 +98,6 @@ internal fun ProgressDeck(
                     Column(Modifier.weight(1f).clip(pill).background(surface.fallbackFill)
                         .border(surface.hairlineWidthDp.dp, surface.hairline, pill)) {
                         when (card) {
-                            DockCard.Plan -> PlanPill(s, progress.planActive, stacked, onProgress)
                             DockCard.Todos -> if (todos != null) {
                                 TodoPill(s, todos, stacked, todoOpen && !stacked) {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -145,16 +144,6 @@ private fun PillText(text: String, modifier: Modifier = Modifier, title: Boolean
                      color: Color = if (title) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant) {
     Text(text, modifier, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis,
         style = if (title) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodySmall)
-}
-
-@Composable
-private fun PlanPill(s: L10n, active: Boolean, stacked: Boolean, onClick: () -> Unit) {
-    val action = if (stacked) Modifier else Modifier.testTag("progress-plan")
-        .clickable(role = Role.Button, onClick = onClick)
-    PillRow(action, Glyph.Plan) {
-        PillText(if (active) s.hubSessionPlanMode else s.hubSessionPlanSwitching, Modifier.weight(1f), title = true)
-        Icon(DshIcons.ChevronRight, null, Modifier.size(18.dp), tint = DshThemeTokens.colors.textTertiary)
-    }
 }
 
 @Composable
@@ -290,7 +279,7 @@ private fun ActivityClock(started: Long, modifier: Modifier, step: L10n? = null)
     PillText(step?.chatCurrentStep(text) ?: text, modifier, color = DshThemeTokens.colors.textTertiary)
 }
 
-private enum class Glyph { Todos, Goal, Pause, Warning, More, Plan, Fold, Completed, Working, Pending }
+private enum class Glyph { Todos, Goal, Pause, Warning, More, Fold, Completed, Working, Pending }
 
 @Composable
 private fun ProgressGlyph(icon: Glyph, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
@@ -311,7 +300,7 @@ private fun ProgressGlyph(icon: Glyph, color: Color = MaterialTheme.colorScheme.
             }
             Glyph.Pause -> { line(6, 4, 6, 14); line(12, 4, 12, 14) }
             Glyph.More -> for (i in 4..14 step 5) drawCircle(color, 1.4f * u, Offset(i * u, 9 * u))
-            Glyph.Plan, Glyph.Todos -> for (i in 4..14 step 5) {
+            Glyph.Todos -> for (i in 4..14 step 5) {
                 line(7, i, 15, i)
                 if (icon == Glyph.Todos) { line(2, i, 3, i + 1); line(3, i + 1, 5, i - 1) }
                 else drawCircle(color, u, Offset(3 * u, i * u))

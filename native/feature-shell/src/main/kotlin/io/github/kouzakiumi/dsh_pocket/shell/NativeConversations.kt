@@ -90,7 +90,7 @@ import kotlinx.coroutines.flow.first
 
 @Serializable internal object ChatListRoute
 @Serializable internal object RemoteHostsPage
-@Serializable internal object RoomsRoute
+@Serializable internal data class RoomsRoute(val room: String? = null)
 @Serializable internal object WorkspaceBrowserPage
 // File paths and conversation references stay in memory, outside the saved navigation stack.
 private class ChatFilePreview(val chat: Conversation, val cwd: String?, val path: String)
@@ -372,6 +372,7 @@ private fun HostDestinations(
                 CompositionLocalProvider(LocalChatPreferences provides options.chat.copy(wallpaper = wallpaper, visualReplies = options.visualReplies)) {
                     ChatListContent(
                         model = model, strings = strings, inbox = inbox, quick = quick, simple = options.simple,
+                        reducedMotion = !options.animations || options.lightweight,
                         onSetupPage = onSetupPage,
                         onSettings = {
                             routeLeaving = true
@@ -618,13 +619,19 @@ private fun HostDestinations(
             else LaunchedEffect(Unit) { back() }
         }
         composable<RoomsRoute> { source ->
+            val initialRoom = remember(source) { source.toRoute<RoomsRoute>().room }
+            LaunchedEffect(source) {
+                withContext(Dispatchers.IO) {
+                    runCatching { FlutterSharedPrefsStore(context.applicationContext).putBoolean("hive_seen", true) }
+                }
+            }
             val disabled by produceState<Set<String>?>(null, availability) {
                 value = withContext(Dispatchers.IO) { availability?.disabledBackends().orEmpty() }
             }
             val hidden = disabled
             if (hidden == null) LinearProgressIndicator()
             else HiveRoute(
-                agentHost, strings, back, disabledLocally = hidden, isLocalHost = model.managedLocal,
+                agentHost, strings, back, disabledLocally = hidden, isLocalHost = model.managedLocal, initialRoom = initialRoom,
                 onOpenMemberChat = { member ->
                     if (nav.currentBackStackEntry === source && model.setMemberChat(carrier, member.key)) {
                         nav.navigate(AgentRoutePage) { launchSingleTop = true }
@@ -673,7 +680,7 @@ private fun AgentOnlyHome(
             DshSettingsSection {
                 DshSettingsRow(strings.computerNoDshTitle)
                 DshSettingsRow(strings.desktopAgents, Modifier.testTag("open-agents"), onClick = { openDestination(AgentRoutePage) })
-                DshSettingsRow(strings.hiveTitle, Modifier.testTag("open-hive"), onClick = { openDestination(RoomsRoute) })
+                DshSettingsRow(strings.hiveTitle, Modifier.testTag("open-hive"), onClick = { openDestination(RoomsRoute()) })
                 DshSettingsRow(strings.modelChannelsTitle, Modifier.testTag("open-channels"), onClick = { openDestination(ChannelSettingsPage) })
                 DshSettingsRow(strings.agentSettingsTitle, Modifier.testTag("open-agent-settings"), onClick = { openDestination(AgentSettingsPage) })
                 DshSettingsRow(strings.remoteSwitchHost, Modifier.testTag("open-remote"), onClick = { openDestination(RemoteHostsPage) })
@@ -764,7 +771,7 @@ private fun BackgroundNoticeRow(
 private fun ChatListContent(
     model: ChatHostModel, strings: L10n, inbox: ShellInbox, onSettings: () -> Unit, navigate: (Any) -> Unit,
     onEngine: () -> Unit, onSettingsSearch: () -> Unit, quick: QuickPanelState,
-    simple: Boolean, onSetupPage: (ShellPage) -> Unit,
+    simple: Boolean, reducedMotion: Boolean, onSetupPage: (ShellPage) -> Unit,
 ) {
     Surface(Modifier.fillMaxSize(), color = if (LocalChatPreferences.current.wallpaper) Color.Transparent
         else MaterialTheme.colorScheme.surface) {
@@ -958,7 +965,7 @@ private fun ChatListContent(
                         "reference", "voice-input" -> Unit // Return to the editor as in feature_catalog.dart.
                         "schedules" -> navigate(ScheduleSettingsPage)
                         "plugins" -> navigate(PluginSettingsPage())
-                        "hive" -> navigate(RoomsRoute)
+                        "hive" -> navigate(RoomsRoute())
                         "cot-translation" -> navigate(PluginSettingsPage("@deepseek-ai/dsh-experimental-cot-translation-bundle"))
                         "forum" -> onSetupPage(ShellPage.Forum)
                         "community" -> onSetupPage(ShellPage.Community)
@@ -1023,7 +1030,7 @@ private fun ChatListContent(
                 if (chat != null) DropdownMenuItem(text = { Text(strings.catalogFiles) },
                     onClick = { expanded = false; navigate(WorkspaceBrowserPage) }, modifier = Modifier.testTag("open-files"))
                 DropdownMenuItem(text = { Text(strings.hiveTitle) },
-                    onClick = { expanded = false; navigate(RoomsRoute) }, modifier = Modifier.testTag("open-hive"))
+                    onClick = { expanded = false; navigate(RoomsRoute()) }, modifier = Modifier.testTag("open-hive"))
                 DropdownMenuItem(text = { Text(strings.hubSettingsProviders) },
                     onClick = { expanded = false; navigate(ProviderSettingsPage) }, modifier = Modifier.testTag("open-providers"))
                 DropdownMenuItem(text = { Text(strings.engineSettingsTitle) },
@@ -1093,7 +1100,8 @@ private fun ChatListContent(
                             }
                             NewChatPage(model, draft, strings, drawerStatus == ChatHomeStatus.Ready, images,
                                 drawer = if (shell.sidebarPersistent) null else drawer,
-                                onFeatures = ::showFeatures, onHive = { navigate(RoomsRoute) },
+                                onFeatures = ::showFeatures,
+                                hive = { HiveHeaderButton(model, null, strings) { visit(RoomsRoute(it)) } },
                                 onAgents = { navigate(AgentRoutePage) },
                                 workspaceTitle = workspace?.workspaces?.firstOrNull { it.workspaceId == shell.workspaceId }
                                     ?.drawerTitle(strings.stateDefaultWorkspace) ?: strings.stateDefaultWorkspace,
@@ -1102,9 +1110,14 @@ private fun ChatListContent(
                             )
                         } else {
                             ActiveChat(model, chat, strings, if (shell.sidebarPersistent) null else drawer, inbox,
-                                images = images, timeline = timeline, showDetails = ::showDetails,
+                                images = images, timeline = timeline, reducedMotion = reducedMotion,
                                 openDetails = { if (beside) closePanels() else showDetails(DetailTab.Trajectory) },
-                                hive = { navigate(RoomsRoute) },
+                                headerActions = {
+                                    SessionHeaderAgents(model, chat, strings,
+                                        onTeam = { visit(TeamRoute) }, onChildren = { showDetails(DetailTab.Subagents) })
+                                    HiveHeaderButton(model, chat, strings) { visit(RoomsRoute(it)) }
+                                },
+                                onTrajectory = { showDetails(DetailTab.Trajectory) },
                                 openFeatures = ::showFeatures, openTerminal = { navigate(TerminalRoutePage) },
                                 openExport = { navigate(ExportRoutePage) },
                                 previewFile = { cwd, path -> navigate(ChatFilePreview(chat, cwd, path)) },
@@ -1323,8 +1336,8 @@ private fun chatLinkHandler(
 @Composable
 private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                        drawer: (() -> Unit)?, inbox: ShellInbox, previewFile: (String?, String) -> Unit,
-                       images: ChatImageInput, timeline: ChatTimelineState, showDetails: (DetailTab) -> Unit,
-                       openDetails: () -> Unit, hive: () -> Unit,
+                       images: ChatImageInput, timeline: ChatTimelineState, reducedMotion: Boolean,
+                       openDetails: () -> Unit, headerActions: @Composable () -> Unit, onTrajectory: () -> Unit,
                        openFeatures: () -> Unit, openTerminal: () -> Unit, openExport: () -> Unit, create: (() -> Unit)?) {
     val frame by key(chat) { chat.session.state.collectAsStateWithLifecycle() }
     val actions = frame.actions
@@ -1481,7 +1494,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         workspaceCwd = workspaceCwd,
         onWorkspaceFile = { path -> previewFile(workspaceCwd, path) },
         voice = dictation,
-        onOpenDetails = openDetails, onHive = hive,
+        onOpenDetails = openDetails, headerActions = headerActions,
         onCall = if (voice.showCallButton && manualRequests.isEmpty() && actions != null) ({ call = true }) else null,
         modelPicker = {
             ModelPickerButton(currentModel?.model ?: strings.activityModel, actions != null && !chat.busy) {
@@ -1490,9 +1503,9 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         },
         progressDock = {
             if (actions != null) io.github.kouzakiumi.dsh_pocket.settings.SessionProgressDock(
-                host, frame, strings, onOpenProgress = { showDetails(DetailTab.Progress) },
+                host, frame, strings, onOpenTrajectory = onTrajectory, reducedMotion = reducedMotion,
                 current = { chat === model.selection && model.owns(host) && chat.owns(actions) },
-                onOpenTrajectory = { showDetails(DetailTab.Trajectory) }, stopping = chat.stopping, pending = manualRequests)
+                stopping = chat.stopping, pending = manualRequests)
         },
         queuedPrompts = {
             SlashChoices(query, catalog, !chat.busy) { command ->
@@ -1576,7 +1589,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         onRetry = { model.retry(chat) }, onSignInAgain = { model.signInAgain(chat) },
         onDismissError = { model.error = null },
         onLoadHistory = { model.history(chat, frame, strings.stateChatHistoryFailed) },
-        onOpenDrawer = drawer, onNewChat = create,
+        onOpenDrawer = drawer,
         onAddAttachment = { if (model.selection === chat && !chat.busy) picking = true },
         onRemoveAttachment = images::remove, onReceiveImages = images::receive,
         onFork = actions?.let { available -> { item ->

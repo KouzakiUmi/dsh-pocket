@@ -1,6 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -96,6 +98,37 @@ internal fun SessionStepDetail(
                     }
                 }
             }
+        }
+    }
+}
+
+/** Match the call's sequence as well as its id, since a retry may reuse the id. */
+@Composable
+fun rememberDelegationRows(
+    frame: NativeChatFrame, calls: List<ToolChatItem>, strings: L10n,
+): LazyListScope.() -> Unit {
+    val rows = remember(frame.items) { SessionRows(frame.items) }
+    val matches = remember(frame.artifactLog, rows) {
+        buildMap<ToolChatItem, Pair<SessionTurn, SessionSpan>> {
+            for (turn in sessionTurns(frame.artifactLog)) {
+                for (span in turn.spans) if (span.kind == SpanKind.Tool) {
+                    rows.tool(span)?.let { put(it, turn to span) }
+                }
+            }
+        }
+    }
+    var selected by remember(frame.session) { mutableStateOf<ToolChatItem?>(null) }
+    selected?.let { call ->
+        matches[call]?.let { (turn, span) -> SessionStepDetail(turn, span, rows, strings) { selected = null } }
+    }
+    return {
+        items(calls) { call ->
+            val summary = remember(call) { chatToolSummary(call) }
+            val match = matches[call]
+            val detail = listOfNotNull(match?.let { strings.hubSessionTurn(it.first.turn.toLong()) },
+                summary.detail).joinToString(" · ")
+            DshSettingsRow(summary.title, subtitle = detail.takeIf { it.isNotBlank() },
+                enabled = match != null, onClick = { selected = call })
         }
     }
 }

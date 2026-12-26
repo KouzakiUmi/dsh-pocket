@@ -30,10 +30,11 @@ fun HiveRoute(
     onOpenMemberChat: ((HiveHostSession) -> Unit)? = null,
     disabledLocally: Set<String> = emptySet(),
     isLocalHost: Boolean = false,
+    initialRoom: String? = null,
 ) {
     val client = remember(HiveCarrierKey(carrier)) { HiveWatchClient(carrier) }
     key(client) {
-        HiveConnected(client, strings, onBack, modifier, onOpenMemberChat, disabledLocally, isLocalHost)
+        HiveConnected(client, strings, onBack, modifier, onOpenMemberChat, disabledLocally, isLocalHost, initialRoom)
     }
 }
 
@@ -49,6 +50,7 @@ internal fun HiveConnected(
     onOpenMemberChat: ((HiveHostSession) -> Unit)? = null,
     disabledLocally: Set<String> = emptySet(),
     isLocalHost: Boolean = false,
+    initialRoom: String? = null,
 ) {
     // Capture the displayed snapshot in callbacks, including ask identity and room revision.
     val host = client.view.collectAsState().value
@@ -88,12 +90,12 @@ internal fun HiveConnected(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val roomId = selectedRoomId ?: host.rooms.keys.firstOrNull()
+    val roomId = selectedRoomId ?: initialRoom?.takeIf { it in host.rooms } ?: host.rooms.keys.firstOrNull()
     val recipient = roomId?.let { recipients[it] }
     val room = roomId?.let { host.rooms[it]?.view() }
     val asks = remember(host.sessions) { host.sessions.flatMap { s -> s.asks.map { s.key to it } }.toSet() }
     LaunchedEffect(host) {
-        if (selectedRoomId == null) selectedRoomId = host.rooms.keys.firstOrNull()
+        if (selectedRoomId == null) selectedRoomId = roomId
         answered.keys.filterNot { it in asks }.forEach { answered.remove(it) }
     }
 

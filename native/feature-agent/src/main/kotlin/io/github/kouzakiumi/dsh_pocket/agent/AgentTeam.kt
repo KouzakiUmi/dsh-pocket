@@ -38,6 +38,7 @@ internal data class TeamMember(
     val running: Boolean,
     val model: String?,
     val duty: String?,
+    val mode: String = "unknown",
 )
 
 internal data class TeamTask(
@@ -178,7 +179,7 @@ internal fun teamInboxPayload(lead: String, member: TeamMember) = buildJsonObjec
                     put("kind", "subagent")
                     put("parentSessionId", lead)
                     put("childSessionId", member.id)
-                    put("mode", "unknown")
+                    put("mode", member.mode)
                 }
             }
         }
@@ -192,7 +193,13 @@ internal suspend fun readTeamInbox(carrier: DshCarrier, board: TeamBoard): TeamI
 
 internal suspend fun readTeamMember(carrier: DshCarrier, board: TeamBoard, member: TeamMember): List<ChatItem>? {
     if (member.id == board.lead || member.phase != "active" || board.members.none { it === member }) return null
-    return teamSnapshots(carrier, board.lead, listOf(member)) { snapshot ->
+    return childTranscript(carrier, board.lead, member)
+}
+
+internal suspend fun childTranscript(carrier: DshCarrier, parent: String, member: TeamMember): List<ChatItem>? {
+    if (parent.isBlank() || member.lead || member.id == parent || member.id.isBlank() ||
+        member.mode !in setOf("one-shot", "continuable", "unknown")) return null
+    return teamSnapshots(carrier, parent, listOf(member)) { snapshot ->
         val transcript = ChatTranscript()
         transcript.apply(snapshot)
         transcript.items

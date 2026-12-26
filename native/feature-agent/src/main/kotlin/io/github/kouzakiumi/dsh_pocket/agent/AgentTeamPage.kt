@@ -135,7 +135,8 @@ fun AgentTeamPage(
         val owner = board
         val child = member
         if (child != null && owner != null) {
-            TeamConversation(carrier, owner, child, strings, onBack = { member = null },
+            ChildConversation(child.name, strings, load = { readTeamMember(carrier, owner, child) },
+                onBack = { member = null },
                 current = { active() && board === owner && member === child })
             return@key
         }
@@ -205,11 +206,10 @@ fun AgentTeamPage(
 }
 
 @Composable
-private fun TeamConversation(
-    carrier: DshCarrier,
-    board: TeamBoard,
-    member: TeamMember,
+internal fun ChildConversation(
+    title: String,
     strings: L10n,
+    load: suspend () -> List<ChatItem>?,
     onBack: () -> Unit,
     current: () -> Boolean,
 ) {
@@ -220,7 +220,7 @@ private fun TeamConversation(
         if (!current()) return@LaunchedEffect
         failed = false
         val result = try {
-            readTeamMember(carrier, board, member)
+            load()
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
@@ -233,7 +233,7 @@ private fun TeamConversation(
     }
     BackHandler { if (current()) onBack() }
     Column(Modifier.fillMaxSize().safeDrawingPadding().testTag("agent-team-conversation")) {
-        AgentPanelBack(member.name, strings, { if (current()) onBack() }) {
+        AgentPanelBack(title, strings, { if (current()) onBack() }) {
             TextButton({ if (current()) request++ }, enabled = rows != null) { Text(strings.pluginsRefresh) }
         }
         val items = rows

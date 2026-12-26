@@ -144,6 +144,8 @@ data class ChatScreenCallbacks(
     val onOpenDetails: (() -> Unit)? = null,
     val onCall: (() -> Unit)? = null,
     val onHive: (() -> Unit)? = null,
+    val headerActions: (@Composable () -> Unit)? = null,
+    val compactHeaderModel: Boolean = false,
     val modelPicker: (@Composable () -> Unit)? = null,
     val progressDock: (@Composable () -> Unit)? = null,
     val queuedPrompts: (@Composable () -> Unit)? = null,
@@ -306,7 +308,8 @@ fun ChatScreen(
         ) {
             ChatTopBar(
                 onTitle = callbacks.onOpenDetails, onHive = callbacks.onHive, onCall = callbacks.onCall,
-                modelPicker = callbacks.modelPicker,
+                modelPicker = callbacks.modelPicker, headerActions = callbacks.headerActions,
+                compactModel = callbacks.compactHeaderModel,
                 state = state,
                 strings = strings,
                 onNavigateBack = callbacks.onNavigateBack,
@@ -528,6 +531,8 @@ fun ChatTopBar(
     onHive: (() -> Unit)? = null,
     modelPicker: (@Composable () -> Unit)? = null,
     menuTag: String = ChatScreenTags.Drawer,
+    headerActions: (@Composable () -> Unit)? = null,
+    compactModel: Boolean = onNewChat == null,
 ) {
     val colors = MaterialTheme.colorScheme
     val chrome = DshThemeTokens.surfaces.chrome
@@ -575,7 +580,8 @@ fun ChatTopBar(
                     }
                 }
             }
-            if (modelPicker != null && (wide || onNewChat == null)) {
+            headerActions?.invoke()
+            if (modelPicker != null && (wide || compactModel)) {
                 Box(Modifier.widthIn(max = if (wide) 184.dp else this@BoxWithConstraints.maxWidth * 0.32f)) { modelPicker() }
             }
             if (onHive != null) roundKey("open-hive", 0xe09c, strings.hiveTitle, onHive)

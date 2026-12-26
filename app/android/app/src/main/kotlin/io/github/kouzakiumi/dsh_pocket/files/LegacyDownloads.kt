@@ -2,7 +2,9 @@ package io.github.kouzakiumi.dsh_pocket.files
 
 import java.io.File
 import java.io.InputStream
+import java.nio.file.AccessDeniedException
 import java.nio.file.FileAlreadyExistsException
+import java.nio.file.LinkOption
 import java.nio.file.Files
 import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.nio.file.StandardOpenOption.WRITE
@@ -19,6 +21,12 @@ internal object LegacyDownloads {
             val output = try {
                 Files.newOutputStream(target.toPath(), CREATE_NEW, WRITE)
             } catch (_: FileAlreadyExistsException) {
+                number++
+                continue
+            } catch (denied: AccessDeniedException) {
+                // Some providers report CREATE_NEW against an existing directory as access
+                // denied. Only a confirmed, non-link directory is a name collision here.
+                if (!Files.isDirectory(target.toPath(), LinkOption.NOFOLLOW_LINKS)) throw denied
                 number++
                 continue
             }

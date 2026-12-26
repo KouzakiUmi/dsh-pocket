@@ -3,7 +3,7 @@ package io.github.kouzakiumi.dsh_pocket.settings
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
 
-internal enum class DockCard { Plan, Todos, Goal, Activity }
+internal enum class DockCard { Todos, Goal, Activity }
 
 internal fun NativeProgressGoal.toDockGoal() = ProgressGoal(
     ProgressGoalRef(id, revision), objective, phase, rounds, maxRounds, blockedReason,

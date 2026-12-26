@@ -22,6 +22,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kouzakiumi.dsh_pocket.chat.*
+import io.github.kouzakiumi.dsh_pocket.agent.subagentLineage
+import io.github.kouzakiumi.dsh_pocket.agent.SubagentsTab
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatFrame
@@ -82,7 +84,11 @@ internal fun ConversationDetails(
     val web = remember(carrier) { model.pluginWeb(carrier) }
     val pluginTabs = hasSessionPlugins(carrier, chat.id, current, model.managedLocal, web,
         model.safeMode, model.pluginPreferenceHost, strings)
-    val delegated = remember(frame.items) { frame.items.any { it is ToolChatItem && it.name in agentTools } }
+    val lineage = remember(chat, model.hostSessions) { subagentLineage(chat.id, model.hostSessions) }
+    val calls = remember(frame.items) {
+        frame.items.filterIsInstance<ToolChatItem>().filter { it.name in agentTools }.asReversed()
+    }
+    val delegated = lineage.isNotEmpty() || calls.isNotEmpty()
     val tabs = remember(initial, delegated, jobs.count > 0, pluginTabs) {
         detailTabs(initial, delegated, jobs.count, pluginTabs)
     }
@@ -142,9 +148,8 @@ internal fun ConversationDetails(
                                         current() && pager.settledPage == index
                                     }
                                     DetailTab.Context -> ContextTab(frame, strings)
-                                    DetailTab.Subagents -> io.github.kouzakiumi.dsh_pocket.agent.AgentTeamPage(
-                                        carrier, chat.id, strings, back,
-                                        current = { current() && pager.settledPage == index }, workOnly = model.workOnly)
+                                    DetailTab.Subagents -> SubagentsTab(carrier, lineage, frame, calls, strings,
+                                        current = { current() && pager.settledPage == index })
                                     DetailTab.Jobs -> SessionJobsTab(jobs, strings, back)
                                     DetailTab.Plugins -> ConversationPluginsPane(carrier, chat.id, strings,
                                         current = { current() && pager.settledPage == index }, onPlugins = plugins,

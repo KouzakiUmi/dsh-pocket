@@ -46,6 +46,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatHostModelTest {
+    @Test fun hiveHeaderOnlyAppearsWithSeveralAgentsOrARoom() {
+        val empty = io.github.kouzakiumi.dsh_pocket.hive.HiveHostView.empty
+        val dsh = io.github.kouzakiumi.dsh_pocket.hive.HiveHostAgent("dsh", "DSH")
+        val other = io.github.kouzakiumi.dsh_pocket.hive.HiveHostAgent("other", "Other")
+        assertNull(hiveGlance(empty, null))
+        assertNull(hiveGlance(empty.copy(agents = listOf(dsh)), "root"))
+        assertEquals(HiveGlance(null, null, false, false),
+            hiveGlance(empty.copy(agents = listOf(dsh, other)), "root"))
+    }
+
     @Test fun titlePresentationAndTabsMatchTheOriginalWindowAndSession() {
         assertEquals(DetailPresentation.Page, detailPresentation(915f, 412f))
         assertEquals(DetailPresentation.Page, detailPresentation(599f, 900f))

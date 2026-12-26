@@ -22,7 +22,6 @@ class SessionProgressDockTest {
     private var progress by mutableStateOf(NativeChatProgress())
     private var running by mutableStateOf(false)
     private var folded by mutableStateOf(true)
-    private var openedProgress = 0
     private var openedTrajectory = 0
 
     private fun show() {
@@ -31,7 +30,7 @@ class SessionProgressDockTest {
             DshTheme(darkTheme = false) {
                 SessionProgressDockContent(
                     s, "s", client, progress, null, if (running) DockActivity(s.activityWriting) else null,
-                    folded, onFold = { folded = it }, onProgress = { openedProgress++ },
+                    folded, onFold = { folded = it },
                     onTrajectory = { openedTrajectory++ },
                     reducedMotion = true,
                 )
@@ -57,8 +56,8 @@ class SessionProgressDockTest {
         progress = NativeChatProgress(todos = todos, planPending = true)
         running = true
         show()
-        rule.onNodeWithContentDescription(s.chatDockFolded(3L)).performClick()
-        rule.onNodeWithTag("progress-plan").performClick()
+        rule.onNodeWithContentDescription(s.chatDockFolded(2L)).performClick()
+        rule.onNodeWithTag("progress-plan").assertDoesNotExist()
         rule.onNodeWithTag("progress-activity").performClick()
         rule.onNodeWithContentDescription(s.chatTodoSemantics("1/2", s.chatTodoCurrent("focus"))).performClick()
         rule.onNodeWithContentDescription(s.chatTodoItemSemantics("focus", s.commonInProgress)).assertIsDisplayed()
@@ -67,7 +66,6 @@ class SessionProgressDockTest {
         rule.onNodeWithContentDescription(s.chatDockFold).performClick()
         rule.onNodeWithTag("progress-deck").assertIsDisplayed()
         rule.runOnIdle {
-            assertEquals(1, openedProgress)
             assertEquals(1, openedTrajectory)
             assertEquals(emptyList<String>(), carrier.calls)
             running = false

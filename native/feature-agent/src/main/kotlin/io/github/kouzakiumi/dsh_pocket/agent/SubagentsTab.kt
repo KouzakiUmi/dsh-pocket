@@ -1,0 +1,121 @@
+package io.github.kouzakiumi.dsh_pocket.agent
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.chat.rememberDelegationRows
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
+import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatFrame
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+
+data class SubagentNode(
+    val parent: String, val id: String, val label: String?, val title: String?,
+    val mode: String, val depth: Int, val running: Boolean, val model: String?,
+)
+
+/** agents_state.dart buildLineage. Catalog order first, then unlisted children by update time.
+ * A stale catalog cannot turn a main conversation or somebody else's child into a preview. */
+fun subagentLineage(root: String, rows: List<SessionSummary>): List<SubagentNode> {
+    if (root.isBlank()) return emptyList()
+    val sessions = rows.groupBy { it.sessionId }
+    val children = rows.filter { it.isSubagent }.groupBy { it.parentSessionId }
+    val seen = mutableSetOf(root)
+    val result = mutableListOf<SubagentNode>()
+    fun visit(parent: String, depth: Int) {
+        if (depth > 8) return
+        val owner = sessions[parent]?.singleOrNull()
+        val catalog = owner?.projections?.values?.get("subagentCatalog") as? JsonArray
+        val entries = linkedMapOf<String, JsonObject?>()
+        for (item in catalog.orEmpty().filterIsInstance<JsonObject>()) {
+            val id = item.text("id")?.takeIf { it.isNotBlank() } ?: continue
+            entries.putIfAbsent(id, item)
+        }
+        for (child in children[parent].orEmpty().sortedBy { it.updatedAt }) {
+            if (child.sessionId.isNotBlank()) entries.putIfAbsent(child.sessionId, null)
+        }
+        for ((id, entry) in entries) {
+            val matches = sessions[id]
+            val child = matches?.singleOrNull()
+            if (matches != null && (child == null || !child.isSubagent || child.parentSessionId != parent)) continue
+            if (!seen.add(id)) continue
+            val identity = child?.projections?.values?.get("subagent") as? JsonObject
+            val modes = listOfNotNull(entry?.text("mode"), identity?.text("mode"))
+            val mode = if ("external" in modes) "external"
+                else modes.firstOrNull { it == "continuable" || it == "one-shot" } ?: "unknown"
+            val title = child?.title?.trim()?.ifEmpty { null }
+            val label = entry?.text("label")?.trim()?.ifEmpty { null }
+                ?: identity?.text("label")?.trim()?.ifEmpty { null } ?: title
+            result.add(SubagentNode(parent, id, label, title?.takeUnless { it == label }, mode, depth,
+                child?.running == true && mode != "external",
+                (child?.projections?.lastUsedModel ?: child?.projections?.nextModel)?.model))
+            if (mode != "external") visit(id, depth + 1)
+        }
+    }
+    visit(root, 0)
+    return result
+}
+
+@Composable
+fun SubagentsTab(
+    carrier: DshCarrier, nodes: List<SubagentNode>, frame: NativeChatFrame, calls: List<ToolChatItem>,
+    strings: L10n, current: () -> Boolean,
+) {
+    var preview by remember(carrier, frame.session, nodes) { mutableStateOf<SubagentNode?>(null) }
+    val selected = preview
+    if (selected != null) {
+        val name = selected.label ?: strings.stateSubagent
+        val member = TeamMember(selected.id, name, false, "active", null, selected.running, selected.model, null, selected.mode)
+        key(selected) {
+            ChildConversation(name, strings, load = { childTranscript(carrier, selected.parent, member) },
+                onBack = { preview = null }, current = { current() && preview == selected })
+        }
+        return
+    }
+    val delegations = rememberDelegationRows(frame, calls, strings)
+    LazyColumn(Modifier.fillMaxSize().testTag("session-subagents")) {
+        if (nodes.isEmpty() && calls.isEmpty()) item { Text(strings.hubSessionNoSubagents, Modifier.padding(24.dp)) }
+        items(nodes, key = { it.id }) { node ->
+            val subtitle = listOfNotNull(node.title, node.model, when {
+                node.mode == "external" -> null
+                node.running -> strings.commonRunning
+                node.mode == "one-shot" -> strings.chatReadOnlySubagent
+                else -> strings.agentLiveIdle
+            }).joinToString(" · ")
+            DshSettingsRow(node.label ?: strings.stateSubagent,
+                Modifier.padding(start = (node.depth * 14).dp).testTag("subagent-" + node.id),
+                subtitle = subtitle.takeIf { it.isNotBlank() }, enabled = node.mode != "external", onClick = {
+                    if (current() && node.mode != "external" && node in nodes) preview = node
+                })
+        }
+        if (nodes.isNotEmpty() && calls.isNotEmpty()) item {
+            Text(strings.hubSessionDelegations, Modifier.padding(16.dp), style = MaterialTheme.typography.titleMedium)
+        }
+        delegations()
+    }
+}
+
+data class HeaderAgents(val team: Boolean, val children: Int, val running: Int)
+
+/** An explicitly disabled agentTeam projection on newer hosts is an ordinary chat. */
+fun headerAgents(root: String, rows: List<SessionSummary>): HeaderAgents {
+    val values = rows.firstOrNull { it.sessionId == root }?.projections?.values
+    if (values != null && values["agentTeam"] is JsonObject) {
+        val board = teamBoard(root, values, rows.associateBy { it.sessionId })
+        if (board != null && board.enabled != false) {
+            val members = board.members.filterNot { it.lead }
+            return HeaderAgents(true, members.size, members.count { it.running })
+        }
+    }
+    val direct = subagentLineage(root, rows).filter { it.depth == 0 }
+    return HeaderAgents(false, direct.size, direct.count { it.running })
+}

@@ -30,10 +30,9 @@ fun SessionProgressDock(
     carrier: DshCarrier,
     frame: NativeChatFrame,
     strings: L10n,
-    onOpenProgress: () -> Unit,
+    onOpenTrajectory: () -> Unit,
     current: () -> Boolean,
     modifier: Modifier = Modifier,
-    onOpenTrajectory: (() -> Unit)? = null,
     stopping: Boolean = false,
     pending: List<PendingHostRequest> = emptyList(),
     reducedMotion: Boolean = false,
@@ -68,8 +67,7 @@ fun SessionProgressDock(
                 folded = value
                 changes.trySend(value)
             },
-            onProgress = { if (host.live()) onOpenProgress() },
-            onTrajectory = { if (host.live()) (onOpenTrajectory ?: onOpenProgress)() },
+            onTrajectory = { if (host.live()) onOpenTrajectory() },
             modifier = modifier,
             reducedMotion = reducedMotion,
         )
@@ -88,7 +86,6 @@ internal fun SessionProgressDockContent(
     activity: DockActivity?,
     folded: Boolean,
     onFold: (Boolean) -> Unit,
-    onProgress: () -> Unit,
     onTrajectory: () -> Unit,
     modifier: Modifier = Modifier,
     reducedMotion: Boolean = false,
@@ -132,7 +129,6 @@ internal fun SessionProgressDockContent(
         progress.todos.takeIf { it.isNotEmpty() }?.let { DockTodos(it, running, s) }
     }
     val cards = buildList {
-        if (progress.planActive || progress.planPending) add(DockCard.Plan)
         if (todos != null) add(DockCard.Todos)
         if (goal != null) add(DockCard.Goal)
         if (running) add(DockCard.Activity)
@@ -147,7 +143,7 @@ internal fun SessionProgressDockContent(
                 s, cards, folded, onFold, progress, todos, goal, activity, busy,
                 reducedMotion = reducedMotion,
                 onGoal = { error = null; dialog = GoalDialog.Actions },
-                onProgress = onProgress, onTrajectory = onTrajectory,
+                onTrajectory = onTrajectory,
             )
         }
     }
