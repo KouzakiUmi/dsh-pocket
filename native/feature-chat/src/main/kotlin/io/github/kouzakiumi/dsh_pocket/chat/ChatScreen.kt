@@ -3,6 +3,10 @@ package io.github.kouzakiumi.dsh_pocket.chat
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,7 +31,6 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -68,6 +71,9 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatViewChatDetails
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveTitle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.speechCallTile
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatBackToBottom
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatChat
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatChats
@@ -135,6 +141,10 @@ data class ChatScreenCallbacks(
     val voice: ChatComposerVoice? = null,
     val onDismissError: (() -> Unit)? = null,
     val replyActions: (@Composable (AssistantChatItem) -> Unit)? = null,
+    val onOpenDetails: (() -> Unit)? = null,
+    val onCall: (() -> Unit)? = null,
+    val onHive: (() -> Unit)? = null,
+    val modelPicker: (@Composable () -> Unit)? = null,
     val queuedPrompts: (@Composable () -> Unit)? = null,
     val workspaceCwd: String? = null,
     val onWorkspaceFile: ((String) -> Unit)? = null,
@@ -183,7 +193,6 @@ fun ChatScreen(
     val waitHint = remember(state.pendingRequests, strings) {
         chatPendingHint(state.pendingRequests, strings)
     }
-    val scope = rememberCoroutineScope()
 
     key(state.sessionKey) {
         // A refused handshake needs manual sign-in. Leave the text intact, but release
@@ -232,6 +241,7 @@ fun ChatScreen(
             val nextToken = state.draftClearToken
             val prevToken = lastClearToken
             lastClearToken = nextToken
+            val returnToBottom = nextToken > prevToken && lastSubmittedDraft != null
             if (shouldClearDraftAfterAccept(prevToken, nextToken, draftState.text.toString(), lastSubmittedDraft)) {
                 draftState.clearText()
                 lastSubmittedDraft = null
@@ -242,6 +252,7 @@ fun ChatScreen(
                 }
                 lastSubmittedQuote = null
             }
+            if (returnToBottom) timelineState.scrollToBottom()
         }
 
         fun currentDraft() = chatDraftSubmission(currentState, draftState.text.toString(), localQuote)
@@ -281,7 +292,6 @@ fun ChatScreen(
         }
 
         val colors = MaterialTheme.colorScheme
-        val chrome = DshThemeTokens.surfaces.chrome
 
         ChatScreenContent(
             modifier = modifier
@@ -293,6 +303,8 @@ fun ChatScreen(
             onClose = { selectedChange = null },
         ) {
             ChatTopBar(
+                onTitle = callbacks.onOpenDetails, onHive = callbacks.onHive, onCall = callbacks.onCall,
+                modelPicker = callbacks.modelPicker,
                 state = state,
                 strings = strings,
                 onNavigateBack = callbacks.onNavigateBack,
@@ -320,7 +332,10 @@ fun ChatScreen(
                     .fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
-                    if (state.history.hasMore || state.history.loading || state.history.error != null) {
+                    val atStart by remember(timelineState) {
+                        derivedStateOf { timelineState.listState.firstVisibleItemIndex == 0 }
+                    }
+                    if ((state.history.hasMore && atStart) || state.history.loading || state.history.error != null) {
                         ChatHistoryHeader(
                             history = state.history,
                             enabled = state.connection == ChatConnectionState.Connected && !state.history.loading,
@@ -380,42 +395,7 @@ fun ChatScreen(
                 }
 
                 if (!timelineState.pinned && state.items.isNotEmpty()) {
-                    val jumpLabel = if (state.pendingRequests.isNotEmpty()) {
-                        strings.chatWaitingBackToBottom(state.pendingRequests.size.toLong())
-                    } else {
-                        strings.chatBackToBottom
-                    }
-                    Surface(
-                        onClick = { scope.launch { timelineState.scrollToBottom() } },
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(end = DshSpace.gutter, bottom = DshSpace.md)
-                            .testTag(ChatScreenTags.JumpToBottom),
-                        shape = RoundedCornerShape(20.dp),
-                        color = chrome.fallbackFill,
-                        border = BorderStroke(1.dp, chrome.hairline),
-                        shadowElevation = 2.dp,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = DshSpace.md, vertical = DshSpace.sm),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(DshSpace.xs),
-                        ) {
-                            Icon(
-                                imageVector = ChatScreenIcons.ArrowDown,
-                                contentDescription = null,
-                                tint = colors.onSurface,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = jumpLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
+                    ChatJumpToBottom(timelineState, strings, state.pendingRequests.size, Modifier.align(Alignment.BottomEnd))
                 }
             }
 
@@ -507,6 +487,7 @@ fun ChatScreen(
                         onSlashQuery = callbacks.onSlashQuery,
                         onReceiveImages = callbacks.onReceiveImages,
                         waitHint = waitHint,
+                        footer = callbacks.modelPicker,
                     )
                 }
             }
@@ -533,118 +514,71 @@ private fun ChatScreenContent(
 }
 
 @Composable
-private fun ChatTopBar(
+fun ChatTopBar(
     state: ChatScreenState,
     strings: L10n,
-    onNavigateBack: (() -> Unit)?,
-    onOpenDrawer: (() -> Unit)?,
-    onNewChat: (() -> Unit)?,
+    onNavigateBack: (() -> Unit)? = null,
+    onOpenDrawer: (() -> Unit)? = null,
+    onNewChat: (() -> Unit)? = null,
+    onTitle: (() -> Unit)? = null,
+    onCall: (() -> Unit)? = null,
+    onHive: (() -> Unit)? = null,
+    modelPicker: (@Composable () -> Unit)? = null,
+    menuTag: String = ChatScreenTags.Drawer,
 ) {
     val colors = MaterialTheme.colorScheme
     val chrome = DshThemeTokens.surfaces.chrome
-    val dshColors = DshThemeTokens.colors
-    val displayTitle = state.title.ifBlank { strings.chatChat }
-    val statusDotColor = when {
+    val status = when {
         state.statusError != null || state.connection == ChatConnectionState.SignInRequired -> colors.error
-        state.connection == ChatConnectionState.Disconnected -> dshColors.warning
-        state.connection == ChatConnectionState.Connecting ||
-            state.connection == ChatConnectionState.Reconnecting ||
-            !state.sessionReady -> dshColors.textTertiary
-        else -> null
+        state.connection == ChatConnectionState.Disconnected -> DshThemeTokens.colors.warning
+        state.connection != ChatConnectionState.Connected || !state.sessionReady -> DshThemeTokens.colors.textTertiary
+        else -> colors.primary
     }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(chrome.fallbackFill)
-            .statusBarsPadding()
-            .testTag(ChatScreenTags.TopBar),
+    @Composable fun roundKey(tag: String, icon: Int, label: String, click: () -> Unit) {
+        Surface(onClick = click, shape = CircleShape, color = chrome.fallbackFill,
+            modifier = Modifier.size(44.dp).testTag(tag), border = BorderStroke(1.dp, chrome.hairline)) {
+            Box(contentAlignment = Alignment.Center) { ChatGlyph(icon, label) }
+        }
+    }
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = DshSpace.floatInset, vertical = 6.dp)
+            .testTag(ChatScreenTags.TopBar), contentAlignment = Alignment.Center,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .padding(horizontal = DshSpace.xs),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        val wide = maxWidth >= 540.dp
+        Row(Modifier.widthIn(max = DshSpace.floatingWidth).fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             when {
-                onNavigateBack != null -> IconButton(
-                    onClick = onNavigateBack,
-                    modifier = Modifier.testTag(ChatScreenTags.Back),
-                ) {
-                    Icon(
-                        imageVector = DshIcons.ArrowBack,
-                        contentDescription = strings.commonBack,
-                        tint = colors.onSurface,
-                    )
+                onNavigateBack != null -> IconButton(onClick = onNavigateBack, modifier = Modifier.testTag(ChatScreenTags.Back)) {
+                    Icon(DshIcons.ArrowBack, strings.commonBack)
                 }
-                onOpenDrawer != null -> IconButton(
-                    onClick = onOpenDrawer,
-                    modifier = Modifier.testTag(ChatScreenTags.Drawer),
-                ) {
-                    Icon(
-                        imageVector = ChatScreenIcons.Menu,
-                        contentDescription = strings.chatChats,
-                        tint = colors.onSurface,
-                    )
-                }
-                else -> Spacer(modifier = Modifier.width(DshSpace.md))
+                onOpenDrawer != null -> roundKey(menuTag, 0xe003, strings.chatChats, onOpenDrawer)
             }
-
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = DshSpace.xs),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(DshSpace.sm),
-                ) {
-                    Text(
-                        text = displayTitle,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (statusDotColor != null) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(statusDotColor),
-                        )
+            Box(Modifier.weight(1f)) {
+                val click = if (onTitle == null) Modifier else Modifier.clickable(
+                    role = Role.Button, onClickLabel = strings.chatViewChatDetails, onClick = onTitle,
+                )
+                Surface(shape = CircleShape, color = chrome.fallbackFill, border = BorderStroke(1.dp, chrome.hairline)) {
+                    Column(Modifier.heightIn(min = 44.dp).testTag("chat-title-pill").then(click)
+                        .padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.Center) {
+                        Text(state.title.ifBlank { strings.chatChat }, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                        state.subtitle?.takeIf { it.isNotBlank() }?.let { subtitle ->
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Box(Modifier.size(6.dp).background(status, CircleShape))
+                                Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant,
+                                    style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
                     }
                 }
-                val subtitle = state.subtitle?.takeIf { it.isNotBlank() }
-                if (subtitle != null) {
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
-
-            if (onNewChat != null) {
-                IconButton(
-                    onClick = onNewChat,
-                    modifier = Modifier.testTag(ChatScreenTags.NewChat),
-                ) {
-                    Icon(
-                        imageVector = ChatScreenIcons.Plus,
-                        contentDescription = strings.commonNewChat,
-                        tint = colors.onSurface,
-                    )
-                }
-            } else {
-                Spacer(modifier = Modifier.width(DshSpace.sm))
+            if (modelPicker != null && (wide || onNewChat == null)) {
+                Box(Modifier.widthIn(max = if (wide) 184.dp else this@BoxWithConstraints.maxWidth * 0.32f)) { modelPicker() }
             }
+            if (onHive != null) roundKey("open-hive", 0xe09c, strings.hiveTitle, onHive)
+            if (onCall != null) roundKey("chat-call", 0xe0e9, strings.speechCallTile, onCall)
+            if (onNewChat != null) roundKey(ChatScreenTags.NewChat, 0xe03f, strings.commonNewChat, onNewChat)
         }
-        HorizontalDivider(thickness = 1.dp, color = chrome.hairline)
     }
 }
 
@@ -820,55 +754,49 @@ private fun ChatHistoryHeader(
     }
 }
 
+@Composable
+fun ChatJumpToBottom(state: ChatTimelineState, strings: L10n, pendingCount: Int, modifier: Modifier = Modifier) {
+    val scope = rememberCoroutineScope()
+    val colors = MaterialTheme.colorScheme
+    val chrome = DshThemeTokens.surfaces.chrome
+    val jumpLabel = if (pendingCount > 0) {
+        strings.chatWaitingBackToBottom(pendingCount.toLong())
+    } else {
+        strings.chatBackToBottom
+    }
+    Surface(
+        onClick = { scope.launch { state.scrollToBottom() } },
+        modifier = modifier
+            .padding(end = DshSpace.gutter, bottom = DshSpace.md)
+            .testTag(ChatScreenTags.JumpToBottom),
+        shape = RoundedCornerShape(20.dp),
+        color = chrome.fallbackFill,
+        border = BorderStroke(1.dp, chrome.hairline),
+        shadowElevation = 2.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = DshSpace.md, vertical = DshSpace.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(DshSpace.xs),
+        ) {
+            Icon(
+                imageVector = ChatScreenIcons.ArrowDown,
+                contentDescription = null,
+                tint = colors.onSurface,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = jumpLabel,
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
 private object ChatScreenIcons {
-    val Menu: ImageVector by lazy {
-        ImageVector.Builder(
-            name = "ChatScreenMenu",
-            defaultWidth = 24.dp,
-            defaultHeight = 24.dp,
-            viewportWidth = 24f,
-            viewportHeight = 24f,
-        ).apply {
-            path(
-                fill = null,
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round,
-            ) {
-                moveTo(4f, 6f)
-                lineTo(20f, 6f)
-                moveTo(4f, 12f)
-                lineTo(20f, 12f)
-                moveTo(4f, 18f)
-                lineTo(20f, 18f)
-            }
-        }.build()
-    }
-
-    val Plus: ImageVector by lazy {
-        ImageVector.Builder(
-            name = "ChatScreenPlus",
-            defaultWidth = 24.dp,
-            defaultHeight = 24.dp,
-            viewportWidth = 24f,
-            viewportHeight = 24f,
-        ).apply {
-            path(
-                fill = null,
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round,
-            ) {
-                moveTo(12f, 5f)
-                lineTo(12f, 19f)
-                moveTo(5f, 12f)
-                lineTo(19f, 12f)
-            }
-        }.build()
-    }
-
     val ArrowDown: ImageVector by lazy {
         ImageVector.Builder(
             name = "ChatScreenArrowDown",

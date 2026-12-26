@@ -30,6 +30,32 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class HttpWsCarrierTest {
+    @Test fun sessionZipUsesTheAuthenticatedMountAndNeverFollowsRedirects(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("ZIP"))
+            server.enqueue(MockResponse().setResponseCode(302).addHeader("Location", "/elsewhere"))
+            server.enqueue(MockResponse().setResponseCode(404).setBody("missing"))
+            val carrier = HttpWsCarrier(server.url("/mount/").toString(), "dsh-auth-demo=fixture", "localhost:3210")
+            try {
+                val bytes = java.io.ByteArrayOutputStream()
+                carrier.exportSessionLog("a/b&c", bytes)
+                val first = server.takeRequest()
+                assertEquals("GET", first.method)
+                assertEquals("/mount/api/session.export", first.requestUrl?.encodedPath)
+                assertEquals("a/b&c", first.requestUrl?.queryParameter("sessionId"))
+                assertEquals("true", first.requestUrl?.queryParameter("includeDescendants"))
+                assertEquals("dsh-auth-demo=fixture", first.getHeader("Cookie"))
+                assertEquals("localhost:3210", first.getHeader("Host"))
+                for (status in listOf(302, 404)) {
+                    val error = runCatching { carrier.exportSessionLog("x", bytes) }.exceptionOrNull()
+                    assertEquals(status, (error as? DshHttpException)?.statusCode)
+                }
+                assertEquals("ZIP", bytes.toString("UTF-8"))
+                assertEquals(3, server.requestCount)
+            } finally { carrier.close() }
+        }
+    }
+
     @Test fun unaryCallUsesDshEnvelopeAndHeaders() = runBlocking {
         MockWebServer().use { server ->
             server.dispatcher = object : Dispatcher() {

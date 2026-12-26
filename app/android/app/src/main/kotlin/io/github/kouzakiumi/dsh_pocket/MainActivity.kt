@@ -27,6 +27,9 @@ import io.github.kouzakiumi.dsh_pocket.shell.NativeMainActivity
 import io.github.kouzakiumi.dsh_pocket.shell.StandaloneChatHost
 
 class PocketApplication : Application(), StandaloneChatHost, VoicePlatform by PocketVoicePlatform() {
+    override fun saveLegacyDownload(input: java.io.InputStream, directory: java.io.File, name: String) =
+        io.github.kouzakiumi.dsh_pocket.files.LegacyDownloads.copy(input, directory, name)
+
     override val workOnly = BuildConfig.ROOT_RELEASE
     override val managedEngine: ManagedEngineHost by lazy { PocketEngineSettings(this) }
     override val deviceSettings: DeviceSettingsHost by lazy { PocketDeviceSettings(this) }
@@ -46,6 +49,12 @@ class PocketApplication : Application(), StandaloneChatHost, VoicePlatform by Po
         if (android.os.Build.VERSION.SDK_INT < 28 || Application.getProcessName() == packageName) launcherIcons.install()
         QrRuntime.install(MlKitRuntime::initialize)
         PluginWebHost.views = object : PluginWebViews {
+            override fun acceptsDocument(uri: android.net.Uri) =
+                io.github.kouzakiumi.dsh_pocket.web.WebFilePolicy.isExternalContent(uri.toString(), packageName)
+            override fun acceptedTypes(raw: List<String>) =
+                io.github.kouzakiumi.dsh_pocket.web.WebFilePolicy.acceptTypes(raw) {
+                    android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(it)
+                }
             override fun setDark(webView: WebView, dark: Boolean) = IslandWebViews.setDark(webView, dark)
             override fun setTextZoom(webView: WebView, percent: Int) = IslandWebViews.setTextZoom(webView, percent)
             override fun guard(webView: WebView, onGone: (Boolean) -> Unit) = IslandWebViews.guard(webView, onGone)

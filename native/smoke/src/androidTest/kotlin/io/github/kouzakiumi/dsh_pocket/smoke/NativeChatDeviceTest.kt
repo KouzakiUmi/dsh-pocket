@@ -102,7 +102,7 @@ class NativeChatDeviceTest {
         node("home-session-main").assertExists()
         compose.onNodeWithTag("home-session-child").assertDoesNotExist()
         node("home-session-main").performClick()
-        node("chat-auto-approve").assertIsOff()
+        assertApprovalOff()
     }
 
     private fun withMainChat(
@@ -260,7 +260,8 @@ class NativeChatDeviceTest {
             node("engine-port").assertExists()
             assertTrue(prefs.getBoolean("flutter.onboarding_official_channels_seen", false))
             exercise(server.port)
-            node("disconnect").performClick()
+            node("chat-title-pill").performClick()
+            node("disconnect").performScrollTo().performClick()
             node("engine-token").assert(hasText("fixture").not())
             assertEquals(expectedConnections, follows.get())
             assertEquals(expectedConnections, events.get())
@@ -311,7 +312,7 @@ class NativeChatDeviceTest {
         assertSame(take(eventStreams).first, take(followStreams).first)
         assertSingleConnection()
         assertTrue(workspaceStreams.isEmpty())
-        node("chat-auto-approve").assertIsOff()
+        assertApprovalOff()
     }
 
     private val workspaceKey = "flutter.workspaces.local.engine-fixtureA"
@@ -378,7 +379,7 @@ class NativeChatDeviceTest {
                 assertEquals(0, identity.getJSONObject("payload").getJSONObject("args").length())
                 val publish = workspacePublisher()
                 // No archive information has arrived yet, even if session/list already succeeded.
-                node(if (retryList) "directory-retry" else "directory-refresh").assertExists()
+                node(if (retryList) "directory-retry" else "directory-ready").assertExists()
                 node("open-session-list").performClick()
                 node("home-new-chat").assertIsNotEnabled()
                 compose.onNodeWithTag("home-session-main").assertDoesNotExist()
@@ -408,7 +409,7 @@ class NativeChatDeviceTest {
                     compose.waitUntil(10_000) { gone("home-sidebar") }
                     listStatus.set(200)
                     node("directory-retry").performClick()
-                    node("directory-refresh").assertExists()
+                    node("directory-ready").assertExists()
                 }
                 exercise(prefs)
                 val address = take(fixture.addresses)
@@ -435,7 +436,7 @@ class NativeChatDeviceTest {
     }
 
     @Test fun matchingHostReopensOnlyTheLiveMainChatAndRestoresTheDrawerView() = withSavedView { prefs ->
-        node("chat-auto-approve").assertIsOff()
+        assertApprovalOff()
         node("composer-field").assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
         node("chat-nav-drawer").performClick()
         awaitFilter("Alpha")
@@ -450,8 +451,8 @@ class NativeChatDeviceTest {
         }
         compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         compose.waitUntil(10_000) { gone("home-sidebar") }
-        node("chat-tools").performClick()
-        enabledNode("open-workspaces").performClick()
+        node("chat-title-pill").performClick()
+        enabledNode("open-workspaces").performScrollTo().performClick()
         workspaceRpc("workspace-browse", "directoryPicker/list", JSONObject().put("path", "/home")
             .put("home", "/home").put("entries", JSONArray()))
         node("folder-recent-0").assert(hasText("/recent/project"))
@@ -461,11 +462,11 @@ class NativeChatDeviceTest {
     }
 
     @Test fun directoryRetryRestoresTheMainChatEvenWhenTheSavedFilterExcludesIt() = withSavedView(retryList = true) {
-        node("chat-auto-approve").assertIsOff()
+        assertApprovalOff()
     }
 
     @Test fun aRejectedWorkspaceBaselinePreservesTheSelectionUntilReadOnlyRetry() =
-        withSavedView(retryWorkspace = true) { node("chat-auto-approve").assertIsOff() }
+        withSavedView(retryWorkspace = true) { assertApprovalOff() }
 
     private fun chooseMainAfterRejectedRestore() {
         node("open-session-list").performClick()
@@ -476,7 +477,7 @@ class NativeChatDeviceTest {
         compose.onNodeWithTag("home-session-archived").assertDoesNotExist()
         compose.onNodeWithTag("home-session-child").assertDoesNotExist()
         node("home-session-main").assertIsNotSelected().performClick()
-        node("chat-auto-approve").assertIsOff()
+        assertApprovalOff()
     }
 
     @Test fun foreignHostCannotRestoreTheSameSessionId() =
@@ -505,9 +506,35 @@ class NativeChatDeviceTest {
         node("entry-preview-text").assert(hasText(text))
     }
 
+    @Test fun newChatDefersCreationAndDoubleSubmitDeliversOnlyOneFirstPrompt() = withChatHost(1) { port ->
+        signIn(port)
+        node("directory-ready").assertExists()
+        node("open-session-list").performClick()
+        enabledNode("home-new-chat").performClick()
+        compose.waitUntil(10_000) { gone("home-sidebar") }
+        node("chat-suggest-0").performScrollTo().performClick()
+        node("composer-field").assert(hasText("").not())
+        assertTrue(draftCreates.isEmpty())
+        assertTrue(prompts.isEmpty())
+        node("composer-field").performTextReplacement("new message")
+        compose.waitForIdle()
+        val send = checkNotNull(enabledNode("composer-primary").fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        compose.runOnIdle { send(); send() }
+        assertEquals("/root/workspace", take(draftCreates).getString("cwd"))
+        val sent = take(prompts)
+        assertEquals("shared", sent.getString("sessionId"))
+        assertEquals("new message", sent.getJSONArray("content").getJSONObject(0).getString("text"))
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasTestTag("composer-field") and hasText("new message")).fetchSemanticsNodes().isEmpty()
+        }
+        assertApprovalOff()
+        assertTrue(prompts.isEmpty())
+        assertTrue(draftCreates.isEmpty())
+    }
+
     @Test fun aShareWaitsForConfirmationAndOnlyRetriesTheListAfterCreation() = withChatHost(1) { port ->
         signIn(port)
-        node("directory-refresh").assertExists()
+        node("directory-ready").assertExists()
         share("draft from another app")
         enabledNode("entry-confirm").assertExists()
         compose.activityRule.scenario.recreate()
@@ -529,7 +556,7 @@ class NativeChatDeviceTest {
             SemanticsProperties.EditableText, AnnotatedString("draft from another app")))
         assertTrue(prompts.isEmpty())
         assertTrue(draftCreates.isEmpty())
-        node("chat-auto-approve").assertIsOff()
+        assertApprovalOff()
         assertEquals(1, logins.get())
     }
 
@@ -617,8 +644,8 @@ class NativeChatDeviceTest {
         // Newly registered workspaces enter at the front of this existing stream.
         publish(JSONObject().put("type", "upsert").put("workspace", row("beta", "Second")))
         publish(JSONObject().put("type", "upsert").put("workspace", row("alpha", "First")))
-        node("chat-tools").performClick()
-        enabledNode("open-workspaces").performClick()
+        node("chat-title-pill").performClick()
+        enabledNode("open-workspaces").performScrollTo().performClick()
         node("workspace-manager").assertExists()
         enabledNode("workspace-rename-alpha").performClick()
         node("workspace-name").performTextReplacement("Renamed")
@@ -667,8 +694,8 @@ class NativeChatDeviceTest {
 
     @Test fun pickingTheHostHomeRegistersTheFolderAndFiltersTheDrawerAfterConfirmation() = withMainChat(1) {
         val publish = workspacePublisher()
-        node("chat-tools").performClick()
-        enabledNode("open-workspaces").performClick()
+        node("chat-title-pill").performClick()
+        enabledNode("open-workspaces").performScrollTo().performClick()
         val home = "/Host Home"
         val crumbs = JSONArray().put(JSONObject().put("name", "/").put("path", "/"))
             .put(JSONObject().put("name", "Host Home").put("path", home))
@@ -699,10 +726,29 @@ class NativeChatDeviceTest {
         assertWorkspaceChatUnchanged()
     }
 
+    private fun assertApprovalOff() {
+        node("chat-title-pill").performClick()
+        node("chat-auto-approve").assertIsOff()
+        node("close-chat-panel").performClick()
+        compose.waitUntil(10_000) { gone("chat-side-panel") }
+    }
+
+    private fun assertApprovalOn() {
+        node("chat-revoke-approval").assertExists()
+        node("chat-title-pill").performClick()
+        node("chat-auto-approve").assertIsOn()
+        node("close-chat-panel").performClick()
+        compose.waitUntil(10_000) { gone("chat-side-panel") }
+    }
+
     private fun enableAutoApprove() {
+        node("chat-title-pill").performClick()
         node("chat-auto-approve").performClick()
         node("dsh_hold_confirm_button").performSemanticsAction(SemanticsActions.OnLongClick)
         node("chat-auto-approve").assertIsOn()
+        node("close-chat-panel").performClick()
+        compose.waitUntil(10_000) { gone("chat-side-panel") }
+        node("chat-revoke-approval").assertExists()
     }
 
     private fun sendApproval(stream: Pair<WebSocket, String>, id: String, command: String = "echo $id") {
@@ -925,7 +971,7 @@ class NativeChatDeviceTest {
             tapNotification(posted.single(), activity)
             compose.waitUntil(10_000) { requestNotifications().isEmpty() }
             node("chat_request_approval_card").assertExists()
-            node("chat-auto-approve").assertIsOff()
+            assertApprovalOff()
             assertSingleConnection()
             node("chat_request_reject").performScrollTo().performClick()
             assertDecision(1, "bg-approval", "rejected")
@@ -1051,19 +1097,20 @@ class NativeChatDeviceTest {
         compose.onNodeWithTag("directory-sign-in").assertDoesNotExist()
         listStatus.set(200)
         node("directory-retry").performClick()
-        node("directory-refresh").assertIsEnabled()
+        node("directory-ready").assertIsEnabled()
         assertEquals(2, listRequests.get())
         selectMain()
 
         node("composer-field").performTextInput("keep this draft")
         listStatus.set(401)
-        node("directory-refresh").performClick()
+        node("chat-title-pill").performClick()
+        node("directory-refresh").performScrollTo().performClick()
         node("directory-retry").assertExists()
         compose.onNodeWithTag("directory-sign-in").assertDoesNotExist()
         node("composer-field").assert(hasText("keep this draft"))
         listStatus.set(200)
         node("directory-retry").performClick()
-        node("directory-refresh").assertIsEnabled()
+        node("directory-ready").assertIsEnabled()
         assertEquals(1, logins.get())
         assertEquals(4, listRequests.get())
     }
@@ -1138,7 +1185,7 @@ class NativeChatDeviceTest {
         assertEquals(2, decisionCount.get())
         returnToForeground()
         compose.waitUntil(10_000) { requestNotifications().isEmpty() }
-        node("chat-auto-approve").assertIsOn()
+        assertApprovalOn()
         assertDecision(2, "fresh", "allowed-once")
         compose.waitUntil(10_000) {
             compose.onAllNodes(hasTestTag("chat_request_approval_card")).fetchSemanticsNodes().size == 1
@@ -1199,8 +1246,8 @@ class NativeChatDeviceTest {
                     compose.onAllNodes(hasTestTag("chat_request_question_card")).fetchSemanticsNodes().isEmpty()
             }
 
-            node("chat-auto-approve").performClick()
-            node("chat-auto-approve").assertIsOff()
+            node("chat-revoke-approval").performClick()
+            assertApprovalOff()
             sendApproval(stream, "manual-after-off", "echo manual")
             node("chat_request_approval_card").assertExists()
             compose.onNodeWithText("echo manual", substring = true).performScrollTo().assertIsDisplayed()
@@ -1301,14 +1348,14 @@ class NativeChatDeviceTest {
 
             moveToBackground()
             returnToForeground()
-            node("chat-auto-approve").assertIsOff()
+            assertApprovalOff()
             compose.onNodeWithTag("background-transport-retry").assertDoesNotExist()
             // A second real display is allowed. The next new record must stay quiet.
             backgroundRetry(3)
             node("background-transport-dismiss").assertIsDisplayed().performClick()
             compose.waitUntil(10_000) { gone("background-transport-retry") }
             backgroundRetry(4)
-            node("chat-auto-approve").assertIsOff()
+            assertApprovalOff()
             compose.onNodeWithTag("background-transport-retry").assertDoesNotExist()
             assertSingleConnection()
         }
@@ -1442,7 +1489,7 @@ class NativeChatDeviceTest {
                 assertSingleConnection()
                 returnToForeground()
                 compose.waitUntil(10_000) { !NativeShellBackgroundService.snapshot().running && stopped() }
-                node("chat-auto-approve").assertIsOff()
+                assertApprovalOff()
                 assertTrue(gone("background-start-failed"))
                 assertSingleConnection()
             } finally {

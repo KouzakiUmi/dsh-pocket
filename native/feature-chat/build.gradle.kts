@@ -4,7 +4,15 @@ plugins {
     alias(libs.plugins.compose)
 }
 
+// Reuse the original Pocket and agent graphics from the Flutter asset tree.
+val pocketArt = tasks.register<Sync>("preparePocketArt") {
+    from("../../app/assets") { include("pocket/activity_1.png", "pocket/umi.png", "agents/*.png") }
+    into(layout.buildDirectory.dir("generated/chat-assets"))
+}
+tasks.named("preBuild") { dependsOn(pocketArt) }
+
 android {
+    sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/chat-assets").get().asFile)
     namespace = "io.github.kouzakiumi.dsh_pocket.chat"
     compileSdk = 36
     defaultConfig {

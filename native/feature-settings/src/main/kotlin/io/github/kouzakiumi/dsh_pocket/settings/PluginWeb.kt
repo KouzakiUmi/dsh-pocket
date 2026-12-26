@@ -2,6 +2,9 @@ package io.github.kouzakiumi.dsh_pocket.settings
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.webkit.*
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
@@ -38,6 +41,8 @@ interface PluginWebViews {
     fun setTextZoom(webView: WebView, percent: Int)
     fun guard(webView: WebView, onGone: (Boolean) -> Unit)
     fun destroy(webView: WebView)
+    fun acceptedTypes(raw: List<String>): List<String> = listOf("*/*")
+    fun acceptsDocument(uri: Uri): Boolean = false
 }
 
 internal class PluginPage(val html: ByteArray, val opener: String) {
@@ -50,6 +55,18 @@ internal class PluginPage(val html: ByteArray, val opener: String) {
             "'sha256-${Base64.getEncoder().encodeToString(hash)}'"
         }
 }
+
+/** Only the one-time second load from the original dsh_web_open.js can replace the document. */
+internal fun webSessionHop(root: String, candidate: String): Boolean {
+    val prefix = root + "?dsh-go-hop="
+    if (!candidate.startsWith(prefix)) return false
+    val stamp = candidate.removePrefix(prefix)
+    return stamp.length in 1..19 && stamp.all { it in '0'..'9' }
+}
+
+internal fun webSessionTarget(id: String, cordis: Boolean = false) =
+    "window.__dshAppOpen && window.__dshAppOpen({session:" + JsonPrimitive(id) +
+        (if (cordis) ",panel:'cordis'" else "") + "});"
 
 /** The shell supplies a live local or SSH login, never a URL coming from the market. */
 class PluginWebHost(
@@ -97,10 +114,12 @@ class PluginWebHost(
 
     @SuppressLint("SetJavaScriptEnabled")
     internal fun open(
-        view: WebView, platform: PluginWebViews, cookies: CookieManager, name: String, page: PluginPage,
-        current: () -> Boolean, fail: () -> Unit,
+        view: WebView, platform: PluginWebViews, cookies: CookieManager, name: String?, page: PluginPage,
+        session: String?, cordis: Boolean, current: () -> Boolean, fail: () -> Unit,
     ) {
-        check(current() && validPluginName(name))
+        check(current() && (name == null || validPluginName(name)))
+        val target = session?.takeIf { name == null && it.isNotBlank() }
+        fun matches(url: String) = url == root || (target != null && webSessionHop(root, url))
         cookies.setAcceptThirdPartyCookies(view, false)
         view.settings.apply {
             javaScriptEnabled = true
@@ -119,13 +138,15 @@ class PluginWebHost(
             "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws://127.0.0.1:$port; " +
             "object-src 'none'; frame-src 'none'; base-uri 'self'; worker-src 'none'; form-action 'self'"
         view.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
+                !(current() && target != null && request.isForMainFrame && request.method == "GET" &&
+                    webSessionHop(root, request.url.toString()))
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val url = request.url.toString()
                 if (current() && sameHost(url)) {
                     if (!request.isForMainFrame) return null
-                    if (url == root && request.method == "GET") return WebResourceResponse(
+                    if (matches(url) && request.method == "GET") return WebResourceResponse(
                         "text/html", "UTF-8", 200, "OK",
                         mapOf("Content-Security-Policy" to policy, "Referrer-Policy" to "no-referrer", "Cache-Control" to "no-store"),
                         page.html.inputStream(),
@@ -134,9 +155,16 @@ class PluginWebHost(
                 return WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(), null)
             }
 
+            private var opened = false
+
             override fun onPageFinished(view: WebView, url: String) {
-                if (!current() || url != root) return fail()
-                val open = "window.__dshAppOpen({pluginItem:[${JsonPrimitive(name)}]});"
+                if (!current() || !matches(url)) return fail()
+                val open = when {
+                    name != null -> "window.__dshAppOpen({pluginItem:[${JsonPrimitive(name)}]});"
+                    target != null && !opened -> webSessionTarget(target, cordis)
+                    else -> ""
+                }
+                opened = true
                 view.evaluateJavascript(page.opener + "\n" + open, null)
             }
 
@@ -160,6 +188,31 @@ internal fun PluginWeb(
     host: PluginWebHost, views: PluginWebViews, name: String, local: Boolean, strings: L10n,
     current: () -> Boolean, onClose: () -> Unit,
 ) {
+    require(validPluginName(name))
+    AuthenticatedWeb(host, views, name, null, local, strings, current, onClose)
+}
+
+@Composable
+fun SessionWeb(
+    host: PluginWebHost?, session: String?, local: Boolean, relay: Boolean, strings: L10n,
+    current: () -> Boolean, onClose: () -> Unit, cordis: Boolean = false,
+) {
+    val platform = PluginWebHost.views
+    if (host == null || platform == null) {
+        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+            TextButton(onClick = onClose) { Text(strings.commonBack) }
+            Text(if (relay) strings.webRelayUnavailable else strings.webHostUnavailable)
+        }
+        return
+    }
+    AuthenticatedWeb(host, platform, null, session, local, strings, current, onClose, cordis)
+}
+
+@Composable
+private fun AuthenticatedWeb(
+    host: PluginWebHost, views: PluginWebViews, name: String?, session: String?, local: Boolean, strings: L10n,
+    current: () -> Boolean, onClose: () -> Unit, cordis: Boolean = false,
+) {
     BackHandler(onBack = onClose)
     val context = LocalContext.current
     var retry by remember { mutableIntStateOf(0) }
@@ -168,11 +221,21 @@ internal fun PluginWeb(
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onClose) { Text(strings.commonBack) }
-            Text(name, maxLines = 1)
+            Text(name ?: strings.commonWeb, maxLines = 1)
         }
-        key(host, name, retry) {
+        key(host, name, session, cordis, retry) {
             var failed by remember { mutableStateOf(false) }
             var ready by remember { mutableStateOf<WebView?>(null) }
+            var pending by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+            var multiple by remember { mutableStateOf(false) }
+            fun deliver(result: List<Uri>) {
+                val callback = pending ?: return
+                pending = null
+                val valid = result.isNotEmpty() && (multiple || result.size == 1) && result.all(views::acceptsDocument)
+                callback.onReceiveValue(if (valid && current() && !failed) result.toTypedArray() else null)
+            }
+            val single = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { deliver(listOfNotNull(it)) }
+            val many = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { deliver(it) }
             LaunchedEffect(failed) {
                 if (failed) return@LaunchedEffect
                 val profile = "pocket-plugin-" + UUID.randomUUID()
@@ -186,7 +249,25 @@ internal fun PluginWeb(
                     WebViewCompat.setProfile(view, profile)
                     val isolated = WebViewCompat.getProfile(view).cookieManager
                     cookies = isolated
-                    host.open(view, views, isolated, name, page, { live.get() && current() }) { failed = true }
+                    if (name == null) view.webChromeClient = object : WebChromeClient() {
+                        override fun onShowFileChooser(
+                            webView: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams,
+                        ): Boolean {
+                            if (!current() || !live.get() || pending != null || webView !== view ||
+                                params.mode !in listOf(FileChooserParams.MODE_OPEN, FileChooserParams.MODE_OPEN_MULTIPLE)) {
+                                callback.onReceiveValue(null)
+                                return true
+                            }
+                            pending = callback
+                            multiple = params.mode == FileChooserParams.MODE_OPEN_MULTIPLE
+                            val types = views.acceptedTypes(params.acceptTypes.toList()).toTypedArray()
+                            try {
+                                if (multiple) many.launch(types) else single.launch(types)
+                            } catch (_: Exception) { deliver(emptyList()) }
+                            return true
+                        }
+                    }
+                    host.open(view, views, isolated, name, page, session, cordis, { live.get() && current() }) { failed = true }
                     awaitCancellation()
                 } catch (cancel: CancellationException) {
                     throw cancel
@@ -194,6 +275,7 @@ internal fun PluginWeb(
                     failed = true
                 } finally {
                     live.set(false)
+                    deliver(emptyList())
                     // Never clear the default profile if isolation was unavailable or setup failed.
                     runCatching { cookies?.removeAllCookies(null) }
                     ready?.let { view ->
@@ -206,10 +288,10 @@ internal fun PluginWeb(
             val view = ready
             when {
                 failed -> {
-                    Text(strings.pluginsIslandFailed)
+                    Text(if (name == null) strings.webPageNotOpened else strings.pluginsIslandFailed)
                     Button(onClick = { retry++ }) { Text(strings.commonRetry) }
                 }
-                view == null -> Text(strings.pluginsIslandOpening)
+                view == null -> Text(if (name == null) strings.stateLoading else strings.pluginsIslandOpening)
                 else -> AndroidView(factory = { view }, modifier = Modifier.fillMaxSize()) {
                     views.setDark(it, dark)
                     views.setTextZoom(it, zoom)

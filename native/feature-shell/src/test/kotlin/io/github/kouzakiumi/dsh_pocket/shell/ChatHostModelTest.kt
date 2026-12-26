@@ -20,6 +20,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.RetiredSessionOperation
 import io.github.kouzakiumi.dsh_pocket.core.protocol.autoAllowOutcome
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequestedEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.HostEvent
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatFrame
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestion
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestionRequest
@@ -45,6 +46,46 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatHostModelTest {
+    @Test fun featureCatalogPreservesOrderSessionGatesAndSimpleMode() {
+        val strings = L10n.of(io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale.En)
+        fun groups(simple: Boolean) = featureGroups(strings, simple).flatMap { it.second }
+        val full = groups(false)
+        assertEquals(28, full.map { it.id }.distinct().size)
+        assertEquals(listOf("session-detail", "artifacts", "files", "terminal", "export", "jobs",
+            "plan-goal", "skills", "subagents"), full.filter { it.needsSession }.map { it.id })
+        assertEquals(full.filterNot { it.id == "forum" || it.id == "community" }, groups(true))
+    }
+
+    @Test fun archiveFilenameIsPortableAndStaysInTheChosenDirectory() {
+        assertEquals("dsh-session-live_01-2.zip", sessionLogZipName("live_01-2"))
+        assertEquals("dsh-session-___a_b.zip", sessionLogZipName("../a/b"))
+        assertTrue(sessionLogZipName("m".repeat(300)).length <= 255)
+    }
+
+    @Test fun firstSendReusesOnlyConfirmedCreationForThisLoginFolderAndPreset(): Unit = runBlocking {
+        val pending = NewConversation()
+        var attempts = 0
+        suspend fun allocate(draft: NewConversation, folder: String?, preset: String?) =
+            draft.allocate(folder, preset) { (++attempts).toString() }
+        assertTrue(runCatching { pending.allocate(null, null) { "" } }.isFailure)
+        assertEquals("1", allocate(pending, null, null))
+        assertEquals("1", allocate(pending, null, null))
+        assertEquals("2", allocate(pending, "project", null))
+        assertEquals("3", allocate(pending, "project", "reviewer"))
+        assertEquals("3", allocate(pending, "project", "reviewer"))
+        assertEquals("4", allocate(NewConversation(), "project", "reviewer"))
+    }
+
+    @Test fun firstSendMustMatchProviderModelAndExplicitEffortOnReadBack() {
+        val choice = ModelSelection("primary", "fast", "high")
+        assertFalse(matchesFirstModel(choice, null))
+        assertFalse(matchesFirstModel(choice, choice.copy(provider = "other")))
+        assertFalse(matchesFirstModel(choice, choice.copy(model = "slow")))
+        assertFalse(matchesFirstModel(choice, choice.copy(reasoningEffort = "low")))
+        assertTrue(matchesFirstModel(choice, choice.copy()))
+        assertTrue(matchesFirstModel(choice.copy(reasoningEffort = null), choice))
+    }
+
     @Test fun onlyExplicitlyMissingWorkspaceUsesHostDirectoryOnce(): Unit = runBlocking {
         val calls = mutableListOf<Pair<String?, String?>>()
         val removed = mutableListOf<String>()

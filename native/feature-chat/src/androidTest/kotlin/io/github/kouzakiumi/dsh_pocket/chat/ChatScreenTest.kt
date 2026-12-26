@@ -14,6 +14,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -25,6 +26,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityDiffCopy
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityDiffNoWrap
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityDiffWrap
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.alpha4NoPatchHunks
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewSuggestWorkspacePrompt
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClose
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.remoteSignInAgain
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateEngineAuthFailed
@@ -55,6 +57,19 @@ class ChatScreenTest {
     val rule = createComposeRule()
 
     private val en = L10n.of(L10nLocale.En)
+
+    @Test fun originalWelcomeOnlyOffersSuggestionsWhenConnectedAndReturnsThePrompt() {
+        var ready by mutableStateOf(false)
+        val prompts = mutableListOf<String>()
+        rule.setContent {
+            DshTheme(darkTheme = false) { ChatWelcome(en, ready, { prompts += it }) }
+        }
+        rule.onNodeWithTag("chat-suggest-0").assertDoesNotExist()
+        ready = true
+        for (index in 0..3) rule.onNodeWithTag("chat-suggest-$index").assertExists()
+        rule.onNodeWithTag("chat-suggest-0").performScrollTo().performClick()
+        assertEquals(listOf(en.viewSuggestWorkspacePrompt), prompts)
+    }
 
     private fun pending(sessionId: String, eventId: String, event: HostEvent): PendingHostRequest {
         val ctor = PendingHostRequest::class.java.getDeclaredConstructor(

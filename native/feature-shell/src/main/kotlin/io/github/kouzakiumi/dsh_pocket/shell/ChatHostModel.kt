@@ -18,6 +18,12 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.*
 import io.github.kouzakiumi.dsh_pocket.phoneui.PhoneSettingsHost
 import io.github.kouzakiumi.dsh_pocket.core.platform.phone.LocalSkillGateway
 import io.github.kouzakiumi.dsh_pocket.settings.PermissionLocalHost
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatCreateFailed
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatModelSwitchFailed
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatCommandFailed
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatSyncRequired
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewNewChatModesFailed
+import io.github.kouzakiumi.dsh_pocket.settings.applyNewChatPermission
 import io.github.kouzakiumi.dsh_pocket.settings.MediaGeneration
 import java.io.Closeable
 import java.util.UUID
@@ -26,6 +32,8 @@ import kotlinx.coroutines.flow.first
 
 /** Only the standalone application owns writes. The Flutter application's debug preview does not. */
 interface StandaloneChatHost {
+    fun saveLegacyDownload(input: java.io.InputStream, directory: java.io.File, name: String): java.io.File =
+        throw UnsupportedOperationException("Legacy downloads unavailable")
     val managedEngine: ManagedEngineHost? get() = null
     val deviceSettings: DeviceSettingsHost? get() = null
     val launcherIcons: LauncherIconHost? get() = null
@@ -94,6 +102,8 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         val binding: Int = connection.binding(bindings)
         val approvalAttempts = ApprovalAttempts()
         val drawer = ChatHomeShellState()
+        var newChat by mutableStateOf(NewConversation())
+        var firstSend: Job? = null
         // Private to this login. Never serialize a member key as a route or an Intent.
         var memberChat: String? = null
         var pairing: ShellEntry.Pairing? = null
@@ -145,6 +155,9 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         }
     }
     val drawer get() = host?.drawer
+    val newChat get() = host?.newChat
+    val hostKind get() = host?.connection?.remote?.kind ?: "local"
+    val chatDirectory get() = host?.takeIf { it.connection.hasDsh }?.directory
     val chatView get() = host?.view
     fun setMemberChat(source: DshCarrier, key: String?): Boolean {
         val owner = host?.takeIf { it.carrier === source } ?: return false
@@ -407,6 +420,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         get() = host?.takeIf { visible && it.current() && it.connection.hasDsh && status != ChatHomeStatus.SignInRequired }
 
     private fun stopDirectory() {
+        host?.firstSend?.cancel()
         retireWorkspace()
         directoryTask?.cancel()
         workspaceTask?.cancel()
@@ -559,6 +573,109 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** The + key returns to the unsent draft. It is not a session/create request. */
+    fun showNewChat(expected: Conversation?) {
+        val source = directoryHost ?: return
+        if (expected !== selection) return
+        source.view.state.cancelRestore()
+        requestedSession = null
+        if (expected == null) return
+        source.firstSend?.cancel()
+        expected.close()
+        selection = null
+        error = null
+        source.view.state.select(null)
+        syncViewedNotificationTarget()
+    }
+
+    fun submitFirst(draft: NewConversation, images: ChatImageInput, strings: L10n) {
+        val source = directoryHost ?: return
+        val actions = workspaceActions ?: return
+        if (source.newChat !== draft || selection != null || draft.busy || images.busy ||
+            status != ChatHomeStatus.Ready || source.firstSend?.isActive == true) return
+        val submission = ChatDraftSubmission(draft.field.text.toString(), attachments = images.attachments)
+        if (submission.text.isBlank() && submission.attachments.isEmpty()) return
+        val workspaceId = source.drawer.workspaceId
+        val preset = draft.effectivePreset()
+        val permission = draft.permission
+        val model = draft.model
+        source.view.state.cancelRestore()
+        requestedSession = null
+        fun ownsDraft() = source === directoryHost && selection == null && source.newChat === draft &&
+            actions === workspaceActions && source.drawer.workspaceId == workspaceId && draft.model == model &&
+            draft.permission === permission && draft.effectivePreset() == preset &&
+            draft.field.text.toString() == submission.text && !images.busy && images.attachments == submission.attachments
+        error = null
+        draft.busy = true
+        source.firstSend = viewModelScope.launch {
+            var created: Conversation? = null
+            var failure = strings.chatCreateFailed
+            try {
+                val id = draft.allocate(workspaceId, preset) {
+                    check(ownsDraft())
+                    val result = source.directory.createSession(
+                        cwd = source.connection.defaultCwd.takeIf { workspaceId == null },
+                        workspaceId = workspaceId, agentPreset = preset,
+                    )
+                    result.sessionId
+                }
+                ensureActive()
+                if (!ownsDraft()) return@launch
+                check(id !in workspace?.archivedIds.orEmpty() && sessions.none { it.sessionId == id && !it.blank })
+                if (permission != null) {
+                    failure = strings.viewNewChatModesFailed
+                    applyNewChatPermission(source.carrier, id, permission, ::ownsDraft)
+                }
+                if (!ownsDraft()) return@launch
+                if (model != null) {
+                    failure = strings.stateChatModelSwitchFailed
+                    source.directory.applyFirstModel(id, model, ::ownsDraft)
+                }
+                ensureActive()
+                if (!ownsDraft()) return@launch
+                failure = strings.stateChatSyncRequired
+                select(id, submission.text)
+                val chat = selection?.takeIf { it.id == id && it.hostKey == source.key } ?: return@launch
+                created = chat
+                chat.inputKey = draft.key
+                chat.chosenModel = model
+                source.newChat = NewConversation()
+                refresh()
+                chat.busy = true
+                val frame = try {
+                    withTimeoutOrNull(15_000) {
+                        chat.session.state.first { it.phase != NativeChatFrame.Phase.LOADING }
+                    }
+                } finally {
+                    chat.busy = false
+                }
+                ensureActive()
+                if (!current(chat) || source !== directoryHost || chat.draft != submission.text ||
+                    images.busy || images.attachments != submission.attachments) return@launch
+                val live = checkNotNull(frame?.actions)
+                check(current(chat, live) && frame.phase == NativeChatFrame.Phase.READY && live.pending.value.isEmpty())
+                // No automatic dispatch from recomposition, restored drafts or later reconnects.
+                if (submission.attachments.isEmpty() && submission.text.trimStart().startsWith("/")) {
+                    command(chat, live, submission, strings.chatCommandFailed)
+                } else {
+                    send(chat, live, submission, images.images, images.files, strings) {
+                        submission.attachments.forEach { images.remove(it.id) }
+                        if (source === directoryHost && current(chat)) refresh()
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                if (source === directoryHost && selection === created) {
+                    if (e is DshHttpException && e.requiresSignIn && created == null) requireDirectorySignIn()
+                    else error = failure
+                }
+            } finally {
+                draft.busy = false
+            }
+        }
+    }
+
     fun refresh() = directory { null }
 
     fun openRecent(delivery: ShellDelivery, missing: String) {
@@ -667,7 +784,10 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     fun open(id: String) {
         if (directoryHost == null) return
         if (sessions.none { it.sessionId == id } || id in workspace?.archivedIds.orEmpty()) return
-        if (selection?.id != id) select(id)
+        if (selection?.id != id) {
+            host?.firstSend?.cancel()
+            select(id)
+        }
     }
 
     fun retry(previous: Conversation) {
@@ -1105,6 +1225,8 @@ internal class Conversation private constructor(
     val session = reader { active && it == id && currentRun() }
     val transportNotice = BackgroundTransportNotice()
     val key = "$hostKey/$id"
+    var inputKey = key
+    var chosenModel by mutableStateOf<ModelSelection?>(null)
     val questionDrafts = QuestionDraftStore()
     val replyingContinued = mutableSetOf<Pair<SessionActions, String>>()
     var commandResult by mutableStateOf<String?>(null)
@@ -1121,6 +1243,8 @@ internal class Conversation private constructor(
     fun accept(submitted: String) {
         if (draft == submitted) {
             draft = ""
+            // A first send crosses from the new-chat editor into the selected chat.
+            if (inputKey != key && clearToken == 0) draftVersion++
             saveDraft()
         }
         clearToken++
@@ -1191,13 +1315,4 @@ internal class SessionBindings {
     }
 }
 
-internal fun withQuote(quote: String?, draft: String): String {
-    val body = draft.trim()
-    val passage = quote?.replace("\r\n", "\n")?.replace('\r', '\n')
-        ?.replace(Regex("[ \\t]+\n"), "\n")?.replace(Regex("\n{3,}"), "\n\n")?.trim().orEmpty()
-    if (passage.isEmpty()) return body
-    val clipped = if (passage.codePointCount(0, passage.length) > 1200)
-        passage.substring(0, passage.offsetByCodePoints(0, 1200)).trimEnd() + "…" else passage
-    val block = clipped.lines().joinToString("\n") { if (it.isEmpty()) ">" else "> $it" }
-    return if (body.isEmpty()) block else "$block\n\n$body"
-}
+internal fun withQuote(quote: String?, draft: String) = withChatQuote(quote, draft)

@@ -7,6 +7,13 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
@@ -79,6 +86,43 @@ class HttpWsCarrier(
         }
     }
 
+    /** The same HTTP route as packages/dsh_client/lib/src/session_export.dart, including descendants.
+     * Keep the caller's private staging stream open until the reader has really stopped on cancellation. */
+    suspend fun exportSessionLog(sessionId: String, output: java.io.OutputStream) = withContext(Dispatchers.IO) {
+        require(sessionId.isNotBlank())
+        checkOpen()
+        val base = request("api/session.export").get().build()
+        val url = base.url.newBuilder().addQueryParameter("sessionId", sessionId)
+            .addQueryParameter("includeDescendants", "true").build()
+        val call = client.newCall(base.newBuilder().url(url).build())
+        call.timeout().timeout(5, TimeUnit.MINUTES)
+        val monitor = launch(start = CoroutineStart.UNDISPATCHED) {
+            try { awaitCancellation() } finally { call.cancel() }
+        }
+        try {
+            ensureActive()
+            call.execute().use { response ->
+                if (response.code != 200) throw DshHttpException(response.code, "session.export rejected")
+                val input = response.body?.byteStream() ?: throw DshProtocolException("Missing session archive")
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    checkOpen()
+                    val count = input.read(buffer)
+                    if (count == -1) break
+                    output.write(buffer, 0, count)
+                }
+                output.flush()
+                checkOpen()
+            }
+        } catch (error: java.io.IOException) {
+            ensureActive()
+            throw DshTransportException("session.export interrupted", error)
+        } finally {
+            monitor.cancel()
+        }
+    }
+
     override suspend fun openLink(options: DshMuxOptions): DshMuxLink {
         checkOpen()
         val opened = CompletableDeferred<Unit>()
@@ -133,7 +177,8 @@ class HttpWsCarrier(
             // onOpen resumes the caller while OkHttp still accounts for the upgrade as a
             // running GET. Cancelling it would tear down the socket before its close frame.
             (client.dispatcher.queuedCalls() + client.dispatcher.runningCalls())
-                .filter { it.request().method == "POST" }.forEach { it.cancel() }
+                .filter { it.request().method == "POST" || it.request().url.encodedPath.endsWith("/api/session.export") }
+                .forEach { it.cancel() }
             client.connectionPool.evictAll()
             client.dispatcher.executorService.shutdown()
         } catch (error: Throwable) {

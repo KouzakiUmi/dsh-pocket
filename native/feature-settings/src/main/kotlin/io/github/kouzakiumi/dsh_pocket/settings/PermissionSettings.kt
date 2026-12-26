@@ -19,7 +19,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import kotlinx.coroutines.*
 
-private fun PermissionChoice.label(s: L10n) = when (id) {
+internal fun PermissionChoice.label(s: L10n) = when (id) {
     "read-only" -> s.featuresPermissionReadOnly
     "workspace-write" -> s.featuresPermissionWorkspaceWrite
     "danger-full-access" -> s.featuresPermissionFullAccess
@@ -28,7 +28,7 @@ private fun PermissionChoice.label(s: L10n) = when (id) {
     else -> name?.takeIf { it.isNotBlank() } ?: id
 }
 
-private fun PermissionChoice.description(s: L10n) = when (id) {
+internal fun PermissionChoice.description(s: L10n) = when (id) {
     "read-only" -> s.featuresPermissionReadOnlyHint
     "workspace-write" -> s.featuresPermissionWorkspaceWriteHint
     "danger-full-access" -> s.featuresPermissionFullAccessHint

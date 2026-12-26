@@ -27,6 +27,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PluginSettingsLogicTest {
+    @org.junit.Test fun sessionNavigationPermitsOnlyTheOriginalWebOpenerHopAndQuotesTheSessionId() {
+        val root = "http://127.0.0.1:8291/"
+        val hop = root + "?dsh-go-hop=1876207441000"
+        org.junit.Assert.assertTrue(webSessionHop(root, hop))
+        for (other in listOf(hop + "&a=1", hop + "#next", hop.replace("8291", "8292"), root + "?dsh-go-hop=")) {
+            org.junit.Assert.assertFalse(webSessionHop(root, other))
+        }
+        val id = "draft\"index"
+        org.junit.Assert.assertTrue(webSessionTarget(id).contains(kotlinx.serialization.json.JsonPrimitive(id).toString()))
+    }
+
 
     @Test
     fun marketUpdateRequiresPinnedIntegrityAndUnchangedInventoryBeforeRemoval(): Unit = runBlocking {

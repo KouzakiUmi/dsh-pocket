@@ -65,6 +65,19 @@ private fun ContentResolver.describe(uri: Uri): Pick {
 private suspend fun <T> File.staging(block: suspend (OutputStream, InputStream) -> T): T {
     val tmp = File.createTempFile("workspace-", ".part", this)
     try {
+        // Windows JVMs cannot unlink an open FileInputStream. Use one delete-on-close handle
+        // there, rewinding only when the verified bytes are first requested for publication.
+        if (File.separatorChar == '\\') {
+            return java.nio.file.Files.newByteChannel(tmp.toPath(), java.nio.file.StandardOpenOption.READ,
+                java.nio.file.StandardOpenOption.WRITE, java.nio.file.StandardOpenOption.DELETE_ON_CLOSE).use { file ->
+                val input = object : InputStream() {
+                    val source by lazy { java.nio.channels.Channels.newInputStream(file.position(0)) }
+                    override fun read() = source.read()
+                    override fun read(bytes: ByteArray, offset: Int, count: Int) = source.read(bytes, offset, count)
+                }
+                block(java.nio.channels.Channels.newOutputStream(file), input)
+            }
+        }
         return tmp.outputStream().use { sink ->
             tmp.inputStream().use { source ->
                 check(tmp.delete())

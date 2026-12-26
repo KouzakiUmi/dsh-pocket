@@ -94,7 +94,9 @@ class SessionTransportTest {
                         else -> fail("Unexpected native frame: $frame")
                     }
                 }
-                next.restart()
+                // Cancelling the last watch already closes the transport. A server restart
+                // here used to race the client's normal close and its onClosing response.
+                assertEquals(1000, next.awaitCloseCode())
             }
         }
     }

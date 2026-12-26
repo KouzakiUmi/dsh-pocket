@@ -31,6 +31,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionDirectory
+import kotlinx.coroutines.CancellationException
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -154,6 +158,39 @@ fun ChatModelSheet(
                 controller.retrySelection { confirmed -> currentOnSelected(confirmed) }
             },
             onDismissActionError = controller::dismissActionError,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+/** Same model list and effort controls, but no session mutation until first send. */
+@Composable
+fun NewChatModelSheet(
+    directory: SessionDirectory,
+    selected: ModelSelection?,
+    strings: L10n,
+    onDismiss: () -> Unit,
+    onSelected: (ModelSelection) -> Unit,
+) {
+    var state by remember(directory) { mutableStateOf(ChatModelSheetState()) }
+    var attempt by remember(directory) { mutableStateOf(0) }
+    LaunchedEffect(directory, attempt) {
+        state = state.copy(phase = ChatModelPhase.Loading)
+        try {
+            val catalog = directory.listModels()
+            state = state.copy(phase = ChatModelPhase.Ready(catalog, selected ?: catalog.defaultSelection))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            state = state.copy(phase = ChatModelPhase.Error(null))
+        }
+    }
+    DshBottomSheet(
+        onDismissRequest = onDismiss, modifier = Modifier.testTag(ChatModelSheetTags.Sheet),
+        title = strings.viewModelSelect, closeContentDescription = strings.commonClose,
+    ) {
+        ChatModelSheetContent(
+            state, strings, { state = state.copy(query = it) }, { attempt++ }, onSelected, {}, {},
         )
     }
 }

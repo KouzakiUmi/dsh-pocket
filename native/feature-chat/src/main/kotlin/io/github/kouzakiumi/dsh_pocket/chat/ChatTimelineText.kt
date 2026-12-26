@@ -51,3 +51,14 @@ internal fun chatThinkingTail(text: String): String {
     val tail = text.substring(if (start > 0 && text[start].isLowSurrogate()) start + 1 else start)
     return tail.replace("**", "").lineSequence().filterNot(String::isBlank).joinToString("\n").trim()
 }
+
+fun withChatQuote(quote: String?, draft: String): String {
+    val body = draft.trim()
+    val passage = quote?.replace("\r\n", "\n")?.replace('\r', '\n')
+        ?.replace(Regex("[ \\t]+\n"), "\n")?.replace(Regex("\n{3,}"), "\n\n")?.trim().orEmpty()
+    if (passage.isEmpty()) return body
+    val clipped = if (passage.codePointCount(0, passage.length) > 1200)
+        passage.substring(0, passage.offsetByCodePoints(0, 1200)).trimEnd() + "…" else passage
+    val block = clipped.lines().joinToString("\n") { if (it.isEmpty()) ">" else "> $it" }
+    return if (body.isEmpty()) block else "$block\n\n$body"
+}

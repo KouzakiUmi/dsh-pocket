@@ -15,6 +15,7 @@ internal class SessionPeer(server: MockWebServer) : WebSocketListener() {
     private val frames = LinkedBlockingQueue<Pair<WebSocket, JSONObject>>()
     private val received = Collections.synchronizedList(mutableListOf<JSONObject>())
     private lateinit var socket: WebSocket
+    private val closing = LinkedBlockingQueue<Int>()
 
     val receivedFrames: List<JSONObject>
         get() = synchronized(received) { received.toList() }
@@ -24,6 +25,7 @@ internal class SessionPeer(server: MockWebServer) : WebSocketListener() {
     }
 
     override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+        closing.add(code)
         webSocket.close(code, reason)
     }
 
@@ -76,6 +78,8 @@ internal class SessionPeer(server: MockWebServer) : WebSocketListener() {
         val error = JSONObject().put("code", "gateway/internal")
         assertTrue(socket.send(JSONObject().put("type", "error").put("streamId", id).put("error", error).toString()))
     }
+
+    fun awaitCloseCode(): Int? = closing.poll(5, TimeUnit.SECONDS)
 
     fun restart() = assertTrue(socket.close(1012, "restart"))
 }

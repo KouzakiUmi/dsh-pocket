@@ -347,6 +347,7 @@ Copyright (c) 2016 Luigi Pinca and contributors
 | AndroidX CameraX（`camera-camera2`、`camera-lifecycle`、`camera-view`） | 1.4.2 | Apache-2.0 | The Android Open Source Project | 用户开启的设备配对扫码 |
 | [JSch（维护版）](https://github.com/mwiede/jsch) | 2.28.10 | BSD-3-Clause（包含 JZlib 和 jBCrypt，许可原文随包提供） | [作者与版权声明](native/feature-ssh/src/main/assets/licenses/jsch/) | SSH 登录、主机指纹核对及端口转发 |
 | XZ for Java（`org.tukaani:xz`） | 1.10 | 0BSD | Copyright (C) The XZ for Java authors and contributors | 解压 `.tar.xz` 运行时包 |
+| ZXing Core（`com.google.zxing:core`） | 3.5.3 | Apache-2.0 | ZXing authors | 社区群组二维码生成 |
 | AndroidX WebKit | 1.15.0 | Apache-2.0 | The Android Open Source Project | 网页插件的深色模式 |
 | AndroidX Media3（`androidx.media3:media3-exoplayer`） | 1.8.0 | Apache-2.0 | The Android Open Source Project | 自定义启动视频和视频壁纸的播放（壁纸无缝循环） |
 | flutter_webrtc（pub 包，含 Android 插件代码） | 1.6.3 | MIT；其 NOTICE 另含 react-native-webrtc（MIT，Copyright (c) 2015 Howard Yang）与 `SimulcastVideoEncoderFactoryWrapper.kt`（Apache-2.0，Copyright 2017, Lyo Kato；Copyright 2017-2021, Shiguredo Inc.），原文见文末 | Copyright (c) 2018 湖北捷智云技术有限公司 | DSH Remote 直连（P2P / TURN）的 DataChannel；只用数据通道，不碰麦克风、摄像头和音频会话 |
