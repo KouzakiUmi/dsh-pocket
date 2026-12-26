@@ -165,27 +165,34 @@ class ChatRequestStateTest {
         val first = ticket("ev-9", question)
         val redelivered = ticket("ev-9", question)
         val store = QuestionDraftStore()
+        val initial = ChatRequestLogic.initialDrafts(question)
         val edited = listOf(
             ChatRequestLogic.updateCustomText(
-                ChatRequestLogic.toggleOption(ChatRequestLogic.initialDrafts(question)[0], 0, multiSelect = false), "note",
+                ChatRequestLogic.toggleOption(initial[0], 0, multiSelect = false), "note",
             ),
-            ChatRequestLogic.initialDrafts(question)[1],
+            ChatRequestLogic.toggleOption(initial[1], 2, multiSelect = true),
         )
         store.save(first, edited)
 
         val restored = store.initial(first, question)
+        assertEquals(edited, restored)
         assertTrue(ChatRequestLogic.isComplete(question, restored))
         assertEquals("note", restored[0].customText)
         assertTrue(restored[0].customOpen)
 
-        // Same eventId on a new ticket object starts clean; eviction drops the old ticket's draft.
+        // Reading a new ticket with the same eventId does not create or inherit a saved draft.
         val fresh = store.initial(redelivered, question)
+        assertEquals(initial, fresh)
         assertFalse(ChatRequestLogic.isComplete(question, fresh))
-        assertEquals("", fresh[0].customText)
+        assertEquals(1, store.size())
+        val secondEdit = listOf(ChatRequestLogic.updateCustomText(fresh[0], "new"), fresh[1])
+        store.save(redelivered, secondEdit)
         assertEquals(2, store.size())
         store.retainOnly(listOf(redelivered))
         assertEquals(1, store.size())
-        assertFalse(ChatRequestLogic.isComplete(question, store.initial(first, question)))
+        assertEquals(initial, store.initial(first, question))
+        assertEquals(secondEdit, store.initial(redelivered, question))
+        assertFalse(ChatRequestLogic.isComplete(question, secondEdit))
         store.clearAll()
         assertEquals(0, store.size())
 
