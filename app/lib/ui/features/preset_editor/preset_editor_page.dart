@@ -31,12 +31,8 @@ import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../feature_format.dart';
 import '../feature_widgets.dart';
-import '../native_feature_page.dart';
-import '../schedule_editor/native_schedule_choice.dart';
 import '../schedule_editor/schedule_pickers.dart';
 import 'preset_composition.dart';
-
-part 'native_preset_editor.dart';
 
 enum PresetEditMode { create, duplicate, edit }
 
@@ -143,12 +139,12 @@ class _PresetEditorPageState extends ConsumerState<PresetEditorPage> {
     }
   }
 
-  void _nameChanged(String name, Set<String> taken, {bool renderDraft = false}) {
+  void _nameChanged(String name, Set<String> taken) {
     if (!_idTouched && !_isEdit) {
       final slug = presetIdFromName(name);
       _id.text = slug == null ? '' : _freeId(slug, taken);
     }
-    if (renderDraft || _errors.isNotEmpty || _formError != null) {
+    if (_errors.isNotEmpty || _formError != null) {
       setState(() {
         _errors = {..._errors}
           ..remove(_F.name)
@@ -156,24 +152,6 @@ class _PresetEditorPageState extends ConsumerState<PresetEditorPage> {
         _formError = null;
       });
     }
-  }
-
-  void _editDraft(TextEditingController field, String value, Set<String> taken) {
-    if (field == _name) {
-      field.text = value;
-      _nameChanged(value, taken, renderDraft: true);
-      return;
-    }
-    setState(() {
-      field.text = value;
-      if (field == _id) {
-        _idTouched = true;
-        _errors = {..._errors}..remove(_F.id);
-      } else if (field == _description) {
-        _errors = {..._errors}..remove(_F.description);
-      }
-      _formError = null;
-    });
   }
 
   void _changeSwitch(String? plugin, bool value) {
@@ -193,21 +171,17 @@ class _PresetEditorPageState extends ConsumerState<PresetEditorPage> {
       for (final p in presets)
         if (p.broken == null) Choice(p.id, agentPresetName(p), subtitle: agentPresetDescription(p)),
     ];
-    final native = ref.read(nativeActionsProvider);
     final revision = _connectionRevision;
     final generation = _openingClient?.mux.generation;
-    final picked = native
-        ? await Navigator.of(context).push<String>(
-            MaterialPageRoute<String>(
-              builder: (_) => NativeScheduleChoicePage<String>(title: title, choices: choices, selected: _base),
-            ),
-          )
-        : await showChoiceSheet<String>(context, title: title, selected: _base, choices: choices);
+    final picked = await showChoiceSheet<String>(context, title: title, selected: _base, choices: choices);
     if (picked == null || picked == _base || !mounted) return;
-    if (native &&
-        (!this._nativeCurrent(revision) ||
-            !identical(generation, _openingClient?.mux.generation) ||
-            ref.read(agentPresetsProvider).asData?.value?.any((p) => p.id == picked && p.broken == null) != true)) {
+    if (_retired ||
+        _saving ||
+        revision != _connectionRevision ||
+        ref.read(activeHostProvider) != _openingHost ||
+        !identical(ref.read(readListLiveConnectionProvider)?.client, _openingClient) ||
+        !identical(generation, _openingClient?.mux.generation) ||
+        ref.read(agentPresetsProvider).value?.any((p) => p.id == picked && p.broken == null) != true) {
       return;
     }
     setState(() {
@@ -224,17 +198,9 @@ class _PresetEditorPageState extends ConsumerState<PresetEditorPage> {
     final taken = {for (final p in presets) p.id};
     final name = _name.text.trim();
     final id = _id.text.trim();
-    final native = ref.read(nativeActionsProvider);
     final errors = <_F, String>{
       if (name.isEmpty) _F.name: context.l10n.featuresNameRequired,
-      if (native && name != _sourceName && name.characters.length > 40)
-        _F.name: context.l10n.engineFieldMaxCharacters(40),
-      if (native && name.contains(RegExp(r'[\r\n]'))) _F.name: context.l10n.engineFieldInvalidFormat,
       if (!_isEdit) _F.id: ?presetIdError(id, taken),
-      if (native &&
-          _description.text.characters.length > 120 &&
-          (widget.source == null || _description.text != agentPresetDescription(widget.source!)))
-        _F.description: context.l10n.engineFieldMaxCharacters(120),
     };
     setState(() {
       _errors = errors;
@@ -259,7 +225,12 @@ class _PresetEditorPageState extends ConsumerState<PresetEditorPage> {
       ),
     );
     final connection = ref.read(readListLiveConnectionProvider);
-    if (connection == null) return;
+    if (connection == null ||
+        _retired ||
+        ref.read(activeHostProvider) != _openingHost ||
+        !identical(connection.client, _openingClient)) {
+      return;
+    }
     final selected = ref.read(activeHostProvider);
     final client = connection.client;
     final generation = client.mux.generation;
@@ -321,7 +292,6 @@ class _PresetEditorPageState extends ConsumerState<PresetEditorPage> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final colors = DshColors.of(context);
-    final native = ref.watch(nativeActionsProvider);
     final connection = ref.watch(readListLiveConnectionProvider);
     final connected = connection != null;
     final title = switch (widget.mode) {
@@ -329,37 +299,25 @@ class _PresetEditorPageState extends ConsumerState<PresetEditorPage> {
       PresetEditMode.duplicate => l10n.featuresPresetDuplicateTitle,
       PresetEditMode.edit => l10n.featuresPresetEditTitle,
     };
-    if (native) {
-      ref.listen(activeHostProvider, (_, host) {
-        if (host != _openingHost) _retired = true;
-      });
-      ref.listen(activeConnectionProvider, (_, next) {
-        _connectionRevision++;
-        final client = readListConnection(next, _openingHost)?.client;
-        if (client != null && _openingClient != null && !identical(_openingClient, client)) _retired = true;
-      });
-      _openingClient ??= connection?.client;
-      if (ref.watch(activeHostProvider) != _openingHost ||
-          _retired ||
-          (connected && !identical(connection.client, _openingClient))) {
-        final data = NativeSettingsData(l10n);
-        return NativeSettingsPage(
-          title: title,
-          data: data,
-          scope: 'retired',
-          groups: [
-            data.group('state', '', [data.info('retired', l10n.voiceScribeHostChanged, '')]),
-          ],
-        );
-      }
+    ref.listen(activeHostProvider, (_, host) {
+      if (host != _openingHost) _retired = true;
+    });
+    ref.listen(activeConnectionProvider, (_, next) {
+      _connectionRevision++;
+      final client = readListConnection(next, _openingHost)?.client;
+      if (client != null && _openingClient != null && !identical(_openingClient, client)) _retired = true;
+    });
+    _openingClient ??= connection?.client;
+    if (ref.watch(activeHostProvider) != _openingHost ||
+        _retired ||
+        (connected && !identical(connection.client, _openingClient))) {
+      return AppPage.list(title: title, children: [Text(l10n.voiceScribeHostChanged)]);
     }
     final catalog = ref.watch(agentPresetsProvider);
-    final presets = (native ? catalog.asData?.value : catalog.value) ?? const <AgentPresetInfo>[];
+    final presets = catalog.value ?? const <AgentPresetInfo>[];
     final taken = {for (final p in presets) p.id};
     final doc = ref.watch(agentPresetDocumentProvider(_base));
-    final sourceReady = presets.any((p) => p.id == _base && p.broken == null);
-    if (doc case AsyncData(:final value)
-        when _loadedBase != _base && (!native || (connected && value.id == _base && sourceReady))) {
+    if (doc case AsyncData(:final value) when _loadedBase != _base && value.id == _base) {
       final firstLoad = _loadedBase == null;
       _load(PresetComposition.parse(value.content));
       if (widget.mode == PresetEditMode.duplicate && !_idTouched && _id.text.isEmpty) {
@@ -371,23 +329,6 @@ class _PresetEditorPageState extends ConsumerState<PresetEditorPage> {
     final composition = _loadedBase == _base ? _composition : null;
     final creator = creatorAvailable(presets);
     final enabled = !_saving;
-
-    if (native) {
-      return DiscardGuard(
-        listenable: _edits,
-        isDirty: () => !_saving && _signature() != _clean,
-        child: this._nativeEditor(
-          title,
-          presets,
-          composition,
-          connected: connected,
-          creator: creator,
-          catalogFailed: catalog.hasError || (catalog.hasValue && !catalog.isLoading && !sourceReady),
-          documentFailed: doc.hasError || (doc.hasValue && !doc.isLoading && doc.value?.id != _base),
-          documentReady: sourceReady && !doc.isLoading && !catalog.isLoading && doc.asData?.value.id == _base,
-        ),
-      );
-    }
 
     final List<Widget> body = [
       SettingsSection(

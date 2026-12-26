@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert' show jsonEncode;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,8 +7,6 @@ import '../../desktop/platform.dart';
 import '../../desktop/ui/desktop_bits.dart';
 import '../../desktop/window.dart';
 import '../../l10n/l10n.dart';
-import '../../performance/performance_state.dart';
-import '../../runtime/local_footprint.dart';
 import '../../runtime/runtime_state.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/account_state.dart';
@@ -21,7 +18,6 @@ import '../../state/engine_settings_state.dart';
 import '../../state/features_state.dart';
 import '../../state/github_account_state.dart';
 import '../../state/hosts_state.dart';
-import '../../state/locale_state.dart';
 import '../../state/phone_state.dart';
 import '../../state/plugins_state.dart';
 import '../../state/pocket_git_account.dart';
@@ -31,7 +27,6 @@ import '../../state/slim_mode_state.dart';
 import '../../state/system_actions_state.dart';
 import '../../state/ui_mode_state.dart';
 import '../../state/update_state.dart';
-import '../../state/voice_settings.dart';
 import '../account/account_page.dart';
 import '../account/account_widgets.dart';
 import '../chat/balance_widgets.dart' show formatMoney;
@@ -70,9 +65,7 @@ import 'appearance/appearance_page.dart';
 import 'background_guide_page.dart';
 import 'chat_text_size_tile.dart';
 import 'diagnostics_page.dart';
-import 'index/settings_pages.dart' show settingsPage;
 import 'interface_page.dart';
-import 'native_settings_page.dart';
 import 'language_tile.dart';
 import 'linux_environment_page.dart';
 import 'notification_settings.dart';
@@ -83,8 +76,6 @@ import 'search/settings_search_page.dart';
 import 'settings_widgets.dart';
 import 'system_access_page.dart';
 import 'voice_settings_page.dart';
-
-part 'native_settings_hub.dart';
 
 /// One hue per group on the hub: rows of a group share it.
 abstract final class SettingsHues {
@@ -162,24 +153,6 @@ class SettingsScreen extends ConsumerWidget {
     final searchValue = newApi == null ? null : (newApi ? l10n.engineSearchNewApiBadge : l10n.commonDefault);
     final interfaceValue = slim.on ? l10n.slimInterfaceValue(uiMode) : uiMode;
     final battery = exempt == null ? null : (exempt ? l10n.hubValueAllowed : l10n.hubValueNeedsSetup);
-    if (!desktop && ref.watch(operatingSystemProvider) == 'android') {
-      return _withSeats(
-        _NativeSettingsHub((
-          agent: agent,
-          permission: permission,
-          prefs: prefs,
-          phone: phoneValue,
-          search: searchValue,
-          plugins: plugins == null || plugins == 0 ? null : l10n.hubValuePlugins(plugins),
-          interface: interfaceValue,
-          battery: battery,
-          ssh: ssh == 0 ? null : l10n.hubValueHosts(ssh),
-          host: hostName,
-          version: newVersion ? l10n.hubAboutNewVersion : update.current.name,
-          newVersion: newVersion,
-        )),
-      );
-    }
 
     final page = AppPage.list(
       title: l10n.commonSettings,

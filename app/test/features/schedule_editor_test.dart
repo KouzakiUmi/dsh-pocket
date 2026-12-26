@@ -12,7 +12,6 @@ import 'package:dsh_app/ui/common/app_sheet.dart';
 import 'package:dsh_app/ui/chat/widgets/question_card.dart';
 import 'package:dsh_app/ui/chat/widgets/schedule_question_body.dart';
 import 'package:dsh_app/runtime/runtime_state.dart';
-import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/models_state.dart';
@@ -20,8 +19,6 @@ import 'package:dsh_app/state/schedule_editor_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/ui/common/search_capsule.dart';
-import 'package:dsh_app/ui/features/schedule_editor/native_schedule_choice.dart';
-import 'package:dsh_app/ui/features/schedule_editor/native_schedule_zone.dart';
 import 'package:dsh_app/ui/features/schedule_editor/schedule_draft.dart';
 import 'package:dsh_app/ui/features/schedule_editor/schedule_editor_page.dart';
 import 'package:dsh_app/ui/features/schedule_editor/schedule_pickers.dart';
@@ -30,7 +27,6 @@ import 'package:dsh_app/ui/settings/settings_widgets.dart' show SegmentedPill;
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
@@ -105,69 +101,6 @@ final _rrule = {
 };
 
 ScheduleTask _task(Map<String, Object?> entry) => ScheduleTask.fromJson(entry)!;
-
-/// The editor and its child may both render during a transition. Retain
-/// each channel separately so a delayed tap really targets the previous view.
-class _EditorViews {
-  _EditorViews(this.tester) {
-    final messenger = tester.binding.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
-      if (call.method == 'resize') return call.arguments;
-      if (call.method != 'create') return null;
-      final args = call.arguments as Map;
-      final type = args['viewType'];
-      expect(type, anyOf('dsh/native/settings_page', 'dsh/native/schedule_picker'));
-      final channel = MethodChannel('$type/${args['id']}');
-      messenger.setMockMethodCallHandler(channel, (request) async {
-        expect(request.method, 'render');
-        final model = request.arguments as Map;
-        if (model['title'] == '新建自动化任务' || model['title'] == '编辑自动化任务') {
-          form = (channel, model);
-        } else {
-          child = (channel, model);
-          if (failNextPicker && type == 'dsh/native/schedule_picker') {
-            failNextPicker = false;
-            throw PlatformException(code: 'render-failed');
-          }
-        }
-        return null;
-      });
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-      return 700 + (args['id'] as int);
-    });
-    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform_views, null));
-  }
-
-  final WidgetTester tester;
-  bool failNextPicker = false;
-  late (MethodChannel, Map) form;
-  late (MethodChannel, Map) child;
-  Iterable<Map> rows(Map model) => (model['groups'] as List).cast<Map>().expand((g) => (g['rows'] as List).cast<Map>());
-  Map row(String id) => rows(form.$2).singleWhere((row) => row['id'] == id);
-  bool has(String id) => rows(form.$2).any((row) => row['id'] == id);
-
-  Future<void> send((MethodChannel, Map) view, String method, Map<String, Object?> fields) async {
-    final (channel, model) = view;
-    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-      channel.name,
-      channel.codec.encodeMethodCall(MethodCall(method, {'viewEpoch': model['viewEpoch'], ...fields})),
-      (_) {},
-    );
-    await pumpFrames(tester);
-  }
-
-  Future<void> tap(String id, {Object value = true, int? epoch}) =>
-      send(form, 'row', {'id': id, 'value': value, 'viewEpoch': ?epoch});
-  Future<void> choose(String title) =>
-      send(child, 'row', {'id': rows(child.$2).singleWhere((r) => r['title'] == title)['id'], 'value': true});
-  Future<void> repeat(String title) async {
-    await tap('repeat');
-    await choose(title);
-  }
-
-  Future<void> pick(List<Object> values, {String? mode}) =>
-      send(child, 'pick', {'mode': mode ?? child.$2['mode'], 'value': values});
-}
 
 void main() {
   setUpAll(loadTestFonts);
@@ -895,252 +828,6 @@ void main() {
     expect(card.right - pill.right, moreOrLessEquals(16, epsilon: 0.01));
     final label = tester.getRect(find.descendant(of: row, matching: find.text('每')));
     expect(label.left - card.left, moreOrLessEquals(16, epsilon: 0.01));
-  });
-
-  Future<_EditorViews> android(WidgetTester tester, {ScheduleTask? task}) async {
-    usePhoneView(tester);
-    final views = _EditorViews(tester);
-    await tester.pumpWidget(
-      testApp(
-        ScheduleEditorPage(task: task, now: _now),
-        overrides: [
-          ...overrides(
-            extraWorkspaces: const [
-              Workspace(workspaceId: 'w3', path: '/', title: '', sessionIds: []),
-              Workspace(workspaceId: 'w4', path: '/repo/', title: ' ', sessionIds: []),
-              Workspace(workspaceId: 'w5', path: '', title: '', sessionIds: []),
-            ],
-          ),
-          operatingSystemProvider.overrideWithValue('android'),
-        ],
-      ),
-    );
-    await pumpFrames(tester);
-    expect(find.byType(TextField), findsNothing);
-    expect(views.row('name')['kind'], 'draft');
-    expect(views.row('prompt')['multiline'], isTrue);
-    return views;
-  }
-
-  testWidgets('Android editor wires repeat, zone, workspace and session pickers to the opening host', (tester) async {
-    final views = await android(tester);
-    final container = ProviderScope.containerOf(tester.element(find.byType(ScheduleEditorPage)), listen: false);
-    await views.tap('repeat');
-    expect(find.byType(NativeScheduleChoicePage<RepeatKind>), findsOneWidget);
-    await views.choose('工作日');
-    expect(views.row('repeat')['detail'], '工作日');
-    await views.tap('zone');
-    expect(find.byType(NativeScheduleZonePage), findsOneWidget);
-    await views.choose('东京');
-    expect(views.row('zone')['detail'], contains('东京'));
-    await views.tap('workspace');
-    final rows = views.rows(views.child.$2);
-    expect(rows.map((row) => row['title']), ['默认', 'workspace', 'blog', '/', 'repo', '工作区']);
-    await views.choose('repo');
-    expect(views.row('workspace')['detail'], 'repo');
-    await views.tap('workspace');
-    await views.choose('blog');
-    expect(views.row('workspace')['detail'], 'blog');
-    await views.tap('conversation');
-    expect(find.byType(NativeScheduleChoicePage<String>), findsOneWidget);
-    await views.choose('修复登录按钮重复提交');
-    expect(views.row('conversation')['detail'], '修复登录按钮重复提交');
-    expect(views.has('workspace'), isFalse);
-    await views.tap('conversation');
-    await views.choose('新对话');
-    expect(views.row('workspace')['detail'], 'blog');
-    await views.tap('conversation');
-    (container.read(activeHostProvider.notifier) as _ActiveHost).switchHost();
-    await pumpFrames(tester);
-    await views.choose('每天的构建检查');
-    expect(views.has('retired'), isTrue);
-    expect(views.has('save'), isFalse);
-    await views.tap('save');
-    expect(carrier.argsOf('session/prompt'), isEmpty);
-  });
-
-  testWidgets('Android calendar and clock reject malformed picks and keep the previous draft on back', (tester) async {
-    final v = await android(tester);
-    await v.repeat('仅一次');
-    await v.tap('date');
-    expect(v.child.$1.name, startsWith('dsh/native/schedule_picker/'));
-    expect(v.child.$2['first'], [2026, 10, 24]);
-    expect(v.child.$2['initial'], [2026, 10, 25]);
-    for (final bad in [
-      [2026, 10, 23],
-      [2027, 2, 29],
-      [2032, 1, 1],
-      [2028, 1, 1, 1],
-    ]) {
-      await v.pick(bad);
-    }
-    await v.pick([2028, 2, 29]);
-    expect(v.row('date')['detail'], contains('2月29日'));
-    await v.tap('clock');
-    expect(v.child.$2['initial'], [9, 0]);
-    await v.pick([24, 0]);
-    await v.pick([3, 60]);
-    await v.pick([3, '4']);
-    await v.pick([3, 4], mode: 'date');
-    await v.send(v.child, 'pick', {
-      'viewEpoch': 0,
-      'mode': 'clock',
-      'value': [0, 0],
-    });
-    await v.pick([23, 59]);
-    expect(v.row('clock')['detail'], '23:59');
-    await v.tap('clock');
-    await v.send(v.child, 'back', {});
-    expect(v.row('clock')['detail'], '23:59');
-    expect(carrier.argsOf('session/prompt'), isEmpty);
-  });
-
-  testWidgets('Android picker retries natively and keeps seconds on an unchanged clock', (tester) async {
-    final v = await android(tester, task: _task({..._daily, 'time': '09:00:37.000'}));
-    v.failNextPicker = true;
-    await v.tap('clock');
-    final failed = v.child;
-    await tester.tap(find.byKey(const ValueKey('schedule-picker-retry')));
-    await pumpFrames(tester);
-    expect(v.child.$1.name, startsWith('dsh/native/schedule_picker/'));
-    expect(v.child.$2['viewEpoch'], isNot(failed.$2['viewEpoch']));
-    await v.send(failed, 'pick', {
-      'mode': 'clock',
-      'value': [13, 10],
-    });
-    await v.pick([9, 0]);
-    expect(v.row('clock')['detail'], '09:00:37');
-    await v.tap('clock');
-    await v.pick([9, 1]);
-    expect(v.row('clock')['detail'], '09:01');
-  });
-
-  testWidgets('Android weekly and monthly selections enforce non-empty distinct days and save the rule', (
-    tester,
-  ) async {
-    carrier.handlers['schedule/update'] = (_) => {'id': 'sch-1', 'updated': false, 'code': 'schedule_conflict'};
-    final v = await android(tester, task: _task(_daily));
-    await v.repeat('每周');
-    await v.tap('weekdays');
-    expect(v.child.$2['labels'], hasLength(7));
-    await v.pick([8]);
-    await v.pick([1, 7]);
-    expect(v.row('weekdays')['detail'], contains('周日'));
-    await v.repeat('每月');
-    await v.tap('month-days');
-    expect(v.child.$2['descriptions'], hasLength(31));
-    await v.pick([]);
-    await v.pick([2, 2]);
-    await v.pick([0, 32]);
-    await v.pick([31, 1]);
-    expect(v.row('summary')['title'], '每月 1、31 日 09:00');
-    await v.tap('save');
-    final request = carrier.argsOf('schedule/update').single['request'] as Map;
-    expect(request['change'], {
-      'kind': 'cron',
-      'cron': {'expression': '0 9 1,31 * *', 'time_zone': 'Asia/Shanghai'},
-    });
-    expect(v.has('save-error'), isTrue);
-  });
-
-  testWidgets('Android drafts validate before save, retain text and require discard confirmation', (tester) async {
-    final v = await android(tester);
-    await v.tap('save');
-    expect(v.form.$2['target'], 'name');
-    expect(v.row('name')['detail'], '填写名称');
-    expect(v.row('prompt')['detail'], '填写指令');
-    final epoch = v.form.$2['viewEpoch'] as int;
-    await v.tap('name', value: '日报');
-    await v.tap('prompt', value: '第一行\n第二行');
-    expect(v.form.$2['viewEpoch'], epoch);
-    await v.repeat('高级');
-    await v.tap('cron', value: '0 9 * *');
-    expect(v.row('timing-error')['title'], contains('需要 5 段'));
-    await v.tap('save');
-    await v.tap('cron', value: '30 8 * * 1-5');
-    expect(v.row('summary')['title'], '周一至周五 08:30');
-    await v.tap('name', value: '迟到', epoch: epoch);
-    expect(v.row('name')['value'], '日报');
-    expect(v.row('prompt')['value'], '第一行\n第二行');
-    await v.send(v.form, 'back', {});
-    expect(find.text('放弃修改？'), findsOneWidget);
-    await tester.tap(find.text('继续编辑'));
-    await pumpFrames(tester);
-    expect(v.row('name')['value'], '日报');
-    expect(carrier.argsOf('session/prompt'), isEmpty);
-    expect(sessions.creates, 0);
-  });
-
-  testWidgets('Android edit keeps authorization manual, rejects repeated save and ignores edits while busy', (
-    tester,
-  ) async {
-    final result = Completer<Object?>();
-    carrier.handlers[r'$events/result'] = (_) => null;
-    carrier.handlers['schedule/update'] = (_) {
-      carrier.link!.push(scheduleQuestionFrame('native-edit'));
-      return result.future;
-    };
-    final v = await android(tester, task: _task(_daily));
-    await v.repeat('间隔');
-    await v.tap('interval', value: '3x');
-    await v.tap('save');
-    expect(carrier.argsOf('schedule/update'), isEmpty);
-    expect(v.has('timing-error'), isTrue);
-    await v.tap('interval', value: '30');
-    await v.tap('unit');
-    await v.choose('分钟');
-    expect(v.has('zone'), isFalse);
-    expect(v.row('summary')['title'], '每 30 分钟');
-    await v.tap('save');
-    await v.tap('save');
-    await v.tap('name', value: '覆盖');
-    expect(v.row('name')['value'], '日报提醒');
-    final request = carrier.argsOf('schedule/update').single['request'] as Map;
-    expect(request['change'], {'kind': 'every', 'every_seconds': 1800});
-    expect(find.byType(QuestionCard), findsOneWidget);
-    await tester.tap(find.text('授权 / Authorize'));
-    await tester.pump();
-    expect(carrier.argsOf(r'$events/result'), isEmpty);
-    final submit = find.widgetWithText(FilledButton, '提交');
-    await tester.ensureVisible(submit);
-    await tester.tap(submit);
-    await pumpFrames(tester);
-    expect(carrier.argsOf(r'$events/result').single['eventId'], 'native-edit');
-    result.complete({'id': 'sch-1', 'updated': false, 'code': 'schedule_conflict'});
-    await pumpFrames(tester);
-    expect(v.row('save')['enabled'], isTrue);
-  });
-
-  testWidgets('Android does not send a prompt after switching host during the catalog read', (tester) async {
-    final pending = Completer<Object?>();
-    carrier.handlers['schedule/catalog'] = (_) => pending.future;
-    final v = await android(tester);
-    await v.tap('name', value: '日报');
-    await v.tap('prompt', value: '写日报');
-    await v.tap('conversation');
-    await v.choose('每天的构建检查');
-    await v.tap('save');
-    expect(carrier.argsOf('schedule/catalog'), hasLength(1));
-    final container = ProviderScope.containerOf(tester.element(find.byType(ScheduleEditorPage)), listen: false);
-    (container.read(activeHostProvider.notifier) as _ActiveHost).switchHost();
-    pending.complete(<Object?>[]);
-    await pumpFrames(tester);
-    expect(carrier.argsOf('session/prompt'), isEmpty);
-    expect(v.has('retired'), isTrue);
-  });
-
-  testWidgets('Android custom rules remain untouched when only a title changes', (tester) async {
-    carrier.handlers['schedule/edit'] = (_) => throw const DshRemoteException('internal_error', 'failed');
-    final v = await android(tester, task: _task(_rrule));
-    expect(v.row('custom')['detail'], '自定义');
-    expect(v.has('repeat'), isFalse);
-    await v.tap('name', value: '新标题');
-    await v.tap('save');
-    final request = carrier.argsOf('schedule/edit').single['request'] as Map;
-    expect(request['patch'], {'title': '新标题'});
-    expect(request['expectedUpdatedAt'], _rrule['updatedAt']);
-    expect(carrier.argsOf('schedule/update'), isEmpty);
-    expect(v.row('name')['value'], '新标题');
   });
 
   testWidgets('time-zone sheet: the shared search capsule filters and clears', (tester) async {

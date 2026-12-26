@@ -23,7 +23,6 @@ import '../theme/theme.dart';
 import 'feature_format.dart';
 import 'feature_kit.dart';
 import 'feature_widgets.dart';
-import 'native_feature_page.dart';
 
 StatusTone _tone(JobInfo job) => switch (job.status) {
   'running' || 'stopping' => StatusTone.busy,
@@ -47,38 +46,6 @@ class JobsPage extends ConsumerWidget {
     final connected = ref.watch(activeConnectionProvider).value != null;
     final jobs = ref.watch(jobsProvider(sessionId));
     final list = jobs.value;
-    if (ref.watch(nativeActionsProvider)) {
-      return nativeFeatureList<JobInfo>(
-        ref,
-        title: l10n.featuresJobs,
-        subtitle: l10n.featuresJobsSubtitle,
-        source: jobs,
-        sessionId: sessionId,
-        failure: l10n.featuresJobsReadFailed,
-        retry: () => ref.invalidate(jobsProvider(sessionId)),
-        groups: (data, jobs) {
-          final live = <NativeRow>[], ended = <NativeRow>[];
-          for (final (i, job) in jobs.indexed) {
-            (job.live ? live : ended).add({
-              ...data.entry(
-                'job-$i',
-                job.label.trim().isEmpty ? l10n.featuresJobs : job.label,
-                AppIcons.terminal,
-                () => openJobOutput(context, sessionId, job),
-                detail: jobSummary(job, now: now),
-              ),
-              if (job.status == 'failed') 'detailColor': DshColors.of(context).danger.toARGB32(),
-            });
-          }
-          return [
-            if (jobs.isEmpty)
-              data.group('jobs', '', [data.info('empty', l10n.featuresJobsEmpty, l10n.featuresJobsEmptyHint)]),
-            if (live.isNotEmpty) data.group('live', l10n.commonInProgress, live),
-            if (ended.isNotEmpty) data.group('ended', l10n.featuresJobsEndedCount(ended.length), ended),
-          ];
-        },
-      );
-    }
     return AppPage.list(
       title: l10n.featuresJobs,
       subtitle: Text(l10n.featuresJobsSubtitle),

@@ -25,7 +25,6 @@ import '../../engine_settings/schema_form.dart';
 import '../../features/feature_widgets.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
-import '../native_settings_page.dart' show NativeRow, NativeSettingsData;
 import '../settings_widgets.dart';
 import 'media_shared.dart';
 import 'media_url_sheet.dart';
@@ -53,15 +52,6 @@ class MediaServiceDetailPage extends ConsumerWidget {
     return EngineFormScaffold(
       title: title,
       namespaces: [ns],
-      nativeGroups: (context, ref, data, settings, editor) => _buildMediaServiceNativeGroups(
-        context,
-        ref,
-        data,
-        ns: ns,
-        serviceId: serviceId,
-        settings: settings,
-        editor: editor,
-      ),
       builder: (context, settings) => [
         _MediaServiceDetailBody(
           ns: ns,
@@ -74,9 +64,8 @@ class MediaServiceDetailPage extends ConsumerWidget {
   }
 }
 
-/// Shared state and actions for both the Android native page and the Flutter
-/// UI so key write-only rules, reuse target checks, model guards and
-/// deletion stay identical across platforms.
+/// Enforces write-only keys, checks reuse targets and validates model changes
+/// and deletions for the service editor.
 class _MediaServiceDetailModel {
   _MediaServiceDetailModel._({
     required this.context,
@@ -457,162 +446,6 @@ class _MediaServiceDetailModel {
     ], fields: fields);
     if (saved && context.mounted) Navigator.of(context).pop();
   }
-}
-
-List<NativeRow> _buildMediaServiceNativeGroups(
-  BuildContext context,
-  WidgetRef ref,
-  NativeSettingsData data, {
-  required String ns,
-  required String serviceId,
-  required EngineSettings settings,
-  required SettingsEditSession editor,
-}) {
-  final l10n = context.l10n;
-  final m = _MediaServiceDetailModel.resolve(
-    context,
-    ref,
-    ns: ns,
-    serviceId: serviceId,
-    settings: settings,
-    editor: editor,
-  );
-  if (m == null) {
-    return [
-      data.group('media-service-gone', '', [
-        data.info('media-service:gone', l10n.mediaSettingsServiceGone, l10n.mediaSettingsServiceGoneBody),
-      ]),
-    ];
-  }
-
-  final service = m.service;
-  final reuseDetail = [
-    if (m.shared) l10n.mediaSettingsReuseKeyShared,
-    m.reuseOptions.isEmpty ? l10n.mediaSettingsReuseKeyNone : l10n.mediaSettingsReuseKeyHint,
-  ].join(' · ');
-
-  final seenModelIds = <String>{};
-  final modelRows = <NativeRow>[];
-  void addModelRow({
-    required String id,
-    required String title,
-    required String subtitle,
-    required bool on,
-    required bool last,
-  }) {
-    final rowId = 'media-service-model:${Uri.encodeComponent(id)}';
-    if (!seenModelIds.add(rowId)) return;
-    final detail = last ? [subtitle, l10n.mediaSettingsModelKeepOne].join(' · ') : subtitle;
-    modelRows.add(
-      data.switchRow(
-        rowId,
-        title,
-        detail,
-        on,
-        m.editable && !last
-            ? (value) async {
-                if (!editor.active || value == on) return;
-                await m.save(service.withModel(id, on: value));
-              }
-            : null,
-      ),
-    );
-  }
-
-  for (final model in m.profileModels) {
-    final selected = service.models.contains(model.id);
-    addModelRow(
-      id: model.id,
-      title: model.label,
-      subtitle: m.kindName(model.kind),
-      on: selected,
-      last: service.models.length == 1 && selected,
-    );
-  }
-  for (final id in m.extras) {
-    addModelRow(
-      id: id,
-      title: id,
-      subtitle: l10n.mediaSettingsModelMissing,
-      on: true,
-      last: service.models.length == 1,
-    );
-  }
-
-  return [
-    if (m.error != null)
-      data.group('media-service-error', '', [data.info('media-service:error', l10n.commonSaveFailed, m.error!)]),
-    data.group('media-service-key', '', [
-      data.link(
-        'media-service:key',
-        l10n.mediaSettingsApiKey,
-        m.writable ? m.openKeySheet : null,
-        detail: '${m.keyStatus} · ${m.keySubtitle}',
-      ),
-      data.link(
-        'media-service:reuse',
-        l10n.mediaSettingsReuseKey,
-        m.editable && m.reuseOptions.isNotEmpty ? m.openReuseSheet : null,
-        detail: reuseDetail,
-      ),
-      data.switchRow(
-        'media-service:enabled',
-        l10n.engineFieldEnabled,
-        l10n.mediaSettingsEnabledHint,
-        service.enabled,
-        m.editable
-            ? (on) async {
-                if (!editor.active || on == service.enabled) return;
-                await m.save(service.copyWith(enabled: on));
-              }
-            : null,
-      ),
-    ], footer: m.keyFooter),
-    data.group('media-service-check', '', [
-      data.link('media-service:check', l10n.mediaConfigCheck, m.openConfigCheck, detail: l10n.mediaConfigCheckNote),
-    ]),
-    data.group(
-      'media-service-models',
-      l10n.mediaSettingsModels,
-      modelRows.isEmpty ? [data.info('media-service-models:empty', l10n.mediaSettingsModelsEmpty, '')] : modelRows,
-      footer: m.catalogNote,
-    ),
-    data.group('media-service-advanced', l10n.mediaSettingsAdvanced, [
-      data.link(
-        'media-service:base-url',
-        l10n.mediaSettingsBaseUrl,
-        m.editable ? m.openBaseUrlSheet : null,
-        detail: service.baseUrl,
-      ),
-      data.link(
-        'media-service:provider',
-        l10n.mediaSettingsProvider,
-        m.editable ? m.openProviderSheet : null,
-        detail: service.provider,
-      ),
-      data.link(
-        'media-service:key-ref',
-        l10n.mediaSettingsKeyRef,
-        m.editable ? m.openKeyRefSheet : null,
-        detail: service.keyRef,
-      ),
-      if (service.profile == 'openai-compatible')
-        data.link(
-          'media-service:response-format',
-          l10n.mediaSettingsResponseFormat,
-          m.editable ? m.openResponseFormatSheet : null,
-          detail: m.responseFormatLabel,
-        ),
-      data.info('media-service:id', l10n.mediaSettingsServiceId, service.id, mono: true),
-    ]),
-    data.group('media-service-delete', '', [
-      data.link(
-        'media-service:delete',
-        l10n.mediaSettingsDelete,
-        m.editable ? () => unawaited(m.confirmDelete()) : null,
-      ),
-    ]),
-  ];
 }
 
 class _MediaServiceDetailBody extends ConsumerWidget {

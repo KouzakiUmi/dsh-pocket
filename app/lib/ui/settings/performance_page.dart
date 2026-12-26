@@ -1,16 +1,12 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../theme/native_card_theme.dart';
 import '../../l10n/l10n.dart';
 import '../../performance/performance_state.dart';
 import '../../state/android_features.dart';
 import '../common/expand_reveal.dart';
-import '../common/native_panel_host.dart';
 import '../common/row_marks.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
@@ -69,27 +65,6 @@ class _PerformancePageState extends ConsumerState<PerformancePage> {
     final notifier = ref.read(performancePrefsProvider.notifier);
     final os = ref.watch(operatingSystemProvider);
     final ohos = os == 'ohos';
-    if (os == 'android') {
-      // The platform view owns the scroll position. Stop AppPage looking
-      // for a Flutter row while the native panel reveals the search hit.
-      SpotFocus.maybeOf(context)?.giveUp();
-      return AppPage(
-        title: l10n.performanceTitle,
-        showLargeTitle: false,
-        padBottom: false,
-        slivers: [
-          SliverFillRemaining(
-            child: NativePanelHost(
-              viewType: 'dsh/native/performance',
-              retryKey: const ValueKey('native-performance-retry'),
-              eagerGestures: true,
-              model: nativePerformanceModel(context, prefs, defaults, thermal),
-              onAction: (call) => applyNativePerformanceChange(notifier, call),
-            ),
-          ),
-        ],
-      );
-    }
     final detailCount = [
       defaults.progressiveBlur,
       defaults.textShimmer,
@@ -255,84 +230,4 @@ class _PerformancePageState extends ConsumerState<PerformancePage> {
       ],
     );
   }
-}
-
-/// Only evaluated values cross the bridge. The app's existing policy still
-/// owns nullable overrides, thermal throttling and preference persistence.
-@visibleForTesting
-Map<String, Object> nativePerformanceModel(
-  BuildContext context,
-  PerformancePrefs prefs,
-  PerformanceDefaults defaults,
-  bool thermal,
-) {
-  final l = context.l10n;
-  final c = Theme.of(context).colorScheme;
-  final target = SpotFocus.maybeOf(context)?.target;
-  return {
-    'target': ?target,
-    'fg': c.onSurface.toARGB32(),
-    'muted': c.onSurfaceVariant.toARGB32(),
-    ...nativeCardFields(context, c.surfaceContainerLowest),
-    'accent': c.primary.toARGB32(),
-    'selection': c.primaryContainer.toARGB32(),
-    'track': c.outlineVariant.toARGB32(),
-    'mode': prefs.mode.name,
-    'autoTitle': l.performanceAuto,
-    'autoHint': l.performanceAutoHint,
-    'fullTitle': l.performanceFull,
-    'fullHint': l.performanceFullHint,
-    'lightTitle': l.performanceLight,
-    'lightHint': l.performanceLightHint,
-    'hint': thermal ? l.performanceCooling : l.performanceChoiceHint,
-    'refresh': prefs.refreshRate.name,
-    'refreshTitle': l.performanceRefresh,
-    'refreshHint': l.performanceRefreshHint,
-    'rate_auto': l.performanceAuto,
-    'rate_max': l.performanceRefreshMax,
-    'rate_system': l.performanceRefreshSystem,
-    'effects': l.performanceEffects,
-    'blurTitle': l.performanceBlur,
-    'blur': defaults.blur,
-    'animationsTitle': l.performanceAnimations,
-    'animationsHint': l.performanceSystemMotion,
-    'animations': !defaults.reduceMotion,
-    'motionAllowed': !MediaQuery.disableAnimationsOf(context),
-    'fluidTitle': l.performanceFluid,
-    'fluidHint': l.performanceFluidHint,
-    'fluid': defaults.fluidMotion,
-    'detailsTitle': l.performanceMotionDetails,
-    'detailsHint': l.performanceMotionDetailsHint,
-    'progressiveBlurTitle': l.performanceProgressiveBlur,
-    'progressiveBlurHint': l.performanceProgressiveBlurHint,
-    'progressiveBlur': defaults.progressiveBlur,
-    'textShimmerTitle': l.performanceTextShimmer,
-    'textShimmerHint': l.performanceTextShimmerHint,
-    'textShimmer': defaults.textShimmer,
-    'textScrambleTitle': l.performanceTextScramble,
-    'textScrambleHint': l.performanceTextScrambleHint,
-    'textScramble': defaults.textScramble,
-    'dynamicToolbarTitle': l.performanceDynamicToolbar,
-    'dynamicToolbarHint': l.performanceDynamicToolbarHint,
-    'dynamicToolbar': defaults.dynamicToolbar,
-    'overrides': prefs.hasEffectOverrides,
-    'resetTitle': l.performanceFollowMode,
-  };
-}
-
-@visibleForTesting
-Future<void> applyNativePerformanceChange(PerformancePrefsController prefs, MethodCall call) {
-  return switch ((call.method, call.arguments)) {
-    ('mode', String v) => prefs.setMode(PerformanceMode.values.byName(v)),
-    ('refresh', String v) => prefs.setRefreshRate(RefreshRateMode.values.byName(v)),
-    ('blur', bool v) => prefs.setBlur(v),
-    ('animations', bool v) => prefs.setAnimations(v),
-    ('fluid', bool v) => prefs.setFluid(v),
-    ('progressiveBlur', bool v) => prefs.setProgressiveBlur(v),
-    ('textShimmer', bool v) => prefs.setTextShimmer(v),
-    ('textScramble', bool v) => prefs.setTextScramble(v),
-    ('dynamicToolbar', bool v) => prefs.setDynamicToolbar(v),
-    ('reset', null) => prefs.resetEffects(),
-    _ => throw ArgumentError('Unexpected performance command ${call.method}'),
-  };
 }
