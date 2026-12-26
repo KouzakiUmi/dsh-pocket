@@ -108,6 +108,25 @@ class AgentActivityScreenTest {
     )
     private fun calls(op: String) = compose.runOnIdle { host.requests.filter { it.first == op }.map { it.second } }
 
+    @Test fun teamMemberPreviewIsReadOnlyAndDoesNotReplaceTheRootSession() {
+        val carrier = TestTeamCarrier()
+        var closed = 0
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                AgentTeamPage(carrier, "root", strings, onBack = { closed++ }, current = { true })
+            }
+        }
+        node("agent-team-disable").assertDoesNotExist()
+        click("agent-team-member-child")
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("chat_timeline").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("a member prompt").assertExists()
+        node(ChatComposerTags.Field).assertDoesNotExist()
+        click(AgentActivityTags.Back)
+        node("agent-team-member-child").assertExists()
+        assertEquals(0, closed)
+        assertEquals(listOf("session/projections", "session/list", "session/follow", "cancel", "close"), carrier.calls.toList())
+    }
+
     @Test fun handoffStartsOnlyAfterReviewAndOpensAnEditableUnsentDraft() {
         host.replies["list"] = {
             """{"backends":[{"id":"claude","label":"Claude","installed":true},
@@ -281,6 +300,40 @@ class AgentActivityScreenTest {
         assertEquals("missing", (calls("submit").single()["input"] as JsonObject).text("text"))
         click(AgentActivityTags.Queue)
         node(AgentActivityTags.resend("x")).assertDoesNotExist()
+    }
+}
+
+private class TestTeamCarrier : DshCarrier {
+    override val kind = "test"
+    val calls = CopyOnWriteArrayList<String>()
+    override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+        calls += endpoint
+        val reply = when (endpoint) {
+            "session/projections" -> """{"values":{"agentTeam":{"enabled":true},
+                "subagentCatalog":[{"id":"child","mode":"continuable","label":"Review"}]}}"""
+            "session/list" -> """{"items":[]}"""
+            else -> error(endpoint)
+        }
+        return DshRpcResult.Ok(Json.parseToJsonElement(reply))
+    }
+    override suspend fun openLink(options: DshMuxOptions): DshMuxLink = object : DshMuxLink {
+        private lateinit var deliver: DshMuxFrameHandler
+        override fun start(onFrame: DshMuxFrameHandler, onLost: DshMuxLossHandler) { deliver = onFrame }
+        override fun open(streamId: String, endpoint: String, payload: JsonObject) {
+            calls += endpoint
+            val frame = """{"type":"snapshot","header":{"id":"child","origin":"subagent","parentSession":"root"},
+                "records":[{"event":{"type":"user/message","seq":1,"data":{"role":"user","source":{"kind":"user"},
+                "content":[{"type":"text","text":"a member prompt"}]}}}]}"""
+            deliver(buildJsonObject {
+                put("type", "item")
+                put("streamId", streamId)
+                put("value", Json.parseToJsonElement(frame))
+            })
+        }
+        override fun sendItem(streamId: String, value: JsonElement?) = error("No uplink")
+        override fun endUplink(streamId: String) = error("No uplink")
+        override fun cancel(streamId: String) { calls += "cancel" }
+        override suspend fun close(code: Int, reason: String) { calls += "close" }
     }
 }
 
