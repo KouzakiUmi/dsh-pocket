@@ -33,9 +33,8 @@ import okio.ByteString
  * redirects, no `Origin`, authority-bound `Host`, validated cookie, loopback
  * ping suppression, and the `/api/remote.mux` frame vocabulary.
  *
- * Unary calls intentionally accept JSON envelopes only. Multipart/binary unary
- * results remain on the legacy Dart path until the protocol module defines a
- * typed binary attachment contract.
+ * Workspace byte windows and Office previews accept a bounded multipart
+ * attachment in addition to JSON. Other endpoints keep their JSON contract.
  */
 class HttpWsCarrier(
     baseUrl: String,
@@ -406,6 +405,7 @@ internal class HttpUnary(
 
     private fun readRpcResponse(response: Response, rpcId: String, endpoint: String): DshRpcResult =
         response.use {
+            if (isWorkspaceFileEndpoint(endpoint)) return@use readWorkspaceFileResponse(it, rpcId, endpoint)
             val body = it.body?.string().orEmpty()
             if (it.code != 200) {
                 throw DshHttpException(it.code, httpRpcStatusMessage(it.code, endpoint), body)
