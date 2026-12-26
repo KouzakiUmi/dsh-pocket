@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
 import java.util.UUID
 import kotlin.time.Duration.Companion.seconds
@@ -124,16 +125,22 @@ internal class BotClient(val carrier: DshCarrier, val current: () -> Boolean) {
     }
 }
 
-internal fun botChatItems(rows: List<JsonObject>, room: Boolean): List<ChatItem> =
+internal fun botChatItems(rows: List<JsonObject>, room: Boolean, team: JsonObject, s: L10n): List<ChatItem> =
     rows.mapIndexedNotNull { index, row ->
         val text = row.textValue("text").orEmpty()
         val label = row.textValue("name")
         val time = (row["time"] as? JsonPrimitive)?.longOrNull
         when (row.textValue("kind")) {
-            "user" -> UserChatItem(index, time ?: 0L, text, emptyList(), emptyList())
+            "user" -> UserChatItem(index, time ?: 0L, when {
+                text.isEmpty() && (row.intField("images") ?: 0) > 0 -> s.botsImagePlaceholder
+                else -> text
+            }, emptyList(), emptyList())
             "bot" -> AssistantChatItem("bot-" + (row.textValue("id") ?: index),
-                if (room && !label.isNullOrBlank()) "$label\n\n$text" else text, "", index, time, streaming = row.flag("live"))
-            else -> (text.ifBlank { row.textValue("event").orEmpty() }).takeIf { it.isNotEmpty() }
-                ?.let { NoticeChatItem(index, "bot", it) }
+                if (room && !label.isNullOrBlank()) "$label\n\n$text" else text, "", index, time,
+                turn = if (room) index else null, streaming = row.flag("live"))
+            "event" -> row.botEvent(room, team, s).takeIf { it.isNotEmpty() }?.let { NoticeChatItem(index, "bot", it) }
+            "answer" -> if (room) null else NoticeChatItem(index, "bot", s.botsAnsweredQuestion)
+            "divider" -> if (room) null else NoticeChatItem(index, "bot", s.botsEarlierMessages)
+            else -> null
         }
     }

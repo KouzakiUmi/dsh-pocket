@@ -333,8 +333,9 @@ private fun BotSession(
                 )
                 BotScreen.Chat -> BotThread(client, s, data, revision, target, title,
                     drafts.getOrPut(target) { BotDraft() }, writable, busy, ::perform,
-                    feed = checkNotNull(feed), connected = connected,
-                    openWeb = { if (onTarget()) webOpen = true }, onRefresh = ::refresh)
+                    feed = checkNotNull(feed), connected = connected, catalog = catalog, open = ::open,
+                    current = { onTarget() && screen == BotScreen.Chat },
+                    openWeb = { if (onTarget()) webOpen = true })
             }
         }
         }
@@ -357,8 +358,8 @@ private fun BotSession(
 @Composable
 private fun BotThread(
     client: BotClient, s: L10n, state: JsonObject, revision: Int, address: BotAddress, title: String, draft: BotDraft,
-    writable: Boolean, busy: Boolean, perform: (suspend (JsonObject) -> Unit) -> Unit, onRefresh: () -> Unit,
-    feed: BotFeed, connected: Boolean, openWeb: () -> Unit,
+    writable: Boolean, busy: Boolean, perform: BotPerform, feed: BotFeed, connected: Boolean,
+    catalog: SessionDirectory, open: (BotAddress) -> Unit, current: () -> Boolean, openWeb: () -> Unit,
 ) {
     var more by remember { mutableStateOf(false) }
     var pages by remember { mutableIntStateOf(1) }
@@ -390,23 +391,37 @@ private fun BotThread(
     }
     val canWrite = loaded && !failed && writable
     val pending = address.pending(state)
+    val item = checkNotNull(state.row(address))
+    val mentions = remember(draft) { BotMentions(draft.field) }
+    var post by remember { mutableStateOf<JsonObject?>(null) }
+    var modelPicker by remember { mutableStateOf<BotProfile?>(null) }
     var answered by remember(pending) { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().imePadding()) {
-        LazyRow(Modifier.fillMaxWidth()) {
-            if (failed) item { TextButton({ refresh++ }) { Text(s.botsMessagesReadFailed + " · " + s.commonRetry) } }
-            else if (more) item { TextButton({ pages++ }) { Text(s.hubSessionLoadEarlier) } }
-            item { TextButton({ refresh++; onRefresh() }) { Text(s.webRefresh) } }
-            if (address.room) items(state.rows("bots").filter { it.textValue("id") in address.members }) { row ->
-                val name = row.textValue("name") ?: return@items
-                TextButton({ draft.field.setTextAndPlaceCursorAtEnd(draft.field.text.toString() + "@$name ") },
-                    enabled = canWrite) { Text("@$name") }
-            }
-        }
+        if (failed) TextButton({ refresh++ }) { Text(s.botsMessagesReadFailed + " · " + s.commonRetry) }
+        else if (!loaded) LinearProgressIndicator(Modifier.fillMaxWidth())
+        else if (more) TextButton({ pages++ }) { Text(s.hubSessionLoadEarlier) }
         val history = feed.displayRows(!address.room && running)
-        val timeline = remember(history) { botChatItems(history, address.room) }
+        val timeline = remember(history, state, s) { botChatItems(history, address.room, state, s) }
         val visual = (timeline.lastOrNull { it is AssistantChatItem || it is UserChatItem } as? AssistantChatItem)
             ?.takeIf { !it.streaming && !address.room && canWrite && !running && pending == null && approvals.isEmpty() }
-        ChatTimeline(timeline, remember(s) { buildChatTimelineLabels(s) }, Modifier.fillMaxWidth().weight(1f),
+        if (loaded && !failed && timeline.isEmpty()) Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            if (address.room) RoomFace(client, item, state, 64) else BotFace(client, item, 64)
+            Text(title, style = MaterialTheme.typography.titleLarge)
+            Text(if (address.room) item.orderedMembers(state).mapNotNull { it.textValue("name") }.joinToString(" · ")
+                else item.textValue("role").orEmpty())
+        } else ChatTimeline(timeline, remember(s) { buildChatTimelineLabels(s) }, Modifier.fillMaxWidth().weight(1f),
+            replyActions = { reply ->
+                val row = reply.seq?.let { history.getOrNull(it) }
+                if (address.room && row != null) {
+                    val sender = row.textValue("botId")?.let { state.addressFor(it, false) }
+                    if (sender != null) IconButton({ if (current()) open(sender) }) {
+                        state.botRow(sender.id)?.let { BotFace(client, it, 28) }
+                    }
+                    if (row.botFile() != null) TextButton({ if (current()) post = row },
+                        Modifier.testTag("room-show-all")) { Text(s.botsShowAll) }
+                }
+            },
             visualOwner = visual, onVisualDraft = { answer ->
                 val text = draft.field.text.toString()
                 if (visual != null && client.current() && answer.startsWith("[dsh-ui reply]") &&
@@ -417,6 +432,24 @@ private fun BotThread(
             onQuote = if (canWrite) ({ draft.quote = it }) else null)
         if (approvals.isNotEmpty()) Column(Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
             BotApprovals(client, address, state, s, canWrite, perform)
+        }
+        if (!address.room && item.flag("waiting") && (writable || busy)) DshSettingsRow(s.botsChooseModelFor(title),
+            subtitle = s.botsModelGreeting, value = s.botsChooseModel, enabled = canWrite,
+            onClick = { modelPicker = BotProfile(address, state) })
+        val paused = item.pausedCalls()
+        if (address.room && paused.isNotEmpty()) key(paused) {
+            var continued by remember { mutableStateOf(false) }
+            var visible by remember { mutableStateOf(true) }
+            DisposableEffect(Unit) { onDispose { visible = false } }
+            DshSettingsRow(s.commonPaused, Modifier.testTag("room-paused"), trailing = {
+                Button({
+                    perform { fresh ->
+                        check(visible && !continued && current() && fresh.row(address)?.pausedCalls() == paused)
+                        client.call("room-continue", buildJsonObject { put("roomId", address.id) })
+                        continued = true
+                    }
+                }, Modifier.testTag("room-continue"), enabled = canWrite && !continued) { Text(s.commonContinue) }
+            })
         }
         if (pending != null) key(pending) {
             var shown by remember { mutableStateOf(true) }
@@ -432,6 +465,7 @@ private fun BotThread(
             if (pending.question) BotQuestion(pending.raw, s, canWrite && !answered, respond)
             else BotViewCard(pending.raw, s, canWrite && !answered, openWeb, respond)
         }
+        val keys = if (address.room) mentions.Picker(client, s, item, state, canWrite) else null
         ChatComposer(draft.field, ChatComposerLabels.from(s), onSend = {
             val text = draft.field.text.toString()
             val quote = draft.quote
@@ -463,7 +497,21 @@ private fun BotThread(
             }
         }, status = ChatComposerStatus(sessionReady = loaded, sendAllowed = canWrite, busy = busy, running = running),
             quote = draft.quote, onRemoveQuote = { draft.quote = null },
+            onPreviewKey = keys,
+            accessory = if (address.room) ({
+                TextButton(mentions::start, enabled = canWrite, modifier = Modifier.testTag("bot-start-mention")) { Text("@") }
+            }) else null,
             placeholder = if (address.room) s.botsGroupComposerHint else s.botsComposerHint(title))
+    }
+    post?.let { BotPostSheet(client, feed, it, s, current) { post = null } }
+    modelPicker?.let { profile ->
+        NewChatModelSheet(catalog, profile.item.botModel(), s, { modelPicker = null }) { next ->
+            perform { fresh ->
+                check(current() && modelPicker === profile)
+                client.call("update-bot", profile.model(fresh, next))
+                modelPicker = null
+            }
+        }
     }
 }
 
