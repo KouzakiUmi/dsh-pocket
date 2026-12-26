@@ -55,6 +55,7 @@ class AgentOperationsTest {
         )
         assertEquals(90.seconds, sent.last().timeout)
         assertEquals(AgentTurnTarget("i", 7), created.session.turn)
+        assertEquals("i", created.session.instanceId)
         assertEquals("hi", created.events.single().agentString("text"))
         val capabilities = created.capabilities
         assertTrue(capabilities.permissions && capabilities.syntheticBypass && capabilities.login)
@@ -196,6 +197,25 @@ class AgentOperationsTest {
         )
     }
 
+    @Test fun eachTaskAndLaneControlTargetsItsOwnIdentifierAndHonorsTheHostVerdict(): Unit = runBlocking {
+        reply = { """{"text":"tail"}""" }
+        assertEquals("tail", operations.taskOutput("claude/one", "job"))
+        reply = { """{"stopped":false}""" }
+        assertFalse(operations.stopTask("claude/one", "job"))
+        reply = { """{"stopped":"true"}""" }
+        assertFalse(operations.stopTask("claude/one", "job"))
+        reply = { """{"stopped":true}""" }
+        assertTrue(operations.stopTask("claude/one", "job"))
+        assertTrue(operations.stopSubagent("claude/one", "child"))
+        assertSent(
+            "task-output" to """{"key":"claude/one","taskId":"job"}""",
+            "task-stop" to """{"key":"claude/one","taskId":"job"}""",
+            "task-stop" to """{"key":"claude/one","taskId":"job"}""",
+            "task-stop" to """{"key":"claude/one","taskId":"job"}""",
+            "subagent-stop" to """{"key":"claude/one","agentId":"child"}""",
+        )
+    }
+
     @Test fun subagentHistoryPagesBack(): Unit = runBlocking {
         reply = { """{"events":[{"text":"looked"}],"hasOlder":true,"skippedFromStart":40,"sourceCursor":"next"}""" }
         val newest = operations.subagentHistory("k", "a")
@@ -242,6 +262,10 @@ class AgentOperationsTest {
             { operations.attach(" ") },
             { operations.create("") },
             { operations.respondPermission("k", "", AgentPermissionDecision.ALLOW_ONCE) },
+            { operations.stopTask("k", " ") },
+            { operations.taskOutput("", "job") },
+            { operations.stopSubagent("k", "") },
+            { operations.subagentHistory("k", "") },
             { operations.setModel("k", " ") },
         )) {
             assertThrows(IllegalArgumentException::class.java) { runBlocking { call() } }

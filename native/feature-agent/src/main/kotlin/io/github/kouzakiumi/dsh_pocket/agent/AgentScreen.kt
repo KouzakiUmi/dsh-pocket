@@ -182,6 +182,7 @@ private fun NoticeBar(notice: AgentNotice?, strings: L10n, onDismiss: () -> Unit
         AgentNotice.SubmitUnsure -> strings.agentSubmitUnsure
         AgentNotice.Busy -> strings.agentBackendBusy
         AgentNotice.ImagesTooLarge -> strings.agentImagesTooLarge
+        AgentNotice.SessionChanged -> strings.chatCommandHistoryChanged
         AgentNotice.ModelRefused -> strings.stateChatModelSwitchFailed
         is AgentNotice.ConfigUnconfirmed -> when {
             notice.backendId == "acp:pi" -> strings.piConfigUnconfirmed

@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 
@@ -45,6 +46,9 @@ sealed interface AgentNotice {
 
     /** The pictures exceed what this session admits; nothing was sent. */
     data object ImagesTooLarge : AgentNotice
+
+    /** A handoff no longer identifies one live session on this connection. */
+    data object SessionChanged : AgentNotice
 
     /** The agent turned the model down. */
     data object ModelRefused : AgentNotice
@@ -81,6 +85,7 @@ data class AgentChat(
     val acceptedCount: Int = 0,
     /** A model, effort or mode request is on its way; nothing else is sent meanwhile. */
     val configuring: Boolean = false,
+    val instanceId: String? = null,
 ) {
     /** Claude and Codex can be told something mid-turn; an ACP agent runs one prompt at a time. */
     private val steers: Boolean get() = !backendId.startsWith("acp:")
@@ -143,6 +148,7 @@ class AgentController(
     private var buffered: MutableList<AgentPush>? = null
     private var reattach: Job? = null
     private var listRead = 0
+    private var historyRead = 0
 
     /** The configuration request whose reply may still be applied. */
     private var configRequest: Any? = null
@@ -155,14 +161,27 @@ class AgentController(
         scope.launch(start = CoroutineStart.UNDISPATCHED) { pushes.collect { receive(it) } }
     }
 
-    fun refresh() {
+    fun refresh() = loadList(null)
+
+    internal fun loadList(initialSessionKey: String?) {
         val read = ++listRead
+        val owner = generation
+        val history = historyRead
         mutable.update { it.copy(loading = true, listFailed = false) }
         scope.launch {
             try {
                 val snapshot = operations.list(lang)
-                if (read != listRead) return@launch
-                mutable.update { it.copy(loading = false, backends = snapshot.backends, live = snapshot.live) }
+                if (!isActive || read != listRead) return@launch
+                // Ambiguous keys cannot be attached safely or serve as distinct LazyColumn keys.
+                val live = snapshot.live.groupBy { it.key }.values.mapNotNull { it.singleOrNull() }
+                    .filter { it.key.isNotBlank() && it.status != "disposed" }
+                mutable.update { it.copy(loading = false, backends = snapshot.backends, live = live) }
+                if (initialSessionKey == null || owner != generation || history != historyRead) return@launch
+                val session = live.singleOrNull {
+                    it.key == initialSessionKey && it.backendId.isNotBlank() && it.sessionId.isNotBlank() &&
+                        it.key == "${it.backendId}/${it.sessionId}"
+                }
+                if (session == null) notice(AgentNotice.SessionChanged) else attach(session)
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
@@ -172,6 +191,7 @@ class AgentController(
     }
 
     fun openHistory(backendId: String) {
+        val read = ++historyRead
         mutable.update { it.copy(history = AgentHistory(backendId)) }
         scope.launch {
             val history = try {
@@ -181,11 +201,16 @@ class AgentController(
             } catch (_: Exception) {
                 AgentHistory(backendId, loading = false, failed = true)
             }
-            mutable.update { if (it.history?.backendId == backendId) it.copy(history = history) else it }
+            if (read == historyRead) {
+                mutable.update { if (it.history?.backendId == backendId) it.copy(history = history) else it }
+            }
         }
     }
 
-    fun closeHistory() = mutable.update { it.copy(history = null) }
+    fun closeHistory() {
+        historyRead++
+        mutable.update { it.copy(history = null) }
+    }
 
     fun startNew(backendId: String) {
         open(AgentChat(backendId)) { operations.create(backendId, lang = lang) }
@@ -198,7 +223,13 @@ class AgentController(
     }
 
     fun attach(session: AgentLiveSession) {
-        open(AgentChat(session.backendId, sessionId = session.sessionId, key = session.key, title = session.title)) {
+        open(
+            AgentChat(
+                session.backendId, sessionId = session.sessionId, key = session.key, title = session.title,
+                instanceId = session.instanceId,
+            ),
+            expected = session,
+        ) {
             operations.attach(session.key)
         }
     }
@@ -436,7 +467,7 @@ class AgentController(
         false
     }
 
-    private fun open(chat: AgentChat, request: suspend () -> AgentAttachment) {
+    private fun open(chat: AgentChat, expected: AgentLiveSession? = null, request: suspend () -> AgentAttachment) {
         val previous = mutable.value.chat?.key
         val owner = ++generation
         configRequest = null
@@ -449,7 +480,15 @@ class AgentController(
         scope.launch {
             try {
                 val attachment = request()
-                if (owner == generation) adopt(owner, attachment) else discard(attachment.session.key)
+                when {
+                    !isActive || owner != generation -> discard(expected?.key ?: attachment.session.key)
+                    expected != null && !matches(expected, attachment.session) -> {
+                        buffered = null
+                        mutable.update { it.copy(chat = null, notice = AgentNotice.SessionChanged) }
+                        detach(expected.key)
+                    }
+                    else -> adopt(owner, attachment)
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -460,6 +499,11 @@ class AgentController(
             }
         }
     }
+
+    private fun matches(expected: AgentLiveSession, attached: AgentLiveSession): Boolean =
+        expected.key == attached.key && expected.backendId == attached.backendId &&
+            expected.sessionId == attached.sessionId && attached.status != "disposed" &&
+            (expected.instanceId == null || expected.instanceId == attached.instanceId)
 
     private fun discard(key: String) {
         if (mutable.value.chat?.key != key) detach(key)
@@ -490,6 +534,7 @@ class AgentController(
             it.copy(
                 sessionId = session.sessionId.ifEmpty { it.sessionId },
                 key = session.key,
+                instanceId = session.instanceId,
                 title = timeline.snapshot().title ?: session.title ?: it.title,
                 connection = AgentConnection.Connected,
                 capabilities = attachment.capabilities,
@@ -537,7 +582,15 @@ class AgentController(
             buffered = mutableListOf()
             try {
                 val attachment = operations.attach(key)
-                if (owner == generation) adopt(owner, attachment)
+                if (owner != generation || !scope.isActive) return
+                if (attachment.session.key != key ||
+                    (chat.instanceId != null && chat.instanceId != attachment.session.instanceId)
+                ) {
+                    detach(key)
+                    notice(AgentNotice.SessionChanged)
+                    break
+                }
+                adopt(owner, attachment)
                 return
             } catch (error: CancellationException) {
                 throw error

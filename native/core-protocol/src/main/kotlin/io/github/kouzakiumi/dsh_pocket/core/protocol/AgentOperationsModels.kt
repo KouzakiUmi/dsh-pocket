@@ -107,6 +107,8 @@ data class AgentLiveSession(
     val clients: Int? = null,
     val viaGateway: Boolean? = null,
     val activeChannel: JsonObject? = null,
+    /** Distinguishes successive processes even while idle, with no active turn. */
+    val instanceId: String? = null,
 ) {
     companion object {
         fun fromJson(json: JsonElement?): AgentLiveSession {
@@ -128,6 +130,7 @@ data class AgentLiveSession(
                 clients = map.agentInt("clients"),
                 viaGateway = map.agentBoolean("viaGateway"),
                 activeChannel = map["activeChannel"].agentObject(),
+                instanceId = instance,
             )
         }
     }
