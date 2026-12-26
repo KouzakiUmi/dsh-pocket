@@ -36,6 +36,7 @@ fun SessionProgressDock(
     onOpenTrajectory: (() -> Unit)? = null,
     stopping: Boolean = false,
     pending: List<PendingHostRequest> = emptyList(),
+    reducedMotion: Boolean = false,
 ) {
     val actions = frame.actions ?: return
     if (frame.phase != NativeChatFrame.Phase.READY || actions.sessionId != frame.session || !current()) return
@@ -70,6 +71,7 @@ fun SessionProgressDock(
             onProgress = { if (host.live()) onOpenProgress() },
             onTrajectory = { if (host.live()) (onOpenTrajectory ?: onOpenProgress)() },
             modifier = modifier,
+            reducedMotion = reducedMotion,
         )
     }
 }
@@ -89,6 +91,7 @@ internal fun SessionProgressDockContent(
     onProgress: () -> Unit,
     onTrajectory: () -> Unit,
     modifier: Modifier = Modifier,
+    reducedMotion: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     val running = activity != null
@@ -142,6 +145,7 @@ internal fun SessionProgressDockContent(
             }
             if (cards.isNotEmpty()) ProgressDeck(
                 s, cards, folded, onFold, progress, todos, goal, activity, busy,
+                reducedMotion = reducedMotion,
                 onGoal = { error = null; dialog = GoalDialog.Actions },
                 onProgress = onProgress, onTrajectory = onTrajectory,
             )

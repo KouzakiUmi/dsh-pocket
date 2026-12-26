@@ -61,6 +61,22 @@ class SessionProgressDockLogicTest {
         assertEquals(s.activityThinkingNow, dockActivity(s, false, emptyList(), next, null).title)
     }
 
+    @Test fun spriteMotionFollowsTheTaskAndNeverAThroughputGuess() {
+        fun pose(tool: String): Int {
+            val call = ToolChatItem("id", tool, "", ToolStatus.RUNNING)
+            return dockActivity(s, false, emptyList(), listOf(call), null).spriteLevel(s)
+        }
+        assertEquals(2, DockActivity(s.activityThinkingNow).spriteLevel(s))
+        assertEquals(2, DockActivity(s.commonWaitingApproval, "read").spriteLevel(s))
+        assertEquals(2, pose("todo_write"))
+        assertEquals(2, pose("team_task_create"))
+        assertEquals(3, pose("read"))
+        assertEquals(3, pose("web_search"))
+        assertEquals(4, pose("bash"))
+        assertEquals(4, pose("edit"))
+        assertEquals(4, DockActivity(s.activityWriting).spriteLevel(s))
+    }
+
     @Test fun foldedDeckHasOriginalOrderAndSingleCardDragThresholds() {
         val cards = listOf(DockCard.Todos, DockCard.Goal, DockCard.Activity)
         assertEquals(DockCard.Activity, cards.dockFront(0))

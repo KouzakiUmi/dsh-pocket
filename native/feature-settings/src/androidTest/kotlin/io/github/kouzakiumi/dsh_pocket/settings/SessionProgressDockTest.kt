@@ -3,6 +3,7 @@ package io.github.kouzakiumi.dsh_pocket.settings
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatProgress
@@ -32,8 +33,23 @@ class SessionProgressDockTest {
                     s, "s", client, progress, null, if (running) DockActivity(s.activityWriting) else null,
                     folded, onFold = { folded = it }, onProgress = { openedProgress++ },
                     onTrajectory = { openedTrajectory++ },
+                    reducedMotion = true,
                 )
             }
+        }
+    }
+
+    @Test fun packedActivityImagesMatchTheOriginalManifestAndFrameGrid() {
+        val assets = InstrumentationRegistry.getInstrumentation().targetContext.assets
+        for ((index, expected) in listOf(44, 48, 66).withIndex()) {
+            val sheet = ProgressSprites.load(assets, index + 2)
+            assertEquals(expected, sheet.frames)
+            assertEquals(if (index == 2) 100 else 101, sheet.frameMs)
+            assertEquals(100, sheet.frameSize.width)
+            assertEquals(80, sheet.frameSize.height)
+            assertEquals(8, sheet.columns)
+            assertEquals(((expected - 1) % 8) * 100, sheet.origin(expected - 1).x)
+            assertEquals(((expected - 1) / 8) * 80, sheet.origin(expected - 1).y)
         }
     }
 
