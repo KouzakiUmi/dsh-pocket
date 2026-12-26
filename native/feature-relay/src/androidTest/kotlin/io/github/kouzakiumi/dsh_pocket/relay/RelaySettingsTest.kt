@@ -1,0 +1,116 @@
+// SPDX-FileCopyrightText: 2026 DSH Remote contributors
+// SPDX-License-Identifier: MIT
+// Adapted from packages/dsh_remote. See THIRD_PARTY_NOTICES.md.
+package io.github.kouzakiumi.dsh_pocket.relay
+
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.platform.app.InstrumentationRegistry
+import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.time.Duration
+import kotlinx.serialization.json.*
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+class RelaySettingsTest {
+    @get:Rule val compose = createComposeRule()
+    private val strings = L10n.forTag("en")
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val file = "relay-test-" + UUID.randomUUID()
+    private val prefs = FlutterSharedPrefsStore(context, file)
+    private val calls = CopyOnWriteArrayList<String>()
+
+    @After fun cleanup() { context.deleteSharedPreferences(file) }
+
+    private val local = object : DshCarrier {
+        override val kind = "http"
+        override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("Unexpected stream")
+        override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+            calls.add(endpoint)
+            return DshRpcResult.Ok(when (endpoint) {
+                "account/getState" -> wireObject("""{"status":"credential-stored"}""")
+                "account/getProfile" -> wireObject("""{"status":"ready","value":{"id":"private-user-id"}}""")
+                else -> error("Unexpected account method")
+            })
+        }
+    }
+
+    private fun show(withLocal: Boolean) {
+        val secrets = object : SecretStore {
+            override suspend fun contains(key: String) = false
+            override suspend fun read(key: String): String? = null
+            override suspend fun readAll() = emptyMap<String, String>()
+            override suspend fun write(key: String, value: String) = error("Unconfirmed secret write")
+            override suspend fun delete(key: String) = error("Unconfirmed delete")
+            override suspend fun deleteAll() = error("Unconfirmed wipe")
+        }
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                val scope = rememberCoroutineScope()
+                val page = remember {
+                    val source = PairingAccount(if (withLocal) local else null, "http://127.0.0.1:9821", "1", "en")
+                    RelayPresenter(scope, prefs, secrets, "1", source,
+                        { error("No browser before confirmation") }, { _, _, _ -> error("No connection") }, { false })
+                }
+                RelayScreen(strings, page) {}
+            }
+        }
+        compose.waitUntil(5_000L) {
+            compose.onAllNodes(hasTestTag("relay-server") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    private fun row(tag: String): SemanticsNodeInteraction {
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag(tag))
+        return compose.onNodeWithTag(tag).performScrollTo()
+    }
+
+    @Test fun invalidServerNeverChangesStoredOriginAndLocalGateRequiresVerifiedEngine() {
+        show(false)
+        row("relay-local-auth").assertIsNotEnabled()
+        row("relay-server").performTextReplacement("http://public.example.org")
+        row("relay-select-server").performClick()
+        compose.waitUntil(5_000L) {
+            compose.onAllNodesWithText(strings.remoteErrInvalidServer).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertNull(prefs.string(SERVER_PREF))
+        assertTrue(calls.isEmpty())
+    }
+
+    @Test fun compactPreferenceAndPasswordCancellationAreLocalOnly() {
+        show(false)
+        row("relay-compact").performClick()
+        compose.waitUntil(5_000L) { prefs.boolean(COMPACT_PREF) == true }
+        row("relay-email").performTextReplacement("user@example.test")
+        row("relay-password-login").performClick()
+        compose.onNodeWithTag("relay-private-input").performTextInput("never-write")
+        compose.onNodeWithText(strings.commonCancel).performClick()
+        compose.onNodeWithTag("relay-private-input").assertDoesNotExist()
+        assertEquals(setOf(COMPACT_PREF), prefs.keys())
+    }
+
+    @Test fun pastedQrRequiresOriginConfirmationAndDoesNotEchoTicketOrLocalIdentity() {
+        show(true)
+        row("relay-local-auth").performClick()
+        compose.waitUntil(5_000L) { calls.size == 2 }
+        row("relay-paste").performClick()
+        val ticket = "A".repeat(43)
+        compose.onNodeWithTag("relay-private-input").performTextInput("https://pairing.test/pair#v1.$ticket")
+        compose.onNodeWithText(strings.commonContinue).performClick()
+        compose.onNodeWithText(strings.remotePairSwitchServer).assertIsDisplayed()
+        compose.onNodeWithText(ticket, substring = true).assertDoesNotExist()
+        compose.onNodeWithText("private-user-id", substring = true).assertDoesNotExist()
+        compose.onNodeWithText(strings.commonCancel).performClick()
+        assertNull(prefs.string(SERVER_PREF))
+        assertEquals(listOf("account/getState", "account/getProfile"), calls.toList())
+    }
+}
