@@ -20,6 +20,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicQuestion
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicStopped
 import io.github.kouzakiumi.dsh_pocket.core.platform.notifications.ChatNotificationPolicy
+import java.io.Closeable
 import java.security.MessageDigest
 import java.util.Base64
 
@@ -47,6 +48,7 @@ internal data class ActiveShellNotification(
 
 /** Minimal platform boundary so [ShellNotificationDispatcher] is testable on plain JVM. */
 internal interface ShellNotificationSink {
+    fun canPost(channelId: String): Boolean
     fun notify(spec: ShellNotificationSpec): Boolean
     fun cancel(tag: String, id: Int)
     fun activeNotifications(): List<ActiveShellNotification>
@@ -155,21 +157,17 @@ internal class ShellNotificationDispatcher(
     private val sink: ShellNotificationSink,
     var strings: L10n? = null,
 ) {
-    // Main thread only. Track posts immediately because Android can lag behind a rapid withdrawal.
-    private val tracked = mutableSetOf<String>()
+    // Main thread only. Android can remove a blocked notification before sending the broadcast.
+    // Keep only public specs, never the original host request, reply or approval payload.
+    private val posted = mutableMapOf<String, ShellNotificationSpec>()
+    private val waiting = mutableMapOf<String, ShellNotificationSpec>()
+    private val failedCancels = mutableSetOf<Pair<String, Int>>()
+    val hasAlerts: Boolean get() = posted.isNotEmpty() || waiting.isNotEmpty()
 
     fun publish(effects: List<ShellNotificationEffect>) {
         for (effect in effects) {
             when (effect) {
-                is ShellNotificationEffect.PostSystem -> {
-                    val spec = ShellNotificationPublisherPolicy.toSpec(effect, strings)
-                    if (runCatching { sink.notify(spec) }.getOrDefault(false)) {
-                        tracked.add(spec.tag)
-                    } else if (!effect.alert.kind.attention && spec.tag in tracked) {
-                        // A blocked replacement channel must not leave a previous success visible.
-                        cancel(spec.tag, spec.id)
-                    }
-                }
+                is ShellNotificationEffect.PostSystem -> post(ShellNotificationPublisherPolicy.toSpec(effect, strings))
                 is ShellNotificationEffect.CancelSystem -> {
                     val tag = ShellNotificationPublisherPolicy.tagFor(effect.attention, effect.group, effect.key)
                     cancel(tag, ShellNotificationPublisherPolicy.REQUEST_NOTIFICATION_ID)
@@ -183,34 +181,95 @@ internal class ShellNotificationDispatcher(
         }
     }
 
+    private fun post(spec: ShellNotificationSpec) {
+        if (runCatching { sink.notify(spec) }.getOrDefault(false)) {
+            waiting.remove(spec.tag)
+            failedCancels.remove(spec.tag to spec.id)
+            posted[spec.tag] = spec
+        } else {
+            suppress(spec)
+        }
+    }
+
+    private fun suppress(spec: ShellNotificationSpec) {
+        // A blocked replacement (including done -> failed) retires the previous tap too.
+        if (spec.tag in posted) cancel(spec.tag, spec.id)
+        if (spec.tag.startsWith(ShellNotificationPublisherPolicy.TAG_PREFIX)) {
+            waiting[spec.tag] = spec.copy(onlyAlertOnce = true, cancelExistingFirst = false)
+        }
+    }
+
+    /** Called after the session has withdrawn tickets that are no longer actionable. */
+    fun refreshAccess() {
+        val access = mutableMapOf<String, Boolean>()
+        fun allowed(spec: ShellNotificationSpec) = access.getOrPut(spec.channelId) {
+            runCatching { sink.canPost(spec.channelId) }.getOrDefault(false)
+        }
+        posted.values.filterNot(::allowed).forEach(::suppress)
+        waiting.values.filter(::allowed).forEach(::post)
+    }
+
     fun clear(group: String? = null) {
         val prefixes = ShellNotificationPublisherPolicy.tagPrefixes(group)
-        val targets = tracked.filter { tag -> prefixes.any(tag::startsWith) }
-            .mapTo(linkedSetOf()) { it to ShellNotificationPublisherPolicy.REQUEST_NOTIFICATION_ID }
+        fun matches(tag: String) = prefixes.any(tag::startsWith)
+        waiting.keys.removeAll(::matches)
+        val targets = failedCancels.filterTo(linkedSetOf()) { matches(it.first) }
+        posted.values.filter { matches(it.tag) }.mapTo(targets) { it.tag to it.id }
         for (entry in runCatching { sink.activeNotifications() }.getOrDefault(emptyList())) {
             val tag = entry.tag ?: continue
-            if (prefixes.any(tag::startsWith)) targets.add(tag to entry.id)
+            if (matches(tag)) targets.add(tag to entry.id)
         }
         for ((tag, id) in targets) cancel(tag, id)
     }
 
     private fun cancel(tag: String, id: Int) {
-        if (runCatching { sink.cancel(tag, id) }.isSuccess) tracked.remove(tag)
+        posted.remove(tag)
+        waiting.remove(tag)
+        // A failed platform cleanup can be retried by clear(), but must never restore a ticket.
+        if (runCatching { sink.cancel(tag, id) }.isSuccess) {
+            failedCancels.remove(tag to id)
+        } else {
+            failedCancels.add(tag to id)
+        }
     }
 }
 
 internal class ShellNotificationPublisher(context: Context) {
-    private val sink = AndroidShellNotificationSink(context.applicationContext)
+    private val app = context.applicationContext
+    private val sink = AndroidShellNotificationSink(app)
     private val dispatcher = ShellNotificationDispatcher(sink)
+    private var observer: ShellNotificationAccessObserver? = null
 
     fun prepare(strings: L10n) {
         dispatcher.strings = strings
         sink.prepare(strings)
     }
 
-    fun publish(effects: List<ShellNotificationEffect>) = dispatcher.publish(effects)
+    fun publish(effects: List<ShellNotificationEffect>) {
+        dispatcher.publish(effects)
+        observer?.update()
+    }
 
-    fun clear() = dispatcher.clear()
+    fun refreshAccess() {
+        dispatcher.refreshAccess()
+        observer?.update()
+    }
+
+    fun clear() {
+        dispatcher.clear()
+        observer?.update()
+    }
+
+    fun observeAccessChanges(onChange: () -> Unit): Closeable {
+        observer?.close()
+        val next = ShellNotificationAccessObserver(app, { dispatcher.hasAlerts }, onChange)
+        observer = next
+        next.update()
+        return Closeable {
+            if (observer === next) observer = null
+            next.close()
+        }
+    }
 }
 
 private class AndroidShellNotificationSink(private val context: Context) : ShellNotificationSink {
@@ -248,22 +307,36 @@ private class AndroidShellNotificationSink(private val context: Context) : Shell
         return manager.getNotificationChannel(channelId)
     }
 
-    override fun notify(spec: ShellNotificationSpec): Boolean {
+    override fun canPost(channelId: String): Boolean = canPost(channelId, createIfMissing = false)
+
+    private fun canPost(channelId: String, createIfMissing: Boolean): Boolean {
         val service = manager ?: return false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return false
         if (!service.areNotificationsEnabled()) return false
-        if (!ShellNotificationPublisherPolicy.channelAllowedForTag(spec.tag, spec.channelId)) return false
-        val channel = ensureChannel(service, spec.channelId) ?: return false
+        val channel = if (createIfMissing) ensureChannel(service, channelId) else service.getNotificationChannel(channelId)
+        if (channel == null) return false
         if (channel.importance == NotificationManager.IMPORTANCE_NONE) return false
         val group = channel.group
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && group != null &&
             service.getNotificationChannelGroup(group)?.isBlocked == true
         ) return false
+        return true
+    }
+
+    override fun notify(spec: ShellNotificationSpec): Boolean {
+        val service = manager ?: return false
+        if (!ShellNotificationPublisherPolicy.channelAllowedForTag(spec.tag, spec.channelId)) return false
+        if (!canPost(spec.channelId, createIfMissing = true)) return false
         val notification = buildNotification(spec)
-        if (spec.cancelExistingFirst) service.cancel(spec.tag, spec.id)
-        service.notify(spec.tag, spec.id, notification)
+        try {
+            if (spec.cancelExistingFirst) service.cancel(spec.tag, spec.id)
+            service.notify(spec.tag, spec.id, notification)
+        } catch (failure: RuntimeException) {
+            notification.contentIntent?.cancel()
+            throw failure
+        }
         return true
     }
 

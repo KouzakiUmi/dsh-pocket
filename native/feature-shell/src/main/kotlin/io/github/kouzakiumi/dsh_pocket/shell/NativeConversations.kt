@@ -111,7 +111,12 @@ internal fun NativeConversations(
     DisposableEffect(model, carrier, publisher, strings) {
         publisher.prepare(strings)
         val subscription = model.attachNotifications(strings, publisher::publish)
+        val access = publisher.observeAccessChanges {
+            model.refreshNotificationRequests()
+            publisher.refreshAccess()
+        }
         onDispose {
+            access.close()
             subscription.close()
             publisher.clear()
         }

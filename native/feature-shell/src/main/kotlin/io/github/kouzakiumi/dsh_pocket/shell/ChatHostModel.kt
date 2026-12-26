@@ -35,6 +35,10 @@ internal class ChatHostModel : ViewModel() {
         }
     }
 
+    fun refreshNotificationRequests() {
+        sessionAlerts?.refreshPending()
+    }
+
     private fun emitNotifications(effects: List<ShellNotificationEffect>) {
         if (effects.isNotEmpty()) onNotificationEffects?.invoke(effects)
     }

@@ -28,6 +28,7 @@ internal class ShellSessionAlerts(
     }
 
     private var observer: Job? = null
+    private var syncPending: (() -> Unit)? = null
     private var posted = emptyMap<String, PendingHostRequest>()
     private var target: ShellSessionTarget? = null
     // Remember only identifiers across screen unlocks. Never retain an old ticket on resume.
@@ -48,6 +49,14 @@ internal class ShellSessionAlerts(
         // before the first collection (including during a reconnect).
         val state = chat.session.state
         var through = state.value.turnEnd?.seq ?: -1
+        fun updateRequests() {
+            val actions = state.value.actions
+            val pending = if (actions != null && chat.owns(actions)) {
+                manual(actions.pending.value).filter { it.sessionId == chat.id && it !in chat.replying }
+            } else emptyList()
+            replace(target, pending)
+        }
+        syncPending = ::updateRequests
         observer = scope.launch {
             state.onEach { frame ->
                 val end = frame.turnEnd ?: return@onEach
@@ -65,16 +74,18 @@ internal class ShellSessionAlerts(
             }.map { it.actions }.distinctUntilChanged().collectLatest { actions ->
                 // Only a registration change should restart the pending request collector.
                 if (actions == null) {
-                    replace(target, emptyList())
+                    updateRequests()
                 } else {
-                    actions.pending.collect { tickets ->
-                        if (!chat.owns(actions) || tickets !== actions.pending.value) return@collect
-                        val pending = manual(tickets).filter { it.sessionId == chat.id && it !in chat.replying }
-                        replace(target, pending)
-                    }
+                    actions.pending.collect { updateRequests() }
                 }
             }
         }
+    }
+
+    // A settings broadcast can overtake a pending-flow emission. Reconcile by ticket identity
+    // before restoring any blocked posts, without restarting the turn-end observer.
+    fun refreshPending() {
+        syncPending?.invoke()
     }
 
     private fun turnAlert(target: ShellSessionTarget, end: NativeTurnEnd): ShellAlert {
@@ -126,6 +137,7 @@ internal class ShellSessionAlerts(
     }
 
     fun stop() {
+        syncPending = null
         observer?.cancel()
         observer = null
         target?.let { replace(it, emptyList()) }
