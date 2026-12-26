@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:dsh_app/runtime/runtime_bridge.dart';
 import 'package:flutter/services.dart';
@@ -14,6 +16,44 @@ void main() {
       expect(RuntimeStatus.fromMap({'phase': phase, 'networkRunId': 7}).networkRunId, isNull);
     }
     expect(RuntimeStatus.fromMap({'phase': 'running', 'managedSkillGeneration': 7}).networkRunId, isNull);
+  });
+
+  test('one runtime subscription follows network evidence across an automatic restart', () async {
+    // The Android service regression checks the same sequence against its emitted status fields.
+    final frames = jsonDecode(File('test/fixtures/runtime_network_restart.json').readAsStringSync()) as List<Object?>;
+    const channel = EventChannel('dsh/runtime/events', StandardMethodCodec());
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var listens = 0;
+    messenger.setMockStreamHandler(
+      channel,
+      MockStreamHandler.inline(
+        onListen: (_, sink) {
+          listens++;
+          for (final frame in frames) {
+            sink.success(frame);
+          }
+        },
+        onCancel: (_) {},
+      ),
+    );
+    addTearDown(() => messenger.setMockStreamHandler(channel, null));
+
+    final events = await RuntimeBridge().events.take(frames.length).toList().timeout(const Duration(seconds: 2));
+    expect(listens, 1);
+    final snapshots = events.cast<RuntimeStatusEvent>().map((event) {
+      final status = event.status;
+      final blockedAt = status.networkBlockedAt?.millisecondsSinceEpoch;
+      return (status.phase, status.networkRunId, status.networkBlocked, blockedAt);
+    });
+    expect(snapshots, [
+      (RuntimePhase.running, 7, false, null),
+      (RuntimePhase.running, 7, true, 1700000000123),
+      (RuntimePhase.starting, null, false, null), // Waiting to restart.
+      (RuntimePhase.starting, null, false, null), // The replacement is starting.
+      (RuntimePhase.running, 8, false, null),
+      (RuntimePhase.running, 8, true, 1700000010123),
+      (RuntimePhase.running, 8, false, 1700000010123),
+    ]);
   });
 
   test('runtime parsing and errors keep each listener order across pause', () async {

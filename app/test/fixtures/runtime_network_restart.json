@@ -1,0 +1,9 @@
+[
+  {"type":"status","status":{"phase":"running","networkRunId":7,"networkBlocked":false,"networkBlockedAt":null}},
+  {"type":"status","status":{"phase":"running","networkRunId":7,"networkBlocked":true,"networkBlockedAt":1700000000123}},
+  {"type":"status","status":{"phase":"starting","networkRunId":null,"networkBlocked":false,"networkBlockedAt":null}},
+  {"type":"status","status":{"phase":"starting","networkRunId":null,"networkBlocked":false,"networkBlockedAt":null}},
+  {"type":"status","status":{"phase":"running","networkRunId":8,"networkBlocked":false,"networkBlockedAt":null}},
+  {"type":"status","status":{"phase":"running","networkRunId":8,"networkBlocked":true,"networkBlockedAt":1700000010123}},
+  {"type":"status","status":{"phase":"running","networkRunId":8,"networkBlocked":false,"networkBlockedAt":1700000010123}}
+]
