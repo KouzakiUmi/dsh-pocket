@@ -202,6 +202,23 @@ class ShellNotificationAdapterTest {
         assertTrue(adapter.onAlert(alert(endSeq = 20, turn = "t3")).isEmpty())
     }
 
+    @Test fun withdrawingARequestNamedTurnLeavesTheResultAndItsChannelIntact() {
+        val adapter = ShellNotificationAdapter()
+        adapter.onHostChanged("h1")
+        val done = adapter.onAlert(alert(endSeq = 1)).single() as ShellNotificationEffect.PostSystem
+        val request = adapter.onAlert(alert(kind = ShellAlertKind.QUESTION, key = "turn", text = "Question"))
+            .single() as ShellNotificationEffect.PostSystem
+        assertNotEquals(done.id, request.id)
+        assertFalse(request.plan.cancelExistingFirst)
+        val withdrawn = adapter.onWithdraw(request.group, request.key).single() as ShellNotificationEffect.CancelSystem
+        assertTrue(withdrawn.attention)
+        assertEquals(listOf(done.alert.text), withdrawn.summaryLines)
+        val failed = adapter.onAlert(alert(kind = ShellAlertKind.FAILED, endSeq = 2))
+            .single() as ShellNotificationEffect.PostSystem
+        assertTrue(failed.plan.cancelExistingFirst)
+        assertEquals(done.id, failed.id)
+    }
+
     @Test fun channelChangeFromDoneToFailedCancelsExistingFirst() {
         val adapter = ShellNotificationAdapter(accentColor = 0xFF112233.toInt())
         adapter.onHostChanged("h1")

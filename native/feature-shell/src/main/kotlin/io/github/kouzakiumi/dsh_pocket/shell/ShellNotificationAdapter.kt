@@ -103,6 +103,7 @@ internal sealed interface ShellNotificationEffect {
         val id: Int,
         val key: String,
         val summaryLines: List<String>,
+        val attention: Boolean = true,
     ) : ShellNotificationEffect
 
     data class CancelGroup(val group: String) : ShellNotificationEffect
@@ -218,7 +219,7 @@ internal fun alertFromPendingRequest(
  * shell-level delivery suppression (foreground current session, user stop, auto-approve) and
  * deduplication (turn identity, request token, active system posts and banners).
  *
- * [ShellNotificationPublisher] handles the standalone shell's read-only request notifications.
+ * [ShellNotificationPublisher] handles the standalone shell's read-only notifications.
  */
 internal class ShellNotificationAdapter(
     private val appName: String = "DSH Pocket",
@@ -232,7 +233,11 @@ internal class ShellNotificationAdapter(
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val inactiveBufferTtlMs: Long = DEFAULT_INACTIVE_BUFFER_TTL_MS,
 ) {
-    private data class Identity(val group: String, val key: String)
+    // A host event may itself be called "turn". Withdrawing it must leave the result intact.
+    private data class Identity(val group: String, val key: String, val attention: Boolean = true) {
+        constructor(alert: ShellAlert) : this(alert.group, alert.key, alert.kind.attention)
+        val notificationId get() = notificationIdOf(if (attention) key else "terminal:$key")
+    }
 
     private class ActionEntry(val alert: ShellAlert, val postedAtMs: Long) {
         var decision: String? = null
@@ -265,7 +270,7 @@ internal class ShellNotificationAdapter(
     private val pendingAttention = LinkedHashMap<Identity, ShellAlert>()
 
     /** Terminal alerts already delivered (or buffered for the current turn), keyed by turn identity. */
-    private val seenTurns = HashSet<String>()
+    private val seenTurns = linkedSetOf<String>()
 
     private var activeBanner: ShellAlert? = null
     private val bannerQueue = ArrayDeque<ShellAlert>()
@@ -326,15 +331,15 @@ internal class ShellNotificationAdapter(
         inactiveTerminal.clear()
         val migratedKeys = HashSet<Identity>()
         for (alert in terminal) {
-            val id = Identity(alert.group, alert.key)
+            val id = Identity(alert)
             if (!migratedKeys.add(id)) continue
             if (!prefs.allows(alert.kind)) continue
             if (alert.kind == ShellAlertKind.STOPPED && alert.cancelCause == "user") continue
-            terminalDedupKey(alert)?.let(seenTurns::add)
+            rememberTurn(alert)
             effects.addAll(postSystem(alert, postedAtMs = now, isReveal = false))
         }
         for (pending in pendingAttention.values.toList()) {
-            val id = Identity(pending.group, pending.key)
+            val id = Identity(pending)
             if (id in activeSystem) continue
             val delivery = decideShellAlertDelivery(
                 alert = pending,
@@ -396,7 +401,7 @@ internal class ShellNotificationAdapter(
     fun onAlert(alert: ShellAlert): List<ShellNotificationEffect> {
         val current = currentHostKey
         if (current != null && alert.hostKey != current) return emptyList()
-        val id = Identity(alert.group, alert.key)
+        val id = Identity(alert)
         val autoApproved = alert.kind == ShellAlertKind.APPROVAL && skipApproval(alert.hostKey, alert.sessionId)
 
         if (!alert.kind.attention) {
@@ -442,20 +447,20 @@ internal class ShellNotificationAdapter(
                         inactiveTerminal.add(BufferedTerminal(alert, clockMs()))
                     } else if (foreground && viewed == alert.target) {
                         // Seen directly in the open conversation: suppress future replays of this turn.
-                        terminalDedupKey(alert)?.let(seenTurns::add)
+                        rememberTurn(alert)
                     }
                 }
                 emptyList()
             }
             ShellAlertDelivery.BANNER -> {
                 if (!alert.kind.attention) {
-                    terminalDedupKey(alert)?.let(seenTurns::add)
+                    rememberTurn(alert)
                 }
                 enqueueBanner(alert)
             }
             ShellAlertDelivery.SYSTEM -> {
                 if (!alert.kind.attention) {
-                    terminalDedupKey(alert)?.let(seenTurns::add)
+                    rememberTurn(alert)
                 }
                 postSystem(alert, postedAtMs = clockMs(), isReveal = false)
             }
@@ -561,8 +566,8 @@ internal class ShellNotificationAdapter(
         postedAtMs: Long,
         isReveal: Boolean,
     ): List<ShellNotificationEffect> {
-        val id = Identity(alert.group, alert.key)
-        val notifId = notificationIdOf(alert.key)
+        val id = Identity(alert)
+        val notifId = id.notificationId
         val processing = isActionProcessing(
             canApprove = alert.canApprove,
             key = alert.key,
@@ -621,7 +626,7 @@ internal class ShellNotificationAdapter(
         val activeIds = activeSystem.keys
             .asSequence()
             .filter { it.group == alert.group }
-            .map { notificationIdOf(it.key) }
+            .map { it.notificationId }
             .toSet()
         val summaryLines = selectSummaryInboxLines(
             linesById = groupLines,
@@ -645,12 +650,12 @@ internal class ShellNotificationAdapter(
     }
 
     private fun enqueueBanner(alert: ShellAlert): List<ShellNotificationEffect> {
-        val id = Identity(alert.group, alert.key)
+        val id = Identity(alert)
         if (isBannered(id)) {
             if (!alert.reAlert) return emptyList()
-            if (activeBanner?.let { Identity(it.group, it.key) } == id) activeBanner = alert
+            if (activeBanner?.let { Identity(it) } == id) activeBanner = alert
             else {
-                bannerQueue.removeAll { Identity(it.group, it.key) == id }
+                bannerQueue.removeAll { Identity(it) == id }
                 bannerQueue.addLast(alert)
             }
             return emptyList()
@@ -675,27 +680,27 @@ internal class ShellNotificationAdapter(
     }
 
     private fun removeBanner(id: Identity) {
-        if (activeBanner?.let { Identity(it.group, it.key) } == id) {
+        if (activeBanner?.let { Identity(it) } == id) {
             activeBanner = bannerQueue.removeFirstOrNull()
         } else {
-            bannerQueue.removeAll { Identity(it.group, it.key) == id }
+            bannerQueue.removeAll { Identity(it) == id }
         }
     }
 
     private fun isBannered(id: Identity): Boolean =
-        activeBanner?.let { Identity(it.group, it.key) } == id ||
-            bannerQueue.any { Identity(it.group, it.key) == id }
+        activeBanner?.let { Identity(it) } == id ||
+            bannerQueue.any { Identity(it) == id }
 
     private fun cancelSystemEntry(id: Identity): List<ShellNotificationEffect> {
         val hadSystem = activeSystem.remove(id) != null
         val hadAction = actions.remove(id) != null
-        val notifId = notificationIdOf(id.key)
+        val notifId = id.notificationId
         val groupLines = summaryLinesByGroup[id.group]
         groupLines?.remove(notifId)
         val activeIds = activeSystem.keys
             .asSequence()
             .filter { it.group == id.group }
-            .map { notificationIdOf(it.key) }
+            .map { it.notificationId }
             .toSet()
         if (activeIds.isEmpty()) summaryLinesByGroup.remove(id.group)
         if (!hadSystem && !hadAction) return emptyList()
@@ -708,7 +713,7 @@ internal class ShellNotificationAdapter(
         } else {
             emptyList()
         }
-        return listOf(ShellNotificationEffect.CancelSystem(id.group, notifId, id.key, summaryLines))
+        return listOf(ShellNotificationEffect.CancelSystem(id.group, notifId, id.key, summaryLines, id.attention))
     }
 
     private fun clearViewedGroup(group: String): List<ShellNotificationEffect> {
@@ -766,6 +771,11 @@ internal class ShellNotificationAdapter(
         inactiveTerminal.clear()
     }
 
+    private fun rememberTurn(alert: ShellAlert) {
+        terminalDedupKey(alert)?.let(seenTurns::add)
+        if (seenTurns.size > MAX_RECENT_TURNS) seenTurns.remove(seenTurns.first())
+    }
+
     private fun terminalDedupKey(alert: ShellAlert): String? = when {
         alert.endSeq != null -> "${alert.group}#seq:${alert.endSeq}"
         !alert.turn.isNullOrBlank() -> "${alert.group}#turn:${alert.turn}"
@@ -773,6 +783,7 @@ internal class ShellNotificationAdapter(
     }
 
     companion object {
+        private const val MAX_RECENT_TURNS = 256
         const val DEFAULT_ACCENT_COLOR = 0xFF3B82F6.toInt()
         const val DEFAULT_INACTIVE_BUFFER_TTL_MS = 10_000L
     }

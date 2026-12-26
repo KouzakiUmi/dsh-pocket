@@ -42,7 +42,9 @@ class SessionOwner(
 
     /** One holder of a session. Reopening keeps the watch but takes a new id,
      * so an older holder's close cannot cancel the newer holder's follow. */
-    private class Registration(val watch: SessionWatch, var id: Int, var quiet: Boolean, var attempt: Int?)
+    private class Registration(val watch: SessionWatch, var id: Int, var quiet: Boolean, var attempt: Int?) {
+        val turns = NativeTurnTracker()
+    }
 
     private var controls: SessionControls? = null
     internal var onFrame: ((NativeChatFrame) -> Unit)? = null
@@ -561,6 +563,7 @@ class SessionOwner(
 
     private fun publishFrame(session: String, watch: SessionWatch) {
         val emit = onFrame ?: return
+        val holder = sessions[session]?.takeIf { it.watch === watch } ?: return
         val log = watch.transcript
         val actions = controls?.actions(session)
         val phase = when {
@@ -568,8 +571,9 @@ class SessionOwner(
             actions == null -> NativeChatFrame.Phase.REFUSED
             else -> NativeChatFrame.Phase.READY
         }
+        val turnEnd = if (phase == NativeChatFrame.Phase.READY) holder.turns.advance(log) else null
         emit(NativeChatFrame(session, log.title, log.items, log.running, log.oldestSeq,
-            log.hasMoreHistory, actions, phase))
+            log.hasMoreHistory, actions, phase, turnEnd))
     }
 
     @Synchronized

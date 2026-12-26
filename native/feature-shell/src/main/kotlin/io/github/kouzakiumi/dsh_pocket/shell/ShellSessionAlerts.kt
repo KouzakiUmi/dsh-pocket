@@ -2,17 +2,23 @@ package io.github.kouzakiumi.dsh_pocket.shell
 
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicApproval
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicDone
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicQuestion
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicStopped
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PendingHostRequest
+import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatFrame
+import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeTurnEnd
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 
-/** Main-thread projection of the selected session's existing requests while the Activity is stopped. */
-internal class ShellRequestAlerts(
+/** Main-thread projection of the selected session while the Activity is stopped. */
+internal class ShellSessionAlerts(
     private val adapter: ShellNotificationAdapter,
     private val strings: L10n,
     private val publish: (List<ShellNotificationEffect>) -> Unit,
@@ -37,9 +43,22 @@ internal class ShellRequestAlerts(
         val target = ShellSessionTarget(chat.hostKey, chat.id)
         if (target != this.target) seen.clear()
         this.target = target
+        // Capture before launching. Foreground results must stay silent, but a new end may land
+        // before the first collection (including during a reconnect).
+        val state = chat.session.state
+        var through = state.value.turnEnd?.seq ?: -1
         observer = scope.launch {
-            // Retire the old pending collector at every registration change, including reconnects.
-            chat.session.state.map { it.actions }.distinctUntilChanged().collectLatest { actions ->
+            state.onEach { frame ->
+                val end = frame.turnEnd ?: return@onEach
+                val actions = frame.actions ?: return@onEach
+                if (end.seq <= through || frame.phase != NativeChatFrame.Phase.READY ||
+                    !chat.owns(actions) || state.value.turnEnd != end
+                ) return@onEach
+                through = end.seq
+                val effects = adapter.onAlert(turnAlert(target, end))
+                if (effects.isNotEmpty()) publish(effects)
+            }.map { it.actions }.distinctUntilChanged().collectLatest { actions ->
+                // Only a registration change should restart the pending request collector.
                 if (actions == null) {
                     replace(target, emptyList())
                 } else {
@@ -51,6 +70,27 @@ internal class ShellRequestAlerts(
                 }
             }
         }
+    }
+
+    private fun turnAlert(target: ShellSessionTarget, end: NativeTurnEnd): ShellAlert {
+        // Match TurnOutcome.kind in chat_alerts.dart. Never include the last reply or raw error.
+        val (kind, text) = when (end.kind) {
+            "completed", "max-tokens" -> ShellAlertKind.DONE to strings.stateAlertPublicDone
+            "aborted" -> ShellAlertKind.STOPPED to strings.stateAlertPublicStopped
+            else -> ShellAlertKind.FAILED to strings.stateAlertPublicFailed
+        }
+        return ShellAlert(
+            hostKey = target.hostKey,
+            sessionId = target.sessionId,
+            kind = kind,
+            key = "turn",
+            title = ShellNotificationPublisherPolicy.APP_NAME,
+            text = text,
+            publicText = text,
+            cancelCause = end.cancelCause,
+            turn = end.turn.toString(),
+            endSeq = end.seq,
+        )
     }
 
     private fun replace(target: ShellSessionTarget, tickets: List<PendingHostRequest>) {

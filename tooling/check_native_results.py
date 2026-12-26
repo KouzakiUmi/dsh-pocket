@@ -9,7 +9,7 @@ SUITES = {
         # The Flutter plugin fixture still runs in the standalone Gradle root.
         ".": ("NativeSessionPluginTest",),
         "core-protocol": (
-            "SessionOwnerTest", "SessionWhitelistTest", "SessionSyncTest",
+            "SessionOwnerTest", "SessionWhitelistTest", "SessionSyncTest", "NativeTurnTrackerTest",
             "SessionTransportTest", "SessionTransportAuthTest",
             "SessionTransportHistoryTest", "SessionTransportPingTest",
             "HttpWsCarrierTest", "LegacyDartCarrierBridgeTest",

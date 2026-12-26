@@ -18,18 +18,18 @@ interface StandaloneChatHost
 internal class ChatHostModel : ViewModel() {
     private val bindings = SessionBindings()
     private val notifications = ShellNotificationAdapter()
-    private var requestAlerts: ShellRequestAlerts? = null
+    private var sessionAlerts: ShellSessionAlerts? = null
     private var onNotificationEffects: ((List<ShellNotificationEffect>) -> Unit)? = null
 
     fun attachNotifications(strings: L10n, publish: (List<ShellNotificationEffect>) -> Unit): Closeable {
-        requestAlerts?.stop()
-        val alerts = ShellRequestAlerts(notifications, strings, publish)
-        requestAlerts = alerts
+        sessionAlerts?.stop()
+        val alerts = ShellSessionAlerts(notifications, strings, publish)
+        sessionAlerts = alerts
         onNotificationEffects = publish
         return Closeable {
-            if (requestAlerts === alerts) {
+            if (sessionAlerts === alerts) {
                 alerts.stop()
-                requestAlerts = null
+                sessionAlerts = null
                 onNotificationEffects = null
             }
         }
@@ -119,9 +119,9 @@ internal class ChatHostModel : ViewModel() {
         emitNotifications(notifications.onForegroundChanged(started))
         if (!started && keepSession && chat != null) {
             // A refused or redelivered decision stays manual even if this session has a grant.
-            requestAlerts?.watch(viewModelScope, chat) { pending -> manualRequests(chat, pending) }
+            sessionAlerts?.watch(viewModelScope, chat) { pending -> manualRequests(chat, pending) }
         } else {
-            requestAlerts?.stop()
+            sessionAlerts?.stop()
         }
         if (started) {
             syncViewedNotificationTarget()
@@ -135,7 +135,7 @@ internal class ChatHostModel : ViewModel() {
     }
 
     fun disconnect() {
-        requestAlerts?.stop()
+        sessionAlerts?.stop()
         schedules(false)
         login?.cancel()
         directoryTask?.cancel()

@@ -3,7 +3,10 @@ package io.github.kouzakiumi.dsh_pocket.shell
 import io.github.kouzakiumi.dsh_pocket.chat.QuestionDraft
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicApproval
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicDone
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicQuestion
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicStopped
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AutoAllowGrant
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
@@ -265,9 +268,10 @@ class ChatHostModelTest {
         assertTrue(reopened > newBinding)
     }
 
-    private class ShellPeer : WebSocketListener() {
+    private class ShellPeer(private vararg val history: JSONObject) : WebSocketListener() {
         @Volatile private var socket: WebSocket? = null
         @Volatile private var eventsStreamId: String? = null
+        @Volatile private var followStreamId: String? = null
 
         override fun onOpen(webSocket: WebSocket, response: okhttp3.Response) {
             socket = webSocket
@@ -284,15 +288,23 @@ class ChatHostModelTest {
                         .put("value", JSONObject().put("type", "ready").put("clientId", "client-fixture")).toString())
                 }
                 "session/follow" -> {
+                    followStreamId = streamId
+                    val records = JSONArray()
+                    for (event in history) records.put(JSONObject().put("event", event))
                     webSocket.send(JSONObject().put("type", "item").put("streamId", streamId)
                         .put("value", JSONObject().put("type", "snapshot").put("header", JSONObject().put("id", "s"))
-                            .put("cursor", 0).put("records", JSONArray())).toString())
+                            .put("cursor", history.lastOrNull()?.getInt("seq") ?: 0).put("records", records)).toString())
                 }
             }
         }
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
             webSocket.close(code, reason)
+        }
+
+        fun pushEvent(event: JSONObject) {
+            check(checkNotNull(socket).send(JSONObject().put("type", "item").put("streamId", checkNotNull(followStreamId))
+                .put("value", JSONObject().put("type", "event").put("event", event)).toString()))
         }
 
         fun withdraw(eventId: String) {
@@ -318,6 +330,90 @@ class ChatHostModelTest {
         }
     }
 
+    @Test(timeout = 30_000) fun backgroundTurnsUseDurableEndsAndIgnoreUserStopsAndReplays(): Unit = runBlocking {
+        fun end(seq: Int, turn: Int, kind: String, cause: String? = null): JSONObject {
+            val reason = JSONObject().put("kind", kind).put("error", JSONObject().put("message", "private failure"))
+            if (cause != null) reason.put("reason", JSONObject().put("kind", cause))
+            return JSONObject().put("type", "turn/end").put("seq", seq)
+                .put("data", JSONObject().put("turn", turn).put("reason", reason))
+        }
+        MockWebServer().use { server ->
+            val first = ShellPeer(end(1, 8, "completed"))
+            server.enqueue(MockResponse().withWebSocketUpgrade(first))
+            val chat = Conversation("s", server.url("/").toString(), "cookie=a", "host")
+            val strings = L10n.forTag("zh")
+            val adapter = ShellNotificationAdapter()
+            adapter.onHostChanged(chat.hostKey)
+            adapter.onViewedSessionChanged(ShellSessionTarget(chat.hostKey, chat.id))
+            val effects = Channel<ShellNotificationEffect>(Channel.UNLIMITED)
+            val alerts = ShellSessionAlerts(adapter, strings) { batch ->
+                batch.forEach { check(effects.trySend(it).isSuccess) }
+            }
+            suspend fun next() = withTimeout(5_000) { effects.receive() } as ShellNotificationEffect.PostSystem
+            suspend fun awaitEnd(seq: Int) = withTimeout(5_000) {
+                chat.session.state.first { it.actions != null && it.turnEnd?.seq == seq }
+            }
+            try {
+                val initial = withTimeout(5_000) { chat.session.state.first { it.actions != null } }
+                assertNull(initial.turnEnd)
+                first.pushEvent(end(2, 9, "completed"))
+                awaitEnd(2) // already visible before the Activity stops
+                alerts.watch(this, chat) { it }
+                first.pushEvent(end(3, 10, "aborted", "user"))
+                assertEquals("user", awaitEnd(3).turnEnd?.cancelCause)
+                first.pushQuestion("barrier")
+                assertEquals("barrier", next().key)
+
+                val completed = end(4, 11, "max-tokens")
+                first.pushEvent(completed)
+                val done = next()
+                assertEquals(ShellAlertKind.DONE, done.alert.kind)
+                assertEquals("11", done.alert.turn)
+                assertEquals(4, done.alert.endSeq)
+                assertEquals(strings.stateAlertPublicDone, done.alert.text)
+                assertSame(initial.actions, chat.session.state.value.actions)
+                first.pushEvent(completed)
+                first.pushEvent(end(5, 12, "aborted", "timeout"))
+                val stopped = next()
+                assertEquals(ShellAlertKind.STOPPED, stopped.alert.kind)
+                assertEquals(strings.stateAlertPublicStopped, stopped.alert.text)
+                assertEquals("timeout", stopped.alert.cancelCause)
+
+                // Replace the socket during the same observation window. A newer end in the
+                // overlapping snapshot should arrive, and the next replay must be silent.
+                chat.foreground(false)
+                assertEquals("barrier", (withTimeout(5_000) { effects.receive() } as ShellNotificationEffect.CancelSystem).key)
+                val failure = end(6, 13, "error")
+                server.enqueue(MockResponse().withWebSocketUpgrade(ShellPeer(end(5, 12, "aborted", "timeout"), failure)))
+                chat.foreground(true)
+                val failed = next()
+                assertEquals(ShellAlertKind.FAILED, failed.alert.kind)
+                assertEquals(6, failed.alert.endSeq)
+                assertEquals(strings.stateAlertPublicFailed, failed.content.expandedText)
+                assertFalse(failed.alert.toString().contains("private failure"))
+                assertTrue(failed.plan.cancelExistingFirst)
+
+                chat.foreground(false)
+                val replay = ShellPeer(failure)
+                server.enqueue(MockResponse().withWebSocketUpgrade(replay))
+                chat.foreground(true)
+                awaitEnd(6)
+                replay.pushQuestion("afterReplay")
+                assertEquals("afterReplay", next().key)
+                assertEquals(listOf(ShellNotificationEffect.CancelGroup(failed.group)), adapter.onForegroundChanged(true))
+                alerts.stop()
+                assertTrue(adapter.onForegroundChanged(false).isEmpty())
+                alerts.watch(this, chat) { it }
+                assertEquals("afterReplay", next().key)
+                replay.pushEvent(end(7, 14, "completed"))
+                assertEquals(7, next().alert.endSeq)
+            } finally {
+                alerts.stop()
+                chat.close()
+            }
+        }
+    }
+
     @Test(timeout = 30_000) fun backgroundAlertsTrackManualTicketsAndRetireOldRegistrations(): Unit = runBlocking {
         MockWebServer().use { server ->
             val first = ShellPeer()
@@ -328,7 +424,7 @@ class ChatHostModelTest {
             adapter.onHostChanged(chat.hostKey)
             adapter.onViewedSessionChanged(ShellSessionTarget(chat.hostKey, chat.id))
             val effects = Channel<ShellNotificationEffect>(Channel.UNLIMITED)
-            val alerts = ShellRequestAlerts(adapter, strings) { batch ->
+            val alerts = ShellSessionAlerts(adapter, strings) { batch ->
                 batch.forEach { check(effects.trySend(it).isSuccess) }
             }
             suspend fun next() = withTimeout(5_000) { effects.receive() }

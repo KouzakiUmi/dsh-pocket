@@ -79,9 +79,9 @@ internal class ShellModel(app: Application, private val saved: SavedStateHandle)
     val saving = writing.asStateFlow()
     val saveFailed = failed.asStateFlow()
 
-    // A new shell has no live tickets from the previous process. Clear its reminders even if
+    // Clear the previous process's request and turn notifications on a fresh launch even if
     // the user stays on Home or sign-in fails. Rotation retains this Activity's ViewModel.
-    val requestPublisher = if (app is StandaloneChatHost) {
+    val sessionPublisher = if (app is StandaloneChatHost) {
         ShellNotificationPublisher(app).also { it.clear() }
     } else null
 
@@ -193,7 +193,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel = viewMod
             }
             composable<Conversations> {
                 if (standalone) NativeConversations(
-                    strings, checkNotNull(model.requestPublisher), onSettings = { nav.navigate(Appearance) },
+                    strings, checkNotNull(model.sessionPublisher), onSettings = { nav.navigate(Appearance) },
                 )
             }
             composable<Appearance> {
