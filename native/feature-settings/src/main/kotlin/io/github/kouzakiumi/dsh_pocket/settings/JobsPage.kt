@@ -46,9 +46,9 @@ fun JobsPage(
         DisposableEffect(host) { onDispose { host.retire() } }
         var selected by remember { mutableStateOf<BackgroundJob?>(null) }
         val job = selected
-        if (!host.live()) {
-            LaunchedEffect(host) { onBack() }
-        } else if (job != null) {
+        // Leaving this route also invalidates current. The shell owns the back stack.
+        if (!host.live()) return@key
+        if (job != null) {
             BackHandler { selected = null }
             JobOutputPage(client, job, strings) { selected = null }
         } else {
