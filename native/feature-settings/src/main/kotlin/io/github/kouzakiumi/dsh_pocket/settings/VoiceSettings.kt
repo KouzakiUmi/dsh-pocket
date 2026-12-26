@@ -257,6 +257,9 @@ fun VoiceSettings(
                             })
                     }
                 }
+                if (context.applicationContext is VoicePlatform) {
+                    item("live-words") { VoiceCaptionSettings(strings, enabled) }
+                }
                 item("call") {
                     DshSettingsSection(title = speechCallSection, footer = speechCallFooter) {
                         DshSettingsSwitchRow(speechCallBargeIn, choices.bargeIn,
