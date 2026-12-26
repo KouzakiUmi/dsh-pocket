@@ -15,6 +15,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
 class PocketVoicePlatform : VoicePlatform {
+    override fun liveWords(context: Context, call: Boolean, words: (String) -> Unit): AutoCloseable =
+        SpeechCaptionReader(context, if (call) "call" else "dictation", words)
+
     override suspend fun openCall(
         context: Context, pause: String, bargeIn: Boolean, speaker: Boolean, events: VoiceCallEvents,
     ): VoiceCallDevice? {
