@@ -1,6 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import android.Manifest
 import android.content.ContentResolver
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
@@ -24,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.kouzakiumi.dsh_pocket.core.platform.entry.IncomingShareFile
@@ -31,6 +34,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.entry.NativeShareIntake
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PromptImage
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.util.UUID
@@ -96,6 +100,8 @@ class ChatImageInput internal constructor(
     private var closed = false
     internal var onFailure: (() -> Unit)? = null
     internal var openPicker: (() -> Unit)? = null
+    internal var openCamera: (() -> Unit)? = null
+    internal var cameraFile: File? = null
     internal var openFiles: (() -> Unit)? = null
     internal val pickerKey = UUID.randomUUID().toString()
 
@@ -116,6 +122,27 @@ class ChatImageInput internal constructor(
     /** True while picks are still being read. Hold sending until it is false. */
     val busy: Boolean get() = pending > 0
 
+    /** Called from the camera action in this chat's attachment menu. */
+    fun takePhoto() {
+        if (closed || cameraFile != null) return
+        if (entries.size >= MaxChatImages) onFailure?.invoke() else openCamera?.invoke()
+    }
+
+    /** A different input or a cleared tray cannot consume the old camera result. */
+    internal fun finishPhoto(file: File, image: Uri?, failed: Boolean = false) {
+        if (cameraFile != file) {
+            file.delete()
+            return
+        }
+        cameraFile = null
+        if (image != null) {
+            enqueue(listOf(image), files = false, photo = file)
+        } else {
+            file.delete()
+            if (failed) onFailure?.invoke()
+        }
+    }
+
     /** Opens the system photo picker. */
     fun pick() {
         if (closed) return
@@ -134,7 +161,7 @@ class ChatImageInput internal constructor(
 
     fun receiveFiles(uris: List<Uri>) = enqueue(uris, files = true)
 
-    private fun enqueue(uris: List<Uri>, files: Boolean) {
+    private fun enqueue(uris: List<Uri>, files: Boolean, photo: File? = null) {
         if (closed || uris.isEmpty()) return
         val owner = generation
         val turn = queue
@@ -169,6 +196,7 @@ class ChatImageInput internal constructor(
                     }
                 }
             } finally {
+                photo?.delete()
                 if (owner == generation) pending--
             }
             if (failed && owner == generation) onFailure?.invoke()
@@ -182,6 +210,8 @@ class ChatImageInput internal constructor(
     /** Drops every image, including ones still being read. */
     fun clear() {
         generation++
+        cameraFile?.delete()
+        cameraFile = null
         // A provider that never returns must not block later picks.
         queue = Mutex()
         pending = 0
@@ -254,6 +284,45 @@ fun rememberChatImageInput(sessionKey: String, onFailure: () -> Unit): ChatImage
         if (filesFor == input.pickerKey) input.receiveFiles(uris)
         filesFor = null
     }
+    // The saved token identifies only a private cache file. Its owner lives in the
+    // session-scoped input, so a restored result cannot be attached to another chat.
+    var capture by rememberSaveable { mutableStateOf<UUID?>(null) }
+    fun output() = capture?.let { File(app.cacheDir, "chat-camera/$it.jpg") }
+    fun uri(file: File) = FileProvider.getUriForFile(app, "${app.packageName}.files", file)
+    fun finish(saved: Boolean, failed: Boolean = false) {
+        val file = output() ?: return
+        capture = null
+        val image = if (saved) runCatching { uri(file) }.getOrNull() else null
+        input.finishPhoto(file, image, failed || (saved && image == null))
+    }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved -> finish(saved) }
+    fun launchCamera() {
+        val file = output() ?: return
+        if (file != input.cameraFile) return finish(false)
+        try {
+            file.parentFile?.mkdirs()
+            check(file.createNewFile())
+            camera.launch(uri(file))
+        } catch (_: Exception) {
+            finish(false, failed = true)
+        }
+    }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) launchCamera() else finish(false, failed = true)
+    }
+    input.openCamera = {
+        if (capture == null) {
+            capture = UUID.randomUUID()
+            input.cameraFile = output()
+            if (app.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                launchCamera()
+            } else try {
+                permission.launch(Manifest.permission.CAMERA)
+            } catch (_: RuntimeException) {
+                finish(false, failed = true)
+            }
+        }
+    }
     input.onFailure = onFailure
     input.openFiles = {
         filesFor = input.pickerKey
@@ -277,6 +346,7 @@ fun rememberChatImageInput(sessionKey: String, onFailure: () -> Unit): ChatImage
         onDispose {
             input.onFailure = null
             input.openPicker = null
+            input.openCamera = null
             input.openFiles = null
         }
     }
