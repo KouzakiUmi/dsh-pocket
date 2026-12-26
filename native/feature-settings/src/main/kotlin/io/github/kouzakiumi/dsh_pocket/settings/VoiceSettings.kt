@@ -1,0 +1,292 @@
+package io.github.kouzakiumi.dsh_pocket.settings
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import io.github.kouzakiumi.dsh_pocket.core.design.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import kotlinx.coroutines.*
+import kotlinx.serialization.json.*
+
+internal const val INPUT_KEY = "voice_recognition_mode"
+internal const val CALL_KEY = "speech_call_v1"
+internal const val OUTPUT_KEY = "speech_voice_v1"
+
+private fun record(raw: String?) = if (raw == null) JsonObject(emptyMap()) else Json.parseToJsonElement(raw).jsonObject
+internal fun voiceSource(raw: String?) = record(raw)["source"]?.jsonPrimitive?.content ?: "system"
+internal fun callButtonEnabled(raw: String?) = record(raw)["showInChatHeader"] == JsonPrimitive(true)
+internal fun callPause(raw: String?) = record(raw)["pause"]?.jsonPrimitive?.content ?: "normal"
+internal fun editVoiceField(raw: String?, field: String, value: JsonPrimitive) =
+    JsonObject(record(raw) + (field to value)).toString()
+
+@Composable
+fun VoiceSettings(
+    strings: L10n,
+    initialPage: String? = null,
+    localCarrier: DshCarrier? = null,
+    onBack: () -> Unit,
+): Unit = with(strings) {
+    val context = LocalContext.current
+    val prefs = remember(context) { FlutterSharedPrefsStore(context) }
+    val scope = rememberCoroutineScope()
+    var reading by rememberSaveable(initialPage) { mutableStateOf(initialPage == "voice-reading") }
+    var visible by remember { mutableStateOf(false) }
+    var mode by remember { mutableStateOf<String?>(null) }
+    var source by remember { mutableStateOf<String?>(null) }
+    var pause by remember { mutableStateOf("normal") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var revision by remember { mutableIntStateOf(0) }
+    var busy by remember { mutableStateOf(false) }
+    var catalog by remember(localCarrier) { mutableStateOf<VoiceCatalog?>(null) }
+    var request by remember(localCarrier, visible) { mutableStateOf<VoiceProvider?>(null) }
+    val player = rememberVoiceSession(strings, prefs, onDraft = {}, onError = { error = it })
+    fun back() {
+        player.stopReading()
+        if (reading && initialPage != "voice-reading") reading = false else onBack()
+    }
+    BackHandler { back() }
+    LifecycleResumeEffect(context) {
+        visible = true
+        onPauseOrDispose { visible = false }
+    }
+    LaunchedEffect(visible, revision, reading, localCarrier) {
+        if (!visible) return@LaunchedEffect
+        try {
+            val saved = withContext(Dispatchers.IO) {
+                Triple(prefs.string(INPUT_KEY) ?: "auto", voiceSource(prefs.string(OUTPUT_KEY)), callPause(prefs.string(CALL_KEY)))
+            }
+            mode = saved.first
+            source = saved.second
+            pause = saved.third
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            error = voiceSettingsFailed
+            return@LaunchedEffect
+        }
+        if (!reading && localCarrier != null) {
+            try {
+                do {
+                    val current = localCarrier.voiceCatalog()
+                    catalog = current
+                    val preparing = current.providers.any { it.preparing }
+                    if (preparing) delay(2000)
+                } while (preparing)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                catalog = null
+            }
+        }
+    }
+
+    fun save(action: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        error = null
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { action() }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                error = commonSaveFailedRetry
+            } finally {
+                busy = false
+                revision++
+            }
+        }
+    }
+    fun field(key: String, name: String, value: JsonPrimitive) = save {
+        check(prefs.putString(key, editVoiceField(prefs.string(key), name, value)))
+    }
+    fun systemSettings(intent: Intent) {
+        try { context.startActivity(intent) } catch (_: RuntimeException) { error = voiceSettingsFailed }
+    }
+
+    val enabled = !busy && visible && mode != null
+    key(reading) {
+        DshSettingsScaffold(if (reading) speechVoiceTitle else voiceSettingsTitle,
+            Modifier.testTag(if (reading) "voice-reading" else "voice"), ::back, commonBack) {
+            error?.let { message ->
+                item("error") { DshSettingsSection { DshSettingsRow(message, subtitle = commonRetry, danger = true,
+                    onClick = { error = null; revision++ }) } }
+            }
+            if (reading) {
+                item("source") {
+                    DshSettingsSection(title = speechVoiceSource) {
+                        if (source != null && source != "system") DshSettingsRow(when (source) {
+                            "deepseek" -> speechVoiceDeepseek
+                            "openai" -> speechVoiceOpenai
+                            "preset" -> speechVoicePreset
+                            else -> speechVoiceCustom
+                        }, subtitle = speechNotSetUp)
+                        VoiceChoice(speechVoiceSystem, speechVoiceSystemHint, source == "system", enabled) {
+                            field(OUTPUT_KEY, "source", JsonPrimitive("system"))
+                        }
+                        DshSettingsRow(speechVoiceVoice, subtitle = commonSettings,
+                            onClick = { systemSettings(Intent("com.android.settings.TTS_SETTINGS")) })
+                        DshSettingsRow(if (player.reading) speechReadAloudStop else speechVoicePreview,
+                            Modifier.testTag("voice-preview"), enabled = enabled && source == "system",
+                            onClick = {
+                                error = null
+                                if (player.reading) player.stopReading() else player.read(speechVoiceHello)
+                            })
+                    }
+                }
+            } else {
+                item("reading") {
+                    DshSettingsSection(title = speechReadSection) {
+                        DshSettingsRow(speechVoiceTitle, Modifier.testTag("voice-reading-link"),
+                            subtitle = if (source == "system") speechVoiceSystem else null, onClick = { reading = true })
+                    }
+                }
+                item("mode") {
+                    DshSettingsSection(title = voiceModeSection) {
+                        if (mode == "deepseek" || mode == "cloud") DshSettingsRow(
+                            if (mode == "deepseek") voiceModeDeepseek else voiceModeCloud, subtitle = voiceScribeUnsupported)
+                        for (choice in listOf("auto", "system", "engine")) {
+                            val title = when (choice) {
+                                "system" -> voiceModeSystem
+                                "engine" -> voiceModeEngine
+                                else -> voiceModeAuto
+                            }
+                            val detail = when (choice) {
+                                "system" -> voiceModeSystemHint
+                                "engine" -> voiceModeEngineHint
+                                else -> "$voiceModeSystem · $voiceModeEngine"
+                            }
+                            VoiceChoice(title, detail, choice == mode, enabled && (choice != "engine" || catalog?.usable == true)) {
+                                save { check(prefs.putString(INPUT_KEY, choice)) }
+                            }
+                        }
+                        val allowed = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                        DshSettingsRow(accessMicTitle, subtitle = if (allowed) phoneControlAllowed else chatVoicePermissionNeeded,
+                            onClick = { systemSettings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.fromParts("package", context.packageName, null))) })
+                        DshSettingsRow(voiceChooseSystem, onClick = { systemSettings(Intent("android.settings.VOICE_INPUT_SETTINGS")) })
+                    }
+                }
+                val current = catalog
+                if (current == null || current.providers.isEmpty()) item("catalog") {
+                    DshSettingsSection(title = voiceModelSection) {
+                        DshSettingsRow(if (localCarrier == null) voiceModelWaiting else voiceModelUnsupported,
+                            subtitle = commonRetry, onClick = { revision++ })
+                    }
+                } else items(current.providers, key = { "voice-${it.id}" }, contentType = { "provider" }) { provider ->
+                    DshSettingsSection(title = voiceModelSection) {
+                        val active = current.selected == provider.id && provider.ready
+                        val action = when {
+                            active -> voiceModelReady
+                            provider.ready -> voiceRemoteUse
+                            provider.preparing -> commonCancel
+                            provider.phase == "failed" -> voiceModelRedownload
+                            else -> voiceModelDownload
+                        }
+                        DshSettingsRow(provider.name, subtitle = if (provider.preparing) voiceModelPreparing else null,
+                            value = action, enabled = enabled && !active && provider.phase != "unavailable", onClick = {
+                                if (!provider.ready && !provider.preparing) request = provider
+                                else save { checkNotNull(localCarrier).updateVoice(provider) }
+                            })
+                    }
+                }
+                item("call") {
+                    DshSettingsSection(title = speechCallSection, footer = speechCallEndBackground) {
+                        DshSettingsSwitchRow(speechCallInHeader, player.showCallButton,
+                            { field(CALL_KEY, "showInChatHeader", JsonPrimitive(it)) }, Modifier.testTag("voice-call-header"),
+                            subtitle = speechCallInHeaderHint, enabled = enabled)
+                        if (mode != "engine") {
+                            DshSettingsRow(speechCallPause, subtitle = speechCallPauseHint)
+                            listOf("quick" to speechCallPauseQuick, "normal" to speechCallPauseNormal,
+                                "patient" to speechCallPausePatient).forEach { (key, label) ->
+                                VoiceChoice(label, null, pause == key, enabled) { field(CALL_KEY, "pause", JsonPrimitive(key)) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    request?.let { selected ->
+        DshConfirmDialog(voiceModelDownload, selected.name, voiceModelDownload, commonCancel, {
+            request = null
+            if (selected in catalog?.providers.orEmpty()) save { checkNotNull(localCarrier).updateVoice(selected) }
+        }, { request = null })
+    }
+}
+
+@Composable
+private fun VoiceChoice(title: String, detail: String?, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    DshSettingsRow(title, subtitle = detail, enabled = enabled, onClick = { if (!selected) onClick() },
+        trailing = { RadioButton(selected, onClick = null, enabled = enabled) })
+}
+
+@Composable
+fun VoiceCallDialog(
+    strings: L10n,
+    voice: VoiceSession,
+    title: String,
+    reply: String?,
+    onDismiss: () -> Unit,
+): Unit = with(strings) {
+    DisposableEffect(voice) { onDispose { voice.cancel(); voice.stopReading() } }
+    val idle = voice.phase == VoicePhase.Idle
+    AlertDialog(
+        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+        onDismissRequest = onDismiss,
+        title = { Text(title.ifBlank { speechCallTile }) },
+        text = {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(when (voice.phase) {
+                    VoicePhase.Starting -> speechCallStarting
+                    VoicePhase.Listening -> chatListeningEllipsis
+                    VoicePhase.Transcribing -> chatTranscribingEllipsis
+                    VoicePhase.Idle -> if (voice.reading) speechReadAloud else speechCallTranscript
+                })
+                if (voice.phase == VoicePhase.Listening) {
+                    LinearProgressIndicator(progress = { voice.level }, modifier = Modifier.fillMaxWidth())
+                    if (voice.partial.isNotEmpty()) Text(voice.partial)
+                    Button(onClick = voice::stop) { Text(chatStopVoiceInput) }
+                }
+                if (idle) {
+                    voice.reviewed?.let { text ->
+                        OutlinedTextField(text, { voice.reviewed = it },
+                            label = { Text(speechCallTranscript) }, minLines = 2, maxLines = 8)
+                    }
+                    Button(onClick = voice::dictateForReview) { Text(chatVoiceInput) }
+                    if (!reply.isNullOrBlank()) TextButton(onClick = {
+                        if (voice.reading) voice.stopReading() else voice.read(reply)
+                    }) { Text(if (voice.reading) speechReadAloudStop else speechReadAloud) }
+                } else TextButton(onClick = voice::cancel) { Text(chatCancelVoiceInput) }
+                voice.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                Text(speechCallEndBackground, style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = {
+            if (idle && !voice.reviewed.isNullOrBlank()) {
+                Button(onClick = { voice.confirmReview(); onDismiss() }) { Text(commonDone) }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(speechCallHangUp) } },
+    )
+}

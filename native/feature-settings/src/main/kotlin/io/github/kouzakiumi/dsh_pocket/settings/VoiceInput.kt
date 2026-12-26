@@ -1,0 +1,110 @@
+package io.github.kouzakiumi.dsh_pocket.settings
+
+import android.content.Context
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
+import java.util.Base64
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.*
+
+/** Shared app microphone and WAV capture. Only the Android host owns the recorder. */
+interface VoicePlatform {
+    fun claimMicrophone(): AutoCloseable?
+    fun systemFailed(context: Context): Boolean
+    fun diagnostics(context: Context, error: Int?)
+    suspend fun capture(
+        seconds: Int, stop: CompletableDeferred<Unit>, ready: () -> Unit, level: (Float) -> Unit,
+    ): ByteArray?
+}
+
+internal data class VoiceProvider(val id: String, val name: String, val phase: String) {
+    val ready get() = phase in setOf("ready", "standby", "waking")
+    val preparing get() = phase in setOf("checking", "downloading", "loading", "cancelling")
+}
+
+internal data class VoiceCatalog(
+    val providers: List<VoiceProvider>, val selected: String?, val language: String?, val seconds: Int,
+) {
+    val usable get() = seconds > 0 && providers.any { it.id == selected && it.ready }
+}
+
+private fun JsonElement?.value() = (this as? JsonPrimitive)?.contentOrNull
+
+/** The caller supplies only the managed local carrier. A saved choice never grants remote audio access. */
+internal fun localVoiceCatalog(value: JsonObject): VoiceCatalog {
+    val selection = value["selection"] as? JsonObject
+    val bytes = value["maxAudioBytes"].value()?.toLongOrNull() ?: 4L * 1024 * 1024
+    val duration = value["maxDurationSeconds"].value()?.toDoubleOrNull() ?: 120.0
+    val seconds = minOf(((bytes.coerceIn(0, 4L * 1024 * 1024) - 44) / 32000).toInt(),
+        duration.toInt(), 120).coerceAtLeast(0)
+    val providers = (value["providers"] as? JsonArray).orEmpty().mapNotNull { element ->
+        val item = element as? JsonObject ?: return@mapNotNull null
+        if (item["location"].value() != "host-local") return@mapNotNull null
+        val id = item["id"].value()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        val phase = (item["preparation"] as? JsonObject)?.get("phase").value() ?: "ready"
+        VoiceProvider(id, item["name"].value() ?: id, phase)
+    }
+    return VoiceCatalog(providers, selection?.get("providerId").value(), selection?.get("language").value(), seconds)
+}
+
+private fun DshRpcResult.unwrap() = when (this) {
+    is DshRpcResult.Ok -> value
+    is DshRpcResult.Error -> throw error
+}
+
+internal suspend fun DshCarrier.voiceCatalog(): VoiceCatalog {
+    check(allowsEndpoint("speech/catalog") && allowsEndpoint("speech/transcribe"))
+    return localVoiceCatalog(call("speech/catalog", timeout = 5.seconds).unwrap() as JsonObject)
+}
+
+internal suspend fun DshCarrier.updateVoice(provider: VoiceProvider) {
+    val action = when {
+        provider.ready -> "speech/configure"
+        provider.preparing -> "speech/cancelPreparation"
+        else -> "speech/prepare"
+    }
+    check(allowsEndpoint(action))
+    call(action, buildJsonObject {
+        if (provider.ready) putJsonObject("patch") { put("providerId", provider.id) }
+        else put("providerId", provider.id)
+    }).unwrap()
+}
+
+internal suspend fun DshCarrier.transcribeVoice(catalog: VoiceCatalog, wav: ByteArray): String =
+    withContext(Dispatchers.Default) {
+        require(catalog.usable && wav.size in 45..(44 + 32000 * catalog.seconds))
+        val args = buildJsonObject {
+            putJsonObject("request") {
+                put("providerId", requireNotNull(catalog.selected))
+                catalog.language?.let { put("language", it) }
+                put("audioBase64", Base64.getEncoder().encodeToString(wav))
+            }
+        }
+        ensureActive()
+        val reply = call("speech/transcribe", args, timeout = 90.seconds).unwrap() as JsonObject
+        (reply["text"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim().orEmpty()
+    }
+
+internal fun L10n.recognitionError(code: Int) = when (code) {
+    1 -> voiceErrorNetworkTimeout
+    2 -> voiceErrorNetwork
+    3 -> voiceErrorAudio
+    4 -> voiceErrorServer
+    5 -> voiceErrorClient
+    6 -> voiceErrorSpeechTimeout
+    7 -> voiceErrorNoMatch
+    8 -> voiceErrorBusy
+    9 -> voiceErrorPermission
+    10 -> voiceErrorTooManyRequests
+    11 -> voiceErrorDisconnected
+    12 -> voiceErrorLanguageUnsupported
+    13 -> voiceErrorLanguageUnavailable
+    14 -> voiceErrorSupportCheck
+    15 -> voiceErrorDownloadEvents
+    else -> voiceErrorUnknown(code.toLong())
+}
