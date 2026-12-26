@@ -20,16 +20,19 @@ private class ProviderOwner(val carrier: DshCarrier, val secrets: SecretStore?) 
     override fun hashCode() = 31 * System.identityHashCode(carrier) + System.identityHashCode(secrets)
 }
 
+@NonRestartableComposable
 @Composable
 fun ProviderSettings(carrier: DshCarrier, strings: L10n, onBack: () -> Unit) =
     ProviderSettings(carrier, strings, null, onBack)
 
 /** Only the shell that owns a verified on-device engine may provide [localSecrets]. */
+@NonRestartableComposable
 @Composable
 fun ProviderSettings(carrier: DshCarrier, strings: L10n, localSecrets: SecretStore?, onBack: () -> Unit) {
     ProviderSettings(carrier, strings, localSecrets, workOnly = false, onBack = onBack)
 }
 
+@NonSkippableComposable
 @Composable
 fun ProviderSettings(
     carrier: DshCarrier, strings: L10n, localSecrets: SecretStore?, workOnly: Boolean, onBack: () -> Unit,

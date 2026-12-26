@@ -170,7 +170,11 @@ class WorkspaceBrowserTest {
         val replacement = Host { _, _ -> """{"entries":[{"name":"new","type":"file"}]}""" }
         val active = mutableStateOf<DshCarrier>(original, referentialEqualityPolicy())
         try {
-            compose.setContent { DshTheme(darkTheme = false) { WorkspaceBrowser(active.value, "s", strings) {} } }
+            compose.setContent {
+                DshTheme(darkTheme = false) {
+                    WorkspaceBrowser(active.value, "s", strings, onBack = {}, renderMarkdown = { Text(it) })
+                }
+            }
             compose.waitUntil(5_000) { pending.isCompleted }
             compose.runOnIdle { active.value = replacement }
             awaitNode(hasTestTag("file-new"))

@@ -173,7 +173,7 @@ internal class WorkspaceFileState {
 }
 
 /** Use identity even when two different Host connections deliberately compare equal. */
-internal class WorkspaceFileOwner(private val carrier: DshCarrier, private val sessionId: String) {
+internal class WorkspaceFileOwner(val carrier: DshCarrier, val sessionId: String) {
     override fun equals(other: Any?) = other is WorkspaceFileOwner &&
         carrier === other.carrier && sessionId == other.sessionId
     override fun hashCode() = 31 * System.identityHashCode(carrier) + sessionId.hashCode()

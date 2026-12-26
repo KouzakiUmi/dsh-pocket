@@ -21,13 +21,16 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import kotlinx.coroutines.*
 
+// The public boundaries must reach the referential owner check even when two
+// carrier instances compare equal. A reconnect is never the same file reader.
+@NonRestartableComposable
 @Composable
 fun WorkspaceBrowser(carrier: DshCarrier, sessionId: String, strings: L10n, onBack: () -> Unit) {
     WorkspaceBrowser(carrier, sessionId, strings, onBack, renderMarkdown = null)
 }
 
 /** The shell supplies the chat renderer so feature-settings needs no dependency on feature-chat. */
-@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+@NonRestartableComposable
 @Composable
 fun WorkspaceBrowser(
     carrier: DshCarrier,
@@ -36,7 +39,20 @@ fun WorkspaceBrowser(
     onBack: () -> Unit,
     renderMarkdown: (@Composable (String) -> Unit)?,
 ) {
-    key(WorkspaceFileOwner(carrier, sessionId)) {
+    BrowserForLogin(WorkspaceFileOwner(carrier, sessionId), strings, onBack, renderMarkdown)
+}
+
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun BrowserForLogin(
+    owner: WorkspaceFileOwner,
+    strings: L10n,
+    onBack: () -> Unit,
+    renderMarkdown: (@Composable (String) -> Unit)?,
+) {
+    key(owner) {
+        val carrier = owner.carrier
+        val sessionId = owner.sessionId
         val reader = remember { WorkspaceReader(carrier, sessionId) }
         val state = remember { WorkspaceFileState() }
         val request = state.request

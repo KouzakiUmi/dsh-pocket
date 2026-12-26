@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -22,6 +23,9 @@ class ProviderSettingsTest {
     private val strings = L10n.forTag("en")
 
     private class Host(saved: Boolean = false, val readOnly: Boolean = false) : DshCarrier {
+        // Matching saved settings do not give a replacement login the editor's authority.
+        override fun equals(other: Any?) = other is Host
+        override fun hashCode() = 1
         override val kind = "provider-test"
         override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("unused")
         val calls = CopyOnWriteArrayList<Pair<String, JsonObject>>()
@@ -244,7 +248,7 @@ class ProviderSettingsTest {
         val old = Host()
         val gate = CompletableDeferred<Unit>()
         old.pending = gate
-        val active = mutableStateOf(old)
+        val active = mutableStateOf(old, referentialEqualityPolicy())
         compose.setContent { DshTheme(darkTheme = false) { ProviderSettings(active.value, strings) {} } }
         try {
             startDraft()
