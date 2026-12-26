@@ -1,0 +1,147 @@
+package io.github.kouzakiumi.dsh_pocket.settings
+
+import kotlinx.serialization.json.*
+
+internal val pluginActionName = Regex("[A-Za-z0-9][A-Za-z0-9._:-]{0,63}")
+internal val extensionSurfaces = listOf(
+    "composer.actions", "composer.tools", "message.actions", "session.actions", "composer.strip",
+)
+
+internal data class PluginDocument(
+    val view: JsonObject,
+    val data: JsonElement,
+    val rev: String?,
+    val live: Boolean,
+)
+
+internal fun ConversationPanelEntry.document(response: JsonObject): PluginDocument {
+    check(response["v"].presetNumber() == 1L && response.field("pkg") == pkg && response.field("id") == id)
+    val view = response.getValue("view").jsonObject
+    check(view.toString().toByteArray().size <= 32_768)
+    return PluginDocument(view, response["data"] ?: JsonNull, response.field("rev"), response.flag("live"))
+}
+
+internal fun pluginScope(session: String?, message: String? = null, turn: String? = null) = buildJsonObject {
+    fun id(name: String, value: String?) {
+        if (value.isNullOrBlank()) return
+        require(value.none(Char::isISOControl))
+        put(name, value)
+    }
+    id("messageId", message)
+    id("sessionId", session)
+    id("turnId", turn)
+}
+
+/** Every context field has a separate opt-in, scoped to the plugin, host and surface.
+ * Truncate in UTF-8 bytes without breaking a Unicode scalar. */
+internal fun pluginContext(surface: String, wants: Set<String>, draft: String?, clipboard: String?, message: String?) =
+    buildJsonObject {
+        fun fieldIfGranted(name: String, value: String?) {
+            if (name !in wants || value.isNullOrEmpty()) return
+            var end = 0
+            var bytes = 0
+            while (end < value.length) {
+                val code = value.codePointAt(end)
+                bytes += when {
+                    code < 128 -> 1
+                    code < 2048 -> 2
+                    code < 65536 -> 3
+                    else -> 4
+                }
+                if (bytes > 16_384) break
+                end += Character.charCount(code)
+            }
+            put(name, value.substring(0, end))
+        }
+        when (surface) {
+            "composer.actions", "composer.tools" -> {
+                fieldIfGranted("draft", draft)
+                fieldIfGranted("clipboard", clipboard)
+            }
+            "message.actions" -> fieldIfGranted("message", message)
+            else -> Unit
+        }
+    }
+
+internal data class PluginInvocation(
+    val pkg: String, val id: String, val surface: String, val scope: JsonObject, val locale: String,
+    val action: String? = null, val value: JsonObject? = null, val context: JsonObject? = null,
+    val stream: String? = null, val gesture: Boolean = false,
+) {
+    fun body() = buildJsonObject {
+        require(validPluginName(pkg) && pluginActionName.matches(id))
+        require(surface == "panel" || surface in extensionSurfaces)
+        require(scope.keys.all { it in setOf("messageId", "turnId", "sessionId") })
+        put("v", 1)
+        put("pkg", pkg)
+        put("id", id)
+        put("surface", surface)
+        put("scope", scope)
+        if (surface == "panel") {
+            require(action != null && pluginActionName.matches(action))
+            put("action", action)
+            if (value != null) {
+                require(value.toString().toByteArray().size <= 4096)
+                put("value", value)
+            }
+        }
+        if (context != null && context.isNotEmpty()) {
+            val allowed = when (surface) {
+                "composer.actions", "composer.tools" -> setOf("draft", "clipboard")
+                "message.actions" -> setOf("message")
+                else -> emptySet()
+            }
+            require(context.keys.all { it in allowed })
+            put("context", context)
+        }
+        put("locale", locale)
+        if (stream != null) put("stream", stream)
+        put("userGesture", gesture)
+    }
+}
+
+internal fun mergePluginData(previous: JsonElement?, patch: JsonElement, depth: Int = 0): JsonElement {
+    require(depth <= 32)
+    if (patch !is JsonObject) return patch
+    val result = (previous as? JsonObject).orEmpty().toMutableMap()
+    for ((key, value) in patch) {
+        if (value == JsonNull) result.remove(key)
+        else result[key] = mergePluginData(result[key], value, depth + 1)
+    }
+    return JsonObject(result)
+}
+
+/** One stream subscription. A patch based on another revision requests a complete snapshot. */
+internal class PluginSubscription(
+    val sid: String, private val pkg: String, private val id: String, private val scope: JsonObject,
+    var data: JsonElement = JsonNull, var rev: String? = null,
+) {
+    fun subscribe() = buildJsonObject {
+        put("t", "sub")
+        put("sub", sid)
+        put("pkg", pkg)
+        put("id", id)
+        if (scope.isNotEmpty()) put("scope", scope)
+        rev?.let { put("rev", it) }
+    }
+
+    enum class Update { Ignore, Data, Resubscribe, Stale, End }
+
+    fun receive(frame: JsonObject): Update {
+        if (frame.field("sub") != sid) return Update.Ignore
+        val next = when (frame.field("t")) {
+            "data" -> frame["data"] ?: JsonNull
+            "patch" -> {
+                if (rev == null || rev != frame.field("base") || "merge" !in frame) return Update.Resubscribe
+                mergePluginData(data, frame.getValue("merge"))
+            }
+            "stale" -> return Update.Stale
+            "end" -> return Update.End
+            else -> return Update.Ignore
+        }
+        check(next.toString().toByteArray().size <= 4 * 1024 * 1024)
+        data = next
+        rev = frame.field("rev")
+        return Update.Data
+    }
+}
