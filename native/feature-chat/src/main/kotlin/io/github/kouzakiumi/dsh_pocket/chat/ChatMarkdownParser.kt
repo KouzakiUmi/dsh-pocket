@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import java.net.URI
 import kotlin.math.min
 
 /** GitHub-style alert severities rendered inside blockquotes (`> [!NOTE]`). */
@@ -139,23 +140,16 @@ object ChatMarkdownParser {
         }
     }
 
-    /** Validates image sources (allows network, local preview paths, and bounded safe base64 images). */
+    /** Only inline raster bytes may be decoded. Web images are links, never loader models. */
     fun isSafeImageUrl(raw: String): Boolean {
-        val url = raw.trim()
-        if (url.isEmpty() || hasControlChars(url)) return false
-        val lower = url.lowercase()
-        if (lower.startsWith("data:")) {
-            val prefix = ALLOWED_DATA_IMAGE_PREFIXES.firstOrNull { lower.startsWith(it) } ?: return false
-            val payloadLength = url.length - prefix.length
-            return payloadLength in 1..MAX_DATA_IMAGE_BASE64_CHARS
+        if (raw.startsWith("data:", ignoreCase = true)) {
+            val prefix = ALLOWED_DATA_IMAGE_PREFIXES.firstOrNull { raw.startsWith(it, ignoreCase = true) }
+                ?: return false
+            return raw.length - prefix.length in 1..MAX_DATA_IMAGE_BASE64_CHARS && !hasControlChars(raw)
         }
-        if (url.length > 4096 || url.startsWith("//")) return false
-        val scheme = SCHEME_PREFIX.find(url)?.groupValues?.get(1)?.lowercase()
-        return when (scheme) {
-            null -> !url.contains("..") && !url.any { it.isWhitespace() }
-            "https", "http", "content", "file" -> true
-            else -> false
-        }
+        if (raw.length > 4096 || !(raw.startsWith("https://") || raw.startsWith("http://"))) return false
+        val uri = runCatching { URI(raw) }.getOrNull() ?: return false
+        return !uri.host.isNullOrEmpty() && uri.userInfo == null
     }
 
     /** Splits long text into chunks bounded by [maxChunkChars] without breaking UTF-16 surrogate pairs. */
@@ -624,13 +618,13 @@ object ChatMarkdownParser {
                 val parsed = parseBracketLink(input, i + 1)
                 if (parsed != null) {
                     flush()
-                    out.add(
-                        MarkdownInline.InlineImage(
-                            alt = parsed.label,
-                            url = parsed.url,
-                            safe = isSafeImageUrl(parsed.url),
-                        ),
-                    )
+                    val safe = isSafeImageUrl(parsed.url)
+                    if (safe && !parsed.url.startsWith("data:", ignoreCase = true)) {
+                        val label = parsed.label.ifBlank { parsed.url }
+                        out.add(MarkdownInline.Link(listOf(MarkdownInline.Text(label)), parsed.url, safe = true))
+                    } else {
+                        out.add(MarkdownInline.InlineImage(parsed.label, parsed.url, safe))
+                    }
                     i = parsed.endIndex
                     continue
                 }
