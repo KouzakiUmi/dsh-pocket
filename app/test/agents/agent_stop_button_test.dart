@@ -16,11 +16,9 @@ import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/ui/chat/agent_chat_screen.dart';
 import 'package:dsh_app/ui/chat/widgets/notice_row.dart';
-import 'package:dsh_app/ui/common/native_action_panel.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:dsh_client/src/hive/node.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -426,7 +424,7 @@ void main() {
     expect(container.read(agentChatProvider).transcript.compacting, isNull);
   });
 
-  for (final source in ['composer', 'notice', 'native']) {
+  for (final source in ['composer', 'notice']) {
     final stalled = source != 'composer';
     testWidgets(
       stalled
@@ -453,30 +451,10 @@ void main() {
 
         final client = host.client();
         final cache = _memoryCache();
-        final bus = tester.binding.defaultBinaryMessenger;
-        late MethodChannel noticeChannel;
-        late Map noticeModel;
-        if (source == 'native') {
-          bus.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
-            if (call.method == 'resize') return call.arguments;
-            if (call.method != 'create') return null;
-            final args = call.arguments as Map;
-            final channel = MethodChannel("${args['viewType']}/${args['id']}");
-            bus.setMockMethodCallHandler(channel, (render) async {
-              if (args['viewType'] == 'dsh/native/process_row' && render.arguments['kind'] == 'notice') {
-                noticeChannel = channel;
-                noticeModel = render.arguments as Map;
-              }
-              return null;
-            });
-            return args['id'];
-          });
-        }
 
         await tester.pumpWidget(
           testApp(
             overrides: [
-              nativeActionsProvider.overrideWithValue(source == 'native'),
               activeHostProvider.overrideWith(() => _FixedHost(hostRef)),
               agentBackendChoiceProvider.overrideWith(() => _FixedChoice('claude')),
               agentTranscriptCacheProvider.overrideWithValue(cache),
@@ -513,15 +491,8 @@ void main() {
           expect(find.textContaining('Esc'), findsNothing);
           final notice = find.byType(NoticeRow);
           stale = tester.widget<NoticeRow>(notice).action!.onPressed;
-          if (source == 'native') {
-            expect(noticeModel['label'], '模型长时间无响应');
-            expect(noticeModel['actionLabel'], '停止生成');
-            final action = MethodCall('action', {'revision': noticeModel['revision']});
-            await bus.handlePlatformMessage(noticeChannel.name, noticeChannel.codec.encodeMethodCall(action), (_) {});
-          } else {
-            expect(find.text('模型长时间无响应'), findsOneWidget);
-            await tester.tap(find.descendant(of: notice, matching: find.text('停止生成')));
-          }
+          expect(find.text('模型长时间无响应'), findsOneWidget);
+          await tester.tap(find.descendant(of: notice, matching: find.text('停止生成')));
           stale();
         } else {
           await tester.tap(find.byIcon(AppIcons.stopGenerating));

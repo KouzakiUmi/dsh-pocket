@@ -1,30 +1,18 @@
-// The Android external Agent background-task list: the dock's task strip opens
-// native rows (running first, ended ones latest first) with state, command,
-// error, progress, duration and the tail of the output; a stop asks first and
-// is fenced to the visit, the Host, the connection, the conversation and the
-// very task it was opened for; a native render that fails offers retry
-// without a Flutter fallback.
-//
-//   flutter test test/agents/native_agent_tasks_test.dart
-
 import 'dart:async';
 
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/state/agent_backend_state.dart';
-import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/ui/chat/agent/agent_docks.dart';
+import 'package:dsh_app/ui/chat/render/ansi_text.dart';
 import 'package:dsh_app/ui/chat/widgets/live_clock.dart' show runClock;
-import 'package:dsh_app/ui/common/native_action_panel.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../chat/support/harness.dart';
-import '../support/native_page_views.dart';
 
 /// The wall clock every elapsed time is read against.
 final _now = DateTime.fromMillisecondsSinceEpoch(1795000000000);
@@ -138,17 +126,15 @@ void main() {
   late _Chat chat;
   late _Host host;
   late _Connection connection;
-  late NativePageViews views;
 
   setUp(() => runClock = () => _now);
   tearDown(() => runClock = DateTime.now);
 
-  Future<void> open(WidgetTester tester, {bool native = true, bool fail = false}) async {
+  Future<void> open(WidgetTester tester) async {
     usePhoneView(tester);
     chat = _Chat(_events());
     host = _Host();
     connection = _Connection();
-    views = NativePageViews(tester)..failAction = fail;
     await tester.pumpWidget(
       testApp(
         Scaffold(
@@ -162,8 +148,6 @@ void main() {
           _connectionProvider.overrideWith(() => connection),
           activeConnectionProvider.overrideWith((ref) => ref.watch(_connectionProvider)),
           agentChatProvider.overrideWith(() => chat),
-          operatingSystemProvider.overrideWithValue(native ? 'android' : 'ios'),
-          nativeActionsProvider.overrideWithValue(native),
         ],
       ),
     );
@@ -180,101 +164,71 @@ void main() {
     await pumpFrames(tester);
   }
 
-  List<List<Map<String, Object?>>> groups() => [
-    for (final group in (views.action?['groups'] as List? ?? const []).cast<Map>())
-      [for (final row in (group['rows'] as List).cast<Map>()) Map<String, Object?>.from(row)],
-  ];
+  Iterable<String> outputs(WidgetTester tester) =>
+      tester.widgetList<AnsiText>(find.byType(AnsiText)).map((output) => output.text);
 
-  List<String> labels(int group) => [for (final row in groups()[group]) row['label'] as String];
+  Future<void> requestStop(WidgetTester tester) async {
+    await tester.tap(find.text(l.commonStop));
+    await pumpFrames(tester);
+  }
 
-  testWidgets('Android lists running tasks first and ended ones latest first, without leaking ids', (tester) async {
+  testWidgets('running tasks come first, then the latest ended tasks, without leaking ids', (tester) async {
     await open(tester);
     await openSheet(tester);
 
-    expect(find.byType(AndroidView), findsOneWidget);
-    expect(find.text(l.commonStop), findsNothing);
-    final payload = views.action.toString();
-    expect(payload, isNot(contains('t-run')));
-    expect(payload, isNot(contains('t-done')));
-    expect(payload, isNot(contains('t-fail')));
-
-    // Running first, then the ended ones latest first.
-    expect(groups(), hasLength(3));
-    expect(labels(0).first, '开发服务器');
-    expect(labels(1).first, 'npm test');
-    expect(labels(2).first, '构建');
-
-    // State and time.
-    expect(groups()[0][0]['hint'], contains(l.commonRunning));
-    expect(groups()[0][0]['hint'], contains(l.featuresJobElapsed('0:42')));
-    expect(groups()[1][0]['hint'], contains(l.commonFailed));
-    expect(groups()[1][0]['hint'], contains(l.featuresJobDuration('30 秒')));
-    expect(groups()[2][0]['hint'], contains(l.commonCompleted));
-    expect(groups()[2][0]['hint'], contains(l.featuresJobDuration('1 分 00 秒')));
-
-    // Stop only where the task still runs and the agent allows it.
-    final stop = groups()[0][1];
-    expect(stop['label'], l.commonStop);
-    expect(stop['danger'], isTrue);
-    expect(stop['enabled'], isTrue);
-    expect(labels(1), isNot(contains(l.commonStop)));
-    expect(labels(2), isNot(contains(l.commonStop)));
-
-    // Command, error, progress and the tail of the output.
-    expect(labels(0), contains(r'$ npm run dev'));
-    expect(labels(1), contains('exit 1'));
-    expect(labels(1), contains('3/5'));
-    expect(labels(0), contains('ready in 312 ms'));
-    expect(labels(0), contains(l.featuresJobOutput));
+    for (final id in ['t-run', 't-done', 't-fail']) {
+      expect(find.textContaining(id), findsNothing);
+    }
+    final failed = tester.getTopLeft(find.text('npm test')).dy;
+    expect(tester.getTopLeft(find.text('开发服务器').last).dy, lessThan(failed));
+    expect(tester.getTopLeft(find.text('构建')).dy, greaterThan(failed));
+    expect(find.text('${l.commonRunning} · 0:42'), findsOneWidget);
+    expect(find.text('${l.commonFailed} · ${l.featuresJobDuration("30 秒")}'), findsOneWidget);
+    expect(find.text('${l.commonCompleted} · ${l.featuresJobDuration("1 分 00 秒")}'), findsOneWidget);
+    expect(find.text(l.commonStop), findsOneWidget);
+    expect(find.text(r'$ npm run dev'), findsOneWidget);
+    expect(find.text('exit 1'), findsOneWidget);
+    expect(find.text('3/5'), findsOneWidget);
+    expect(outputs(tester), contains('ready in 312 ms'));
 
     // Only what never streamed here is asked for.
     expect(chat.outputAsks, isNot(contains('t-run')));
     expect(chat.outputAsks, containsAll(['t-done', 't-fail']));
-    expect(labels(1), contains('fetched line'));
+    expect(outputs(tester), contains('fetched line'));
   });
 
   testWidgets('a stop asks first, cancels cleanly and stops the task once', (tester) async {
     await open(tester);
     await openSheet(tester);
 
-    await views.actionPick(l.commonStop);
+    await requestStop(tester);
     expect(find.text(l.featuresJobStopTitle), findsOneWidget);
     await tester.tap(find.text(l.commonCancel));
     await pumpFrames(tester);
     expect(chat.stops, isEmpty);
 
-    await views.actionPick(l.commonStop);
+    await requestStop(tester);
     await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text(l.commonStop)));
     await pumpFrames(tester);
     expect(chat.stops, ['t-run']);
   });
 
-  testWidgets('only the terminal tail goes to the panel; the reader gets the original', (tester) async {
+  testWidgets('the task preview keeps the terminal tail and carriage return redraws', (tester) async {
     await open(tester);
-    const channel = MethodChannel('io.github.kouzakiumi.dsh_pocket/native_output');
-    Map? original;
-    views.messenger.setMockMethodCallHandler(channel, (call) async {
-      if (call.method == 'open') original = call.arguments as Map;
-      return true;
-    });
-    addTearDown(() => views.messenger.setMockMethodCallHandler(channel, null));
-    final output = '${'line\n' * 22}old\r\x1B[31mnew\x1B[0m\nignore🙂${'x' * 399}';
+    final output = '${'line\n' * 85}old\rnew\n最后一行';
     chat.script.apply([
       {'type': 'task.output', 'taskId': 't-run', 'text': output},
     ]);
     chat.emit();
     await openSheet(tester);
-    final preview = labels(0)[labels(0).length - 2];
-    expect(preview.split('\n'), hasLength(20));
-    expect(preview, endsWith('new\n…🙂${'x' * 399}'));
+    final preview = outputs(tester).first;
+    expect(preview.split('\n'), hasLength(80));
+    expect(preview, endsWith('new\n最后一行'));
+    expect(preview, isNot(contains('old')));
     expect(preview, isNot(contains('ready')));
-    await views.actionPick(l.featuresJobOutput);
-    await pumpFrames(tester);
-    expect(original?['text'], 'ready in 312 ms\n$output');
-    expect(original?['ansi'], isTrue);
   });
 
-  testWidgets('streaming wins against a pending read and chat tokens do not repaint tasks', (tester) async {
+  testWidgets('streamed output wins against a pending read and unrelated chat updates', (tester) async {
     await open(tester);
     final answer = chat.pendingOutputs['t-done'] = Completer<String?>();
     await openSheet(tester);
@@ -283,15 +237,15 @@ void main() {
     ]);
     chat.emit();
     await pumpFrames(tester);
-    expect(labels(2), contains('from stream'));
-    final model = views.action;
+    expect(outputs(tester), contains('from stream'));
     answer.complete('obsolete');
     chat.script.apply([
       {'type': 'context.usage', 'used': 20, 'max': 100},
     ]);
     chat.emit();
     await pumpFrames(tester);
-    expect(views.action, same(model));
+    expect(outputs(tester), contains('from stream'));
+    expect(outputs(tester), isNot(contains('obsolete')));
     expect(chat.outputAsks.where((id) => id == 't-done'), hasLength(1));
   });
 
@@ -300,9 +254,8 @@ void main() {
     chat.emit(online: false);
     await pumpFrames(tester);
     await openSheet(tester);
-    expect(views.action.toString(), contains('ready in 312 ms'));
-    expect(views.action.toString(), contains(l.agentBackendOffline));
-    expect(views.action.toString(), isNot(contains(l.commonStop)));
+    expect(outputs(tester), contains('ready in 312 ms'));
+    expect(find.text(l.commonStop), findsNothing);
     expect(chat.outputAsks, isEmpty);
   });
 
@@ -311,26 +264,8 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('agent-tasks')));
     chat.emit(visit: 2);
     await pumpFrames(tester);
-    expect(views.action?['detail'], l.botsFullTextChanged);
+    expect(find.text(l.botsFullTextChanged), findsOneWidget);
     expect(chat.outputAsks, isEmpty);
-  });
-
-  testWidgets('a pick from a retired revision is ignored', (tester) async {
-    await open(tester);
-    await openSheet(tester);
-    final old = views.action!['revision'] as int;
-
-    chat.script.apply([
-      {'type': 'task.output', 'taskId': 't-run', 'text': 'reloaded\n'},
-    ]);
-    chat.emit();
-    await pumpFrames(tester);
-    expect(views.action!['revision'], isNot(old));
-
-    await views.actionPick(l.commonStop, revision: old);
-    await pumpFrames(tester);
-    expect(find.text(l.featuresJobStopTitle), findsNothing);
-    expect(chat.stops, isEmpty);
   });
 
   for (final change in [
@@ -345,7 +280,7 @@ void main() {
     testWidgets('a stop confirmation is fenced after $change', (tester) async {
       await open(tester);
       await openSheet(tester);
-      await views.actionPick(l.commonStop);
+      await requestStop(tester);
 
       switch (change) {
         case 'host round trip':
@@ -372,87 +307,37 @@ void main() {
       await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text(l.commonStop)));
       await pumpFrames(tester);
       expect(chat.stops, isEmpty);
-      expect(find.byType(AndroidView), findsOneWidget);
     });
   }
 
   testWidgets('missing output is fetched once and a late answer for a replaced task is dropped', (tester) async {
     await open(tester);
-    final late = Completer<String?>();
-    chat.pendingOutputs['t-done'] = late;
+    final pending = Completer<String?>();
+    chat.pendingOutputs['t-done'] = pending;
     await openSheet(tester);
 
     expect(chat.outputAsks.where((id) => id == 't-done'), hasLength(1));
-    expect(labels(2), contains(l.featuresJobOutputWaiting));
+    expect(find.text(l.featuresJobOutputWaiting), findsOneWidget);
 
     // Another task takes the id; the next ask answers with the default.
     chat.pendingOutputs.remove('t-done');
     chat.script.apply([_start('t-done', description: '新的构建', command: 'npm run build:2', ago: 3)]);
     chat.emit();
     await pumpFrames(tester);
-    late.complete('LATE');
+    pending.complete('LATE');
     await pumpFrames(tester);
 
-    expect(views.action.toString(), isNot(contains('LATE')));
+    expect(outputs(tester), isNot(contains('LATE')));
     expect(chat.outputAsks.where((id) => id == 't-done'), hasLength(2));
-    expect(views.action.toString(), contains('fetched line'));
+    expect(outputs(tester), contains('fetched line'));
   });
 
-  testWidgets('a running task refreshes its elapsed time every half minute, not every second', (tester) async {
+  testWidgets('a running task refreshes its elapsed time', (tester) async {
     await open(tester);
     await openSheet(tester);
-    final before = views.action!['revision'] as int;
-
-    for (var i = 0; i < 5; i++) {
-      await tester.pump(const Duration(seconds: 1));
-    }
-    expect(views.action!['revision'], before);
-
     runClock = () => _now.add(const Duration(seconds: 35));
     await tester.pump(const Duration(seconds: 30));
     await pumpFrames(tester);
-    expect(views.action!['revision'], isNot(before));
-    expect(groups()[0][0]['hint'], contains('1:17'));
-  });
-
-  testWidgets('a failed native render offers retry without a Flutter fallback', (tester) async {
-    await open(tester, fail: true);
-    await openSheet(tester);
-
-    expect(find.byKey(const ValueKey('native-action-retry')), findsOneWidget);
-    expect(find.byType(AndroidView), findsNothing);
-    expect(find.text(l.commonStop), findsNothing);
-
-    views.failAction = false;
-    await tester.tap(find.byKey(const ValueKey('native-action-retry')));
-    await pumpFrames(tester);
-    expect(labels(0).first, '开发服务器');
-  });
-
-  testWidgets('other platforms keep the Flutter task sheet', (tester) async {
-    await open(tester, native: false);
-    await openSheet(tester);
-
-    expect(find.byType(AndroidView), findsNothing);
-    expect(find.text(l.commonStop), findsOneWidget);
-
-    await tester.tap(find.text(l.commonStop));
-    await pumpFrames(tester);
-    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text(l.commonStop)));
-    await pumpFrames(tester);
-    expect(chat.stops, ['t-run']);
-  });
-
-  testWidgets('a Flutter stop dialog cannot follow a replayed task either', (tester) async {
-    await open(tester, native: false);
-    await openSheet(tester);
-    await tester.tap(find.text(l.commonStop));
-    await pumpFrames(tester);
-    chat.script.reset(_events());
-    chat.emit();
-    await pumpFrames(tester);
-    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text(l.commonStop)));
-    await pumpFrames(tester);
-    expect(chat.stops, isEmpty);
+    expect(find.text('${l.commonRunning} · 1:17'), findsOneWidget);
   });
 }
