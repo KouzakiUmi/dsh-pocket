@@ -80,7 +80,7 @@ class _Chat extends ChatController {
   ChatState build() => const ChatState();
 
   @override
-  final events = <SessionLogEvent>[];
+  final List<SessionLogEvent> events = [];
 }
 
 class _Fixed extends BackgroundNetController {
