@@ -1,15 +1,7 @@
-// The Android external Agent history sheet: cached rows show at once through
-// the native option list, running/current/empty/loading/failed-retry states
-// stay intact, native view failures offer retry without falling back, and late
-// clicks from another host, backend, conversation or list are ignored.
-//
-//   flutter test test/agents/native_agent_history_sheet_test.dart
-
 import 'dart:async';
 
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/state/agent_backend_state.dart';
-import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/ui/chat/agent/agent_history_sheet.dart';
@@ -17,10 +9,8 @@ import 'package:dsh_app/ui/common/empty_view.dart';
 import 'package:dsh_app/ui/common/status_dot.dart';
 import 'package:dsh_app/ui/settings/settings_widgets.dart' show SettingsTile;
 import 'package:dsh_app/ui/shell/drawer/agent_session_list.dart';
-import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -131,51 +121,6 @@ class _UnsupportedSessionsCarrier extends DshCarrier {
   Future<void> close() async {}
 }
 
-class _PaletteViews {
-  _PaletteViews(this.tester) {
-    messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
-      if (call.method == 'resize') return call.arguments;
-      if (call.method != 'create') return null;
-      final args = call.arguments as Map;
-      expect(args['viewType'], 'dsh/native/composer_palette');
-      creates++;
-      final current = MethodChannel("dsh/native/composer_palette/${args['id']}");
-      messenger.setMockMethodCallHandler(current, (render) async {
-        expect(render.method, 'render');
-        if (failRender) throw PlatformException(code: 'render_failure');
-        channel = current;
-        model = Map<String, Object?>.from(render.arguments as Map);
-        return null;
-      });
-      addTearDown(() => messenger.setMockMethodCallHandler(current, null));
-      return args['id'];
-    });
-    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform_views, null));
-  }
-
-  final WidgetTester tester;
-  final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-  bool failRender = false;
-  int creates = 0;
-  MethodChannel? channel;
-  Map<String, Object?>? model;
-
-  List<Map<String, Object?>> get rows => [
-    for (final item in model?['rows'] as List? ?? const []) Map<String, Object?>.from(item as Map),
-  ];
-
-  Future<void> pick(int index, {MethodChannel? targetChannel, int? revision}) async {
-    final target = targetChannel ?? channel;
-    expect(target, isNotNull);
-    await messenger.handlePlatformMessage(
-      target!.name,
-      target.codec.encodeMethodCall(MethodCall('pick', {'revision': revision ?? model!['revision'], 'index': index})),
-      (_) {},
-    );
-    await pumpFrames(tester);
-  }
-}
-
 final _sampleSessions = [
   AgentSessionSummary(
     id: 'secret-session-1',
@@ -209,17 +154,14 @@ const _runningLive = AgentBackendsSnapshot(
 );
 
 Future<
-  ({_PaletteViews views, _Host host, _Backend backend, _Chat chat, _Sessions sessions, int Function() pickedCount})
+  ({_Host host, _Backend backend, _Chat chat, _Sessions sessions, int Function() pickedCount})
 >
 _openSheet(
   WidgetTester tester, {
-  String os = 'android',
   AgentSessionsState? initial,
   AgentLiveSession? currentSession = _currentSession,
   AgentBackendsSnapshot? snapshot = _runningLive,
-  bool failRender = false,
 }) async {
-  final views = _PaletteViews(tester)..failRender = failRender;
   final host = _Host(HostRef.local);
   final backend = _Backend('claude');
   final chat = _Chat(backend: 'claude', session: currentSession);
@@ -238,7 +180,6 @@ _openSheet(
         ),
       ),
       overrides: [
-        operatingSystemProvider.overrideWithValue(os),
         activeHostProvider.overrideWith(() => host),
         _backendProvider.overrideWith(() => backend),
         activeAgentBackendProvider.overrideWith((ref) => ref.watch(_backendProvider)),
@@ -251,7 +192,7 @@ _openSheet(
   );
   await tester.tap(find.text('open'));
   await pumpFrames(tester, 16);
-  return (views: views, host: host, backend: backend, chat: chat, sessions: sessions, pickedCount: () => picked);
+  return (host: host, backend: backend, chat: chat, sessions: sessions, pickedCount: () => picked);
 }
 
 void main() {
@@ -259,57 +200,39 @@ void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
   final zh = lookupL10n(AppLocale.zhCN);
 
-  testWidgets('Android shows cached history rows, running/current marks, and picks once without leaking IDs', (
+  VoidCallback tapRow(WidgetTester tester, String id) =>
+      tester.widget<SettingsTile>(find.byKey(ValueKey(id))).onTap!;
+
+  testWidgets('cached history shows running sessions and opens one conversation per selection', (
     tester,
   ) async {
     final harness = await _openSheet(tester);
-    final rows = harness.views.rows;
-
-    expect(find.byType(AndroidView), findsOneWidget);
-    expect(find.byType(SettingsTile), findsNothing);
     expect(harness.sessions.staleChecks, 1);
-    expect(rows, hasLength(2));
-    expect(harness.views.model.toString(), isNot(contains('secret-session-1')));
-    expect(harness.views.model.toString(), isNot(contains('secret-session-2')));
-
-    expect(rows[0]['kind'], 'item');
-    expect(rows[0]['title'], '修复导航栏');
-    expect(rows[0]['selected'], isTrue);
-    expect(rows[0]['detail'], contains('/work/app'));
-    expect(rows[0]['icon'], isNull);
-
-    expect(rows[1]['kind'], 'item');
-    expect(rows[1]['title'], zh.commonNewChat);
-    expect(rows[1]['selected'], isFalse);
-    expect(rows[1]['icon'], AppIcons.running.codePoint);
-    expect(rows[1]['iconTint'], isA<int>());
-    expect(rows[1]['detail'], contains(zh.shellCurrentlyRunning));
-    expect(rows[1]['detail'], contains('/work/native'));
-
-    // A second pick from the same revision must not resume twice.
-    final channel = harness.views.channel!;
-    final revision = harness.views.model!['revision'] as int;
-    await harness.views.pick(1, targetChannel: channel, revision: revision);
-    await harness.views.pick(1, targetChannel: channel, revision: revision);
+    expect(find.byType(SettingsTile), findsNWidgets(2));
+    expect(find.byType(StatusDot), findsOneWidget);
+    expect(find.text('修复导航栏'), findsOneWidget);
+    expect(find.text(zh.commonNewChat), findsOneWidget);
+    expect(find.textContaining('secret-session-'), findsNothing);
+    final pick = tapRow(tester, 'secret-session-2');
+    pick();
+    pick();
+    await pumpFrames(tester, 16);
 
     expect(harness.chat.resumed.map((s) => s.id), ['secret-session-2']);
     expect(harness.pickedCount(), 1);
   });
 
-  testWidgets('Android preserves loading, empty, failed retry, and cached rows on failed refresh', (tester) async {
-    final loading = await _openSheet(
+  testWidgets('history preserves loading, empty, failed retry and cached rows on failed refresh', (tester) async {
+    await _openSheet(
       tester,
       initial: const AgentSessionsState(loaded: false, refreshing: true),
       currentSession: null,
     );
-    expect(loading.views.rows.single['kind'], 'loading');
-    expect(loading.views.rows.single['title'], zh.shellLoadingChatsEllipsis);
+    expect(find.byType(AgentSessionSkeleton), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
-    final empty = await _openSheet(tester, initial: const AgentSessionsState(loaded: true), currentSession: null);
-    expect(empty.views.rows.single['kind'], 'empty');
-    expect(empty.views.rows.single['title'], zh.agentBackendHistoryEmpty);
-    expect(empty.views.rows.single['icon'], AppIcons.empty.codePoint);
+    await _openSheet(tester, initial: const AgentSessionsState(loaded: true), currentSession: null);
+    expect(find.text(zh.agentBackendHistoryEmpty), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
     final failed = await _openSheet(
@@ -317,74 +240,54 @@ void main() {
       initial: const AgentSessionsState(loaded: false, failed: true),
       currentSession: null,
     );
-    expect(failed.views.rows.map((r) => r['kind']), ['empty', 'item']);
-    expect(failed.views.rows[0]['title'], zh.agentBackendHistoryFailed);
-    expect(failed.views.rows[0]['icon'], AppIcons.offline.codePoint);
-    expect(failed.views.rows[1]['title'], zh.commonRetry);
-    expect(failed.views.rows[1]['icon'], AppIcons.retry.codePoint);
+    expect(find.byType(EmptyView), findsOneWidget);
+    expect(find.text(zh.agentBackendHistoryFailed), findsOneWidget);
 
     failed.sessions.onRefresh = (self) {
       self.replace(AgentSessionsState(sessions: _sampleSessions, loaded: true));
     };
-    await failed.views.pick(1);
+    await tester.tap(find.text(zh.commonRetry));
+    await pumpFrames(tester);
     expect(failed.sessions.refreshes, 1);
-    expect(failed.views.rows.map((r) => r['title']), ['修复导航栏', zh.commonNewChat]);
+    expect(find.byType(SettingsTile), findsNWidgets(2));
 
     await tester.pumpWidget(const SizedBox.shrink());
     final cachedFail = await _openSheet(
       tester,
       initial: AgentSessionsState(sessions: _sampleSessions, loaded: true, failed: true),
     );
-    expect(cachedFail.views.rows, hasLength(2));
-    await cachedFail.views.pick(1);
+    expect(find.byType(SettingsTile), findsNWidgets(2));
+    await tester.tap(find.byKey(const ValueKey('secret-session-2')));
+    await pumpFrames(tester, 16);
     expect(cachedFail.chat.resumed.map((s) => s.id), ['secret-session-2']);
-  });
-
-  testWidgets('Android native view failure shows retry without falling back to Flutter rows', (tester) async {
-    final harness = await _openSheet(tester, failRender: true);
-    expect(find.byKey(const ValueKey('native-agent-history-error')), findsOneWidget);
-    expect(find.byKey(const ValueKey('native-agent-history-retry')), findsOneWidget);
-    expect(find.byType(SettingsTile), findsNothing);
-    expect(harness.views.creates, 1);
-
-    harness.views.failRender = false;
-    await tester.tap(find.byKey(const ValueKey('native-agent-history-retry')));
-    await pumpFrames(tester);
-
-    expect(harness.views.creates, 2);
-    expect(harness.views.rows, hasLength(2));
   });
 
   testWidgets('late clicks after host, backend, conversation or list replacement are ignored', (tester) async {
     // Host switch (including round-trip back to the original host).
     final hostCase = await _openSheet(tester);
-    final hostChannel = hostCase.views.channel!;
-    final hostRev = hostCase.views.model!['revision'] as int;
+    final pickHost = tapRow(tester, 'secret-session-1');
     hostCase.host.switchTo(const HostRef.ssh('other'));
     hostCase.host.switchTo(HostRef.local);
     await pumpFrames(tester);
-    expect(hostCase.views.model!['revision'] as int, isNot(hostRev));
-    expect(hostCase.views.rows.single['kind'], 'empty');
-    await hostCase.views.pick(0, targetChannel: hostChannel, revision: hostRev);
+    expect(find.text(zh.engineSecretTargetChanged), findsOneWidget);
+    pickHost();
     expect(hostCase.chat.resumed, isEmpty);
     expect(hostCase.pickedCount(), 0);
 
     // Backend switch.
     await tester.pumpWidget(const SizedBox.shrink());
     final backendCase = await _openSheet(tester);
-    final backendChannel = backendCase.views.channel!;
-    final backendRev = backendCase.views.model!['revision'] as int;
+    final pickBackend = tapRow(tester, 'secret-session-1');
     backendCase.backend.switchTo('codex');
     await pumpFrames(tester);
-    await backendCase.views.pick(0, targetChannel: backendChannel, revision: backendRev);
+    pickBackend();
     expect(backendCase.chat.resumed, isEmpty);
     expect(backendCase.pickedCount(), 0);
 
     // Conversation switch on the same host and backend.
     await tester.pumpWidget(const SizedBox.shrink());
     final chatCase = await _openSheet(tester);
-    final chatChannel = chatCase.views.channel!;
-    final chatRev = chatCase.views.model!['revision'] as int;
+    final pickChat = tapRow(tester, 'secret-session-2');
     chatCase.chat.switchConversation(
       nextSession: const AgentLiveSession(
         key: 'claude/other-session',
@@ -395,7 +298,7 @@ void main() {
       ),
     );
     await pumpFrames(tester);
-    await chatCase.views.pick(1, targetChannel: chatChannel, revision: chatRev);
+    pickChat();
     expect(chatCase.chat.resumed, isEmpty);
     expect(chatCase.pickedCount(), 0);
 
@@ -412,7 +315,7 @@ void main() {
         loaded: true,
       ),
     );
-    final listRev = listCase.views.model!['revision'] as int;
+    final pickOld = tapRow(tester, 'id-a');
     listCase.sessions.replace(
       const AgentSessionsState(
         sessions: [
@@ -423,43 +326,9 @@ void main() {
       ),
     );
     await pumpFrames(tester);
-    expect(listCase.views.model!['revision'] as int, isNot(listRev));
-    await listCase.views.pick(0, revision: listRev);
+    pickOld();
     expect(listCase.chat.resumed, isEmpty);
     expect(listCase.pickedCount(), 0);
-  });
-
-  testWidgets('non-Android keeps the Flutter history sheet', (tester) async {
-    final harness = await _openSheet(tester, os: 'ios');
-    expect(find.byType(AndroidView), findsNothing);
-    expect(find.byType(SettingsTile), findsNWidgets(2));
-    expect(find.byType(StatusDot), findsOneWidget);
-    expect(find.text('修复导航栏'), findsOneWidget);
-
-    await tester.tap(find.byKey(const ValueKey('secret-session-2')));
-    await pumpFrames(tester, 16);
-    expect(harness.chat.resumed.map((s) => s.id), ['secret-session-2']);
-    expect(harness.pickedCount(), 1);
-
-    await tester.pumpWidget(const SizedBox.shrink());
-    await _openSheet(
-      tester,
-      os: 'ios',
-      currentSession: null,
-      initial: const AgentSessionsState(loaded: false, failed: true),
-    );
-    expect(find.byType(EmptyView), findsOneWidget);
-    expect(find.text(zh.agentBackendHistoryFailed), findsOneWidget);
-    expect(find.text(zh.commonRetry), findsOneWidget);
-
-    await tester.pumpWidget(const SizedBox.shrink());
-    await _openSheet(
-      tester,
-      os: 'ios',
-      currentSession: null,
-      initial: const AgentSessionsState(loaded: false, refreshing: true),
-    );
-    expect(find.byType(AgentSessionSkeleton), findsOneWidget);
   });
 
   test('agent-backends/unsupported maps to unsupported session state rather than failed or empty', () async {
@@ -512,16 +381,9 @@ void main() {
     expect(agentSessionDetail(dated), contains(':'));
   });
 
-  testWidgets('unsupported session list shows dedicated explanation on native and Flutter sheets', (tester) async {
+  testWidgets('unsupported session list shows a dedicated explanation', (tester) async {
     const state = AgentSessionsState(loaded: true, unsupported: true);
-    final native = await _openSheet(tester, currentSession: null, snapshot: null, initial: state);
-    expect(native.views.rows, hasLength(1));
-    expect(native.views.rows.single['kind'], 'empty');
-    expect(native.views.rows.single['title'], zh.agentBackendHistoryUnsupported);
-    expect(native.views.rows.single['title'], isNot(zh.agentBackendHistoryEmpty));
-
-    await tester.pumpWidget(const SizedBox.shrink());
-    await _openSheet(tester, os: 'ios', currentSession: null, initial: state);
+    await _openSheet(tester, currentSession: null, snapshot: null, initial: state);
     expect(find.text(zh.agentBackendHistoryUnsupported), findsOneWidget);
     expect(find.text(zh.agentBackendHistoryEmpty), findsNothing);
     expect(find.text(zh.agentBackendHistoryFailed), findsNothing);

@@ -1084,7 +1084,6 @@ void main() {
     Navigator.of(tester.element(find.text('open'))).push(AgentSignInPage.route(id));
     await pumpFrames(tester);
     expect(find.byType(AgentProvidersPage), findsOneWidget);
-    expect(find.byType(AndroidView), findsNothing);
     expect(find.text(appL10n.agentLoginTitle('Pi')), findsWidgets);
     expect(find.text(appL10n.agentProvidersConnected), findsOneWidget);
     expect(find.text('DeepSeek'), findsWidgets);

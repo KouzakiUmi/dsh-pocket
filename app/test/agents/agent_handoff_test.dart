@@ -1,16 +1,14 @@
 import 'dart:async';
 
 import 'package:dsh_app/state/agent_backend_state.dart';
-import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/draft_store.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/ui/chat/agent/agent_handoff_sheet.dart';
-import 'package:dsh_app/ui/common/native_action_panel.dart';
+import 'package:dsh_app/ui/settings/settings_widgets.dart' show SettingsTile;
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -101,33 +99,12 @@ void main() {
   late _Chat chat;
   late _Choice choice;
   late ProviderContainer container;
-  late MethodChannel channel;
-  late Map model;
   late L10n l10n;
-  late bool failRender;
 
-  Future<void> open(WidgetTester tester, {bool android = true}) async {
+  Future<void> open(WidgetTester tester) async {
     usePhoneView(tester);
     chat = _Chat();
     choice = _Choice();
-    failRender = false;
-    final messenger = tester.binding.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
-      if (call.method == 'resize') return call.arguments;
-      if (call.method != 'create') return null;
-      final args = call.arguments as Map;
-      expect(args['viewType'], 'dsh/native/action_panel');
-      final current = channel = MethodChannel("dsh/native/action_panel/${args['id']}");
-      messenger.setMockMethodCallHandler(current, (call) async {
-        expect(call.method, 'render');
-        if (failRender) throw PlatformException(code: 'render-failed');
-        model = call.arguments as Map;
-        return null;
-      });
-      addTearDown(() => messenger.setMockMethodCallHandler(current, null));
-      return 100 + (args['id'] as int);
-    });
-    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform_views, null));
     await tester.pumpWidget(
       testApp(
         Scaffold(
@@ -139,7 +116,6 @@ void main() {
           ),
         ),
         overrides: [
-          operatingSystemProvider.overrideWithValue(android ? 'android' : 'linux'),
           activeHostProvider.overrideWith(_Host.new),
           activeConnectionProvider.overrideWith((ref) => AsyncData(ref.watch(_linkProvider))),
           agentChatProvider.overrideWith(() => chat),
@@ -169,16 +145,11 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> event(WidgetTester tester, MethodChannel target, Map payload) => tester.binding.defaultBinaryMessenger
-      .handlePlatformMessage(target.name, target.codec.encodeMethodCall(MethodCall('pick', payload)), (_) {});
-
-  Map pickArgs([int index = 0]) => {'revision': model['revision'], 'group': 0, 'index': index};
-
   String? draft([String backend = 'codex']) =>
       container.read(draftStoreProvider).drafts['agent:local.local:$backend:new']?.text;
 
   Future<void> pick(WidgetTester tester, [int index = 0]) async {
-    await event(tester, channel, pickArgs(index));
+    await tester.tap(find.text(index == 0 ? 'codex' : 'pi'));
     await tester.pump();
   }
 
@@ -187,38 +158,30 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('Android exposes only eligible labels and versions; preview stays local and selection is single use', (
+  testWidgets('only eligible targets are shown and each preview can be selected once', (
     tester,
   ) async {
     await open(tester);
-    expect(find.byType(AndroidView), findsOneWidget);
     container.read(draftStoreProvider.notifier).save('agent:local.local:claude:new', 'source draft', const []);
-    final rows = (model['groups'] as List).single['rows'] as List;
-    expect(rows.map((row) => row['label']), ['codex', 'pi']);
-    expect(rows.every((row) => row['hint'] == '1.0'), isTrue);
-    expect(model.toString(), isNot(contains('/private')));
-    expect(model.toString(), isNot(contains(_privateText)));
-    await event(tester, channel, {'revision': (model['revision'] as int) - 1, 'group': 0, 'index': 0});
-    await event(tester, channel, {'revision': model['revision'], 'group': -1, 'index': 0});
-    expect(chat.requests, isEmpty);
-    final oldChannel = channel;
-    final oldArgs = pickArgs();
-    final oldTap = tester.widget<NativeActionPanel>(find.byType(NativeActionPanel)).groups.single.rows.first.onTap!;
-    await event(tester, oldChannel, oldArgs);
-    await event(tester, oldChannel, oldArgs);
+    expect(find.text('pi'), findsOneWidget);
+    expect(find.text('1.0'), findsNWidgets(2));
+    for (final name in ['disabled', 'missing', 'stale', 'installing']) {
+      expect(find.text(name), findsNothing);
+    }
+    expect(find.textContaining('/private'), findsNothing);
+    expect(find.textContaining(_privateText), findsNothing);
+    final oldTap = tester.widget<SettingsTile>(find.widgetWithText(SettingsTile, 'codex')).onTap!;
+    oldTap();
+    oldTap();
     await tester.pump();
     expect(chat.requests, hasLength(1));
     expect(choice.calls, 0);
     expect(draft(), isNull);
     await finishPreview(tester);
-    expect(find.byType(AndroidView), findsNothing);
     expect(tester.widget<SelectableText>(find.byType(SelectableText)).data, contains(_privateText));
-    expect(model.toString(), isNot(contains(_privateText)));
     await tester.tap(find.text(l10n.agentHandoffBack));
     await tester.pumpAndSettle();
-    expect(channel.name, isNot(oldChannel.name));
     oldTap();
-    await event(tester, oldChannel, oldArgs);
     expect(chat.requests, hasLength(1));
     await pick(tester, 1);
     expect(chat.requests, hasLength(2));
@@ -230,18 +193,6 @@ void main() {
     expect(draft('pi'), contains(_privateText));
     expect(draft('claude'), 'source draft');
     expect(find.text(l10n.agentHandoffTo('pi')), findsNothing);
-  });
-
-  testWidgets('a tall native target list scrolls inside the available sheet height', (tester) async {
-    await open(tester);
-    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-      channel.name,
-      channel.codec.encodeMethodCall(const MethodCall('height', 1800)),
-      (_) {},
-    );
-    await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
-    expect(tester.getSize(find.byType(AndroidView)).height, lessThan(844));
   });
 
   testWidgets('back cancels a pending preview, late results stay retired, and a failed preview can retry', (
@@ -271,11 +222,9 @@ void main() {
   });
 
   for (final scope in ['conversation', 'backend', 'host', 'connection']) {
-    testWidgets('$scope changes retire native callbacks even if the source is later restored', (tester) async {
+    testWidgets('$scope changes retire callbacks even if the source is later restored', (tester) async {
       await open(tester);
-      final oldChannel = channel;
-      final oldArgs = pickArgs();
-      final oldTap = tester.widget<NativeActionPanel>(find.byType(NativeActionPanel)).groups.single.rows.first.onTap!;
+      final oldTap = tester.widget<SettingsTile>(find.widgetWithText(SettingsTile, 'codex')).onTap!;
       switch (scope) {
         case 'host':
           container.read(activeHostProvider.notifier).select(const HostRef.ssh('other'));
@@ -288,11 +237,9 @@ void main() {
           chat.change();
       }
       oldTap();
-      await event(tester, oldChannel, oldArgs);
       await tester.pumpAndSettle();
       expect(chat.requests, isEmpty);
       expect(choice.calls, 0);
-      expect(find.byType(AndroidView), findsNothing);
       expect(find.text(l10n.agentHandoffFailed), findsOneWidget);
       await tester.tap(find.text(l10n.commonCancel));
       await tester.pumpAndSettle();
@@ -396,26 +343,8 @@ void main() {
     expect(find.text(l10n.agentHandoffTo('codex')), findsNothing);
   });
 
-  testWidgets('native render failure offers retry and cancellation without Flutter target rows', (tester) async {
+  testWidgets('cancelling a preview never creates a draft', (tester) async {
     await open(tester);
-    failRender = true;
-    container.invalidate(agentBackendsProvider);
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('native-action-retry')), findsOneWidget);
-    expect(find.text('codex'), findsNothing);
-    expect(find.text(l10n.commonCancel), findsOneWidget);
-    failRender = false;
-    await tester.tap(find.byKey(const ValueKey('native-action-retry')));
-    await tester.pumpAndSettle();
-    expect(find.byType(AndroidView), findsOneWidget);
-    await pick(tester);
-    expect(chat.requests, hasLength(1));
-    await finishPreview(tester);
-  });
-
-  testWidgets('non Android retains Flutter selection and cancelling never creates a draft', (tester) async {
-    await open(tester, android: false);
-    expect(find.byType(AndroidView), findsNothing);
     expect(find.text('codex'), findsOneWidget);
     await tester.tap(find.text('codex'));
     await tester.pump();

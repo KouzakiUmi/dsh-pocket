@@ -6,7 +6,6 @@ import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/ui/chat/agent/agent_usage_sheet.dart';
 import 'package:dsh_app/ui/chat/usage_sheet.dart';
-import 'package:dsh_app/ui/common/native_action_panel.dart';
 import 'package:dsh_app/ui/session/agent_conversation_panel.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
@@ -14,7 +13,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../chat/support/harness.dart';
-import '../support/native_page_views.dart';
 
 class _Host extends ActiveHostController {
   @override
@@ -69,13 +67,11 @@ void main() {
   final l = lookupL10n(AppLocale.zhCN);
   late _Chat chat;
   late _Host host;
-  late NativePageViews views;
 
-  Future<void> open(WidgetTester tester, {bool native = true, bool inline = false, bool fail = false}) async {
+  Future<void> open(WidgetTester tester, {bool inline = false}) async {
     usePhoneView(tester);
     chat = _Chat();
     host = _Host();
-    views = NativePageViews(tester)..failAction = fail;
     await tester.pumpWidget(
       testApp(
         Scaffold(
@@ -91,7 +87,6 @@ void main() {
           activeConnectionProvider.overrideWithValue(AsyncData<HostConnection?>(fakeConnection)),
           agentBackendsProvider.overrideWith((ref) async => null),
           agentChatProvider.overrideWith(() => chat),
-          nativeActionsProvider.overrideWithValue(native),
           agentPaneProvider.overrideWith(_UsagePane.new),
         ],
       ),
@@ -105,9 +100,8 @@ void main() {
   }
 
   testWidgets('a confirmation cannot compact a different chat with the same session key', (tester) async {
-    await open(tester, native: false);
+    await open(tester);
     expect(find.byType(UsageBar), findsNWidgets(2));
-    expect(find.byType(AndroidView), findsNothing);
     await tester.tap(find.text(l.agentControlCompact));
     await pumpFrames(tester);
     chat.emit(_view(visit: 2));
@@ -117,7 +111,7 @@ void main() {
     expect(find.byType(AgentUsageBody), findsOneWidget);
   });
 
-  testWidgets('native usage meters and sorted detail share only visible values', (tester) async {
+  testWidgets('usage meters and sorted detail share only visible values', (tester) async {
     await open(tester);
     chat.reads.single.complete(
       AgentContextUsage(
@@ -130,27 +124,23 @@ void main() {
       ),
     );
     await pumpFrames(tester);
-    expect(find.byType(UsageBar), findsNothing);
-    final meters = views.actionRows().where((row) => row.containsKey('fraction'));
-    expect(meters.map((row) => row['fraction']), [0.34, 0.86]);
-    expect(meters.every((row) => row['info'] == true && row['enabled'] == false), isTrue);
-    expect(views.action.toString(), contains('68K / 200K'));
-    expect(views.action.toString(), contains(r'<$0.01'));
-    expect(views.action.toString(), contains(l.agentContextMessages));
-    expect(views.action.toString(), isNot(contains('skip')));
-    expect(views.action.toString(), isNot(contains('guide.md')));
-    final old = views.action!['revision'] as int;
-    await views.actionPick(l.agentContextDetail);
-    final payload = views.action.toString();
-    expect(payload, contains('dir/guide.md'));
-    expect(payload, isNot(contains('private')));
-    expect(payload, contains('docs · lookup'));
-    expect(payload.indexOf('item-14'), lessThan(payload.indexOf('item-13')));
-    expect(payload, contains(l.agentContextMore(2)));
-    await views.actionPick(l.agentControlCompact, revision: old);
-    expect(find.byType(AlertDialog), findsNothing);
-    await views.actionPick(l.commonCollapse);
-    expect(views.action.toString(), isNot(contains('guide.md')));
+    final meters = tester.widgetList<UsageBar>(find.byType(UsageBar));
+    expect(meters.map((bar) => bar.fraction), [0.34, 0.86]);
+    expect(find.text('68K / 200K'), findsOneWidget);
+    expect(find.text(r'<$0.01'), findsOneWidget);
+    expect(find.text(l.agentContextMessages), findsOneWidget);
+    expect(find.text('skip'), findsNothing);
+    expect(find.textContaining('guide.md'), findsNothing);
+    await tester.tap(find.text(l.agentContextDetail));
+    await pumpFrames(tester);
+    expect(find.text('dir/guide.md'), findsOneWidget);
+    expect(find.textContaining('private'), findsNothing);
+    expect(find.text('docs · lookup'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('item-14')).dy, lessThan(tester.getTopLeft(find.text('item-13')).dy));
+    expect(find.text(l.agentContextMore(2)), findsOneWidget);
+    await tester.tap(find.text(l.commonCollapse));
+    await pumpFrames(tester);
+    expect(find.textContaining('guide.md'), findsNothing);
   });
 
   testWidgets('conversation pane discards out-of-order reports and clears data after a model change', (tester) async {
@@ -162,20 +152,22 @@ void main() {
     await pumpFrames(tester);
     chat.reads.first.complete(const AgentContextUsage(used: 1, categories: [(name: 'old-data', tokens: 1)]));
     await pumpFrames(tester);
-    expect(views.action.toString(), contains('new-data'));
-    expect(views.action.toString(), isNot(contains('old-data')));
+    expect(find.text('new-data'), findsOneWidget);
+    expect(find.text('old-data'), findsNothing);
     chat.emit(_view(model: 'three'));
     await pumpFrames(tester);
-    expect(views.action.toString(), isNot(contains('new-data')));
+    expect(find.text('new-data'), findsNothing);
   });
 
   testWidgets('cancel re-arms compact and a confirmed request is sent exactly once', (tester) async {
     await open(tester);
-    await views.actionPick(l.agentControlCompact);
+    await tester.tap(find.text(l.agentControlCompact));
+    await pumpFrames(tester);
     await tester.tap(find.text(l.commonCancel));
     await pumpFrames(tester);
     expect(chat.compacts, isEmpty);
-    await views.actionPick(l.agentControlCompact);
+    await tester.tap(find.text(l.agentControlCompact));
+    await pumpFrames(tester);
     await tester.tap(find.text(l.agentControlCompactConfirm));
     await pumpFrames(tester);
     expect(chat.compacts, [1]);
@@ -183,9 +175,10 @@ void main() {
   });
 
   for (final change in ['host round trip', 'disconnect', 'capability removed']) {
-    testWidgets('native compact confirmation is fenced after $change', (tester) async {
+    testWidgets('compact confirmation is fenced after $change', (tester) async {
       await open(tester);
-      await views.actionPick(l.agentControlCompact);
+      await tester.tap(find.text(l.agentControlCompact));
+      await pumpFrames(tester);
       switch (change) {
         case 'host round trip':
           host.select(const HostRef.ssh('other'));
@@ -201,13 +194,4 @@ void main() {
       expect(find.byType(AgentUsageBody), findsOneWidget);
     });
   }
-
-  testWidgets('a failed native render can retry without a Flutter fallback', (tester) async {
-    await open(tester, fail: true);
-    expect(find.byType(UsageBar), findsNothing);
-    views.failAction = false;
-    await tester.tap(find.byKey(const ValueKey('native-action-retry')));
-    await pumpFrames(tester);
-    expect(views.action.toString(), contains('68K / 200K'));
-  });
 }
