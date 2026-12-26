@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -28,11 +29,13 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOption
 
 object AgentControlTags {
     const val Open = "agent-controls"
+    const val Mode = "agent-controls-mode"
     const val Dialog = "agent-controls-dialog"
     fun model(id: String) = "agent-model-$id"
     fun effort(id: String?) = "agent-effort-${id ?: "default"}"
@@ -62,47 +65,46 @@ internal fun agentModeHint(strings: L10n, backend: String, mode: String): String
     }
 }
 
-/** The current model, effort and mode, opening the dialog that changes them. */
+internal val AgentChat.hasModelPicker: Boolean
+    get() = capabilities.models.isNotEmpty() || capabilities.efforts.isNotEmpty()
+
+internal val AgentChat.showsMode: Boolean
+    get() = capabilities.modes.isNotEmpty() || isBypassMode(capabilities.mode)
+
+/** Model and mode have separate entry points. Both use the same verified readback and risk prompt. */
 @Composable
-internal fun AgentControlsBar(chat: AgentChat, strings: L10n, actions: AgentControlActions) {
+internal fun AgentControlChip(chat: AgentChat, strings: L10n, mode: Boolean, onOpen: () -> Unit) {
     val capabilities = chat.capabilities
-    if (capabilities.models.isEmpty() && capabilities.efforts.isEmpty() && capabilities.modes.isEmpty()) return
-    var open by remember { mutableStateOf(false) }
-    val connected = chat.connection == AgentConnection.Connected
+    if (mode && !chat.showsMode || !mode && !chat.hasModelPicker) return
 
     fun label(options: List<AgentOption>, id: String?) = id?.let { options.firstOrNull { it.id == id }?.label ?: id }
-    val summary = listOfNotNull(
+    val summary = if (mode) label(capabilities.modes, capabilities.mode) ?: strings.commonDefault else listOfNotNull(
         label(capabilities.models, capabilities.model),
         label(capabilities.efforts, capabilities.effort),
-        label(capabilities.modes, capabilities.mode),
     ).joinToString(" · ").ifEmpty { strings.agentControlModel }
-
+    val tag = if (mode && chat.hasModelPicker) AgentControlTags.Mode else AgentControlTags.Open
+    val color = if (mode && isBypassMode(capabilities.mode)) MaterialTheme.colorScheme.error
+        else MaterialTheme.colorScheme.onSurfaceVariant
     TextButton(
-        onClick = {
-            open = true
-            // Another client may have switched since this was read.
-            actions.onRefresh()
-        },
-        modifier = Modifier.padding(horizontal = 8.dp).testTag(AgentControlTags.Open),
-        enabled = connected,
+        onClick = onOpen,
+        modifier = Modifier.testTag(tag),
+        enabled = chat.connection == AgentConnection.Connected && (!mode || capabilities.modes.isNotEmpty()),
+        contentPadding = PaddingValues(horizontal = 8.dp),
     ) {
+        if (mode) ChatGlyph(0xe083, size = 16, color = color)
         Text(
             summary,
-            // A mode that no longer asks stays visibly marked.
-            color = if (isBypassMode(capabilities.mode)) {
-                MaterialTheme.colorScheme.error
-            } else {
-                MaterialTheme.colorScheme.primary
-            },
+            modifier = Modifier.weight(1f, fill = false).padding(horizontal = 4.dp),
+            color = color,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        ChatGlyph(0xe007, size = 14, color = color)
     }
-    if (open && connected) ControlsDialog(chat, strings, actions) { open = false }
 }
 
 @Composable
-private fun ControlsDialog(chat: AgentChat, strings: L10n, actions: AgentControlActions, onClose: () -> Unit) {
+internal fun ControlsDialog(chat: AgentChat, strings: L10n, actions: AgentControlActions, onClose: () -> Unit) {
     val capabilities = chat.capabilities
     val enabled = !chat.configuring && !chat.sending
     var risky by remember { mutableStateOf<String?>(null) }

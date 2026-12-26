@@ -4,23 +4,31 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerTags
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentSuggestExplainPrompt
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAllowOnce
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSubmit
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonWaitingApproval
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.riskFullAccessAction
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOption
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionCapabilities
+import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -107,6 +115,7 @@ class AgentScreenTest {
                 ),
             ),
         )
+        compose.onNodeWithText(strings.commonWaitingApproval).assertExists()
         compose.onNodeWithText(strings.chatAllowOnce).performScrollTo().performClick()
         compose.onNodeWithText(strings.chatSubmit).assertIsNotEnabled()
         compose.onNodeWithText("A").performScrollTo().performClick()
@@ -143,5 +152,67 @@ class AgentScreenTest {
         compose.runOnIdle { state = state.copy(chat = state.chat!!.copy(acceptedCount = 1)) }
         compose.onNodeWithText("hello").assertDoesNotExist()
         assertEquals(listOf("send:hello"), recorded())
+    }
+
+    @Test fun welcomeCardsFillAndFocusTheEditorWithoutSending() {
+        show(AgentUiState(chat = chat()))
+        compose.onNodeWithTag("chat-suggest-0").performScrollTo().performClick()
+        compose.onNodeWithTag(ChatComposerTags.Field).assertIsFocused().assertTextContains(strings.agentSuggestExplainPrompt)
+        assertEquals(emptyList<String>(), recorded())
+    }
+
+    @Test fun openingSavedHistoryDoesNotOfferNewChatSuggestions() {
+        show(AgentUiState(chat = chat().copy(connection = AgentConnection.Opening, sessionId = "s1")))
+        compose.onNodeWithTag("chat-suggest-0").assertDoesNotExist()
+        compose.runOnIdle { state = state.copy(chat = chat().copy(cwd = "/work/project")) }
+        compose.onNodeWithTag("chat-title-pill").performClick()
+        compose.onNodeWithTag(AgentTags.Details).assertExists()
+        compose.onNodeWithText("/work/project").assertExists()
+    }
+
+    @Test fun failedHistoryReadsOfferTheSameBackendAgain() {
+        show(AgentUiState(history = AgentHistory("claude", loading = false, failed = true)))
+        compose.onNodeWithTag(AgentActivityTags.Retry).performClick()
+        assertEquals(listOf("history:claude"), recorded())
+    }
+
+    @Test fun aQuoteTravelsWithOneSendAndOnlyClearsOnAcceptance() {
+        val log = AgentTimelineSnapshot(items = listOf(AssistantChatItem("a1", "first\n\nlast", "", seq = 1)))
+        show(AgentUiState(chat = chat(log)))
+        compose.onNodeWithTag("chat_item-a1-more").performClick()
+        compose.onNodeWithTag("chat_item-a1-quote").performClick()
+        compose.onNodeWithTag(ChatComposerTags.Quote).assertExists()
+        compose.onNodeWithTag(ChatComposerTags.Field).performTextInput("explain")
+        compose.onNodeWithTag(ChatComposerTags.Primary).performClick()
+        assertEquals(listOf("send:> first\n>\n> last\n\nexplain"), recorded())
+        compose.onNodeWithTag(ChatComposerTags.Quote).assertExists()
+        compose.onNodeWithTag(ChatComposerTags.Field).performTextInput(" more")
+        compose.runOnIdle { state = state.copy(chat = state.chat!!.copy(acceptedCount = 1)) }
+        compose.onNodeWithTag(ChatComposerTags.Quote).assertDoesNotExist()
+        compose.onNodeWithTag(ChatComposerTags.Field).assertTextContains("explain more")
+    }
+
+    @Test fun changingVisitsDropsTheQuoteEvenWhenTheSessionIdIsReused() {
+        val log = AgentTimelineSnapshot(items = listOf(AssistantChatItem("a1", "quote", "", seq = 1)))
+        show(AgentUiState(chat = chat(log)))
+        compose.onNodeWithTag("chat_item-a1-more").performClick()
+        compose.onNodeWithTag("chat_item-a1-quote").performClick()
+        compose.onNodeWithTag(ChatComposerTags.Quote).assertExists()
+        compose.runOnIdle { state = state.copy(chat = chat(log)) }
+        compose.onNodeWithTag(ChatComposerTags.Quote).assertDoesNotExist()
+    }
+
+    @Test fun readingOlderAgentMessagesOffersTheSharedJumpAndDoesNotFollowAnAppend() {
+        fun line(i: Int) = UserChatItem(seq = i, time = 0, text = "line $i", images = emptyList(), files = emptyList())
+        val log = AgentTimelineSnapshot(items = (1..40).map(::line))
+        show(AgentUiState(chat = chat(log)))
+        compose.onNodeWithText("line 40").assertIsDisplayed()
+        compose.onNodeWithTag("chat_timeline").performScrollToIndex(0)
+        compose.onNodeWithTag("chat-jump-to-bottom").assertIsDisplayed()
+        compose.runOnIdle { state = state.copy(chat = state.chat!!.copy(timeline = log.copy(items = log.items + line(41)))) }
+        compose.onNodeWithText("line 1").assertIsDisplayed()
+        compose.onNodeWithTag("chat-jump-to-bottom").performClick()
+        compose.onNodeWithText("line 41").assertIsDisplayed()
+        compose.onNodeWithTag("chat-jump-to-bottom").assertDoesNotExist()
     }
 }

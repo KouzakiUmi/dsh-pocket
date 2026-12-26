@@ -19,6 +19,30 @@ class AgentTimelineTest {
     private fun apply(vararg events: String) =
         timeline.apply(events.map { Json.parseToJsonElement(it).jsonObject })
 
+    @Test fun onlyOneOrdinaryQuestionCanBeAnsweredInTheComposer() {
+        fun prompt(id: String = "q", extra: String = "") =
+            """{"type":"question.request","request":{"requestId":"$id","questions":[{"question":"Which?"$extra}]}}"""
+        apply(prompt())
+        assertEquals("q", timeline.snapshot().composerQuestion?.requestId)
+        apply(prompt("second"))
+        assertEquals(null, timeline.snapshot().composerQuestion)
+        apply("""{"type":"question.settled","requestId":"second"}""",
+            """{"type":"permission.request","request":{"requestId":"r","toolName":"shell"}}""")
+        assertEquals(null, timeline.snapshot().composerQuestion)
+        for (extra in listOf(
+            ""","purpose":"auth"""",
+            ""","secret":true""",
+            ""","link":"https://example.com"""",
+            ""","intent":{"kind":"plan-review"}""",
+            ""","hideCustomInput":true""",
+            """},{"question":"Another?"""",
+        )) {
+            timeline.reset()
+            apply(prompt(extra = extra))
+            assertEquals(extra, null, timeline.snapshot().composerQuestion)
+        }
+    }
+
     @Test fun deltasBecomeOneReplyThatTheFinalMessageReplaces() {
         apply(
             """{"type":"user.message","id":"m1","text":"hi"}""",
