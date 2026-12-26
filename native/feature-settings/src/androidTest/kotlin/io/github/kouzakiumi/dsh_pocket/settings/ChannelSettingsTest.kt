@@ -279,8 +279,9 @@ class ChannelSettingsTest {
 
         await("channel-delete-c1")
         compose.onNodeWithTag("channel-delete-c1")
-            .assert(hasClickAction().not())
-            .performClick()
+            .assertIsNotEnabled()
+            .performTouchInput { click() }
+        compose.waitForIdle()
         compose.onNodeWithText(strings.modelChannelsDshHint, substring = true).assertExists()
         compose.onNodeWithText(strings.channelInUse, substring = true).assertExists()
         assertTrue(
