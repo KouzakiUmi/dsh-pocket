@@ -37,6 +37,7 @@ val prepareGuestAssets by tasks.registering(Sync::class) {
         include("bin/**", "lib/**", "package.json", "LICENSE")
         into("agent-host")
     }
+    from("../../site/share") { include("viewer.html", "viewer.css", "viewer.js") }
     into(guestAssets)
 }
 val hostVersion = providers.fileContents(layout.projectDirectory.file("../../app/pubspec.yaml")).asText

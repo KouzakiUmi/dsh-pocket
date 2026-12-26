@@ -47,4 +47,7 @@ tasks.withType<Test>().configureEach {
     val fixtures = file("../../app/test/features/fixtures")
     inputs.files(fileTree(fixtures) { include("preset_*.yaml") })
     systemProperty("preset.fixtures", fixtures.absolutePath)
+    val forum = file("../../app/test/forum/fixtures")
+    inputs.dir(forum)
+    systemProperty("forum.fixtures", forum.absolutePath)
 }

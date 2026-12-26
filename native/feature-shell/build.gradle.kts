@@ -53,6 +53,7 @@ dependencies {
     implementation(libs.coroutines)
     implementation(libs.coil.compose)
     implementation(libs.coil.gif)
+    implementation(libs.okhttp)
     testImplementation(libs.junit)
     testImplementation(libs.json)
     testImplementation(libs.mockwebserver)

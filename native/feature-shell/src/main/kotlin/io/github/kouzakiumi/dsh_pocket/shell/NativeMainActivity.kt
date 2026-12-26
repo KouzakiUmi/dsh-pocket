@@ -114,6 +114,7 @@ internal class ShellModel(app: Application, private val saved: SavedStateHandle)
     }
     val device = (app as? StandaloneChatHost)?.deviceSettings
     private val store = FlutterSharedPrefsStore(app)
+    val updates = PocketUpdates(app, store, viewModelScope)
     private val prefs = AppearancePrefs(store)
     private val choices = ShellPreferences(store, device)
     private fun snapshot(): ShellConfiguration {
@@ -172,6 +173,8 @@ internal class ShellModel(app: Application, private val saved: SavedStateHandle)
     fun preview(mode: Mode) {
         saved["preview"] = mode.wireValue
     }
+
+    override fun onCleared() = updates.cancel()
 }
 
 @Composable

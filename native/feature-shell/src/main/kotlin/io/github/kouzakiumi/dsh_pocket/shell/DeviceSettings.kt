@@ -221,6 +221,7 @@ internal fun DeviceSettingsPage(
                     DshSettingsRow(strings.hubSettingsLicenses, onClick = { navigate(ShellPage.Licenses) })
                     DshSettingsRow(strings.hubPrivacy, onClick = { navigate(ShellPage.Privacy) })
                 }
+                UpdateRows(model.updates, strings)
             }
             ShellPage.Licenses -> item { Licenses(license, strings) { license = it } }
             else -> Unit
