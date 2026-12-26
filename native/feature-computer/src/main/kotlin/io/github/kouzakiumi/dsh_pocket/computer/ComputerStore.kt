@@ -174,3 +174,6 @@ internal class ComputerStore(private val prefs: PrefsStore, secure: SecretStore)
         private val identityLock = Mutex()
     }
 }
+
+/** Safe preflight for the shell's intent router. Parsing never contacts a peer or persists the link. */
+fun isComputerPairOffer(text: String): Boolean = ComputerOffer.parse(text) != null
