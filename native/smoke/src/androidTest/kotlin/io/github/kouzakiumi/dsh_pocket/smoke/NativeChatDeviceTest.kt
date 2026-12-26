@@ -7,7 +7,6 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import io.github.kouzakiumi.dsh_pocket.shell.NativeMainActivity
 import java.net.InetAddress
 import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -28,6 +27,13 @@ class NativeChatDeviceTest {
     private fun node(tag: String): SemanticsNodeInteraction {
         compose.waitUntil(15_000) { compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
         return compose.onNodeWithTag(tag)
+    }
+
+    // A blocking poll stops Compose frames, so effects that send what we wait for never run.
+    // waitUntil keeps driving them until the queue has something.
+    private fun <T> take(queue: LinkedBlockingQueue<T>): T {
+        compose.waitUntil(10_000) { queue.isNotEmpty() }
+        return checkNotNull(queue.poll())
     }
 
     private val prompts = LinkedBlockingQueue<JSONObject>()
@@ -172,7 +178,7 @@ class NativeChatDeviceTest {
     }
 
     private fun assertDecision(connection: Int, event: String, value: String) {
-        val args = checkNotNull(decisions.poll(10, TimeUnit.SECONDS))
+        val args = take(decisions)
         assertEquals("device-test-$connection", args.getString("clientId"))
         assertEquals(event, args.getString("eventId"))
         assertEquals("result", args.getJSONObject("outcome").getString("kind"))
@@ -185,7 +191,7 @@ class NativeChatDeviceTest {
             compose.onAllNodes(hasTestTag("composer-primary") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
         }
         node("composer-primary").performClick()
-        val sent = checkNotNull(prompts.poll(10, TimeUnit.SECONDS))
+        val sent = take(prompts)
         assertEquals("main", sent.getString("sessionId"))
         assertTrue(sent.getString("requestId").isNotBlank())
         assertEquals("hello fixture", sent.getJSONArray("content").getJSONObject(0).getString("text"))
@@ -194,7 +200,7 @@ class NativeChatDeviceTest {
         }
 
         // Drive the real shell through the existing session socket, including card disposal.
-        val (socket, streamId) = checkNotNull(eventStreams.poll(10, TimeUnit.SECONDS))
+        val (socket, streamId) = take(eventStreams)
         fun event(value: JSONObject, target: String = streamId) {
             assertTrue(socket.send(JSONObject().put("type", "item").put("streamId", target)
                 .put("value", value).toString()))
@@ -206,13 +212,13 @@ class NativeChatDeviceTest {
                 .put("wait", JSONObject().put("timed", true).put("callId", "tool"))))
         node("chat_request_question_countdown").assertExists()
         compose.onNodeWithTag("chat_request_question_pause").assertDoesNotExist()
-        val claim = checkNotNull(claims.poll(10, TimeUnit.SECONDS))
+        val claim = take(claims)
         val args = claim.getJSONObject("payload").getJSONObject("args")
         assertEquals("main", args.getString("agentId"))
         assertEquals("tool", args.getString("callId"))
         // Host continuation replaces the live card. A declined late reply must be visible
         // and leave the selected option available for a deliberate retry.
-        val control = checkNotNull(controlStreams.poll(10, TimeUnit.SECONDS))
+        val control = take(controlStreams)
         val question = JSONObject().put("id", "q").put("question", "Which file?")
             .put("options", JSONArray().put(JSONObject().put("label", "README")))
         val continued = JSONObject().put("callId", "tool").put("state", "continued")
@@ -229,7 +235,7 @@ class NativeChatDeviceTest {
         node("chat_question_0_option_0").performScrollTo().performClick()
         compose.onNodeWithTag("chat-status-banner").assertDoesNotExist()
         node("chat_continued_question_submit").performScrollTo().assertIsEnabled().performClick()
-        val reply = checkNotNull(replies.poll(10, TimeUnit.SECONDS))
+        val reply = take(replies)
         assertEquals("tool", reply.getString("callId"))
         assertEquals("README", reply.getJSONObject("answer").getJSONArray("answers")
             .getJSONObject(0).getJSONArray("selected").getString(0))
@@ -244,7 +250,7 @@ class NativeChatDeviceTest {
         expectedConnections = 2,
         refuseFirstDecision = true,
     ) {
-        val original = checkNotNull(eventStreams.poll(10, TimeUnit.SECONDS))
+        val original = take(eventStreams)
         enableAutoApprove()
         sendApproval(original, "refused", "echo refused")
         assertDecision(1, "refused", "allowed-once")
@@ -258,7 +264,7 @@ class NativeChatDeviceTest {
 
         compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
         compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-        val resumed = checkNotNull(eventStreams.poll(10, TimeUnit.SECONDS))
+        val resumed = take(eventStreams)
         node("chat-auto-approve").assertIsOn()
         sendApproval(resumed, "refused", "echo refused")
         sendApproval(resumed, "fresh", "echo fresh")
@@ -280,7 +286,7 @@ class NativeChatDeviceTest {
 
     @Test fun timedQuestionStaysManualWithAutoApproveOnAndDisablingAutoApproveRequiresManualApproval() =
         withMainChat(expectedConnections = 1, refuseFirstDecision = false) {
-            val stream = checkNotNull(eventStreams.poll(10, TimeUnit.SECONDS))
+            val stream = take(eventStreams)
             enableAutoApprove()
 
             val timedQuestion = JSONObject().put("type", "waterfall")
@@ -300,7 +306,7 @@ class NativeChatDeviceTest {
 
             node("chat_request_question_countdown").assertExists()
             compose.onNodeWithTag("chat_request_question_pause").assertDoesNotExist()
-            val claim = checkNotNull(claims.poll(10, TimeUnit.SECONDS))
+            val claim = take(claims)
             val claimArgs = claim.getJSONObject("payload").getJSONObject("args")
             assertEquals("main", claimArgs.getString("agentId"))
             assertEquals("wait-under-grant", claimArgs.getString("callId"))
@@ -309,7 +315,7 @@ class NativeChatDeviceTest {
 
             node("chat_question_0_option_0").performScrollTo().performClick()
             node("chat_request_question_submit").performScrollTo().assertIsEnabled().performClick()
-            val answerArgs = checkNotNull(decisions.poll(10, TimeUnit.SECONDS))
+            val answerArgs = take(decisions)
             assertEquals("device-test-1", answerArgs.getString("clientId"))
             assertEquals("timed-under-grant", answerArgs.getString("eventId"))
             val answerOutcome = answerArgs.getJSONObject("outcome")
