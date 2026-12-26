@@ -19,6 +19,41 @@ class AgentTimelineTest {
     private fun apply(vararg events: String) =
         timeline.apply(events.map { Json.parseToJsonElement(it).jsonObject })
 
+    @Test fun teamProjectsDirectContinuableMembersAndPreservesLegacyRosterPhases() {
+        fun parse(raw: String) = checkNotNull(teamBoard("root", Json.parseToJsonElement(raw).jsonObject))
+        val board = parse("""{"agentTeam":{"enabled":true,"tasks":[
+            {"id":"one","status":"pending","blockedBy":["other"],"writeScopeWarnings":["src"]},
+            {"id":"removed","status":"deleted"}]},
+            "subagentCatalog":[{"id":"child","name":"reviewer","mode":"continuable"},
+            {"id":"child","mode":"continuable"},{"id":"one","mode":"one-shot"},{"id":"ext","mode":"external"}]}""")
+        assertEquals(listOf("root", "child"), board.members.map { it.id })
+        assertEquals("reviewer", board.members.last().name)
+        assertEquals(listOf("other"), board.tasks.single().dependencies)
+        assertEquals(listOf("src"), board.tasks.single().warnings)
+        val legacy = parse("""{"agentTeam":{"members":[{"id":"old","phase":"failed"}]},
+            "subagentCatalog":[{"id":"new","mode":"continuable"}]}""")
+        assertEquals("failed", legacy.members.single().phase)
+        val request = teamInboxPayload(board.lead, board.members.last()).getValue("args").jsonObject.getValue("request").jsonObject
+        assertFalse(request.containsKey("assistantStream"))
+        assertEquals("root", request.getValue("address").jsonObject.text("parentSessionId"))
+        assertEquals("child", request.getValue("address").jsonObject.text("childSessionId"))
+    }
+
+    @Test fun teamInboxRejectsTheWrongParentAndFiltersOrdinaryPrompts() {
+        val frame = Json.parseToJsonElement("""{"type":"snapshot","header":{"id":"child","origin":"subagent","parentSession":"root"},
+            "records":[{"event":{"seq":1,"type":"user/message","data":{"role":"user","source":{"kind":"user"},
+            "content":[{"type":"text","text":"private"}]}}},
+            {"event":{"seq":2,"type":"user/message","data":{"role":"user","source":{"kind":"agent-message"},
+            "content":[{"type":"text","text":"not a team message"}]}}},
+            {"event":{"seq":3,"type":"user/message","time":42,"data":{"role":"user",
+            "source":{"kind":"agent-message","senderSessionId":"root"},
+            "content":[{"type":"text","text":"Team message from lead:"},{"type":"text","text":"review"}]}}}]}""").jsonObject
+        assertTrue(runCatching { teamSnapshot("other", "child", frame) }.isFailure)
+        assertTrue(runCatching { teamSnapshot("root", "other", frame) }.isFailure)
+        assertEquals(TeamMessage("child", "root", "lead", 42, "review"),
+            teamMessages(teamSnapshot("root", "child", frame)).single())
+    }
+
     @Test fun onlyOneOrdinaryQuestionCanBeAnsweredInTheComposer() {
         fun prompt(id: String = "q", extra: String = "") =
             """{"type":"question.request","request":{"requestId":"$id","questions":[{"question":"Which?"$extra}]}}"""
