@@ -22,6 +22,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.phoneui.title as phoneTitle
 import io.github.kouzakiumi.dsh_pocket.settings.ForumSettings
 import io.github.kouzakiumi.dsh_pocket.settings.WallpaperSettings
+import io.github.kouzakiumi.dsh_pocket.shell.NativeSettingsSearchIndex.Companion.normalizeQuery
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -163,6 +164,34 @@ internal fun DeviceSettingsPage(
         if (license == null) back() else license = null
     }
     BackHandler(enabled = license != null, onBack = ::leave)
+    val matches = if (page != ShellPage.Search) emptyList() else {
+        val pages = remember(hasEngine, device, options.simple, model.launcherIcons) {
+            ShellPage.entries.filter { entry ->
+                entry != ShellPage.Search && entry != ShellPage.Settings && (hasEngine || entry != ShellPage.Engine) &&
+                    (!options.simple || entry != ShellPage.Forum) &&
+                    (model.launcherIcons != null || entry != ShellPage.Launcher) &&
+                    (device != null || (entry != ShellPage.Background && entry != ShellPage.Diagnostics &&
+                        entry != ShellPage.Account && entry.phone == null))
+            }
+        }
+        if (search.isBlank()) pages else {
+            val index = remember(pages, strings) {
+                NativeSettingsSearchIndex(pages.map { target ->
+                    val words = L10nLocale.entries.map { locale ->
+                        val labels = L10n.of(locale)
+                        NativeSettingsSearchIndex.Words(
+                            normalizeQuery(target.title(labels)), normalizeQuery(target.name),
+                            target.keywords(labels).split(',', '，', '、').mapNotNull { keyword ->
+                                keyword.trim().takeIf(String::isNotEmpty)?.let { NativeSettingsSearchIndex.Synonym(it) }
+                            },
+                        )
+                    }
+                    NativeSettingsSearchIndex.Entry(target.name, target.title(strings), words)
+                })
+            }
+            index.search(search).map { ShellPage.valueOf(it.id) }
+        }
+    }
     DshSettingsScaffold(
         title = license ?: page.title(strings), onNavigateBack = ::leave, backContentDescription = strings.commonBack,
         modifier = Modifier.testTag("page-${page.name}"),
@@ -174,20 +203,19 @@ internal fun DeviceSettingsPage(
         when (page) {
             ShellPage.Search -> {
                 item {
-                    OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth().padding(16.dp).testTag("settings-query"),
+                    OutlinedTextField(search, { search = it.take(160) }, Modifier.fillMaxWidth().padding(16.dp).testTag("settings-query"),
                         singleLine = true, label = { Text(strings.searchSettingsHint) })
                 }
-                val matches = ShellPage.entries.filter { entry ->
-                    entry != ShellPage.Search && entry != ShellPage.Settings && (hasEngine || entry != ShellPage.Engine) &&
-                        (!options.simple || entry != ShellPage.Forum) &&
-                        (model.launcherIcons != null || entry != ShellPage.Launcher) &&
-                        (device != null || (entry != ShellPage.Background && entry != ShellPage.Diagnostics &&
-                            entry != ShellPage.Account && entry.phone == null)) &&
-                        (entry.title(strings) + " " + entry.keywords(strings)).contains(search.trim(), ignoreCase = true)
+                if (search.isBlank()) items(options.recentSearches) { recent ->
+                    DshSettingsRow(recent, showChevron = false, onClick = { search = recent })
                 }
                 if (matches.isEmpty()) item { Text(strings.searchNoResults, Modifier.padding(16.dp)) }
                 items(matches, key = { it.name }) { result ->
-                    DshSettingsRow(result.title(strings), Modifier.testTag("result-${result.name}"), onClick = { navigate(result) })
+                    DshSettingsRow(result.title(strings), Modifier.testTag("result-${result.name}"), onClick = {
+                        val query = search
+                        if (query.isNotBlank()) model.change { rememberSearch(query) }
+                        navigate(result)
+                    })
                 }
             }
             ShellPage.Interface -> item {

@@ -1,6 +1,6 @@
-package io.github.kouzakiumi.dsh_pocket.nativeui
+package io.github.kouzakiumi.dsh_pocket.shell
 
-data class NativeSettingsHit(
+internal data class NativeSettingsHit(
     val id: String,
     val title: String,
     val detail: String,
@@ -10,55 +10,20 @@ data class NativeSettingsHit(
     val score: Int,
 )
 
-/** Local, deterministic equivalent of the Dart settings search index. */
-class NativeSettingsSearchIndex(entries: List<*>) {
-    private data class Synonym(val text: String, val normalized: String)
-    private data class Words(val title: String, val path: String, val synonyms: List<Synonym>)
-    private data class Entry(
+/** One catalog, ranked across the supported languages. The search input stays local. */
+internal class NativeSettingsSearchIndex(private val entries: List<Entry>) {
+    data class Synonym(val text: String, val normalized: String = normalizeQuery(text))
+    data class Words(val title: String, val path: String, val synonyms: List<Synonym>)
+    data class Entry(
         val id: String,
         val title: String,
-        val detail: String,
-        val feature: Boolean,
-        val enabled: Boolean,
-        val bonus: Int,
         val words: List<Words>,
+        val detail: String = "",
+        val feature: Boolean = false,
+        val enabled: Boolean = true,
+        val bonus: Int = 0,
     )
     private data class Match(val score: Int, val synonym: String?)
-
-    private val entries: List<Entry>
-
-    init {
-        val valid = ArrayList<Entry>(entries.size)
-        val ids = HashSet<String>(entries.size)
-        entry@ for (raw in entries) {
-            val map = raw as? Map<*, *> ?: continue
-            val id = (map["id"] as? String)?.takeIf { it.isNotBlank() } ?: continue
-            val title = map["title"] as? String ?: continue
-            val detail = map["detail"] as? String ?: continue
-            val feature = map["feature"] as? Boolean ?: continue
-            val enabled = map["enabled"] as? Boolean ?: continue
-            val bonus = map["bonus"] as? Int ?: continue
-            val rawWords = map["words"] as? List<*> ?: continue
-            val words = ArrayList<Words>(rawWords.size)
-            for (rawWord in rawWords) {
-                val word = rawWord as? Map<*, *> ?: continue@entry
-                val wordTitle = word["title"] as? String ?: continue@entry
-                val path = word["path"] as? String ?: continue@entry
-                val rawSynonyms = word["synonyms"] as? List<*> ?: continue@entry
-                val synonyms = ArrayList<Synonym>(rawSynonyms.size)
-                for (rawSynonym in rawSynonyms) {
-                    val synonym = rawSynonym as? Map<*, *> ?: continue@entry
-                    val text = synonym["text"] as? String ?: continue@entry
-                    val normalized = synonym["normalized"] as? String ?: continue@entry
-                    synonyms.add(Synonym(text, normalized))
-                }
-                words.add(Words(wordTitle, path, synonyms))
-            }
-            if (!ids.add(id)) continue
-            valid.add(Entry(id, title, detail, feature, enabled, bonus, words))
-        }
-        this.entries = valid
-    }
 
     fun search(query: String): List<NativeSettingsHit> {
         val q = normalizeQuery(query)
@@ -120,7 +85,7 @@ class NativeSettingsSearchIndex(entries: List<*>) {
             'ё' to 'е',
         )
 
-        private fun normalizeQuery(text: String): String {
+        fun normalizeQuery(text: String): String {
             val out = StringBuilder(text.length)
             var offset = 0
             while (offset < text.length) {

@@ -1,5 +1,6 @@
-package io.github.kouzakiumi.dsh_pocket.nativeui
+package io.github.kouzakiumi.dsh_pocket.shell
 
+import io.github.kouzakiumi.dsh_pocket.shell.NativeSettingsSearchIndex.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -7,35 +8,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NativeSettingsSearchIndexTest {
-    private fun synonym(text: String, normalized: String): Map<String, Any?> =
-        mapOf("text" to text, "normalized" to normalized)
+    private fun synonym(text: String, normalized: String) = Synonym(text, normalized)
 
-    private fun words(
-        title: String,
-        path: String = "",
-        synonyms: List<Map<String, Any?>> = emptyList(),
-    ): Map<String, Any?> = mapOf("title" to title, "path" to path, "synonyms" to synonyms)
+    private fun words(title: String, path: String = "", synonyms: List<Synonym> = emptyList()) =
+        Words(title, path, synonyms)
 
     private fun entry(
-        id: String,
-        title: String,
-        normalizedTitle: String,
-        detail: String = "$id detail",
-        feature: Boolean = false,
-        enabled: Boolean = true,
-        bonus: Int = 0,
-        path: String = "",
-        synonyms: List<Map<String, Any?>> = emptyList(),
-        extraWords: List<Map<String, Any?>> = emptyList(),
-    ): Map<String, Any?> = mapOf(
-        "id" to id,
-        "title" to title,
-        "detail" to detail,
-        "feature" to feature,
-        "enabled" to enabled,
-        "bonus" to bonus,
-        "words" to listOf(words(normalizedTitle, path, synonyms)) + extraWords,
-    )
+        id: String, title: String, normalizedTitle: String, detail: String = "$id detail",
+        feature: Boolean = false, enabled: Boolean = true, bonus: Int = 0, path: String = "",
+        synonyms: List<Synonym> = emptyList(), extraWords: List<Words> = emptyList(),
+    ) = Entry(id, title, listOf(words(normalizedTitle, path, synonyms)) + extraWords, detail, feature, enabled, bonus)
 
     @Test fun normalizesFullWidthDiacriticsWhitespaceAndCyrillic() {
         val spanish = entry(
@@ -117,24 +99,6 @@ class NativeSettingsSearchIndexTest {
         assertTrue(hits[1].feature)
         assertFalse(hits[1].enabled)
         assertEquals("feature detail", hits[1].detail)
-    }
-
-    @Test fun skipsMalformedEntriesAndKeepsTheFirstValidDuplicateId() {
-        val first = entry("dup", "First", "first")
-        val other = entry("other", "Other", "other")
-        val malformed = listOf(
-            null,
-            "not a map",
-            entry("bad-bonus", "Bad bonus", "badbonus").toMutableMap().apply { this["bonus"] = "1" },
-            entry("bad-words", "Bad words", "badwords").toMutableMap().apply { this["words"] = "bad" },
-            entry("bad-synonym", "Bad synonym", "badsynonym", synonyms = listOf(mapOf("text" to "bad", "normalized" to 1))),
-            entry("", "Blank id", "blankid"),
-            entry("dup", "Second", "second"),
-        )
-        val index = NativeSettingsSearchIndex(listOf(first) + malformed + listOf(other))
-        assertEquals(listOf("dup"), index.search("first").map { it.id })
-        assertTrue(index.search("second").isEmpty())
-        assertEquals(listOf("other"), index.search("other").map { it.id })
     }
 
     @Test fun returnsAtMostTwentyHitsWithoutReorderingEqualScores() {

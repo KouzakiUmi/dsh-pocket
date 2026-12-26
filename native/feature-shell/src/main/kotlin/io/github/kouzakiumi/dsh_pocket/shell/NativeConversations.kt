@@ -325,7 +325,7 @@ private fun HostDestinations(
                 }
             }
             WallpaperBackdrop(!options.animations, options.lightweight) { wallpaper ->
-                CompositionLocalProvider(LocalChatPreferences provides options.chat.copy(wallpaper = wallpaper)) {
+                CompositionLocalProvider(LocalChatPreferences provides options.chat.copy(wallpaper = wallpaper, visualReplies = options.visualReplies)) {
                     ChatListContent(
                         model = model, strings = strings, inbox = inbox,
                         onSettings = {
