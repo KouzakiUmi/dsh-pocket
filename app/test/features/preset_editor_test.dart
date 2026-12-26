@@ -3,13 +3,10 @@
 // removes the declaring bundle; goldens (light + dark). Regenerate with
 // `flutter test --update-goldens test/features/preset_editor_test.dart`.
 
-import 'dart:async';
 import 'dart:io';
 
 import 'package:dsh_app/runtime/runtime_state.dart';
-import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/connection_state.dart';
-import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/schedule_editor_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
@@ -17,7 +14,6 @@ import 'package:dsh_app/ui/features/agent_presets_page.dart';
 import 'package:dsh_app/ui/features/preset_editor/preset_editor_page.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
@@ -25,41 +21,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../chat/support/harness.dart';
 import '../plugins/support/fake_plugin_host.dart';
-import '../support/native_settings_view.dart';
-
-class _Host extends ActiveHostController {
-  @override
-  HostRef build() => HostRef.local;
-
-  void leave() => state = const HostRef.ssh('other');
-}
-
-class _PresetViews {
-  _PresetViews(this.tester) {
-    mockNativeSettingsView((channel, model) {
-      final key = (model['groups'] as List).first['id'] as String;
-      pages[key] = (channel, model);
-    });
-  }
-
-  final WidgetTester tester;
-  final pages = <String, (MethodChannel, Map)>{};
-  Map get editor => pages['identity']!.$2;
-  Iterable<Map> get rows => (editor['groups'] as List).cast<Map>().expand((g) => (g['rows'] as List).cast<Map>());
-  Map row(String id) => rows.singleWhere((r) => r['id'] == id);
-
-  Future<void> send(String id, {Object value = true, String page = 'identity', int? epoch, bool back = false}) async {
-    final (channel, model) = pages[page]!;
-    await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-      channel.name,
-      channel.codec.encodeMethodCall(
-        MethodCall(back ? 'back' : 'row', {'viewEpoch': epoch ?? model['viewEpoch'], 'id': id, 'value': value}),
-      ),
-      (_) {},
-    );
-    await pumpFrames(tester, 8);
-  }
-}
 
 String _fixture(String id) => File('test/features/fixtures/preset_$id.yaml').readAsStringSync();
 
@@ -308,170 +269,6 @@ void main() {
     expect(find.text('复制为新预设'), findsOneWidget);
     expect(find.text('编辑'), findsNothing);
     expect(find.text('删除'), findsNothing);
-  });
-
-  Future<_PresetViews> android(WidgetTester tester, {String action = 'new'}) async {
-    usePhoneView(tester);
-    final views = _PresetViews(tester);
-    await tester.pumpWidget(
-      testApp(
-        const AgentPresetsPage(),
-        overrides: [
-          ...overrides(),
-          activeHostProvider.overrideWith(_Host.new),
-          operatingSystemProvider.overrideWithValue('android'),
-        ],
-      ),
-    );
-    await pumpFrames(tester, 8);
-    if (action == 'new') {
-      await views.send('new', page: 'presets');
-    } else {
-      await views.send('preset-4', page: 'presets');
-      await views.send(action, page: 'actions');
-    }
-    expect(find.byType(PresetEditorPage), findsOneWidget);
-    expect(find.byType(TextField), findsNothing);
-    expect(views.row('name')['kind'], 'draft');
-    return views;
-  }
-
-  testWidgets('Android preset validates the generated ID and sends one explicit creator request', (tester) async {
-    final gate = Completer<Object?>();
-    carrier.handlers['agentPresets/select'] = (_) => gate.future;
-    final v = await android(tester);
-    expect(v.row('id')['followUntilEdited'], isTrue);
-    await v.send('save');
-    expect(v.editor['target'], 'name');
-    final epoch = v.editor['viewEpoch'];
-    await v.send('name', value: 'Review');
-    expect(v.row('id')['value'], 'review-2');
-    await v.send('id', value: 'review');
-    await v.send('save');
-    expect(v.row('id')['detail'], '这个标识已被使用');
-    await v.send('id', value: 'my-review');
-    await v.send('name', value: 'Code Review');
-    expect(v.row('id')['value'], 'my-review');
-    expect(v.row('id')['followUntilEdited'], isNull);
-    expect(v.editor['viewEpoch'], epoch);
-    await v.send('description', value: '只读审查');
-    await v.send('prompt', value: '只读检查\n说明问题');
-    await v.send('complete');
-    final web = v.rows.singleWhere((r) => r['title'] == '网页搜索与读取工具');
-    await v.send(web['id'] as String, value: false);
-    expect(v.row(web['id'] as String)['value'], isFalse);
-    expect(sessions.creates, 0);
-    await v.send('save');
-    expect(v.row('save')['enabled'], isFalse);
-    await v.send('name', value: 'late');
-    await v.send('save');
-    expect(sessions.creates, 1);
-    expect(carrier.argsOf('session/prompt'), isEmpty);
-    gate.complete('cordis');
-    await pumpFrames(tester, 10);
-    expect(carrier.argsOf('agentPresets/select').single, {'agentId': 'new-1', 'agentPreset': 'cordis'});
-    final text = sentText();
-    expect(text, contains('@local/dsh-preset-my-review'));
-    expect(text, contains('Code Review'));
-    expect(text, contains('只读审查'));
-    expect(text, contains(r'只读检查\n说明问题'));
-    expect(text, contains('complete: true'));
-    expect(text, contains("name: '@deepseek-ai/dsh-tool-web'\n            disabled: true"));
-    expect(find.byType(PresetEditorPage), findsNothing);
-  });
-
-  testWidgets('Android preset base selection cancels, applies the new persona and rejects old events', (tester) async {
-    final v = await android(tester);
-    await v.send('name', value: 'Helper');
-    final epoch = v.editor['viewEpoch'] as int;
-    await v.send('base');
-    await v.send('name', value: 'covered');
-    await v.send('', page: 'choices', back: true);
-    expect(v.row('base')['detail'], '标准模式');
-    await v.send('base');
-    await v.send('choice-2', page: 'choices');
-    expect(carrier.argsOf('agentPresets/read').last['agentPreset'], 'minimal');
-    expect(v.row('prompt')['value'], contains('helpful software engineer'));
-    expect(v.row('complete')['value'], isTrue);
-    await v.send('complete', value: false, epoch: epoch);
-    expect(v.row('complete')['value'], isTrue);
-    expect(v.row('name')['value'], 'Helper');
-    await v.send('', back: true);
-    expect(find.text('放弃修改？'), findsOneWidget);
-    await tester.tap(find.text('继续编辑'));
-    await pumpFrames(tester);
-    expect(v.row('name')['value'], 'Helper');
-    expect(sessions.creates, 0);
-  });
-
-  testWidgets('Android preset duplicate owns a fresh ID and keeps the source description', (tester) async {
-    final v = await android(tester, action: 'duplicate');
-    expect(v.row('id')['value'], 'review-copy');
-    expect(v.row('description')['value'], '只读审查改动');
-    expect(v.rows.any((row) => row['id'] == 'base'), isFalse);
-    expect(v.row('id')['enabled'], isTrue);
-    await v.send('id', value: 'copy-manual');
-    await v.send('name', value: 'Another copy');
-    expect(v.row('id')['value'], 'copy-manual');
-    expect(sessions.creates, 0);
-  });
-
-  testWidgets('Android preset edit locks identity and preserves the original bundle and order', (tester) async {
-    final v = await android(tester, action: 'edit');
-    expect(v.row('id')['enabled'], isFalse);
-    await v.send('id', value: 'wrong');
-    await v.send('name', value: '审查新版');
-    expect(v.row('id')['value'], 'review');
-    await v.send('save');
-    final text = sentText();
-    expect(text, contains('先移除组合包 `@local/dsh-preset-review`'));
-    expect(text, contains('        order: 10\n'));
-    expect(text, isNot(contains('dsh-preset-wrong')));
-    expect(carrier.argsOf('pluginManager/removeBundle'), isEmpty);
-  });
-
-  testWidgets('Android preset validates pasted text and cannot send after a host switch during selection', (
-    tester,
-  ) async {
-    final gate = Completer<Object?>();
-    carrier.handlers['agentPresets/select'] = (_) => gate.future;
-    final v = await android(tester);
-    await v.send('name', value: 'Helper');
-    await v.send('description', value: '字' * 121);
-    await v.send('save');
-    expect(v.editor['target'], 'description');
-    expect(sessions.creates, 0);
-    await v.send('description', value: '字' * 120);
-    await v.send('save');
-    expect(carrier.argsOf('agentPresets/select'), hasLength(1));
-    final container = ProviderScope.containerOf(tester.element(find.byType(PresetEditorPage)), listen: false);
-    (container.read(activeHostProvider.notifier) as _Host).leave();
-    gate.complete('cordis');
-    await pumpFrames(tester);
-    expect(carrier.argsOf('session/prompt'), isEmpty);
-    expect(container.read(currentSessionProvider), isNull);
-    expect(find.byType(PresetEditorPage), findsOneWidget);
-  });
-
-  testWidgets('Android preset rejects a mismatched document, retries and retires on host change', (tester) async {
-    carrier.handlers['agentPresets/read'] = (_) => {'agentPreset': 'other', 'content': _fixture('minimal')};
-    final v = await android(tester);
-    expect(v.row('retry')['enabled'], isTrue);
-    expect(v.row('save')['enabled'], isFalse);
-    expect(v.rows.any((row) => row['id'] == 'prompt'), isFalse);
-    carrier.handlers['agentPresets/read'] = (_) => {'agentPreset': 'standard', 'content': _fixture('standard')};
-    await v.send('retry');
-    expect(v.row('save')['enabled'], isTrue);
-    await v.send('name', value: 'Helper');
-    final container = ProviderScope.containerOf(tester.element(find.byType(PresetEditorPage)), listen: false);
-    await v.send('base');
-    (container.read(activeHostProvider.notifier) as _Host).leave();
-    await pumpFrames(tester);
-    await v.send('choice-2', page: 'choices');
-    expect(v.pages['state']!.$2.toString(), contains('retired'));
-    await v.send('save');
-    expect(sessions.creates, 0);
-    expect(carrier.argsOf('session/prompt'), isEmpty);
   });
 
   for (final brightness in Brightness.values) {

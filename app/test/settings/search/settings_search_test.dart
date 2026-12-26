@@ -4,8 +4,6 @@
 // nothing matched and not in 网页模式, what only Android has on HarmonyOS); and
 // the two ways in (the hub's capsule, ⚙ held down in the drawer).
 
-import 'dart:async';
-
 import 'package:dsh_app/l10n/gen/app_localizations_en.dart';
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/runtime/runtime_state.dart';
@@ -13,9 +11,7 @@ import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/ask_ai.dart';
 import 'package:dsh_app/state/compose_inbox.dart';
 import 'package:dsh_app/state/hosts_state.dart';
-import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
-import 'package:dsh_app/state/ui_mode_state.dart';
 import 'package:dsh_app/ui/features/feature_catalog.dart';
 import 'package:dsh_app/ui/settings/index/spot_anchor.dart';
 import 'package:dsh_app/ui/settings/index/spots.dart';
@@ -23,17 +19,13 @@ import 'package:dsh_app/ui/settings/search/settings_search.dart';
 import 'package:dsh_app/ui/settings/search/settings_search_page.dart';
 import 'package:dsh_app/ui/settings/settings_screen.dart';
 import 'package:dsh_app/ui/shell/sessions_drawer.dart' show IdentityBar;
-import 'package:dsh_app/ui/web/mode_home.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../chat/support/harness.dart' show FixedSession;
 import '../../phone/support.dart' show FixedActiveHost, FixedHosts;
-import '../../shell/golden_harness.dart';
 
 final _zh = lookupL10n(AppLocale.zhCN);
 final _en = lookupL10n(AppLocale.en);
@@ -282,111 +274,6 @@ void main() {
       expect(prefs.getStringList(RecentSearches.key), ['字号']);
     });
 
-    for (final (query, title, spot, name) in [
-      ('首', _zh.hubInterfaceHome, Spots.uiMode, 'ui_mode'),
-      ('精简', _zh.slimTitle, Spots.slimMode, 'slim_mode'),
-      ('表格', _zh.hubTableTint, Spots.tableTint, 'table_tint'),
-    ]) {
-      testWidgets('Android search reveals native $name and keeps the target on retry', (tester) async {
-        final messenger = tester.binding.defaultBinaryMessenger;
-        const target = 'dsh/native/settings_page';
-        const search = 'dsh/native/settings_search';
-        late MethodChannel searchChannel;
-        late Map catalog;
-        var attempts = 0;
-        late MethodChannel live;
-        late int epoch;
-        messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
-          if (call.method == 'resize') return call.arguments;
-          if (call.method != 'create') return null;
-          final args = call.arguments as Map;
-          final type = args['viewType'] as String;
-          expect(type, isIn([target, search]));
-          final channel = MethodChannel('$type/${args['id']}');
-          final fail = type == target && ++attempts == 1;
-          messenger.setMockMethodCallHandler(channel, (call) async {
-            if (fail) throw PlatformException(code: 'render_failed');
-            if (type == search && call.method == 'render') {
-              searchChannel = channel;
-              catalog = call.arguments as Map;
-            }
-            if (type == target && call.method == 'render') {
-              live = channel;
-              final page = call.arguments as Map;
-              expect(page['target'], spot.id);
-              final group = (page['groups'] as List).singleWhere((g) => g['spot'] == spot.id);
-              expect(group['id'], name);
-              epoch = group['panel']['viewEpoch'] as int;
-            }
-            return null;
-          });
-          addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-          return 900 + (args['id'] as int);
-        });
-        addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform_views, null));
-        usePhoneSurface(tester);
-        await tester.pumpWidget(
-          goldenApp(
-            home: ModeHome(native: const Scaffold(), web: (target) => Text('web ${target?.sessionId}')),
-            brightness: Brightness.light,
-            overrides: [
-              ..._overrides(),
-              operatingSystemProvider.overrideWithValue('android'),
-              currentSessionProvider.overrideWith(() => FixedSession('active')),
-            ],
-          ),
-        );
-        await tester.pumpAndSettle();
-        final navigator = tester.state<NavigatorState>(find.byType(Navigator));
-        unawaited(navigator.push(MaterialPageRoute<void>(builder: (_) => const SettingsSearchPage())));
-        await tester.pumpAndSettle();
-        expect(tester.widget<AndroidView>(find.byType(AndroidView)).viewType, search);
-        expect(find.byType(TextField), findsNothing);
-        final entries = catalog['entries'] as List;
-        expect(entries.map((e) => e['id']).toSet(), hasLength(entries.length));
-        final entry = entries.singleWhere((e) => e['id'] == 'spot:${spot.id}');
-        expect(entry['title'], title);
-        expect((entry['words'] as List).map((w) => w['title']), contains(normalizeQuery(title)));
-        Future<void> open(int revision, String id) async {
-          await messenger.handlePlatformMessage(
-            searchChannel.name,
-            searchChannel.codec.encodeMethodCall(MethodCall('open', {'id': id, 'query': query, 'viewEpoch': revision})),
-            (_) {},
-          );
-          await tester.pumpAndSettle();
-        }
-
-        await open(0, entry['id'] as String);
-        await open(catalog['viewEpoch'] as int, 'spot:unknown');
-        expect(attempts, 0);
-        await open(catalog['viewEpoch'] as int, entry['id'] as String);
-        expect((await SharedPreferences.getInstance()).getStringList(RecentSearches.key)?.first, query);
-        final retry = find.byKey(const ValueKey('native-settings-page-retry'));
-        expect(retry.hitTestable(), findsOneWidget);
-        await tester.tap(retry);
-        await tester.pumpAndSettle();
-        expect(attempts, 2);
-        final view = find.byType(AndroidView).hitTestable();
-        expect(tester.widget<AndroidView>(view).viewType, target);
-        expect(tester.widget<SpotFocus>(find.byType(SpotFocus)).target, spot.id);
-        if (spot == Spots.uiMode) {
-          Future<void> send(String method, Object args) async {
-            await messenger.handlePlatformMessage(
-              live.name,
-              live.codec.encodeMethodCall(MethodCall(method, args)),
-              (_) {},
-            );
-            await tester.pumpAndSettle();
-          }
-
-          await send('select', {'panel': name, 'viewEpoch': epoch, 'seq': 1, 'id': 'web'});
-          expect(navigator.canPop(), isFalse);
-          expect(find.text('web active'), findsOneWidget);
-          expect((await SharedPreferences.getInstance()).getString(UiModeController.key), 'web');
-        }
-      });
-    }
-
     testWidgets('recent searches show before typing and fill the field', (tester) async {
       SharedPreferences.setMockInitialValues({
         RecentSearches.key: ['保活', 'api key'],
@@ -457,54 +344,6 @@ void main() {
       expect(find.text(_zh.liveSettingsSwitch), findsNothing);
     });
 
-    testWidgets('Android search retries the native view and sends bilingual terms, suggestions and recents', (
-      tester,
-    ) async {
-      SharedPreferences.setMockInitialValues({
-        RecentSearches.key: ['字体'],
-      });
-      final messenger = tester.binding.defaultBinaryMessenger;
-      var attempts = 0;
-      late Map page;
-      messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
-        if (call.method == 'resize') return call.arguments;
-        if (call.method != 'create') return null;
-        final args = call.arguments as Map;
-        expect(args['viewType'], 'dsh/native/settings_search');
-        final channel = MethodChannel("dsh/native/settings_search/${args['id']}");
-        final fail = ++attempts == 1;
-        messenger.setMockMethodCallHandler(channel, (call) async {
-          if (fail) throw PlatformException(code: 'test');
-          page = call.arguments as Map;
-          return null;
-        });
-        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-        return 800 + attempts;
-      });
-      addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform_views, null));
-      await _pumpSearch(tester, overrides: [..._overrides(), operatingSystemProvider.overrideWithValue('android')]);
-      expect(find.byType(TextField), findsNothing);
-      await tester.tap(find.byKey(const ValueKey('native-settings-search-retry')));
-      await tester.pumpAndSettle();
-      expect(attempts, 2);
-      expect(page['recent'], ['字体']);
-      expect(page['suggestions'], SettingsSearchPage.suggestions(_zh));
-      expect(page['noResults'], _zh.searchNoResults);
-      expect(page['askTemplate'], contains('{query}'));
-      final entries = page['entries'] as List;
-      final words = [
-        for (final e in entries)
-          for (final w in e['words'] as List) ...[
-            w['title'],
-            w['path'],
-            for (final synonym in w['synonyms'] as List) synonym['normalized'],
-          ],
-      ];
-      for (final q in ['悬浮窗', '手机操控', '无障碍', 'phone control', '电池优化']) {
-        expect(words.any((w) => (w as String).contains(normalizeQuery(q))), isTrue, reason: q);
-      }
-      expect(words.any((w) => (w as String).contains(normalizeQuery('怎么把对话导出成 PDF'))), isFalse);
-    });
   });
 
   group('ways in', () {

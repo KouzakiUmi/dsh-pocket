@@ -12,7 +12,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
-import '../../state/android_features.dart';
 import '../../state/engine_settings_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/media_generation.dart';
@@ -27,7 +26,6 @@ import '../plugins/plugins_screen.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import 'media/media_settings_home.dart';
-import 'media/native_media_settings_page.dart';
 
 class MediaSettingsPage extends ConsumerWidget {
   const MediaSettingsPage({super.key});
@@ -35,7 +33,6 @@ class MediaSettingsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
-    final android = ref.watch(operatingSystemProvider) == 'android';
     final namespaces = ref.watch(engineSettingsProvider.select((s) => s.value?.namespaces));
     final ns =
         (namespaces == null ? null : mediaNamespacesOf(namespaces).firstOrNull) ??
@@ -48,9 +45,7 @@ class MediaSettingsPage extends ConsumerWidget {
     if (namespaces == null && plugin == MediaPluginState.ready) {
       return MediaSettingsHomePage(ns: mediaSettingsNamespaces.first);
     }
-    return android
-        ? const NativeMediaInstallPage()
-        : AppPage.list(title: l10n.mediaSettingsTitle, children: const [SizedBox(height: 48), MediaInstallPrompt()]);
+    return AppPage.list(title: l10n.mediaSettingsTitle, children: const [SizedBox(height: 48), MediaInstallPrompt()]);
   }
 }
 
@@ -64,7 +59,7 @@ bool mediaInstallRefused(WidgetRef ref) =>
         false);
 
 /// Installs the official market's media plugin or opens the right management sheet,
-/// keeping host, client, and route ownership guards identical on Flutter and Android.
+/// retaining the host, client and route that opened it.
 Future<void> installMediaPluginFromPrompt(
   BuildContext context,
   WidgetRef ref,

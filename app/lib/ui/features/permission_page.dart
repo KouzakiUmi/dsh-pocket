@@ -15,9 +15,6 @@ import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../runtime/runtime_state.dart';
 import '../../state/android_features.dart';
-import '../../state/ask_ai.dart' show askAiAvailableProvider;
-import '../settings/native_settings_page.dart';
-import '../settings/native_offline_row.dart';
 import '../../state/connection_state.dart';
 import '../../state/engine_settings_state.dart' show describeSettingsError;
 import '../../state/features_state.dart';
@@ -27,7 +24,6 @@ import '../../runtime/runtime_bridge.dart';
 import '../../state/engine_control.dart';
 import '../../state/hosts_state.dart';
 import '../../state/phone_state.dart';
-import '../common/ask_ai.dart';
 import '../common/list_page_row.dart';
 import '../common/risk_notice.dart';
 import '../phone/phone_control_screen.dart' show PhoneConfirmModeText;
@@ -225,111 +221,6 @@ class _PermissionPageState extends ConsumerState<PermissionPage> {
     final phoneFiles = ref.watch(settingsProvider.select((s) => s.phoneStorage));
     final android = !isDesktop && ref.watch(androidSystemFeaturesProvider);
     final confirm = android ? ref.watch(phoneProvider.select((s) => s.policies?.confirmMode)) : null;
-    if (ref.watch(operatingSystemProvider) == 'android') {
-      final data = NativeSettingsData(l10n);
-      final host = ref.watch(activeHostProvider);
-      NativeRow presets(
-        SettingSpot spot,
-        String title,
-        Iterable<PermissionOption> choices,
-        String? selected,
-        Future<void> Function(String)? pick, {
-        String? footer,
-      }) {
-        final rows = <NativeRow>[];
-        final seen = <String>{};
-        for (final option in choices) {
-          if (option.value.isEmpty || !seen.add(option.value)) continue;
-          final id = '${spot.id}:${Uri.encodeComponent(option.value)}';
-          final checked = selected == option.value;
-          final enabled = !_busy && pick != null;
-          rows.add({
-            'id': id,
-            'kind': 'radio',
-            'title': permissionName(option.value, option.name),
-            'detail': ?permissionHint(option.value, option.description),
-            'value': checked,
-            'enabled': enabled,
-          });
-          if (enabled && !checked) {
-            data.actions[id] = (next) async {
-              if (next != true || _busy) return;
-              Feel.tap();
-              await pick(option.value);
-            };
-          }
-        }
-        if (rows.isEmpty) rows.add(data.info('${spot.id}:empty', l10n.featuresPermissionsReadFailed, ''));
-        return data.group(spot.id, title, rows, spot: spot, footer: footer);
-      }
-
-      return NativeSettingsPage(
-        title: l10n.featuresPermissions,
-        subtitle: l10n.featuresPermissionsSubtitle,
-        data: data,
-        scope: (host, widget.sessionId, ref.watch(activeConnectionProvider).value?.client, value?.defaultRevision),
-        groups: [
-          if (!connected || value == null)
-            data.group('status', '', [
-              if (!connected)
-                nativeOfflineRow(ref, data)
-              else if (state.hasError)
-                data.link(
-                  'retry',
-                  l10n.commonRetry,
-                  () => ref.invalidate(permissionStateProvider(widget.sessionId)),
-                  detail: [l10n.featuresPermissionsReadFailed, ?featureErrorReason(state.error!)].join(' · '),
-                )
-              else
-                data.info('loading', l10n.commonInProgress, ''),
-            ])
-          else if (value.invalidDefault)
-            data.group('invalid', '', [
-              if (value.defaultRevision case final revision?)
-                data.link(
-                  'reset',
-                  l10n.featuresPermissionResetDefault,
-                  _busy ? null : () => _resetDefault(revision),
-                  detail: l10n.featuresPermissionResetHint,
-                )
-              else
-                data.info('invalid-default', l10n.featuresPermissionResetHint, ''),
-            ])
-          else ...[
-            if (widget.sessionId != null)
-              presets(
-                Spots.permissionCurrent,
-                l10n.featuresCurrentChat,
-                value.options,
-                value.current,
-                _setCurrent,
-                footer: value.current == 'custom' ? l10n.featuresPermissionCustomHint : null,
-              ),
-            presets(
-              Spots.permissionDefault,
-              l10n.featuresNewChatDefault,
-              value.defaultOptions ?? value.options.where((o) => o.value != 'auto'),
-              forced ? 'danger-full-access' : value.hostDefault,
-              value.defaultRevision == null ? null : (v) => _setDefault(v, value.defaultRevision),
-            ),
-          ],
-          if (android)
-            data.group('phone', l10n.hubPermissionPhone, [
-              if (host.isLocal)
-                data.toggle(Spots.phoneFiles, l10n.hubSettingsPhoneFilesHint, phoneFiles, _busy ? null : _onPhoneFiles),
-              data.link(
-                Spots.permissionPhoneConfirm.id,
-                Spots.permissionPhoneConfirm.title(l10n),
-                () => openSpot(context, Spots.phoneConfirm),
-                spot: Spots.permissionPhoneConfirm,
-                detail: confirm?.label,
-              ),
-            ]),
-          if (ref.watch(askAiAvailableProvider))
-            data.group('help', '', [data.link('ask', l10n.askAiTooltip, () => askAi(context, AskAiTopic.fullAccess))]),
-        ],
-      );
-    }
     final phone = ListPageCard(
       title: l10n.hubPermissionPhone,
       children: [

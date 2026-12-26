@@ -31,13 +31,7 @@ import '../phone/phone_control_screen.dart';
 import '../theme/app_icons.dart';
 import 'settings_widgets.dart';
 import 'direct_engine_settings.dart';
-import 'native_session_section.dart';
-import 'native_settings_page.dart';
 import '../common/brief_notice.dart';
-
-export 'native_session_section.dart';
-
-part 'native_diagnostics_page.dart';
 
 /// Self-service diagnostics: what the app knows about the runtime and the
 /// connection, plus a copyable report with every secret redacted.
@@ -111,21 +105,6 @@ class DiagnosticsPage extends ConsumerWidget {
       showBriefNotice(context, published == null ? l10n.diagnosticsForAiFailed : l10n.diagnosticsForAiDone);
     }
 
-    if (ref.watch(operatingSystemProvider) == 'android') {
-      return ListenableBuilder(
-        listenable: Listenable.merge([
-          ref.watch(automaticDiagnosticsProvider),
-          ref.watch(systemImeDiagnosticsProvider),
-        ]),
-        builder: (context, _) => _NativeDiagnosticsPage(
-          runtime: runtime,
-          settings: settings,
-          connection: connection,
-          copyReport: copyReport,
-          publishForAi: publishForAi,
-        ),
-      );
-    }
     return AppPage.list(
       title: l10n.pluginsDiagnostics,
       subtitle: Text(l10n.pluginsDiagnosticsDescription),

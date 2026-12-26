@@ -13,7 +13,6 @@ import '../access/access_text.dart';
 import '../access/access_widgets.dart';
 import '../access/system_access_route.dart';
 import '../shell/page_frame.dart';
-import 'native_settings_page.dart';
 import 'settings_widgets.dart';
 
 /// ```
@@ -61,41 +60,6 @@ class _SystemAccessPageState extends ConsumerState<SystemAccessPage> {
     final readings = ref.watch(accessReadingsProvider).value;
     final visited = ref.watch(accessVisitedProvider);
     final os = ref.watch(operatingSystemProvider);
-    if (os == 'android') {
-      final data = NativeSettingsData(l10n);
-      final groups = <NativeRow>[];
-      if (readings != null) {
-        for (final feature in accessFeaturesFor(os)) {
-          final rows = <NativeRow>[];
-          for (final item in accessItemsFor(feature, readings.vendor)) {
-            final state = accessStateOf(item, readings, visited);
-            if (state == null) continue;
-            rows.add(
-              data.link(
-                '${feature.name}.${item.name}',
-                item.title(l10n, vendor: readings.vendor),
-                state == AccessState.on
-                    ? null
-                    : () {
-                        final live = ref.read(accessReadingsProvider).value;
-                        if (live == null || !accessItemsFor(feature, live.vendor).contains(item)) return;
-                        final status = accessStateOf(item, live, ref.read(accessVisitedProvider));
-                        if (status != null && status != AccessState.on) unawaited(openAccessItem(context, item));
-                      },
-                detail: state.label(l10n),
-              ),
-            );
-          }
-          if (rows.isNotEmpty) groups.add(data.group(feature.name, feature.title(l10n), rows));
-        }
-      }
-      return NativeSettingsPage(
-        title: l10n.accessPageTitle,
-        data: data,
-        groups: groups,
-        subtitle: l10n.accessPageSubtitle,
-      );
-    }
     return AppPage.list(
       title: l10n.accessPageTitle,
       subtitle: Text(

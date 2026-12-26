@@ -18,7 +18,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/test_fonts.dart';
-import '../support/native_settings_view.dart';
 
 class _FixedUpdate extends AppUpdateController {
   @override
@@ -119,51 +118,6 @@ void main() {
     await tester.tap(row);
     await tester.pumpAndSettle();
   }
-
-  testWidgets('Android About keeps every link, update preferences, spot targets and knock timing', (tester) async {
-    late MethodChannel channel;
-    late Map model;
-    mockNativeSettingsView((c, m) {
-      channel = c;
-      model = m;
-    });
-    await pump(tester, os: 'android');
-    expect(find.byType(AndroidView), findsOneWidget);
-    Map row(String id) =>
-        [for (final group in model['groups']) ...(group['rows'] as List).cast<Map>()].singleWhere((r) => r['id'] == id);
-    Future<void> pick(String id, {bool value = true, int? epoch}) async {
-      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-        channel.name,
-        channel.codec.encodeMethodCall(
-          MethodCall('row', {'id': id, 'viewEpoch': epoch ?? model['viewEpoch'], 'value': value}),
-        ),
-        (_) {},
-      );
-      await tester.pump(const Duration(milliseconds: 60));
-      await tester.pump();
-    }
-
-    for (final spot in [Spots.version, Spots.updateAuto, Spots.updateCheck, Spots.star, Spots.licenses]) {
-      expect(row(spot.id)['spot'], spot.id);
-    }
-    expect(row('version')['detail'], '1.0.2 (42)');
-    expect(row('update-auto')['value'], true);
-    await pick('update-auto', value: false);
-    expect(row('update-auto')['value'], false);
-    await pick('about-author-website', epoch: 0);
-    expect(opened, isEmpty);
-    for (final (id, url) in _profiles) {
-      await pick(id);
-      expect(opened.last.toString(), url);
-    }
-    for (var i = 0; i < 4; i++) {
-      await pick('author');
-    }
-    expect(row('author')['detail'], '再敲 6 下');
-    await tester.pump(easterEggKnockWindow);
-    await tester.pumpAndSettle();
-    expect(row('author')['detail'], isNull);
-  });
 
   for (final locale in AppLocale.supported) {
     for (final brightness in Brightness.values) {

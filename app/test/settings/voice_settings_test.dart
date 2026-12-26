@@ -7,7 +7,6 @@ import 'package:dsh_app/state/streaming_asr_state.dart';
 import 'package:dsh_app/state/voice_settings.dart';
 import 'package:dsh_app/state/voice_state.dart';
 import 'package:dsh_app/ui/chat/voice/voice_bridge.dart';
-import 'package:dsh_app/ui/settings/native_settings_page.dart';
 import 'package:dsh_app/ui/settings/voice_settings_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -19,7 +18,6 @@ import '../chat/support/composer_fakes.dart' show FakeVoiceBridge;
 import '../chat/support/harness.dart';
 import '../engine_settings/support.dart' as engine_support;
 import '../phone/support.dart' show FixedActiveHost, FixedHosts;
-import '../support/native_settings_view.dart';
 
 void main() {
   setUpAll(loadTestFonts);
@@ -47,17 +45,13 @@ void main() {
 
   group('语音模型 on HarmonyOS', () {
     final zh = lookupL10n(AppLocale.zhCN);
-    Future<Map<String, Object?>?> page(
+    Future<void> page(
       WidgetTester tester,
       String os, {
       HostRef host = HostRef.local,
       List<String> languages = const [],
       double height = 1400,
     }) async {
-      Map<String, Object?>? nativeModel;
-      if (os == 'android') {
-        mockNativeSettingsView((_, model) => nativeModel = Map<String, Object?>.from(model));
-      }
       await engine_support.pumpPage(
         tester,
         const VoiceSettingsPage(),
@@ -71,19 +65,7 @@ void main() {
           ),
         ],
       );
-      if (os == 'android') {
-        addTearDown(() async {
-          await tester.pumpWidget(const SizedBox.shrink());
-          await tester.pump();
-        });
-      }
-      return os == 'android' ? nativeModel : null;
     }
-
-    List<Map<String, Object?>> rows(Map<String, Object?> model) => [
-      for (final group in model['groups'] as List)
-        for (final row in (group as Map)['rows'] as List) Map<String, Object?>.from(row),
-    ];
 
     const engine = ValueKey('voice-mode-engine');
 
@@ -98,15 +80,6 @@ void main() {
       await page(tester, 'ohos');
       expect(find.text(zh.harmonyVoiceSystemHint), findsOneWidget);
       expect(find.text(zh.harmonyVoiceSystemHintChinese), findsNothing);
-    });
-
-    testWidgets('on Android its hints stay', (tester) async {
-      final model = await page(tester, 'android', languages: const ['zh-CN']);
-      final nativeRows = rows(model!);
-      final system = nativeRows.singleWhere((row) => row['id'] == 'voice-mode-system');
-      final automatic = nativeRows.singleWhere((row) => row['id'] == 'voice-mode-auto');
-      expect(system['detail'], zh.voiceModeSystemHint);
-      expect(automatic['detail'], zh.voiceModeAutoHint);
     });
 
     test('the bridge reads what the native side says it takes', () async {
@@ -138,16 +111,6 @@ void main() {
       expect(find.text(zh.harmonyVoiceLocalLine), findsNothing);
     });
 
-    testWidgets('on Android: as ever', (tester) async {
-      final model = await page(tester, 'android');
-      final nativeRows = rows(model!);
-      expect(nativeRows.singleWhere((row) => row['id'] == 'voice-mode-engine')['kind'], 'radio');
-      expect(nativeRows.any((row) => row['id'] == 'voice-model-status'), isTrue);
-      expect(find.byType(VoiceModelCard), findsNothing);
-      expect(find.byType(NativeSettingsPage), findsOneWidget);
-      expect(nativeRows.any((row) => row['id'] == 'voice-local-line'), isFalse);
-    });
-
     testWidgets('朗读, 实时字幕 on the system recognizer and 通话 are there; DeepSeek and a cloud service still listen', (
       tester,
     ) async {
@@ -161,15 +124,6 @@ void main() {
       expect(find.byKey(const ValueKey('speech-call-background')), findsOneWidget);
       expect(find.byKey(const ValueKey('voice-mode-deepseek')), findsOneWidget);
       expect(find.byKey(const ValueKey('voice-mode-cloud')), findsOneWidget);
-    });
-
-    testWidgets('on Android 朗读 and 通话 stay', (tester) async {
-      final model = await page(tester, 'android', height: 4000);
-      final nativeRows = rows(model!);
-      expect(nativeRows.any((row) => row['id'] == 'speech-voice'), isTrue);
-      expect(nativeRows.any((row) => row['id'] == 'live-model-status'), isTrue);
-      expect(nativeRows.any((row) => row['id'] == 'speech-call-barge-in'), isTrue);
-      expect(nativeRows.any((row) => row['id'] == 'speech-call-background'), isTrue);
     });
 
     test('a mode saved for a remote host is automatic on its own engine', () {
