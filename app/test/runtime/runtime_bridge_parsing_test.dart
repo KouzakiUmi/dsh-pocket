@@ -1,5 +1,3 @@
-// Owner-side 5310 control; outside the production patch. Not compiled or run.
-// Destination: app/test/runtime/runtime_bridge_parsing_test.dart.
 import 'dart:async';
 
 import 'package:dsh_app/runtime/runtime_bridge.dart';
@@ -8,6 +6,16 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('network hints require a positive run ID from a running engine', () {
+    for (final id in [null, -1, 0, '1', 1.5, true]) {
+      expect(RuntimeStatus.fromMap({'phase': 'running', 'networkRunId': id}).networkRunId, isNull);
+    }
+    for (final phase in ['starting', 'stopping', 'error', 'installed']) {
+      expect(RuntimeStatus.fromMap({'phase': phase, 'networkRunId': 7}).networkRunId, isNull);
+    }
+    expect(RuntimeStatus.fromMap({'phase': 'running', 'managedSkillGeneration': 7}).networkRunId, isNull);
+  });
+
   test('runtime parsing and errors keep each listener order across pause', () async {
     const name = 'test/5310/runtime-data';
     const methods = MethodChannel(name);
@@ -57,7 +65,7 @@ void main() {
     await send(
       codec.encodeSuccessEnvelope({
         'type': 'status',
-        'status': {'phase': 'running'},
+        'status': {'phase': 'running', 'networkRunId': 7, 'networkBlocked': false, 'networkBlockedAt': 1234},
       }),
     );
     await send(codec.encodeSuccessEnvelope({'type': 'progress', 'step': 'extract', 'done': 1, 'total': 2}));
@@ -81,7 +89,11 @@ void main() {
     await rightDone.future.timeout(const Duration(seconds: 2));
     for (final values in [left, right]) {
       expect(values, hasLength(4));
-      expect((values[0] as RuntimeStatusEvent).status.phase, RuntimePhase.running);
+      final status = (values[0] as RuntimeStatusEvent).status;
+      expect(status.phase, RuntimePhase.running);
+      expect(status.networkRunId, 7);
+      expect(status.networkBlocked, isFalse);
+      expect(status.networkBlockedAt?.millisecondsSinceEpoch, 1234);
       final progress = values[1] as RuntimeProgressEvent;
       expect(progress.step, 'extract');
       expect(progress.fraction, 0.5);

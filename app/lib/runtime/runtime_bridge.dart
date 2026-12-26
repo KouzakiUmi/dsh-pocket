@@ -195,6 +195,7 @@ class RuntimeStatus {
     this.failure,
     this.mainFailure,
     this.healthyAt,
+    this.networkRunId,
     this.networkBlocked = false,
     this.networkBlockedAt,
     this.personalRootEnabled = false,
@@ -278,10 +279,14 @@ class RuntimeStatus {
   /// When the current normal run will count as healthy (two minutes after its login line).
   final DateTime? healthyAt;
 
+  /// Identifies the running engine sharing the app's UID, even across reuse of
+  /// its endpoint. Only for network hints within this process, never for authorization.
+  final int? networkRunId;
+
   /// Android reports this app's network blocked right now (e.g. a vendor background policy).
   final bool networkBlocked;
 
-  /// When the latest such block started; kept after it lifts.
+  /// When the latest such block started. Kept after it lifts until the watch or run ends.
   final DateTime? networkBlockedAt;
 
   /// Native persisted owner choice for normal starts. Safe rescue remains explicitly PRoot.
@@ -398,6 +403,10 @@ class RuntimeStatus {
     mainFailure: RuntimeFailure.fromMap(map['mainFailure']),
     healthyAt: switch (map['healthyAt']) {
       final num ms => DateTime.fromMillisecondsSinceEpoch(ms.toInt()),
+      _ => null,
+    },
+    networkRunId: switch (map['networkRunId']) {
+      final int id when id > 0 && map['phase'] == 'running' => id,
       _ => null,
     },
     networkBlocked: map['networkBlocked'] == true,

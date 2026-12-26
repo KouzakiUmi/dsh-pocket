@@ -164,6 +164,7 @@ jobs:
             test/chat/issue47_question_reject_test.dart
             test/notify/notify_state_test.dart test/notify/chat_alerts_test.dart test/notify/turn_end_race_test.dart
             test/runtime/android_background_turns_test.dart test/runtime/remote_background_test.dart
+            test/runtime/runtime_bridge_parsing_test.dart
             test/runtime/phone_session_lifecycle_test.dart test/notify/background_pause_test.dart
             test/chat/send_controller_test.dart test/chat/stop_reconnect_test.dart
             test/chat/reply_lookup_snapshot_test.dart test/chat/session_quote_scope_test.dart
