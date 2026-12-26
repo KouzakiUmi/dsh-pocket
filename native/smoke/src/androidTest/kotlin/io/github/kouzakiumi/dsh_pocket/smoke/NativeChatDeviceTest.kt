@@ -1,13 +1,18 @@
 package io.github.kouzakiumi.dsh_pocket.smoke
 
+import android.accessibilityservice.AccessibilityService
+import android.app.Activity
 import android.app.Notification
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.os.SystemClock
 import android.service.notification.StatusBarNotification
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.lifecycle.Lifecycle
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import io.github.kouzakiumi.dsh_pocket.shell.NativeMainActivity
 import java.net.InetAddress
@@ -277,6 +282,32 @@ class NativeChatDeviceTest {
 
     private fun returnToForeground() = compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
 
+    // moveToState covers the Activity with a test-only one, which would stay on top after a
+    // notification tap. Leave through HOME and return only through the posted contentIntent.
+    private fun pressHome(): Activity {
+        val activity = compose.activity
+        assertTrue(InstrumentationRegistry.getInstrumentation().uiAutomation
+            .performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME))
+        pollUntil(message = "Activity did not stop after HOME") { stageOf(activity) == Stage.STOPPED }
+        return activity
+    }
+
+    private fun tapNotification(intent: PendingIntent, activity: Activity) {
+        intent.send()
+        pollUntil(message = "notification tap did not resume the same Activity") {
+            stageOf(activity) == Stage.RESUMED
+        }
+        assertSame(activity, compose.activity)
+    }
+
+    private fun stageOf(activity: Activity): Stage {
+        lateinit var stage: Stage
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            stage = ActivityLifecycleMonitorRegistry.getInstance().getLifecycleStageOf(activity)
+        }
+        return stage
+    }
+
     private fun assertGenericContent(note: StatusBarNotification, vararg secrets: String) {
         fun texts(n: Notification): List<String> = listOf(
             Notification.EXTRA_TITLE, Notification.EXTRA_TITLE_BIG, Notification.EXTRA_TEXT,
@@ -321,14 +352,14 @@ class NativeChatDeviceTest {
             compose.waitForIdle()
             assertTrue("foreground request must not post a system notification", requestNotifications().isEmpty())
 
-            moveToBackground()
+            val activity = pressHome()
             pollUntil(message = "no request notification after backgrounding") { requestNotifications().isNotEmpty() }
             val posted = requestNotifications()
             assertEquals(1, posted.size)
             assertGenericContent(posted.single(), "secret-command", "echo ", "bash")
             assertSingleConnection()
 
-            returnToForeground()
+            tapNotification(checkNotNull(posted.single().notification.contentIntent), activity)
             compose.waitUntil(10_000) { requestNotifications().isEmpty() }
             node("chat_request_approval_card").assertExists()
             node("chat-auto-approve").assertIsOff()
@@ -551,7 +582,7 @@ class NativeChatDeviceTest {
             val follow = take(followStreams)
             val stream = take(eventStreams)
             assertSame(stream.first, follow.first)
-            moveToBackground()
+            val activity = pressHome()
             startTurn(follow, 1)
             endTurn(follow, 1, stoppedReason("user"))
 
@@ -563,16 +594,22 @@ class NativeChatDeviceTest {
             startTurn(follow, 2)
             endTurn(follow, 2, failedReason())
             val failure = awaitTurnAlert("dsh-chat-failed")
-            assertGenericContent(requestNotifications().single(), "secret-command")
+            val request = requestNotifications().single()
+            assertGenericContent(request, "secret-command")
+            val requestIntent = checkNotNull(request.notification.contentIntent)
 
             // Even the event id "turn" must withdraw only the approval.
             assertTrue(stream.first.send(JSONObject().put("type", "item").put("streamId", stream.second)
                 .put("value", JSONObject().put("type", "cancel").put("eventId", "turn")).toString()))
             pollUntil(message = "withdrawn approval stayed") { requestNotifications().isEmpty() }
-            assertEquals(failure.tag, turnNotifications().single().tag)
+            // The publisher runs on the main thread; let it finish releasing the withdrawn intent.
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            assertThrows(PendingIntent.CanceledException::class.java) { requestIntent.send() }
+            val result = turnNotifications().single()
+            assertEquals(failure.tag, result.tag)
             assertSingleConnection()
 
-            returnToForeground()
+            tapNotification(checkNotNull(result.notification.contentIntent), activity)
             compose.waitUntil(10_000) { turnNotifications().isEmpty() }
             assertSingleConnection()
         }
