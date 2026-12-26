@@ -33,16 +33,19 @@ class BotCardsTest {
         }
     }
 
-    @Test fun unsupportedCardCanOnlyBeExplicitlyDismissed() {
+    @Test fun unsupportedCardWaitsForExplicitWebOrDismissChoice() {
         val card = Json.parseToJsonElement("""{"view":{"type":"slider"}}""").jsonObject
         val answers = mutableListOf<JsonObject?>()
+        var opens = 0
         compose.setContent {
             DshTheme(darkTheme = false) {
-                BotViewCard(card, L10n.forTag("en"), true) { answers.add(it) }
+                BotViewCard(card, L10n.forTag("en"), true, { opens++ }) { answers.add(it) }
             }
         }
         compose.onNodeWithTag("bot-view-submit").assertDoesNotExist()
-        compose.runOnIdle { assertTrue(answers.isEmpty()) }
+        compose.runOnIdle { assertEquals(0, opens) }
+        compose.onNodeWithTag("bot-view-open-web").performScrollTo().performClick()
+        compose.runOnIdle { assertTrue(answers.isEmpty()); assertEquals(1, opens) }
         compose.onNodeWithTag("bot-view-skip").performClick()
         compose.runOnIdle { assertNull(answers.single()) }
     }

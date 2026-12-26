@@ -4,9 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
@@ -288,100 +285,90 @@ private fun BotSession(
     val title = member?.textValue("name")?.ifBlank { null } ?: if (target?.room == true) s.botsGroupChat else "DS Bot"
     if (webOpen) {
         SessionWeb(web, null, local, relay, s, current = { webOpen && client.current() },
-            onClose = { webOpen = false; attempt++ })
+            onClose = { webOpen = false; attempt++ }, sidebar = true)
         return
     }
     CompositionLocalProvider(LocalBotPhotos provides if (handshake) photos else null) {
-        BotContent(client, s, title, target, team, screen, ::leave, { screen = BotScreen.Details }) {
-        val failure = problem
-        if (failure == s.botsInstallDescription || failure == s.botsUpdateRequired) {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                val outdated = failure == s.botsUpdateRequired
-                Text(if (outdated) s.botsMobileUnsupportedTitle else s.botsInstall, style = MaterialTheme.typography.titleLarge)
-                Text(if (outdated) s.botsMobileApiRequired else s.botsMobileApiMissing)
-                Button({ if (client.current()) webOpen = true }, Modifier.testTag("dsbot-open-web")) {
-                    Text(s.commonOpenInWeb)
-                }
-                if (!outdated) TextButton(plugin) { Text(s.commonInstall) }
-                TextButton({ attempt++ }, Modifier.testTag("dsbot-recheck-mobile")) { Text(s.commonRetry) }
-            }
-            return@BotContent
-        }
-        if (failure != null || actionError != null) {
-            Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(failure ?: actionError.orEmpty(), Modifier.weight(1f))
-                TextButton({ actionError = null; if (failure != null) attempt++ else refresh() }) { Text(s.commonRetry) }
-            }
-        }
-        if (data == null) {
-            if (failure == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-            return@BotContent
-        }
-        if (readOnly != null) Text(readOnly, Modifier.padding(horizontal = 16.dp))
-        if (target == null) {
-            val main = data.ids("mainBotIds")
-            val bots = data.rows("bots").sortedBy { main.indexOf(it.textValue("id")).takeIf { index -> index >= 0 } ?: Int.MAX_VALUE }
-            val rooms = data.rows("rooms")
-            LazyColumn(Modifier.fillMaxWidth()) {
-                item {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        TextButton({ sheet = BotSheet.Bot }, enabled = writable) { Text(s.botsNewBot) }
-                        TextButton({ sheet = BotSheet.Room }, enabled = writable && bots.size >= 2) { Text(s.botsNewGroup) }
-                        TextButton(::refresh) { Text(s.webRefresh) }
-                    }
-                }
-                if (bots.isEmpty() && rooms.isEmpty()) item { Text(s.botsNoChats, Modifier.padding(20.dp)) }
-                for ((room, rows) in listOf(false to bots, true to rooms)) {
-                    if (rows.isEmpty()) continue
-                    item { Text(if (room) s.botsGroupChat else s.botsPrivateChat, Modifier.padding(16.dp)) }
-                    items(rows) { row ->
-                        val id = row.textValue("id") ?: return@items
-                        val address = data.addressFor(id, room) ?: return@items
-                        DshSettingsRow(row.textValue("name")?.ifBlank { null } ?: id,
-                            leading = { if (room) RoomFace(client, row, data) else BotFace(client, row, working = data.botWork(id) != null) },
-                            subtitle = when {
-                                room -> row.textValue("preview") ?: s.botsMemberCount(address.members.size.toLong())
-                                id in main -> s.botsMainBot
-                                else -> row.textValue("role")
-                            }, enabled = !busy, onClick = { open(address) })
+        val modal = sheet
+        if (data != null && modal != null && target == null) {
+            fun close() { if (sheet == modal && !busy) { sheet = null; actionError = null } }
+            fun create(payload: JsonObject) {
+                perform { fresh ->
+                    check(sheet == modal && selected == null)
+                    val room = modal == BotSheet.Room
+                    if (room) check(payload.ids("members").all {
+                        data.addressFor(it, false) != null && data.addressFor(it, false) == fresh.addressFor(it, false) &&
+                            data.botRow(it)?.get("createdAt") == fresh.botRow(it)?.get("createdAt")
+                    })
+                    val result = client.call(if (room) "create-room" else "create-bot", payload) as JsonObject
+                    val id = result.textValue("id")
+                    check(!id.isNullOrBlank() && fresh.addressFor(id, room) == null)
+                    if (sheet == modal) {
+                        sheet = null
+                        created(id, room)
                     }
                 }
             }
-        } else if (data.addressFor(target.id, target.room) != target) {
-            Text(if (target.room) s.botsRoomGone else s.botsFullTextChanged, Modifier.padding(16.dp))
-        } else key(target, info?.textValue("boot")) {
-            val hello = checkNotNull(info)
-            fun onTarget() = selected === target && client.current() && team?.addressFor(target.id, target.room) == target &&
-                info?.sameBotBoot(hello) == true && handshake
-            val profile = BotProfile(target, data)
-            when (screen) {
-                BotScreen.Record -> BotRecord(client, checkNotNull(target.part), s) { onTarget() && screen == BotScreen.Record }
-                BotScreen.Details -> BotDetails(
-                    client, catalog, s, profile, hello, revision, writable, problem == null && handshake, ::perform,
-                    current = { onTarget() && screen == BotScreen.Details }, refresh = ::refresh, open = ::open,
-                    created = { created(it, false) }, deleted = { selected = null; stack.clear(); screen = BotScreen.Chat },
-                    record = { if (onTarget()) screen = BotScreen.Record },
-                )
-                BotScreen.Chat -> BotThread(client, s, data, revision, target, title,
-                    drafts.getOrPut(target) { BotDraft() }, writable, busy, ::perform,
-                    feed = checkNotNull(feed), connected = connected, catalog = catalog, open = ::open,
-                    current = { onTarget() && screen == BotScreen.Chat },
-                    openWeb = { if (onTarget()) webOpen = true })
+            if (modal == BotSheet.Bot) NewBotPage(client, data, catalog, s, writable, busy,
+                problem ?: actionError, ::close, ::create)
+            else NewRoomSheet(client, data, s, writable, busy, problem ?: actionError, ::close, ::create)
+        }
+        if (modal != BotSheet.Bot || data == null) BotContent(client, s, title, target, team, screen, ::leave,
+            { screen = BotScreen.Details }) {
+            val failure = problem
+            if (failure == s.botsInstallDescription || failure == s.botsUpdateRequired) {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val outdated = failure == s.botsUpdateRequired
+                    Text(if (outdated) s.botsMobileUnsupportedTitle else s.botsInstall, style = MaterialTheme.typography.titleLarge)
+                    Text(if (outdated) s.botsMobileApiRequired else s.botsMobileApiMissing)
+                    Button({ if (client.current()) webOpen = true }, Modifier.testTag("dsbot-open-web")) {
+                        Text(s.commonOpenInWeb)
+                    }
+                    if (!outdated) TextButton(plugin) { Text(s.commonInstall) }
+                    TextButton({ attempt++ }, Modifier.testTag("dsbot-recheck-mobile")) { Text(s.commonRetry) }
+                }
+                return@BotContent
             }
-        }
-        }
-    }
-    val modal = sheet
-    if (data != null && modal != null) {
-        BotCreation(modal == BotSheet.Room, data, s, writable, { sheet = null }) { payload ->
-            perform { fresh ->
-                check(sheet == modal)
-                val room = modal == BotSheet.Room
-                if (room) check(payload.ids("members").all { fresh.addressFor(it, false) != null })
-                val result = client.call(if (room) "create-room" else "create-bot", payload) as JsonObject
-                check(!result.textValue("id").isNullOrBlank())
-                if (sheet == modal) { sheet = null; created(checkNotNull(result.textValue("id")), room) }
+            if (failure != null || actionError != null) {
+                Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(failure ?: actionError.orEmpty(), Modifier.weight(1f))
+                    TextButton({ actionError = null; if (failure != null) attempt++ else refresh() }) { Text(s.commonRetry) }
+                }
+            }
+            if (data == null) {
+                if (failure == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                return@BotContent
+            }
+            if (readOnly != null) Text(readOnly, Modifier.padding(horizontal = 16.dp))
+            if (target == null) {
+                BotHome(client, hostKind, data, inbox, s, busy, writable, ::open) { room ->
+                    if (client.current() && selected == null) {
+                        actionError = null
+                        sheet = if (room) BotSheet.Room else BotSheet.Bot
+                    }
+                }
+            } else if (data.addressFor(target.id, target.room) != target) {
+                Text(if (target.room) s.botsRoomGone else s.botsFullTextChanged, Modifier.padding(16.dp))
+            } else key(target, info?.textValue("boot")) {
+                val hello = checkNotNull(info)
+                fun onTarget() = selected === target && client.current() && team?.addressFor(target.id, target.room) == target &&
+                    info?.sameBotBoot(hello) == true && handshake
+                val profile = BotProfile(target, data)
+                when (screen) {
+                    BotScreen.Record -> BotRecord(client, checkNotNull(target.part), s) { onTarget() && screen == BotScreen.Record }
+                    BotScreen.Details -> BotDetails(
+                        client, catalog, s, profile, hello, revision, writable, problem == null && handshake, ::perform,
+                        current = { onTarget() && screen == BotScreen.Details }, refresh = ::refresh, open = ::open,
+                        created = { created(it, false) }, deleted = { selected = null; stack.clear(); screen = BotScreen.Chat },
+                        record = { if (onTarget()) screen = BotScreen.Record },
+                    )
+                    BotScreen.Chat -> BotThread(client, s, data, revision, target, title,
+                        drafts.getOrPut(target) { BotDraft() }, writable, busy, ::perform,
+                        feed = checkNotNull(feed), connected = connected, catalog = catalog, open = ::open,
+                        current = { onTarget() && screen == BotScreen.Chat },
+                        openWeb = { if (onTarget()) webOpen = true })
+                }
             }
         }
     }
@@ -571,41 +558,6 @@ private fun BotQuestion(question: JsonObject, s: L10n, enabled: Boolean, answer:
             }, enabled = enabled && (choices.isNotEmpty() || text.isNotBlank())) { Text(s.commonSend) }
         }
     }
-}
-
-@Composable
-private fun BotCreation(room: Boolean, data: JsonObject, s: L10n, enabled: Boolean, close: () -> Unit, create: (JsonObject) -> Unit) {
-    var name by remember { mutableStateOf("") }
-    var role by remember { mutableStateOf("") }
-    var instructions by remember { mutableStateOf("") }
-    var members by remember { mutableStateOf(emptyList<String>()) }
-    AlertDialog(onDismissRequest = close, title = { Text(if (room) s.botsNewGroup else s.botsNewBot) }, text = {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            OutlinedTextField(name, { name = it }, enabled = enabled, label = { Text(if (room) s.botsGroupNameOptional else s.botsBotName) })
-            if (room) {
-                Text(s.botsMembersSelected(members.size.toLong()))
-                data.rows("bots").forEach { row ->
-                    val id = row.textValue("id") ?: return@forEach
-                    FilterChip(id in members, onClick = { members = if (id in members) members - id else members + id },
-                        label = { Text(row.textValue("name") ?: id) }, enabled = enabled)
-                }
-            } else {
-                OutlinedTextField(role, { role = it }, enabled = enabled, label = { Text(s.botsRole) })
-                OutlinedTextField(instructions, { instructions = it }, enabled = enabled, label = { Text(s.botsInstructions) })
-            }
-        }
-    }, confirmButton = {
-        TextButton({ create(buildJsonObject {
-            if (name.isNotBlank()) put("name", name.trim())
-            if (room) {
-                putJsonArray("members") { members.forEach { add(it) } }
-                put("greet", true)
-            } else {
-                if (role.isNotBlank()) put("role", role.trim())
-                if (instructions.isNotBlank()) put("instructions", instructions.trim())
-            }
-        }) }, enabled = enabled && if (room) members.size >= 2 else name.isNotBlank()) { Text(s.commonCreate) }
-    }, dismissButton = { TextButton(close) { Text(s.commonCancel) } })
 }
 
 @Composable
