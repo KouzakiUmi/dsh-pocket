@@ -1,0 +1,112 @@
+package io.github.kouzakiumi.dsh_pocket.settings
+
+import java.net.URI
+import kotlinx.serialization.json.*
+
+internal data class PluginActionSpec(
+    val pkg: String, val source: String, val surface: String, val id: String, val label: String, val icon: String?,
+    val wants: Set<String>, val effects: List<JsonObject>, val panel: String?, val live: Boolean, val tappable: Boolean,
+) {
+    val key = "$surface|$pkg|$id"
+}
+
+internal fun JsonElement?.pluginEffects(): List<JsonObject> = when (this) {
+    is JsonObject -> listOf(this)
+    is JsonArray -> filterIsInstance<JsonObject>()
+    else -> emptyList()
+}
+
+internal fun pluginActions(pkg: String, source: String, plugin: JsonObject): List<PluginActionSpec> = buildList {
+    val wants = (plugin["wants"] as? JsonArray).orEmpty().mapNotNull { it.presetString() }.toSet()
+    for (surface in extensionSurfaces) {
+        val strip = surface == "composer.strip"
+        val allowed = when (surface) {
+            "composer.actions", "composer.tools" -> wants.intersect(setOf("draft", "clipboard"))
+            "message.actions" -> wants.intersect(setOf("message"))
+            else -> emptySet()
+        }
+        val max = when (surface) {
+            "composer.actions" -> 10
+            "composer.tools" -> 8
+            "composer.strip" -> 24
+            else -> 12
+        }
+        val items = plugin.nested("contributes").rows(surface).filter {
+            it["ready"].presetFlag() != false && (it["requires"] == null || (it["requires"] as? JsonArray)?.isEmpty() == true)
+        }.distinctBy { it.field("id") }.take(if (strip) 1 else 2)
+        for (item in items) {
+            val id = item.field("id")?.takeIf(pluginActionName::matches) ?: continue
+            val label = item.field(if (strip) "text" else "label").orEmpty().caption(max)
+            if (!strip && label.isBlank()) continue
+            val panel = if (strip) item.field("panel") else null
+            val effects = if (strip) emptyList() else item["effect"].pluginEffects()
+            if ("effect" in item && !strip && effects.isEmpty() && item["effect"] != JsonArray(emptyList())) continue
+            add(PluginActionSpec(pkg, source, surface, id, label, item.field("icon") ?: plugin.field("icon"),
+                if (effects.isEmpty()) allowed else emptySet(), effects, panel, strip && item.flag("live"),
+                !strip || panel != null || item.flag("tappable")))
+        }
+    }
+}
+
+private val pluginPages = setOf(
+    "session-detail", "artifacts", "files", "terminal", "export", "jobs", "plan-goal", "skills", "subagents",
+    "reference", "schedules", "permission", "agent-presets", "models", "subagent-settings", "agent-loop",
+    "shell-settings", "web-search", "plugins", "plugin-inventory", "cordis", "agent-team", "cot-translation",
+    "voice-input", "forum", "community", "ds-bot", "share-profile", "search", "notifications", "workspaces",
+    "general", "account", "remote", "phone", "system-actions", "engine", "diagnostics", "web", "new-chat", "settings",
+)
+
+internal data class PluginEffect(
+    val type: String, val text: String = "", val panel: String? = null, val data: JsonObject? = null,
+)
+
+internal fun String.pluginCut(max: Int): String =
+    if (codePointCount(0, length) <= max) this else substring(0, offsetByCodePoints(0, max))
+
+/** Static actions cannot issue data updates. Deferred answers cannot navigate or execute commands.
+ * A change timer is never a tap, even when the POST happened immediately. */
+internal fun JsonObject.asPluginEffect(gesture: Boolean, static: Boolean = false, deferred: Boolean = false): PluginEffect? {
+    val explicit = field("type")
+    val type = explicit ?: keys.singleOrNull() ?: return null
+    val short = if (explicit == null) this[type] else null
+    val body = if (short != null) short as? JsonObject ?: JsonObject(emptyMap()) else this
+    if (!gesture && type != "refresh" && type != "patch") return null
+    if (static && (type == "refresh" || type == "patch")) return null
+    if (deferred && type !in setOf("insert", "toast", "copy", "patch")) return null
+    return when (type) {
+        "insert", "toast", "copy" -> {
+            val text = (short ?: body["text"]).presetString()?.takeIf { it.isNotEmpty() } ?: return null
+            PluginEffect(type, when (type) {
+                "toast" -> text.replace(Regex("\\s+"), " ").caption(40)
+                "copy" -> text.pluginCut(8000)
+                else -> text.pluginCut(2000)
+            })
+        }
+        "command" -> {
+            val name = (short.presetString() ?: body.field("name"))?.trim()?.removePrefix("/") ?: return null
+            if (name.equals("permission", ignoreCase = true) || !pluginActionName.matches(name)) return null
+            val args = body.field("args")?.pluginCut(500)
+            PluginEffect(type, "/$name" + if (args == null) "" else " $args")
+        }
+        "open" -> {
+            val page = short.presetString() ?: body.field("page")
+            val panel = body.field("panel") ?: page?.takeIf { it.startsWith("panel:") }?.drop(6)
+            when {
+                panel != null && pluginActionName.matches(panel) -> PluginEffect(type, panel = panel)
+                page != null && page in pluginPages -> PluginEffect(type, text = page)
+                else -> null
+            }
+        }
+        "link" -> {
+            val value = (short.presetString() ?: body.field("url"))?.trim() ?: return null
+            if (value.length > 2048) return null
+            val url = runCatching { URI(value) }.getOrNull() ?: return null
+            if (url.scheme != "https" || url.host.isNullOrEmpty() || url.userInfo != null) return null
+            PluginEffect(type, value)
+        }
+        "refresh" -> PluginEffect(type, panel = short.presetString() ?: body.field("id"))
+        "patch" -> PluginEffect(type, panel = if (short == null) body.field("id") else null,
+            data = (short ?: body["data"]) as? JsonObject ?: return null)
+        else -> null
+    }
+}
