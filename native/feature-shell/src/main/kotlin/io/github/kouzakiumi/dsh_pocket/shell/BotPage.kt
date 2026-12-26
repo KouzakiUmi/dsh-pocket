@@ -48,15 +48,15 @@ private class BotLogin(val carrier: DshCarrier) {
 internal fun BotPage(
     carrier: DshCarrier, s: L10n, back: () -> Unit, current: () -> Boolean,
     directory: SessionDirectory? = null, web: PluginWebHost? = null, local: Boolean = false,
-    relay: Boolean = false, plugin: () -> Unit,
+    relay: Boolean = false, hostKind: String = "local", alerts: BotAlerts? = null, plugin: () -> Unit,
 ): Unit = key(BotLogin(carrier)) {
-    BotSession(carrier, s, back, current, directory, web, local, relay, plugin)
+    BotSession(carrier, s, back, current, directory, web, local, relay, hostKind, alerts, plugin)
 }
 
 @Composable
 private fun BotSession(
     carrier: DshCarrier, s: L10n, back: () -> Unit, current: () -> Boolean, directory: SessionDirectory?,
-    web: PluginWebHost?, local: Boolean, relay: Boolean, plugin: () -> Unit,
+    web: PluginWebHost?, local: Boolean, relay: Boolean, hostKind: String, alerts: BotAlerts?, plugin: () -> Unit,
 ) {
     val active by rememberUpdatedState(current)
     var present by remember { mutableStateOf(true) }
@@ -81,8 +81,8 @@ private fun BotSession(
     fun refresh() { updates.trySend(Unit) }
     val target = selected
     val catalog = remember(directory, carrier) { directory ?: SessionDirectory.from(carrier) }
-    var screen by remember(client, info?.textValue("boot")) { mutableStateOf(BotScreen.Chat) }
-    val stack = remember(client, info?.textValue("boot")) { mutableListOf<Pair<BotAddress, BotScreen>>() }
+    var screen by remember(client) { mutableStateOf(BotScreen.Chat) }
+    val stack = remember(client) { mutableListOf<Pair<BotAddress, BotScreen>>() }
     val photos = remember(client, info?.textValue("boot")) { BotPhotos() }
     fun open(next: BotAddress) {
         if (target != null) stack.add(target to screen)
@@ -104,6 +104,27 @@ private fun BotSession(
     val feed = remember(client, target, info?.textValue("boot")) { target?.let(::BotFeed) }
     val activeFeed by rememberUpdatedState(feed)
     val data = team
+    val inbox = alerts?.inbox ?: remember(client) { BotInbox() }
+    DisposableEffect(alerts, target, webOpen) {
+        val viewing = target?.id?.takeUnless { webOpen }
+        alerts?.viewing = viewing
+        if (viewing != null) alerts?.seen(viewing)
+        onDispose { if (alerts?.viewing == viewing) alerts?.viewing = null }
+    }
+    LaunchedEffect(alerts, alerts?.destination, data != null, handshake) {
+        val destination = alerts?.destination
+        if (destination != null && data != null && handshake && client.current()) {
+            alerts.destination = null
+            val next = data.addressFor(destination.id, destination.room)
+            if (destination.boot == info?.textValue("boot") && next != null &&
+                (destination.room || destination.part == null || destination.part == next.part)) {
+                if (next != target) open(next)
+                screen = BotScreen.Chat
+                webOpen = false
+                sheet = null
+            } else actionError = s.botsFullTextChanged
+        }
+    }
     val readOnly = data?.textValue("readOnly") ?: info?.textValue("readOnly")
     val writable = data != null && info != null && readOnly == null && !busy && problem == null && handshake
     fun leave() {
@@ -128,6 +149,8 @@ private fun BotSession(
     fun acceptHello(hello: JsonObject) {
         if (info?.sameBotBoot(hello) == false) {
             selected = null
+            screen = BotScreen.Chat
+            stack.clear()
             sheet = null
             team = null
             drafts.clear()
@@ -135,7 +158,7 @@ private fun BotSession(
         }
         info = hello
     }
-    LaunchedEffect(client, attempt, locale) {
+    LaunchedEffect(client, attempt, locale, alerts) {
         problem = null
         handshake = false
         connected = false
@@ -148,6 +171,8 @@ private fun BotSession(
             acceptHello(hello)
             team = client.state(locale)
             handshake = true
+            connected = alerts?.connected == true
+            if (alerts != null && !connected) alerts.retry()
         } catch (c: CancellationException) { throw c } catch (e: Exception) {
             problem = when {
                 e is DshCarrierRefusedException || (e as? DshRemoteException)?.code == "METHOD_NOT_ALLOWED" -> s.botsRelayUnavailable
@@ -162,8 +187,15 @@ private fun BotSession(
             var retry = 1000L
             while (isActive && active()) {
                 try {
-                    client.events().collect { (kind, payload) ->
+                    (alerts?.events ?: client.events()).collect { (kind, payload) ->
                         if (!client.current()) throw CancellationException()
+                        if (kind == "lost") {
+                            connected = false
+                            if (alerts?.missingFeed == true) {
+                                handshake = false
+                                problem = s.botsUpdateRequired
+                            }
+                        }
                         if (kind == "hello") {
                             val boot = payload.textValue("boot")
                             val previous = info?.textValue("boot")

@@ -163,6 +163,7 @@ internal class ShellNotificationDispatcher(
     private val waiting = mutableMapOf<String, ShellNotificationSpec>()
     private val failedCancels = mutableSetOf<Pair<String, Int>>()
     val hasAlerts: Boolean get() = posted.isNotEmpty() || waiting.isNotEmpty()
+    fun currentlyPosted(tag: String): Boolean = tag in posted
 
     fun publish(effects: List<ShellNotificationEffect>) {
         for (effect in effects) {
@@ -238,6 +239,7 @@ internal class ShellNotificationPublisher(context: Context) {
     private val app = context.applicationContext
     private val sink = AndroidShellNotificationSink(app)
     private val dispatcher = ShellNotificationDispatcher(sink)
+    private val botTaps = BotTapRegistry()
     private var observer: ShellNotificationAccessObserver? = null
 
     fun prepare(strings: L10n) {
@@ -246,8 +248,26 @@ internal class ShellNotificationPublisher(context: Context) {
     }
 
     fun publish(effects: List<ShellNotificationEffect>) {
+        for (effect in effects) when (effect) {
+            is ShellNotificationEffect.CancelGroup -> botTaps.clear(effect.group)
+            ShellNotificationEffect.CancelAll -> botTaps.clear()
+            else -> Unit
+        }
         dispatcher.publish(effects)
         observer?.update()
+    }
+
+    fun postBot(effect: ShellNotificationEffect.PostSystem, open: () -> Unit) {
+        publish(listOf(ShellNotificationEffect.CancelGroup(effect.group), effect))
+        botTaps.register(effect, open)
+    }
+
+    /** The activity keeps its sanitized resume path. A random, still-posted one-shot category
+     * can additionally restore a Bot in this login. Never read route data from intent extras. */
+    fun consumeBotTap(source: Intent) {
+        if (source.action != ShellNotificationPublisherPolicy.RESUME_ACTION) return
+        val tag = source.categories?.singleOrNull() ?: return
+        botTaps.take(tag, dispatcher::currentlyPosted)?.invoke()
     }
 
     fun refreshAccess() {
@@ -256,6 +276,7 @@ internal class ShellNotificationPublisher(context: Context) {
     }
 
     fun clear() {
+        botTaps.clear()
         dispatcher.clear()
         observer?.update()
     }
