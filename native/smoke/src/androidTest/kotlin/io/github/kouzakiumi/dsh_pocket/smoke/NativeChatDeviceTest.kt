@@ -63,6 +63,9 @@ class NativeChatDeviceTest {
     private val events = AtomicInteger()
     private val eventStreams = LinkedBlockingQueue<Pair<WebSocket, String>>()
     private val followStreams = LinkedBlockingQueue<Pair<WebSocket, String>>()
+    private val workspaceStreams = LinkedBlockingQueue<Pair<WebSocket, String>>()
+    private val workspaceCalls = LinkedBlockingQueue<Pair<String, JSONObject>>()
+    private val workspaceReplies = LinkedBlockingQueue<JSONObject>()
     // The fixture snapshot ends at cursor 0, so the first live log record is seq 1.
     private var followSeq = 0
     private val controlStreams = LinkedBlockingQueue<String>()
@@ -118,7 +121,8 @@ class NativeChatDeviceTest {
                 val frame = JSONObject(text)
                 if (frame.optString("type") == "cancel") cancels.add(frame.getString("streamId"))
                 if (frame.optString("type") != "open") return
-                val value = when (frame.getString("endpoint")) {
+                val endpoint = frame.getString("endpoint")
+                val value = when (endpoint) {
                     "\$events" -> {
                         val connection = events.incrementAndGet()
                         eventStreams.add(webSocket to frame.getString("streamId"))
@@ -144,6 +148,7 @@ class NativeChatDeviceTest {
                 }
                 webSocket.send(JSONObject().put("type", "item").put("streamId", frame.getString("streamId"))
                     .put("value", value).toString())
+                if (endpoint == "workspace/follow") workspaceStreams.add(webSocket to frame.getString("streamId"))
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -173,7 +178,7 @@ class NativeChatDeviceTest {
                         if (status != 200) return MockResponse().setResponseCode(status)
                     }
                     val rpc = JSONObject(request.body.readUtf8())
-                    val value = when (request.path) {
+                    val value = when (val path = request.path) {
                         "/api/session/list" -> JSONObject().put("items", JSONArray()
                             .put(JSONObject().put("sessionId", "main"))
                             .put(JSONObject().put("sessionId", "child").put("origin", "subagent")))
@@ -197,7 +202,13 @@ class NativeChatDeviceTest {
                             prompts.add(rpc.getJSONObject("payload").getJSONObject("args").getJSONObject("request"))
                             JSONObject()
                         }
-                        else -> return MockResponse().setResponseCode(404)
+                        else -> {
+                            if (request.method != "POST" || path == null ||
+                                (path != "/api/directoryPicker/list" && !path.startsWith("/api/workspace/"))
+                            ) return MockResponse().setResponseCode(404)
+                            workspaceCalls.add(path to rpc)
+                            workspaceReplies.poll() ?: return MockResponse().setResponseCode(404)
+                        }
                     }
                     return MockResponse().setBody(JSONObject().put("type", "server-response")
                         .put("rpcId", rpc.getString("rpcId")).put("result", JSONObject()
@@ -223,7 +234,170 @@ class NativeChatDeviceTest {
             assertTrue(decisions.isEmpty())
             assertTrue(claims.isEmpty())
             assertTrue(replies.isEmpty())
+            assertTrue(workspaceCalls.isEmpty())
+            assertTrue(workspaceReplies.isEmpty())
         }
+    }
+
+    // Deliver authoritative registry updates independently of the HTTP write acknowledgements.
+    private fun workspacePublisher(): (JSONObject) -> Unit {
+        val (socket, id) = take(workspaceStreams)
+        return { value ->
+            assertTrue(socket.send(JSONObject().put("type", "item").put("streamId", id).put("value", value).toString()))
+        }
+    }
+
+    private fun enabledNode(tag: String): SemanticsNodeInteraction {
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
+        return compose.onNodeWithTag(tag)
+    }
+
+    private fun workspaceRpc(tag: String, method: String, reply: JSONObject): JSONObject {
+        workspaceReplies.add(reply)
+        enabledNode(tag).performClick()
+        val (path, rpc) = take(workspaceCalls)
+        assertEquals("/api/$method", path)
+        assertEquals(method, rpc.getString("method"))
+        return rpc.getJSONObject("payload").getJSONObject("args")
+    }
+
+    private fun writeWorkspace(tag: String, method: String, reply: JSONObject, vararg fields: Pair<String, String>) {
+        val args = workspaceRpc(tag, "workspace/$method", reply)
+        assertEquals(1, args.length())
+        val request = args.getJSONObject("request")
+        assertEquals(fields.size, request.length())
+        for ((name, expected) in fields) assertEquals(expected, request.getString(name))
+    }
+
+    private fun assertWorkspaceChatUnchanged() {
+        assertEquals(1, logins.get())
+        assertSame(take(eventStreams).first, take(followStreams).first)
+        assertSingleConnection()
+        assertTrue(workspaceStreams.isEmpty())
+        node("chat-auto-approve").assertIsOff()
+    }
+
+    @Test fun pinAndUnpinFollowTheHostWithoutReopeningTheSelectedChat() = withMainChat(1) {
+        val publish = workspacePublisher()
+        node("chat-nav-drawer").performClick()
+        // An empty registry exposes this selector only once the first baseline owns the actions.
+        node("home-workspace").assertExists()
+        fun editMain() {
+            node("home-session-main").assertIsSelected().performSemanticsAction(SemanticsActions.OnLongClick)
+            node("session-cancel").assertExists()
+        }
+        fun setPinned(pinned: Boolean) {
+            val ids = JSONArray().apply { if (pinned) put("main") }
+            writeWorkspace(
+                if (pinned) "session-pin" else "session-unpin",
+                if (pinned) "pinSession" else "unpinSession",
+                JSONObject().put("pinnedSessionIds", ids), "sessionId" to "main",
+            )
+            compose.onNodeWithTag("session-cancel").assertExists()
+            publish(JSONObject().put("type", "pinned").put("pinnedSessionIds", ids))
+            compose.waitUntil(10_000) { gone("session-cancel") }
+        }
+        editMain()
+        setPinned(true)
+        editMain()
+        setPinned(false)
+        editMain()
+        enabledNode("session-pin").assertExists()
+        node("session-cancel").performClick()
+        node("home-session-main").performClick()
+        compose.waitUntil(10_000) { gone("home-sidebar") }
+        assertWorkspaceChatUnchanged()
+    }
+
+    @Test fun manageWorkspacesUsesLiveRowsAndConfirmsRemovalWithoutEndingTheChat() = withMainChat(1) {
+        val publish = workspacePublisher()
+        fun row(id: String, title: String) = JSONObject().put("workspaceId", id).put("title", title)
+            .put("path", "/root/workspace/$id").put("sessionIds", JSONArray().apply { if (id == "alpha") put("main") })
+        // Newly registered workspaces enter at the front of this existing stream.
+        publish(JSONObject().put("type", "upsert").put("workspace", row("beta", "Second")))
+        publish(JSONObject().put("type", "upsert").put("workspace", row("alpha", "First")))
+        node("chat-tools").performClick()
+        enabledNode("open-workspaces").performClick()
+        node("workspace-manager").assertExists()
+        enabledNode("workspace-rename-alpha").performClick()
+        node("workspace-name").performTextReplacement("Renamed")
+        val renamed = row("alpha", "Renamed")
+        writeWorkspace("workspace-confirm-rename", "rename", JSONObject().put("workspace", renamed),
+            "workspaceId" to "alpha", "title" to "Renamed")
+        publish(JSONObject().put("type", "upsert").put("workspace", renamed))
+        compose.waitUntil(10_000) { gone("workspace-confirm-rename") }
+        compose.onNodeWithText("Renamed", substring = true).assertExists()
+
+        node("workspace-up-alpha").assertIsNotEnabled()
+        val order = JSONArray().put("beta").put("alpha")
+        // Moving the first of two rows to the end omits the beforeWorkspaceId field.
+        writeWorkspace("workspace-down-alpha", "insertBefore", JSONObject().put("workspaceIds", order),
+            "workspaceId" to "alpha")
+        publish(JSONObject().put("type", "order").put("workspaceIds", order))
+        compose.waitUntil(10_000) {
+            runCatching {
+                compose.onNodeWithTag("workspace-list")
+                    .performScrollToNode(hasTestTag("workspace-up-alpha") and isEnabled())
+            }.isSuccess
+        }
+        node("workspace-down-alpha").assertIsNotEnabled()
+
+        enabledNode("workspace-remove-alpha").performClick()
+        node("workspace-confirm-remove").assertExists()
+        node("workspace-cancel").performClick()
+        compose.waitUntil(10_000) { gone("workspace-confirm-remove") }
+        assertTrue(workspaceCalls.isEmpty())
+        enabledNode("workspace-remove-alpha").performClick()
+        writeWorkspace("workspace-confirm-remove", "delete", JSONObject().put("deleted", true),
+            "workspaceId" to "alpha")
+        publish(JSONObject().put("type", "remove").put("workspaceId", "alpha"))
+        compose.waitUntil(10_000) { gone("workspace-confirm-remove") && gone("workspace-remove-alpha") }
+        // A new access baseline must retire even a confirmation for an identical workspace.
+        enabledNode("workspace-remove-beta").performClick()
+        val confirm = enabledNode("workspace-confirm-remove").fetchSemanticsNode()
+        val staleClick = checkNotNull(confirm.config[SemanticsActions.OnClick].action)
+        val replacement = JSONObject().put("items", JSONArray().put(row("beta", "Second")))
+        publish(JSONObject().put("type", "replace").put("value", replacement))
+        compose.waitUntil(10_000) { gone("workspace-confirm-remove") && gone("workspace-manager") }
+        compose.runOnIdle { staleClick() }
+        assertTrue(workspaceCalls.isEmpty())
+        assertWorkspaceChatUnchanged()
+    }
+
+    @Test fun pickingTheHostHomeRegistersTheFolderAndFiltersTheDrawerAfterConfirmation() = withMainChat(1) {
+        val publish = workspacePublisher()
+        node("chat-tools").performClick()
+        enabledNode("open-workspaces").performClick()
+        val home = "/Host Home"
+        val crumbs = JSONArray().put(JSONObject().put("name", "/").put("path", "/"))
+            .put(JSONObject().put("name", "Host Home").put("path", home))
+        val listing = JSONObject().put("path", home).put("home", home).put("crumbs", crumbs)
+            .put("entries", JSONArray())
+        val args = workspaceRpc("workspace-browse", "directoryPicker/list", listing)
+        assertEquals("The first listing must omit the path", 0, args.length())
+        node("folder-path").assertTextEquals(home)
+
+        val added = JSONObject().put("workspaceId", "picked").put("path", home)
+            .put("title", "Picked folder").put("sessionIds", JSONArray())
+        writeWorkspace("folder-pick", "create", JSONObject().put("workspace", added).put("created", true),
+            "path" to home)
+        compose.onNodeWithTag("folder-picker").assertExists()
+        publish(JSONObject().put("type", "upsert").put("workspace", added))
+        node("workspace-manager").assertExists()
+        compose.onNodeWithTag("folder-picker").assertDoesNotExist()
+        enabledNode("workspace-rename-picked").assertExists()
+        node("workspace-close").performClick()
+        compose.waitUntil(10_000) { gone("workspace-manager") }
+
+        // An existing chat is not moved into a newly registered folder.
+        node("chat-nav-drawer").performClick()
+        node("home-workspace").assert(hasText("Picked folder"))
+        compose.onNodeWithTag("home-session-main").assertDoesNotExist()
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.waitUntil(10_000) { gone("home-sidebar") }
+        assertWorkspaceChatUnchanged()
     }
 
     private fun enableAutoApprove() {
