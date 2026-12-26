@@ -49,13 +49,14 @@ abstract final class BackgroundNetPolicy {
   /// battery optimization ([exempt] false; null means unknown, so nothing is said).
   static BackgroundNetReason? onReturn({
     required DateTime since,
+    required DateTime until,
     required bool? exempt,
     required Map<BackgroundNetReason, int> shown,
     DateTime? blockedAt,
     bool Function()? transportFailed,
   }) {
     if (exempt != false) return null;
-    final reason = blockedAt != null && !blockedAt.isBefore(since)
+    final reason = blockedAt != null && !blockedAt.isBefore(since) && !blockedAt.isAfter(until)
         ? BackgroundNetReason.blocked
         : (transportFailed?.call() ?? false)
         ? BackgroundNetReason.failures
@@ -84,6 +85,29 @@ abstract final class BackgroundNetPolicy {
   }) => !introduced && strictVendors.contains(vendor) && exempt == false && shown.values.every((n) => n == 0);
 }
 
+typedef _NetworkOwner = ({HostConnection connection, int run, String? sessionId});
+
+// Loading and error states can retain a disposed client's last value. Only
+// the current local connection and an engine running as this app can own a block.
+final _networkOwnerProvider = Provider<_NetworkOwner?>((ref) {
+  final active = ref.watch(activeConnectionProvider);
+  if (active.isLoading || active.hasError) return null;
+  final connection = active.value;
+  if (connection == null || !connection.isLocal) return null;
+  final run = ref.watch(
+    localRuntimeProvider.select((s) => s.status.phase == RuntimePhase.running ? s.status.networkRunId : null),
+  );
+  if (run == null || run <= 0) return null;
+  return (connection: connection, run: run, sessionId: ref.watch(currentSessionProvider));
+});
+
+class _BackgroundWindow {
+  _BackgroundWindow(this.owner);
+
+  final _NetworkOwner owner;
+  final since = DateTime.now();
+}
+
 /// The line to show now, or null. The host feeds it app visibility; the person dismisses it.
 class BackgroundNetController extends Notifier<BackgroundNetReason?> {
   static const _shownKey = 'background_net.shown.';
@@ -92,7 +116,7 @@ class BackgroundNetController extends Notifier<BackgroundNetReason?> {
   final Map<BackgroundNetReason, int> _shown = {};
   bool _introduced = false;
   Future<void>? _loading;
-  DateTime? _since;
+  _BackgroundWindow? _window;
   bool _visible = true;
   final Set<String> _running = {};
   StreamSubscription<HostEvent>? _events;
@@ -102,6 +126,7 @@ class BackgroundNetController extends Notifier<BackgroundNetReason?> {
   @override
   BackgroundNetReason? build() {
     _loading ??= _load();
+    ref.listen(_networkOwnerProvider, (_, _) => _retireWindow());
     // Turn ends on the on-device engine: when to introduce 后台保活.
     ref.listen(localHostEventsProvider, (_, next) => _follow(next), fireImmediately: true);
     ref.onDispose(() => unawaited(_events?.cancel()));
@@ -145,64 +170,77 @@ class BackgroundNetController extends Notifier<BackgroundNetReason?> {
     });
   }
 
+  void _retireWindow() {
+    _window = null;
+    if (state == BackgroundNetReason.blocked || state == BackgroundNetReason.failures) dismiss();
+  }
+
   /// The app left the screen ([visible] false) or came back.
   void setVisible(bool visible) {
     if (visible == _visible) return;
     _visible = visible;
     if (!visible) {
-      _since = DateTime.now();
+      _retireWindow();
+      final owner = ref.read(_networkOwnerProvider);
+      if (owner != null) _window = _BackgroundWindow(owner);
       return;
     }
-    final since = _since;
-    _since = null;
-    if (since != null) unawaited(_onReturn(since));
+    final window = _window;
+    if (window != null) unawaited(_onReturn(window, DateTime.now()));
   }
 
-  Future<bool?> _exempt() async {
-    final exempt = await _bridge.batteryExempt();
+  void _resetCountsIfExempt(bool? exempt) {
     if (exempt == true && _shown.values.any((n) => n > 0)) {
       // Let run in the background: a later revoke may bring the line back.
       _shown.updateAll((_, _) => 0);
       unawaited(_save());
     }
-    return exempt;
   }
 
-  Future<void> _onReturn(DateTime since) async {
+  Future<void> _onReturn(_BackgroundWindow window, DateTime until) async {
+    bool current() => ref.mounted && _visible && _window == window && ref.read(_networkOwnerProvider) == window.owner;
+
     await _loading;
-    final now = DateTime.now();
-    final status = ref.read(localRuntimeProvider).status;
+    if (!current()) return;
+    final exempt = await _bridge.batteryExempt();
+    if (!current()) return;
+    _resetCountsIfExempt(exempt);
     final reason = BackgroundNetPolicy.onReturn(
-      since: since,
-      exempt: await _exempt(),
+      since: window.since,
+      until: until,
+      exempt: exempt,
       shown: _shown,
-      blockedAt: status.networkBlockedAt,
-      transportFailed: () => _transportFailed(since, now),
+      blockedAt: ref.read(localRuntimeProvider).status.networkBlockedAt,
+      transportFailed: () => _transportFailed(window, until),
     );
-    if (reason == null || !ref.mounted || !_visible) return;
-    _show(reason);
+    if (reason != null) _show(reason);
   }
 
   /// The open conversation's log, if it is on the on-device engine and already loaded.
-  bool _transportFailed(DateTime since, DateTime until) {
-    final connection = ref.read(activeConnectionProvider).value;
-    final sessionId = ref.read(currentSessionProvider);
-    if (connection == null || !connection.isLocal || sessionId == null) return false;
-    if (!ref.exists(chatProvider(sessionId))) return false;
-    return BackgroundNetPolicy.transportFailedIn(ref.read(chatProvider(sessionId).notifier).events, since, until);
+  bool _transportFailed(_BackgroundWindow window, DateTime until) {
+    final sessionId = window.owner.sessionId;
+    if (sessionId == null || !ref.exists(chatProvider(sessionId))) return false;
+    final events = ref.read(chatProvider(sessionId).notifier).events;
+    return BackgroundNetPolicy.transportFailedIn(events, window.since, until);
   }
 
   Future<void> _onTurnEnded() async {
+    bool eligible() => ref.mounted && !_introduced && _visible && state == null;
+
     await _loading;
-    if (_introduced || !_visible || state != null) return;
+    if (!eligible()) return;
     final vendor = (await ref.read(backgroundSettingsProvider.future))?.vendor;
+    if (!eligible()) return;
+    final exempt = await _bridge.batteryExempt();
+    if (!eligible()) return;
+    _resetCountsIfExempt(exempt);
     final due = BackgroundNetPolicy.introDue(
       introduced: _introduced,
       vendor: vendor,
-      exempt: await _exempt(),
+      exempt: exempt,
       shown: _shown,
     );
-    if (!due || !ref.mounted || !_visible) return;
+    if (!due) return;
     _show(BackgroundNetReason.intro);
   }
 

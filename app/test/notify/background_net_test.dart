@@ -9,7 +9,10 @@ import 'dart:async';
 import 'package:dsh_app/runtime/background_net.dart';
 import 'package:dsh_app/runtime/runtime_bridge.dart';
 import 'package:dsh_app/runtime/runtime_state.dart';
+import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
+import 'package:dsh_app/state/hosts_state.dart';
+import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/ui/chat/chat_header.dart';
 import 'package:dsh_app/ui/notify/background_net_host.dart';
 import 'package:dsh_app/ui/settings/background_guide_page.dart';
@@ -25,10 +28,15 @@ import 'support.dart';
 
 class _Bridge extends RuntimeBridge {
   bool? exempt = false;
+  Completer<bool?>? pending;
+  int checks = 0;
   String? vendor = 'vivo';
 
   @override
-  Future<bool?> batteryExempt() async => exempt;
+  Future<bool?> batteryExempt() {
+    checks++;
+    return pending?.future ?? Future.value(exempt);
+  }
 
   @override
   Future<BackgroundSettingsInfo?> backgroundSettings() async => BackgroundSettingsInfo(vendor: vendor, label: 'DSH');
@@ -40,12 +48,39 @@ class _Bridge extends RuntimeBridge {
 class _Runtime extends LocalRuntimeController {
   @override
   LocalRuntimeState build() =>
-      const LocalRuntimeState(loaded: true, status: RuntimeStatus(phase: RuntimePhase.running));
+      const LocalRuntimeState(loaded: true, status: RuntimeStatus(phase: RuntimePhase.running, networkRunId: 1));
 
   /// What DshService reports once Android blocks the app's network.
-  void block() => state = state.copyWith(
-    status: RuntimeStatus(phase: RuntimePhase.running, networkBlocked: true, networkBlockedAt: DateTime.now()),
+  void block({int? run = 1, RuntimePhase phase = RuntimePhase.running}) => state = state.copyWith(
+    status: RuntimeStatus(phase: phase, networkRunId: run, networkBlocked: true, networkBlockedAt: DateTime.now()),
   );
+}
+
+class _Active extends Notifier<HostConnection?> {
+  @override
+  HostConnection build() => fakeHostConnection();
+
+  void set(HostConnection? connection) => state = connection;
+}
+
+final _active = NotifierProvider<_Active, HostConnection?>(_Active.new);
+
+class _Current extends CurrentSessionController {
+  @override
+  String build() => 's1';
+
+  @override
+  void select(String? sessionId) => state = sessionId;
+}
+
+class _Chat extends ChatController {
+  _Chat(super.sessionId);
+
+  @override
+  ChatState build() => const ChatState();
+
+  @override
+  final events = <SessionLogEvent>[];
 }
 
 class _Fixed extends BackgroundNetController {
@@ -71,24 +106,32 @@ LlmRetryEvent _retry(int seq, DateTime at, String code) => LlmRetryEvent(
 void main() {
   group('policy', () {
     final since = DateTime(2026, 10, 25, 10);
+    final until = since.add(const Duration(minutes: 1));
     const none = <BackgroundNetReason, int>{};
 
     test('says something only when not exempt', () {
       for (final exempt in [true, null]) {
-        expect(BackgroundNetPolicy.onReturn(since: since, exempt: exempt, shown: none, blockedAt: since), isNull);
+        expect(
+          BackgroundNetPolicy.onReturn(since: since, until: until, exempt: exempt, shown: none, blockedAt: since),
+          isNull,
+        );
       }
       expect(
-        BackgroundNetPolicy.onReturn(since: since, exempt: false, shown: none, blockedAt: since),
+        BackgroundNetPolicy.onReturn(since: since, until: until, exempt: false, shown: none, blockedAt: since),
         BackgroundNetReason.blocked,
       );
     });
 
     test('a block from before the app left is not news; failures count on their own', () {
       final before = since.subtract(const Duration(seconds: 1));
-      expect(BackgroundNetPolicy.onReturn(since: since, exempt: false, shown: none, blockedAt: before), isNull);
+      expect(
+        BackgroundNetPolicy.onReturn(since: since, until: until, exempt: false, shown: none, blockedAt: before),
+        isNull,
+      );
       expect(
         BackgroundNetPolicy.onReturn(
           since: since,
+          until: until,
           exempt: false,
           shown: none,
           blockedAt: before,
@@ -98,10 +141,23 @@ void main() {
       );
     });
 
+    test('a foreground block after the return cannot explain the time away', () {
+      BackgroundNetReason? reason(DateTime block) => BackgroundNetPolicy.onReturn(
+        since: since,
+        until: until,
+        exempt: false,
+        shown: none,
+        blockedAt: block,
+      );
+      expect(reason(until), BackgroundNetReason.blocked);
+      expect(reason(until.add(const Duration(milliseconds: 1))), isNull);
+    });
+
     test('reads the conversation only when transport evidence can decide the reason', () {
       var reads = 0;
       BackgroundNetReason? reason(bool? exempt, {DateTime? blockedAt}) => BackgroundNetPolicy.onReturn(
         since: since,
+        until: until,
         exempt: exempt,
         shown: none,
         blockedAt: blockedAt,
@@ -120,10 +176,19 @@ void main() {
 
     test('each reason at most twice', () {
       const twice = {BackgroundNetReason.blocked: 2};
-      expect(BackgroundNetPolicy.onReturn(since: since, exempt: false, shown: twice, blockedAt: since), isNull);
+      expect(
+        BackgroundNetPolicy.onReturn(since: since, until: until, exempt: false, shown: twice, blockedAt: since),
+        isNull,
+      );
       // Another reason still has its own two.
       expect(
-        BackgroundNetPolicy.onReturn(since: since, exempt: false, shown: twice, transportFailed: () => true),
+        BackgroundNetPolicy.onReturn(
+          since: since,
+          until: until,
+          exempt: false,
+          shown: twice,
+          transportFailed: () => true,
+        ),
         BackgroundNetReason.failures,
       );
     });
@@ -134,7 +199,6 @@ void main() {
         UnknownEvent(2, since.add(const Duration(seconds: 5)), 'system/message', const {}),
         _retry(3, since.add(const Duration(seconds: 9)), 'RATE_LIMIT'),
       ];
-      final until = since.add(const Duration(minutes: 1));
       expect(BackgroundNetPolicy.transportFailedIn(events, since, until), isFalse);
       events.add(_retry(4, since.add(const Duration(seconds: 20)), 'TRANSPORT'));
       expect(BackgroundNetPolicy.transportFailedIn(events, since, until), isTrue);
@@ -163,16 +227,18 @@ void main() {
     late _Bridge bridge;
     late StreamController<HostEvent> events;
 
-    ProviderContainer container() {
+    ProviderContainer container({bool disposeAtTearDown = true}) {
       final c = ProviderContainer(
         overrides: [
           runtimeBridgeProvider.overrideWithValue(bridge),
           localRuntimeProvider.overrideWith(_Runtime.new),
           localHostEventsProvider.overrideWithValue(events.stream),
-          activeConnectionProvider.overrideWithValue(const AsyncData(null)),
+          activeConnectionProvider.overrideWith((ref) => AsyncData(ref.watch(_active))),
+          currentSessionProvider.overrideWith(_Current.new),
+          chatProvider.overrideWith2(_Chat.new),
         ],
       );
-      addTearDown(c.dispose);
+      if (disposeAtTearDown) addTearDown(c.dispose);
       c.listen(backgroundNetProvider, (_, _) {});
       return c;
     }
@@ -187,6 +253,20 @@ void main() {
       final shown = c.read(backgroundNetProvider);
       net.dismiss();
       return shown;
+    }
+
+    Future<Completer<bool?>> returnWhileChecking(ProviderContainer c, {int run = 1}) async {
+      final net = c.read(backgroundNetProvider.notifier);
+      final pending = Completer<bool?>();
+      final before = bridge.checks;
+      bridge.pending = pending;
+      net.setVisible(false);
+      (c.read(localRuntimeProvider.notifier) as _Runtime).block(run: run);
+      net.setVisible(true);
+      await settle();
+      expect(bridge.checks, before + 1);
+      bridge.pending = null;
+      return pending;
     }
 
     setUp(() {
@@ -214,6 +294,98 @@ void main() {
       await settle();
       final net = c.read(backgroundNetProvider.notifier);
       net.setVisible(false);
+      net.setVisible(true);
+      await settle();
+      expect(c.read(backgroundNetProvider), isNull);
+      expect(c.exists(chatProvider('s1')), isFalse);
+    });
+
+    test('disposing the controller while checking exemption drops the late result', () async {
+      final c = container(disposeAtTearDown: false);
+      final pending = await returnWhileChecking(c);
+      c.dispose();
+      pending.complete(false);
+      await settle();
+      expect((await SharedPreferences.getInstance()).getInt('background_net.shown.blocked'), isNull);
+    });
+
+    test('only a live local connection and a known app-owned engine qualify', () async {
+      final c = container();
+      final active = c.read(_active.notifier);
+      final runtime = c.read(localRuntimeProvider.notifier) as _Runtime;
+      final net = c.read(backgroundNetProvider.notifier);
+      for (final connection in [null, fakeHostConnection(local: false, kind: HostKind.ssh, hostId: 'lab')]) {
+        active.set(connection);
+        expect(await leaveBlockedAndReturn(c), isNull);
+      }
+      active.set(fakeHostConnection());
+      for (final run in [null, 0]) {
+        runtime.block(run: run);
+        net.setVisible(false);
+        runtime.block(run: run);
+        net.setVisible(true);
+        await settle();
+        expect(c.read(backgroundNetProvider), isNull);
+      }
+      runtime.block(phase: RuntimePhase.stopping);
+      expect(await leaveBlockedAndReturn(c), isNull);
+      expect(await leaveBlockedAndReturn(c), BackgroundNetReason.blocked);
+    });
+
+    test('a replacement engine or connection invalidates a pending return and an already shown line', () async {
+      final c = container();
+      final runtime = c.read(localRuntimeProvider.notifier) as _Runtime;
+      final net = c.read(backgroundNetProvider.notifier);
+      net.setVisible(false);
+      runtime.block(run: 2);
+      net.setVisible(true);
+      await settle();
+      expect(c.read(backgroundNetProvider), isNull);
+
+      final pending = await returnWhileChecking(c, run: 2);
+      c.read(_active.notifier).set(fakeHostConnection());
+      pending.complete(false);
+      await settle();
+      expect(c.read(backgroundNetProvider), isNull);
+      expect((await SharedPreferences.getInstance()).getInt('background_net.shown.blocked'), isNull);
+
+      net.setVisible(false);
+      runtime.block(run: 2);
+      net.setVisible(true);
+      await settle();
+      expect(c.read(backgroundNetProvider), BackgroundNetReason.blocked);
+      runtime.block(run: 3);
+      await settle();
+      expect(c.read(backgroundNetProvider), isNull);
+    });
+
+    test('an older exemption result cannot reset the count after a later return', () async {
+      final c = container();
+      final pending = await returnWhileChecking(c);
+      expect(await leaveBlockedAndReturn(c), BackgroundNetReason.blocked);
+      pending.complete(true);
+      await settle();
+      expect(c.read(backgroundNetProvider), isNull);
+      expect((await SharedPreferences.getInstance()).getInt('background_net.shown.blocked'), 1);
+    });
+
+    test('a transport retry belongs to the selected local chat until switching away', () async {
+      final c = container();
+      c.listen(chatProvider('s1'), (_, _) {});
+      final chat = c.read(chatProvider('s1').notifier) as _Chat;
+      final net = c.read(backgroundNetProvider.notifier);
+      net.setVisible(false);
+      chat.events.add(_retry(1, DateTime.now(), 'TRANSPORT'));
+      net.setVisible(true);
+      await settle();
+      expect(c.read(backgroundNetProvider), BackgroundNetReason.failures);
+      c.read(currentSessionProvider.notifier).select('s2');
+      await settle();
+      expect(c.read(backgroundNetProvider), isNull);
+      c.read(currentSessionProvider.notifier).select('s1');
+      net.setVisible(false);
+      chat.events.add(_retry(2, DateTime.now(), 'TRANSPORT'));
+      c.read(_active.notifier).set(fakeHostConnection(local: false, kind: HostKind.ssh, hostId: 'lab'));
       net.setVisible(true);
       await settle();
       expect(c.read(backgroundNetProvider), isNull);
