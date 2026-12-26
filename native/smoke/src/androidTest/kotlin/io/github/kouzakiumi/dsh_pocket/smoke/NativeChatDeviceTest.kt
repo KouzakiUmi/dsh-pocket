@@ -5,11 +5,13 @@ import android.app.Activity
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.Intent
 import android.os.SystemClock
 import android.service.notification.StatusBarNotification
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
+import androidx.core.util.Consumer
 import androidx.lifecycle.Lifecycle
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
@@ -285,7 +287,7 @@ class NativeChatDeviceTest {
 
     // moveToState covers the Activity with a test-only one, which would stay on top after a
     // notification tap. Leave through HOME and return only through the posted contentIntent.
-    private fun pressHome(): Activity {
+    private fun pressHome(): NativeMainActivity {
         val activity = compose.activity
         assertTrue(InstrumentationRegistry.getInstrumentation().uiAutomation
             .performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME))
@@ -298,13 +300,17 @@ class NativeChatDeviceTest {
         assertThrows(PendingIntent.CanceledException::class.java) { intent.send() }
     }
 
-    private fun tapNotification(note: StatusBarNotification, activity: Activity) {
+    private fun tapNotification(note: StatusBarNotification, activity: NativeMainActivity) {
         // Sending our own PendingIntent from HOME is subject to background launch restrictions.
         // Let System UI send it. Match the actual localized text, not the ongoing service title.
-        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val automation = instrumentation.uiAutomation
+        val delivered = LinkedBlockingQueue<Intent>()
+        val listener = Consumer<Intent> { delivered.add(it) }
         val text = checkNotNull(note.notification.extras.getCharSequence(Notification.EXTRA_TEXT)).toString()
-        assertTrue(automation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS))
+        instrumentation.runOnMainSync { activity.addOnNewIntentListener(listener) }
         try {
+            assertTrue(automation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS))
             pollUntil(message = "notification not clickable in the shade") {
                 val root = automation.rootInActiveWindow ?: return@pollUntil false
                 val label = root.findAccessibilityNodeInfosByText(text)
@@ -316,11 +322,18 @@ class NativeChatDeviceTest {
                 stageOf(activity) == Stage.RESUMED
             }
         } finally {
+            instrumentation.runOnMainSync { activity.removeOnNewIntentListener(listener) }
             if (stageOf(activity) == Stage.STOPPED) {
                 automation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
             }
         }
         assertSame(activity, compose.activity)
+        // A plain launcher intent would also bring the correct task to the foreground.
+        val entry = checkNotNull(delivered.poll()) { "Missing notification intent on the original activity" }
+        assertEquals(ChatNotificationEntry.ACTION, entry.action)
+        assertNull(entry.categories)
+        assertNull(entry.data)
+        assertNull(entry.extras)
         node("composer-field").assertExists()
         assertRetired(note)
     }
@@ -345,6 +358,12 @@ class NativeChatDeviceTest {
         val public = checkNotNull(full.publicVersion)
         assertEquals(Notification.VISIBILITY_PRIVATE, full.visibility)
         assertNotNull(full.contentIntent)
+        // Look up the exact immutable, one-shot token without creating or replacing it.
+        val expected = ChatNotificationEntry.token(
+            InstrumentationRegistry.getInstrumentation().targetContext,
+            note.id, checkNotNull(note.tag), PendingIntent.FLAG_NO_CREATE,
+        )
+        assertEquals("Posted tap must match the cold-launch entry for this tag", full.contentIntent, expected)
         val preview = full.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
         assertFalse(preview.isNullOrBlank())
         for (version in listOf(full, public)) {

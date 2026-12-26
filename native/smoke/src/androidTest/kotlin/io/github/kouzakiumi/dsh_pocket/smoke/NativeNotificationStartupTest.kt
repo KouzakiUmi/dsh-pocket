@@ -7,7 +7,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
-import android.os.SystemClock
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -30,6 +29,22 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
+
+// Keep the expected Android entry independent of the publisher. Device tests use this same
+// contract for a cold launch, for stale tokens and to look up tokens on real notifications.
+internal object ChatNotificationEntry {
+    const val ACTION = "io.github.kouzakiumi.dsh_pocket.shell.RESUME_CHAT"
+
+    fun intent(app: Context) = Intent(app, NativeMainActivity::class.java)
+        .setAction(ACTION)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+
+    fun token(app: Context, id: Int, tag: String, operation: Int): PendingIntent? =
+        PendingIntent.getActivity(
+            app, id, intent(app).addCategory(tag),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_ONE_SHOT or operation,
+        )
+}
 
 class NativeNotificationStartupTest {
     @get:Rule val compose = createEmptyComposeRule()
@@ -69,7 +84,7 @@ class NativeNotificationStartupTest {
             server.start(InetAddress.getByName("127.0.0.1"), 0)
             // Simulate a fresh Activity without killing the instrumentation process. An external
             // caller can copy the action, but cannot use extras to skip login or restore a chat.
-            val intent = resumeIntent(app)
+            val intent = ChatNotificationEntry.intent(app)
                 .putExtra("port", server.port)
                 .putExtra("token", FORGED_TOKEN)
                 .putExtra("sessionId", "main")
@@ -94,10 +109,6 @@ class NativeNotificationStartupTest {
         compose.waitForIdle()
     }
 
-    private fun resumeIntent(app: Context) = Intent(app, NativeMainActivity::class.java)
-        .setAction(RESUME_CHAT_ACTION)
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-
     @Test fun launchClearsPreviousRequestsAndTurnsBeforeLoginAndKeepsUnrelatedNotifications() {
         val app = targetApp()
         val manager = checkNotNull(app.getSystemService(NotificationManager::class.java))
@@ -108,16 +119,11 @@ class NativeNotificationStartupTest {
         val id = 14627
         // These tokens predate the Activity's dispatcher and cannot be found in its in-memory set.
         val taps = stale.associateWith { tag ->
-            checkNotNull(PendingIntent.getActivity(
-                app, id, resumeIntent(app).addCategory(tag),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_CANCEL_CURRENT,
-            ))
+            checkNotNull(ChatNotificationEntry.token(app, id, tag, PendingIntent.FLAG_CANCEL_CURRENT))
         }
         fun posted() = manager.activeNotifications.filter { it.id == id }.map { it.tag }.toSet()
         fun awaitTags(expected: Set<String?>) {
-            val deadline = SystemClock.uptimeMillis() + 5_000L
-            while (posted() != expected && SystemClock.uptimeMillis() < deadline) SystemClock.sleep(50)
-            assertEquals(expected, posted())
+            compose.waitUntil(5_000) { posted() == expected }
         }
 
         val absentChannels = listOf("dsh-chat-attention", "dsh-chat-done-2", "dsh-chat-failed")
@@ -184,7 +190,6 @@ class NativeNotificationStartupTest {
     }
 
     private companion object {
-        const val RESUME_CHAT_ACTION = "io.github.kouzakiumi.dsh_pocket.shell.RESUME_CHAT"
         const val PREFS_NAME = "FlutterSharedPreferences"
         const val WELCOME_KEY = "flutter.onboarding_welcome_seen"
         const val CHANNELS_KEY = "flutter.onboarding_official_channels_seen"
