@@ -18,13 +18,14 @@ internal class BackgroundTransportNotice {
     private var since: Long? = null
     private var through = -1
     private var shown = 0
+    private var lastShownSeq = -1
     var pending by mutableStateOf<NativeTransportRetry?>(null)
         private set
 
     fun hide(keepSession: Boolean, latest: NativeTransportRetry?, now: Long) {
         pending = null
         since = if (keepSession) now else null
-        through = latest?.seq ?: -1
+        through = maxOf(lastShownSeq, latest?.seq ?: -1)
     }
 
     fun resume(latest: NativeTransportRetry?, now: Long) {
@@ -33,6 +34,12 @@ internal class BackgroundTransportNotice {
         // Sequence also excludes retries already visible in the same millisecond as STOP.
         if (latest == null || latest.seq <= through || latest.time !in start..now || shown >= MAX_SHOWS) return
         pending = latest
+    }
+
+    // A service error can occupy the row for the entire foreground visit.
+    fun presented(retry: NativeTransportRetry) {
+        if (pending !== retry || retry.seq <= lastShownSeq) return
+        lastShownSeq = retry.seq
         shown++
     }
 

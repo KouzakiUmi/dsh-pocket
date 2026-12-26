@@ -236,7 +236,9 @@ internal fun NativeConversations(
 
 @Composable
 private fun ChatBackgroundNotice(model: ChatHostModel, strings: L10n) {
-    val failure by NativeShellBackgroundService.failure.collectAsStateWithLifecycle()
+    // A rejection can arrive while STOPPED. Keep the row up to date before the first
+    // foreground composition can count a lower-priority transport notice.
+    val failure by NativeShellBackgroundService.failure.collectAsState()
     val attempt = failure
     val carrier = model.carrier ?: return
     val context = LocalContext.current
@@ -255,6 +257,7 @@ private fun ChatBackgroundNotice(model: ChatHostModel, strings: L10n) {
             strings.shellBackgroundTransportRetry, "background-transport-retry",
             strings.phoneBackgroundGotIt, "background-transport-dismiss", error = false,
         ) { notice.dismiss(retry) }
+        SideEffect { notice.presented(retry) }
     }
 }
 

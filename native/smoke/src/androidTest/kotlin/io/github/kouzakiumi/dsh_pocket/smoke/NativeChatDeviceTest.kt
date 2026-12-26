@@ -660,10 +660,13 @@ class NativeChatDeviceTest {
             finishAndResume(1)
             compose.onNodeWithTag("background-transport-retry").assertDoesNotExist()
 
-            moveToBackground()
-            log(2, "turn/start")
-            retry(2, "TRANSPORT", 1)
-            finishAndResume(2)
+            fun backgroundRetry(turn: Int) {
+                moveToBackground()
+                log(turn, "turn/start")
+                retry(turn, "TRANSPORT", 1)
+                finishAndResume(turn)
+            }
+            backgroundRetry(2)
             val hint = node("background-transport-retry").assertIsDisplayed()
                 .fetchSemanticsNode().config[SemanticsProperties.Text].joinToString("") { it.text }
             assertTrue(hint.isNotBlank())
@@ -675,6 +678,13 @@ class NativeChatDeviceTest {
 
             moveToBackground()
             returnToForeground()
+            node("chat-auto-approve").assertIsOff()
+            compose.onNodeWithTag("background-transport-retry").assertDoesNotExist()
+            // A second real display is allowed. The next new record must stay quiet.
+            backgroundRetry(3)
+            node("background-transport-dismiss").assertIsDisplayed().performClick()
+            compose.waitUntil(10_000) { gone("background-transport-retry") }
+            backgroundRetry(4)
             node("chat-auto-approve").assertIsOff()
             compose.onNodeWithTag("background-transport-retry").assertDoesNotExist()
             assertSingleConnection()

@@ -31,6 +31,27 @@ class NativeShellBackgroundTest {
         assertSame(retry, notice.pending)
     }
 
+    @Test fun retriesHiddenByServiceFailuresDoNotConsumeTheDisplayLimit() {
+        val notice = BackgroundTransportNotice()
+        val first = NativeTransportRetry(1, 100)
+        val second = NativeTransportRetry(2, 200)
+        val third = NativeTransportRetry(3, 300)
+        // Neither of the first two returns composed the retry row.
+        notice.hide(true, null, 100)
+        notice.resume(first, 150)
+        notice.hide(true, first, 200)
+        notice.resume(second, 250)
+        notice.presented(first) // A stale presentation cannot consume the current notice.
+        notice.hide(true, second, 300)
+        notice.resume(third, 350)
+        assertSame(third, notice.pending)
+        notice.presented(third)
+        notice.hide(true, third, 400)
+        val fourth = NativeTransportRetry(4, 400)
+        notice.resume(fourth, 450)
+        assertSame(fourth, notice.pending)
+    }
+
     @Test fun oldDismissalCannotHideANewRetryAndEachSelectedChatShowsAtMostTwoHints() {
         val notice = BackgroundTransportNotice()
         val first = NativeTransportRetry(1, 100)
@@ -39,12 +60,15 @@ class NativeShellBackgroundTest {
         notice.hide(true, null, 100)
         notice.resume(first, 150)
         assertSame(first, notice.pending)
+        notice.presented(first)
+        notice.presented(first) // Recomposition of the same row.
         notice.dismiss(first)
         assertNull(notice.pending)
         notice.hide(true, first, 200)
         notice.resume(second, 250)
         notice.dismiss(first)
         assertSame(second, notice.pending)
+        notice.presented(second)
         notice.hide(true, second, 300)
         notice.resume(third, 350)
         assertNull(notice.pending)
