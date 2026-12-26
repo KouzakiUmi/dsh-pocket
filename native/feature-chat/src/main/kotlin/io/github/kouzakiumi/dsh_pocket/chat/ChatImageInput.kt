@@ -32,6 +32,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.kouzakiumi.dsh_pocket.core.platform.entry.IncomingShareFile
 import io.github.kouzakiumi.dsh_pocket.core.platform.entry.NativeShareIntake
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PromptImage
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -48,7 +49,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /* Limits from Flutter `attachments.dart`; the total is tighter because base64 stays on the heap. */
@@ -58,6 +61,26 @@ internal const val MaxChatImagesTotalBytes = 32 * 1024 * 1024
 internal const val MaxChatImageSide = 2560
 private const val ThumbnailSide = 128
 private const val JpegQuality = 88
+
+/** Create once per live registration. Never resolve message text as a URL or a local file. */
+fun chatImageLoader(
+    current: () -> Boolean,
+    read: suspend (ImageAttachment) -> ByteArray,
+): suspend (ImageAttachment) -> ByteArray {
+    val slots = Semaphore(2)
+    val cache = object : android.util.LruCache<String, ByteArray>(6 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ByteArray) = value.size
+    }
+    return { image ->
+        slots.withPermit {
+            if (!current()) throw CancellationException("Retired image source")
+            cache.get(image.attachmentId) ?: read(image).also {
+                if (!current()) throw CancellationException("Retired image source")
+                if (it.size <= cache.maxSize()) cache.put(image.attachmentId, it)
+            }
+        }
+    }
+}
 
 internal sealed interface LoadedChatPart {
     val byteCount: Int

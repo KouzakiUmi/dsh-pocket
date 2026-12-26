@@ -80,8 +80,6 @@ import java.net.URI
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 
 @Serializable internal object ChatListRoute
 @Serializable internal object RemoteHostsPage
@@ -1160,22 +1158,8 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         entry.share?.let { share -> images.receiveFiles(share.images + share.files) }
         if (entry.voice && chat.draft.isBlank()) dictation.onStart(false)
     }
-    // An old registration must never supply even cached bytes to its replacement.
     val imageLoader = remember(actions) {
-        actions?.let { owner ->
-            val slots = Semaphore(2)
-            val cache = object : android.util.LruCache<String, ByteArray>(6 * 1024 * 1024) {
-                override fun sizeOf(key: String, value: ByteArray) = value.size
-            }
-            suspend fun load(image: ImageAttachment): ByteArray = slots.withPermit {
-                if (!chat.owns(owner)) throw CancellationException("Retired session")
-                cache.get(image.attachmentId) ?: owner.commands.image(image).also {
-                    if (!chat.owns(owner)) throw CancellationException("Retired session")
-                    if (it.size <= cache.maxSize()) cache.put(image.attachmentId, it)
-                }
-            }
-            ::load
-        }
+        actions?.let { owner -> chatImageLoader({ chat.owns(owner) }, owner.commands::image) }
     }
     // Keep this callback across streaming frames, but retire it with its registration.
     val sendPrompt: (ChatDraftSubmission, PromptMode?) -> Unit = remember(chat, actions, images, voice, strings) {
