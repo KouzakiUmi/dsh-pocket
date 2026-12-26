@@ -17,6 +17,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
@@ -79,6 +80,17 @@ class HttpWsCarrier(
     override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
         checkOpen()
         return unary.call(endpoint, args, timeout) { call, callback ->
+            synchronized(closed) {
+                checkOpen()
+                call.enqueue(callback)
+            }
+        }
+    }
+
+    /** Timeline edits only exist on direct HTTP. Do not probe by writing or retry failed edits. */
+    suspend fun timelineEdit(payload: JsonObject): JsonObject? {
+        checkOpen()
+        return unary.timelineEdit(payload) { call, callback ->
             synchronized(closed) {
                 checkOpen()
                 call.enqueue(callback)
@@ -411,6 +423,27 @@ internal class HttpUnary(
         val bytes = DshWire.rpcRequest(rpcId, endpoint, args).toString().encodeToByteArray()
         val request = host.request("api/$endpoint", credential).post(oneShot(bytes, DshWire.JSON)).build()
         return exchange(request, endpoint, timeout, enqueue) { readRpcResponse(it, rpcId, endpoint) }
+    }
+
+    suspend fun timelineEdit(payload: JsonObject, enqueue: (Call, Callback) -> Unit): JsonObject? {
+        val action = payload["action"] as? JsonPrimitive
+        require(action != null && action.isString && action.content.isNotBlank())
+        val rpcId = newRpcId()
+        val bytes = DshWire.connectionRequest(rpcId, "edit", payload).toString().encodeToByteArray()
+        // The plugin owns this mount. It expects the raw edit at payload, without Typert args.
+        val path = "timeline/edit"
+        val request = host.request(path, credential).post(oneShot(bytes, DshWire.JSON)).build()
+        val result = try {
+            exchange(request, path, null, enqueue) { readRpcResponse(it, rpcId, path) }
+        } catch (failure: DshHttpException) {
+            if (failure.statusCode == 404) return null
+            throw failure
+        }
+        return when (result) {
+            is DshRpcResult.Error -> throw result.error
+            is DshRpcResult.Ok -> (result.value as? JsonObject)?.takeIf { it["action"] == action }
+                ?: throw DshProtocolException("timeline: invalid edit result action")
+        }
     }
 
     suspend fun botCall(envelope: JsonObject, timeout: Duration?, enqueue: (Call, Callback) -> Unit): DshRpcResult {

@@ -10,7 +10,6 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonObject
 import okhttp3.MediaType.Companion.toMediaType
 import java.util.UUID
 
@@ -18,13 +17,14 @@ import java.util.UUID
 internal object DshWire {
     val JSON = "application/json; charset=utf-8".toMediaType()
 
-    fun rpcRequest(rpcId: String, endpoint: String, args: JsonObject): JsonObject = buildJsonObject {
+    fun rpcRequest(rpcId: String, endpoint: String, args: JsonObject): JsonObject =
+        connectionRequest(rpcId, endpoint, buildJsonObject { put("args", args) })
+
+    fun connectionRequest(rpcId: String, method: String, payload: JsonObject): JsonObject = buildJsonObject {
         put("type", "client-request")
         put("rpcId", rpcId)
-        put("method", endpoint)
-        putJsonObject("payload") {
-            put("args", args)
-        }
+        put("method", method)
+        put("payload", payload)
     }
 
     fun decodeRpcResponse(text: String, rpcId: String, endpoint: String): DshRpcResult {

@@ -56,6 +56,70 @@ class HttpWsCarrierTest {
         }
     }
 
+    @Test fun timelineUsesThePluginMountAndChecksReceiptBeforeDispatch(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val body = Json.parseToJsonElement(request.body.clone().readUtf8()).jsonObject
+                    val id = body.string("rpcId")
+                    val action = body["payload"]!!.jsonObject.string("action")
+                    val receipt = buildJsonObject {
+                        put("type", "server-response")
+                        put("rpcId", if (action == "annotate") "stale" else id)
+                        putJsonObject("result") {
+                            put("ok", true)
+                            putJsonObject("value") { put("action", "control") }
+                        }
+                    }
+                    return MockResponse().setBody(receipt.toString())
+                }
+            }
+            val carrier = HttpWsCarrier(server.url("/dsh/").toString(), "dsh-auth-test=token")
+            try {
+                fun edit(action: String) = buildJsonObject {
+                    put("sessionId", "session-1")
+                    put("action", action)
+                }
+                val control = edit("control")
+                assertEquals("control", carrier.timelineEdit(control)?.string("action"))
+                val request = server.takeRequest()
+                assertEquals("POST", request.method)
+                assertEquals("/dsh/timeline/edit", request.path)
+                assertEquals("dsh-auth-test=token", request.getHeader("Cookie"))
+                val body = Json.parseToJsonElement(request.body.readUtf8()).jsonObject
+                assertEquals("client-request", body.string("type"))
+                assertEquals("edit", body.string("method"))
+                assertEquals(control, body["payload"])
+                for (action in listOf("priority", "annotate")) {
+                    val error = runCatching { carrier.timelineEdit(edit(action)) }.exceptionOrNull()
+                    assertTrue(error is DshProtocolException)
+                    assertTrue(error!!.message.orEmpty().contains(if (action == "priority") "action" else "rpcId"))
+                }
+                assertEquals(3, server.requestCount)
+            } finally { carrier.close() }
+        }
+    }
+
+    @Test fun timelineMissingPluginIsDistinctFromAuthAndAmbiguousWriteFailures(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(404))
+            server.enqueue(MockResponse().setResponseCode(401))
+            server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0"))
+            server.enqueue(MockResponse().setResponseCode(404))
+            val carrier = HttpWsCarrier(server.url("/").toString())
+            val payload = buildJsonObject { put("sessionId", "s"); put("action", "delivery") }
+            try {
+                assertNull(carrier.timelineEdit(payload))
+                for (status in listOf(401, 503)) {
+                    val error = runCatching { carrier.timelineEdit(payload) }.exceptionOrNull()
+                    assertEquals(status, (error as? DshHttpException)?.statusCode)
+                }
+            } finally { carrier.close() }
+            assertTrue(runCatching { carrier.timelineEdit(payload) }.isFailure)
+            assertEquals(3, server.requestCount)
+        }
+    }
+
     @Test fun unaryCallUsesDshEnvelopeAndHeaders() = runBlocking {
         MockWebServer().use { server ->
             server.dispatcher = object : Dispatcher() {
