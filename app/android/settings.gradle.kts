@@ -40,7 +40,8 @@ dependencyResolutionManagement {
     }
 }
 for (module in listOf("core-protocol", "core-platform", "core-design", "core-qr", "core-noise",
-    "feature-chat", "feature-hive", "feature-settings", "feature-terminal", "feature-agent", "feature-shell")) {
+    "feature-chat", "feature-hive", "feature-settings", "feature-terminal", "feature-agent", "feature-shell",
+    "feature-ssh", "feature-computer")) {
     include(":$module")
     project(":$module").projectDir = file("../../native/$module")
 }

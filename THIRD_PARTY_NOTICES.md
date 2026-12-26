@@ -345,6 +345,7 @@ Copyright (c) 2016 Luigi Pinca and contributors
 | Conscrypt（`org.conscrypt:conscrypt-android`） | 2.8.0 | Apache-2.0 | Copyright 2016 The Android Open Source Project | libadb 的 TLS；NOTICE 原文见文末 |
 | Bouncy Castle（`bcprov`、`bcpkix-jdk15to18`） | 1.81 | Bouncy Castle Licence（MIT 条款） | Copyright (c) 2000-2023 The Legion of the Bouncy Castle Inc. | 自签名 ADB 客户端证书、原生连接的 Noise IK 握手和消息加密 |
 | AndroidX CameraX（`camera-camera2`、`camera-lifecycle`、`camera-view`） | 1.4.2 | Apache-2.0 | The Android Open Source Project | 用户开启的设备配对扫码 |
+| [JSch（维护版）](https://github.com/mwiede/jsch) | 2.28.10 | BSD-3-Clause（包含 JZlib 和 jBCrypt，许可原文随包提供） | [作者与版权声明](native/feature-ssh/src/main/assets/licenses/jsch/) | SSH 登录、主机指纹核对及端口转发 |
 | XZ for Java（`org.tukaani:xz`） | 1.10 | 0BSD | Copyright (C) The XZ for Java authors and contributors | 解压 `.tar.xz` 运行时包 |
 | AndroidX WebKit | 1.15.0 | Apache-2.0 | The Android Open Source Project | 网页插件的深色模式 |
 | AndroidX Media3（`androidx.media3:media3-exoplayer`） | 1.8.0 | Apache-2.0 | The Android Open Source Project | 自定义启动视频和视频壁纸的播放（壁纸无缝循环） |

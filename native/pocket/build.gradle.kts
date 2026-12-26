@@ -105,6 +105,7 @@ configurations.configureEach {
 
 dependencies {
     implementation(project(":feature-shell"))
+    implementation(project(":feature-settings"))
     implementation(project(":core-platform"))
     implementation(project(":core-protocol"))
     implementation(project(":core-qr"))

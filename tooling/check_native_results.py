@@ -15,6 +15,7 @@ SUITES = {
             "HttpWsCarrierTest", "LegacyDartCarrierBridgeTest", "DirectoryPickerTest", "DeviceHubTest",
             "WorkspaceFileHttpTest", "WorkspaceFileClientTest", "WorkspaceFileUploadTest",
             "ProviderApiTest",
+            "SshForwardedLoginTest",
             "SessionInteractionTest", "SessionCommandsTest", "HostOutcomeTest", "SessionDirectoryTest", "NativeChatSessionTest", "LocalEngineLoginTest", "AgentOperationsTest", "AgentSocketChannelTest", "WorkspaceFeedTest",
         ),
         "core-platform": (
@@ -24,6 +25,8 @@ SUITES = {
         "core-design": ("ThemePackParserTest", "PaletteAndFontsTest"),
         "core-noise": ("NoiseIkTest",),
         "core-qr": ("QrInputTest",),
+        "feature-ssh": ("SshBookTest", "ManagedDshTest", "SshForwardTest", "SshLocalFixtureTest"),
+        "feature-computer": ("GatewayFixtureTest", "ComputerStoreTest", "ComputerConnectionTest"),
         "feature-chat": ("ChatMarkdownParserTest", "ChatComposerModelTest", "ChatRequestStateTest", "ChatTimelineModelTest", "ChatScreenStateTest", "ChatHomeShellModelTest", "ChatModelSheetLogicTest", "ChatImageRulesTest"),
         "feature-hive": ("HiveCanvasLayoutTest", "HiveRoomModelTest", "HiveWatchClientTest", "HiveSeatControlsTest", "HiveSeatClientTest"),
         "feature-shell": (
@@ -38,6 +41,8 @@ SUITES = {
     }),
     "device": ("outputs/androidTest-results/connected", {
         "core-design": ("DshThemeAndComponentsTest",),
+        "feature-ssh": ("SshSettingsTest",),
+        "feature-computer": ("ComputerSettingsTest",),
         "feature-chat": (
             "ChatMarkdownTest", "ChatComposerTest", "ChatRequestCardTest", "ChatTimelineTest", "ChatScreenTest",
             "ChatHomeShellTest", "ChatModelSheetTest", "ChatImageInputTest", "WorkspaceManagerTest", "WorkspaceFolderPickerTest",

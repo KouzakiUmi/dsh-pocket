@@ -41,6 +41,8 @@ dependencies {
     implementation(project(":feature-settings"))
     implementation(project(":feature-terminal"))
     implementation(project(":feature-agent"))
+    implementation(project(":feature-ssh"))
+    implementation(project(":feature-computer"))
     api(libs.activity)
     implementation(libs.lifecycle.runtime)
     implementation(libs.lifecycle.viewmodel)
