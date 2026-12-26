@@ -99,7 +99,7 @@ class PocketPhoneSettingsHost(context: Context) : PhoneSettingsHost {
         val state = engine(runtime.status())
         val overlay = OverlayPrefs.read(app)
         val island = LiveActivity.islandSupport(app)
-        val model = prefs.string(OPERATOR)
+        val model = runCatching { prefs.string(OPERATOR) }.getOrNull()
         val selected = model?.let { runCatching { decodeOperator(it) }.getOrNull() }
         val options = PhoneOptions(
             disclosureAccepted = prefs.boolean(DISCLOSURE) == true,
@@ -202,9 +202,9 @@ class PocketPhoneSettingsHost(context: Context) : PhoneSettingsHost {
         if (change is PhoneChange.Policy) return updatePolicy(phone, change)
         return when (change) {
             is PhoneChange.Master -> withContext(shortControl) {
+                if (!live() || !AppVisibility.visible || engine(runtime.status()).safeMode) return@withContext PhoneResult(false)
                 val accepted = prefs.boolean(DISCLOSURE) == true || change.consent && prefs.putBoolean(DISCLOSURE, true)
-                val allowed = accepted && live() && AppVisibility.visible && !engine(runtime.status()).safeMode
-                PhoneResult(allowed && phone.background.preparePhoneEnable() && live() && phone.setEnabled(true))
+                PhoneResult(accepted && phone.background.preparePhoneEnable() && live() && phone.setEnabled(true))
             }
             is PhoneChange.Acknowledge -> withContext(Dispatchers.IO) {
                 PhoneResult(phone.acknowledgeTaskInterruption(change.batchToken))

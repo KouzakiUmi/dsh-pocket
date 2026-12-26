@@ -168,7 +168,7 @@ data class BackgroundState(
 @Serializable
 data class Privilege(
     val v: Int, val mode: String, val ready: Boolean, val supportedModes: List<String>,
-    val reason: String? = null, val grantPath: String = "setup", val rootSelected: Boolean = false,
+    val recommendedMode: String = "off", val reason: String? = null, val grantPath: String = "setup", val rootSelected: Boolean = false,
     val keep: KeepState = KeepState(),
 )
 
