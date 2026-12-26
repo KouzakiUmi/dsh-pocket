@@ -161,4 +161,21 @@ class AnsiScreenTest {
         assertEquals("┌─┐!", text()[0])
         assertTrue(screen.lines().first().runs.all { it.style == TermStyle() })
     }
+
+    @Test fun selectionIncludesEntireGraphemesAndKeepsTheOriginalSnapshot() {
+        val grid = AnsiScreen(5, 3)
+        grid.write("ab中e\u0301fg\r\nend")
+        val range = TerminalSelection(grid.lines(), GridPoint(2, 0), GridPoint(0, 3))
+        grid.write("\u001b[2J")
+        assertEquals("中e\u0301fg\ne", range.text())
+        assertEquals("", terminalText(grid.lines()))
+    }
+
+    @Test fun aTallReadOnlyScreenFollowsThePromptInsteadOfBlankPadding() {
+        assertEquals(0, followRow(total = 24, hostRows = 24, visible = 8, cursorLine = 0))
+        assertEquals(6, followRow(total = 30, hostRows = 24, visible = 8, cursorLine = 7))
+        assertEquals(12, followRow(total = 30, hostRows = 24, visible = 8, cursorLine = 19))
+        assertEquals(29, followRow(total = 30, hostRows = 24, visible = 8, cursorLine = 29))
+        assertEquals(-1, followRow(total = 0, hostRows = 24, visible = 8, cursorLine = null))
+    }
 }

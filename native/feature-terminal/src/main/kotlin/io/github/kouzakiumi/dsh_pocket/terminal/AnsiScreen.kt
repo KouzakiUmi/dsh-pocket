@@ -224,7 +224,7 @@ class AnsiScreen(cols: Int, rows: Int, private val scrollbackLimit: Int = 1000) 
             if (autoWrap) {
                 screen[cursorRow].wrapAt = if (wrapPending) cols else cursorColumn
                 cursorColumn = 0
-                lineFeed()
+                lineFeed(soft = true)
             } else if (cursorColumn + width > cols) {
                 return
             }
@@ -271,7 +271,8 @@ class AnsiScreen(cols: Int, rows: Int, private val scrollbackLimit: Int = 1000) 
         return true
     }
 
-    private fun lineFeed() {
+    private fun lineFeed(soft: Boolean = false) {
+        if (!soft && screen[cursorRow].wrapAt > 0) screen[cursorRow].wrapAt = 0
         wrapPending = false
         if (cursorRow == bottom) scrollUp(1) else if (cursorRow < rows - 1) cursorRow++
     }

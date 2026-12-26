@@ -141,3 +141,49 @@ internal fun reflow(
     }
     return result to checkNotNull(mapped)
 }
+
+internal data class GridPoint(val row: Int, val column: Int)
+
+/** Freeze the selected snapshot so incoming output cannot change the text under a finger. */
+internal class TerminalSelection(
+    val lines: List<TermLine>,
+    val anchor: GridPoint,
+    val target: GridPoint = anchor,
+) {
+    private val forward = anchor.row < target.row || anchor.row == target.row && anchor.column <= target.column
+    private val start = if (forward) anchor else target
+    private val end = if (forward) target else anchor
+
+    fun range(row: Int): IntRange? {
+        if (row !in start.row..end.row) return null
+        if (start == end) return 0..Int.MAX_VALUE
+        val first = if (row == start.row) start.column else 0
+        val last = if (row == end.row) end.column else Int.MAX_VALUE
+        return first..last
+    }
+
+    fun text(): String = buildString {
+        for (row in start.row..end.row) {
+            val line = lines[row]
+            val range = checkNotNull(range(row))
+            var column = 0
+            for (run in line.runs) {
+                val last = column + run.columns - 1
+                if (last >= range.first && column <= range.last) {
+                    // ASCII is batched. Other runs represent a single grapheme.
+                    if (run.text.length == run.columns && run.text.all { it in ' '..'~' }) {
+                        append(run.text, maxOf(0, range.first - column), minOf(last, range.last) - column + 1)
+                    } else append(run.text)
+                }
+                column = last + 1
+            }
+            if (!line.wraps && row < end.row) append('\n')
+        }
+    }
+}
+
+/** When the PTY cannot be resized, keep the prompt above any blank rows below it. */
+internal fun followRow(total: Int, hostRows: Int, visible: Int, cursorLine: Int?): Int {
+    if (cursorLine == null || visible < 1 || cursorLine >= total - visible) return total - 1
+    return maxOf(0, total - hostRows, cursorLine - visible + 1).coerceAtMost(total - 1)
+}

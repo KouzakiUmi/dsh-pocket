@@ -4,31 +4,22 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class TerminalPhase { STARTING, CONNECTING, LIVE, ENDED, DISCONNECTED, MISSING, FAILED }
 
 enum class TerminalFailure { OFFLINE, LIMIT, START, DISABLED }
-
-enum class TerminalKey(internal val normal: String, internal val application: String = normal) {
-    ENTER("\r"),
-    ESCAPE("\u001b"),
-    TAB("\t"),
-    INTERRUPT("\u0003"),
-    END_OF_INPUT("\u0004"),
-    BACKSPACE("\u007f"),
-    UP("\u001b[A", "\u001bOA"),
-    DOWN("\u001b[B", "\u001bOB"),
-    RIGHT("\u001b[C", "\u001bOC"),
-    LEFT("\u001b[D", "\u001bOD"),
-}
 
 data class TerminalTab(
     val id: String,
@@ -39,6 +30,8 @@ data class TerminalTab(
     val failure: TerminalFailure? = null,
 )
 
+data class TerminalCursor(val line: Int, val column: Int)
+
 data class TerminalUiState(
     val loading: Boolean = true,
     val unsupported: Boolean = false,
@@ -46,6 +39,10 @@ data class TerminalUiState(
     val tabs: List<TerminalTab> = emptyList(),
     val selected: String? = null,
     val shells: List<TerminalShell> = emptyList(),
+    /** Changes on every attachment and loss of input, even if a subsequent grant is immediate. */
+    val generation: Long = 0,
+    val cursor: TerminalCursor? = null,
+    val alternate: Boolean = false,
     /** Scrollback and screen of the selected terminal. */
     val lines: List<TermLine> = emptyList(),
 ) {
@@ -56,6 +53,10 @@ private class Attached(val id: String) {
     var job: Job? = null
     var stream: TerminalStream? = null
     var attachment: TerminalAttachment? = null
+    var screen: AnsiScreen? = null
+    var applicationCursor = false
+    var bracketedPaste = false
+    var drawing: Job? = null
 }
 
 private class Hold {
@@ -71,6 +72,8 @@ class TerminalController(
     private val api: TerminalApi,
     private val owner: String,
     private val scope: CoroutineScope,
+    // Parse and snapshot one screen serially, away from Android's main dispatcher.
+    private val parser: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1),
     private val newId: () -> String = { UUID.randomUUID().toString() },
 ) {
     private val mutable = MutableStateFlow(TerminalUiState())
@@ -79,7 +82,7 @@ class TerminalController(
     private var environment = TerminalEnvironment()
     private var columns = 80
     private var rows = 24
-    private var screen: AnsiScreen? = null
+    private var measured = false
     private var attached: Attached? = null
     private val holds = HashMap<String, Hold>()
     private val shellChoices = HashMap<String, String?>()
@@ -87,17 +90,20 @@ class TerminalController(
 
     fun load() {
         val read = ++epoch
+        detach()
         if (!api.supported) {
             mutable.value = TerminalUiState(loading = false, unsupported = true)
             return
         }
-        detach()
         mutable.update { it.copy(loading = true, failure = null) }
         scope.launch {
             try {
-                environment = api.environment(owner)
+                val limits = api.environment(owner)
                 val listed = api.list(owner)
                 if (read != epoch) return@launch
+                environment = limits
+                val liveIds = listed.mapTo(mutableSetOf()) { it.id }
+                holds.keys.filterNot { it in liveIds }.forEach(::release)
                 val tabs = listed.map { TerminalTab(it.id, it.title, it) }
                 mutable.update { it.copy(loading = false, tabs = tabs, selected = null) }
                 tabs.forEach { hold(it.id) }
@@ -105,7 +111,13 @@ class TerminalController(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                if (read == epoch) mutable.update { it.copy(loading = false, failure = failureOf(error)) }
+                if (read == epoch) {
+                    val failure = failureOf(error)
+                    mutable.value.current?.let { tab ->
+                        update(tab.id) { it.copy(phase = TerminalPhase.DISCONNECTED, writable = false, failure = failure) }
+                    }
+                    mutable.update { it.copy(loading = false, failure = failure) }
+                }
             }
         }
     }
@@ -182,21 +194,21 @@ class TerminalController(
         }
     }
 
+    /** A delayed callback from a previous tab, control grant or connection has no authority. */
+    internal fun accepts(generation: Long): Boolean = mutable.value.generation == generation &&
+        mutable.value.current?.writable == true && attached?.attachment?.writable == true
+
     /** False when nothing was accepted; such input is not kept for later. */
     fun input(data: String): Boolean = guarded { it.write(data) }
 
-    fun key(key: TerminalKey): Boolean =
-        input(if (screen?.applicationCursor == true) key.application else key.normal)
+    fun key(key: TerminalKey): Boolean = input(key.encode(attached?.applicationCursor == true))
 
-    fun paste(data: String): Boolean {
-        if (screen?.bracketedPaste != true) return input(data.replace("\r\n", "\r").replace('\n', '\r'))
-        // A pasted end marker must not let the rest run as typed input.
-        return input("\u001b[200~" + data.replace("\u001b[201~", "") + "\u001b[201~")
-    }
+    fun paste(data: String): Boolean = input(encodePaste(data, attached?.bracketedPaste == true))
 
     /** The visible area measured; the program follows when this device holds input. */
     fun resize(newColumns: Int, newRows: Int) {
         if (newColumns < 2 || newRows < 1) return
+        measured = true
         columns = newColumns
         rows = newRows
         // Resizing an agent's terminal would touch it before the person typed anything.
@@ -213,6 +225,8 @@ class TerminalController(
 
     private fun guarded(action: (TerminalAttachment) -> Boolean): Boolean {
         val current = attached ?: return false
+        val tab = mutable.value.current ?: return false
+        if (tab.id != current.id || tab.phase != TerminalPhase.LIVE || !tab.writable) return false
         val attachment = current.attachment ?: return false
         return try {
             action(attachment)
@@ -246,11 +260,12 @@ class TerminalController(
 
     private fun connect(id: String) {
         detach()
-        screen = null
         val current = Attached(id)
         attached = current
         update(id) { it.copy(phase = TerminalPhase.CONNECTING, writable = false, failure = null) }
-        mutable.update { it.copy(lines = emptyList()) }
+        mutable.update {
+            it.copy(generation = it.generation + 1, cursor = null, alternate = false, lines = emptyList())
+        }
         current.job = scope.launch {
             try {
                 // Held first, so the Host cannot reclaim it between listing and attaching.
@@ -268,6 +283,7 @@ class TerminalController(
                     attachment.accept(item)?.let { apply(current, it) }
                 }
                 if (attached === current) {
+                    finishOutput(current)
                     // The Host ended the stream: the terminal was closed.
                     detach()
                     update(id) { it.copy(phase = TerminalPhase.ENDED, writable = false) }
@@ -275,37 +291,88 @@ class TerminalController(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
+                if (attached === current) finishOutput(current)
                 dropped(current, error)
             }
         }
     }
 
-    private fun apply(current: Attached, frame: TerminalFrame) {
+    private suspend fun apply(current: Attached, frame: TerminalFrame) {
         val attachment = current.attachment ?: return
+        val previous = mutable.value.current
         when (frame) {
             is TerminalFrame.Snapshot -> {
-                // No reply callback: queries in the restored screen were answered long ago.
-                screen = AnsiScreen(frame.info.cols, frame.info.rows, environment.scrollback.coerceIn(200, 5000))
-                    .also { it.write(frame.screen) }
+                val limit = environment.scrollback.coerceIn(200, 5000)
+                // Already-answered queries in a restored screen must not generate writes.
+                current.screen = withContext(parser) {
+                    AnsiScreen(frame.info.cols, frame.info.rows, limit).also { it.write(frame.screen) }
+                }
+                current.applicationCursor = current.screen?.applicationCursor == true
+                current.bracketedPaste = current.screen?.bracketedPaste == true
+                publish(current)
                 status(current.id, frame.info, attachment.writable)
-                if (!frame.info.agentControlled) attachment.resize(columns, rows)
+                if (measured && !frame.info.agentControlled) attachment.resize(columns, rows)
             }
             is TerminalFrame.Output -> {
-                val agent = mutable.value.current?.info?.agentControlled == true
-                val replies = ArrayList<String>()
-                screen?.write(frame.data) { replies.add(it) }
-                // A reply would count as the person's first input on an agent's terminal.
-                if (!agent) replies.forEach { attachment.write(it) }
+                val screen = current.screen ?: return
+                val mayReply = attachment.writable && previous?.info?.agentControlled != true
+                val replies = withContext(parser) {
+                    // A reply would count as the first human input on an Agent terminal.
+                    val buffer = StringBuilder()
+                    screen.write(frame.data) { if (mayReply) buffer.append(it) }
+                    buffer.toString()
+                }
+                current.applicationCursor = screen.applicationCursor
+                current.bracketedPaste = screen.bracketedPaste
+                if (replies.isNotEmpty()) attachment.write(replies)
+                // Parse every update in order. Publish at most one pending paint per interval.
+                if (current.drawing == null) {
+                    current.drawing = scope.launch {
+                        delay(16)
+                        current.drawing = null
+                        publish(current)
+                    }
+                }
             }
             is TerminalFrame.Status -> {
-                screen?.resize(frame.info.cols, frame.info.rows)
+                if (!attachment.writable && previous?.writable == true) invalidateInput()
                 status(current.id, frame.info, attachment.writable)
+                val screen = current.screen ?: return
+                if (frame.info.cols != screen.cols || frame.info.rows != screen.rows) {
+                    withContext(parser) { screen.resize(frame.info.cols, frame.info.rows) }
+                }
+                if (measured && !frame.info.agentControlled &&
+                    (previous?.info?.agentControlled == true || previous?.writable != true)
+                ) attachment.resize(columns, rows)
+                publish(current)
             }
-            is TerminalFrame.Ack -> if (frame.refusal != null) update(current.id) { it.copy(writable = false) }
+            is TerminalFrame.Ack -> if (frame.refusal != null) {
+                invalidateInput()
+                update(current.id) { it.copy(writable = false) }
+            }
         }
-        val lines = screen?.lines().orEmpty()
-        mutable.update { it.copy(lines = lines) }
     }
+
+    private suspend fun finishOutput(current: Attached) {
+        // A paint may already have left the timer and still be waiting for the parser.
+        // Take a final snapshot before detaching, with input closed throughout.
+        current.attachment?.close()
+        publish(current)
+    }
+
+    private suspend fun publish(current: Attached) {
+        current.drawing?.cancel()
+        current.drawing = null
+        val screen = current.screen ?: return
+        val (cursor, alternate, lines) = withContext(parser) {
+            val cursor = if (screen.cursorVisible) TerminalCursor(screen.cursorLine, screen.cursorColumn) else null
+            Triple(cursor, screen.alternate, screen.lines())
+        }
+        if (attached !== current) return
+        mutable.update { it.copy(cursor = cursor, alternate = alternate, lines = lines) }
+    }
+
+    private fun invalidateInput() = mutable.update { it.copy(generation = it.generation + 1) }
 
     private fun status(id: String, info: TerminalInfo, writable: Boolean) = update(id) {
         it.copy(
@@ -336,6 +403,8 @@ class TerminalController(
     private fun detach() {
         val current = attached ?: return
         attached = null
+        invalidateInput()
+        current.drawing?.cancel()
         current.attachment?.close()
         current.stream?.cancel()
         current.job?.cancel()

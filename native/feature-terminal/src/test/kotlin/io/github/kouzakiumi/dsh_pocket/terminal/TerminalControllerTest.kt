@@ -96,7 +96,7 @@ class TerminalControllerTest {
 
     private fun start(uplink: Boolean = true, setup: FakeCarrier.() -> Unit = {}) {
         carrier = FakeCarrier(uplink).apply(setup)
-        controller = TerminalController(TerminalApi(carrier), "session", scope) { "new" }
+        controller = TerminalController(TerminalApi(carrier), "session", scope, Dispatchers.Unconfined) { "new" }
         controller.load()
     }
 
@@ -203,5 +203,91 @@ class TerminalControllerTest {
         }
         gate.complete(Unit)
         assertEquals(listOf("first"), calls("terminal/write").map { it.second.text("data") })
+        assertTrue(controller.input("fresh"))
+        assertEquals(listOf("first", "fresh"), calls("terminal/write").map { it.second.text("data") })
+    }
+
+    @Test fun restoredQueriesStaySilentAndLiveKeysAndPasteUseTheLatestModes() {
+        start()
+        link.item("terminal/retain", """{"type":"retained"}""")
+        link.item("terminal/attach", snapshot("""中\u001b[6n\u001b[?1h\u001b[?2004h"""))
+        assertTrue(link.sent.isEmpty())
+        assertEquals(TerminalCursor(0, 2), controller.state.value.cursor)
+        controller.key(TerminalKey.UP)
+        controller.paste("a\u001b[201~\nb")
+        link.item("terminal/attach", """{"type":"output","sequence":1,"data":"\u001b[?1l\u001b[?2004l\u001b[6n"}""")
+        controller.key(TerminalKey.UP)
+        controller.paste("c\r\nd")
+        assertEquals(
+            listOf("\u001bOA", "\u001b[200~a\nb\u001b[201~", "\u001b[1;3R", "\u001b[A", "c\rd"),
+            link.sent.map { it.text("data") },
+        )
+    }
+
+    @Test fun oldCallbacksCannotTargetANewGrantOrReattachment() {
+        start()
+        attach()
+        val original = controller.state.value.generation
+        assertTrue(controller.accepts(original))
+        for (grant in listOf(false, true)) {
+            link.item("terminal/attach", """{"type":"state","info":{"id":"t1"},"writable":$grant}""")
+        }
+        assertFalse(controller.accepts(original))
+        val granted = controller.state.value.generation
+        assertTrue(controller.accepts(granted))
+        controller.reconnect()
+        assertFalse(controller.input("before snapshot"))
+        link.item("terminal/attach", snapshot())
+        assertFalse(controller.accepts(granted))
+        assertTrue(controller.accepts(controller.state.value.generation))
+        assertTrue(link.sent.isEmpty())
+    }
+
+    @Test fun switchingAwayAndBackDiscardsPendingOutputAndKeyboardModes() {
+        start()
+        attach()
+        val original = controller.state.value.generation
+        link.item("terminal/attach", """{"type":"output","sequence":1,"data":"old\u001b[?1h"}""")
+        controller.create()
+        assertFalse(controller.accepts(original))
+        assertFalse(controller.input("stale"))
+        controller.select("t1")
+        link.item("terminal/attach", snapshot("fresh"))
+        controller.key(TerminalKey.UP)
+        assertEquals("fresh", controller.state.value.lines.first().text)
+        assertEquals("\u001b[A", link.sent.single().text("data"))
+    }
+
+    @Test fun measuredSizeWaitsForAgentReleaseAndHostStatusReflowsTheScreen() {
+        start()
+        link.item("terminal/retain", """{"type":"retained"}""")
+        controller.resize(4, 2)
+        link.item(
+            "terminal/attach",
+            """{"type":"snapshot","screen":"abc中","writable":true,
+                "info":{"id":"t1","origin":"agent","control":"agent","cols":8,"rows":2}}""",
+        )
+        assertTrue(link.sent.isEmpty())
+        link.item(
+            "terminal/attach",
+            """{"type":"state","writable":true,"info":{"id":"t1","origin":"agent","control":"user","cols":8,"rows":2}}""",
+        )
+        assertEquals(4 to 2, link.sent.single().let { it.int("cols") to it.int("rows") })
+        link.item("terminal/attach", """{"type":"state","writable":true,"info":{"id":"t1","cols":4,"rows":2}}""")
+        assertEquals(listOf("abc", "中"), controller.state.value.lines.map { it.text })
+        assertEquals(TerminalCursor(1, 2), controller.state.value.cursor)
+        controller.resize(4, 2)
+        assertEquals(1, link.sent.size)
+    }
+
+    @Test fun aDropFlushesTheLastPaintWithoutLeavingInputEnabled() {
+        start()
+        attach()
+        link.item("terminal/attach", """{"type":"output","sequence":1,"data":"last\u001b[?25l"}""")
+        link.onLost(DshCarrierLostException("gone"), null)
+        assertEquals(TerminalPhase.DISCONNECTED, tab.phase)
+        assertEquals("$ last", controller.state.value.lines.first().text)
+        assertEquals(null, controller.state.value.cursor)
+        assertFalse(controller.input("lost"))
     }
 }

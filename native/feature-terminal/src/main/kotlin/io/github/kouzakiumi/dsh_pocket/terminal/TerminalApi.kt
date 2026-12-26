@@ -277,7 +277,9 @@ class TerminalApi(private val carrier: DshCarrier) {
                 while (!closed && queue.isNotEmpty()) {
                     val (epoch, command) = queue.removeFirst()
                     if (!writable || epoch != inputEpoch) {
-                        ack(command, "read-only")
+                        // The state frame already revoked the old grant. Retire this
+                        // sequence without revoking a newer grant on the same stream.
+                        ack(command, if (writable) null else "read-only")
                         continue
                     }
                     if (command.text("type") == "resize") {
