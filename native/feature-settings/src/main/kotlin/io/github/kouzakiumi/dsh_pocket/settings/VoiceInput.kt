@@ -13,12 +13,34 @@ import kotlinx.serialization.json.*
 
 /** Shared app microphone and WAV capture. Only the Android host owns the recorder. */
 interface VoicePlatform {
+    /** The real host supplies a continuous capture. Single-shot dictation is never used as a call. */
+    suspend fun openCall(context: Context, pause: String, bargeIn: Boolean, speaker: Boolean,
+                         events: VoiceCallEvents): VoiceCallDevice? = null
     fun claimMicrophone(): AutoCloseable?
     fun systemFailed(context: Context): Boolean
     fun diagnostics(context: Context, error: Int?)
     suspend fun capture(
         seconds: Int, stop: CompletableDeferred<Unit>, ready: () -> Unit, level: (Float) -> Unit,
     ): ByteArray?
+}
+
+interface VoiceCallEvents {
+    fun speechStarted(overPlayback: Boolean)
+    fun utterance(wav: ByteArray, durationMs: Int)
+    fun micLevel(value: Float)
+    fun failure()
+    fun toggleMute()
+    fun hangUp()
+    fun backgroundChanged(active: Boolean)
+}
+
+/** One foreground-initiated microphone lease. All callbacks and commands run on main. */
+interface VoiceCallDevice : AutoCloseable {
+    fun mute(value: Boolean)
+    fun speaker(value: Boolean): Boolean
+    fun playing(value: Boolean)
+    fun configure(pause: String, bargeIn: Boolean)
+    fun background(enabled: Boolean, title: String)
 }
 
 internal data class VoiceProvider(val id: String, val name: String, val phase: String, val cloud: Boolean = false) {

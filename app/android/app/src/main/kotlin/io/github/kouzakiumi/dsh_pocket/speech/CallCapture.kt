@@ -140,6 +140,7 @@ class CallCapture(
         var filled = 0
         var pcmTap: StreamingPcm.Tap? = null
         var frameEpoch = 0
+        var lastEpoch = 0
         var tick = 0
         var mutedLevelSent = false
         try {
@@ -157,7 +158,8 @@ class CallCapture(
                 filled += n
                 if (filled < frame.size) continue
                 filled = 0
-                if (muted) {
+                if (muted || frameEpoch != pcmEpoch || lastEpoch != pcmEpoch) {
+                    lastEpoch = pcmEpoch
                     // Nothing heard, nothing kept: an utterance under way is dropped.
                     synchronized(g) { g.reset() }
                     utterance = null
@@ -189,7 +191,8 @@ class CallCapture(
                         append(out, frame)
                         utterance = out
                         utteranceFrames = preroll.size + 1
-                        post(mine) { listener.onSpeechStart(overPlayback) }
+                        val epoch = frameEpoch
+                        post(mine) { if (!muted && epoch == pcmEpoch) listener.onSpeechStart(overPlayback) }
                     }
                     current != null -> {
                         append(current, frame)
@@ -199,7 +202,11 @@ class CallCapture(
                             utterance = null
                             val ms = (utteranceFrames * SpeechGate.FRAME_MS).toInt()
                             val wav = wav(current.toByteArray())
-                            post(mine) { listener.onUtterance(wav, ms) }
+                            val epoch = frameEpoch
+                            main.post {
+                                if (mine == session && running && !muted && epoch == pcmEpoch) listener.onUtterance(wav, ms)
+                                else wav.fill(0)
+                            }
                         }
                     }
                 }
