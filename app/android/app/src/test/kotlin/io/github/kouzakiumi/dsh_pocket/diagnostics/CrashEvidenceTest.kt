@@ -20,16 +20,16 @@ class CrashEvidenceTest {
     @Test
     fun stackLocationsKeepOnlyBoundedAppAndFrameworkFrames() {
         val stack = listOf(
-            StackTraceElement("io.github.kouzakiumi.dsh_pocket.nativeui.NativeFontPanelView", "render", "NativeFontPanelView.kt", 42),
-            StackTraceElement("io.flutter.embedding.engine.dart.DartMessenger", "invokeHandler", "DartMessenger.java", 880),
+            StackTraceElement("io.github.kouzakiumi.dsh_pocket.shell.NativeMainActivity", "render", "NativeMainActivity.kt", 42),
+            StackTraceElement("androidx.compose.runtime.ComposerImpl", "apply", "Composer.kt", 880),
             StackTraceElement("android.os.Handler", "handleCallback", "Handler.java", 942),
             StackTraceElement("io.github.kouzakiumi.dsh_pocket.Private", "call", "/home/private.kt", 7),
             StackTraceElement("io.github.kouzakiumi.dsh_pocket.NoFile", "call", null, 7),
         )
         val locations = CrashEvidence.stackLocations(stack.asSequence())
         assertEquals(
-            "io.github.kouzakiumi.dsh_pocket.nativeui.NativeFontPanelView(NativeFontPanelView.kt:42)\n" +
-                "io.flutter.embedding.engine.dart.DartMessenger(DartMessenger.java:880)",
+            "io.github.kouzakiumi.dsh_pocket.shell.NativeMainActivity(NativeMainActivity.kt:42)\n" +
+                "androidx.compose.runtime.ComposerImpl(Composer.kt:880)",
             locations,
         )
         assertFalse(locations.contains("PRIVATE_CHAT"))

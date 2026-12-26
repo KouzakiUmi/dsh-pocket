@@ -18,8 +18,7 @@ internal object LaunchEngine {
 }
 
 /**
- * Where the system draws the launch icon, so the app's first frame (app/lib/launch/) can put the
- * same pixels in the same place. Pure, unit-tested on the JVM; [LaunchScreen] uses it.
+ * System launch icon positions and densities used to check the splash resources.
  *
  * - Android 13+, once the chosen icon's own splash theme is in place (LaunchThemes): the system
  *   splash (Shell's SplashscreenContentDrawer) draws that adaptive icon
@@ -56,7 +55,7 @@ internal object LaunchGeometry {
 
     /**
      * The splash icon as measured in the window ([iconLeft], [iconTop], [iconWidth] ×
-     * [iconHeight], window pixels), relative to the Flutter view at [viewLeft], [viewTop], in
+     * [iconHeight], window pixels), relative to the content view at [viewLeft], [viewTop], in
      * logical pixels: `[left, top, width, height]`.
      */
     fun relative(
@@ -75,7 +74,7 @@ internal object LaunchGeometry {
     )
 
     /**
-     * Whether a splash icon at [left], [top] (pixels from the Flutter view's corner), [width] ×
+     * Whether a splash icon at [left], [top] (pixels from the content view's corner), [width] ×
      * [height], is the square the app's first frame put its own icon in: [iconPx] centred in the
      * [viewWidth] × [viewHeight] view, by whole pixels.
      */

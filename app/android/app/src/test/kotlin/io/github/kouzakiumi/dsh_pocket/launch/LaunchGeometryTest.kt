@@ -70,7 +70,7 @@ class LaunchGeometryTest {
         assertEquals(440, LaunchGeometry.iconDpi(30, 440))
     }
 
-    @Test fun measuredIconIsRelativeToTheFlutterViewInLogicalPixels() {
+    @Test fun measuredIconIsRelativeToTheContentViewInLogicalPixels() {
         val rect = LaunchGeometry.relative(330, 960, 420, 420, 0, 0, 2.625f)
         assertEquals(listOf(330 / 2.625, 960 / 2.625, 160.0, 160.0), rect)
         // A view that doesn't start at the window's corner (a cutout band, freeform).

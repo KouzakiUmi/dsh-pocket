@@ -8,7 +8,7 @@ import org.junit.Test
 class LinkDirectoryNameTest {
     @Test fun directoryOnlyProviderNamesUseTheExistingFallback() {
         for (value in listOf(".", "..", "folder/.", "folder/..", "  .  ", " .. ")) {
-            assertEquals(value, "shared", LinksPlugin.safeName(value))
+            assertEquals(value, "shared", LinkCopySlots.safeName(value))
         }
     }
 
@@ -16,7 +16,7 @@ class LinkDirectoryNameTest {
         val slot = Files.createTempDirectory("link-directory-name").toFile()
         try {
             for (value in listOf(".", "..")) {
-                val target = File(slot, LinksPlugin.safeName(value))
+                val target = File(slot, LinkCopySlots.safeName(value))
                 assertEquals(slot.canonicalFile, target.canonicalFile.parentFile)
                 target.writeBytes(byteArrayOf(1, 2, 3))
                 assertTrue(target.isFile)
@@ -27,7 +27,7 @@ class LinkDirectoryNameTest {
 
     @Test fun ordinaryDotsAndExtensionRoutingKeepTheirNames() {
         for (value in listOf(".hidden", "...", "file.", "a..b", "profile.dshgo", ".dshgo")) {
-            assertEquals(value, LinksPlugin.safeName(value))
+            assertEquals(value, LinkCopySlots.safeName(value))
         }
     }
 }

@@ -12,13 +12,13 @@ class MediaUniqueTest {
     @Test fun preservesExistingFilesAndDirectoriesWithTheOriginalSuffixRules() = withDirectory { dir ->
         File(dir, "chart.png").writeText("existing")
         assertTrue(File(dir, "chart (2).png").mkdir())
-        val saved = MediaPlugin.writeUnique(dir, "chart.png", byteArrayOf(1, 2, 3))
+        val saved = MediaFiles.writeUnique(dir, "chart.png", byteArrayOf(1, 2, 3))
         assertEquals("chart (3).png", saved.name)
         assertArrayEquals(byteArrayOf(1, 2, 3), saved.readBytes())
         assertEquals("existing", File(dir, "chart.png").readText())
         assertTrue(File(dir, "chart (2).png").isDirectory)
         File(dir, ".hidden").writeText("keep")
-        assertEquals(".hidden (2)", MediaPlugin.writeUnique(dir, ".hidden", byteArrayOf(4)).name)
+        assertEquals(".hidden (2)", MediaFiles.writeUnique(dir, ".hidden", byteArrayOf(4)).name)
         assertEquals("keep", File(dir, ".hidden").readText())
     }
 
@@ -30,11 +30,11 @@ class MediaUniqueTest {
         try {
             val first = workers.submit(Callable {
                 start.await()
-                MediaPlugin.writeUnique(dir, "same.png", firstBytes)
+                MediaFiles.writeUnique(dir, "same.png", firstBytes)
             })
             val second = workers.submit(Callable {
                 start.await()
-                MediaPlugin.writeUnique(dir, "same.png", secondBytes)
+                MediaFiles.writeUnique(dir, "same.png", secondBytes)
             })
             start.countDown()
             // Join both real actions before checking either result, including a failed save.
