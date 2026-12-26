@@ -24,6 +24,7 @@ import io.github.kouzakiumi.dsh_pocket.settings.ForumSettings
 import io.github.kouzakiumi.dsh_pocket.settings.WallpaperSettings
 import io.github.kouzakiumi.dsh_pocket.shell.NativeSettingsSearchIndex.Companion.normalizeQuery
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
@@ -246,6 +247,7 @@ internal fun DeviceSettingsPage(
                         strings.pluginsApprovalDescription, a.enabled)
                     Toggle(strings.pluginsQuestions, SwitchKey.Question, a.question, model, strings.pluginsQuestionsDescription, a.enabled)
                 }
+                if (device != null) LiveSettings(strings, device, model, a, ::launch)
                 AccessRows(strings, notificationsOnly = true, launch = ::launch)
             }
             ShellPage.Performance -> item {
@@ -320,6 +322,34 @@ private fun Toggle(
     val busy by model.saving.collectAsState()
     DshSettingsSwitchRow(title, value, { model.change { set(key, it) } },
         Modifier.testTag("switch-${key.name}"), subtitle = hint, enabled = enabled && !busy)
+}
+
+@Composable
+private fun LiveSettings(
+    strings: L10n, device: DeviceSettingsHost, model: ShellModel, alerts: ShellNotificationPrefs, launch: (Intent) -> Unit,
+) {
+    var status by remember(device) { mutableStateOf<Map<String, Any?>?>(null) }
+    val scope = rememberCoroutineScope()
+    LifecycleResumeEffect(device) {
+        val probe = scope.launch {
+            status = withContext(Dispatchers.IO) { runCatching { device.liveStatus() }.getOrNull() }
+        }
+        onPauseOrDispose { probe.cancel() }
+    }
+    val supported = status?.get("supported") != false
+    DshSettingsSection(title = strings.liveSettingsTitle) {
+        Toggle(strings.liveSettingsSwitch, SwitchKey.Live, alerts.live && supported, model,
+            if (supported) strings.liveSettingsSubtitle else strings.liveUnsupported, alerts.enabled && supported)
+        if (alerts.liveEnabled && supported && status?.get("allowed") == false) {
+            val channel = status?.get("channelBlocked") == true
+            DshSettingsRow(if (channel) strings.liveChannelBlockedTitle else strings.liveBlockedTitle,
+                subtitle = when {
+                    channel -> strings.liveChannelBlockedText
+                    status?.get("focusNeedsEnable") == true -> strings.liveBlockedTextXiaomi
+                    else -> strings.liveBlockedText
+                }, onClick = { launch(device.liveSettings()) })
+        }
+    }
 }
 
 @Composable

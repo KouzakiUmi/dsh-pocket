@@ -1,8 +1,13 @@
 package io.github.kouzakiumi.dsh_pocket
 
 import android.content.Context
+import android.content.Intent
+import android.provider.Settings
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.diagnostics.AndroidDiagnostics
 import io.github.kouzakiumi.dsh_pocket.diagnostics.SystemImePrompt
+import io.github.kouzakiumi.dsh_pocket.notify.LiveActivity
+import io.github.kouzakiumi.dsh_pocket.notify.LiveContent
 import io.github.kouzakiumi.dsh_pocket.performance.DevicePerformance
 import io.github.kouzakiumi.dsh_pocket.performance.PerformancePolicy
 import io.github.kouzakiumi.dsh_pocket.runtime.AndroidBackgroundProtection
@@ -31,6 +36,35 @@ internal class PocketDeviceSettings(private val app: Context) : DeviceSettingsHo
     }
 
     override fun localTurn(running: Boolean) = guard.setTurnRunning(running)
+
+    // Main thread. A late disposal must never clear the turn that replaced it.
+    private var liveOwner: Any? = null
+    private var turn: LiveContent? = null
+    private var liveAllowed = false
+
+    override fun liveEnabled(enabled: Boolean) {
+        liveAllowed = enabled
+        LiveActivity.update(app, enabled, turn, forceRefresh = true)
+    }
+
+    override fun liveTurn(owner: Any, running: Boolean, strings: L10n) {
+        if (running) {
+            liveOwner = owner
+            turn = LiveContent.running(strings, System.currentTimeMillis())
+            if (liveAllowed) LiveActivity.update(app, true, turn)
+        } else if (liveOwner === owner) {
+            liveOwner = null
+            turn = null
+            LiveActivity.clear(app)
+        }
+    }
+
+    override fun liveStatus() = LiveActivity.status(app, fresh = true).also { LiveActivity.refresh(app, immediate = true) }
+
+    override fun liveSettings(): Intent = runCatching {
+        LiveActivity.blockedChannelSettingsIntent(app)
+            ?: LiveActivity.settingsIntent(app).takeIf { it.resolveActivity(app.packageManager) != null }
+    }.getOrNull() ?: Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, app.packageName)
 
     override fun diagnostics(): DeviceReport {
         val source = AndroidDiagnostics(app)

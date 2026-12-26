@@ -1,7 +1,9 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import android.content.Intent
 import io.github.kouzakiumi.dsh_pocket.chat.ChatPreferences
 import io.github.kouzakiumi.dsh_pocket.core.design.DshAccent
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.AppearanceSnapshot
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
 
@@ -13,6 +15,11 @@ interface DeviceSettingsHost {
     fun background(): Map<String, Any?>
     fun protection(audio: Boolean? = null, location: Boolean? = null)
     fun localTurn(running: Boolean)
+    fun liveEnabled(enabled: Boolean)
+    fun liveTurn(owner: Any, running: Boolean, strings: L10n)
+    /** May probe SystemUI. Call off the main thread. */
+    fun liveStatus(): Map<String, Any?>
+    fun liveSettings(): Intent
     fun diagnostics(): DeviceReport
     fun publishDiagnostics(): Boolean
     suspend fun collectIme(activity: android.app.Activity): Map<String, Any?>
@@ -20,6 +27,7 @@ interface DeviceSettingsHost {
 
 internal enum class SwitchKey(val pref: String) {
     Alerts("notify_enabled"),
+    Live("notify_live"),
     Completed("notify_done"),
     Failed("notify_failed"),
     Approval("notify_approval"),
@@ -70,7 +78,7 @@ internal class ShellPreferences(private val store: PrefsStore, private val devic
             ShellNotificationPrefs(
                 enabled = flag(SwitchKey.Alerts), done = flag(SwitchKey.Completed),
                 failed = flag(SwitchKey.Failed), approval = flag(SwitchKey.Approval),
-                question = flag(SwitchKey.Question),
+                question = flag(SwitchKey.Question), live = flag(SwitchKey.Live),
             ),
             ChatPreferences(hardwareEnterSends = flag(SwitchKey.HardwareEnter, false), textScale = ratio),
             visualReplies = flag(SwitchKey.VisualReplies),
