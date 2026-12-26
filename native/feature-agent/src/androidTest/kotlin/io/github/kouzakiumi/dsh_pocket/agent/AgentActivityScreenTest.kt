@@ -1,0 +1,264 @@
+package io.github.kouzakiumi.dsh_pocket.agent
+
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerTags
+import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPush
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxFrameHandler
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLink
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLossHandler
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxOptions
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.time.Duration
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+
+/** Use the route's controller and actions with only the Host replaced. */
+internal class AgentTestHost : AgentChannel {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val pushes = MutableSharedFlow<AgentPush>(extraBufferCapacity = 32)
+    val requests = mutableListOf<Pair<String, JsonObject>>()
+    val replies = mutableMapOf<String, suspend () -> String>()
+    val controller = AgentController(AgentOperations(this), pushes, scope, "zh")
+
+    override suspend fun request(op: String, args: JsonObject, timeout: Duration): JsonElement {
+        requests += op to args
+        return Json.parseToJsonElement(replies[op]?.invoke() ?: "{}")
+    }
+
+    fun open(events: String, capabilities: String) {
+        replies["open"] = {
+            """{"key":"claude/s","backendId":"claude","sessionId":"s","capabilities":{$capabilities},"events":[$events]}"""
+        }
+        controller.startNew("claude")
+    }
+
+    fun emit(event: String) {
+        check(pushes.tryEmit(AgentPush.Events("claude/s", listOf(Json.parseToJsonElement(event).jsonObject))))
+    }
+
+    fun close() = scope.cancel()
+}
+
+class AgentActivityScreenTest {
+    @get:Rule val compose = createComposeRule()
+    private val host = AgentTestHost()
+    private val strings = L10n.of(L10nLocale.Zh)
+    private val task = """{"type":"task.start","taskId":"t","description":"watch"}"""
+    private val lane = """{"type":"subagent.start","agentId":"a","parentCallId":"call","description":"investigate"}"""
+
+    @After fun close() = host.close()
+
+    private fun show(events: String, capabilities: String) {
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                val controller = host.controller
+                val state by controller.state.collectAsState()
+                AgentScreen(state, strings, controller.actions {})
+            }
+        }
+        compose.runOnIdle { host.open(events, capabilities) }
+    }
+
+    private fun node(tag: String) = compose.onNodeWithTag(tag)
+    private fun click(tag: String) {
+        val button = node(tag)
+        if (tag == AgentActivityTags.Expand || tag == AgentActivityTags.Compact) button.performScrollTo()
+        button.performClick()
+    }
+    private fun confirm() = compose.onNode(
+        hasText(strings.commonStop) and hasAnyAncestor(hasTestTag(AgentActivityTags.Confirm)),
+    )
+    private fun calls(op: String) = compose.runOnIdle { host.requests.filter { it.first == op }.map { it.second } }
+
+    @Test fun aHiveHandoffUsesTheActualRouteAndAnEqualCarrierReplacementDoesNotReopenTheSameKey() {
+        val first = MemberCarrier("same host")
+        val replacement = MemberCarrier("same host")
+        var carrier by mutableStateOf(first, referentialEqualityPolicy())
+        var consumed = 0
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                AgentRoute(
+                    carrier, strings, onBack = {}, initialSessionKey = "claude/s",
+                    onInitialSessionHandled = { consumed++ },
+                )
+            }
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag(AgentActivityTags.Tasks).fetchSemanticsNodes().isNotEmpty() }
+        click(AgentActivityTags.Tasks)
+        click(AgentActivityTags.stopTask("t"))
+        val stale = checkNotNull(confirm().fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        compose.runOnIdle { carrier = replacement }
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag(AgentTags.live("claude/s")).fetchSemanticsNodes().isNotEmpty()
+        }
+        node(AgentActivityTags.Confirm).assertDoesNotExist()
+        compose.runOnIdle { stale() }
+        assertEquals(1, consumed)
+        assertEquals(listOf("list", "watch:claude/s"), first.requests.toList())
+        assertEquals(listOf("list"), replacement.requests.toList())
+    }
+
+    @Test fun taskOutputUsesLiveTextAndTheOldConfirmationCannotStopAReusedId() {
+        val delayed = CompletableDeferred<String>()
+        host.replies["task-output"] = { delayed.await() }
+        host.replies["task-stop"] = { """{"stopped":true}""" }
+        show(task, """"tasks":true""")
+        click(AgentActivityTags.Tasks)
+        click(AgentActivityTags.output("t"))
+        assertEquals(1, calls("task-output").size)
+        compose.runOnIdle {
+            host.emit("""{"type":"task.output","taskId":"t","text":"stream tail"}""")
+            delayed.complete("""{"text":"stale file"}""")
+        }
+        compose.onNodeWithText("stream tail").assertExists()
+        compose.onNodeWithText("stale file").assertDoesNotExist()
+        click(AgentActivityTags.stopTask("t"))
+        val old = checkNotNull(confirm().fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        compose.runOnIdle { host.emit(task) }
+        node(AgentActivityTags.Confirm).assertDoesNotExist()
+        compose.runOnIdle { old() }
+        assertEquals(0, calls("task-stop").size)
+        click(AgentActivityTags.stopTask("t"))
+        confirm().performClick()
+        node(AgentActivityTags.stopTask("t")).assertIsNotEnabled()
+        assertEquals("t", calls("task-stop").single().text("taskId"))
+        assertEquals(0, calls("cancel").size)
+    }
+
+    @Test fun aFailedOutputReadOffersAnExplicitRetry() {
+        host.replies["task-output"] = { throw DshTransportException("lost") }
+        show(task, """"tasks":true""")
+        click(AgentActivityTags.Tasks)
+        click(AgentActivityTags.output("t"))
+        compose.onNodeWithText(strings.featuresJobOutputReadFailed).assertExists()
+        compose.runOnIdle { host.replies["task-output"] = { """{"text":"after retry"}""" } }
+        click(AgentActivityTags.Retry)
+        compose.onNodeWithText("after retry").assertExists()
+        assertEquals(2, calls("task-output").size)
+    }
+
+    @Test fun liveSubagentHasItsOwnTranscriptAndAConfirmedStopOnlyNamesIt() {
+        host.replies["subagent-stop"] = { """{"stopped":true}""" }
+        show(
+            """$lane,{"type":"user.message","id":"child","text":"inside","parentCallId":"call"}""",
+            """"subagents":true,"subagentHistory":true""",
+        )
+        compose.onNodeWithText("inside").assertDoesNotExist()
+        click(AgentActivityTags.Lanes)
+        click(AgentActivityTags.lane("call"))
+        compose.onNodeWithText("inside").assertExists()
+        assertEquals(0, calls("subagent-history").size)
+        click(AgentActivityTags.stopLane("call"))
+        confirm().performClick()
+        assertEquals("a", calls("subagent-stop").single().text("agentId"))
+        compose.runOnIdle { host.emit("""{"type":"subagent.end","agentId":"a","status":"cancelled","summary":"halted"}""") }
+        node(AgentActivityTags.stopLane("call")).assertDoesNotExist()
+        compose.onNodeWithText("halted").assertExists()
+    }
+
+    @Test fun usageDetailsAndCompactRequireAnExplicitChoice() {
+        host.replies["context"] = {
+            """{"used":10,"max":20,"files":[{"path":"guide.md","tokens":4}]}"""
+        }
+        show("""{"type":"context.usage","used":75,"max":100}""", """"context":true,"compact":true""")
+        click(AgentActivityTags.Usage)
+        compose.onNodeWithText("75% · 75 / 100").assertExists()
+        click(AgentActivityTags.Expand)
+        compose.onNodeWithText("guide.md · 4").assertExists()
+        assertEquals("full", calls("context").single().text("detail"))
+        click(AgentActivityTags.Compact)
+        assertEquals(0, calls("compact").size)
+        compose.onNodeWithText(strings.agentControlCompactConfirm).performClick()
+        assertEquals("claude/s", calls("compact").single().text("key"))
+    }
+
+    @Test fun aDroppedMessageResendsOnceWithoutTouchingTheComposer() {
+        host.replies["submit"] = { """{"accepted":true}""" }
+        show(
+            """{"type":"pending.changed","items":[{"id":"x","text":"missing"}]},
+                {"type":"pending.changed","items":[],"dropped":["x"]}""",
+            """"queues":true""",
+        )
+        node(ChatComposerTags.Field).performTextInput("unrelated draft")
+        click(AgentActivityTags.Queue)
+        click(AgentActivityTags.resend("x"))
+        compose.onNodeWithText("unrelated draft").assertExists()
+        assertEquals("missing", (calls("submit").single()["input"] as JsonObject).text("text"))
+        click(AgentActivityTags.Queue)
+        node(AgentActivityTags.resend("x")).assertDoesNotExist()
+    }
+}
+
+private data class MemberCarrier(override val kind: String) : DshCarrier {
+    val requests = CopyOnWriteArrayList<String>()
+    private val member = """"key":"claude/s","backendId":"claude","sessionId":"s","instanceId":"member""""
+
+    override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+        check(endpoint == "agentBackends/call")
+        requests += checkNotNull(args.getValue("request").jsonObject.text("op"))
+        val reply = """{"ok":true,"result":{"live":[{$member}]}}"""
+        return DshRpcResult.Ok(Json.parseToJsonElement(reply))
+    }
+
+    override suspend fun openLink(options: DshMuxOptions): DshMuxLink = object : DshMuxLink {
+        private lateinit var deliver: DshMuxFrameHandler
+
+        override fun start(onFrame: DshMuxFrameHandler, onLost: DshMuxLossHandler) {
+            deliver = onFrame
+        }
+
+        override fun open(streamId: String, endpoint: String, payload: JsonObject) {
+            check(endpoint == "agentBackends/watch")
+            requests += "watch:${payload.getValue("request").jsonObject.text("key")}"
+            val frame = """{$member,"capabilities":{"tasks":true},
+                "events":[{"type":"task.start","taskId":"t","description":"one"}]}"""
+            deliver(buildJsonObject {
+                put("type", "item")
+                put("streamId", streamId)
+                put("value", Json.parseToJsonElement(frame))
+            })
+        }
+
+        override fun sendItem(streamId: String, value: JsonElement?) = Unit
+        override fun endUplink(streamId: String) = Unit
+        override fun cancel(streamId: String) = Unit
+        override suspend fun close(code: Int, reason: String) = Unit
+    }
+}

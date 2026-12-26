@@ -3,10 +3,12 @@ package io.github.kouzakiumi.dsh_pocket.agent
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
@@ -39,6 +41,7 @@ private class AgentBinding(
 
 internal class AgentRouteModel : ViewModel() {
     private var binding: AgentBinding? = null
+    val entry = AgentRouteEntry()
 
     fun bind(carrier: DshCarrier, lang: String): AgentController {
         binding?.let {
@@ -54,34 +57,60 @@ internal class AgentRouteModel : ViewModel() {
     }
 }
 
+/** Claim the handoff once per back stack entry, before the list request can suspend. */
+internal class AgentRouteEntry {
+    private var entered: AgentController? = null
+
+    fun enter(controller: AgentController, initialSessionKey: String?, handled: () -> Unit) {
+        if (entered === controller) return
+        val initial = initialSessionKey.takeIf { entered == null }
+        entered = controller
+        controller.loadList(initial)
+        if (initial != null) handled()
+    }
+}
+
 /**
  * External agent sessions of the Host behind [carrier]. The caller keeps owning the carrier
  * and applies no insets; [onBack] leaves the route from its first page.
  */
 @Composable
-fun AgentRoute(carrier: DshCarrier, strings: L10n, onBack: () -> Unit, disabled: Set<String> = emptySet()) {
+fun AgentRoute(
+    carrier: DshCarrier,
+    strings: L10n,
+    onBack: () -> Unit,
+    disabled: Set<String> = emptySet(),
+    initialSessionKey: String? = null,
+    onInitialSessionHandled: () -> Unit = {},
+) {
     val model: AgentRouteModel = viewModel { AgentRouteModel() }
-    val lang = strings.locale.tag
-    val controller = remember(model, carrier, lang) { model.bind(carrier, lang) }
-    val state by controller.state.collectAsState()
-
-    LaunchedEffect(controller) {
-        if (controller.state.value.chat == null) controller.refresh()
-    }
-    BackHandler {
-        when {
-            state.chat != null -> controller.leaveChat()
-            state.history != null -> controller.closeHistory()
-            else -> onBack()
+    // bind compares carrier identity. Equal-valued replacements still own different sockets.
+    val controller = model.bind(carrier, strings.locale.tag)
+    key(controller) {
+        val state by controller.state.collectAsStateWithLifecycle()
+        LifecycleStartEffect(controller) {
+            controller.activity.foreground(true)
+            onStopOrDispose { controller.activity.foreground(false) }
         }
+        LaunchedEffect(controller) {
+            model.entry.enter(controller, initialSessionKey, onInitialSessionHandled)
+        }
+        BackHandler {
+            when {
+                state.chat != null -> controller.leaveChat()
+                state.history != null -> controller.closeHistory()
+                else -> onBack()
+            }
+        }
+        // Hide disabled backends from new chat choices without ending live sessions.
+        val visible = remember(state.backends, disabled) { state.backends.filterNot { it.id in disabled } }
+        AgentScreen(state.copy(backends = visible), strings, controller.actions(onBack))
     }
-    // Hide disabled backends from new chat choices without ending live sessions.
-    val visible = remember(state.backends, disabled) { state.backends.filterNot { it.id in disabled } }
-    AgentScreen(state.copy(backends = visible), strings, controller.actions(onBack))
 }
 
-private fun AgentController.actions(onBack: () -> Unit) = AgentScreenActions(
+internal fun AgentController.actions(onBack: () -> Unit) = AgentScreenActions(
     controls = this.controlActions(),
+    activity = this.activity,
     onBack = onBack,
     onRefresh = this::refresh,
     onNew = this::startNew,
