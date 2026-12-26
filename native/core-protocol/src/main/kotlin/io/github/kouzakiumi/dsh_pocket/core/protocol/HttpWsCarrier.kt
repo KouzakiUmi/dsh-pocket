@@ -126,9 +126,11 @@ class HttpWsCarrier(
             }
         }
 
-    /** Events invalidate the current view. The authoritative state is re-read, never inferred
-     * from a possibly partial SSE payload. Keep-alive comments are not changes. */
-    suspend fun watchBots(changed: () -> Unit) = withContext(Dispatchers.IO) {
+    suspend fun watchBots(changed: () -> Unit) = watchBotEvents { _, _ -> changed() }
+
+    /** Only complete SSE records reach the consumer. Keep both a line and a record budget:
+     * a sender could otherwise stream an unbounded series of short data lines. */
+    suspend fun watchBotEvents(receive: (String, JsonObject) -> Unit) = withContext(Dispatchers.IO) {
         checkOpen()
         val stream = client.newBuilder().callTimeout(0, TimeUnit.MILLISECONDS)
             .readTimeout(50, TimeUnit.SECONDS).build()
@@ -141,15 +143,29 @@ class HttpWsCarrier(
             call.execute().use { response ->
                 if (response.code != 200) throw DshHttpException(response.code, "DS Bot feed unavailable")
                 val source = response.body?.source() ?: throw DshProtocolException("Missing Bot feed")
-                var data = false
+                var event = "message"
+                val data = StringBuilder()
                 while (!source.exhausted()) {
                     ensureActive()
                     checkOpen()
                     val line = source.readUtf8LineStrict(4L * 1024 * 1024)
-                    if (line.startsWith("data:")) data = true
-                    if (line.isEmpty() && data) {
-                        data = false
-                        changed()
+                    if (line.isEmpty()) {
+                        if (data.isNotEmpty()) {
+                            val value = try {
+                                kotlinx.serialization.json.Json.parseToJsonElement(data.toString()) as? JsonObject
+                            } catch (_: IllegalArgumentException) { null }
+                            receive(event, value ?: JsonObject(emptyMap()))
+                            data.clear()
+                        }
+                        event = "message"
+                    } else when (line.substringBefore(':')) {
+                        "event" -> event = line.substringAfter(':', "").removePrefix(" ")
+                        "data" -> {
+                            if (data.length + line.length > 4 * 1024 * 1024) {
+                                throw DshProtocolException("DS Bot feed event too large")
+                            }
+                            data.append(line.substringAfter(':', "").removePrefix(" ")).append('\n')
+                        }
                     }
                 }
             }

@@ -1,0 +1,63 @@
+package io.github.kouzakiumi.dsh_pocket.shell
+
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class BotFeedTest {
+    private val feed = BotFeed(BotAddress("a", false, "p", emptyList()))
+    private fun obj(raw: String) = Json.parseToJsonElement(raw).jsonObject
+    private val row = obj("""{"kind":"bot","text":"new","time":123}""")
+    private val empty = obj("""{"sessionId":"p","items":[]}""")
+    private fun append(item: JsonObject = row, part: String = "p") {
+        feed.event("message", buildJsonObject { put("botId", "a"); put("sessionId", part); put("item", item) })
+    }
+
+    @Test fun arrivalDuringSnapshotIsRetainedOnlyForThatRead(): Unit = runBlocking {
+        feed.load(1) { append(); empty }
+        assertEquals(listOf(row), feed.messages)
+        feed.load(1) { empty }
+        assertTrue(feed.messages.isEmpty())
+        feed.load(1) { append(); JsonObject(empty + ("items" to JsonArray(listOf(row)))) }
+        assertEquals(listOf(row), feed.messages)
+        feed.load(1) { append(part = "other"); empty }
+        assertTrue(feed.messages.isEmpty())
+        assertTrue(runCatching { feed.load(1) { append(); error("lost") } }.isFailure)
+        feed.load(1) { empty }
+        assertTrue(feed.messages.isEmpty())
+    }
+
+    @Test fun oldAttemptPartAndConnectionCannotAppend() {
+        fun delta(phase: String, attempt: String = "active", part: String = "p") {
+            feed.event("stream", buildJsonObject {
+                put("botId", "a"); put("sessionId", part); put("attemptId", attempt); put("phase", phase); put("text", "A")
+            })
+        }
+        delta("start")
+        delta("text", "other")
+        delta("text", part = "old")
+        assertEquals("", feed.streaming)
+        delta("text")
+        delta("end", "old")
+        assertEquals("A", feed.streaming)
+        append()
+        delta("text")
+        assertNull(feed.streaming)
+        delta("start")
+        feed.resetStream()
+        delta("text")
+        assertNull(feed.streaming)
+    }
+
+    @Test fun settleOnlyOneEchoAndProtectQuotedRoomMentions() {
+        val body = botMessage("Hi @amy @\u2060amy", " @amy go ", room = true)
+        assertEquals("> Hi @\u2060amy @\u2060amy\n\n@amy go", body)
+        feed.queued(body)
+        val second = feed.queued(body)
+        append(buildJsonObject { put("kind", "user"); put("text", body) })
+        assertEquals(2, feed.displayRows(false).size)
+        feed.failed(second)
+        assertEquals(1, feed.displayRows(false).size)
+    }
+}

@@ -30,6 +30,28 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class HttpWsCarrierTest {
+    @Test fun botStreamPreservesMultilineEventsSkipsHeartbeatsAndRejectsRedirects(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody(": ping\r\n\r\nevent: stream\ndata: {\"attemptId\":\"a\",\n" +
+                "data: \"text\":\"片段\"}\n\ndata: {\"item\":{}}\n\nevent: stream\ndata: {}\n"))
+            server.enqueue(MockResponse().setResponseCode(302).addHeader("Location", "/bad"))
+            val carrier = HttpWsCarrier(server.url("/mount/").toString(), "dsh-auth-demo=fixture", "localhost:3210")
+            try {
+                val events = mutableListOf<Pair<String, JsonObject>>()
+                carrier.watchBotEvents { kind, data -> events.add(kind to data) }
+                assertEquals(listOf("stream", "message"), events.map { it.first })
+                assertEquals(JsonPrimitive("片段"), events.first().second["text"])
+                val request = server.takeRequest()
+                assertEquals("/mount/api/bot/feed", request.path)
+                assertEquals("text/event-stream", request.getHeader("Accept"))
+                assertEquals("dsh-auth-demo=fixture", request.getHeader("Cookie"))
+                val error = runCatching { carrier.watchBots {} }.exceptionOrNull()
+                assertEquals(302, (error as? DshHttpException)?.statusCode)
+                assertEquals(2, server.requestCount)
+            } finally { carrier.close() }
+        }
+    }
+
     @Test fun sessionZipUsesTheAuthenticatedMountAndNeverFollowsRedirects(): Unit = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setBody("ZIP"))
