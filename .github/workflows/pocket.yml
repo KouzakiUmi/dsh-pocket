@@ -463,6 +463,8 @@ jobs:
             --tests '*GuestSetupTest' --tests '*GuestAgentsModeTest' --tests '*GuestFilesTest' \
             --tests '*LaunchStartTest' --tests '*InitialProbeGateTest' --tests '*SafePolicyTest' \
             --tests '*RuntimeServiceRecoveryTest' --tests '*RuntimeLaunchRouteTest' \
+            --tests '*DemandWakeLockTest' --tests '*RemoteWakeLockPolicyTest' --tests '*NetworkAccessTest' \
+            --tests '*ChatNotifierPolicyTest' --tests '*LiveActivityPolicyTest' \
             --tests '*PersonalRootPlanTest' --tests '*RootRestartHandoffTest' --tests '*PocketGithubBridgeTest'
 
   build:

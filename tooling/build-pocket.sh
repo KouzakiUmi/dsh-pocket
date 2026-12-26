@@ -69,6 +69,11 @@ if [[ "$stage" == test || "$stage" == all ]]; then
       --tests 'io.github.kouzakiumi.dsh_pocket.runtime.RuntimeLaunchRouteTest' \
       --tests 'io.github.kouzakiumi.dsh_pocket.runtime.ProotTempFilesTest' \
       --tests 'io.github.kouzakiumi.dsh_pocket.runtime.RootRestartHandoffTest' \
+      --tests 'io.github.kouzakiumi.dsh_pocket.runtime.DemandWakeLockTest' \
+      --tests 'io.github.kouzakiumi.dsh_pocket.remote.RemoteWakeLockPolicyTest' \
+      --tests 'io.github.kouzakiumi.dsh_pocket.runtime.NetworkAccessTest' \
+      --tests 'io.github.kouzakiumi.dsh_pocket.notify.ChatNotifierPolicyTest' \
+      --tests 'io.github.kouzakiumi.dsh_pocket.notify.LiveActivityPolicyTest' \
       --tests 'io.github.kouzakiumi.dsh_pocket.runtime.PocketPluginsTest' \
       --tests 'io.github.kouzakiumi.dsh_pocket.runtime.GuestSetupTest.toolPythonResolvesBundledInterpreterAndPreservesUserInstall'
   )
