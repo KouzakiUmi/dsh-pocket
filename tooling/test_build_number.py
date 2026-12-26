@@ -94,7 +94,9 @@ class BuildNumberTest(unittest.TestCase):
             "(t.year - 2026) * 100_000_000 + t.monthValue * 1_000_000 + t.dayOfMonth * 10_000 + t.hour * 100 + t.minute",
             gradle,
         )
-        self.assertIn("flutter.versionCode.takeIf { it > 1 } ?: buildMinuteVersionCode()", gradle)
+        self.assertIn('providers.gradleProperty("pocketVersionCode")', gradle)
+        self.assertIn('providers.gradleProperty("pocketVersionName")', gradle)
+        self.assertGreater(gradle.count("buildMinuteVersionCode()"), 1)
 
 
 class BuildApkDryRunTest(unittest.TestCase):
@@ -113,33 +115,31 @@ class BuildApkDryRunTest(unittest.TestCase):
 
     def test_both_flavors_share_one_build_number(self):
         out = self.run_script("-f", "all").stdout
-        commands = [line for line in out.splitlines() if "flutter build apk" in line]
+        commands = [line for line in out.splitlines() if "bash native/gradlew -p app/android" in line]
         self.assertEqual(len(commands), 2)
-        codes = {re.search(r"--build-number (\d+)", c).group(1) for c in commands}
+        codes = {re.search(r"-PpocketVersionCode=(\d+)", c).group(1) for c in commands}
         self.assertEqual(len(codes), 1)
         code = int(codes.pop())
         now = datetime.datetime.now(UTC_OFFSET)
         self.assertLess(abs((decode(code) - now).total_seconds()), 180)
-        self.assertIn("--flavor arm64 --target-platform android-arm64", commands[0])
-        self.assertIn("--flavor x64 --target-platform android-x64", commands[1])
-        for c in commands:
-            self.assertRegex(c, rf"--build-name (\S+) --build-number {code} --dart-define=DSH_APP_VERSION=\1\+{code}")
-        self.assertIn("gradlew --stop", out)
+        name = re.search(r"^version:\s*([^+\s]+)\+", (ROOT / "app/pubspec.yaml").read_text(), re.M).group(1)
+        for command, variant in zip(commands, ("Arm64", "X64")):
+            self.assertIn(f":app:assemble{variant}Release -PpocketVersionName={name} -PpocketVersionCode={code}", command)
+            self.assertIn("--no-daemon", command)
 
     def test_options(self):
-        out = self.run_script("--debug", "-f", "x64", "-t", "lib/dev/runtime_probe_main.dart", "-n", "10251234",
-                              "--build-name", "0.9.0", "--keep-daemon").stdout
-        self.assertIn("flutter build apk --debug --flavor x64 --target-platform android-x64 --build-name 0.9.0 "
-                      "--build-number 10251234 --dart-define=DSH_APP_VERSION=0.9.0+10251234 "
-                      "-t lib/dev/runtime_probe_main.dart", out)
-        self.assertNotIn("gradlew --stop", out)
+        out = self.run_script("--debug", "-f", "x64", "-n", "10251234", "--build-name", "0.9.0", "--keep-daemon").stdout
+        self.assertIn(":app:assembleX64Debug -PpocketVersionName=0.9.0 -PpocketVersionCode=10251234", out)
+        self.assertNotIn("--no-daemon", out)
 
     def test_refuses_bad_input(self):
         for args in [("-f", "arm"), ("-n", "0"), ("-n", "abc"), ("-n", str(MAX_VERSION_CODE + 1)),
-                     ("--build-name", "1.0"), ("--", "--build-number", "5"), ("--", "--split-per-abi")]:
+                     ("--build-name", "1.0"), ("--", "--build-number", "5"), ("--split-per-abi",),
+                     ("-t", "lib/main.dart"), ("--profile",), ("--dart-define=K=V",), ("--beta",),
+                     ("--no-star",), ("--no-companion",)]:
             result = self.run_script(*args)
             self.assertNotEqual(result.returncode, 0, args)
-            self.assertNotIn("flutter build apk", result.stdout, args)
+            self.assertNotIn(":app:assemble", result.stdout, args)
 
 
 if __name__ == "__main__":
