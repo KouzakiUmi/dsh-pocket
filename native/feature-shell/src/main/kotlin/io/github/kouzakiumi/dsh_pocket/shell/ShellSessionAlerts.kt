@@ -37,6 +37,7 @@ internal class ShellSessionAlerts(
     fun watch(
         scope: CoroutineScope,
         chat: Conversation,
+        directoryPreset: String? = null,
         manual: (List<PendingHostRequest>) -> List<PendingHostRequest>,
     ) {
         stop()
@@ -55,6 +56,10 @@ internal class ShellSessionAlerts(
                     !chat.owns(actions) || state.value.turnEnd != end
                 ) return@onEach
                 through = end.seq
+                // Match chat_alerts.dart's legacy room exclusion. The pending request collector
+                // below still handles actual approvals and questions for these sessions.
+                val preset = directoryPreset ?: end.agentPreset
+                if (preset == "dsh-go-companion" || preset == "dsh-go-companion-full") return@onEach
                 val effects = adapter.onAlert(turnAlert(target, end))
                 if (effects.isNotEmpty()) publish(effects)
             }.map { it.actions }.distinctUntilChanged().collectLatest { actions ->

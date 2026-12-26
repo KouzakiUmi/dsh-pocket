@@ -1,7 +1,13 @@
 package io.github.kouzakiumi.dsh_pocket.nativeclient
 
 /** Durable turn identity and outcome, without messages, error details or the raw wire object. */
-data class NativeTurnEnd(val seq: Int, val turn: Int, val kind: String, val cancelCause: String?)
+data class NativeTurnEnd(
+    val seq: Int,
+    val turn: Int,
+    val kind: String,
+    val cancelCause: String?,
+    val agentPreset: String? = null,
+)
 
 /** Read on the transport queue after an interactive follow has accepted its snapshot. */
 internal class NativeTurnTracker {
@@ -24,6 +30,7 @@ internal class NativeTurnTracker {
                 is TurnStartedEvent, is StepStartedEvent -> latest = null
                 is TurnEndedEvent -> latest = NativeTurnEnd(
                     event.seq, event.turn, event.reason.kind, event.reason.cancelCause,
+                    agentPreset = log.projections.agentPreset ?: log.header?.agentPreset,
                 )
                 else -> Unit
             }

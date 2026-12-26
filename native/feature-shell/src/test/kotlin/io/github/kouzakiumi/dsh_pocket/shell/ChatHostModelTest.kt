@@ -268,7 +268,10 @@ class ChatHostModelTest {
         assertTrue(reopened > newBinding)
     }
 
-    private class ShellPeer(private vararg val history: JSONObject) : WebSocketListener() {
+    private class ShellPeer(
+        private vararg val history: JSONObject,
+        private val preset: String? = null,
+    ) : WebSocketListener() {
         @Volatile private var socket: WebSocket? = null
         @Volatile private var eventsStreamId: String? = null
         @Volatile private var followStreamId: String? = null
@@ -293,6 +296,7 @@ class ChatHostModelTest {
                     for (event in history) records.put(JSONObject().put("event", event))
                     webSocket.send(JSONObject().put("type", "item").put("streamId", streamId)
                         .put("value", JSONObject().put("type", "snapshot").put("header", JSONObject().put("id", "s"))
+                            .put("projections", JSONObject().put("values", JSONObject().put("agentPreset", preset)))
                             .put("cursor", history.lastOrNull()?.getInt("seq") ?: 0).put("records", records)).toString())
                 }
             }
@@ -327,6 +331,40 @@ class ChatHostModelTest {
                 .put("value", JSONObject().put("type", "waterfall").put("eventId", eventId)
                     .put("agentId", "s").put("event", "approval/request")
                     .put("request", JSONObject().put("toolName", "bash"))).toString())
+        }
+    }
+
+    @Test(timeout = 30_000) fun legacyCompanionTurnsStaySilentButRealRequestsStillAlert(): Unit = runBlocking {
+        for ((listed, snapshot) in listOf("dsh-go-companion" to null, null to "dsh-go-companion-full")) {
+            MockWebServer().use { server ->
+                val peer = ShellPeer(preset = snapshot)
+                server.enqueue(MockResponse().withWebSocketUpgrade(peer))
+                val chat = Conversation("s", server.url("/").toString(), "cookie=a", "host")
+                val adapter = ShellNotificationAdapter()
+                adapter.onHostChanged(chat.hostKey)
+                val effects = Channel<ShellNotificationEffect>(Channel.UNLIMITED)
+                val alerts = ShellSessionAlerts(adapter, L10n.forTag("en")) { batch ->
+                    batch.forEach { check(effects.trySend(it).isSuccess) }
+                }
+                suspend fun nextKind() = withTimeout(5_000) {
+                    (effects.receive() as ShellNotificationEffect.PostSystem).alert.kind
+                }
+                try {
+                    withTimeout(5_000) { chat.session.state.first { it.actions != null } }
+                    alerts.watch(this, chat, listed) { it }
+                    peer.pushEvent(JSONObject().put("type", "turn/end").put("seq", 1)
+                        .put("data", JSONObject().put("turn", 1).put("reason", JSONObject().put("kind", "completed"))))
+                    val frame = withTimeout(5_000) { chat.session.state.first { it.turnEnd?.seq == 1 } }
+                    assertEquals(snapshot, frame.turnEnd?.agentPreset)
+                    peer.pushApproval("approval")
+                    assertEquals(ShellAlertKind.APPROVAL, nextKind())
+                    peer.pushQuestion("question")
+                    assertEquals(ShellAlertKind.QUESTION, nextKind())
+                } finally {
+                    alerts.stop()
+                    chat.close()
+                }
+            }
         }
     }
 

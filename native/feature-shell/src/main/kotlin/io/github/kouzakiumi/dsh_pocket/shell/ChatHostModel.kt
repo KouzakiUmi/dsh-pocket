@@ -119,7 +119,8 @@ internal class ChatHostModel : ViewModel() {
         emitNotifications(notifications.onForegroundChanged(started))
         if (!started && keepSession && chat != null) {
             // A refused or redelivered decision stays manual even if this session has a grant.
-            sessionAlerts?.watch(viewModelScope, chat) { pending -> manualRequests(chat, pending) }
+            val preset = sessions.firstOrNull { it.sessionId == chat.id }?.projections?.agentPreset
+            sessionAlerts?.watch(viewModelScope, chat, preset) { pending -> manualRequests(chat, pending) }
         } else {
             sessionAlerts?.stop()
         }
