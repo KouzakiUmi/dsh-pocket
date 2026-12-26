@@ -110,7 +110,6 @@ import 'mention/mention_controller.dart';
 import 'mention/mention_picker.dart';
 import 'mention/mention_text_controller.dart';
 import 'model_sheet.dart';
-import 'native_composer_key.dart' show usesNativeComposer;
 import 'run_info.dart';
 import 'slash_palette.dart';
 import 'trajectory_sheet.dart';
@@ -119,7 +118,6 @@ import 'voice/chat_voice.dart';
 import 'voice/voice_controller.dart';
 import 'widgets/activity_strip.dart';
 import 'widgets/attachments.dart';
-import 'widgets/native_subagent_grant.dart';
 import 'widgets/notice_row.dart';
 import 'widgets/permission_pill.dart';
 import 'widgets/plus_panel.dart';
@@ -1810,7 +1808,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final l10n = context.l10n;
     final sessionId = ref.watch(currentSessionProvider);
     final connAsync = ref.watch(activeConnectionProvider);
-    final nativeHeader = ref.watch(operatingSystemProvider) == 'android';
     final conn = connAsync.value;
     final host = ref.watch(activeHostProvider);
     _acknowledgeReading(host, sessionId);
@@ -2099,35 +2096,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     final running = chat?.running ?? false;
     final pillsBesideStrip = sessionId != null && running && !typing;
     final pillsInCapsules = !readOnly && !running && !typing;
-    final nativeGrant = isChild && !readOnly && usesNativeComposer(context);
-    final grant = nativeGrant && sessionId != null && conn != null && !connAsync.isLoading && !connAsync.hasError
-        ? _grantPill(sessionId, host, conn.client, sendAllowed)
-        : null;
     final modePill = readOnly || generate == null
         ? null
         : GenerateCapsule(params: generate, onTap: () => _openGenerateSheet(generate), onExit: _exitGenerate);
-    // Keep risk warnings pinned. The grant and optional mode share the same
-    // horizontal scroll as shortcuts, or a short strip when the dock folds.
-    final childPills = grant == null || modePill == null
-        ? grant
-        : Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              grant,
-              const SizedBox(width: GenerateCapsuleMetrics.gap),
-              modePill,
-            ],
-          );
     final composerPills = _composerPills(
       sessionId,
       autoApprove: chat?.autoApprove ?? false,
-      capsule: childPills == null
-          ? modePill
-          : pillsInCapsules
-          ? null
-          : SingleChildScrollView(scrollDirection: Axis.horizontal, child: childPills),
+      capsule: modePill,
       risk: !pillsBesideStrip,
-      compact: grant != null,
     );
     final headerHeight = ChatChrome.headerHeightOf(context, typing: typing);
 
@@ -2253,7 +2229,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                 detail: headerDetails.isEmpty ? null : headerDetails.join(' · '),
                 onOpenDrawer: widget.onOpenDrawer,
                 back: widget.back,
-                onNewChat: nativeHeader || sessionId == null || isChild || widget.back != null
+                onNewChat: sessionId == null || isChild || widget.back != null
                     ? null
                     : () {
                         Feel.tick();
@@ -2290,7 +2266,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                   final input = mention ? _mentions.query : _input.value;
                   final client = conn?.client;
                   final generation = client?.mux.generation;
-                  final paletteScope = (scope, input, client, generation);
                   bool ownsPalette() =>
                       mounted &&
                       !_fullscreenDraft &&
@@ -2330,7 +2305,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                               key: const ValueKey('mention'),
                               groupId: _composerGroup,
                               onTapOutside: (_) => _mentions.dismiss(),
-                              child: MentionPicker(controller: _mentions, scope: paletteScope, isCurrent: ownsPalette),
+                              child: MentionPicker(controller: _mentions, isCurrent: ownsPalette),
                             )
                           : content == null
                           ? const SizedBox(key: ValueKey('none'), width: double.infinity)
@@ -2340,7 +2315,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                               onTapOutside: (_) => _dismissSlashPalette(),
                               child: SlashPalette(
                                 content: content,
-                                scope: paletteScope,
                                 isCurrent: () =>
                                     ownsPalette() &&
                                     _dismissedSlashText == null &&
@@ -2483,7 +2457,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                       sessionId: sessionId,
                       visible: !running,
                       leading: pillsInCapsules ? composerPills : null,
-                      scrollStart: pillsInCapsules ? childPills : null,
                       strip: false,
                     ),
                   ),
@@ -2522,7 +2495,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                       ),
                     ),
                   ),
-                if (isChild && !readOnly && !nativeGrant)
+                if (isChild && !readOnly)
                   SwitchListTile.adaptive(
                     dense: true,
                     title: Text(l10n.chatAllowSubagentMessages),
@@ -2545,7 +2518,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                     deferEscapeToFocus: _focus,
                     onDismiss: _dismissSendToolbar,
                     panel: SendModeToolbar(
-                      scope: _sendToolbar,
                       onPick: _pickSendToolbarMode,
                       onDictate: _dictateFor(_sendToolbar),
                     ),
@@ -2650,53 +2622,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     return UiTrace(scope: 'chat', child: screen);
   }
 
-  Widget _grantPill(String sessionId, HostRef host, DshClient client, bool allowed) {
-    final visit = ref.read(currentSessionProvider.notifier).selectionRevision;
-    final generation = client.mux.generation;
-    return SizedBox(
-      width: NativeSubagentGrant.widthFor(MediaQuery.sizeOf(context).width),
-      height: PermissionPillMetrics.height,
-      child: NativeSubagentGrant(
-        owner: (host, client, generation, sessionId, visit),
-        allowed: allowed,
-        onChanged: (value) {
-          if (!mounted ||
-              value == allowed ||
-              ref.read(activeHostProvider) != host ||
-              ref.read(currentSessionProvider) != sessionId ||
-              ref.read(currentSessionProvider.notifier).selectionRevision != visit)
-            return;
-          final connection = ref.read(activeConnectionProvider);
-          if (connection.isLoading || connection.hasError || !_sameConnection(client, generation)) return;
-          final recipient = ref.read(chatProvider(sessionId).notifier);
-          if (!recipient.isSubagentRecipient ||
-              recipient.canSendInput != allowed ||
-              client.subagentRoute(sessionId)?.mode == SubagentMode.oneShot ||
-              ref.read(subagentParentProvider(sessionId))?.address.mode == SubagentMode.oneShot)
-            return;
-          ref.read(subagentSendGrantProvider.notifier).setAllowed(sessionId, value);
-        },
-      ),
-    );
-  }
-
   /// What sits on the composer's top-left edge: 「自动允许中 ×」 while this
   /// client allows everything, else 「⚠ 完全权限 ›」 for a conversation looser
   /// than 工作区内修改 (unless [risk] is false: they are beside the activity
-  /// strip), then the child send grant and generation mode, if present.
+  /// strip), then the generation mode, if present.
   Widget? _composerPills(
     String? sessionId, {
     required bool autoApprove,
     Widget? capsule,
     bool risk = true,
-    bool compact = false,
   }) {
     Widget? pill;
     if (!risk) {
       // Beside the activity strip ([_stripRisk]).
     } else if (sessionId != null && autoApprove) {
       pill = AutoApprovePill(
-        compact: compact,
         onDisable: () => ref.read(chatProvider(sessionId).notifier).setAutoApprove(false),
       );
     } else if (sessionId != null) {
@@ -2705,7 +2645,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         // Beside the mode capsule it shrinks to its ⚠ (§4.2).
         pill = PermissionPill(
           preset: risky,
-          compact: capsule != null || compact,
+          compact: capsule != null,
           onTap: () => unawaited(showPermissionSheet(_sheetContext, sessionId)),
         );
       }

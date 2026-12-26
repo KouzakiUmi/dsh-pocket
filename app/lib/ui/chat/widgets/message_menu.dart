@@ -6,23 +6,15 @@
 // with the picture as the preview.
 
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
-import '../../../platform/native_panel.dart' show defaultMaxNativePanelPayloadBytes, nativePayloadFits;
 import '../../common/app_sheet.dart';
-import '../../common/native_action_panel.dart';
-import '../../common/native_panel_host.dart';
-import '../../theme/native_card_theme.dart';
 import '../../settings/settings_widgets.dart' show SettingsTile;
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../render/markdown_body.dart';
 import 'message_actions.dart' show copyMessage;
-import 'native_message_document.dart';
-
-part 'native_message_selection.dart';
 
 /// What the message menu offers, in its order. The ones that open a new conversation
 /// ([forks]) sit in the second group.
@@ -32,7 +24,6 @@ enum MessageAction {
   quote(AppIcons.quote),
   share(AppIcons.share),
   readAloud(AppIcons.readAloud),
-  nativeReader(AppIcons.readText),
   secondLook(AppIcons.hive),
   regenerate(AppIcons.regenerate),
   branch(AppIcons.fork),
@@ -47,7 +38,6 @@ enum MessageAction {
     MessageAction.quote => appL10n.chatQuote,
     MessageAction.share => appL10n.commonShare,
     MessageAction.readAloud => appL10n.speechReadAloud,
-    MessageAction.nativeReader => appL10n.nativeReaderTitle,
     MessageAction.secondLook => appL10n.hiveLook,
     MessageAction.regenerate => appL10n.chatRegenerate,
     MessageAction.branch => appL10n.chatBranchFromHere,
@@ -181,7 +171,7 @@ class MenuItem {
 /// The sheet every message and picture menu uses: [preview], then each of
 /// [groups] as one card (empty groups are skipped). Taller than the screen,
 /// it scrolls.
-class MenuSheet extends ConsumerWidget {
+class MenuSheet extends StatelessWidget {
   const MenuSheet({super.key, required this.preview, required this.groups, this.titles = const []});
 
   final Widget preview;
@@ -195,43 +185,7 @@ class MenuSheet extends ConsumerWidget {
   static const previewInset = kSheetGutter + 4;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    if (ref.watch(nativeActionsProvider)) {
-      // Pictures and custom previews keep their image providers on this side.
-      // Do not send the whole message just to draw a three-line excerpt.
-      final text = preview is MenuTextPreview
-          ? menuPreview((preview as MenuTextPreview).text).characters.take(360).toString()
-          : null;
-      final panel = NativeActionPanel(
-        preview: text,
-        groups: [
-          for (final (i, group) in groups.indexed)
-            PanelActionGroup([
-              for (final item in group) PanelAction(item.label, item.onTap, icon: item.icon, hint: item.hint),
-            ], title: i < titles.length ? titles[i] : null),
-        ],
-      );
-      return SafeArea(
-        top: false,
-        child: text != null
-            ? panel
-            : LayoutBuilder(
-                builder: (context, constraints) => Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    ConstrainedBox(
-                      constraints: BoxConstraints(maxHeight: constraints.maxHeight * 0.4),
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.symmetric(horizontal: previewInset),
-                        child: preview,
-                      ),
-                    ),
-                    Flexible(child: panel),
-                  ],
-                ),
-              ),
-      );
-    }
+  Widget build(BuildContext context) {
     return SafeArea(
       top: false,
       child: SingleChildScrollView(
@@ -365,7 +319,7 @@ Future<void> showSelectTextSheet(
   );
 }
 
-class _SelectTextSheet extends ConsumerStatefulWidget {
+class _SelectTextSheet extends StatefulWidget {
   const _SelectTextSheet({required this.text, required this.markdown, required this.onCopyAll, this.onQuote});
 
   final String text;
@@ -374,10 +328,10 @@ class _SelectTextSheet extends ConsumerStatefulWidget {
   final ValueChanged<String>? onQuote;
 
   @override
-  ConsumerState<_SelectTextSheet> createState() => _SelectTextSheetState();
+  State<_SelectTextSheet> createState() => _SelectTextSheetState();
 }
 
-class _SelectTextSheetState extends ConsumerState<_SelectTextSheet> {
+class _SelectTextSheetState extends State<_SelectTextSheet> {
   /// What is selected right now (plain text).
   String _selected = '';
 
@@ -403,9 +357,6 @@ class _SelectTextSheetState extends ConsumerState<_SelectTextSheet> {
 
   @override
   Widget build(BuildContext context) {
-    if (ref.watch(nativeActionsProvider) && nativePayloadFits(widget.text, defaultMaxNativePanelPayloadBytes ~/ 2)) {
-      return _NativeMessageSelection(sheet: widget);
-    }
     final l10n = context.l10n;
     final theme = Theme.of(context);
     return Column(

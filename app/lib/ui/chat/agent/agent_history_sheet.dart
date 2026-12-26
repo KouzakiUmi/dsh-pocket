@@ -14,8 +14,6 @@ import '../../../state/connection_state.dart';
 import '../../../state/hosts_state.dart';
 import '../../common/app_sheet.dart';
 import '../../common/empty_view.dart';
-import '../../common/native_action_panel.dart' show nativeActionsProvider;
-import '../../common/native_option_list.dart';
 import '../../common/sheet_title_bar.dart';
 import '../../common/status_dot.dart';
 import '../../settings/settings_widgets.dart' show SettingsTile;
@@ -35,26 +33,6 @@ final _historyOwner = Provider.autoDispose((ref) {
     chat: ref.watch(agentChatProvider.select((v) => (v.backendId, v.conversation, v.conversationKey))),
   );
 });
-
-NativeOptionRow _nativeSessionRow({
-  required L10n l10n,
-  required AgentSessionRow row,
-  required int busyColor,
-  required VoidCallback? pick,
-}) {
-  final title = row.session.title.isEmpty ? l10n.commonNewChat : row.session.title;
-  final detail = [
-    if (row.running) l10n.shellCurrentlyRunning,
-    if (agentSessionDetail(row.session, path: true) case final info when info.isNotEmpty) info,
-  ].join(' · ');
-  return NativeOptionRow({
-    'kind': 'item',
-    'title': title,
-    if (detail.isNotEmpty) 'detail': detail,
-    if (row.running) ...{'icon': AppIcons.running.codePoint, 'iconTint': busyColor},
-    'selected': row.current,
-  }, pick: pick);
-}
 
 /// The history of the agent on screen, [label] its name. [onPicked] runs once a
 /// session is picked and the sheet has closed.
@@ -126,7 +104,6 @@ class _AgentHistorySheetState extends ConsumerState<AgentHistorySheet> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final colors = DshColors.of(context);
-    final native = ref.watch(nativeActionsProvider);
     void retire() {
       if (!_ownerLost) setState(() => _ownerLost = true);
     }
@@ -137,64 +114,7 @@ class _AgentHistorySheetState extends ConsumerState<AgentHistorySheet> {
     final list = ref.watch(agentSessionsProvider(null));
     final rows = ref.watch(agentSessionRowsProvider(null));
     final Widget body;
-    if (native) {
-      final List<NativeOptionRow> nativeRows;
-      if (!sameOwner) {
-        nativeRows = [
-          NativeOptionRow({
-            'kind': 'empty',
-            'title': l10n.engineSecretTargetChanged,
-            'icon': AppIcons.offline.codePoint,
-          }),
-        ];
-      } else if (rows.isNotEmpty) {
-        final busyColor = StatusDot.colorFor(context, StatusTone.busy).toARGB32();
-        nativeRows = [
-          for (final row in rows)
-            _nativeSessionRow(
-              l10n: l10n,
-              row: row,
-              busyColor: busyColor,
-              pick: _picked ? null : () => _pick(row.session),
-            ),
-        ];
-      } else if (!list.loaded && !list.failed) {
-        nativeRows = [
-          NativeOptionRow({'kind': 'loading', 'title': l10n.shellLoadingChatsEllipsis}),
-        ];
-      } else if (list.failed) {
-        nativeRows = [
-          NativeOptionRow({
-            'kind': 'empty',
-            'title': l10n.agentBackendHistoryFailed,
-            'icon': AppIcons.offline.codePoint,
-          }),
-          NativeOptionRow({
-            'kind': 'item',
-            'title': l10n.commonRetry,
-            'icon': AppIcons.retry.codePoint,
-          }, pick: _picked ? null : _retry),
-        ];
-      } else if (list.unsupported) {
-        nativeRows = [
-          NativeOptionRow({
-            'kind': 'empty',
-            'title': l10n.agentBackendHistoryUnsupported,
-            'icon': AppIcons.info.codePoint,
-          }),
-        ];
-      } else {
-        nativeRows = [
-          NativeOptionRow({'kind': 'empty', 'title': l10n.agentBackendHistoryEmpty, 'icon': AppIcons.empty.codePoint}),
-        ];
-      }
-      final rowIds = sameOwner ? [for (final row in rows) '${row.session.id.length}:${row.session.id}'].join(',') : '';
-      body = NativeOptionList(
-        id: 'agent-history',
-        scope: (sameOwner, list.loaded, list.failed, rowIds),
-        rows: nativeRows,
-      );
-    } else if (!sameOwner) {
+    if (!sameOwner) {
       body = Padding(
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
         child: Text(
@@ -265,7 +185,6 @@ class _AgentHistorySheetState extends ConsumerState<AgentHistorySheet> {
           children: [
             SheetTitleBar(l10n.agentBackendHistoryTitle(widget.label)),
             Flexible(child: body),
-            if (native) const SizedBox(height: 4),
           ],
         ),
       ),

@@ -32,7 +32,6 @@ import '../../../state/connection_state.dart';
 import '../../common/app_dialog.dart';
 import '../../common/app_sheet.dart';
 import '../../common/expand_reveal.dart';
-import '../../common/native_action_panel.dart';
 import '../../common/sheet_title_bar.dart';
 import '../../common/smooth_size.dart';
 import '../../features/feature_format.dart' show formatWhen;
@@ -100,23 +99,14 @@ Future<void> showAgentUsageSheet(BuildContext context) {
       final title = SheetTitleBar(sheet.l10n.activityUsage);
       return SafeArea(
         top: false,
-        child: container.read(nativeActionsProvider)
-            ? Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  title,
-                  Flexible(child: body),
-                ],
-              )
-            : SingleChildScrollView(
-                padding: const EdgeInsets.only(bottom: 20),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [title, body],
-                ),
-              ),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.only(bottom: 20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [title, body],
+          ),
+        ),
       );
     },
   );
@@ -147,7 +137,6 @@ class _AgentUsageBodyState extends ConsumerState<AgentUsageBody> {
   late Object _owner = widget.sheetOwner ?? agentSheetOwner(_container);
   int _visit = 0;
   int _request = 0;
-  bool _expanded = false;
   bool _confirming = false;
 
   bool get _current =>
@@ -161,7 +150,6 @@ class _AgentUsageBodyState extends ConsumerState<AgentUsageBody> {
       _visit++;
       _request++;
       _usage = null;
-      _expanded = false;
     });
     if (widget.sheetOwner != null) return;
     final visit = _visit;
@@ -239,20 +227,16 @@ class _AgentUsageBodyState extends ConsumerState<AgentUsageBody> {
         if (previous?.$3 != now.$3 || previous?.$4 != now.$4) {
           _request++;
           setState(() {
-            _expanded = false;
             _usage = null;
           });
         }
         if (!now.$1 && !now.$2) unawaited(_readUsage());
       },
     );
-    final native = ref.watch(nativeActionsProvider);
     if (!_current) {
-      return native
-          ? NativeActionPanel(detail: l10n.engineSecretTargetChanged, canCancel: widget.sheetOwner != null)
-          : Text(l10n.engineSecretTargetChanged, textAlign: TextAlign.center);
+      return Text(l10n.engineSecretTargetChanged, textAlign: TextAlign.center);
     }
-    // Don't rebuild the native list for each streamed token.
+    // Skip rebuilds for unrelated streamed tokens.
     ref.watch(
       agentChatProvider.select(
         (v) => (
@@ -271,7 +255,6 @@ class _AgentUsageBodyState extends ConsumerState<AgentUsageBody> {
     final compacting = transcript.compacting != null;
     final visit = _visit;
     final compact = _canCompact(view) ? () => unawaited(_compact(visit)) : null;
-    if (native) return _native(view, compact);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -313,89 +296,6 @@ class _AgentUsageBodyState extends ConsumerState<AgentUsageBody> {
           ),
         ],
       ],
-    );
-  }
-
-  Widget _native(AgentChatView view, VoidCallback? compact) {
-    final l = context.l10n;
-    final transcript = view.transcript;
-    final used = transcript.contextUsed ?? _usage?.used;
-    final max = transcript.contextMax ?? _usage?.max;
-    final rows = <PanelAction>[];
-    final groups = <PanelActionGroup>[PanelActionGroup(rows, title: l.activityUsageContext)];
-    if (used == null || max == null || max <= 0) {
-      rows.add(PanelAction.info(l.activityUsageWaiting));
-    } else {
-      final fraction = (used / max).clamp(0.0, 1.0);
-      rows.add(
-        PanelAction.info(
-          formatPercent(fraction),
-          hint: '${formatTokens(used)} / ${formatTokens(max)}',
-          meter: (fraction, contextTone(context, fraction)),
-        ),
-      );
-      if (_usage case final usage?) {
-        PanelAction figure(String label, int tokens) =>
-            PanelAction.info('${label.trim().isEmpty ? '—' : label} · ${formatTokens(tokens)}');
-        for (final part in usage.categories) {
-          if (part.tokens > 0) rows.add(figure(agentContextCategory(l, part.name), part.tokens));
-        }
-        final details = _detailGroups(l, usage);
-        if (details.isNotEmpty) {
-          final expand = !_expanded;
-          rows.add(
-            PanelAction(expand ? l.agentContextDetail : l.commonCollapse, () {
-              if (!_current || _expanded == expand || !identical(usage, _usage)) return;
-              Feel.tick();
-              setState(() => _expanded = expand);
-            }),
-          );
-          if (_expanded) {
-            for (final (title, entries) in details) {
-              groups.add(
-                PanelActionGroup([
-                  for (final (label, tokens) in _detailRows(l, entries)) figure(label, tokens),
-                ], title: title),
-              );
-            }
-          }
-        }
-      }
-    }
-    if (view.capabilities.compact) {
-      rows.add(
-        PanelAction(
-          l.agentControlCompact,
-          compact,
-          icon: AppIcons.compact,
-          hint: transcript.compacting != null ? l.agentControlCompacting : l.agentControlCompactHint,
-        ),
-      );
-    }
-    if (transcript.rateLimits.isNotEmpty) {
-      final limits = <PanelAction>[];
-      for (final window in transcript.rateLimits) {
-        final value = window.utilization.clamp(0.0, 1.0);
-        final color = value >= 0.8 ? DshColors.of(context).warning : Theme.of(context).colorScheme.primary;
-        final name = agentRateWindowLabel(l, window.name);
-        limits.add(
-          PanelAction.info(
-            name.trim().isEmpty ? l.agentControlLimits : name,
-            hint: _limitDetail(l, window),
-            meter: (value, color),
-          ),
-        );
-      }
-      groups.add(PanelActionGroup(limits, title: l.agentControlLimits));
-    }
-    if (transcript.cost case final cost?) {
-      groups.add(PanelActionGroup([PanelAction.info(l.agentControlCost, hint: agentMoney(cost))]));
-    }
-    return NativeActionPanel(
-      key: ValueKey(_visit),
-      groups: groups,
-      repeatable: true,
-      canCancel: widget.sheetOwner != null,
     );
   }
 }

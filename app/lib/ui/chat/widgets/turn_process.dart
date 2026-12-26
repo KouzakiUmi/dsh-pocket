@@ -1,5 +1,5 @@
 // The whole-turn fold (DSH Web's foldCompletedTurns, dsh-TUI's settled groups)
-// for the native chat list.
+// for the chat list.
 
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
@@ -11,7 +11,6 @@ import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../chat_rows.dart';
 import 'disclosure_column.dart';
-import 'native_process_row.dart';
 import 'stream_row.dart';
 import 'tool_images.dart';
 
@@ -174,52 +173,41 @@ class _TurnProcessState extends State<TurnProcess> with SingleTickerProviderStat
     final open = _open;
     final stripImages = open ? const <ToolImageRef>[] : collectToolImageRefs(_toolsInRows(rows));
 
-    final header = nativeProcessRows(context)
-        ? NativeProcessRow(
-            kind: 'turn',
-            label: label,
-            expanded: open,
-            chevron: AppIcons.expand,
-            icon: AppIcons.completed,
-            iconColor: DshColors.of(context).textTertiary,
-            onTap: _toggle,
-            trailing: stripImages.isEmpty ? null : ToolImageStrip(images: stripImages),
-          )
-        : StreamRowFrame(
-            onTap: _toggle,
-            child: Row(
-              children: [
-                Expanded(
-                  child: Semantics(
-                    button: true,
-                    expanded: open,
-                    label: label,
-                    excludeSemantics: true,
-                    onTap: _toggle,
-                    child: Row(
-                      children: [
-                        StreamLead(
-                          child: Icon(AppIcons.completed, size: 18, color: DshColors.of(context).textTertiary),
-                        ),
-                        const SizedBox(width: StreamRow.gap),
-                        Expanded(
-                          child: Text(
-                            label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: StreamRow.label(context),
-                          ),
-                        ),
-                      ],
+    final header = StreamRowFrame(
+      onTap: _toggle,
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              button: true,
+              expanded: open,
+              label: label,
+              excludeSemantics: true,
+              onTap: _toggle,
+              child: Row(
+                children: [
+                  StreamLead(
+                    child: Icon(AppIcons.completed, size: 18, color: DshColors.of(context).textTertiary),
+                  ),
+                  const SizedBox(width: StreamRow.gap),
+                  Expanded(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: StreamRow.label(context),
                     ),
                   ),
-                ),
-                if (stripImages.isNotEmpty) ...[const SizedBox(width: 8), ToolImageStrip(images: stripImages)],
-                const SizedBox(width: 4),
-                ExcludeSemantics(child: StreamChevron(open: open)),
-              ],
+                ],
+              ),
             ),
-          );
+          ),
+          if (stripImages.isNotEmpty) ...[const SizedBox(width: 8), ToolImageStrip(images: stripImages)],
+          const SizedBox(width: 4),
+          ExcludeSemantics(child: StreamChevron(open: open)),
+        ],
+      ),
+    );
 
     Widget body() => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -233,9 +221,6 @@ class _TurnProcessState extends State<TurnProcess> with SingleTickerProviderStat
           ),
       ],
     );
-    // Keep the header's wrapper chain identical when settling hands back to the
-    // steady tree: moving it out of SizeTransition would dispose and recreate
-    // its native platform view right as the collapse finishes.
     final summaryFactor = _settling ? _summaryFactor : const AlwaysStoppedAnimation<double>(1);
     final headerSlot = SizeTransition(
       sizeFactor: summaryFactor,

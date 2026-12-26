@@ -5,7 +5,6 @@
 
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:typed_data' show BytesBuilder;
 
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/foundation.dart';
@@ -13,8 +12,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:gpt_markdown/custom_widgets/svg_image.dart' show NetworkSvg, isSvgUrl, memorySvg;
-
-import 'package:http/http.dart' as http;
 
 import '../../../l10n/l10n.dart';
 import '../../../state/artifact_files.dart';
@@ -24,19 +21,12 @@ import '../../../state/emoji_state.dart';
 import '../../../state/image_snapshots.dart';
 import '../../../state/sessions_state.dart';
 import '../../../media/gallery.dart' show imageProviderBytes;
-import '../../../platform/native_panel.dart'
-    show NativePanelResizeNotification, defaultMaxNativePanelPayloadBytes, nativePayloadFits;
-import '../../common/native_action_panel.dart' show nativeActionsProvider;
-import '../../common/native_panel_host.dart';
-import '../../theme/native_card_theme.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../artifact_preview.dart';
 import '../media/media_paths.dart';
 import '../widgets/image_actions.dart';
 import '../widgets/image_gallery.dart' show ViewerImage;
-
-part 'native_message_image.dart';
 
 /// Largest workspace image a reply downloads from a remote Host just to show
 /// it inline (the Host's own image limit is 20 MiB).
@@ -592,12 +582,10 @@ class _MarkdownImageState extends ConsumerState<MarkdownImage> {
     future.then(
       (image) {
         if (!mounted || _future != future) return;
-        _notifyNativeResize();
         setState(() => _loaded = image);
       },
       onError: (Object error) {
         if (!mounted || _future != future) return;
-        _notifyNativeResize();
         setState(() => _error = error);
       },
     );
@@ -612,18 +600,11 @@ class _MarkdownImageState extends ConsumerState<MarkdownImage> {
   /// Pending workspace bitmaps can be opened lazily by the artifact preview.
   bool _workspaceGallery = false;
 
-  void _notifyNativeResize() {
-    if (mounted && ref.read(nativeActionsProvider)) {
-      const NativePanelResizeNotification().dispatch(context);
-    }
-  }
-
   // The same element can be reused for another source or workspace.
   (ImageSource, String?, int?, String?, int) get _retryOwner => (_source, _sessionId, _turn, _path, _attempt);
 
   void _retry() {
     if (!mounted) return;
-    _notifyNativeResize();
     _inlineProvider?.evict();
     setState(() {
       _attempt += 1;
@@ -748,7 +729,6 @@ class _MarkdownImageState extends ConsumerState<MarkdownImage> {
       if (shownInMediaCard(shown, _path!)) return const SizedBox.shrink();
     }
     final name = imageDisplayName(widget.url);
-    final nativeSizes = ref.watch(nativeActionsProvider) ? ref.watch(_nativeImageSizesProvider) : null;
     Widget placeholder() {
       if (_emojiSide != null) {
         return SizedBox.square(
@@ -756,20 +736,7 @@ class _MarkdownImageState extends ConsumerState<MarkdownImage> {
           child: _ImagePlaceholder(hint: _hint),
         );
       }
-      final fallback = _ImagePlaceholder(size: _knownSizes[_sizeKey], hint: _hint);
-      final cache = nativeSizes;
-      if (cache == null) return fallback;
-      return LayoutBuilder(
-        builder: (context, constraints) {
-          final key = _nativeImageSizeKey(_sizeKey, _hint, constraints);
-          final size = cache.lookup(key);
-          return SizedBox(
-            width: key.width,
-            height: size?.height ?? _nativeImageInitialHeight(key, _hint),
-            child: fallback,
-          );
-        },
-      );
+      return _ImagePlaceholder(size: _knownSizes[_sizeKey], hint: _hint);
     }
 
     Widget failed(Object? error) {
@@ -858,68 +825,32 @@ class _MarkdownImageState extends ConsumerState<MarkdownImage> {
     required Widget Function(Object? error) failed,
   }) {
     _galleryImage = provider;
-    Widget flutterRaster([Uint8List? bytes]) {
-      final sourceProvider = bytes == null ? provider : MemoryImage(bytes);
-      // Emoji packs cap both axes at 512px but permit e.g. 512×1. Resizing that
-      // to an em-sized fit box can round the short axis to zero. Keep its source
-      // decode and fit it at paint time; the gallery also retains the original.
-      final resized = _emojiSide != null
-          ? sourceProvider
-          : inlineImageProvider(sourceProvider, MediaQuery.devicePixelRatioOf(context), _hint);
-      _inlineProvider = resized;
-      return _SizeProbe(
-        provider: resized,
-        sizeKey: _sizeKey,
-        child: Image(
-          key: ValueKey((resized, _attempt)),
-          image: resized,
-          fit: BoxFit.contain,
-          gaplessPlayback: true,
-          frameBuilder: (context, image, frame, synchronous) {
-            if (frame == null) return placeholder();
-            return _framed(image, onTap: () => _open(provider), onLongPress: () => _actions(provider));
-          },
-          errorBuilder: (context, error, _) {
-            _galleryImage = null;
-            _workspaceGallery = false;
-            return failed(error);
-          },
-        ),
-      );
-    }
-
-    if (ref.watch(nativeActionsProvider)) {
-      final cache = ref.watch(_nativeImageSizesProvider);
-      final source = _source is DataImageSource && provider is MemoryImage ? cache.inlineId(provider.bytes) : _sizeKey;
-      return _NativeMessageImage(
-        key: ValueKey((cache, source, provider, _attempt)),
-        sizeCache: cache,
-        sizeSource: source,
-        provider: provider,
-        name: context.l10n.chatImage,
-        hint: _hint,
-        emoji: _emojiSide != null,
-        placeholder: placeholder,
-        failed: (error) {
+    // Emoji packs cap both axes at 512px but permit e.g. 512×1. Resizing that
+    // to an em-sized fit box can round the short axis to zero. Keep its source
+    // decode and fit it at paint time; the gallery also retains the original.
+    final resized = _emojiSide != null
+        ? provider
+        : inlineImageProvider(provider, MediaQuery.devicePixelRatioOf(context), _hint);
+    _inlineProvider = resized;
+    return _SizeProbe(
+      provider: resized,
+      sizeKey: _sizeKey,
+      child: Image(
+        key: ValueKey((resized, _attempt)),
+        image: resized,
+        fit: BoxFit.contain,
+        gaplessPlayback: true,
+        frameBuilder: (context, image, frame, synchronous) {
+          if (frame == null) return placeholder();
+          return _framed(image, onTap: () => _open(provider), onLongPress: () => _actions(provider));
+        },
+        errorBuilder: (context, error, _) {
           _galleryImage = null;
           _workspaceGallery = false;
-          if (error is ImageTooLarge && _path == null) {
-            return _ImageError(
-              name: imageDisplayName(widget.url),
-              message: imageErrorText(error),
-              action: context.l10n.chatImageTapToView,
-              onTap: () => _open(provider),
-            );
-          }
           return failed(error);
         },
-        onLoaded: (image) => _galleryImage = image,
-        onOpen: () => _open(_galleryImage),
-        onActions: () => _actions(_galleryImage ?? provider),
-        fallback: flutterRaster,
-      );
-    }
-    return flutterRaster();
+      ),
+    );
   }
 
   /// [image] constrained to the column and [maxMarkdownImageHeight] (or the

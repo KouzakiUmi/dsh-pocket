@@ -6,8 +6,7 @@ class _ChatListLayout {
   final before = GlobalKey();
   final center = GlobalKey();
 
-  /// A prepend favors a surviving forward row. For a native resize, scan
-  /// from the top of the viewport even when both segments are visible.
+  /// Prepending history favors a surviving forward row.
   Iterable<({int index, RenderBox child, double offset})> children(
     int count,
     int split, {
@@ -82,45 +81,5 @@ class _RenderReplyBody extends RenderConstrainedBox {
   void performLayout() {
     super.performLayout();
     measuredHeight = size.height;
-  }
-
-  /// Only the reply crossing the reading edge needs an anchor inside it.
-  /// Skip whole blocks above the edge and leave nested scrollers alone.
-  _ReplyBlockAnchor? readingBlock(double edge, double bottom) {
-    _ReplyBlockAnchor? result;
-    void visit(RenderObject node) {
-      if (result != null || node is! RenderBox || !node.hasSize || node is RenderAbstractViewport) return;
-      if (node is PlatformViewRenderBox || node.parent is RenderFlex) {
-        final top = node.localToGlobal(Offset.zero, ancestor: this).dy;
-        if (!top.isFinite || top >= bottom || top + node.size.height <= edge) return;
-        if (node is PlatformViewRenderBox) {
-          // In a gap between blocks, follow the first visible block below it.
-          result = _ReplyBlockAnchor(node, top);
-          return;
-        }
-      }
-      node.visitChildren(visit);
-    }
-
-    visitChildren(visit);
-    return result;
-  }
-}
-
-class _ReplyBlockAnchor {
-  const _ReplyBlockAnchor(this.panel, this.top);
-  final RenderBox panel;
-  final double top;
-
-  double shiftWithin(RenderBox body) {
-    // A failed panel can be replaced by its retry button before layout.
-    if (!panel.attached) return 0;
-    RenderObject? ancestor = panel;
-    while (ancestor != null && ancestor != body) {
-      ancestor = ancestor.parent;
-    }
-    if (ancestor == null) return 0;
-    final next = panel.localToGlobal(Offset.zero, ancestor: body).dy;
-    return next.isFinite ? next - top : 0;
   }
 }

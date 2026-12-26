@@ -16,7 +16,6 @@ import '../../providers/subscription_sheet.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import 'disclosure_column.dart';
-import 'native_process_row.dart';
 import 'stream_row.dart';
 import 'turn_failure_text.dart';
 
@@ -138,20 +137,6 @@ class _NoticeRowState extends State<NoticeRow> {
       setState(() => _expanded = !_expanded);
     }
 
-    if (nativeProcessRows(context)) {
-      return NativeProcessRow(
-        kind: 'notice',
-        label: text,
-        icon: icon,
-        iconColor: isError ? dsh.onDangerContainer : dsh.textTertiary,
-        iconFill: isError ? dsh.dangerContainer : Colors.transparent,
-        fg: isError ? dsh.danger : dsh.textTertiary,
-        action: action,
-        expanded: details == null ? null : _expanded,
-        result: _expanded ? details : null,
-        onTap: details == null ? null : toggle,
-      );
-    }
     return DisclosureColumn(
       expanded: _expanded && details != null,
       children: [

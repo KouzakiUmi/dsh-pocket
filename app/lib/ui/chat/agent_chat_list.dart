@@ -7,8 +7,6 @@ import '../../state/agent_backend_state.dart';
 import '../../state/attachments.dart' show splitUploadedFiles;
 import '../../state/chat_state.dart' show ChatState, CommandNotice, PendingPrompt, SendMode;
 import '../../state/settings_state.dart';
-import '../../state/hosts_state.dart' show activeHostProvider;
-import '../common/brief_notice.dart';
 import '../common/bleed.dart';
 import '../features/feature_format.dart' show formatWhen;
 import '../theme/theme.dart';
@@ -18,7 +16,6 @@ import 'agent_item_filter.dart';
 import 'chat_list.dart' show ChatRowList, StatusBarTop, replyStampOf;
 import 'chat_rows.dart';
 import 'chat_rows_cache.dart';
-import 'native_chat_reader.dart';
 import 'widgets/approval_card.dart';
 import 'widgets/assistant_message.dart';
 import 'widgets/attachments.dart' show HeldPicture, SentAttachments;
@@ -137,7 +134,6 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
 
   @override
   void dispose() {
-    _reader?.close();
     _stamp.dispose();
     super.dispose();
   }
@@ -145,9 +141,6 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
   @override
   void didUpdateWidget(AgentChatList oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.readOnly != widget.readOnly || !identical(oldWidget.transcript, widget.transcript)) {
-      _reader?.close();
-    }
     if (oldWidget.transcript != widget.transcript ||
         oldWidget.readOnly != widget.readOnly ||
         oldWidget.onRespond != widget.onRespond ||
@@ -221,47 +214,6 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
           identical(a.endReason, b.endReason) &&
           _same(a.spans, b.spans));
 
-  List<ChatRow> _readerRows = const [];
-
-  NativeChatLink? _reader;
-
-  Object _readerScope() {
-    final view = ref.read(agentChatProvider);
-    return (
-      ref.read(activeHostProvider),
-      view.backendId,
-      view.conversation,
-      view.conversationKey,
-      widget.readOnly,
-      widget.onQuote != null,
-      widget.transcript,
-    );
-  }
-
-  bool get _needsInput => !widget.readOnly && (widget.approvals.isNotEmpty || widget.questions.isNotEmpty);
-
-  void _readChat() {
-    if (!mounted) return;
-    if (_needsInput) {
-      showBriefNotice(
-        context,
-        widget.approvals.isNotEmpty ? context.l10n.activityWaitingApproval : context.l10n.activityWaitingAnswer,
-      );
-      return;
-    }
-    final scope = _readerScope();
-    _reader = NativeChatLink.open(
-      context,
-      _readerRows,
-      scope: scope,
-      isCurrent: () => mounted && _readerScope() == scope,
-      onClosed: () => _reader = null,
-      onQuote: widget.readOnly || widget.onQuote == null ? null : (text) => widget.onQuote?.call(text),
-      running: widget.running,
-      externalAgent: true,
-    );
-  }
-
   List<ChatRow> _rowsFor({required bool fold, required bool fluid}) {
     // AgentTranscript rematerializes commands and turns even for a text
     // delta. Keep equivalent objects so the shared cache can reuse its index.
@@ -288,8 +240,6 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
       fold: ref.watch(settingsProvider.select((s) => s.foldCompletedTurns)),
       fluid: AppMotion.fluid(context),
     );
-    _readerRows = rows;
-    _reader?.update(rows, scope: _readerScope(), running: widget.running, needsInput: _needsInput);
     if (!widget.scrollable) {
       return Padding(
         padding: EdgeInsets.only(top: widget.topPadding, bottom: widget.bottomPadding),
@@ -361,7 +311,6 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
             )
           : item,
       showActions: showActions,
-      onReadChat: nativeChatReaderAvailable ? _readChat : null,
       onQuote: widget.readOnly ? null : widget.onQuote,
       onSecondLook:
           widget.readOnly ||
@@ -385,7 +334,6 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
     final (:text, :files) = splitUploadedFiles(item.text);
     return UserBubble(
       text: text,
-      onReadChat: nativeChatReaderAvailable ? _readChat : null,
       attachments: _sentAttachments('u${item.seq}', files),
       onQuote: widget.readOnly ? null : widget.onQuote,
       onTap: () => _toggleStamp(key),

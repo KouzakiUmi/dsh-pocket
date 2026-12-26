@@ -30,7 +30,6 @@ import '../../../state/hosts_state.dart';
 import '../../common/app_sheet.dart';
 import '../../common/fluid_bits.dart';
 import '../../common/list_page_row.dart';
-import '../../common/native_action_panel.dart';
 import '../../common/risk_notice.dart';
 import '../../common/sheet_title_bar.dart';
 import '../../common/smooth_size.dart';
@@ -355,7 +354,6 @@ class _ModeSheetState extends ConsumerState<_ModeSheet> {
 
   bool _busy = false;
   bool _retired = false;
-  int _attempt = 0;
 
   bool get _ownsSheet =>
       mounted && !_retired && ModalRoute.isCurrentOf(context) != false && ref.read(_modeTarget) == widget.target;
@@ -395,13 +393,10 @@ class _ModeSheetState extends ConsumerState<_ModeSheet> {
     } catch (_) {
       if (mounted && _ownsSheet) _error = context.l10n.commonSaveFailed;
     } finally {
-      // NativeActionPanel accepts one pick. Re-arm it on cancel, failure or
-      // saving a default, but never replay a late pick from the previous view.
       if (mounted && ModalRoute.isActiveOf(context) != false) {
         setState(() {
           _busy = false;
           _picked = null;
-          _attempt++;
         });
       }
     }
@@ -412,16 +407,13 @@ class _ModeSheetState extends ConsumerState<_ModeSheet> {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
-    final native = ref.watch(nativeActionsProvider);
     listenForAgentSheetChanges(ref, () {
       if (!_retired) setState(() => _retired = true);
     });
     if (_retired || ref.watch(_modeTarget) != widget.target) {
       return SafeArea(
         top: false,
-        child: native
-            ? NativeActionPanel(title: l10n.agentControlMode, detail: l10n.engineSecretTargetChanged)
-            : SheetTitleBar(l10n.engineSecretTargetChanged),
+        child: SheetTitleBar(l10n.engineSecretTargetChanged),
       );
     }
     // Before a session: what new chats start on (or an asleep chat's own mode).
@@ -443,48 +435,6 @@ class _ModeSheetState extends ConsumerState<_ModeSheet> {
       null => l10n.agentSettingsDefaultChoice(agent),
     };
     final canDefault = (view.started || asleep) && current != null && current != defaults.mode && !_busy;
-
-    if (native) {
-      return SafeArea(
-        top: false,
-        child: NativeActionPanel(
-          key: ValueKey(_attempt),
-          title: l10n.agentControlMode,
-          busy: _busy,
-          detail: [
-            ?_error,
-            if (asleep) l10n.agentControlModeAsleepHint,
-            if (view.syntheticBypass) l10n.agentControlModeSyntheticNote,
-            l10n.nearbyNewChatDefault(startsOn),
-          ].join('\n'),
-          groups: [
-            PanelActionGroup([
-              for (final option in modes)
-                PanelAction(
-                  option.label,
-                  () => unawaited(_pick(option.id, current)),
-                  hint: agentModeSubtitle(l10n, view.backendId, option),
-                  selected: option.id == current,
-                  danger: agentModeIsBypass(option.id),
-                  icon: option.id == current
-                      ? AppIcons.selected
-                      : agentModeIsBypass(option.id)
-                      ? AppIcons.permissionRisky
-                      : null,
-                ),
-            ]),
-            if (canDefault)
-              PanelActionGroup([
-                PanelAction(
-                  l10n.nearbySetAsDefault,
-                  () => unawaited(_pick(current, current, asDefault: true)),
-                  danger: agentModeIsBypass(current),
-                ),
-              ]),
-          ],
-        ),
-      );
-    }
 
     Widget busyGlyph() => AppMotion.fluid(context)
         ? QuietArc(size: 18, color: theme.colorScheme.primary)
