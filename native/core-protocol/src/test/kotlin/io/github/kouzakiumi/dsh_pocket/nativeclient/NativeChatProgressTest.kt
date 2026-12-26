@@ -9,6 +9,49 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NativeChatProgressTest {
+    @Test(timeout = 20_000) fun timelineUsesTheSharedControlCutWithAnIndependentSequenceAndAnExplicitClear() = runBlocking {
+        MockWebServer().use { server ->
+            val peer = SessionPeer(server)
+            NativeChatSession("s", server.url("/").toString(), "fixture=true") { true }.use { chat ->
+                peer.ready()
+                val follow = peer.follow("s")
+                val control = peer.next()
+                assertEquals("session/control", control.getString("endpoint"))
+                val id = control.getString("streamId")
+                peer.item(follow, JSONObject("""{"type":"snapshot","header":{"id":"s"},"cursor":4,
+                    "projections":{"asOfSeq":4,"values":{"timeline":{"activeTreeId":"initial"}}}}"""))
+                val ready = withTimeout(5000) { chat.state.first { it.actions != null } }
+                val actions = checkNotNull(ready.actions)
+                assertEquals("\"initial\"", ready.progress.timeline?.value?.get("activeTreeId").toString())
+                assertNull(actions.timeline.value)
+                fun set(session: String, seq: Int, tree: String) = JSONObject("""{"type":"projection",
+                    "sessionId":"$session","seq":$seq,"key":"timeline","value":{"activeTreeId":"$tree"}}""")
+                peer.item(id, set("s", 80, "too-early"))
+                peer.item(id, JSONObject("""{"type":"baseline","value":{"projections":{"s":{"asOfSeq":6,
+                    "values":{"timeline":{"activeTreeId":"baseline"}}}}}}"""))
+                withTimeout(5000) { actions.timeline.first { it?.asOfSeq == 6 } }
+                peer.item(id, set("other", 90, "wrong"))
+                peer.item(id, JSONObject("""{"type":"projection","sessionId":"s","seq":25,"key":"plan","value":{}}"""))
+                peer.item(id, JSONObject("""{"type":"projection","sessionId":"s","seq":7,
+                    "changes":[{"key":"timeline","val":{"activeTreeId":"next"}}]}"""))
+                val next = withTimeout(5000) { actions.timeline.first { it?.asOfSeq == 7 } }
+                assertEquals("\"next\"", next?.value?.get("activeTreeId").toString())
+                peer.item(id, JSONObject("""{"type":"projection","sessionId":"s","seq":8,"key":"timeline","value":null}"""))
+                peer.item(id, set("s", 8, "duplicate"))
+                peer.item(id, set("s", 7, "late"))
+                peer.item(follow, JSONObject("""{"type":"event","event":{"seq":5,"type":"turn/start","data":{"turn":1}}}"""))
+                withTimeout(5000) { chat.state.first { it.running } }
+                assertEquals(8, actions.timeline.value?.asOfSeq)
+                assertNull(actions.timeline.value?.value)
+                assertEquals(1, peer.receivedFrames.count { it.optString("endpoint") == "session/control" })
+                assertEquals(1, peer.receivedFrames.count { it.optString("endpoint") == "session/follow" })
+                chat.foreground(false)
+                assertNull(actions.timeline.value)
+                assertNull(chat.state.value.progress.timeline)
+            }
+        }
+    }
+
     private fun event(seq: Int, type: String, data: String = "{}") =
         SessionLogEvent.fromJson(JSONObject().put("seq", seq).put("type", type).put("time", 1000L * seq)
             .put("data", JSONObject(data)))
