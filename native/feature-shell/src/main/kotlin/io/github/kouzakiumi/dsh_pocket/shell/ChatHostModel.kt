@@ -204,6 +204,10 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             loginFailed = true
             return false
         }
+        if (ready.remote == null) {
+            viewModelScope.launch(NonCancellable + Dispatchers.IO) { runCatching { ready.close() } }
+            return false
+        }
         return beginLogin(null, previous) { ready }
     }
 
@@ -223,7 +227,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 val connectedHost = try {
                     val view = connection.loadView(prefs, viewModelScope)
                     ensureActive()
-                    check(host === previous && connection.current())
+                    check(host === previous && previous?.current() != false && connection.current())
                     val result = Host(connection, view)
                     if (owner != null) {
                         stopObserving = owner.observe {
@@ -304,8 +308,9 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         stopObserving?.invoke()
         stopObserving = null
         inbox?.clear()
-        if (signOut) shortcutStrings?.let { strings ->
-            viewModelScope.launch {
+        // An agent-only desktop has no session directory to replace the previous shortcuts.
+        if (signOut || switching || (remoteHost && viewModelScope.isActive)) shortcutStrings?.let { strings ->
+            viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
                 ShellShortcuts.publish(getApplication<Application>(), strings, emptyList())
             }
         }

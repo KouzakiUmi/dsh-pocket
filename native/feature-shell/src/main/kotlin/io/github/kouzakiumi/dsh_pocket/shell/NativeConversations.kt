@@ -143,15 +143,16 @@ internal fun NativeConversations(
         }
         return
     }
+    val login = model.loginIdentity
     val shortcutRows = model.sessions
     val archived = model.workspace?.archivedIds
     val loaded = model.status == ChatHomeStatus.Ready && model.workspaceActions != null
-    LaunchedEffect(carrier, strings, shortcutRows, archived, loaded) {
+    LaunchedEffect(login, strings, shortcutRows, archived, loaded) {
         if (loaded && archived != null && model.carrier === carrier) {
             model.publishRecents(strings, shortcutRows, archived)
         }
     }
-    DisposableEffect(model, carrier, publisher, strings) {
+    DisposableEffect(model, login, publisher, strings) {
         publisher.prepare(strings)
         val subscription = model.attachNotifications(strings, publisher::publish)
         val access = publisher.observeAccessChanges {
@@ -166,7 +167,7 @@ internal fun NativeConversations(
     }
     // Use the Activity's current visibility before connecting. A previous host might have
     // been disposed while hidden, and leaving an inner destination is not an Activity stop.
-    DisposableEffect(carrier, activityLifecycle) {
+    DisposableEffect(login, activityLifecycle) {
         fun updateVisibility() = NativeShellBackgroundService.setActivityVisible(
             context, activityLifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
         )
@@ -193,7 +194,7 @@ internal fun NativeConversations(
     }
     // A complete navigation graph belongs to exactly one login. In particular, a replaced
     // client's open editor must not be restored with a new host or a different service set.
-    key(model.loginIdentity) {
+    key(login) {
         HostDestinations(strings, model, carrier, activityLifecycle, inbox, onSettings)
     }
 }
