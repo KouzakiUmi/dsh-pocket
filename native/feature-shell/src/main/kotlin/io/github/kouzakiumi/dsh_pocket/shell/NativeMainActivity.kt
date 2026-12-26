@@ -348,7 +348,20 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                     fun leave() {
                         if (nav.currentBackStackEntry === entry) nav.popBackStack()
                     }
-                    if (standalone && destination == ShellPage.Appearance) {
+                    if (standalone && destination == ShellPage.Community) {
+                        if (options.simple) LaunchedEffect(entry) { leave() }
+                        else CommunityPage(
+                            strings, back = ::leave, forum = { go(ShellPage.Forum) },
+                            onOpen = { request ->
+                                if (nav.currentBackStackEntry !== entry || model.inbox.current != null ||
+                                    model.inbox.offer(request) == null
+                                ) false else {
+                                    showChat()
+                                    true
+                                }
+                            },
+                        )
+                    } else if (standalone && destination == ShellPage.Appearance) {
                         SettingsAppearance(strings, model, config, mode.label(strings), ::go, ::leave)
                     } else if (standalone && destination == ShellPage.Search) {
                         SettingsSearch(
@@ -485,7 +498,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                 if (model.inbox.current !== delivery || delivery.routed || entry == ShellEntry.Loading) return@LaunchedEffect
                 editor = null
                 val page = (entry as? ShellEntry.Page)?.page
-                if (options.simple && (entry is ShellEntry.Forum || page == ShellPage.Forum)) {
+                if (options.simple && (entry is ShellEntry.Forum || page?.communityDestination == true)) {
                     delivery.entry = ShellEntry.Invalid
                     return@LaunchedEffect
                 }

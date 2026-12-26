@@ -20,7 +20,7 @@ class NativeSettingsSearchIndexTest {
                 "Appearance ChatTextSize",
                 "Interface Language Notifications Voice Performance Background SystemAccess Privacy",
                 "Engine Remote EngineSettings",
-                "Forum Diagnostics About",
+                "Community Diagnostics About",
             ),
             SettingsGroup.entries.map { group -> full.visibleLinks(group).joinToString(" ") { it.first.name } },
         )
@@ -29,7 +29,7 @@ class NativeSettingsSearchIndexTest {
         val preview = SettingsAvailability(engine = false, device = false, launcher = false, simple = true)
         for (page in listOf(ShellPage.Account, ShellPage.Diagnostics, ShellPage.Engine, ShellPage.Launcher,
             ShellPage.Phone, ShellPage.Background, ShellPage.PhoneSkills)) assertFalse(preview.supported(page))
-        assertFalse(preview.visibleLinks(SettingsGroup.Help).any { it.first == ShellPage.Forum })
+        assertFalse(preview.visibleLinks(SettingsGroup.Help).any { it.first.communityDestination })
     }
 
     @Test fun suggestionsReachAnActualSettingInEveryLanguage() {
@@ -52,6 +52,7 @@ class NativeSettingsSearchIndexTest {
         assertEquals(listOf(labels.commonSettings, labels.hubGroupGeneral, labels.pluginsNotifications).joinToString(" › "),
             notice.detail)
         assertEquals(ShellPage.Agents.name, index.search(labels.agentsTitle).first().id)
+        assertEquals(ShellPage.Interface.name, index.search(labels.hubQuickPanel).first().id)
         val toggle = index.search(labels.pluginsAllowNotifications).first()
         assertEquals("switch-Alerts", toggle.id)
         assertEquals(notice.detail, toggle.detail)
@@ -59,7 +60,9 @@ class NativeSettingsSearchIndexTest {
         assertEquals(ShellPage.Performance, SwitchKey.Blur.settingsPage)
         assertEquals(ShellPage.Interface, SwitchKey.HardwareEnter.settingsPage)
         assertEquals(labels.searchNeedsSlimShown,
-            index.search(labels.hubSettingsCommunity).first { it.id == ShellPage.Forum.name }.detail)
+            index.search(labels.hubSettingsCommunity).first { it.id == ShellPage.Community.name }.detail)
+        assertEquals(ShellPage.Interface, simple.destination(ShellPage.Community))
+        assertEquals(ShellPage.Community, full.destination(ShellPage.Community))
         assertEquals(ShellPage.Interface, simple.destination(ShellPage.Forum))
         assertEquals(ShellPage.Forum, full.destination(ShellPage.Forum))
         assertTrue(index.search(labels.viewScheduleTitle).first { it.id == ShellPage.Schedules.name }.feature)

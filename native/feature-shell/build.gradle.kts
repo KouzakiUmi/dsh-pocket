@@ -22,6 +22,7 @@ android {
     defaultConfig { minSdk = 26 }
     buildFeatures { compose = true }
     sourceSets.getByName("main").res.srcDir(systemLabels)
+    sourceSets.getByName("main").assets.srcDir("../../app/assets/community")
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -54,6 +55,7 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.gif)
     implementation(libs.okhttp)
+    implementation("com.google.zxing:core:3.5.3")
     testImplementation(libs.junit)
     testImplementation(libs.json)
     testImplementation(libs.mockwebserver)
