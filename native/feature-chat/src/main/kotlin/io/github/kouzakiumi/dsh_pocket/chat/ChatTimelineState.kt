@@ -1,21 +1,46 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 
 /** Scroll state for one [ChatTimeline]. */
-class ChatTimelineState internal constructor(val listState: LazyListState) {
+class ChatTimelineState internal constructor(
+    val listState: LazyListState,
+    following: MutableState<Boolean> = mutableStateOf(true),
+) {
     /** True while new content should keep the latest row at the bottom. */
-    var pinned by mutableStateOf(true)
+    var pinned by following
         private set
+    internal var touching by mutableStateOf(false)
+    internal var stamp by mutableStateOf<String?>(null)
+        private set
+    private var expandingFrom: LazyListLayoutInfo? = null
+
+    /** A tap can release before its row has grown. Wait for the next layout to test the gap. */
+    internal fun holdExpansion() {
+        if (pinned) expandingFrom = listState.layoutInfo
+    }
+
+    internal fun toggleStamp(key: String) {
+        stamp = key.takeUnless { it == stamp }
+    }
 
     /** Called when a user drag moves the list; never for programmatic scrolling. */
     fun onUserScroll() {
+        expandingFrom = null
         pinned = false
     }
 
@@ -24,14 +49,61 @@ class ChatTimelineState internal constructor(val listState: LazyListState) {
         pinned = !listState.canScrollForward
     }
 
-    /** Moves to the true end, including a final row taller than the viewport. */
+    private fun position() = TimelinePosition(
+        first = listState.firstVisibleItemIndex,
+        offset = listState.firstVisibleItemScrollOffset,
+        count = listState.layoutInfo.totalItemsCount,
+        viewport = listState.layoutInfo.viewportSize,
+    )
+
+    /**
+     * Observe completed layouts, not tokens. The viewport also changes when the keyboard opens
+     * or Markdown finishes layout. A new gap below the viewport is not a scroll gesture.
+     * A child job isolates MutatorMutex cancellation when a reader takes over mid-follow.
+     */
+    internal suspend fun followLayouts() = coroutineScope {
+        var previous: TimelinePosition? = null
+        snapshotFlow { Triple(listState.layoutInfo, listState.isScrollInProgress, touching) }
+            .collect { (layout, scrolling, fingerDown) ->
+                if (layout.totalItemsCount == 0) {
+                    expandingFrom = null
+                    stamp = null
+                    if (previous != null) pinned = true
+                    previous = null
+                    return@collect
+                }
+                if (scrolling || fingerDown || layout.viewportSize.height == 0) return@collect
+                val current = position()
+                if (expandingFrom != null && expandingFrom !== layout) {
+                    expandingFrom = null
+                    refreshPinned()
+                } else if (!listState.canScrollForward) {
+                    pinned = true
+                } else if (current.movedUpFrom(previous)) {
+                    // Includes accessibility and requestScrollToItem, which can skip a drag.
+                    onUserScroll()
+                } else if (pinned) {
+                    launch {
+                        if (pinned && !touching && !listState.isScrollInProgress) scrollToBottom()
+                    }.join()
+                }
+                previous = position()
+            }
+    }
+
+    /** Only seek when the tail is offscreen. A growing last line needs just the new gap. */
     suspend fun scrollToBottom() {
-        val count = listState.layoutInfo.totalItemsCount
-        if (count == 0) return
-        listState.scrollToItem(count - 1)
-        // A positive delta is clamped to the true end, including a final row
-        // taller than the viewport and both content paddings.
-        listState.scroll { scrollBy(Int.MAX_VALUE.toFloat()) }
+        expandingFrom = null
+        val lastIndex = listState.layoutInfo.totalItemsCount - 1
+        if (lastIndex >= 0 && listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index != lastIndex) {
+            listState.scrollToItem(lastIndex)
+        }
+        val layout = listState.layoutInfo
+        val last = layout.visibleItemsInfo.lastOrNull()
+        if (last != null && last.index == lastIndex) {
+            val gap = last.offset + last.size + layout.afterContentPadding - layout.viewportEndOffset
+            if (gap > 0) listState.scrollBy(gap.toFloat())
+        }
         pinned = true
     }
 }
@@ -39,5 +111,6 @@ class ChatTimelineState internal constructor(val listState: LazyListState) {
 @Composable
 fun rememberChatTimelineState(): ChatTimelineState {
     val listState = rememberLazyListState()
-    return remember(listState) { ChatTimelineState(listState) }
+    val following = rememberSaveable { mutableStateOf(true) }
+    return remember(listState) { ChatTimelineState(listState, following) }
 }

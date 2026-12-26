@@ -11,11 +11,16 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
@@ -27,8 +32,6 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.NoticeChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
-import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.first
 
 /** Caller-supplied copy. No user-visible string is hard-coded in the timeline. */
 data class ChatTimelineLabels(
@@ -87,40 +90,37 @@ fun ChatTimeline(
     workspaceCwd: String? = null,
     onWorkspaceFile: ((String) -> Unit)? = null,
 ) {
-    var previousKeys by remember { mutableStateOf(emptyList<String>()) }
+    var previousKeys by remember(state) { mutableStateOf(emptyList<String>()) }
     val keys = remember(items) { chatTimelineKeys(items, previousKeys) }
 
-    LaunchedEffect(state) {
-        var first = true
-        snapshotFlow { state.listState.isScrollInProgress to state.listState.canScrollForward }.collect { (scrolling, _) ->
-            if (first) {
-                first = false
-                return@collect
+    LaunchedEffect(state) { state.followLayouts() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val gestures = remember(state, keyboard) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && available.y != 0f) {
+                    if (state.touching && state.pinned) keyboard?.hide()
+                    state.onUserScroll()
+                }
+                return Offset.Zero
             }
-            if (!scrolling) state.refreshPinned()
         }
     }
 
-    LaunchedEffect(items, keys, state) {
-        val first = state.listState.layoutInfo.visibleItemsInfo.firstOrNull()
+    LaunchedEffect(keys, state) {
+        val list = state.listState
+        val first = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == list.firstVisibleItemIndex }
         val anchor = first?.let {
-            ChatTimelineAnchor(it.key?.toString().orEmpty(), state.listState.firstVisibleItemScrollOffset)
+            ChatTimelineAnchor(it.key.toString(), list.firstVisibleItemScrollOffset)
         }
         val decision = chatTimelineScrollDecision(previousKeys, keys, anchor, state.pinned)
         previousKeys = keys
-        if (decision.scrollToBottom) {
-            withFrameNanos { }
-            state.scrollToBottom()
-        } else {
-            val target = decision.anchor ?: return@LaunchedEffect
-            val index = keys.indexOf(target.key)
-            if (index >= 0) {
-                if (state.listState.isScrollInProgress) {
-                    snapshotFlow { state.listState.isScrollInProgress }.first { !it }
-                }
-                withFrameNanos { }
-                state.listState.scrollToItem(index, target.scrollOffset)
-            }
+        // LazyColumn already preserves stable anchors. Only correct one that has actually moved,
+        // and never queue a stale scroll to run after a drag or fling.
+        val target = decision.anchor ?: return@LaunchedEffect
+        val index = keys.indexOf(target.key)
+        if (index >= 0 && index != list.firstVisibleItemIndex && !state.touching && !list.isScrollInProgress) {
+            list.requestScrollToItem(index, target.scrollOffset)
         }
     }
 
@@ -129,24 +129,21 @@ fun ChatTimeline(
             modifier = modifier
                 .fillMaxSize()
                 .testTag(TIMELINE_TAG)
+                .nestedScroll(gestures)
                 .pointerInput(state) {
                     awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        var dragged = false
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!dragged && (change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
-                                dragged = true
-                                state.onUserScroll()
-                            }
-                            if (!change.pressed) break
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        state.touching = true
+                        try {
+                            while (awaitPointerEvent().changes.any { it.pressed }) Unit
+                        } finally {
+                            state.touching = false
                         }
-                        state.refreshPinned()
                     }
                 },
             state = state.listState,
             contentPadding = contentPadding,
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             itemsIndexed(
                 items = items,
@@ -156,6 +153,8 @@ fun ChatTimeline(
                 ChatTimelineItem(
                     item = item,
                     itemKey = keys[index],
+                    timeline = state,
+                    showActions = item is AssistantChatItem && items.endsReply(index),
                     labels = labels,
                     onFork = onFork,
                     onEdit = onEdit,

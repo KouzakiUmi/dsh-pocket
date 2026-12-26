@@ -1,8 +1,11 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -10,13 +13,17 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.FileAttachment
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
@@ -77,8 +84,8 @@ class ChatTimelineTest {
                 images = listOf(ImageAttachment(attachmentId = "img", mediaType = "image/png")),
                 files = listOf(FileAttachment(name = "a.txt", bytes = 12)),
             ),
-            AssistantChatItem(id = "a2", text = "answer", reasoning = "thinking", seq = 2, streaming = true),
-            ToolChatItem(callId = "c3", name = "bash", arguments = """{"command":"pwd"}""", status = ToolStatus.RUNNING),
+            AssistantChatItem(id = "a2", text = "answer", reasoning = "thinking", seq = 2),
+            ToolChatItem(callId = "c3", name = "bash", arguments = """{"command":"pwd"}""", status = ToolStatus.SUCCEEDED),
             NoticeChatItem(seq = 4, kind = "retry", text = "notice"),
         )
         rule.setContent {
@@ -105,8 +112,10 @@ class ChatTimelineTest {
         rule.onNodeWithText("bash").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("notice").performScrollTo().assertIsDisplayed()
 
+        rule.onNodeWithTag("$TIMELINE_ITEM_TAG-u1-bubble").performScrollTo().performSemanticsAction(SemanticsActions.OnLongClick)
         rule.onNodeWithTag("$TIMELINE_ITEM_TAG-u1-edit").performScrollTo().performClick()
         rule.onNodeWithTag("$TIMELINE_ITEM_TAG-a2-fork").performScrollTo().performClick()
+        rule.onNodeWithTag("$TIMELINE_ITEM_TAG-u1-bubble").performScrollTo().performSemanticsAction(SemanticsActions.OnLongClick)
         rule.onNodeWithTag("$TIMELINE_ITEM_TAG-u1-quote").performScrollTo().performClick()
         rule.onNodeWithTag("$TIMELINE_ITEM_TAG-tc3-tool").performScrollTo().performClick()
         rule.onNodeWithTag("$TIMELINE_ITEM_TAG-n4-notice").performScrollTo().performClick()
@@ -120,6 +129,98 @@ class ChatTimelineTest {
         assertEquals(1, notices)
         assertEquals(1, images)
         assertEquals(1, files)
+    }
+
+    @Test fun quotedPromptUsesItsOwnBodyAndTappingMessagesSwitchesTheTimestamp() {
+        val question = UserChatItem(1, 1_700_000_000_000L, "> prior\n\nask again", emptyList(), emptyList())
+        val reply = AssistantChatItem("a2", "answer", "", seq = 2, time = 1_700_000_060_000L, model = "test-model")
+        var quote: String? = null
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatTimeline(listOf(question, reply), buildChatTimelineLabels(L10n.of(L10nLocale.En)), onQuote = { quote = it })
+            }
+        }
+        val bubble = rule.onNodeWithTag("chat_item-u1-bubble")
+        val row = rule.onNodeWithTag("chat_item-u1")
+        assertTrue(bubble.fetchSemanticsNode().boundsInRoot.left > row.fetchSemanticsNode().boundsInRoot.left)
+        rule.onNodeWithText("prior").assertIsDisplayed()
+        rule.onNodeWithText("ask again").assertIsDisplayed()
+        rule.onNodeWithTag("chat-message-stamp").assertDoesNotExist()
+        bubble.performClick()
+        rule.onNodeWithTag("chat-message-stamp").assertIsDisplayed()
+        rule.onNodeWithTag("chat_item-a2-reply").performClick()
+        rule.onNodeWithTag("chat-message-stamp").assertIsDisplayed()
+        rule.onNodeWithText("test-model", substring = true).assertIsDisplayed()
+        bubble.performSemanticsAction(SemanticsActions.OnLongClick)
+        rule.onNodeWithTag("chat_item-u1-quote").performClick()
+        assertEquals("ask again", quote)
+        rule.onNodeWithTag("chat_item-a2-more").performClick()
+        rule.onNodeWithTag("chat_item-a2-select").performClick()
+        rule.onNodeWithTag("chat_item-a2-selection").performSemanticsAction(SemanticsActions.SetSelection) {
+            it(1, 4, false)
+        }
+        rule.onNodeWithTag("chat_item-a2-quote-selection").performClick()
+        assertEquals("nsw", quote)
+    }
+
+    @Test fun streamingThoughtsFoldWhenTheReplySettlesAndOnlyThenOfferActions() {
+        val thought = "first detail\nlast detail"
+        var item by mutableStateOf(AssistantChatItem("a1", "", thought, streaming = true))
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatTimeline(listOf(item), buildChatTimelineLabels(L10n.of(L10nLocale.En)), onFork = {})
+            }
+        }
+        rule.onNodeWithText("last detail", substring = true).assertIsDisplayed()
+        rule.onNodeWithTag("chat_item-a1-thinking").performClick()
+        rule.runOnIdle { item = AssistantChatItem("a1", "reply", thought, streaming = true) }
+        rule.onNodeWithTag("chat_item-a1-more").assertDoesNotExist()
+        rule.onNodeWithTag("chat_item-a1-fork").assertDoesNotExist()
+        rule.runOnIdle { item = AssistantChatItem("a1", "reply", thought, seq = 1) }
+        rule.onNodeWithText("last detail", substring = true).assertDoesNotExist()
+        rule.onNodeWithTag("chat_item-a1-copy").assertIsDisplayed()
+        rule.onNodeWithTag("chat_item-a1-fork").assertIsDisplayed()
+        rule.onNodeWithTag("chat_item-a1-thinking").performClick()
+        rule.onNodeWithText("last detail", substring = true).assertIsDisplayed()
+    }
+
+    @Test fun viewportShrinkAndGrowingReplyFollowUnlessAReaderIsHoldingOrScrolling() {
+        val history = (1..30).map { UserChatItem(it, 0, "line $it", emptyList(), emptyList()) }
+        var last by mutableStateOf("short")
+        var height by mutableStateOf(320.dp)
+        lateinit var timeline: ChatTimelineState
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                timeline = rememberChatTimelineState()
+                ChatTimeline(history + AssistantChatItem("a31", last, "", streaming = true), labels(),
+                    modifier = Modifier.height(height), state = timeline)
+            }
+        }
+        rule.runOnIdle { height = 180.dp }
+        rule.runOnIdle {
+            assertFalse(timeline.listState.canScrollForward)
+            assertTrue(timeline.pinned)
+            timeline.touching = true
+            last = "growing\n".repeat(24)
+        }
+        rule.runOnIdle {
+            assertTrue(timeline.listState.canScrollForward)
+            timeline.touching = false
+        }
+        rule.runOnIdle {
+            assertFalse(timeline.listState.canScrollForward)
+            assertTrue(timeline.pinned)
+        }
+        rule.onNodeWithTag(TIMELINE_TAG).performScrollToIndex(10)
+        rule.runOnIdle {
+            assertFalse(timeline.pinned)
+            last += "more\n".repeat(40)
+            height = 240.dp
+        }
+        rule.runOnIdle {
+            assertFalse(timeline.pinned)
+            assertEquals(10, timeline.listState.firstVisibleItemIndex)
+        }
     }
 
     @Test fun rendersFileChangeCardAndInvokesCallback() {
@@ -234,7 +335,7 @@ class ChatTimelineTest {
         rule.waitForIdle()
         rule.runOnIdle {
             CoroutineScope(Dispatchers.Main).launch {
-                timelineState.listState.requestScrollToItem(index = 10, scrollOffset = 64)
+                timelineState.listState.requestScrollToItem(index = 10, scrollOffset = 16)
             }
         }
         rule.waitUntil {
@@ -268,7 +369,7 @@ class ChatTimelineTest {
         rule.waitForIdle()
         rule.runOnIdle {
             CoroutineScope(Dispatchers.Main).launch {
-                timelineState.listState.requestScrollToItem(index = 10, scrollOffset = 64)
+                timelineState.listState.requestScrollToItem(index = 10, scrollOffset = 16)
             }
         }
         rule.waitUntil {
