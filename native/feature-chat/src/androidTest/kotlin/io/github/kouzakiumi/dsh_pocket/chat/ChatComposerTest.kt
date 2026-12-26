@@ -2,7 +2,9 @@ package io.github.kouzakiumi.dsh_pocket.chat
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.view.KeyEvent as AndroidKey
 import android.view.View
+import androidx.test.platform.app.InstrumentationRegistry
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import androidx.compose.foundation.layout.Box
@@ -290,12 +292,24 @@ class ChatComposerTest {
         plus().performSemanticsAction(SemanticsActions.OnLongClick)
         fullscreen().assertExists()
         compose.runOnIdle { assertEquals("slash:null", events.last()) }
-        field().performKeyInput {
-            pressKey(Key.Enter)
-            withKeyDown(Key.CtrlLeft) { pressKey(Key.Enter) }
+        // The full-screen editor lives in a separate Android window. Dispatch through
+        // the focused window so a test key cannot land on the activity underneath.
+        compose.waitUntil(5_000) { !view.hasWindowFocus() }
+        field().assertIsFocused()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        fun press(code: Int, meta: Int = 0) {
+            val now = android.os.SystemClock.uptimeMillis()
+            for (action in listOf(AndroidKey.ACTION_DOWN, AndroidKey.ACTION_UP)) {
+                instrumentation.sendKeySync(AndroidKey(now, now, action, code, 0, meta))
+            }
+            compose.waitForIdle()
         }
+        press(AndroidKey.KEYCODE_ENTER)
+        assertEquals("/mo\n", text())
+        press(AndroidKey.KEYCODE_ENTER, AndroidKey.META_CTRL_ON)
         assertEquals("/mo\n\n", text())
-        field().performKeyInput { pressKey(Key.Escape) }
+        press(AndroidKey.KEYCODE_ESCAPE)
+        compose.waitUntil(5_000) { view.hasWindowFocus() }
         fullscreen().assertDoesNotExist()
         compose.runOnIdle { assertEquals("slash:mo\n\n", events.last()) }
         assertTrue(userEvents().isEmpty())
