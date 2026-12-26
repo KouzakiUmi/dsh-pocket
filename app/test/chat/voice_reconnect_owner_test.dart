@@ -167,12 +167,22 @@ void main() {
           });
           final field = find.byType(TextField);
           expect(find.byIcon(AppIcons.voice), findsOneWidget);
+          // Existing Flutter chats reserve a hold on an empty field for dictation.
+          // Exercise paste over a word there, and over an empty field in a new chat.
+          if (session != null) {
+            scene.composer(tester).controller.text = 'replace';
+            await pumpFrames(tester);
+          }
           if (focused) {
             await tester.tap(field);
             await pumpFrames(tester);
           }
           expect(scene.composer(tester).focusNode!.hasFocus, focused);
-          await tester.longPress(field);
+          if (session == null) {
+            await tester.longPress(field);
+          } else {
+            await tester.longPressAt(tester.getTopLeft(find.byType(EditableText)) + const Offset(8, 10));
+          }
           await pumpFrames(tester);
           expect(scene.bridge.calls, isEmpty);
           final paste = MaterialLocalizations.of(tester.element(field)).pasteButtonLabel;
