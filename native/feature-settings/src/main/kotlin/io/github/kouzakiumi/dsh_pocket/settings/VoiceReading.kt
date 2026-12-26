@@ -6,17 +6,62 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaDataSource
 import android.media.MediaPlayer
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.exp
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** A call already holds communication focus. Only the live turn owns these callbacks. */
+internal class VoiceCallPlayback(
+    val progress: (Float) -> Unit,
+) {
+    private var duck = false
+    private var player: MediaPlayer? = null
+    fun attach(value: MediaPlayer?) {
+        player = value
+        duck(duck)
+    }
+    fun duck(value: Boolean) {
+        duck = value
+        val volume = if (value) .25f else 1f
+        runCatching { player?.setVolume(volume, volume) }
+    }
+}
+
+private fun communicationAudio() = AudioAttributes.Builder()
+    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+
+/** Original 360 ms call UI cue, generated only for an unanswered turn. */
+internal suspend fun playThinkingCue(app: Context, current: () -> Boolean) {
+    val pcm = withContext(Dispatchers.Default) {
+        val frames = 8640
+        val buffer = ByteBuffer.allocate(frames * 2).order(ByteOrder.LITTLE_ENDIAN)
+        fun pulse(t: Double, hz: Double) = if (t < 0) 0.0 else
+            sin(2 * PI * hz * t) * minOf(1.0, t / .008) * exp(-t / .07)
+        repeat(frames) { i ->
+            val t = i / 24000.0
+            buffer.putShort(((pulse(t, 659.25) + pulse(t - .11, 987.77)) * 3276.7).roundToInt().toShort())
+        }
+        buffer.array()
+    }
+    if (current()) playCloudVoice(app, pcm, true, current, VoiceCallPlayback {})
+}
 
 // Same exclusions as the existing read-aloud path. Strip credentials before any TTS call.
 private val privateKey = Regex("(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)")
@@ -65,7 +110,8 @@ internal fun speechChunks(text: String, maximum: Int): Sequence<String> = sequen
 }
 
 /** A player belongs to one explicit read. No cached text, files or cross-session replay. */
-private suspend fun withSpeechFocus(app: Context, play: suspend (AudioAttributes) -> Unit) {
+private suspend fun withSpeechFocus(app: Context, call: VoiceCallPlayback?, play: suspend (AudioAttributes) -> Unit) {
+    if (call != null) return play(communicationAudio())
     val job = currentCoroutineContext().job
     val audio = requireNotNull(app.getSystemService(AudioManager::class.java))
     val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
@@ -82,7 +128,9 @@ private suspend fun withSpeechFocus(app: Context, play: suspend (AudioAttributes
     }
 }
 
-internal suspend fun speakOnDevice(app: Context, strings: L10n, text: String, current: () -> Boolean) {
+internal suspend fun speakOnDevice(
+    app: Context, strings: L10n, text: String, current: () -> Boolean, call: VoiceCallPlayback? = null,
+) {
     val job = currentCoroutineContext().job
     val ready = CompletableDeferred<Int>()
     val reader = TextToSpeech(app) { ready.complete(it) }
@@ -95,15 +143,27 @@ internal suspend fun speakOnDevice(app: Context, strings: L10n, text: String, cu
             val offline = reader.voices?.firstOrNull { it.locale.language == locale.language && !it.isNetworkConnectionRequired }
             check(offline != null && reader.setVoice(offline) == TextToSpeech.SUCCESS)
         }
-        withSpeechFocus(app) { attrs ->
+        withSpeechFocus(app, call) { attrs ->
             reader.setAudioAttributes(attrs)
+            val handler = if (call == null) null else Handler(Looper.getMainLooper())
+            var offset = 0
             for ((index, part) in speechChunks(text, minOf(1000, TextToSpeech.getMaxSpeechInputLength())).withIndex()) {
                 job.ensureActive()
                 if (!current()) return@withSpeechFocus
                 val id = "read-$index"
+                val base = offset
+                offset += part.length
                 val finished = CompletableDeferred<Boolean>()
                 reader.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) = Unit
+                    private fun update(utteranceId: String?, position: Int) {
+                        if (utteranceId == id) handler?.post {
+                            if (job.isActive && finished.isActive && current()) {
+                                call?.progress((base + position).toFloat() / text.length)
+                            }
+                        }
+                    }
+                    override fun onStart(utteranceId: String?) = update(utteranceId, 0)
+                    override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) = update(utteranceId, end)
                     override fun onDone(utteranceId: String?) { if (utteranceId == id) finished.complete(true) }
                     @Deprecated("Android legacy callback")
                     override fun onError(utteranceId: String?) { if (utteranceId == id) finished.complete(false) }
@@ -135,7 +195,9 @@ private class SpeechBytes(private val data: ByteArray) : MediaDataSource() {
     }
 }
 
-internal suspend fun playCloudVoice(app: Context, bytes: ByteArray, pcm: Boolean, current: () -> Boolean) {
+internal suspend fun playCloudVoice(
+    app: Context, bytes: ByteArray, pcm: Boolean, current: () -> Boolean, call: VoiceCallPlayback? = null,
+) {
     val encoded = if (pcm) {
         // DeepSeek PCM is mono, 24 kHz, signed little-endian 16 bit.
         require(bytes.size % 2 == 0)
@@ -163,14 +225,29 @@ internal suspend fun playCloudVoice(app: Context, bytes: ByteArray, pcm: Boolean
             finished.completeExceptionally(failure)
             true
         }
+        if (call != null) player.setAudioAttributes(communicationAudio())
         player.setDataSource(SpeechBytes(encoded))
         player.prepareAsync()
         withTimeout(10_000) { prepared.await() }
-        withSpeechFocus(app) {
+        withSpeechFocus(app, call) {
             currentCoroutineContext().ensureActive()
             if (!current()) return@withSpeechFocus
+            call?.attach(player)
             player.start()
-            withTimeout(300_000) { finished.await() }
+            withTimeout(300_000) {
+                if (call != null) {
+                    val length = player.duration.coerceAtLeast(1)
+                    while (!finished.isCompleted && current()) {
+                        call.progress((player.currentPosition.toFloat() / length).coerceIn(0f, 1f))
+                        withTimeoutOrNull(55L) { finished.await() }
+                    }
+                }
+                if (current()) finished.await()
+            }
         }
-    } finally { player.release() }
+    } finally {
+        call?.attach(null)
+        player.release()
+        if (encoded !== bytes) encoded.fill(0)
+    }
 }

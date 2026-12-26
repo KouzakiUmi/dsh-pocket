@@ -83,17 +83,17 @@ internal class SpeechPrompt(val title: String, val detail: String) {
 }
 
 class VoiceSession internal constructor(
-    private val app: Context,
+    internal val app: Context,
     private val strings: L10n,
-    private val localCarrier: DshCarrier?,
-    private val remoteCarrier: DshCarrier?,
-    private val account: VoiceAccount?,
+    internal val localCarrier: DshCarrier?,
+    internal val remoteCarrier: DshCarrier?,
+    internal val account: VoiceAccount?,
     private val scope: CoroutineScope,
-    private val current: () -> Boolean,
+    internal val current: () -> Boolean,
     private val onDraft: (String) -> Unit,
     private val onError: (String) -> Unit,
 ) {
-    private val profiles by lazy { VoiceProfiles(app) }
+    internal val profiles by lazy { VoiceProfiles(app) }
     internal var prompt by mutableStateOf<SpeechPrompt?>(null)
         private set
     private fun active() = foreground && current()
@@ -134,8 +134,8 @@ class VoiceSession internal constructor(
         return VoiceService.resolve(profile, profiles, managed, voice, ::active)
     }
 
-    private val platform = app as? VoicePlatform
-    private val prefs = FlutterSharedPrefsStore(app)
+    internal val platform = app as? VoicePlatform
+    internal val prefs = FlutterSharedPrefsStore(app)
     var phase by mutableStateOf(VoicePhase.Idle)
         private set
     var reading by mutableStateOf(false)
