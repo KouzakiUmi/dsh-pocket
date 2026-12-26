@@ -1,6 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.terminal
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -72,5 +74,91 @@ class AnsiScreenTest {
         screen.resize(10, 2)
         assertEquals(listOf("one", "two", "three"), text())
         assertEquals(1, screen.cursorRow)
+    }
+
+    @Test fun decodedFramesKeepSurrogatesJoinedAndEmojiClustersInTwoCells() {
+        val output = "中e\u0301👩🏽‍💻🇯🇵❤️"
+        output.forEach { screen.write(it.toString()) }
+        val line = screen.lines().first()
+        assertEquals(output, line.text)
+        assertEquals(listOf(2, 1, 2, 2, 2), line.runs.map { it.columns })
+        assertEquals(9, screen.cursorColumn)
+        screen.write("\r\n\uD83D")
+        screen.write("\u001b[31m\uDE42")
+        assertEquals("��", text()[1])
+    }
+
+    @Test fun progressUpdatesReplaceOneRowAndReuseUnchangedRows() {
+        screen.write("file\r\n100% done")
+        val before = screen.lines()
+        screen.write("\r\u001b[2K\u001b[38:2::5:6:7;48;5;140;9mOK\u001b[0m")
+        val after = screen.lines()
+        assertSame(before.first(), after.first())
+        assertEquals("100% done", before[1].text)
+        assertEquals("OK", after[1].text)
+        val style = after[1].runs.single().style
+        assertEquals(TermStyle.RGB or 0x050607, style.foreground)
+        assertEquals(140, style.background)
+        assertTrue(style.strike)
+        screen.write("\u001b[8msecret\u001b[28m!")
+        assertFalse(terminalText(screen.lines()).contains("secret"))
+    }
+
+    @Test fun editingAcrossEitherHalfOfAWideGlyphLeavesNoOrphanCells() {
+        screen.write("a中x\u001b[3G\u001b[X")
+        assertEquals("a  x", text()[0])
+        screen.write("\r\u001b[2Ka中x\u001b[2G\u001b[P")
+        assertEquals("a x", text()[0])
+        screen.write("\r\u001b[2Ka中x\u001b[3G\u001b[@")
+        assertEquals("a   x", text()[0])
+        screen.write("\r\u001b[2Kab\u001b[1G\u001b[4hY\u001b[4l")
+        assertEquals("Yab", text()[0])
+    }
+
+    @Test fun wrappingReflowsHistoryAndCursorWithoutInventingNewlines() {
+        val grid = AnsiScreen(6, 2)
+        grid.write("old\r\nabc中12\r\nnext")
+        grid.resize(4, 2)
+        assertEquals(listOf("old", "abc", "中12", "next"), grid.lines().map { it.text })
+        assertEquals("old\nabc中12\nnext", terminalText(grid.lines()))
+        assertEquals(3 to 3, grid.cursorLine to grid.cursorColumn)
+        grid.write("!")
+        grid.resize(10, 4)
+        assertEquals(listOf("old", "abc中12", "next!", ""), grid.lines().map { it.text })
+        assertEquals(2 to 5, grid.cursorRow to grid.cursorColumn)
+        grid.write("?")
+        assertEquals("next!?", grid.lines()[2].text)
+    }
+
+    @Test fun alternateScreenDoesNotLeakOrClearTheShellAndRestoresItsResizedCursor() {
+        val grid = AnsiScreen(8, 2)
+        grid.write("old\r\none\r\nabcdef\u001b[?1049hfull\u001b[3J\u001b[?1049h")
+        assertEquals(listOf("full", ""), grid.lines().map { it.text })
+        grid.resize(4, 2)
+        grid.write("\u001b[?1049l!")
+        assertEquals("old\none\nabcdef!", terminalText(grid.lines()))
+        assertEquals(1 to 3, grid.cursorRow to grid.cursorColumn)
+    }
+
+    @Test fun marginsAndOriginAreLocalAndDoNotEnterScrollback() {
+        screen.write("a\r\nb\r\nc\u001b[1;2r\u001b[2;1H\n")
+        assertEquals(listOf("b", "", "c"), text())
+        screen.write("\u001b[2;3r\u001b[?6h\u001b[1;2HX\u001b[?25l")
+        assertEquals(" X", text()[1])
+        assertFalse(screen.cursorVisible)
+        val replies = mutableListOf<String>()
+        screen.write("\u001b[6n") { replies += it }
+        assertEquals(listOf("\u001b[1;3R"), replies)
+        screen.write("\u001b[?25h\u001b[?7l\u001b[10G123")
+        assertTrue(screen.cursorVisible)
+        assertEquals(" X       3", text()[1])
+    }
+
+    @Test fun splitStringsAndOversizedControlsDoNotEscapeIntoTheDisplay() {
+        screen.write("\u001b]52;clipboard\u001b")
+        screen.write("[31mhidden\u001b")
+        screen.write("\\\u001b[" + "0;".repeat(40) + "31m\u001b(0lqk\u001b(B!")
+        assertEquals("┌─┐!", text()[0])
+        assertTrue(screen.lines().first().runs.all { it.style == TermStyle() })
     }
 }
