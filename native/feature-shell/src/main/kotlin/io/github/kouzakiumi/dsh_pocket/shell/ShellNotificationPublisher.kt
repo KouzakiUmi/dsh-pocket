@@ -385,7 +385,7 @@ private class AndroidShellNotificationSink(private val context: Context) : Shell
     private fun resumePendingIntent(tag: String, id: Int, operation: Int): PendingIntent? = runCatching {
         // Categories participate in Intent.filterEquals, extras do not. Use the already opaque
         // notification tag so replacing one result never invalidates a pending request.
-        val launch = Intent(context, NativeMainActivity::class.java)
+        val launch = Intent(context, context.nativeLauncher())
             .setAction(ShellNotificationPublisherPolicy.RESUME_ACTION)
             .addCategory(tag)
             .addFlags(ShellNotificationPublisherPolicy.RESUME_INTENT_FLAGS)

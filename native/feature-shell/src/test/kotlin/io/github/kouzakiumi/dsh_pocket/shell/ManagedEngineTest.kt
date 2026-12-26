@@ -1,0 +1,89 @@
+package io.github.kouzakiumi.dsh_pocket.shell
+
+import android.app.Application
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.ChatViewPrefs
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
+import io.github.kouzakiumi.dsh_pocket.core.protocol.HttpWsCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
+import io.github.kouzakiumi.dsh_pocket.core.protocol.WorkspaceSnapshot
+import java.time.Instant
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+class ManagedTestActivity : NativeMainActivity()
+class ManagedTestApplication : Application(), StandaloneChatHost {
+    override val launcher = ManagedTestActivity::class.java
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [30], application = ManagedTestApplication::class)
+class ManagedEngineTest {
+    private val app get() = RuntimeEnvironment.getApplication()
+    private val url = "http://127.0.0.1:2323"
+
+    @Test fun rejectCredentialsInUrlsAndNonCanonicalLocalAddresses() {
+        for (invalid in listOf(
+            "2323", "http://127.0.0.1:+2323", "http://127.0.0.1:02323", "http://127.0.0.1:0",
+            "http://127.0.0.1:65536", "http://localhost:2323", "$url@other", "$url/?token=test",
+            "$url/extra", "https://127.0.0.1:2323/", "http://user@127.0.0.1:2323",
+        )) {
+            assertThrows(IllegalArgumentException::class.java) { ManagedEngineRun(invalid, "test") { true } }
+        }
+        assertThrows(IllegalArgumentException::class.java) { ManagedEngineRun(url, " ") { true } }
+        assertEquals("ManagedEngineRun", ManagedEngineRun("$url/", "secret") { true }.toString())
+    }
+
+    @Test fun replacementEvenOnTheSamePortRejectsTheLoginAndNoStaleRetryIsSent(): Unit = runBlocking {
+        var generation = 1
+        val first = ManagedEngineRun(url, "secret") { generation == 1 }
+        var exchanges = 0
+        suspend fun exchange(port: Int, token: String): String {
+            assertEquals(2323, port)
+            assertEquals("secret", token)
+            exchanges++
+            generation = 2
+            return "cookie"
+        }
+        repeat(2) {
+            assertTrue(runCatching { first.signIn(::exchange) }.exceptionOrNull() is IllegalStateException)
+        }
+        assertEquals(1, exchanges)
+        assertEquals("cookie", ManagedEngineRun(url, "secret") { generation == 2 }.signIn(::exchange))
+        assertEquals(2, exchanges)
+    }
+
+    @Test fun appOwnedEngineLoadsTheLegacyLocalViewWithoutAskingAHostToIdentifyItself(): Unit = runBlocking {
+        val store = FlutterSharedPrefsStore(app)
+        val prefs = ChatViewPrefs(store, "local", "local")
+        assertTrue(prefs.saveWorkspace(WorkspacePrefs(selected = "w")))
+        assertTrue(store.putString("last_session_id", "before-upgrade"))
+        val carrier = HttpWsCarrier(url)
+        carrier.close() // No network call can supply the view identity.
+        var current = true
+        val run = ManagedEngineRun(url, "secret") { current }
+        val view = ChatViewPersistence.load(store, carrier, this, run)
+        assertEquals("local:local", view.hostId)
+        assertEquals("w", view.state.prefs.selected)
+        val rows = listOf(SessionSummary("before-upgrade", Instant.EPOCH, running = false, blank = false, agentAvailable = true))
+        assertEquals("before-upgrade", view.state.takeRestore(rows, WorkspaceSnapshot(emptyList(), emptyList(), emptySet())))
+        current = false
+        assertTrue(runCatching { ChatViewPersistence.load(store, carrier, this, run) }.isFailure)
+        assertNull(ChatViewPersistence.load(store, carrier, this).hostId)
+        assertEquals("before-upgrade", prefs.loadSelection())
+    }
+
+    @Test fun ticketsCanOnlyBeDeliveredToTheActualLauncher() {
+        val target = ShellShortcut.Recent("local:local", "id")
+        val forward = checkNotNull(ShellShortcuts.handoff(app, ShellShortcuts.entry(app, target)))
+        assertEquals(ManagedTestActivity::class.java.name, forward.component?.className)
+        assertNull(ShellShortcuts.take(forward))
+        assertEquals(target, ShellShortcuts.take(forward, app.nativeLauncher()))
+        assertNull(ShellShortcuts.take(forward, app.nativeLauncher()))
+    }
+}

@@ -120,7 +120,13 @@ internal class ChatViewPersistence private constructor(
 
     companion object {
         /** Resolve the optional profile before exposing its drawer or accepting any user choice. */
-        suspend fun load(store: PrefsStore, carrier: DshCarrier, scope: CoroutineScope): ChatViewPersistence {
+        suspend fun load(
+            store: PrefsStore, carrier: DshCarrier, scope: CoroutineScope, run: ManagedEngineRun? = null,
+        ): ChatViewPersistence {
+            if (run != null) {
+                check(run.current())
+                return loadProfile(store, scope, "local").also { check(run.current()) }
+            }
             val id = try {
                 carrier.preferenceHostId()
             } catch (cancelled: CancellationException) {
@@ -131,11 +137,15 @@ internal class ChatViewPersistence private constructor(
             currentCoroutineContext().ensureActive()
             if (id == null) return ChatViewPersistence(null, scope, WorkspacePrefs(), null)
             // Manual loopback login is not proof of ownership of the app's local runtime.
-            val target = ChatViewPrefs(store, "local", "engine-$id")
+            return loadProfile(store, scope, "engine-$id")
+        }
+
+        private suspend fun loadProfile(store: PrefsStore, scope: CoroutineScope, profile: String): ChatViewPersistence {
+            val target = ChatViewPrefs(store, "local", profile)
             val (workspace, selection) = viewPrefsLock.withLock {
                 withContext(Dispatchers.IO) { target.loadWorkspace() to target.loadSelection() }
             }
-            return ChatViewPersistence(target, scope, workspace, selection, "local:engine-$id")
+            return ChatViewPersistence(target, scope, workspace, selection, "local:$profile")
         }
     }
 

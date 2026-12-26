@@ -158,6 +158,7 @@ android {
         }
         // Share runtime channel fixtures with Flutter without bundling them in the APK.
         getByName("test").resources.srcDir("../../test/fixtures")
+        getByName("debug").java.srcDir("../../../native/pocket/src/host/kotlin")
         getByName("arm64") {
             assets.srcDir(File(runtimeOut, "arm64-v8a/assets"))
             jniLibs.srcDir(File(runtimeOut, "arm64-v8a/jniLibs"))

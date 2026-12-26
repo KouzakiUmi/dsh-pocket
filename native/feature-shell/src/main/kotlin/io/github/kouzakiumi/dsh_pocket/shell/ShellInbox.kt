@@ -100,7 +100,7 @@ internal class ShellInbox {
                 }
             }
             ShellNotificationPublisherPolicy.RESUME_ACTION -> offer(ShellEntry.Resume)
-            else -> when (val shortcut = ShellShortcuts.take(intent)) {
+            else -> when (val shortcut = ShellShortcuts.take(intent, app.nativeLauncher())) {
                 ShellShortcut.NewChat -> offer(ShellEntry.Compose())
                 ShellShortcut.Voice -> offer(ShellEntry.Compose(voice = true))
                 is ShellShortcut.Recent -> offer(ShellEntry.Recent(shortcut.host, shortcut.sessionId))

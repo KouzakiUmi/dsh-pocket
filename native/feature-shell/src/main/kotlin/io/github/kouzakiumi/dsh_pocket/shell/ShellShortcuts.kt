@@ -44,7 +44,7 @@ internal object ShellShortcuts {
         return withContext(Dispatchers.IO) {
             try {
                 val manager = app.getSystemService(ShortcutManager::class.java) ?: return@withContext false
-                val launcher = ComponentName(app, NativeMainActivity::class.java)
+                val launcher = ComponentName(app, app.nativeLauncher())
                 val room = manager.maxShortcutCountPerActivity - manager.manifestShortcuts.count { it.activity == launcher }
                 if (room <= 0) return@withContext false
                 currentCoroutineContext().ensureActive()
@@ -85,8 +85,8 @@ internal object ShellShortcuts {
     }
 
     /** This opaque handoff is the only shortcut input the exported launcher may consume. */
-    fun take(intent: Intent): ShellShortcut? {
-        if (intent.action != Handoff || intent.component?.className != NativeMainActivity::class.java.name) return null
+    fun take(intent: Intent, launcher: Class<out NativeMainActivity> = NativeMainActivity::class.java): ShellShortcut? {
+        if (intent.action != Handoff || intent.component?.className != launcher.name) return null
         val nonce = try {
             intent.getStringExtra(Ticket)?.also { intent.removeExtra(Ticket) }
         } catch (_: RuntimeException) {
@@ -123,7 +123,7 @@ internal object ShellShortcuts {
         } catch (_: RuntimeException) {
             null
         } ?: return null
-        return Intent(context, NativeMainActivity::class.java).apply {
+        return Intent(context, context.nativeLauncher()).apply {
             action = Handoff
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(Ticket, tickets.issue(shortcut))
@@ -141,7 +141,7 @@ class ShellShortcutActivity : Activity() {
             try {
                 startActivity(forward)
             } catch (_: RuntimeException) {
-                ShellShortcuts.take(forward) // Revoke a handoff that could not be delivered.
+                ShellShortcuts.take(forward, nativeLauncher()) // Revoke a handoff that could not be delivered.
             }
         } finally {
             finish()

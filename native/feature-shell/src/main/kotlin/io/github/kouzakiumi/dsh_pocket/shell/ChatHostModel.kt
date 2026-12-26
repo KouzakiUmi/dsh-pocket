@@ -18,9 +18,14 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 
 /** Only the standalone application owns writes. The Flutter application's debug preview does not. */
-interface StandaloneChatHost
+interface StandaloneChatHost {
+    val managedEngine: ManagedEngineHost? get() = null
+    val launcher: Class<out NativeMainActivity> get() = NativeMainActivity::class.java
+}
 
 internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
+    val engine = (app as? StandaloneChatHost)?.managedEngine
+    private var stopObserving: (() -> Unit)? = null
     private val prefs = FlutterSharedPrefsStore(app)
     private val bindings = SessionBindings()
     private val notifications = ShellNotificationAdapter()
@@ -60,7 +65,9 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         val cookie: String,
         val carrier: DshCarrier,
         val view: ChatViewPersistence,
+        val run: ManagedEngineRun?,
     ) {
+        fun current(): Boolean = run?.current() != false
         val directory = SessionDirectory.from(carrier)
         val key = UUID.randomUUID().toString()
         val binding: Int = bindings.of(Any(), cookie)
@@ -78,6 +85,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     private var workspaceDeadline: Job? = null
     private var visible = false
     val carrier: DshCarrier? get() = host?.carrier
+    val managedLocal get() = host?.run?.current() == true
     val drawer get() = host?.drawer
     val chatView get() = host?.view
     fun setMemberChat(source: DshCarrier, key: String?): Boolean {
@@ -143,21 +151,34 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         private set
     var error by mutableStateOf<String?>(null)
 
-    fun connect(port: Int, token: String) {
+    fun connect(port: Int, token: String) = signIn(port, token, null)
+
+    fun connectManaged() = signIn(0, "", checkNotNull(engine))
+
+    private fun signIn(manualPort: Int, token: String, owner: ManagedEngineHost?) {
         if (!visible || connecting || connected) return
         connecting = true
         loginFailed = false
         login = viewModelScope.launch {
             try {
-                val cookie = withContext(Dispatchers.IO) { loginLocalEngine(port, token) }
+                val run = if (owner == null) null else withContext(Dispatchers.IO) { checkNotNull(owner.currentRun()) }
+                val port = run?.port ?: manualPort
+                val cookie = withContext(Dispatchers.IO) { run?.signIn() ?: loginLocalEngine(port, token) }
                 ensureActive()
                 val url = "http://127.0.0.1:$port/"
                 val carrier = HttpWsCarrier(url, cookie)
                 val connectedHost = try {
-                    val view = ChatViewPersistence.load(prefs, carrier, viewModelScope)
+                    val view = ChatViewPersistence.load(prefs, carrier, viewModelScope, run)
                     ensureActive()
-                    Host(url, cookie, carrier, view)
+                    val result = Host(url, cookie, carrier, view, run)
+                    stopObserving = owner?.observe {
+                        if (host === result && !result.current()) closeHost(signOut = false)
+                    }
+                    check(result.current())
+                    result
                 } catch (failure: Exception) {
+                    stopObserving?.invoke()
+                    stopObserving = null
                     withContext(NonCancellable + Dispatchers.IO) { runCatching { carrier.close() } }
                     throw failure
                 }
@@ -207,6 +228,8 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     fun disconnect() = closeHost(signOut = true)
 
     private fun closeHost(signOut: Boolean) {
+        stopObserving?.invoke()
+        stopObserving = null
         inbox?.clear()
         if (signOut) shortcutStrings?.let { strings ->
             viewModelScope.launch {
@@ -243,7 +266,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     // A rejected login stays paused across Activity stops. Only an explicit sign-in starts
     // a new directory. An already selected chat owns its own authentication and draft.
     private val directoryHost: Host?
-        get() = host?.takeIf { visible && status != ChatHomeStatus.SignInRequired }
+        get() = host?.takeIf { visible && it.current() && status != ChatHomeStatus.SignInRequired }
 
     private fun stopDirectory() {
         retireWorkspace()
@@ -527,7 +550,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
 
     private fun select(id: String, draft: String? = null, restoring: Boolean = false) {
         val source = host ?: return
-        if (!visible || id.isBlank()) return
+        if (!visible || id.isBlank() || !source.current()) return
         selection?.let { chat ->
             source.drafts.save(chat.id, chat.draft, chat.retry)
             chat.close()
@@ -535,8 +558,16 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         selection = null
         error = null
         val saved = source.drafts.take(id)
-        val next = Conversation(id, source.url, source.cookie, source.key,
-            draft ?: saved?.text.orEmpty(), if (draft == null) saved?.retry else null, binding = source.binding)
+        val next = try {
+            Conversation(id, source.url, source.cookie, source.key,
+                draft ?: saved?.text.orEmpty(), if (draft == null) saved?.retry else null, binding = source.binding,
+                currentRun = source::current)
+        } catch (failure: IllegalArgumentException) {
+            // The service can retire the owner between selecting the row and starting the reader.
+            if (source.current()) throw failure
+            if (host === source) closeHost(signOut = false)
+            return
+        }
         selection = next
         if (!restoring) source.view.state.select(id)
         syncViewedNotificationTarget()
@@ -559,7 +590,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         check(scheduleVisible && !visible && scheduledOwner == null)
         check(sessions.any { it.sessionId == id && !it.isSubagent } && id !in workspace?.archivedIds.orEmpty())
         val reader = NativeChatSession(id, source.url, source.cookie, binding = source.binding) {
-            it == id && scheduleVisible && host === source
+            it == id && scheduleVisible && host === source && source.current()
         }
         scheduledOwner = reader
         try {
@@ -881,9 +912,10 @@ internal class Conversation(
     val id: String, url: String, cookie: String, val hostKey: String,
     var draft: String = "", var retry: Attempt? = null,
     val binding: Int = 1,
+    private val currentRun: () -> Boolean = { true },
 ) {
     @Volatile private var active = true
-    val session = NativeChatSession(id, url, cookie, binding = binding) { active && it == id }
+    val session = NativeChatSession(id, url, cookie, binding = binding) { active && it == id && currentRun() }
     val transportNotice = BackgroundTransportNotice()
     val key = "$hostKey/$id"
     val questionDrafts = QuestionDraftStore()
@@ -904,7 +936,7 @@ internal class Conversation(
         clearToken++
     }
 
-    fun owns(actions: SessionActions): Boolean = active && session.state.value.actions === actions
+    fun owns(actions: SessionActions): Boolean = active && currentRun() && session.state.value.actions === actions
 
     fun foreground(visible: Boolean, keepSession: Boolean = false) {
         val frame = session.state.value

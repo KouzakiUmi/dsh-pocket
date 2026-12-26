@@ -49,9 +49,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
-/** Standalone smoke launcher. Pocket registers this activity privately in debug builds only. */
+internal fun android.content.Context.nativeLauncher(): Class<out NativeMainActivity> =
+    (applicationContext as? StandaloneChatHost)?.launcher ?: NativeMainActivity::class.java
+
+/** Shared by the standalone application, the smoke harness and Pocket's private debug preview. */
 open class NativeMainActivity : ComponentActivity() {
-    protected open val engineSettings: EngineSettingsHost? = null
+    protected open val engineSettings: EngineSettingsHost?
+        get() = (application as? StandaloneChatHost)?.managedEngine
     private val shell by viewModels<ShellModel>()
 
     // Clear extras before ComponentActivity constructs default ViewModel arguments. Even an
@@ -198,7 +202,8 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                 nav.navigate(Conversations) { launchSingleTop = true }
             }
         }
-        NavHost(navController = nav, startDestination = Home) {
+        val managed = standalone && engine is ManagedEngineHost
+        NavHost(navController = nav, startDestination = if (managed) Conversations else Home) {
             composable<Home> {
                 DshSettingsScaffold(title = strings.commonSettings) {
                     item {
@@ -233,7 +238,10 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
             composable<Conversations> {
                 if (standalone) NativeConversations(
                     strings, checkNotNull(model.sessionPublisher), model.inbox,
-                    onSettings = { nav.navigate(Appearance) },
+                    onSettings = {
+                        if (managed) nav.navigate(Home) { launchSingleTop = true }
+                        else nav.navigate(Appearance)
+                    },
                 )
             }
             composable<Appearance> {

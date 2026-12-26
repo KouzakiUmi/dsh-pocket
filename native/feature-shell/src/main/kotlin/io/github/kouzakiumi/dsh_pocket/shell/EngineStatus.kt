@@ -64,7 +64,7 @@ interface EngineSettingsHost {
 }
 
 @Composable
-internal fun EngineStatus(host: EngineSettingsHost, strings: L10n, back: () -> Unit) {
+internal fun EngineStatus(host: EngineSettingsHost, strings: L10n, login: ChatHostModel? = null, back: () -> Unit) {
     var revision by remember(host) { mutableIntStateOf(0) }
     var requested by remember(host) { mutableStateOf<Boolean?>(null) }
     var confirm by remember(host) { mutableStateOf<EngineAction?>(null) }
@@ -175,11 +175,20 @@ internal fun EngineStatus(host: EngineSettingsHost, strings: L10n, back: () -> U
                 current.installed?.let { DshSettingsValueRow(strings.hubPluginInstalledVersion, it) }
                 current.bundled?.let { DshSettingsValueRow(strings.commonVersion, it) }
                 if (current.maintenance) DshSettingsRow(strings.fileSharingEngineLocked)
+                if (login != null && current.phase == "running" && !current.maintenance) {
+                    DshSettingsRow(
+                        title = if (login.connecting) strings.chatConnecting else strings.shellChatList,
+                        subtitle = if (login.loginFailed) strings.remoteErrSignIn else strings.commonSignIn,
+                        enabled = !busy && !failed && !login.connecting,
+                        modifier = Modifier.testTag("engine-open-chat"),
+                        onClick = login::connectManaged,
+                    )
+                }
                 current.actions().forEach { action ->
                     DshSettingsRow(
                         title = action.label(strings, current),
                         modifier = Modifier.testTag("engine-" + action.name.lowercase()),
-                        enabled = !busy && !failed,
+                        enabled = !busy && !failed && login?.connecting != true,
                         onClick = {
                             if (!busy && !failed) {
                                 if (action == EngineAction.START) {

@@ -209,6 +209,21 @@ class RuntimeController private constructor(private val app: Context) : DshProce
 
     internal fun awaitInitialProbe() = initialProbe.await()
 
+    /** Capture one app-owned daemon. The check is also used from the session transport
+     * thread, so it only reads volatile state and never waits on the runtime monitor. */
+    @Synchronized
+    internal fun <T> withRunningEngine(create: (String, String, () -> Boolean) -> T): T? {
+        val owner = process ?: return null
+        val generation = runGen
+        val url = baseUrl ?: return null
+        val credential = token ?: return null
+        fun current() = phase == Phase.RUNNING && !resetting &&
+            stopGen < generation && localAccessStoppedGeneration < generation &&
+            baseUrl == url && token == credential && process === owner && runGen == generation
+        if (!current() || rootMaintenanceBlocksRuntime()) return null
+        return create(url, credential, ::current)
+    }
+
     fun status(): Map<String, Any?> {
         initialProbe.await()
         return statusSnapshot()

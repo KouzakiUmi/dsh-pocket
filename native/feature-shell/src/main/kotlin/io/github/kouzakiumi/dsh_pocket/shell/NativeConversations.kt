@@ -113,7 +113,11 @@ internal fun NativeConversations(
             onStopOrDispose { model.foreground(false) }
         }
         Surface(Modifier.fillMaxSize()) {
-            BeforeLocalLogin(strings) { LocalSignIn(model, strings) }
+            BeforeLocalLogin(strings) {
+                val engine = model.engine
+                if (engine == null) LocalSignIn(model, strings)
+                else EngineStatus(engine, strings, login = model, back = onSettings)
+            }
         }
         return
     }
@@ -271,7 +275,7 @@ internal fun NativeConversations(
             val hidden = disabled
             if (hidden == null) LinearProgressIndicator()
             else HiveRoute(
-                carrier, strings, back, disabledLocally = hidden,
+                carrier, strings, back, disabledLocally = hidden, isLocalHost = model.managedLocal,
                 onOpenMemberChat = { member ->
                     if (nav.currentBackStackEntry === source && model.setMemberChat(carrier, member.key)) {
                         nav.navigate(AgentRoutePage) { launchSingleTop = true }
