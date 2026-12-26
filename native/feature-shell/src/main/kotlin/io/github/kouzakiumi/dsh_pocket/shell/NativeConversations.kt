@@ -1,8 +1,11 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
 import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.speech.RecognizerIntent
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -27,6 +30,7 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -68,10 +72,24 @@ import kotlinx.coroutines.CancellationException
 @Serializable private object AgentRoutePage
 @Serializable private object LibraryRoute
 
+private tailrec fun Context.findComponentActivity(): ComponentActivity? = when (this) {
+    is ComponentActivity -> this
+    is ContextWrapper -> baseContext?.findComponentActivity()
+    else -> null
+}
+
+/** Keeps the selected session subscribed only when the hosting Activity itself stopped. */
+internal fun shouldKeepSessionOnStop(activityStarted: Boolean, routeLeaving: Boolean): Boolean =
+    !activityStarted && !routeLeaving
+
 @Composable
 internal fun NativeConversations(strings: L10n, onSettings: () -> Unit, model: ChatHostModel = viewModel()) {
     val carrier = model.carrier
-    val context = LocalContext.current.applicationContext
+    val localContext = LocalContext.current
+    val context = localContext.applicationContext
+    val activityLifecycle = remember(localContext) {
+        localContext.findComponentActivity()?.lifecycle
+    } ?: LocalLifecycleOwner.current.lifecycle
     if (carrier == null) {
         LifecycleStartEffect(model) {
             model.foreground(true)
@@ -84,23 +102,38 @@ internal fun NativeConversations(strings: L10n, onSettings: () -> Unit, model: C
     }
     DisposableEffect(carrier) {
         NativeShellBackgroundService.start(context)
-        onDispose { NativeShellBackgroundService.stop(context) }
+        onDispose {
+            NativeShellBackgroundService.setWorkActive(false)
+            NativeShellBackgroundService.stop(context)
+        }
     }
     val selected = model.selection
-    val frameState: State<NativeChatFrame?> = if (selected == null) {
-        remember { mutableStateOf<NativeChatFrame?>(null) }
-    } else {
-        selected.session.state.collectAsStateWithLifecycle()
-    }
-    val frame by frameState
-    LaunchedEffect(frame?.running) {
-        NativeShellBackgroundService.setWorkActive(frame?.running == true)
-    }
-    LifecycleStartEffect(carrier) {
-        NativeShellBackgroundService.setActivityVisible(context, true)
-        onStopOrDispose {
-            NativeShellBackgroundService.setActivityVisible(context, false)
+    // Collect directly in a Composition-scoped effect (not collectAsStateWithLifecycle) so
+    // background turn starts and completions keep updating the wake-lock gate while STOPPED.
+    LaunchedEffect(selected) {
+        if (selected == null) {
+            NativeShellBackgroundService.setWorkActive(false)
+        } else {
+            selected.session.state.collect { frame ->
+                NativeShellBackgroundService.setWorkActive(frame.running)
+            }
         }
+    }
+    // Bind visibility to the real Activity lifecycle so pushing an outer route (e.g. Appearance)
+    // does not briefly start the foreground service right before onDispose stops it.
+    DisposableEffect(carrier, activityLifecycle) {
+        val observer = LifecycleEventObserver { _, _ ->
+            NativeShellBackgroundService.setActivityVisible(
+                context,
+                activityLifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
+            )
+        }
+        NativeShellBackgroundService.setActivityVisible(
+            context,
+            activityLifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
+        )
+        activityLifecycle.addObserver(observer)
+        onDispose { activityLifecycle.removeObserver(observer) }
     }
     val availability = remember(carrier) {
         AgentAvailability(FlutterSharedPrefsStore(context), "local", "local")
@@ -110,21 +143,31 @@ internal fun NativeConversations(strings: L10n, onSettings: () -> Unit, model: C
     NavHost(nav, startDestination = ChatListRoute,
         enterTransition = { EnterTransition.None }, exitTransition = { ExitTransition.None }) {
         composable<ChatListRoute> {
-            val lifecycle = LocalLifecycleOwner.current.lifecycle
+            var routeLeaving by remember { mutableStateOf(false) }
             LifecycleStartEffect(model) {
+                routeLeaving = false
                 model.foreground(true)
                 onStopOrDispose {
-                    // Keep the selected session's socket alive for the native foreground service.
-                    // The model remains non-interactive while hidden because current() still
-                    // checks visible.
-                    model.foreground(
-                        false,
-                        keepSession = !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
+                    // Use the real Activity lifecycle (not NavBackStackEntry's) so route changes
+                    // and pops pause the session, while an actual Activity stop keeps it alive.
+                    val keepSession = shouldKeepSessionOnStop(
+                        activityStarted = activityLifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
+                        routeLeaving = routeLeaving,
                     )
+                    model.foreground(false, keepSession = keepSession)
                 }
             }
-            ChatListContent(model, strings, onSettings) { route ->
-                model.foreground(false)
+            ChatListContent(
+                model = model,
+                strings = strings,
+                onSettings = {
+                    routeLeaving = true
+                    model.foreground(false, keepSession = false)
+                    onSettings()
+                },
+            ) { route ->
+                routeLeaving = true
+                model.foreground(false, keepSession = false)
                 nav.navigate(route) { launchSingleTop = true }
             }
         }
