@@ -186,6 +186,7 @@ internal fun TimelineDetail(s: L10n, view: SessionTimeline, page: TimelinePage, 
                     }
                     Text(task.title, style = MaterialTheme.typography.titleLarge)
                     Text(s.timelineStatus(status) + " · " + timelinePercent(measure?.progress ?: task.progress) + "%")
+                    TimelineTaskButtons(s, TimelineTarget(tree, task))
                     TimelineMeter(measure, Modifier.fillMaxWidth().height(5.dp))
                     val units = if (children.isEmpty()) number(if (status == "done") task.total else task.done) + " / " +
                         number(task.total) else (measure?.leaves?.get(0) ?: 0).toString() + " / " + (measure?.leaves?.sum() ?: 0)
@@ -231,6 +232,7 @@ internal fun TimelineDetail(s: L10n, view: SessionTimeline, page: TimelinePage, 
                 val children = view.chronicle.children(report)
                 item {
                     Heading(s.chatTimelineChronicleReports)
+                    TimelineTaskButtons(s, TimelineTarget(report = report))
                     Text(s.chatTimelineActiveWindow + " · " + range(report.window))
                     if (report.burst != null) Text(s.chatTimelineCoverage + " · " + range(report.start..report.end))
                     Text(s.chatTimelineWorked + " · " + s.span(report.workedMs))

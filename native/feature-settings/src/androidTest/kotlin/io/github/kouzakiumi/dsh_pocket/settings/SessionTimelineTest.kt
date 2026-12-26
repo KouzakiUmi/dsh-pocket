@@ -8,7 +8,9 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatProgress
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeTimelineProjection
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 
@@ -36,6 +38,7 @@ class SessionTimelineTest {
         show()
         rule.onNodeWithContentDescription(s.chatTimelineSemantics("Build", "25%")).performClick()
         rule.onNodeWithText("Original plan").assertIsDisplayed()
+        rule.onNodeWithTag("timeline-plan-actions").assertDoesNotExist()
         rule.onNodeWithTag("timeline-task-parent").performScrollTo().performClick()
         rule.onNodeWithTag("timeline-task-build").assertDoesNotExist()
         rule.onNodeWithTag("timeline-task-parent").performClick()
@@ -47,6 +50,47 @@ class SessionTimelineTest {
         rule.runOnIdle { progress = NativeChatProgress(planActive = true, timeline = NativeTimelineProjection(6, null)) }
         rule.onNodeWithTag("timeline-sheet").assertDoesNotExist()
         rule.onNodeWithTag("timeline-pill").assertDoesNotExist()
+    }
+
+    private fun showEditable(): List<JsonObject> {
+        val requests = mutableListOf<JsonObject>()
+        val editor = TimelineEditor("session", { true }, { requests.add(it); null }) { error("unexpected prompt") }
+        rule.setContent {
+            val scope = rememberCoroutineScope()
+            val controls = remember { TimelineControls(editor, scope) }
+            CompositionLocalProvider(LocalTimelineControls provides controls) {
+                DshTheme(darkTheme = false) { TimelinePill(s, progress, stacked = false) }
+            }
+        }
+        rule.onNodeWithTag("timeline-pill").performClick()
+        return requests
+    }
+
+    @Test fun taskPriorityTargetsTheLeafAndDoesNotSendAChatPrompt() {
+        val requests = showEditable()
+        rule.onNodeWithTag("timeline-task-build").performScrollTo().performClick()
+        rule.onNodeWithText(s.chatTimelinePriority).performScrollTo().performClick()
+        rule.onNodeWithText("P0").performScrollTo().performClick()
+        rule.runOnIdle {
+            assertEquals("priority", requests.single()["action"].presetString())
+            assertEquals("build", requests.single()["task"].presetString())
+            assertEquals("P0", requests.single()["priority"].presetString())
+        }
+    }
+
+    @Test fun editablePlanDiscussionTrimsTextAndDisplaysUnavailableWithoutSending() {
+        val requests = showEditable()
+        rule.onNodeWithTag("timeline-plan-actions").performClick()
+        rule.onNodeWithText(s.chatTimelinePausePlan).assertIsDisplayed()
+        rule.onNodeWithText(s.chatTimelineDiscuss).performClick()
+        rule.onNodeWithText(s.chatTimelineNoteSend).assertIsNotEnabled()
+        rule.onNodeWithTag("timeline-note").performTextReplacement("   review   ")
+        rule.onNodeWithText(s.chatTimelineNoteSend).performScrollTo().performClick()
+        rule.onNodeWithText(s.chatTimelineUnavailable).assertIsDisplayed()
+        rule.runOnIdle {
+            assertEquals("review", requests.single()["text"].presetString())
+            assertEquals("t", requests.single().getValue("target").jsonObject["tree"].presetString())
+        }
     }
 
     @Test fun rollupAndDiscussionOpenInFullAndBackKeepsTheSelectedTab() {
