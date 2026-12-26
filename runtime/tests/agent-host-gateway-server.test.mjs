@@ -1403,3 +1403,237 @@ test('Pi failover uses the fallback channel and mapped model for Chat reasoning'
     ['/v1/chat/completions', 'mapped', undefined],
   ]);
 });
+
+test('CLI identity headers beat conflicting channel headers across same-protocol, translated and fallback routes', async t => {
+  const postRaw = (url, headers, payload) => {
+    const body = JSON.stringify(payload);
+    const parsed = new URL(url);
+    return new Promise((resolve, reject) => {
+      const req = httpRequest({
+        hostname: parsed.hostname,
+        port: parsed.port,
+        path: parsed.pathname + parsed.search,
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'content-length': Buffer.byteLength(body),
+          ...headers,
+        },
+      }, res => {
+        let text = '';
+        res.setEncoding('utf8');
+        res.on('data', chunk => { text += chunk; });
+        res.on('end', () => resolve({ status: res.statusCode, text }));
+      });
+      req.on('error', reject);
+      req.end(body);
+    });
+  };
+
+  const anthSeen = [];
+  const chatSeen = [];
+  const primaryFailSeen = [];
+  const fallbackSeen = [];
+
+  const mockAnth = await startMockServer(async (req, res) => {
+    await readJson(req);
+    anthSeen.push(req.headers);
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({
+      id: 'msg_ua', type: 'message', role: 'assistant', model: 'm-anth',
+      content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn',
+      usage: { input_tokens: 1, output_tokens: 1 },
+    }));
+  });
+  const mockChat = await startMockServer(async (req, res) => {
+    await readJson(req);
+    chatSeen.push(req.headers);
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({
+      id: 'chat_ua', object: 'chat.completion', model: 'm-chat',
+      choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+    }));
+  });
+  const mockPrimaryFail = await startMockServer(async (req, res) => {
+    await readJson(req);
+    primaryFailSeen.push(req.headers);
+    res.writeHead(503, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: { message: 'overloaded' } }));
+  });
+  const mockFallback = await startMockServer(async (req, res) => {
+    await readJson(req);
+    fallbackSeen.push(req.headers);
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({
+      id: 'fb_ua', object: 'chat.completion', model: 'm-fb',
+      choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+    }));
+  });
+  t.after(() => mockAnth.close());
+  t.after(() => mockChat.close());
+  t.after(() => mockPrimaryFail.close());
+  t.after(() => mockFallback.close());
+
+  const gw = createChannelGateway({
+    resolveRoute: slug => {
+      if (slug === 'claude') {
+        return {
+          backendId: 'claude',
+          nativeProtocol: 'anthropic',
+          token: 'sk-anth',
+          channel: {
+            id: 'ch-same',
+            endpoints: { anthropic: mockAnth.url },
+            models: ['m-anth'],
+            headers: {
+              'User-Agent': 'channel-ua/9.9',
+              Originator: 'channel-originator',
+              'X-Stainless-Lang': 'channel-lang',
+              'x-custom-tenant': 'acme',
+            },
+          },
+          fallbacks: [],
+        };
+      }
+      if (slug === 'codex') {
+        return {
+          backendId: 'codex',
+          nativeProtocol: 'responses',
+          token: 'sk-chat',
+          channel: {
+            id: 'ch-translated',
+            endpoints: { openai: `${mockChat.url}/v1` },
+            models: ['m-chat'],
+            headers: {
+              'User-Agent': 'channel-ua/8.8',
+              Originator: 'channel-orig-2',
+              'X-Stainless-Lang': 'channel-lang-2',
+              'x-custom-tenant': 'beta',
+            },
+          },
+          fallbacks: [],
+        };
+      }
+      if (slug === 'qwen') {
+        return {
+          backendId: 'acp:qwen',
+          nativeProtocol: 'anthropic',
+          token: 'sk-primary',
+          channel: {
+            id: 'ch-primary',
+            endpoints: { anthropic: mockPrimaryFail.url },
+            models: ['m-p'],
+            headers: {
+              'User-Agent': 'primary-ua/1.0',
+              originator: 'primary-orig',
+              'x-stainless-lang': 'primary-lang',
+              'x-custom-primary': 'p1',
+            },
+          },
+          fallbacks: [{
+            token: 'sk-fb',
+            channel: {
+              id: 'ch-fb',
+              endpoints: { openai: `${mockFallback.url}/v1` },
+              models: ['m-fb'],
+              headers: {
+                'User-Agent': 'fallback-ua/2.0',
+                Originator: 'fallback-orig',
+                'X-Stainless-Lang': 'fallback-lang',
+                'x-custom-fallback': 'fb1',
+              },
+            },
+          }],
+        };
+      }
+      return null;
+    },
+  });
+  t.after(() => gw.close());
+  await gw.ensureStarted();
+
+  const claudeEp = gw.endpointFor('claude');
+  const codexEp = gw.endpointFor('codex');
+  const fbEp = gw.endpointFor('acp:qwen');
+  const anthBody = { model: 'm-anth', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }], stream: false };
+  const codexBody = { model: 'gpt-5.4', input: 'hi', stream: false };
+
+  // 1) Same-protocol fast path: CLI headers win on conflict, channel defaults apply when absent.
+  const sameCli = await postRaw(`${claudeEp.v1Url}/messages`, {
+    'x-api-key': claudeEp.token,
+    'user-agent': 'claude-code/2.0.1',
+    originator: 'claude-code',
+    'x-stainless-lang': 'js',
+  }, anthBody);
+  assert.equal(sameCli.status, 200);
+  assert.equal(anthSeen[0]['user-agent'], 'claude-code/2.0.1');
+  assert.equal(anthSeen[0].originator, 'claude-code');
+  assert.equal(anthSeen[0]['x-stainless-lang'], 'js');
+  assert.equal(anthSeen[0]['x-custom-tenant'], 'acme');
+
+  const sameNoCli = await postRaw(`${claudeEp.v1Url}/messages`, {
+    'x-api-key': claudeEp.token,
+  }, anthBody);
+  assert.equal(sameNoCli.status, 200);
+  assert.equal(anthSeen[1]['user-agent'], 'channel-ua/9.9');
+  assert.equal(anthSeen[1].originator, 'channel-originator');
+  assert.equal(anthSeen[1]['x-stainless-lang'], 'channel-lang');
+  assert.equal(anthSeen[1]['x-custom-tenant'], 'acme');
+
+  // 2) Translated cross-protocol path: CLI headers win on conflict, channel defaults apply when absent.
+  const trCli = await postRaw(`${codexEp.rootUrl}/responses`, {
+    authorization: `Bearer ${codexEp.token}`,
+    'user-agent': 'codex_cli_rs/0.200.0',
+    originator: 'codex_cli_rs',
+    'x-stainless-lang': 'rust',
+    'anthropic-beta': 'must-strip',
+  }, codexBody);
+  assert.equal(trCli.status, 200);
+  assert.equal(chatSeen[0]['user-agent'], 'codex_cli_rs/0.200.0');
+  assert.equal(chatSeen[0].originator, 'codex_cli_rs');
+  assert.equal(chatSeen[0]['x-stainless-lang'], 'rust');
+  assert.equal(chatSeen[0]['x-custom-tenant'], 'beta');
+  assert.equal(chatSeen[0]['anthropic-beta'], undefined);
+
+  const trNoCli = await postRaw(`${codexEp.rootUrl}/responses`, {
+    authorization: `Bearer ${codexEp.token}`,
+  }, codexBody);
+  assert.equal(trNoCli.status, 200);
+  assert.equal(chatSeen[1]['user-agent'], 'channel-ua/8.8');
+  assert.equal(chatSeen[1].originator, 'channel-orig-2');
+  assert.equal(chatSeen[1]['x-stainless-lang'], 'channel-lang-2');
+  assert.equal(chatSeen[1]['x-custom-tenant'], 'beta');
+
+  // 3) Fallback channel path: CLI headers win over both primary and fallback conflicting headers.
+  const fbCli = await postRaw(`${fbEp.v1Url}/messages`, {
+    'x-api-key': fbEp.token,
+    'user-agent': 'claude-code/2.0.1',
+    originator: 'claude-code',
+    'x-stainless-lang': 'ts',
+  }, anthBody);
+  assert.equal(fbCli.status, 200);
+  assert.equal(primaryFailSeen[0]['user-agent'], 'claude-code/2.0.1');
+  assert.equal(primaryFailSeen[0].originator, 'claude-code');
+  assert.equal(primaryFailSeen[0]['x-stainless-lang'], 'ts');
+  assert.equal(primaryFailSeen[0]['x-custom-primary'], 'p1');
+  assert.equal(fallbackSeen[0]['user-agent'], 'claude-code/2.0.1');
+  assert.equal(fallbackSeen[0].originator, 'claude-code');
+  assert.equal(fallbackSeen[0]['x-stainless-lang'], 'ts');
+  assert.equal(fallbackSeen[0]['x-custom-fallback'], 'fb1');
+  assert.equal(fallbackSeen[0]['x-custom-primary'], undefined);
+
+  gw.notifyRouteChange('acp:qwen');
+  const fbNoCli = await postRaw(`${fbEp.v1Url}/messages`, {
+    'x-api-key': fbEp.token,
+  }, anthBody);
+  assert.equal(fbNoCli.status, 200);
+  assert.equal(primaryFailSeen[1]['user-agent'], 'primary-ua/1.0');
+  assert.equal(primaryFailSeen[1].originator, 'primary-orig');
+  assert.equal(primaryFailSeen[1]['x-stainless-lang'], 'primary-lang');
+  assert.equal(primaryFailSeen[1]['x-custom-primary'], 'p1');
+  assert.equal(fallbackSeen[1]['user-agent'], 'fallback-ua/2.0');
+  assert.equal(fallbackSeen[1].originator, 'fallback-orig');
+  assert.equal(fallbackSeen[1]['x-stainless-lang'], 'fallback-lang');
+  assert.equal(fallbackSeen[1]['x-custom-fallback'], 'fb1');
+  assert.equal(fallbackSeen[1]['x-custom-primary'], undefined);
+});
