@@ -26,6 +26,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../phone/support.dart' show FixedActiveHost, FixedHosts;
+import '../../shell/golden_harness.dart' show FakeRuntime, FakeSettings, goldenApp, runningStatus, usePhoneSurface;
 
 final _zh = lookupL10n(AppLocale.zhCN);
 final _en = lookupL10n(AppLocale.en);
