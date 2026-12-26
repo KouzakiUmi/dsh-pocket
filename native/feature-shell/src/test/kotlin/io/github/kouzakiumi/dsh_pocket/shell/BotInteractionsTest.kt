@@ -13,6 +13,23 @@ class BotInteractionsTest {
     private val entry = obj("""{"scope":"group","text":"keep","topic":"plan"}""")
     private val snapshot = BotMemoryView(null, listOf(entry))
 
+    @Test fun ownHostApprovalExcludesPluginTicketsRoomWorkAndReusedIdentities() {
+        val state = obj("""{"bots":[{"id":"a","sessionId":"p","createdAt":44}],
+            "work":{"approvals":[
+                {"botId":"a","sessionId":"p","id":"own"},
+                {"botId":"a","sessionId":"p","id":"plugin","answerable":true},
+                {"botId":"a","sessionId":"p","id":"hidden","roomId":"g"},
+                {"botId":"b","sessionId":"p","id":"other"},
+                {"botId":"a","sessionId":"old","id":"old"}
+            ]}}""")
+        val current = checkNotNull(state.addressFor("a", false))
+        assertEquals("own", current.hostApprovals(state).single().textValue("id"))
+        assertEquals("plugin", current.approvals(state).single().textValue("id"))
+        assertTrue(current.copy(createdAt = JsonPrimitive(43)).hostApprovals(state).isEmpty())
+        assertTrue(current.copy(room = true).hostApprovals(state).isEmpty())
+        assertTrue(bot.hostApprovals(state).isEmpty())
+    }
+
     @Test fun groupMemoryUsesTheExactEntryAndDeletedItemsDoNotNeedEditCapability() {
         val room = BotAddress("r", true, null, listOf("a"))
         val forget = BotMemoryChange(entry, null)
