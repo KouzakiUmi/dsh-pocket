@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:dsh_client/dsh_client.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,7 +9,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../desktop/platform.dart';
 import '../../desktop/ui/desktop_bits.dart' show desktopFocusRing, desktopHoverFill;
 import '../../l10n/l10n.dart';
-import '../../state/android_features.dart' show operatingSystemProvider;
 import '../../state/connection_state.dart';
 import '../../state/hosts_state.dart';
 import '../../state/session_deletion_state.dart';
@@ -18,24 +16,19 @@ import '../../state/session_list_refresh.dart';
 import '../../state/session_search.dart';
 import '../../state/sessions_state.dart';
 import '../common/app_sheet.dart';
-import '../common/native_action_panel.dart';
 import '../common/empty_view.dart';
 import '../common/fade_in.dart';
-import '../common/native_panel_host.dart';
 import '../common/pressable.dart';
 import '../common/scroll_edge_fade.dart';
 import '../common/search_capsule.dart';
 import '../common/side_insets.dart';
 import '../common/status_dot.dart';
 import '../theme/app_icons.dart';
-import '../theme/native_card_theme.dart';
 import '../theme/theme.dart';
 import 'drawer/session_action_sheet.dart';
 import 'drawer/session_deletion.dart';
 import 'page_frame.dart';
 import 'sessions_drawer.dart' show sessionSelectionColor, sessionTitle;
-
-part 'native_session_search.dart';
 
 /// "搜索对话" at the top of the sessions drawer. Opens [SessionSearchPage];
 /// picking a result opens that conversation and closes the drawer.
@@ -136,7 +129,7 @@ Future<String?> showSessionSearch(BuildContext context, {bool archivedOnly = fal
 /// you type, the Host's message-content search (when it has one) adds hits
 /// with an excerpt, archived conversations come last and can be restored.
 /// Pops with the picked session id.
-class SessionSearchPage extends ConsumerWidget {
+class SessionSearchPage extends ConsumerStatefulWidget {
   const SessionSearchPage({super.key, this.now, this.archivedOnly = false});
 
   /// Browse archived chats without first knowing a title or search keyword.
@@ -154,25 +147,10 @@ class SessionSearchPage extends ConsumerWidget {
   final DateTime? now;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    if (!kIsWeb && ref.watch(operatingSystemProvider) == 'android') {
-      return _NativeSessionSearch(key: ValueKey(archivedOnly), archivedOnly: archivedOnly, now: now);
-    }
-    return _FlutterSessionSearch(archivedOnly: archivedOnly, now: now);
-  }
+  ConsumerState<SessionSearchPage> createState() => _SessionSearchPageState();
 }
 
-class _FlutterSessionSearch extends ConsumerStatefulWidget {
-  const _FlutterSessionSearch({required this.archivedOnly, this.now});
-
-  final bool archivedOnly;
-  final DateTime? now;
-
-  @override
-  ConsumerState<_FlutterSessionSearch> createState() => _SessionSearchPageState();
-}
-
-class _SessionSearchPageState extends ConsumerState<_FlutterSessionSearch> {
+class _SessionSearchPageState extends ConsumerState<SessionSearchPage> {
   final _field = TextEditingController();
   final _focus = FocusNode();
   final _highlightedKey = GlobalKey();
@@ -444,7 +422,7 @@ class _SearchField extends StatelessWidget {
   }
 }
 
-/// Visible strings and UTF-16 offsets for both native and Flutter rows.
+/// Visible strings and UTF-16 offsets for a search result.
 class _SearchRow {
   _SearchRow(BuildContext context, SessionSearchResult result, List<String> terms, bool showFolder, DateTime now) {
     final l = context.l10n;
@@ -475,8 +453,7 @@ class _SearchRow {
 
 enum _ArchivedAction { restore, delete }
 
-/// Search policy is shared by both renderers. Archive browsing has its own
-/// empty state and must never offer active matches, even after a host refresh.
+/// Archive browsing has its own empty state and excludes active matches after a host refresh.
 class _SearchContent {
   const _SearchContent(this.view, this.results) : icon = null, title = null, detail = null, retryList = false;
   const _SearchContent.notice(this.view, {required this.icon, required this.title, this.detail, this.retryList = false})
@@ -665,7 +642,8 @@ Future<void> _openArchived(
         archived: true,
         owner: deletionOwner,
         rows: [
-          PanelAction(
+          sessionActionTile(
+            sheet,
             sheet.l10n.shellRestoreAndOpen,
             () => Navigator.pop(sheet, _ArchivedAction.restore),
             icon: AppIcons.unarchive,

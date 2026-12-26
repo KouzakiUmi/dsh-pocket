@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/session_deletion_state.dart';
@@ -17,7 +16,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../drawer/support.dart';
 import '../shell/golden_harness.dart';
-import '../shell/native_action_harness.dart';
 import '../workspace/support.dart';
 
 class _DeletionBackend implements SessionDeletionBackend {
@@ -51,10 +49,8 @@ Future<(DrawerHost, ProviderContainer)> _openArchive(
   WidgetTester tester, {
   _DeletionBackend? backend,
   bool archivedOnly = true,
-  NativeActionHarness? native,
 }) async {
   SharedPreferences.setMockInitialValues({});
-  final android = native != null;
   final host = DrawerHost();
   host.seedSession('a1', '归档的旧对话', DateTime(2026, 10, 1));
   host.archived = ['a1'];
@@ -65,7 +61,6 @@ Future<(DrawerHost, ProviderContainer)> _openArchive(
       brightness: Brightness.light,
       home: HomeShell(chatBuilder: (_) => const SizedBox.expand(), initiallyOpen: true),
       overrides: [
-        if (android) operatingSystemProvider.overrideWithValue('android'),
         ...workspaceOverrides(host, prefs: const WorkspacePrefs(loaded: true), current: null),
         if (backend != null) sessionDeletionBackendProvider.overrideWithValue(backend),
       ],
@@ -79,11 +74,7 @@ Future<(DrawerHost, ProviderContainer)> _openArchive(
   if (archivedOnly) {
     await tester.tap(find.byType(DrawerViewButton));
     await settle(tester);
-    if (native != null) {
-      await native.pickOption('已归档');
-    } else {
-      await tester.tap(find.text('已归档'));
-    }
+    await tester.tap(find.text('已归档'));
     await settle(tester);
   } else {
     await tester.tap(find.bySemanticsLabel('搜索对话'));
@@ -92,7 +83,7 @@ Future<(DrawerHost, ProviderContainer)> _openArchive(
     await settle(tester);
   }
   expect(find.byType(SessionSearchPage), findsOneWidget);
-  expect(find.byType(SearchResultTile), android ? findsNothing : findsOneWidget);
+  expect(find.byType(SearchResultTile), findsOneWidget);
   return (host, container);
 }
 
@@ -117,58 +108,6 @@ Future<void> _askDelete(WidgetTester tester) async {
 }
 
 void main() {
-  for (final switchHost in [false, true]) {
-    testWidgets('Android drawer archive requires confirmation on the original host (switch: $switchHost)', (
-      tester,
-    ) async {
-      final native = NativeActionHarness(tester);
-      final (host, container) = await _openArchive(tester, native: native);
-      expect(native.search['archivedOnly'], isTrue);
-      expect((native.search['rows'] as List).single['title'], '归档的旧对话');
-      final reply = native.openArchived();
-      await settle(tester);
-      expect(native.panel['title'], '归档的旧对话');
-      expect(native.rows().first['label'], '恢复并打开');
-      expect(native.rows().last['danger'], isTrue);
-      expect(host.argsOf('workspace/unarchiveSession'), isEmpty);
-      if (switchHost) {
-        container.read(activeHostProvider.notifier).select(const HostRef.ssh('other'));
-        container.read(activeHostProvider.notifier).select(HostRef.local);
-        await settle(tester);
-      }
-      await native.pick(0);
-      await settle(tester);
-      await reply;
-      expect(host.argsOf('workspace/unarchiveSession'), hasLength(switchHost ? 0 : 1));
-      expect(container.read(currentSessionProvider), switchHost ? isNull : 'a1');
-      expect(find.byType(SessionSearchPage), switchHost ? findsOneWidget : findsNothing);
-      expect(tester.takeException(), isNull);
-    });
-  }
-
-  testWidgets('Android archived deletion needs a separate confirmation and reports the Host refusal', (tester) async {
-    final native = NativeActionHarness(tester);
-    final backend = _DeletionBackend()..failure = 'writer-held';
-    final (host, _) = await _openArchive(tester, native: native, backend: backend);
-    final reply = native.openArchived();
-    await settle(tester);
-    expect(native.rows().last['enabled'], isTrue);
-    await native.pick(1);
-    await settle(tester);
-    expect(native.panel['title'], contains('归档的旧对话'));
-    expect(native.rows().last['danger'], isTrue);
-    expect(backend.calls, isEmpty);
-    await native.pick(1);
-    await settle(tester);
-    expect(backend.calls, ['a1']);
-    expect(native.panel['detail'], contains('writer-held'));
-    expect(host.argsOf('workspace/unarchiveSession'), isEmpty);
-    await native.pick(0);
-    await settle(tester);
-    await reply;
-    expect(host.archived, ['a1']);
-  });
-
   testWidgets('all-archived drawer remains browsable and restores before opening', (tester) async {
     final (host, container) = await _openArchive(tester);
     await tester.tap(find.byType(SearchResultTile));

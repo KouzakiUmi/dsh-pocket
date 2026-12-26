@@ -1,81 +1,16 @@
-import 'dart:async';
-
-import 'package:flutter/foundation.dart' show Factory, kIsWeb, mapEquals, visibleForTesting;
-import 'package:flutter/gestures.dart' show EagerGestureRecognizer;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show MatrixUtils, RenderBox, SelectedContent;
 import 'package:flutter/services.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../diagnostics/ansi.dart';
 import '../../l10n/l10n.dart';
-import '../../runtime/runtime_state.dart' show PublishedLogLines;
-import '../../state/android_features.dart' show operatingSystemProvider;
 import '../terminal/terminal_palette.dart';
 import '../theme/app_icons.dart';
-import '../theme/native_card_theme.dart';
 import '../theme/theme.dart';
 import '../common/brief_notice.dart';
 
 export '../../diagnostics/ansi.dart';
-
-/// Minimal delta from one log snapshot to the next: a ring trim drops lines
-/// from the front and appends only the new tail instead of resending history.
-@visibleForTesting
-Map<String, Object?>? nativeLogDelta(List<String> previous, List<String> next) {
-  if (identical(previous, next)) return null;
-  final overlap = previous is PublishedLogLines && next is PublishedLogLines
-      ? next.overlapWith(previous)
-      : _matchingTail(previous, next);
-  if (overlap == previous.length && overlap == next.length) return null;
-  final reset = overlap == 0 && previous.isNotEmpty && next.isNotEmpty;
-  return {'reset': reset, 'drop': reset ? 0 : previous.length - overlap, 'lines': next.sublist(overlap)};
-}
-
-// Non-runtime lists have no sequence. Match suffix to prefix in linear time
-// even if a process prints hundreds of identical lines in succession.
-int _matchingTail(List<String> previous, List<String> next) {
-  if (previous.isEmpty || next.isEmpty) return 0;
-  final prefix = List<int>.filled(next.length, 0);
-  int advance(int count, String line) {
-    while (count > 0 && (count == next.length || next[count] != line)) {
-      count = prefix[count - 1];
-    }
-    return next[count] == line ? count + 1 : count;
-  }
-
-  for (var i = 1; i < next.length; i++) {
-    prefix[i] = advance(prefix[i - 1], next[i]);
-  }
-  return previous.fold<int>(0, advance);
-}
-
-List<String> _capture(List<String> lines) => lines is PublishedLogLines ? lines : List<String>.of(lines);
-
-/// Localized labels and colors for the Android log view.
-@visibleForTesting
-Map<String, Object?> nativeLogStyleFor({required BuildContext context, required bool terminal, String? emptyText}) {
-  final l10n = context.l10n;
-  final colors = terminal ? TerminalCard.colorsOf(context) : DshColors.of(context);
-  final accent = terminal ? TerminalPalette.of(context).accent : Theme.of(context).colorScheme.primary;
-  final background = terminal ? TerminalPalette.of(context).background : colors.codeWellBg;
-  final textSizePx = MediaQuery.textScalerOf(context).scale(12) * MediaQuery.devicePixelRatioOf(context);
-  return {
-    'emptyText': emptyText ?? l10n.phoneLogEmpty,
-    'terminal': terminal,
-    'textColor': colors.codeWellFg.toARGB32(),
-    'accentColor': accent.toARGB32(),
-    'dangerColor': colors.danger.toARGB32(),
-    'emptyColor': colors.textTertiary.toARGB32(),
-    'background': background.toARGB32(),
-    'borderColor': colors.codeWellBorder.toARGB32(),
-    'borderWidth': terminal ? 0.0 : 0.5,
-    'cornerRadius': AppShape.md,
-    if (!terminal) ...nativeCodeWellFields(context),
-    'textSizePx': textSizePx,
-  };
-}
 
 /// Live log well: monospace 12/1.5 in the code-well material, pinned to the newest
 /// line. Built as a reversed list, so it stays at the bottom without jump logic
@@ -83,7 +18,7 @@ Map<String, Object?> nativeLogStyleFor({required BuildContext context, required 
 ///
 /// [terminal] draws it as a bare dark terminal (dark palette in both themes,
 /// no well of its own) for [TerminalCard].
-class LogView extends ConsumerWidget {
+class LogView extends StatefulWidget {
   const LogView({super.key, required this.lines, this.emptyText, this.terminal = false, this.filter});
 
   final List<String> lines;
@@ -94,35 +29,11 @@ class LogView extends ConsumerWidget {
   /// lines on all platforms.
   final String? filter;
 
-  /// Platform view type registered by `NativeLogPlugin`.
-  static const nativeViewType = 'dsh/native/log';
-
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    if (!kIsWeb && ref.watch(operatingSystemProvider) == 'android') {
-      return _NativeLogView(
-        lines: lines,
-        terminal: terminal,
-        style: nativeLogStyleFor(context: context, terminal: terminal, emptyText: emptyText),
-        filter: filter,
-      );
-    }
-    return _SelectableLogView(lines: lines, terminal: terminal, emptyText: emptyText, filter: filter);
-  }
+  State<LogView> createState() => _LogViewState();
 }
 
-class _SelectableLogView extends StatefulWidget {
-  const _SelectableLogView({required this.lines, required this.terminal, this.emptyText, this.filter});
-  final List<String> lines;
-  final bool terminal;
-  final String? emptyText;
-  final String? filter;
-
-  @override
-  State<_SelectableLogView> createState() => _SelectableLogViewState();
-}
-
-class _SelectableLogViewState extends State<_SelectableLogView> {
+class _LogViewState extends State<LogView> {
   late List<String> _lines = List.of(widget.lines);
   bool _hasSelection = false;
   final _viewportKey = GlobalKey();
@@ -182,7 +93,7 @@ class _SelectableLogViewState extends State<_SelectableLogView> {
   }
 
   @override
-  void didUpdateWidget(_SelectableLogView oldWidget) {
+  void didUpdateWidget(LogView oldWidget) {
     super.didUpdateWidget(oldWidget);
     // Reversed indices change meaning on every append (and on log-ring trimming).
     // Keep selectable paragraphs intact until the user clears/copies the selection;
@@ -292,197 +203,6 @@ class _SelectableLogViewState extends State<_SelectableLogView> {
   }
 }
 
-/// Android platform-view host for [LogView]. Creation params carry one full
-/// snapshot; later updates carry only a delta plus changed style/filter.
-/// Failures stay on this native host with an explicit retry.
-class _NativeLogView extends StatefulWidget {
-  const _NativeLogView({required this.lines, required this.style, required this.terminal, this.filter});
-
-  final List<String> lines;
-  final Map<String, Object?> style;
-  final bool terminal;
-  final String? filter;
-
-  @override
-  State<_NativeLogView> createState() => _NativeLogViewState();
-}
-
-class _NativeLogViewState extends State<_NativeLogView> {
-  static const _name = LogView.nativeViewType;
-  static const _timeout = Duration(seconds: 4);
-  int _attempt = 0;
-  MethodChannel? _channel;
-  late List<String> _sentLines;
-  late Map<String, Object?> _sentStyle;
-  String? _sentFilter;
-  late Map<String, Object?> _creationParams;
-  Timer? _creationTimeout;
-  bool _canScroll = false;
-  bool _failed = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _prepareSnapshot();
-    _armCreationTimeout(_attempt);
-  }
-
-  void _prepareSnapshot() {
-    _sentLines = _capture(widget.lines);
-    _sentStyle = Map<String, Object?>.of(widget.style);
-    _sentFilter = widget.filter;
-    _creationParams = {'lines': _sentLines, 'style': _sentStyle, if (widget.filter != null) 'filter': widget.filter};
-  }
-
-  void _armCreationTimeout(int attempt) {
-    _creationTimeout?.cancel();
-    _creationTimeout = Timer(_timeout, () {
-      if (mounted && !_failed && attempt == _attempt && _channel == null) _fail();
-    });
-  }
-
-  void _fail() {
-    if (!mounted || _failed) return;
-    _creationTimeout?.cancel();
-    _channel?.setMethodCallHandler(null);
-    _channel = null;
-    _canScroll = false;
-    setState(() => _failed = true);
-  }
-
-  void _retry() {
-    if (!mounted || !_failed) return;
-    _prepareSnapshot();
-    setState(() {
-      _failed = false;
-      _attempt++;
-    });
-    _armCreationTimeout(_attempt);
-  }
-
-  bool _current(int attempt, MethodChannel channel) =>
-      mounted && !_failed && attempt == _attempt && identical(channel, _channel);
-
-  Future<void> _created(int attempt, int id) async {
-    if (!mounted || _failed || attempt != _attempt) return;
-    _creationTimeout?.cancel();
-    _channel?.setMethodCallHandler(null);
-    final channel = _channel = MethodChannel('$_name/$id');
-    // Layout notifications can arrive before the initial query returns.
-    // Once one arrives, the query can no longer describe the latest layout.
-    var notified = false;
-    channel.setMethodCallHandler((call) async {
-      if (call.method == 'scrollable' && _current(attempt, channel)) {
-        notified = true;
-        _scrollable(call.arguments == true);
-      }
-      return null;
-    });
-    final probe = channel.invokeMethod<bool>('canScroll').timeout(_timeout);
-    _push();
-    try {
-      final canScroll = await probe;
-      if (!notified && _current(attempt, channel)) _scrollable(canScroll == true);
-    } on Object {
-      if (!notified && _current(attempt, channel)) _fail();
-    }
-  }
-
-  void _scrollable(bool value) {
-    if (value != _canScroll) setState(() => _canScroll = value);
-  }
-
-  void _push() {
-    final channel = _channel;
-    if (_failed || channel == null) return;
-    final update = nativeLogDelta(_sentLines, widget.lines);
-    final styleChanged = !mapEquals(_sentStyle, widget.style);
-    final filterChanged = _sentFilter != widget.filter;
-    if (update == null && !styleChanged && !filterChanged) return;
-    final payload = <String, Object?>{
-      ...?update,
-      if (styleChanged) 'style': widget.style,
-      if (filterChanged) 'filter': widget.filter,
-    };
-    _sentLines = _capture(widget.lines);
-    _sentStyle = Map<String, Object?>.of(widget.style);
-    _sentFilter = widget.filter;
-    unawaited(_invoke(_attempt, channel, payload));
-  }
-
-  Future<void> _invoke(int attempt, MethodChannel channel, Map<String, Object?> payload) async {
-    try {
-      await channel.invokeMethod<void>('update', payload).timeout(_timeout);
-    } on Object {
-      if (_current(attempt, channel)) _fail();
-    }
-  }
-
-  @override
-  void didUpdateWidget(_NativeLogView oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _push();
-  }
-
-  @override
-  void dispose() {
-    _creationTimeout?.cancel();
-    _channel?.setMethodCallHandler(null);
-    _channel = null;
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_failed) {
-      final l10n = context.l10n;
-      final theme = Theme.of(context);
-      final colors = widget.terminal ? TerminalCard.colorsOf(context) : DshColors.of(context);
-      final errorBody = Center(
-        key: const ValueKey('native-log-error'),
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(AppIcons.offline, size: 24, color: colors.textTertiary),
-              const SizedBox(height: 8),
-              Text(
-                l10n.commonFailedTryAgain,
-                textAlign: TextAlign.center,
-                style: theme.textTheme.bodyMedium?.copyWith(color: colors.textTertiary),
-              ),
-              const SizedBox(height: 12),
-              FilledButton.tonal(
-                key: const ValueKey('native-log-retry'),
-                onPressed: _retry,
-                child: Text(l10n.commonRetry),
-              ),
-            ],
-          ),
-        ),
-      );
-      if (widget.terminal) return errorBody;
-      return DecoratedBox(
-        decoration: ShapeDecoration(
-          color: colors.codeWellBg,
-          shape: AppShape.outlined(colors.codeWellBorder, width: 0.5),
-        ),
-        child: ClipRSuperellipse(borderRadius: AppShape.radiusMd, child: errorBody),
-      );
-    }
-    final attempt = _attempt;
-    return AndroidView(
-      key: ValueKey(attempt),
-      viewType: _name,
-      creationParams: _creationParams,
-      creationParamsCodec: const StandardMessageCodec(),
-      onPlatformViewCreated: (id) => _created(attempt, id),
-      gestureRecognizers: _canScroll ? const {Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new)} : const {},
-    );
-  }
-}
-
 /// A dark terminal card (dark in light mode too): a title row with a quiet
 /// count and copy / share, then the live [LogView].
 ///
@@ -492,7 +212,7 @@ class _NativeLogViewState extends State<_NativeLogView> {
 /// │ [gateway] listening on 127.0.0.1…   │
 /// ╰──────────────────────────────────────╯
 /// ```
-class TerminalCard extends ConsumerStatefulWidget {
+class TerminalCard extends StatefulWidget {
   const TerminalCard({
     super.key,
     required this.title,
@@ -526,10 +246,10 @@ class TerminalCard extends ConsumerStatefulWidget {
       DshColors.forAccent(Brightness.dark, DshSurfaces.of(context).accent);
 
   @override
-  ConsumerState<TerminalCard> createState() => _TerminalCardState();
+  State<TerminalCard> createState() => _TerminalCardState();
 }
 
-class _TerminalCardState extends ConsumerState<TerminalCard> {
+class _TerminalCardState extends State<TerminalCard> {
   String? _filter;
 
   @override
@@ -632,18 +352,16 @@ class _TerminalCardState extends ConsumerState<TerminalCard> {
               ),
             Expanded(
               // Lines scrolled up melt into the title row instead of being cut.
-              child: (!kIsWeb && ref.watch(operatingSystemProvider) == 'android')
-                  ? LogView(lines: lines, emptyText: emptyText, terminal: true, filter: query)
-                  : ShaderMask(
-                      blendMode: BlendMode.dstIn,
-                      shaderCallback: (rect) => const LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [Color(0x00000000), Color(0xFF000000)],
-                        stops: [0, 0.12],
-                      ).createShader(rect),
-                      child: LogView(lines: lines, emptyText: emptyText, terminal: true, filter: query),
-                    ),
+              child: ShaderMask(
+                blendMode: BlendMode.dstIn,
+                shaderCallback: (rect) => const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Color(0x00000000), Color(0xFF000000)],
+                  stops: [0, 0.12],
+                ).createShader(rect),
+                child: LogView(lines: lines, emptyText: emptyText, terminal: true, filter: query),
+              ),
             ),
           ],
         ),

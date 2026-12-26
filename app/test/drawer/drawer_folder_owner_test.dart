@@ -98,6 +98,7 @@ Future<void> _switchB(WidgetTester tester, ProviderContainer container, DrawerVi
 Future<void> _openFolderActions(WidgetTester tester) async {
   await tester.longPress(find.widgetWithText(DrawerFolderHeader, 'A folder'));
   await _settle(tester);
+  expect(find.byType(AndroidView), findsNothing);
   expect(find.text('删除文件夹'), findsOneWidget);
 }
 
