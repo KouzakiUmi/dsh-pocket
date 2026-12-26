@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -23,6 +24,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGutter
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
 import io.github.kouzakiumi.dsh_pocket.core.protocol.Workspace
 import io.github.kouzakiumi.dsh_pocket.core.protocol.isAbsoluteHostDirectory
 import java.util.Locale
@@ -42,13 +44,17 @@ sealed interface WorkspaceEdit {
 }
 
 private const val NAME_LIMIT = 80
+private const val GROUP_LIMIT = 24
+private class GroupChoice(val row: Workspace, val previous: String?)
 
 /** Like Flutter TextField.maxLength, count user-perceived characters, including combined emoji. */
-fun workspaceNameFits(title: String): Boolean {
-    if (title.length <= NAME_LIMIT) return true
+fun workspaceNameFits(title: String): Boolean = fitsLimit(title, NAME_LIMIT)
+
+private fun fitsLimit(title: String, limit: Int): Boolean {
+    if (title.length <= limit) return true
     val characters = BreakIterator.getCharacterInstance(Locale.ROOT)
     characters.setText(title)
-    return characters.next(NAME_LIMIT + 1) == BreakIterator.DONE
+    return characters.next(limit + 1) == BreakIterator.DONE
 }
 
 private fun Workspace.label(strings: L10n): String = when (val name = title.trim()) {
@@ -78,16 +84,25 @@ fun WorkspaceManager(
     onDismiss: () -> Unit,
     onBrowse: () -> Unit,
     onEdit: suspend (WorkspaceEdit) -> String?,
+    prefs: WorkspacePrefs = WorkspacePrefs(),
+    onPinWorkspace: ((Workspace, Boolean) -> Unit)? = null,
+    onGroupWorkspace: ((Workspace, String?) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val currentRows by rememberUpdatedState(workspaces)
+    val currentPrefs by rememberUpdatedState(prefs)
+    val pin by rememberUpdatedState(onPinWorkspace)
+    val assign by rememberUpdatedState(onGroupWorkspace)
     val available by rememberUpdatedState(enabled)
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var editor by remember { mutableStateOf<WorkspaceEdit?>(null) }
+    var grouping by remember { mutableStateOf<GroupChoice?>(null) }
+
+    fun active(row: Workspace): Boolean = scope.isActive && available && !busy && editor == null && row in currentRows
 
     fun submit(edit: WorkspaceEdit, from: WorkspaceEdit?) {
-        if (!scope.isActive || !available || busy || editor !== from || !edit.currentIn(currentRows)) return
+        if (!scope.isActive || !available || busy || grouping != null || editor !== from || !edit.currentIn(currentRows)) return
         if (edit is WorkspaceEdit.Move && currentRows != workspaces) return
         busy = true
         error = null
@@ -110,14 +125,15 @@ fun WorkspaceManager(
     fun begin(edit: WorkspaceEdit) {
         if (edit is WorkspaceEdit.Move) {
             submit(edit, null)
-        } else if (scope.isActive && available && !busy && editor == null && edit.currentIn(currentRows)) {
+        } else if (scope.isActive && available && !busy && grouping == null && editor == null && edit.currentIn(currentRows)) {
             error = null
             editor = edit
         }
     }
 
     val pending = editor
-    val canEdit = enabled && !busy && pending == null
+    val choice = grouping
+    val canEdit = enabled && !busy && pending == null && choice == null
     DshBottomSheet(onDismissRequest = onDismiss, modifier = Modifier.testTag("workspace-manager")) {
         Row(
             Modifier.fillMaxWidth().padding(start = DshSheetGutter, end = DshSpace.sm),
@@ -157,7 +173,59 @@ fun WorkspaceManager(
             }
             itemsIndexed(workspaces, key = { _, row -> row.workspaceId }) { index, row ->
                 WorkspaceRow(row, strings, canEdit, index > 0, index < workspaces.lastIndex, ::begin)
+                if (onPinWorkspace != null || onGroupWorkspace != null) key(row) {
+                    val id = row.workspaceId
+                    val rowScope = rememberCoroutineScope()
+                    val pinned = id in prefs.pinned
+                    val group = prefs.groups[id]
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        if (onPinWorkspace != null) key(pinned) {
+                            TextButton(
+                                onClick = {
+                                    if (rowScope.isActive && active(row) && grouping == null &&
+                                        (id in currentPrefs.pinned) == pinned
+                                    ) {
+                                        pin?.invoke(row, !pinned)
+                                    }
+                                },
+                                enabled = canEdit,
+                                modifier = Modifier.weight(1f, fill = false)
+                                    .testTag(if (pinned) "workspace-unpin-$id" else "workspace-pin-$id"),
+                            ) { Text(if (pinned) strings.remoteWorkspaceUnpin else strings.commonPin) }
+                        }
+                        if (onGroupWorkspace != null) TextButton(
+                            onClick = {
+                                if (rowScope.isActive && active(row) && grouping == null && currentPrefs.groups[id] == group) {
+                                    grouping = GroupChoice(row, group)
+                                }
+                            },
+                            enabled = canEdit,
+                            modifier = Modifier.weight(1f, fill = false).testTag("workspace-group-$id"),
+                        ) { Text(group ?: strings.remoteWorkspaceGroup, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    }
+                }
             }
+        }
+    }
+
+    if (choice != null) {
+        val row = choice.row
+        if (onGroupWorkspace == null || !enabled || row !in workspaces || prefs.groups[row.workspaceId] != choice.previous) {
+            LaunchedEffect(choice) { if (grouping === choice) grouping = null }
+        } else key(choice) {
+            val names = remember(workspaces, prefs.groups) {
+                workspaces.mapNotNull { prefs.groups[it.workspaceId] }.distinct()
+            }
+            WorkspaceGroupDialog(
+                strings, choice.previous, names,
+                onCancel = { if (grouping === choice) grouping = null },
+                onPick = { group ->
+                    if (active(row) && grouping === choice && currentPrefs.groups[row.workspaceId] == choice.previous) {
+                        grouping = null
+                        assign?.invoke(row, group)
+                    }
+                },
+            )
         }
     }
 
@@ -182,6 +250,58 @@ fun WorkspaceManager(
             )
         }
     }
+}
+
+@Composable
+private fun WorkspaceGroupDialog(
+    strings: L10n,
+    current: String?,
+    names: List<String>,
+    onCancel: () -> Unit,
+    onPick: (String?) -> Unit,
+) {
+    var text by remember { mutableStateOf("") }
+    val name = text.trim()
+    val fits = fitsLimit(name, GROUP_LIMIT)
+    val canCreate = name.isNotEmpty() && fits && name !in names
+    val currentNames by rememberUpdatedState(names)
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text(strings.remoteWorkspaceGroup) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(
+                    value = text, onValueChange = { text = it },
+                    modifier = Modifier.fillMaxWidth().testTag("workspace-group-name"),
+                    label = { Text(strings.remoteWorkspaceGroupName) },
+                    singleLine = true, isError = !fits,
+                )
+                if (!fits) Text(strings.engineFieldMaxCharacters(GROUP_LIMIT.toLong()), color = MaterialTheme.colorScheme.error)
+                TextButton(
+                    onClick = { onPick(null) },
+                    modifier = Modifier.testTag("workspace-ungroup").semantics { selected = current == null },
+                ) { Text(strings.remoteWorkspaceUngrouped) }
+                for ((index, group) in names.withIndex()) {
+                    TextButton(
+                        onClick = { if (currentNames.getOrNull(index) == group) onPick(group) },
+                        modifier = Modifier.testTag("workspace-group-choice-$index").semantics { selected = group == current },
+                    ) { Text(group) }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { if (canCreate && name == text.trim() && name !in currentNames) onPick(name) },
+                enabled = canCreate,
+                modifier = Modifier.testTag("workspace-confirm-group"),
+            ) { Text(strings.remoteWorkspaceNewGroup) }
+        },
+        dismissButton = {
+            TextButton(onClick = onCancel, modifier = Modifier.testTag("workspace-cancel-group")) {
+                Text(strings.commonCancel)
+            }
+        },
+    )
 }
 
 @Composable

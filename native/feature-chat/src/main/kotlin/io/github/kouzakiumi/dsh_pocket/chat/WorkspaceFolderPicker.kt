@@ -17,11 +17,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DirectoryLevel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DirectoryPicker
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHttpException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.isAbsoluteHostDirectory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
@@ -38,6 +40,7 @@ fun WorkspaceFolderPicker(
     onDismiss: () -> Unit,
     onPick: suspend (String) -> String?,
     onAuthRequired: () -> Unit,
+    recent: List<String> = emptyList(),
 ) {
     key(carrier) {
         val picker = remember { DirectoryPicker(carrier) }
@@ -123,7 +126,11 @@ fun WorkspaceFolderPicker(
                     }
                     if (visible != null) {
                         key(page) {
-                            FolderList(visible, strings, !saving, ::browse, Modifier.weight(1f))
+                            FolderList(
+                                visible, strings, !saving,
+                                if (page.path == null) recent else emptyList(),
+                                ::browse, Modifier.weight(1f),
+                            )
                         }
                     } else if (error == null) {
                         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -157,6 +164,7 @@ private fun FolderList(
     level: DirectoryLevel,
     strings: L10n,
     enabled: Boolean,
+    recent: List<String>,
     browse: (String?) -> Unit,
     modifier: Modifier,
 ) {
@@ -165,6 +173,11 @@ private fun FolderList(
     val rows = remember(level, showHidden) {
         if (showHidden) level.entries else level.entries.filterNot { it.hidden }
     }
+    val shortcuts = remember(level, recent) {
+        recent.asSequence().filter { it != level.path && isAbsoluteHostDirectory(it) }
+            .distinct().take(WorkspacePrefs.MAX_RECENT).toList()
+    }
+    val currentShortcuts by rememberUpdatedState(shortcuts)
     LazyColumn(modifier.fillMaxWidth()) {
         item {
             Text(level.path, Modifier.padding(vertical = 8.dp).testTag("folder-path"),
@@ -178,6 +191,19 @@ private fun FolderList(
                         modifier = Modifier.testTag("folder-ancestor-" + crumb.name)) { Text(crumb.name) }
                 }
             }
+        }
+        if (shortcuts.isNotEmpty()) item {
+            Text(strings.remoteDirectoryRecent, style = MaterialTheme.typography.labelMedium)
+            for ((index, path) in shortcuts.withIndex()) key(path) {
+                TextButton(
+                    onClick = { if (currentShortcuts.getOrNull(index) == path) browse(path) },
+                    enabled = enabled,
+                    modifier = Modifier.fillMaxWidth().testTag("folder-recent-$index"),
+                ) { Text(path, Modifier.fillMaxWidth(), maxLines = 2, overflow = TextOverflow.Ellipsis) }
+            }
+            HorizontalDivider()
+        }
+        item {
             if (hidden > 0) {
                 TextButton(onClick = { showHidden = !showHidden }, enabled = enabled,
                     modifier = Modifier.testTag("folder-hidden")) {

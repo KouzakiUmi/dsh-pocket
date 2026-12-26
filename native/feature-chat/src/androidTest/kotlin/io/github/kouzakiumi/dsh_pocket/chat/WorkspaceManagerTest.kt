@@ -8,6 +8,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
 import io.github.kouzakiumi.dsh_pocket.core.protocol.Workspace
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
@@ -44,6 +45,78 @@ class WorkspaceManagerTest {
 
     private fun clickLater(tag: String) =
         checkNotNull(node(tag).fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+
+    @Test fun localWorkspacePinsAndGroupsNeverIssueHostEditsOrChangeMoveAnchors() {
+        var prefs by mutableStateOf(WorkspacePrefs(groups = mapOf("b" to "Work", "missing" to "Gone")))
+        val changes = mutableListOf<String>()
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                WorkspaceManager(
+                    rows, strings, enabled, {}, {}, onEdit = { edits.add(it); null },
+                    prefs = prefs,
+                    onPinWorkspace = { row, pinned ->
+                        changes += "pin:${row.workspaceId}:$pinned"
+                        prefs = prefs.setPinned(row.workspaceId, pinned)
+                    },
+                    onGroupWorkspace = { row, group ->
+                        changes += "group:${row.workspaceId}:$group"
+                        prefs = prefs.setGroup(row.workspaceId, group)
+                    },
+                )
+            }
+        }
+        node("group-a").performClick()
+        node("group-choice-0").assertTextEquals("Work")
+        node("group-choice-1").assertDoesNotExist()
+        node("group-choice-0").performClick()
+        node("group-a").assertTextEquals("Work")
+        node("pin-a").performClick()
+        node("unpin-a").performClick()
+        node("group-a").assertTextEquals("Work").performClick()
+        node("group-name").performTextReplacement(" ")
+        node("confirm-group").assertIsNotEnabled()
+        node("group-name").performTextReplacement("Work")
+        node("confirm-group").assertIsNotEnabled()
+        val name = "花".repeat(23) + "🌱"
+        node("group-name").performTextReplacement(name + "x")
+        node("confirm-group").assertIsNotEnabled()
+        node("group-name").performTextReplacement(" $name ")
+        val confirm = clickLater("confirm-group")
+        compose.runOnIdle { confirm(); confirm() }
+        node("group-a").assertTextEquals(name).performClick()
+        node("ungroup").performClick()
+        node("group-a").assertTextEquals(strings.remoteWorkspaceGroup)
+        node("list").performScrollToNode(hasTestTag("workspace-pin-b"))
+        node("pin-b").performClick()
+        node("up-b").assertIsEnabled()
+        node("down-b").assertIsNotEnabled()
+        compose.runOnIdle {
+            assertTrue(edits.isEmpty())
+            assertEquals(listOf("group:a:Work", "pin:a:true", "pin:a:false", "group:a:$name",
+                "group:a:null", "pin:b:true"), changes)
+        }
+    }
+
+    @Test fun anOldGroupConfirmationCannotAffectAnIdenticalRowAfterRemoval() {
+        val changes = mutableListOf<String?>()
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                WorkspaceManager(rows, strings, enabled, {}, {}, { null },
+                    onGroupWorkspace = { _, group -> changes += group })
+            }
+        }
+        node("group-a").performClick()
+        node("group-name").performTextInput("Personal")
+        val confirm = clickLater("confirm-group")
+        compose.runOnIdle { rows = listOf(beta) }
+        node("confirm-group").assertDoesNotExist()
+        compose.runOnIdle { rows = listOf(alpha, beta) }
+        node("group-a").performClick()
+        compose.runOnIdle { confirm() }
+        node("confirm-group").assertIsNotEnabled()
+        node("cancel-group").performClick()
+        compose.runOnIdle { assertTrue(changes.isEmpty()) }
+    }
 
     @Test fun emptyListOffersBrowseAndCorrectableManualPathWithoutReplayingFailure() {
         rows = emptyList()

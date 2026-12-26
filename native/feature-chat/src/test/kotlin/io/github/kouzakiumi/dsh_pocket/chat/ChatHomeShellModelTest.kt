@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionProjections
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.Workspace
@@ -102,6 +103,24 @@ class ChatHomeShellModelTest {
             groups(rows, workspaces = workspaces, workspaceId = "w"),
         )
         assertTrue(groups(rows, workspaces = workspaces, workspaceId = "deleted").isEmpty())
+    }
+
+    @Test fun workspaceSectionsPreserveHostOrderAndHidePinsFromTheirGroups() {
+        val rows = ('a'..'g').map { Workspace("$it", "/$it", "$it", emptyList()) }
+        val prefs = WorkspacePrefs(
+            pinned = listOf("e", "a", "e", "missing"),
+            groups = mapOf("missing" to "gone", "a" to "work", "e" to "personal", "d" to "work",
+                "b" to "study", "f" to "study"),
+        )
+        fun sections(view: WorkspacePrefs) = workspaceSections(rows, view, "pins", "other")
+            .map { it.title to it.rows.map(Workspace::workspaceId) }
+        assertEquals(
+            listOf("pins" to listOf("a", "e"), "study" to listOf("b", "f"),
+                "work" to listOf("d"), "other" to listOf("c", "g")),
+            sections(prefs),
+        )
+        assertEquals("work" to listOf("a", "d"), sections(prefs.copy(pinned = emptyList())).first())
+        assertEquals(listOf(null to rows.map(Workspace::workspaceId)), sections(WorkspacePrefs()))
     }
 
     @Test fun sidebarNeedsAWideAndTallWindow() {

@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClear
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonNewChat
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonOther
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonPin
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRetry
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRunning
@@ -43,6 +44,7 @@ data class ChatHomeLabels(
     val switchWorkspace: (name: String) -> String,
     val untitled: String,
     val pinned: String,
+    val other: String,
     val today: String,
     val yesterday: String,
     val thisWeek: String,
@@ -72,6 +74,7 @@ data class ChatHomeLabels(
             switchWorkspace = { l10n.remoteWorkspaceSwitcherSemantics(it) },
             untitled = l10n.commonUntitledChat,
             pinned = l10n.commonPin,
+            other = l10n.commonOther,
             today = l10n.stateDrawerToday,
             yesterday = l10n.commonYesterday,
             thisWeek = l10n.stateDrawerThisWeek,
