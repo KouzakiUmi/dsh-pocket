@@ -46,13 +46,12 @@ private enum class Picker { Attachments, Model, Preset, Permission, Media }
 internal fun NewChatPage(
     model: ChatHostModel, draft: NewConversation, strings: L10n, ready: Boolean, images: ChatImageInput,
     drawer: (() -> Unit)?, onFeatures: () -> Unit, hive: @Composable () -> Unit, onAgents: () -> Unit,
-    workspaceTitle: String, onWorkspace: () -> Unit, onMediaSettings: () -> Unit,
+    openCall: () -> Unit, workspaceTitle: String, onWorkspace: () -> Unit, onMediaSettings: () -> Unit,
 ) {
     val host = model.carrier ?: return
     val directory = model.chatDirectory ?: return
     val focus = remember(draft) { FocusRequester() }
     var picker by remember(draft) { mutableStateOf<Picker?>(null) }
-    var call by remember(draft) { mutableStateOf(false) }
     var slash by remember(draft) { mutableStateOf<String?>(null) }
     fun current() = model.newChat === draft && model.selection == null && model.owns(host)
     fun insert(text: String) {
@@ -72,7 +71,6 @@ internal fun NewChatPage(
         },
         onError = { if (current()) model.error = it },
     )
-    if (call) VoiceCallDialog(strings, voice, strings.commonNewChat, null) { call = false }
     // The catalogues are independent. An older host may not implement either of them.
     LaunchedEffect(draft, ready, strings) {
         if (ready) try {
@@ -96,7 +94,7 @@ internal fun NewChatPage(
                 subtitle = if (ready) strings.remoteConnected else strings.viewEmptyConnecting),
             strings, onOpenDrawer = drawer, menuTag = "open-session-list",
             headerActions = hive, modelPicker = if (enabled) chooseModel else null,
-            onCall = if (voice.showCallButton && enabled) ({ call = true }) else null,
+            onCall = if (voice.showCallButton && enabled) ({ voice.cancel(); voice.stopReading(); openCall() }) else null,
         )
         ChatWelcome(strings, ready, ::insert, Modifier.weight(1f)) {
             @Composable fun option(tag: String, icon: Int, name: String, text: String, open: () -> Unit) {

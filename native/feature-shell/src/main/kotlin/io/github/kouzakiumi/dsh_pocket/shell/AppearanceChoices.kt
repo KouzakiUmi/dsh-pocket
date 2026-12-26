@@ -56,6 +56,12 @@ internal fun AppLanguagePreference.displayName(strings: L10n): String = when (th
     AppLanguagePreference.KO -> strings.localeKo
 }
 
+internal fun accentPresets(strings: L10n) = mapOf(
+        "mist" to strings.shellAccentMist, "daiqing" to strings.shellAccentDaiqing,
+        "dusk" to strings.shellAccentDusk, "turquoise" to strings.shellAccentTurquoise,
+        "amber" to strings.shellAccentAmber, "graphite" to strings.shellAccentGraphite,
+    )
+
 @Composable
 internal fun AppearanceChoices(
     model: ShellModel, snapshot: AppearanceSnapshot, pack: ThemePack?, strings: L10n, showLanguage: Boolean = true,
@@ -81,11 +87,7 @@ internal fun AppearanceChoices(
             }.isFailure
         })
     if (pickerFailed) Text(strings.dsImportFailed)
-    val presets = mapOf(
-        "mist" to strings.shellAccentMist, "daiqing" to strings.shellAccentDaiqing,
-        "dusk" to strings.shellAccentDusk, "turquoise" to strings.shellAccentTurquoise,
-        "amber" to strings.shellAccentAmber, "graphite" to strings.shellAccentGraphite,
-    )
+    val presets = accentPresets(strings)
     if (pack == null) {
         fun AppearancePrefs.selectAccent(source: AccentSourcePreference): Boolean =
             setAccentSource(source) && (snapshot.themePackId == null || setThemePack(null))

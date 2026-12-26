@@ -1,0 +1,110 @@
+package io.github.kouzakiumi.dsh_pocket.shell
+
+import androidx.compose.runtime.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+
+/** The model, not an individual step, owns the one install/start attempt. A rotation,
+ * appearance change or permissions intent must not cancel it or initiate a second install. */
+internal class SetupRuntime(private val host: ManagedEngineHost, private val scope: CoroutineScope) {
+    var report by mutableStateOf<EngineReport?>(null)
+        private set
+    var failed by mutableStateOf(false)
+        private set
+    var active by mutableStateOf(false)
+        private set
+    private var attempted = false
+    private var generation = 0L
+
+    suspend fun watch() {
+        val refresh = Channel<Unit>(Channel.CONFLATED)
+        val stop = host.observe { refresh.trySend(Unit) }
+        try {
+            refresh.trySend(Unit)
+            for (ignored in refresh) {
+                val ticket = generation
+                val next = try {
+                    withContext(Dispatchers.IO) { host.read() }
+                } catch (c: CancellationException) { throw c }
+                catch (_: Exception) { if (!active) failed = true; continue }
+                if (ticket == generation) report = next
+            }
+        } finally {
+            stop()
+            refresh.close()
+        }
+    }
+
+    fun ensure(retry: Boolean = false, start: Boolean = true) {
+        if (active || (attempted && !retry)) return
+        attempted = true
+        active = true
+        failed = false
+        generation++
+        scope.launch {
+            try {
+                var current = withContext(Dispatchers.IO) { host.read() }
+                report = current
+                if (EngineAction.INSTALL in current.actions()) {
+                    current = withContext(Dispatchers.IO) {
+                        host.perform(EngineAction.INSTALL, current)
+                        host.read()
+                    }
+                    report = current
+                }
+                if (start && current.phase == "installed" && !current.safe && EngineAction.START in current.actions()) {
+                    current = withContext(Dispatchers.IO) {
+                        host.perform(EngineAction.START, current)
+                        host.read()
+                    }
+                    report = current
+                }
+                if (current.phase == "installing") attempted = false
+                failed = current.maintenance || current.phase in setOf("error", "notInstalled")
+            } catch (c: CancellationException) { throw c }
+            catch (_: Exception) {
+                // Another lifecycle owner may have started this exact engine in the meantime.
+                val live = withContext(Dispatchers.IO) { runCatching { host.read() }.getOrNull() }
+                report = live
+                failed = live == null || live.phase !in setOf("starting", "running", "installing")
+            } finally {
+                generation++
+                active = false
+            }
+        }
+    }
+
+    fun resumeAfterInstall() {
+        if (report?.phase == "installed" && !active && !failed && !attempted) ensure()
+    }
+}
+
+internal data class SetupFootprint(val memory: Long?, val free: Long?, val unpacked: Long?) {
+    private val required = unpacked?.let { (it * 115 + 99) / 100 }
+    val lowStorage = required != null && free != null && free < required
+    val lowMemory = memory != null && memory < 5120
+    val roundedRequired = required?.let { (it + 49) / 50 * 50 }
+    val roundedSize = unpacked?.let { (it + 25) / 50 * 50 }
+    val suggestRemote = lowMemory || lowStorage
+
+    companion object {
+        fun from(info: Map<String, Any?>): SetupFootprint {
+            fun read(section: String, key: String) = ((info[section] as? Map<*, *>)?.get(key) as? Number)?.toLong()
+            return SetupFootprint(read("device", "memoryMb"), read("device", "freeStorageMb"),
+                read("manifest", "uncompressedBytes")?.takeIf { it > 0 }?.let { (it + 524288) / 1048576 })
+        }
+    }
+}
+
+internal val EngineReport.finishedSetup: Boolean
+    get() = !maintenance && installed != null && installed == bundled && phase in setOf("installed", "starting", "running")
+
+internal fun setupStepIndex(page: LaunchPage, beside: Boolean, choosing: Boolean): Int = when {
+    page == LaunchPage.Runtime && choosing -> 1
+    !beside -> 0
+    page == LaunchPage.Slim -> 2
+    page == LaunchPage.Appearance -> 3
+    page == LaunchPage.Access -> 4
+    page == LaunchPage.Key -> 5
+    else -> 0
+}

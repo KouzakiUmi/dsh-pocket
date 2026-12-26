@@ -4,11 +4,21 @@ import re
 import unittest
 import zipfile
 
-from check_native_apk import APP, NATIVE, PACKAGE, REQUIRED_CLASSES, ROOT, verify_code, verify_launcher, verify_manifest, verify_record
+from check_native_apk import APP, NATIVE, PACKAGE, REQUIRED_CLASSES, ROOT, verify_code, verify_launcher, verify_manifest, verify_record, verify_speech_libraries
 from test_check_apk_jni import dex_fixture
 
 
 class NativeApkTest(unittest.TestCase):
+    def test_caption_binding_is_required_and_unused_wrappers_excluded(self):
+        with zipfile.ZipFile(io.BytesIO(), "w") as apk:
+            with self.assertRaises(KeyError):
+                verify_speech_libraries(apk)
+            apk.writestr("lib/arm64-v8a/libsherpa-onnx-jni.so", b"binding")
+            verify_speech_libraries(apk)
+            apk.writestr("lib/arm64-v8a/libsherpa-onnx-c-api.so", b"unused")
+            with self.assertRaisesRegex(ValueError, "Unused speech library"):
+                verify_speech_libraries(apk)
+
     def test_manifest_requires_exact_identity_sdk_levels_launcher_and_abi(self):
         version, code = re.search(r"^version: ([0-9.]+)\+(\d+)$",
                                   (ROOT / "app/pubspec.yaml").read_text(), re.M).groups()

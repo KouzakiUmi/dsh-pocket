@@ -359,7 +359,7 @@ Copyright (c) 2016 Luigi Pinca and contributors
 | ONNX Runtime（`com.microsoft.onnxruntime:onnxruntime-android`） | 1.27.0 | MIT | Copyright (c) Microsoft Corporation | 语音通话在手机上跑判停模型 |
 | Silero VAD v6.2（模型文件 `assets/speech/silero_vad.onnx`） | `be95df9` | MIT | Copyright (c) 2020-present Silero Team | 语音通话判断有没有在说话 |
 | smart-turn v3.2（模型文件 `assets/speech/smart-turn-v3.2-cpu.onnx`） | `f766f81` | BSD-2-Clause | Copyright (c) 2024–2025, Daily | 语音通话判断一句话说完没有 |
-| sherpa-onnx（pub 包 `sherpa_onnx`、`sherpa_onnx_android_*`） | 1.13.4 | Apache-2.0 | Xiaomi Corporation 与 k2-fsa 贡献者 | 手机上的流式语音识别；它带的 `libonnxruntime.so` 也是 ONNX Runtime 1.27.0，只打包一份 |
+| sherpa-onnx（k2-fsa 官方 Android AAR） | 1.13.4 | Apache-2.0 | Xiaomi Corporation 与 k2-fsa 贡献者 | 手机上的流式语音识别，JNI 与判停模型共用 ONNX Runtime 1.27.0 |
 | Streaming Zipformer 中英双语模型（不随 APK，按需下载，csukuangfj/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20） | `98590b7` | Apache-2.0 | csukuangfj；上游 pfluo/k2fsa-zipformer-chinese-english-mixed | 实时字幕；许可全文随 APK 的 `assets/licenses/streaming-asr-model-APACHE-2.0.txt` |
 | window_manager、tray_manager（pub 包，只用于 Windows 桌面版；含各自的 Windows 插件代码） | 0.5.2、0.5.3 | MIT | Copyright (c) 2022-present LiJianying | 桌面版的自绘标题栏、窗口大小与位置记忆、系统托盘；移动端构建不含 |
 | screen_retriever、menu_base（上两者的依赖） | 0.2.2、0.1.1 | MIT | Copyright (c) 2022 LiJianying | 窗口落在哪块屏幕上；托盘菜单模型 |

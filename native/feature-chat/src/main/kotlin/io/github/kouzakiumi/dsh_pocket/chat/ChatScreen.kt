@@ -151,6 +151,7 @@ data class ChatScreenCallbacks(
     val queuedPrompts: (@Composable () -> Unit)? = null,
     val workspaceCwd: String? = null,
     val onWorkspaceFile: ((String) -> Unit)? = null,
+    val showRequests: Boolean = true,
 )
 
 /** Stable test tags for Compose UI regressions. */
@@ -415,7 +416,7 @@ fun ChatScreen(
                 LaunchedEffect(draftStore, state.pendingRequests) {
                     draftStore.retainOnly(state.pendingRequests)
                 }
-                if (state.pendingRequests.isNotEmpty() || state.continuedQuestions.isNotEmpty()) {
+                if (currentCallbacks.showRequests && (state.pendingRequests.isNotEmpty() || state.continuedQuestions.isNotEmpty())) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()

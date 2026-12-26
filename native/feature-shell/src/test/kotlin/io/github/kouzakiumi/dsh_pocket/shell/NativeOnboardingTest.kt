@@ -43,4 +43,36 @@ class NativeOnboardingTest {
         assertEquals(LaunchPage.Key, seen.initialPage(current.copy(phase = "error", safe = true), false, false))
         assertEquals(LaunchPage.Home, seen.copy(keySkipped = true).initialPage(current, false, false))
     }
+
+    @Test fun originalAccessOrderAndSkippedChoicesSurvivePermissionIntents() {
+        val all = AccessWalk(AccessFeature.entries.toSet(), setOf(AccessItem.battery))
+        assertEquals(AccessItem.entries, all.items("vivo"))
+        assertEquals(all, AccessWalk.parse(all.record()))
+        assertEquals(listOf(AccessItem.notifications, AccessItem.accessibility),
+            AccessWalk(setOf(AccessFeature.phone)).items("huawei"))
+        assertEquals(listOf(AccessItem.notifications, AccessItem.battery, AccessItem.vendorBackground),
+            AccessWalk(setOf(AccessFeature.background)).items("oppo"))
+        assertEquals(null, AccessWalk.parse("[]"))
+        assertEquals(emptySet<AccessFeature>(), AccessWalk.parse("""{"features":["unknown"]}""")?.features)
+    }
+
+    @Test fun runtimeRecommendationsIncludeUnpackMarginAndRespectMemoryBoundary() {
+        fun from(free: Int) = SetupFootprint.from(mapOf(
+            "device" to mapOf("memoryMb" to 5120, "freeStorageMb" to free),
+            "manifest" to mapOf("uncompressedBytes" to 200L * 1048576)))
+        assertEquals(false, from(230).suggestRemote)
+        assertEquals(true, from(229).lowStorage)
+        assertEquals(250L, from(229).roundedRequired)
+        assertEquals(true, from(230).copy(memory = 5119).suggestRemote)
+        assertEquals(false, SetupFootprint.from(emptyMap()).suggestRemote)
+        assertEquals(false, current.copy(installed = "1").finishedSetup)
+        assertEquals(true, current.finishedSetup)
+    }
+
+    @Test fun stepsAndKeyMatchFirstRun() {
+        val pages = listOf(LaunchPage.Runtime, LaunchPage.Slim, LaunchPage.Appearance, LaunchPage.Access, LaunchPage.Key)
+        assertEquals((1..5).toList(), pages.map { setupStepIndex(it, true, true) })
+        assertEquals(0, setupStepIndex(LaunchPage.Runtime, false, false))
+        assertEquals("sk-123", normalizeSetupKey(" sk-\n 1\t23 "))
+    }
 }

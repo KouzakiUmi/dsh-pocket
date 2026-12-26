@@ -452,7 +452,7 @@ jobs:
             --tests '*RuntimeServiceRecoveryTest' --tests '*RuntimeLaunchRouteTest' \
             --tests '*LegacyDownloadsTest' --tests '*WebFilePolicyTest' \
             --tests '*AutoRestartPolicyTest' --tests '*RuntimeNetworkRestartTest' \
-            --tests '*DemandWakeLockTest' --tests '*RemoteWakeLockPolicyTest' --tests '*NetworkAccessTest' \
+            --tests '*DemandWakeLockTest' --tests '*RemoteWakeLockPolicyTest' --tests '*NetworkAccessTest' --tests '*VoiceCallServiceStateTest' \
             --tests '*ChatNotifierPolicyTest' --tests '*LiveActivityPolicyTest' --tests '*NotificationActionsTest' \
             --tests '*PersonalRootPlanTest' --tests '*RootRestartHandoffTest' --tests '*PocketGithubBridgeTest'
 

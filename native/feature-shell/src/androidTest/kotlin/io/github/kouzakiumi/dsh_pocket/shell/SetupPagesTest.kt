@@ -1,0 +1,66 @@
+package io.github.kouzakiumi.dsh_pocket.shell
+
+import androidx.compose.runtime.*
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+class SetupPagesTest {
+    @get:Rule val compose = createComposeRule()
+    private val strings = L10n.forTag("en")
+    private fun click(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
+
+    @Test fun bothNoticesAndTheOptionalSlimSelectionRequireConfirmation() {
+        var saved: Boolean? = null
+        compose.setContent {
+            var page by remember { mutableIntStateOf(0) }
+            DshTheme(darkTheme = false) {
+                when (page) {
+                    0 -> WelcomeNotice(strings, false, true) { page++ }
+                    1 -> ChannelsNotice(strings, true) { page++ }
+                    else -> OnboardingScaffold { SlimOptions(strings, true) { saved = it } }
+                }
+            }
+        }
+        for (tag in listOf("notice-Welcome", "notice-Channels", "slim-light", "slim-continue", "slim-community"))
+            click(tag)
+        compose.runOnIdle { assertNull(saved) }
+        click("slim-confirm")
+        compose.runOnIdle { assertEquals(true, saved) }
+    }
+
+    @Test fun lowMemoryOnlyRecommendsRemoteAndManualChoiceWins() {
+        val selections = mutableListOf<String>()
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                OnboardingScaffold {
+                    RuntimeChoice(strings, SetupFootprint(4000, null, null), false, true,
+                        local = { selections.add("local") }, remote = { selections.add("remote") })
+                }
+            }
+        }
+        click("runtime-continue")
+        click("runtime-option-local")
+        click("runtime-continue")
+        compose.runOnIdle { assertEquals(listOf("remote", "local"), selections) }
+    }
+
+    @Test fun keyFormRequiresExplicitSaveAndTrimsWhitespace() {
+        val events = mutableListOf<Pair<SetupConnection, String?>>()
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                OnboardingScaffold { SetupConnect(strings, false, false) { mode, value -> events.add(mode to value) } }
+            }
+        }
+        click("setup-key-open")
+        compose.onNodeWithTag("setup-key-save").assertIsNotEnabled()
+        compose.onNodeWithTag("setup-key").performScrollTo().performTextInput(" sk-1 2 ")
+        compose.runOnIdle { assertTrue(events.isEmpty()) }
+        click("setup-key-save")
+        compose.runOnIdle { assertEquals(listOf(SetupConnection.ApiKey to "sk-12"), events) }
+    }
+}

@@ -8,7 +8,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -31,7 +32,7 @@ internal enum class SetupStep(val wire: String) {
     }
 }
 
-internal enum class LaunchPage { Welcome, Channels, Runtime, Slim, Appearance, Access, Key, Finishing, Home }
+internal enum class LaunchPage { Welcome, Channels, Runtime, Remote, Slim, Appearance, Access, Key, Finishing, Home }
 
 internal data class FirstRun(
     val welcomeSeen: Boolean = false,
@@ -120,47 +121,91 @@ internal class OnboardingPrefs(private val store: PrefsStore) {
     }
 }
 
+
 @Composable
 internal fun BeforeLocalLogin(
-    strings: L10n, model: ChatHostModel, onSimple: (Boolean) -> Unit, onOpen: (ShellPage) -> Unit,
+    strings: L10n, model: ChatHostModel, shell: ShellModel, config: ShellConfiguration,
+    onSimple: (Boolean) -> Unit, onOpen: (ShellPage) -> Unit,
     login: @Composable (page: LaunchPage, remote: String?, refresh: () -> Unit, skipKey: () -> Unit) -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
     val prefs = remember(context) { OnboardingPrefs(FlutterSharedPrefsStore(context)) }
     val scope = rememberCoroutineScope()
+    val runtime = model.engine?.let { model.setupRuntime }
     var page by remember { mutableStateOf<LaunchPage?>(null) }
+    var remote by remember { mutableStateOf<String?>(null) }
+    var beside by remember { mutableStateOf(false) }
+    var choosing by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
-    var linkFailed by remember { mutableStateOf(false) }
-    var remote by remember { mutableStateOf<String?>(null) }
-    fun advance(current: LaunchPage?, skipKey: Boolean = false) {
-        if (busy || page != current) return
+    var target by rememberSaveable { mutableStateOf<SetupConnection?>(null) }
+    var requested by remember { mutableStateOf(false) }
+    val options = config.options
+    if (runtime != null) LifecycleStartEffect(runtime) {
+        val observer = scope.launch { runtime.watch() }
+        onStopOrDispose { observer.cancel() }
+    }
+    val report = runtime?.report
+    val footprint by produceState<SetupFootprint?>(null, page == LaunchPage.Runtime || page == LaunchPage.Appearance) {
+        if (page == LaunchPage.Runtime || page == LaunchPage.Appearance) {
+            value = withContext(Dispatchers.IO) {
+                runCatching { shell.device?.diagnostics()?.let { SetupFootprint.from(it.info) } }.getOrNull()
+            }
+        }
+    }
+
+    fun advance(from: LaunchPage?, choice: SetupConnection? = null, secret: String? = null) {
+        if (page != from || busy) return
         busy = true
         failed = false
         scope.launch {
             try {
-                val (next, previous) = withContext(Dispatchers.IO) {
-                    when (current) {
-                        LaunchPage.Welcome, LaunchPage.Channels -> check(prefs.acknowledge(current))
+                val (state, snapshot, connected) = withContext(Dispatchers.IO) {
+                    when (from) {
+                        LaunchPage.Welcome, LaunchPage.Channels -> check(prefs.acknowledge(from))
+                        LaunchPage.Runtime -> if (choosing) model.beginSetup(true)
                         LaunchPage.Slim -> check(prefs.saveStep(SetupStep.Appearance))
                         LaunchPage.Appearance -> check(prefs.saveStep(SetupStep.Access))
                         LaunchPage.Access -> check(prefs.saveStep(SetupStep.Connect))
-                        LaunchPage.Key -> if (skipKey) check(prefs.skipKey(true))
+                        LaunchPage.Key -> when (choice) {
+                            SetupConnection.Skip -> check(prefs.skipKey(true))
+                            SetupConnection.ApiKey -> {
+                                val key = checkNotNull(secret).also { require(it.isNotBlank()) }
+                                val storage = FlutterSecureSecretStore(context)
+                                storage.write("deepseek_api_key", key)
+                                check(storage.read("deepseek_api_key") == key)
+                            }
+                            else -> Unit
+                        }
                         else -> Unit
                     }
-                    val state = prefs.read()
-                    val engine = model.engine ?: return@withContext (state.beforeLogin() to null)
-                    val report = engine.read()
-                    val stored = if (model.firstLogin) prefs.previousRemote() else null
-                    val access = state.keySkipped || FlutterSecureSecretStore(context).hasModelCredential()
-                    val target = state.initialPage(report, access, model.workOnly)
-                    if (target == LaunchPage.Home && state.step != null) check(prefs.saveStep(null))
-                    target to stored
+                    val updated = prefs.read()
+                    val fresh = model.engine?.read()
+                    val hasAccess = fresh != null && (updated.keySkipped || FlutterSecureSecretStore(context).hasModelCredential())
+                    Triple(updated, fresh, hasAccess)
+                }
+                if (runtime == null || snapshot == null) {
+                    page = state.beforeLogin()
+                    return@launch
+                }
+                val next = state.initialPage(snapshot, connected, model.workOnly)
+                val asks = next == LaunchPage.Runtime && snapshot.installed == null && snapshot.phase != "installing"
+                val besideNow = state.step != null && !state.localDeclined &&
+                    (snapshot.installed == null || snapshot.installed == snapshot.bundled)
+                val previous = withContext(Dispatchers.IO) {
+                    if (next == LaunchPage.Home && state.step != null) check(prefs.saveStep(null))
+                    if (model.firstLogin && next == LaunchPage.Home) prefs.previousRemote() else null
                 }
                 remote = previous
+                choosing = asks
+                beside = besideNow
                 page = next
-            } catch (cancelled: CancellationException) {
-                throw cancelled
+                if (besideNow || (next == LaunchPage.Runtime && !asks)) {
+                    if (snapshot.phase != "installing" && !snapshot.safe && !state.localDeclined)
+                        runtime.ensure(start = besideNow || options.autoStart)
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
             } catch (_: Exception) {
                 failed = true
             } finally {
@@ -168,75 +213,117 @@ internal fun BeforeLocalLogin(
             }
         }
     }
-    LaunchedEffect(prefs) { advance(null) }
+    LaunchedEffect(model) { advance(null) }
     val current = page
-    if (!failed && current != null && current in listOf(
-        LaunchPage.Home, LaunchPage.Runtime, LaunchPage.Finishing, LaunchPage.Key,
-    )) {
-        login(current, remote, { advance(current) }, { advance(current, skipKey = true) })
+    if (current == null || (failed && current != LaunchPage.Key)) {
+        OnboardingScaffold {
+            if (failed) {
+                Text(strings.commonFailed, color = MaterialTheme.colorScheme.error)
+                SetupButton(strings.commonRetry, "notice-retry", !busy) { advance(current) }
+            } else CircularProgressIndicator()
+        }
         return
     }
-    val uri = LocalUriHandler.current
-    Column(
-        Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-    ) {
-        if (current == LaunchPage.Slim) {
-            Text(strings.slimStepTitle, style = MaterialTheme.typography.headlineMedium)
-            Text(strings.slimStepMessage)
-            Button(onClick = { onSimple(true); advance(current) }, enabled = !busy) { Text(strings.slimTitle) }
-        } else if (current == LaunchPage.Appearance || current == LaunchPage.Access) {
-            val appearance = current == LaunchPage.Appearance
-            Text(if (appearance) strings.setupAppearanceTitle else strings.accessPageTitle,
-                style = MaterialTheme.typography.headlineMedium)
-            if (appearance) Text(strings.setupAppearanceMessage)
-            OutlinedButton(onClick = { onOpen(if (appearance) ShellPage.Appearance else ShellPage.SystemAccess) },
-                enabled = !busy) { Text(if (appearance) strings.hubSettingsAppearance else strings.accessPageTitle) }
-        } else if (current == LaunchPage.Welcome) {
-            Text("DSH Pocket", style = MaterialTheme.typography.titleLarge)
-            Text(strings.shellWelcomeMessage, style = MaterialTheme.typography.headlineMedium,
-                textAlign = TextAlign.Center)
-            Text(strings.stateAppDisclaimer, style = MaterialTheme.typography.bodyMedium)
-        } else if (current == LaunchPage.Channels) {
-            Text(strings.shellOfficialChannelsTitle, style = MaterialTheme.typography.headlineMedium)
-            Text(strings.shellOfficialChannelsMessage)
-            val links = listOf(
-                strings.shellOfficialGithubRepo to "github.com/KouzakiUmi/dsh-pocket",
-                strings.shellOfficialWebsite to "github.com/KouzakiUmi/dsh-pocket/releases/latest",
-                strings.hubAboutGithub to "github.com/KouzakiUmi",
-                strings.hubAboutBilibili to "space.bilibili.com/3044708",
-                strings.hubAboutUpstreamRepo to "github.com/ccch1mneyyy/dsh-go",
-                strings.hubAboutPersonalSite to "chimneys.ai",
-            )
-            for ((title, address) in links) {
-                TextButton(onClick = {
-                    linkFailed = runCatching { uri.openUri("https://" + address) }.isFailure
-                }, modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.fillMaxWidth()) {
-                        Text(title)
-                        Text(address, style = MaterialTheme.typography.bodySmall)
+    if (current == LaunchPage.Home || current == LaunchPage.Remote) {
+        login(current, remote, { advance(current) }, { advance(current, SetupConnection.Skip) })
+        return
+    }
+    val enabled = !busy
+    if (current == LaunchPage.Welcome) {
+        WelcomeNotice(strings, options.animations && !options.lightweight, enabled) { advance(current) }
+        return
+    }
+    if (current == LaunchPage.Channels) {
+        ChannelsNotice(strings, enabled) { advance(current) }
+        return
+    }
+    if (runtime == null) return
+    val issue = runtime.failed || (!runtime.active && (report?.maintenance == true || report?.phase == "error"))
+    val done = report?.finishedSetup == true
+    val waiting = current == LaunchPage.Finishing || current == LaunchPage.Runtime && !choosing
+    LaunchedEffect(report, waiting, enabled, runtime.active, issue, target, requested, model.connecting) {
+        if (busy || issue) return@LaunchedEffect
+        if (beside && done) runtime.resumeAfterInstall()
+        if (waiting && done && !runtime.active) advance(current)
+        val pending = target
+        if (current == LaunchPage.Key && pending != null && report?.phase == "running" &&
+            !model.connecting && !requested) {
+            requested = true
+            model.connectManaged(configure = pending == SetupConnection.Provider, account = pending == SetupConnection.Account)
+        }
+    }
+    fun chooseRemote() {
+        model.askRemoteSlim = choosing && !model.workOnly
+        target = null
+        page = LaunchPage.Remote
+    }
+    fun retry() {
+        requested = false
+        runtime.ensure(retry = true)
+    }
+    val capsule: (@Composable () -> Unit)? = if (!beside || waiting) null else ({
+        Surface(Modifier.padding(horizontal = 24.dp, vertical = 12.dp).testTag("setup-capsule"),
+            shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+            Row(Modifier.padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (!done && !issue) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                Text(when {
+                    issue -> strings.setupCapsuleFailed
+                    done -> strings.setupCapsuleReady
+                    else -> strings.setupCapsulePreparing
+                }, Modifier.padding(horizontal = 8.dp))
+                if (issue) {
+                    TextButton(onClick = ::retry) { Text(strings.commonRetry) }
+                    TextButton(onClick = ::chooseRemote) { Text(strings.commonRemoteHost) }
+                }
+            }
+        }
+    })
+    key(current) {
+        OnboardingScaffold(setupStepIndex(current, beside, choosing), capsule = capsule) {
+            when {
+                current == LaunchPage.Runtime && choosing -> RuntimeChoice(strings, footprint, options.lightweight,
+                    enabled, local = { advance(current) }, remote = ::chooseRemote)
+                waiting -> {
+                    val updating = report?.installed != null && !done
+                    SetupHeader(0xe085, when {
+                        issue -> strings.shellRuntimeIncomplete
+                        updating -> strings.shellRuntimeUpdating
+                        else -> strings.shellRuntimePreparing
+                    }, if (updating) strings.shellRuntimeFilesKept else strings.shellRuntimeFirstSetup)
+                    if (!issue) LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 16.dp))
+                    else {
+                        SetupButton(strings.commonRetry, "setup-retry", !runtime.active, ::retry)
+                        TextButton(onClick = ::chooseRemote) { Text(strings.commonRemoteHost) }
+                        TextButton(onClick = { onOpen(ShellPage.Diagnostics) }) { Text(strings.phoneEngineDiagnostics) }
+                    }
+                }
+                current == LaunchPage.Slim -> SlimOptions(strings, enabled) { onSimple(it); advance(current) }
+                current == LaunchPage.Appearance -> SetupAppearance(strings, shell, config, footprint?.lowMemory == true) {
+                    advance(current)
+                }
+                current == LaunchPage.Access -> SetupAccess(strings, enabled) { advance(current) }
+                current == LaunchPage.Key && target == null -> SetupConnect(strings, busy, failed) { choice, secret ->
+                    if (choice == SetupConnection.Skip || choice == SetupConnection.ApiKey) advance(current, choice, secret)
+                    else {
+                        target = choice
+                        requested = false
+                        if (report?.phase != "installing" && !runtime.active) runtime.ensure(retry = true)
+                    }
+                }
+                current == LaunchPage.Key -> {
+                    val failure = issue || requested && model.loginFailed || report?.safe == true
+                    SetupHeader(0xe0b9, when {
+                        failure -> strings.remoteErrSignIn
+                        report?.phase == "running" -> strings.chatConnecting
+                        else -> strings.shellRuntimePreparing
+                    }, if (target == SetupConnection.Account) strings.setupAwaitSignIn else strings.setupWaitingBody)
+                    if (!failure) CircularProgressIndicator()
+                    else SetupButton(strings.commonRetry, "setup-retry", !runtime.active && !model.connecting, ::retry)
+                    TextButton(onClick = { target = null; requested = false }, enabled = !model.connecting) {
+                        Text(strings.commonCancel)
                     }
                 }
             }
-            if (linkFailed) Text(strings.commonFailed, color = MaterialTheme.colorScheme.error)
-        }
-        if (busy) LinearProgressIndicator()
-        if (failed) Text(strings.commonFailed, color = MaterialTheme.colorScheme.error)
-        if (current != null || failed) Button(
-            enabled = !busy, onClick = {
-                if (current == LaunchPage.Slim) onSimple(false)
-                advance(current)
-            },
-            modifier = Modifier.fillMaxWidth().testTag("notice-" + (current?.name ?: "retry")),
-        ) {
-            Text(when {
-                failed -> strings.commonRetry
-                current == LaunchPage.Welcome -> strings.shellGetStarted
-                current == LaunchPage.Channels -> strings.shellOfficialChannelsContinue
-                current == LaunchPage.Slim -> strings.slimStepFull
-                else -> strings.commonContinue
-            })
         }
     }
 }

@@ -51,7 +51,6 @@ import io.github.kouzakiumi.dsh_pocket.settings.AgentSettings
 import io.github.kouzakiumi.dsh_pocket.settings.EngineSettings
 import io.github.kouzakiumi.dsh_pocket.settings.AccountSettings
 import io.github.kouzakiumi.dsh_pocket.settings.VoiceSettings
-import io.github.kouzakiumi.dsh_pocket.settings.VoiceCallDialog
 import io.github.kouzakiumi.dsh_pocket.settings.rememberVoiceSession
 import io.github.kouzakiumi.dsh_pocket.settings.PermissionSettings
 import io.github.kouzakiumi.dsh_pocket.settings.PresetSettings
@@ -131,7 +130,7 @@ internal fun NativeConversations(
     strings: L10n,
     publisher: ShellNotificationPublisher,
     inbox: ShellInbox,
-    options: ShellOptions,
+    options: ShellOptions, shell: ShellModel, config: ShellConfiguration,
     onVisualReplies: (Boolean) -> Unit,
     onSimple: (Boolean) -> Unit,
     onSetupPage: (ShellPage) -> Unit,
@@ -158,9 +157,9 @@ internal fun NativeConversations(
             onStopOrDispose { model.foreground(false) }
         }
         Surface(Modifier.fillMaxSize()) {
-            BeforeLocalLogin(strings, model, onSimple, onSetupPage) { setup, previous, refresh, skipKey ->
+            BeforeLocalLogin(strings, model, shell, config, onSimple, onSetupPage) { setup, previous, refresh, skipKey ->
                 val engine = model.engine
-                var remote by remember(model) { mutableStateOf(previous != null) }
+                var remote by remember(model, setup) { mutableStateOf(previous != null || setup == LaunchPage.Remote) }
                 val request = inbox.current?.takeIf { it.routed }
                 val incoming = request?.takeIf { it.entry.opensRemote() }
                 val page = (request?.entry as? ShellEntry.Page)?.page
@@ -183,6 +182,8 @@ internal fun NativeConversations(
                                 incoming?.let(model::finishEntry)
                             },
                             onBack = {
+                                model.askRemoteSlim = false
+                                if (setup == LaunchPage.Remote) refresh()
                                 remote = false
                                 model.stayOnLogin()
                                 incoming?.let(model::finishEntry)
@@ -193,6 +194,15 @@ internal fun NativeConversations(
                 else EngineStatus(engine, strings, login = model, onRemote = { model.stayOnLogin(); remote = true },
                     setup = setup, refreshSetup = refresh, skipKey = skipKey,
                     onDiagnostics = { inbox.offer(ShellEntry.Page(ShellPage.Diagnostics)) }, back = onSettings)
+            }
+        }
+        return
+    }
+    if (model.askRemoteSlim && model.remoteHost && !model.workOnly) {
+        OnboardingScaffold(step = 2, count = 2) {
+            SlimOptions(strings, true) { value ->
+                onSimple(value)
+                model.askRemoteSlim = false
             }
         }
         return
@@ -559,7 +569,8 @@ private fun HostDestinations(
         }
         composable<BotsRoute> { entry ->
             fun active() = model.owns(carrier) && nav.currentBackStackEntry === entry
-            BotPage(carrier, strings, back, ::active) {
+            BotPage(carrier, strings, back, ::active, directory = model.chatDirectory,
+                web = remember(entry) { model.pluginWeb(carrier) }, local = model.managedLocal, relay = model.relayHost) {
                 if (active()) nav.navigate(PluginSettingsPage("ds-bot"))
             }
         }
@@ -889,6 +900,9 @@ private fun ChatListContent(
         val images = rememberChatImageInput(chat?.inputKey ?: draft.key) {
             if (model.selection === chat && model.drawer === shell) model.error = strings.stateChatAttachmentInvalid
         }
+        val voiceKey = chat?.inputKey ?: draft.key
+        var call by remember(voiceKey) { mutableStateOf(false) }
+        if (call) SessionVoiceCall(model, strings, voiceKey, images, reducedMotion) { call = false }
         val hostLabel = when (model.hostKind) {
             "computer" -> strings.remotePairComputer
             "relay" -> strings.remotePathRelay
@@ -1099,6 +1113,7 @@ private fun ChatListContent(
                                 }
                             }
                             NewChatPage(model, draft, strings, drawerStatus == ChatHomeStatus.Ready, images,
+                                openCall = { call = true },
                                 drawer = if (shell.sidebarPersistent) null else drawer,
                                 onFeatures = ::showFeatures,
                                 hive = { HiveHeaderButton(model, null, strings) { visit(RoomsRoute(it)) } },
@@ -1111,6 +1126,7 @@ private fun ChatListContent(
                         } else {
                             ActiveChat(model, chat, strings, if (shell.sidebarPersistent) null else drawer, inbox,
                                 images = images, timeline = timeline, reducedMotion = reducedMotion,
+                                openCall = { call = true }, callOpen = call,
                                 openDetails = { if (beside) closePanels() else showDetails(DetailTab.Trajectory) },
                                 headerActions = {
                                     SessionHeaderAgents(model, chat, strings,
@@ -1337,6 +1353,7 @@ private fun chatLinkHandler(
 private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                        drawer: (() -> Unit)?, inbox: ShellInbox, previewFile: (String?, String) -> Unit,
                        images: ChatImageInput, timeline: ChatTimelineState, reducedMotion: Boolean,
+                       openCall: () -> Unit, callOpen: Boolean,
                        openDetails: () -> Unit, headerActions: @Composable () -> Unit, onTrajectory: () -> Unit,
                        openFeatures: () -> Unit, openTerminal: () -> Unit, openExport: () -> Unit, create: (() -> Unit)?) {
     val frame by key(chat) { chat.session.state.collectAsStateWithLifecycle() }
@@ -1361,7 +1378,6 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         },
         onError = { if (chat === model.selection && model.owns(host)) model.error = it },
     )
-    var call by remember(voice) { mutableStateOf(false) }
     var reading by remember(voice) { mutableStateOf<String?>(null) }
     val dictation = ChatComposerVoice(
         ComposerVoiceState.valueOf(voice.phase.name), voice::start, voice::release, voice::stop, voice::cancel,
@@ -1390,16 +1406,9 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     }
     LaunchedEffect(voice, manualRequests.isNotEmpty()) {
         if (manualRequests.isNotEmpty()) {
-            call = false
             voice.cancel()
             voice.stopReading()
         }
-    }
-    if (call) {
-        val reply = frame.items.asReversed().firstOrNull {
-            it is AssistantChatItem && !it.streaming && it.text.isNotBlank()
-        } as? AssistantChatItem
-        VoiceCallDialog(strings, voice, frame.title.orEmpty(), reply?.text) { call = false }
     }
     LaunchedEffect(chat, actions, requests, chat.grant) {
         if (actions != null) model.approveGranted(chat, actions, requests, strings.stateChatAutoApproveFailed)
@@ -1490,12 +1499,13 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     }
     val workspaceCwd = frame.cwd
     ChatScreen(state, strings, ChatScreenCallbacks(
+        showRequests = !callOpen,
         loadImage = imageLoader,
         workspaceCwd = workspaceCwd,
         onWorkspaceFile = { path -> previewFile(workspaceCwd, path) },
         voice = dictation,
         onOpenDetails = openDetails, headerActions = headerActions,
-        onCall = if (voice.showCallButton && manualRequests.isEmpty() && actions != null) ({ call = true }) else null,
+        onCall = if (voice.showCallButton && manualRequests.isEmpty() && actions != null) ({ voice.cancel(); voice.stopReading(); openCall() }) else null,
         modelPicker = {
             ModelPickerButton(currentModel?.model ?: strings.activityModel, actions != null && !chat.busy) {
                 chooseModel = true

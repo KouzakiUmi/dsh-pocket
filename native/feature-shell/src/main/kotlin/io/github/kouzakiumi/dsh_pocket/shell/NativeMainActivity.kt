@@ -437,7 +437,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                     if (standalone) CompositionLocalProvider(LocalChatPreferences provides options.chat) {
                         NativeConversations(
                             strings, checkNotNull(model.sessionPublisher), model.inbox,
-                            options = options,
+                            options = options, shell = model, config = config,
                             onVisualReplies = { value -> model.change { set(SwitchKey.VisualReplies, value) } },
                             onSimple = { value -> model.change { simple(value) } },
                             onSetupPage = ::openPage,

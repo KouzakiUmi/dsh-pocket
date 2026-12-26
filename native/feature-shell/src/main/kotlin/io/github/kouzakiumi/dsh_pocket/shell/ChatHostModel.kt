@@ -35,6 +35,7 @@ interface StandaloneChatHost {
     fun saveLegacyDownload(input: java.io.InputStream, directory: java.io.File, name: String): java.io.File =
         throw UnsupportedOperationException("Legacy downloads unavailable")
     val managedEngine: ManagedEngineHost? get() = null
+    val setupAccess: SetupAccessHost? get() = null
     val deviceSettings: DeviceSettingsHost? get() = null
     val launcherIcons: LauncherIconHost? get() = null
     fun phoneSettings(): PhoneSettingsHost? = null
@@ -244,10 +245,13 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun connectManaged(configure: Boolean = false) = signIn(0, "", checkNotNull(engine), configure)
+    val setupRuntime by lazy { SetupRuntime(checkNotNull(engine), viewModelScope) }
+    var askRemoteSlim by mutableStateOf(false)
+    fun connectManaged(configure: Boolean = false, account: Boolean = false) =
+        signIn(0, "", checkNotNull(engine), configure, account)
 
-    private fun signIn(manualPort: Int, token: String, owner: ManagedEngineHost?, configure: Boolean = false) {
-        beginLogin(owner, configure = configure) {
+    private fun signIn(manualPort: Int, token: String, owner: ManagedEngineHost?, configure: Boolean = false, account: Boolean = false) {
+        beginLogin(owner, configure = configure, account = account) {
             val run = if (owner == null) null else withContext(Dispatchers.IO) { checkNotNull(owner.currentRun()) }
             val port = run?.port ?: manualPort
             val cookie = withContext(Dispatchers.IO) { run?.signIn() ?: loginLocalEngine(port, token) }
@@ -277,7 +281,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun beginLogin(
-        owner: ManagedEngineHost?, previous: Host? = null, configure: Boolean = false,
+        owner: ManagedEngineHost?, previous: Host? = null, configure: Boolean = false, account: Boolean = false,
         acquire: suspend () -> ChatConnection,
     ): Boolean {
         if (host !== previous || (previous == null && !visible) || connecting || !viewModelScope.isActive) return false
@@ -320,8 +324,8 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                         }
                     }
                 }
-                if (configure && owner != null && inbox?.current == null)
-                    inbox?.offer(ShellEntry.Page(ShellPage.Providers))
+                if ((configure || account) && owner != null && inbox?.current == null)
+                    inbox?.offer(ShellEntry.Page(if (account) ShellPage.Account else ShellPage.Providers))
                 emitNotifications(notifications.onHostChanged(connectedHost.key))
                 connection.lost?.let { lost ->
                     monitor = viewModelScope.launch {
@@ -603,13 +607,27 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
 
     fun submitFirst(draft: NewConversation, images: ChatImageInput, strings: L10n) {
         val source = directoryHost ?: return
-        val actions = workspaceActions ?: return
+        if (draft.busy || source.firstSend?.isActive == true) return
+        source.firstSend = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            firstConversation(draft, images, strings, voiceOnly = false)
+        }
+    }
+
+    // Voice waits for an actual utterance. Preserve keyboard text and files for after the call.
+    suspend fun prepareVoice(draft: NewConversation, images: ChatImageInput, strings: L10n) =
+        firstConversation(draft, images, strings, voiceOnly = true)
+
+    private suspend fun firstConversation(
+        draft: NewConversation, images: ChatImageInput, strings: L10n, voiceOnly: Boolean,
+    ): Conversation? {
+        val source = directoryHost ?: return null
+        val actions = workspaceActions ?: return null
         if (source.newChat !== draft || selection != null || draft.busy || images.busy ||
-            status != ChatHomeStatus.Ready || source.firstSend?.isActive == true) return
+            status != ChatHomeStatus.Ready || (voiceOnly && source.firstSend?.isActive == true)) return null
         val submission = ChatDraftSubmission(draft.field.text.toString(), attachments = images.attachments)
-        if (submission.text.isBlank() && submission.attachments.isEmpty()) return
+        if (!voiceOnly && submission.text.isBlank() && submission.attachments.isEmpty()) return null
         val generation = draft.generation
-        generation?.problem(submission.text, images.images.size, strings)?.let { error = it; return }
+        if (!voiceOnly) generation?.problem(submission.text, images.images.size, strings)?.let { error = it; return null }
         var workspaceId = source.drawer.workspaceId
         val preset = draft.effectivePreset()
         val permission = draft.permission
@@ -622,80 +640,80 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             draft.field.text.toString() == submission.text && !images.busy && images.attachments == submission.attachments
         error = null
         draft.busy = true
-        source.firstSend = viewModelScope.launch {
-            var created: Conversation? = null
-            var failure = strings.chatCreateFailed
-            try {
-                val id = draft.allocate(workspaceId, preset, resolvedWorkspace = { workspaceId }) {
+        var created: Conversation? = null
+        var failure = strings.chatCreateFailed
+        try {
+            val id = draft.allocate(workspaceId, preset, resolvedWorkspace = { workspaceId }) {
+                check(ownsDraft())
+                createInWorkspace(workspaceId, onMissing = { missing ->
+                    source.view.state.forget(missing)
+                    syncFilter(source)
+                    workspaceId = null
+                }, stillSelected = ::ownsDraft, defaultCwd = source.connection.defaultCwd) { folder, cwd ->
                     check(ownsDraft())
-                    createInWorkspace(workspaceId, onMissing = { missing ->
-                        source.view.state.forget(missing)
-                        syncFilter(source)
-                        workspaceId = null
-                    }, stillSelected = ::ownsDraft, defaultCwd = source.connection.defaultCwd) { folder, cwd ->
-                        check(ownsDraft())
-                        source.directory.createSession(cwd = cwd, workspaceId = folder, agentPreset = preset)
-                    }.sessionId
-                }
-                ensureActive()
-                if (!ownsDraft()) return@launch
-                check(id !in workspace?.archivedIds.orEmpty() && sessions.none { it.sessionId == id && !it.blank })
-                if (permission != null) {
-                    failure = strings.viewNewChatModesFailed
-                    applyNewChatPermission(source.carrier, id, permission, ::ownsDraft)
-                }
-                if (!ownsDraft()) return@launch
-                if (model != null) {
-                    failure = strings.stateChatModelSwitchFailed
-                    source.directory.applyFirstModel(id, model, ::ownsDraft)
-                }
-                ensureActive()
-                if (!ownsDraft()) return@launch
-                failure = strings.stateChatSyncRequired
-                select(id, submission.text)
-                val chat = selection?.takeIf { it.id == id && it.hostKey == source.key } ?: return@launch
-                created = chat
-                chat.inputKey = draft.key
-                chat.chosenModel = model
-                chat.generation = generation
-                source.view.drafts.save(chat.id, submission.text, null)
-                source.view.drafts.save(NEW_DRAFT, "", null)
-                source.newChat = NewConversation()
-                refresh()
-                chat.busy = true
-                val frame = try {
-                    withTimeoutOrNull(15_000) {
-                        chat.session.state.first { it.phase != NativeChatFrame.Phase.LOADING }
-                    }
-                } finally {
-                    chat.busy = false
-                }
-                ensureActive()
-                if (!current(chat) || source !== directoryHost || chat.draft != submission.text ||
-                    images.busy || images.attachments != submission.attachments) return@launch
-                val live = checkNotNull(frame?.actions)
-                check(current(chat, live) && frame.phase == NativeChatFrame.Phase.READY && live.pending.value.isEmpty())
-                // No automatic dispatch from recomposition, restored drafts or later reconnects.
-                if (generation == null && submission.attachments.isEmpty() && submission.text.trimStart().startsWith("/")) {
-                    command(chat, live, submission, strings.chatCommandFailed)
-                } else {
-                    send(chat, live, submission, images.images, images.files, strings, generation = generation) {
-                        chat.generation = null
-                        submission.attachments.forEach { images.remove(it.id) }
-                        if (source === directoryHost && current(chat)) refresh()
-                    }
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (e: Exception) {
-                if (source === directoryHost && selection === created) {
-                    if (e is DshHttpException && e.requiresSignIn && created == null) requireDirectorySignIn()
-                    else error = failure
+                    source.directory.createSession(cwd = cwd, workspaceId = folder, agentPreset = preset)
+                }.sessionId
+            }
+            currentCoroutineContext().ensureActive()
+            if (!ownsDraft()) return null
+            check(id !in workspace?.archivedIds.orEmpty() && sessions.none { it.sessionId == id && !it.blank })
+            if (permission != null) {
+                failure = strings.viewNewChatModesFailed
+                applyNewChatPermission(source.carrier, id, permission, ::ownsDraft)
+            }
+            if (!ownsDraft()) return null
+            if (model != null) {
+                failure = strings.stateChatModelSwitchFailed
+                source.directory.applyFirstModel(id, model, ::ownsDraft)
+            }
+            currentCoroutineContext().ensureActive()
+            if (!ownsDraft()) return null
+            failure = strings.stateChatSyncRequired
+            select(id, submission.text)
+            val chat = selection?.takeIf { it.id == id && it.hostKey == source.key } ?: return null
+            created = chat
+            chat.inputKey = draft.key
+            chat.chosenModel = model
+            chat.generation = generation
+            source.view.drafts.save(chat.id, submission.text, null)
+            source.view.drafts.save(NEW_DRAFT, "", null)
+            source.newChat = NewConversation()
+            refresh()
+            chat.busy = true
+            val frame = try {
+                withTimeoutOrNull(15_000) {
+                    chat.session.state.first { it.phase != NativeChatFrame.Phase.LOADING }
                 }
             } finally {
-                draft.busy = false
+                chat.busy = false
             }
+            currentCoroutineContext().ensureActive()
+            if (!current(chat) || source !== directoryHost || chat.draft != submission.text ||
+                images.busy || images.attachments != submission.attachments) return null
+            val live = checkNotNull(frame?.actions)
+            check(current(chat, live) && frame.phase == NativeChatFrame.Phase.READY && live.pending.value.isEmpty())
+            if (voiceOnly) return chat
+            // No automatic dispatch from recomposition, restored drafts or later reconnects.
+            if (generation == null && submission.attachments.isEmpty() && submission.text.trimStart().startsWith("/")) {
+                command(chat, live, submission, strings.chatCommandFailed)
+            } else {
+                send(chat, live, submission, images.images, images.files, strings, generation = generation) {
+                    chat.generation = null
+                    submission.attachments.forEach { images.remove(it.id) }
+                    if (source === directoryHost && current(chat)) refresh()
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            if (source === directoryHost && selection === created) {
+                if (e is DshHttpException && e.requiresSignIn && created == null) requireDirectorySignIn()
+                else error = failure
+            }
+        } finally {
+            draft.busy = false
         }
+        return null
     }
 
     fun refresh() = directory { null }

@@ -18,7 +18,7 @@ NATIVE = {
     APP + path + ";" for path in (
         "MainActivity", "PocketApplication", "shell/NativeMainActivity", "shell/ChatHostModel",
         "shell/ShellShortcutActivity", "shell/ShellShortcutTileService", "shell/NativeShellBackgroundService",
-        "runtime/RuntimeController", "runtime/DshService", "runtime/RuntimeInstaller",
+        "speech/VoiceCallService", "runtime/RuntimeController", "runtime/DshService", "runtime/RuntimeInstaller",
         "files/DshDocumentsProvider", "phone/a11y/PhoneA11yService", "notify/TimerAlarm$Receiver",
         "tile/NewChatTileService", "PocketLauncherIcons", "ssh/SshConnector",
         "computer/ComputerAgentCarrier", "relay/RelayCarrier",
@@ -50,7 +50,16 @@ def verify_record(apk, name, record):
             raise ValueError("Incorrect digest: " + name)
 
 
+def verify_speech_libraries(apk):
+    if apk.getinfo(f"lib/{ABI}/libsherpa-onnx-jni.so").file_size <= 0:
+        raise ValueError("Empty sherpa-onnx JNI library")
+    for name in apk.namelist():
+        if name.endswith(("/libsherpa-onnx-c-api.so", "/libsherpa-onnx-cxx-api.so")):
+            raise ValueError("Unused speech library: " + name)
+
+
 def verify_assets(apk):
+    verify_speech_libraries(apk)
     manifest = runtime(apk)
     for kind, layer in manifest["layers"].items():
         path = "assets/runtime/" + layer["asset"]
@@ -70,6 +79,7 @@ def verify_assets(apk):
         "assets/community.json", "assets/pocket/umi.png", "assets/pocket/activity.json",
         *(f"assets/pocket/activity_{index}.png" for index in range(1, 5)),
         *("assets/agents/" + path.name for path in (ROOT / "app/assets/agents").glob("*.png")),
+        "assets/islands/island.js", "assets/islands/island.css", "assets/islands/recipes.json",
         "assets/web/dsh_web_open.js", "assets/viewer.html", "assets/viewer.js", "assets/viewer.css",
         *(AGENT_HOST + name for name in AGENT_FILES),
         *("assets/" + path.relative_to(ROOT / "app/assets").as_posix()
