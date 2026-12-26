@@ -25,7 +25,7 @@ private const val COMMUNITY = "market.community.source"
 @Composable
 internal fun PluginMarket(
     strings: L10n, state: PluginSettingsState, onBack: () -> Unit, reload: () -> Unit,
-    onSelect: (PluginChange) -> Unit,
+    linked: String?, onSelect: (PluginChange) -> Unit,
 ) = with(strings) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
@@ -63,7 +63,7 @@ internal fun PluginMarket(
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
             @Suppress("DEPRECATION")
             val version = "${info.versionName}+${info.versionCode}"
-            catalog = loadMarket(source, locale.tag, version)
+            catalog = loadMarket(if (linked == null) source else community, locale.tag, version, linked)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
@@ -73,18 +73,20 @@ internal fun PluginMarket(
 
     val installed = remember(state.bundles) { state.bundles.associateBy { it.name } }
     val count = remember(catalog) { catalog.orEmpty().count { it.webOnly } }
-    val entries = remember(catalog, query, showWeb) {
+    val entries = remember(catalog, query, showWeb, linked) {
+        if (linked != null) return@remember catalog.orEmpty().filter { it.name == linked }
         val terms = query.lowercase().trim().split(Regex("\\s+"))
         catalog.orEmpty().filter { entry -> (showWeb || !entry.webOnly) && terms.all(entry.search::contains) }
     }
     DshSettingsScaffold(
-        title = pluginsMarketTitle, onNavigateBack = onBack, backContentDescription = commonBack,
+        title = if (linked == null) pluginsMarketTitle else pluginsDetailsTitle,
+        onNavigateBack = onBack, backContentDescription = commonBack,
         actions = {
             TextButton(enabled = accepted == true, onClick = { refresh++; reload() }) { Text(pluginsRefresh) }
         },
     ) {
         if (accepted != true) return@DshSettingsScaffold
-        item {
+        if (linked == null) item {
             Column(Modifier.padding(horizontal = 16.dp)) {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(source == MarketSource.Official, { source = MarketSource.Official }, { Text(marketViewOfficial) })
@@ -115,7 +117,9 @@ internal fun PluginMarket(
         when {
             failed -> item { DshSettingsRow(pluginsMarketLoadFailed, value = commonRetry, onClick = { refresh++ }) }
             catalog == null -> item { DshSettingsRow(pluginsMarketLoading, trailing = { CircularProgressIndicator() }) }
-            entries.isEmpty() -> item { DshSettingsRow(marketNoFilteredPlugins) }
+            entries.isEmpty() -> item {
+                DshSettingsRow(if (linked == null) marketNoFilteredPlugins else marketLinkNotFound(linked))
+            }
             else -> items(entries, key = { it.name }) { entry ->
                 val prior = installed[entry.name]
                 val label = when {
@@ -128,7 +132,12 @@ internal fun PluginMarket(
                     entry.risk == "medium" -> marketRiskMedium
                     else -> entry.version
                 }
-                DshSettingsRow(
+                if (linked != null) {
+                    DshSettingsRow(entry.title, subtitle = entry.summary, value = label)
+                    DshSettingsRow(pluginsSource, subtitle = entry.target.spec)
+                    DshSettingsRow(pluginsDetailsTitle, subtitle = entry.name,
+                        enabled = !state.loading, onClick = { onSelect(PluginChange(prior, entry)) })
+                } else DshSettingsRow(
                     title = entry.title, subtitle = "${entry.name} · ${entry.summary}", value = label,
                     enabled = !state.loading, onClick = { onSelect(PluginChange(prior, entry)) },
                 )

@@ -20,6 +20,7 @@ data class IncomingShare(
     val images: List<Uri>,
     val skipped: Int,
     val files: List<Uri> = emptyList(),
+    val shareCode: Uri? = null,
 )
 
 class IncomingShareFile(val name: String, val mime: String?, val bytes: ByteArray)
@@ -38,7 +39,8 @@ object NativeShareIntake {
         readFile(AndroidShareSource(context), uri, minOf(maxBytes, 4 * 1024 * 1024), shareCode = true)
 
     internal suspend fun read(source: ShareSource, intent: Intent): IncomingShare? = withContext(Dispatchers.IO) {
-        if ((intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) ||
+        val view = intent.action == Intent.ACTION_VIEW && intent.data?.scheme == "content"
+        if ((!view && intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) ||
             intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return@withContext null
 
         // A broken Bundle may fail before even a single extra can be inspected.
@@ -52,11 +54,14 @@ object NativeShareIntake {
             val entry = if (requested) safely { source.inspect(raw, intent.type) } else null
             when {
                 entry == null -> parts.skipped++
+                entry.shareCode && parts.streams.size == 1 && parts.skipped == 0 ->
+                    return@withContext IncomingShare("", emptyList(), 0, shareCode = entry.uri)
+                entry.shareCode || view -> parts.skipped++
                 entry.isImage -> images += entry.uri
                 else -> files += entry.uri
             }
         }
-        if (parts.text.isEmpty() && images.isEmpty() && files.isEmpty() && parts.skipped == 0) null
+        if (view || (parts.text.isEmpty() && images.isEmpty() && files.isEmpty() && parts.skipped == 0)) null
         else IncomingShare(parts.text, images, parts.skipped, files)
     }
 
@@ -64,7 +69,8 @@ object NativeShareIntake {
         withContext(Dispatchers.IO) {
             if (maxBytes <= 0) return@withContext null
             safely {
-                val entry = source.inspect(uri.toString(), null, shareCode) ?: return@safely null
+                val entry = source.inspect(uri.toString(), null) ?: return@safely null
+                if (entry.shareCode != shareCode) return@safely null
                 if (entry.size != null && entry.size > maxBytes) return@safely null
                 currentCoroutineContext().ensureActive()
                 // A grant may have been revoked during the metadata query.
@@ -75,28 +81,28 @@ object NativeShareIntake {
             }
         }
 
-    private data class Entry(val uri: Uri, val name: String, val mime: String?, val size: Long?) {
+    private data class Entry(val uri: Uri, val name: String, val mime: String?, val size: Long?, val shareCode: Boolean) {
         val isImage get() = mime?.startsWith("image/") == true
     }
 
-    private fun ShareSource.inspect(raw: String, intentType: String?, shareCode: Boolean = false): Entry? {
+    private fun ShareSource.inspect(raw: String, intentType: String?): Entry? {
         // Never pass the original Parcelable's possibly inconsistent decoded fields to a provider.
         val authority = NativeShareRules.externalAuthority(raw, packageName) ?: return null
         val uri = Uri.parse(raw)
         if (uri.encodedAuthority != authority || !hasReadGrant(uri) || !isExternalProvider(authority)) return null
         val fallback = NativeShareRules.mime(intentType)
-        if (!shareCode && NativeShareRules.isShareCode(uri.lastPathSegment, fallback)) return null
         val info = describe(uri)
         if (info.size != null && info.size > NativeShareRules.MaxFileBytes) return null
         if (info.name != null && info.name.length > 4096) return null
         val type = NativeShareRules.mime(info.mime)
-        if (NativeShareRules.isShareCode(info.name ?: uri.lastPathSegment, type) != shareCode) return null
+        val shareCode = NativeShareRules.isShareCode(info.name ?: uri.lastPathSegment, type)
+        if (!shareCode && NativeShareRules.isShareCode(uri.lastPathSegment, fallback)) return null
         val name = NativeShareRules.safeName(info.name ?: uri.lastPathSegment.orEmpty())
         val extension = name.substringAfterLast('.', "").lowercase()
         val mime = type?.takeUnless { it == "application/octet-stream" }
             ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: fallback ?: type
         if (!shareCode && NativeShareRules.isShareCode(name, mime)) return null
-        return Entry(uri, name, mime, info.size)
+        return Entry(uri, name, mime, info.size, shareCode)
     }
 }
 
@@ -168,6 +174,10 @@ private class ShareParts {
 
     @Suppress("DEPRECATION") // SEND and SEND_MULTIPLE permit both singleton and heterogeneous list shapes.
     fun take(intent: Intent) {
+        if (intent.action == Intent.ACTION_VIEW) {
+            addStream(intent.data)
+            return
+        }
         val extras = intent.extras
         fun extra(key: String): Any? = try {
             extras?.get(key)

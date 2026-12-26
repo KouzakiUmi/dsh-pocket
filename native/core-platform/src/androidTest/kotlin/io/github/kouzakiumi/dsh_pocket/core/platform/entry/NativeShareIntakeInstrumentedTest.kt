@@ -120,6 +120,16 @@ class NativeShareIntakeInstrumentedTest {
     @Test fun shareCodesAndLargeFilesCannotBeSmuggledIntoEitherAttachmentList() = runBlocking {
         val blocked = listOf("archive.dshgo", "named", "code", "oversize")
             .map { Uri.parse("content://external.files/$it") }
+        val view = Intent(Intent.ACTION_VIEW).setDataAndType(blocked[1], "application/octet-stream")
+        assertNull(NativeShareIntake.read(source, view))
+        assertTrue(source.queried.isEmpty())
+        view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val send = Intent(Intent.ACTION_SEND).setType("application/octet-stream")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION).putExtra(Intent.EXTRA_STREAM, blocked[1])
+        for (intent in listOf(view, send, share(blocked[1]))) {
+            assertEquals(IncomingShare("", emptyList(), 0, shareCode = blocked[1]), NativeShareIntake.read(source, intent))
+        }
+        assertFalse(source.onMain)
         assertEquals(IncomingShare("", emptyList(), 4), NativeShareIntake.read(source, share(*blocked.toTypedArray())))
         for (uri in blocked) assertNull(NativeShareIntake.readFile(source, uri, Int.MAX_VALUE))
         assertEquals(0, source.opened)
