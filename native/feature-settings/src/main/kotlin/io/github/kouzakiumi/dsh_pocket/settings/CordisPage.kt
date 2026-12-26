@@ -11,6 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -29,127 +30,140 @@ fun CordisPage(
     host: PluginWebHost?, local: Boolean, relay: Boolean, refreshKey: Long = 0L,
 ) {
     key(PresetOwnerKey(carrier), sessionId, host, local, relay) {
-        val owner by rememberUpdatedState(current)
-        val source = remember { PresetHost(carrier) { owner() } }
-        DisposableEffect(source) { onDispose { source.retire() } }
-        if (!source.live()) {
-            LaunchedEffect(source) { onBack() }
-            return@key
-        }
-        val client = remember { CordisClient(source, relay) }
-        val scope = rememberCoroutineScope()
-        var rows by remember { mutableStateOf(emptyList<CordisPlugin>()) }
-        var loading by remember { mutableStateOf(false) }
-        var failed by remember { mutableStateOf(false) }
-        var selection by remember { mutableStateOf<CordisVisit?>(null) }
-        var web by remember { mutableStateOf<CordisVisit?>(null) }
-        var busy by remember { mutableStateOf<CordisAction?>(null) }
-        var notice by remember { mutableStateOf<String?>(null) }
-        val revision by rememberUpdatedState(refreshKey)
-        var readRevision by remember { mutableLongStateOf(refreshKey) }
+        CordisPageBody(carrier, sessionId, strings, onBack, current, host, local, relay, refreshKey)
+    }
+}
 
-        fun refresh() {
-            if (!source.live() || loading || busy != null || !client.supported || web != null) return
-            loading = true
-            readRevision = revision
-            scope.launch {
-                try {
-                    val inventory = client.inventory()
-                    rows = inventory
-                    failed = false
-                    if (selection != null && inventory.none { it.id == selection?.id }) {
-                        selection = null
-                        notice = strings.catalogCordisPluginGone
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    if (source.live()) failed = true
-                } finally {
-                    loading = false
+@Composable
+private fun CordisPageBody(
+    carrier: DshCarrier, sessionId: String?, strings: L10n, onBack: () -> Unit, current: () -> Boolean,
+    host: PluginWebHost?, local: Boolean, relay: Boolean, refreshKey: Long,
+) {
+    val owner by rememberUpdatedState(current)
+    val source = remember { PresetHost(carrier) { owner() } }
+    DisposableEffect(source) { onDispose { source.retire() } }
+    if (!source.live()) {
+        LaunchedEffect(source) { onBack() }
+        return
+    }
+    val client = remember { CordisClient(source, relay) }
+    val scope = rememberCoroutineScope()
+    var rows by remember { mutableStateOf(emptyList<CordisPlugin>()) }
+    var loading by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    var selection by remember { mutableStateOf<CordisVisit?>(null) }
+    var web by remember { mutableStateOf<CordisVisit?>(null) }
+    var busy by remember { mutableStateOf<CordisAction?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    val revision by rememberUpdatedState(refreshKey)
+    var readRevision by remember { mutableLongStateOf(refreshKey) }
+
+    fun refresh() {
+        if (!source.live() || loading || busy != null || !client.supported || web != null) return
+        loading = true
+        readRevision = revision
+        scope.launch {
+            try {
+                val inventory = client.inventory()
+                rows = inventory
+                failed = false
+                if (selection != null && inventory.none { it.id == selection?.id }) {
+                    selection = null
+                    notice = strings.catalogCordisPluginGone
                 }
-            }
-        }
-        LifecycleStartEffect(source) {
-            refresh()
-            onStopOrDispose { }
-        }
-        // A change arriving during an inventory read needs one more read once it finishes.
-        LaunchedEffect(refreshKey, busy, loading, web) {
-            if (readRevision != refreshKey) refresh()
-        }
-        val page = web
-        if (page != null) {
-            fun closeWeb() {
-                if (web !== page) return
-                web = null
-                refresh()
-            }
-            BackHandler(onBack = ::closeWeb)
-            SessionWeb(host, page.id.session, local, relay, strings, current = { web === page && source.live() },
-                onClose = ::closeWeb, cordis = true)
-            return@key
-        }
-
-        BackHandler(onBack = onBack)
-        CordisInventory(strings, client.supported, sessionId, rows, loading, failed,
-            if (selection == null) notice else null, onBack, ::refresh) { plugin ->
-            if (selection == null && busy == null && !loading && source.live() && plugin in rows) {
-                notice = null
-                selection = CordisVisit(plugin.id)
-            }
-        }
-        val visit = selection ?: return@key
-        val plugin = rows.singleOrNull { it.id == visit.id } ?: return@key
-        var titles by remember(visit) { mutableStateOf(emptyMap<String, String>()) }
-        LaunchedEffect(visit) {
-            // Session metadata is optional. Keep the plugin usable without it.
-            titles = try {
-                client.titles()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                emptyMap()
+                if (source.live()) failed = true
+            } finally {
+                loading = false
             }
         }
-        fun active() = selection === visit && web == null && !loading && source.live() && plugin in rows
-        key(visit) {
-            CordisSheet(strings, plugin, titles[visit.id.session], client, loading, busy, notice,
-                onDismiss = {
-                    if (selection === visit) {
-                        selection = null
-                        notice = null
-                    }
-                },
-                onWeb = { if (active() && busy == null) web = CordisVisit(visit.id) },
-                onAction = { action ->
-                    if (active() && busy == null) {
-                        busy = action
-                        notice = null
-                        scope.launch {
-                            try {
-                                val changed = client.change(plugin, action, ::active)
-                                if (active()) {
-                                    if (!changed) notice = strings.catalogCordisPluginGone
-                                    else if (action == CordisAction.Remove) {
-                                        selection = null
-                                        notice = strings.catalogCordisRemoved
-                                    }
+    }
+    LifecycleStartEffect(source) {
+        refresh()
+        onStopOrDispose { }
+    }
+    // A change arriving during an inventory read needs one more read once it finishes.
+    LaunchedEffect(refreshKey, busy, loading, web) {
+        if (readRevision != refreshKey) refresh()
+    }
+    val page = web
+    if (page != null) {
+        fun closeWeb() {
+            if (web !== page) return
+            web = null
+            refresh()
+        }
+        BackHandler(onBack = ::closeWeb)
+        SessionWeb(host, page.id.session, local, relay, strings, current = { web === page && source.live() },
+            onClose = ::closeWeb, cordis = true)
+        return
+    }
+
+    BackHandler(onBack = onBack)
+    CordisInventory(strings, client.supported, sessionId, rows, loading, failed,
+        if (selection == null) notice else null, onBack, ::refresh) { plugin ->
+        if (selection == null && busy == null && !loading && source.live() && plugin in rows) {
+            notice = null
+            selection = CordisVisit(plugin.id)
+        }
+    }
+    val visit = selection ?: return
+    val plugin = rows.singleOrNull { it.id == visit.id } ?: return
+    var titles by remember(visit) { mutableStateOf(emptyMap<String, String>()) }
+    LaunchedEffect(visit) {
+        // Session metadata is optional. Keep the plugin usable without it.
+        titles = try {
+            client.titles()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+    fun active() = selection === visit && web == null && !loading && source.live() && plugin in rows
+    key(visit) {
+        CordisSheet(strings, plugin, titles[visit.id.session], client, loading, busy, notice,
+            onDismiss = {
+                if (selection === visit) {
+                    selection = null
+                    notice = null
+                }
+            },
+            onWeb = { if (active() && busy == null) web = CordisVisit(visit.id) },
+            island = {
+                if (host != null && !relay) CordisIslandSeat(plugin, host, local, strings) {
+                    source.live() && selection === visit && web == null && plugin in rows
+                }
+            },
+            onAction = { action ->
+                if (active() && busy == null) {
+                    busy = action
+                    notice = null
+                    scope.launch {
+                        try {
+                            val changed = client.change(plugin, action, ::active)
+                            if (active()) {
+                                if (!changed) notice = strings.catalogCordisPluginGone
+                                else if (action == CordisAction.Remove) {
+                                    selection = null
+                                    notice = strings.catalogCordisRemoved
                                 }
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Exception) {
-                                if (active()) notice = if (action == CordisAction.Stop) strings.catalogCordisStopFailed
-                                    else strings.catalogCordisRemoveFailed
-                            } finally {
-                                busy = null
-                                refresh()
                             }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            if (active()) notice = if (action == CordisAction.Stop) strings.catalogCordisStopFailed
+                                else strings.catalogCordisRemoveFailed
+                        } finally {
+                            busy = null
+                            refresh()
                         }
                     }
-                },
-            )
-        }
+                }
+            },
+        )
     }
 }
 
@@ -201,11 +215,39 @@ private fun CordisInventory(
     }
 }
 
+/** A Cordis sheet still has its explicit web entry when this particular dynamic
+ * owner has no renderable region or when the renderer cannot start. */
+@Composable
+private fun CordisIslandSeat(
+    plugin: CordisPlugin, host: PluginWebHost, local: Boolean, strings: L10n, current: () -> Boolean,
+) {
+    val views = PluginWebHost.views ?: return
+    val owner by rememberUpdatedState(current)
+    var seat by remember(host, plugin) { mutableStateOf<PluginIsland?>(null) }
+    LaunchedEffect(host, plugin) {
+        try {
+            val inventory = host.pluginInventory(local) { owner() }
+            if (inventory != null && owner()) seat = plugin.island(inventory)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            seat = null
+        }
+    }
+    val spec = seat ?: return
+    val height = (LocalConfiguration.current.screenHeightDp * .4f).coerceIn(240f, 360f).dp
+    Surface(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(height), shape = MaterialTheme.shapes.large) {
+        PluginWebFrame(host, views, null, spec.session, local, strings, current,
+            island = spec, onIslandFailure = { seat = null })
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CordisSheet(
     s: L10n, plugin: CordisPlugin, title: String?, client: CordisClient, loading: Boolean,
     busy: CordisAction?, notice: String?, onDismiss: () -> Unit, onWeb: () -> Unit, onAction: (CordisAction) -> Unit,
+    island: @Composable () -> Unit,
 ) {
     val versions = plugin.packages.size.toLong()
     var confirm by remember(plugin) { mutableStateOf<Any?>(null) }
@@ -235,6 +277,7 @@ private fun CordisSheet(
                 if (versions > 1) DshSettingsRow(s.commonVersion, value = s.catalogCordisVersionCount(versions))
                 plugin.shown?.let { DshSettingsRow(s.catalogCordisMakeup, value = it.makeup(s)) }
             }
+            island()
             Column(inset, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = onWeb, enabled = idle, modifier = Modifier.fillMaxWidth()) { Text(s.commonOpenInWeb) }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
