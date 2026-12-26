@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import io.github.kouzakiumi.dsh_pocket.core.design.DshConfirmDialog
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
@@ -31,16 +32,23 @@ fun rememberVoiceSession(
     strings: L10n,
     owner: Any,
     localCarrier: DshCarrier? = null,
+    remoteCarrier: DshCarrier? = null,
+    account: VoiceAccount? = null,
+    current: () -> Boolean = { true },
     onDraft: (String) -> Unit,
     onError: (String) -> Unit,
-): VoiceSession = key(owner, localCarrier, strings.locale) {
+): VoiceSession = key(owner, localCarrier, remoteCarrier, account, strings.locale) {
     val context = LocalContext.current
     val app = context.applicationContext ?: context
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
     val draft by rememberUpdatedState(onDraft)
     val error by rememberUpdatedState(onError)
-    val session = remember { VoiceSession(app, strings, localCarrier, scope, { draft(it) }, { error(it) }) }
+    val owns by rememberUpdatedState(current)
+    val session = remember {
+        VoiceSession(app, strings, localCarrier, remoteCarrier, account?.takeIf { localCarrier != null },
+            scope, { owns() }, { draft(it) }, { error(it) })
+    }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         session.permissionResult(it)
     }
@@ -63,17 +71,69 @@ fun rememberVoiceSession(
         }
     }
     LaunchedEffect(session) { session.observeCallButton() }
+    session.prompt?.let { prompt ->
+        DshConfirmDialog(prompt.title, prompt.detail, strings.commonContinue, strings.commonCancel,
+            { prompt.answer.complete(true) }, { prompt.answer.complete(false) })
+    }
     session
+}
+
+internal class SpeechPrompt(val title: String, val detail: String) {
+    val answer = CompletableDeferred<Boolean>()
 }
 
 class VoiceSession internal constructor(
     private val app: Context,
     private val strings: L10n,
     private val localCarrier: DshCarrier?,
+    private val remoteCarrier: DshCarrier?,
+    private val account: VoiceAccount?,
     private val scope: CoroutineScope,
+    private val current: () -> Boolean,
     private val onDraft: (String) -> Unit,
     private val onError: (String) -> Unit,
 ) {
+    private val profiles by lazy { VoiceProfiles(app) }
+    internal var prompt by mutableStateOf<SpeechPrompt?>(null)
+        private set
+    private fun active() = foreground && current()
+
+    private suspend fun confirm(title: String, detail: String) {
+        currentCoroutineContext().ensureActive()
+        if (!active()) throw CancellationException()
+        val request = SpeechPrompt(title, detail)
+        prompt = request
+        try {
+            if (!request.answer.await() || !active()) throw CancellationException()
+        } finally {
+            if (prompt === request) prompt = null
+        }
+    }
+
+    private suspend fun cloud(profile: VoiceProfile?, input: Boolean, voice: String = ""): VoiceService {
+        if (!active()) throw CancellationException()
+        val managed = if (profile == null && account != null && account.available()) account else null
+        val destination = when {
+            profile != null -> profile.endpoint().toString()
+            managed != null -> "${strings.phoneEngineTitle} · ${strings.voiceModeDeepseek}"
+            input -> "https://api.deepseek.com/v1/tools/asr"
+            else -> "https://api.deepseek.com/v1/tools/tts"
+        }
+        val description = when {
+            !input -> strings.speechVoicePrivacy
+            profile == null -> strings.speechCloudNotice
+            else -> strings.voiceCloudFooter
+        }
+        val billing = when {
+            profile != null -> profile.model
+            managed == null -> strings.hubSettingsApiKey
+            input -> strings.voiceModeDeepseekHint
+            else -> strings.speechVoiceDeepseekFooter
+        }
+        confirm(if (input) strings.voiceCloudSection else strings.speechReadAloud, "$destination\n$billing\n\n$description")
+        return VoiceService.resolve(profile, profiles, managed, voice, ::active)
+    }
+
     private val platform = app as? VoicePlatform
     private val prefs = FlutterSharedPrefsStore(app)
     var phase by mutableStateOf(VoicePhase.Idle)
@@ -143,10 +203,10 @@ class VoiceSession internal constructor(
     internal fun dictateForReview() = startInput(false, true)
 
     private fun startInput(held: Boolean, forReview: Boolean) {
-        if (!foreground || phase != VoicePhase.Idle || waitingForPermission) return
+        if (!active() || phase != VoicePhase.Idle || waitingForPermission) return
         stopReading()
         error = null
-        reviewed = null
+        if (!forReview) reviewed = null
         phase = VoicePhase.Starting
         review = forReview
         hold = held
@@ -170,20 +230,24 @@ class VoiceSession internal constructor(
             var failure = strings.voiceSettingsFailed
             try {
                 val mode = withContext(Dispatchers.IO) { prefs.string(INPUT_KEY) ?: "auto" }
-                val local = localCarrier
+                if (!active()) return@launch
+                val relay = mode == "engine" && localCarrier == null && remoteCarrier != null
+                val host = if (relay) remoteCarrier else localCarrier
+                val direct = mode == "deepseek" || mode == "cloud"
+                val profile = if (mode == "cloud") profiles.service(input = true) else null
                 val engine = when (mode) {
                     "engine" -> true
-                    "system" -> false
-                    "auto" -> local != null && withContext(Dispatchers.IO) { platform?.systemFailed(app) == true }
+                    "system", "deepseek", "cloud" -> false
+                    "auto" -> localCarrier != null && withContext(Dispatchers.IO) { platform?.systemFailed(app) == true }
                     else -> {
                         report(strings.voiceScribeUnsupported)
                         return@launch
                     }
                 }
-                failure = strings.voiceConfigureEngine
-                val catalog = if (engine && local != null) {
+                failure = if (relay) strings.voiceRemoteNotReady else strings.voiceConfigureEngine
+                val catalog = if (engine && host != null && active()) {
                     try {
-                        local.voiceCatalog().takeIf { it.usable }
+                        host.voiceCatalog(relay).takeIf { it.usable }
                     } catch (cancel: CancellationException) {
                         throw cancel
                     } catch (_: Exception) { null }
@@ -193,7 +257,7 @@ class VoiceSession internal constructor(
                     return@launch
                 }
                 ensureActive()
-                if (ticket != generation || !foreground) return@launch
+                if (ticket != generation || !active()) return@launch
                 if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                     report(strings.chatVoicePermissionNeeded)
                     return@launch
@@ -204,11 +268,11 @@ class VoiceSession internal constructor(
                     report(strings.chatVoiceMicrophoneBusy)
                     return@launch
                 }
-                val text = if (catalog != null && local != null && platform != null) {
+                val text = if ((catalog != null || direct) && platform != null) {
                     val finish = CompletableDeferred<Unit>()
                     stopSignal = finish
                     val audio = try {
-                        platform.capture(catalog.seconds, finish, ready = {
+                        platform.capture(catalog?.seconds ?: if (mode == "deepseek") 118 else 120, finish, ready = {
                             scope.launch {
                                 if (ticket == generation && phase == VoicePhase.Starting) phase = VoicePhase.Listening
                             }
@@ -220,18 +284,32 @@ class VoiceSession internal constructor(
                         if (stopSignal === finish) stopSignal = null
                     }
                     ensureActive()
-                    if (audio == null || !foreground || ticket != generation) {
+                    if (audio == null || !active() || ticket != generation) {
                         if (ticket == generation) report(strings.speechNotHeard)
                         return@launch
                     }
                     phase = VoicePhase.Transcribing
                     failure = strings.chatVoiceTranscriptionFailed
-                    local.transcribeVoice(catalog, audio)
+                    try {
+                        if (direct) {
+                            val service = cloud(profile, input = true)
+                            if (!active() || ticket != generation) return@launch
+                            service.transcribe(audio)
+                        } else {
+                            checkNotNull(catalog)
+                            if (relay) {
+                                val provider = catalog.providers.single { it.id == catalog.selected }
+                                val type = if (provider.cloud) strings.voiceRemoteCloud else strings.commonRemoteHost
+                                confirm(strings.remotePathRelay, "${strings.voiceRemoteHint}\n\n$type · ${provider.name}")
+                            }
+                            checkNotNull(host).transcribeVoice(catalog, audio, ::active)
+                        }
+                    } finally { audio.fill(0) }
                 } else {
                     failure = strings.speechListenFailed
                     try {
-                        if (mode == "engine") {
-                            report(strings.voiceConfigureEngine)
+                        if (mode == "engine" || direct) {
+                            report(strings.speechListenFailed)
                             return@launch
                         }
                         recognize(ticket, preferDevice = mode == "auto")
@@ -239,17 +317,18 @@ class VoiceSession internal constructor(
                         lease?.close()
                     }
                 }
-                if (!foreground || ticket != generation) return@launch
+                if (!active() || ticket != generation) return@launch
                 if (text.isBlank()) report(strings.speechNotHeard)
-                else if (review) reviewed = text else onDraft(text)
+                else if (review) reviewed = listOfNotNull(reviewed?.trim()?.takeIf { it.isNotEmpty() }, text).joinToString(" ")
+                else onDraft(text)
             } catch (_: TimeoutCancellationException) {
                 if (ticket == generation) report(strings.voiceErrorSpeechTimeout)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (problem: RecognitionFailed) {
                 if (ticket == generation) report(strings.recognitionError(problem.code))
-            } catch (_: Exception) {
-                if (ticket == generation) report(failure)
+            } catch (problem: Exception) {
+                if (ticket == generation) report(strings.cloudFailure(problem, failure))
             } finally {
                 if (ticket == generation) clearInput()
             }
@@ -279,7 +358,7 @@ class VoiceSession internal constructor(
         }
         try {
             service.setRecognitionListener(object : RecognitionListener {
-                fun current() = ticket == generation && recognizer === service && transcript.isActive && foreground
+                fun current() = ticket == generation && recognizer === service && transcript.isActive && active()
                 fun first(bundle: Bundle?) = bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     ?.firstOrNull()?.trim().orEmpty()
                 override fun onReadyForSpeech(params: Bundle?) = Unit
@@ -362,33 +441,49 @@ class VoiceSession internal constructor(
 
     internal fun confirmReview() {
         val text = reviewed.orEmpty().trim()
-        if (foreground && text.isNotEmpty()) {
+        if (active() && text.isNotEmpty()) {
             reviewed = null
             onDraft(text)
         }
     }
 
     fun read(text: String) {
-        if (!foreground || phase != VoicePhase.Idle) return
+        if (!active() || phase != VoicePhase.Idle) return
         stopReading()
         error = null
         reading = true
         output = scope.launch {
             try {
-                val source = withContext(Dispatchers.IO) { voiceSource(prefs.string(OUTPUT_KEY)) }
-                if (source != "system") {
-                    report(strings.speechNotSetUp)
+                val raw = withContext(Dispatchers.IO) { prefs.string(OUTPUT_KEY) }
+                val clean = withContext(Dispatchers.Default) { spokenText(text) }
+                if (!active()) return@launch
+                if (clean.isBlank()) {
+                    report(strings.speechNothingToRead)
                     return@launch
                 }
-                val clean = withContext(Dispatchers.Default) { spokenText(text) }
-                if (clean.isBlank()) report(strings.speechNothingToRead)
-                else speakOnDevice(app, strings, clean)
+                when (val source = voiceSource(raw)) {
+                    "system" -> speakOnDevice(app, strings, clean, ::active)
+                    "openai", "deepseek" -> {
+                        val profile = if (source == "openai") profiles.service(input = false) else null
+                        val service = cloud(profile, input = false, voice = deepSeekVoice(raw))
+                        for (part in speechChunks(clean, 600)) {
+                            ensureActive()
+                            if (!active()) return@launch
+                            val audio = service.read(part)
+                            ensureActive()
+                            if (!active()) return@launch
+                            playCloudVoice(app, audio, service.deepSeek, ::active)
+                        }
+                    }
+                    else -> report(strings.speechNotSetUp)
+                }
             } catch (_: TimeoutCancellationException) {
                 report(strings.speechReadFailed)
             } catch (cancel: CancellationException) {
                 throw cancel
-            } catch (_: Exception) {
-                report(strings.speechReadFailed)
+            } catch (problem: Exception) {
+                report(if (problem is VoiceNotConfigured && !problem.deepSeek) strings.speechNotSetUp
+                    else strings.cloudFailure(problem, strings.speechReadFailed))
             } finally {
                 if (output === coroutineContext.job) reading = false
             }
@@ -402,6 +497,7 @@ class VoiceSession internal constructor(
     }
 
     private fun report(message: String) {
+        if (!current()) return
         error = message
         onError(message)
     }
