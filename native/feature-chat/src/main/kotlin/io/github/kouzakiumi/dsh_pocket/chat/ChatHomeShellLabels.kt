@@ -12,6 +12,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonUntitledChat
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonYesterday
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.remoteWorkspace
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.remoteWorkspaceAllChats
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.remoteWorkspaceManage
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.remoteWorkspaceSwitcherSemantics
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellChatList
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellChatsLoadFailed
@@ -38,6 +39,7 @@ data class ChatHomeLabels(
     val clearSearch: String,
     val workspace: String,
     val allChats: String,
+    val manageWorkspaces: String,
     val switchWorkspace: (name: String) -> String,
     val untitled: String,
     val pinned: String,
@@ -66,6 +68,7 @@ data class ChatHomeLabels(
             clearSearch = l10n.commonClear,
             workspace = l10n.remoteWorkspace,
             allChats = l10n.remoteWorkspaceAllChats,
+            manageWorkspaces = l10n.remoteWorkspaceManage,
             switchWorkspace = { l10n.remoteWorkspaceSwitcherSemantics(it) },
             untitled = l10n.commonUntitledChat,
             pinned = l10n.commonPin,

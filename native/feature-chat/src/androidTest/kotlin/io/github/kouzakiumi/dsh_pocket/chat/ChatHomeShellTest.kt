@@ -69,6 +69,8 @@ class ChatHomeShellTest {
     private fun Shell(
         rows: List<SessionSummary> = sessions,
         status: ChatHomeStatus = ChatHomeStatus.Ready,
+        folders: List<Workspace> = workspaces,
+        manage: (() -> Unit)? = null,
     ) {
         DeviceConfigurationOverride(
             DeviceConfigurationOverride.ForcedSize(DpSize(width.dp, 800.dp)),
@@ -82,7 +84,8 @@ class ChatHomeShellTest {
                     onNewSession = { events += "new:$it" },
                     onOpenSettings = { events += "settings" },
                     state = state,
-                    workspaces = workspaces,
+                    workspaces = folders,
+                    onManageWorkspaces = manage,
                     currentSessionId = "a",
                     status = status,
                     onRetry = { events += "retry" },
@@ -159,6 +162,16 @@ class ChatHomeShellTest {
         row("b").assertIsDisplayed()
         tag(ChatHomeTags.NewChat).performClick()
         assertEquals(listOf("new:w"), recorded())
+    }
+
+    @Test fun firstWorkspaceCanBeAddedFromTheDrawerWithoutOpeningAnotherChat() {
+        compose.setContent { Shell(folders = emptyList(), manage = { events += "manage" }) }
+        openDrawer()
+        tag(ChatHomeTags.Workspace).performClick()
+        tag(ChatHomeTags.ManageWorkspaces).performClick()
+        assertEquals(listOf("manage"), recorded())
+        row("a").assertIsDisplayed().assertIsSelected()
+        compose.runOnIdle { assertNull(state.workspaceId) }
     }
 
     @Test fun wideWindowKeepsTheListAndContentState() {

@@ -117,6 +117,7 @@ object ChatHomeTags {
     const val Sidebar = "home-sidebar"
     const val Search = "home-search"
     const val Workspace = "home-workspace"
+    const val ManageWorkspaces = "home-manage-workspaces"
     const val NewChat = "home-new-chat"
     const val Settings = "home-settings"
     fun session(id: String) = "home-session-$id"
@@ -151,6 +152,7 @@ fun ChatHomeShell(
     status: ChatHomeStatus = ChatHomeStatus.Ready,
     onRetry: () -> Unit = {},
     onSessionLongPress: ((SessionSummary) -> Unit)? = null,
+    onManageWorkspaces: (() -> Unit)? = null,
     now: Instant = Instant.now(),
     zone: ZoneId = ZoneId.systemDefault(),
     content: @Composable (openDrawer: () -> Unit) -> Unit,
@@ -209,6 +211,7 @@ fun ChatHomeShell(
                 onOpenSession(it)
             },
             onSessionLongPress = onSessionLongPress,
+            onManageWorkspaces = onManageWorkspaces,
             onNewSession = {
                 closeDrawer()
                 onNewSession(state.workspaceId)
@@ -279,6 +282,7 @@ private fun Sidebar(
     onRetry: () -> Unit,
     onOpenSession: (String) -> Unit,
     onSessionLongPress: ((SessionSummary) -> Unit)?,
+    onManageWorkspaces: (() -> Unit)?,
     onNewSession: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -300,7 +304,9 @@ private fun Sidebar(
             }
         }
         SearchField(state.search, labels)
-        if (workspaces.isNotEmpty() || state.workspaceId != null) WorkspaceFilter(state, workspaces, labels)
+        if (workspaces.isNotEmpty() || state.workspaceId != null || onManageWorkspaces != null) {
+            WorkspaceFilter(state, workspaces, labels, onManageWorkspaces)
+        }
 
         if (status == ChatHomeStatus.Failed) {
             Row(
@@ -427,8 +433,13 @@ private fun SearchField(search: TextFieldState, labels: ChatHomeLabels) {
 }
 
 @Composable
-private fun WorkspaceFilter(state: ChatHomeShellState, workspaces: List<Workspace>, labels: ChatHomeLabels) {
-    var open by remember { mutableStateOf(false) }
+private fun WorkspaceFilter(
+    state: ChatHomeShellState,
+    workspaces: List<Workspace>,
+    labels: ChatHomeLabels,
+    onManage: (() -> Unit)?,
+) {
+    var expanded by remember { mutableStateOf(false) }
     val selected = workspaces.firstOrNull { it.workspaceId == state.workspaceId }
     val current = when {
         state.workspaceId == null -> labels.allChats
@@ -438,22 +449,30 @@ private fun WorkspaceFilter(state: ChatHomeShellState, workspaces: List<Workspac
     val description = labels.switchWorkspace(current)
     Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
         TextButton(
-            onClick = { open = true },
+            onClick = { expanded = true },
             modifier = Modifier.testTag(ChatHomeTags.Workspace).semantics { contentDescription = description },
         ) {
             Text(current, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Icon(DshIcons.ChevronRight, contentDescription = null, modifier = Modifier.padding(start = 4.dp).size(16.dp))
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             fun pick(id: String?) {
                 state.workspaceId = id
-                open = false
+                expanded = false
             }
             DropdownMenuItem(
                 text = { Text(labels.allChats) },
                 onClick = { pick(null) },
                 modifier = Modifier.semantics { this.selected = state.workspaceId == null },
             )
+            if (onManage != null) {
+                DropdownMenuItem(
+                    text = { Text(labels.manageWorkspaces) },
+                    modifier = Modifier.testTag(ChatHomeTags.ManageWorkspaces),
+                    onClick = { expanded = false; onManage() },
+                )
+                HorizontalDivider()
+            }
             for (workspace in workspaces) {
                 DropdownMenuItem(
                     text = {

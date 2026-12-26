@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalContext
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.settings.AgentAvailability
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -315,12 +316,25 @@ private fun ChatListContent(model: ChatHostModel, strings: L10n, onSettings: () 
             return@Surface
         }
         val workspace = model.workspace
+        val workspaceActions = model.workspaceActions
         val chat = model.selection
         val shell = rememberChatHomeShellState()
+        // Keep the filter while disconnected. Only a live registry can retire a missing folder.
+        val filter = shell.workspaceId
+        LaunchedEffect(workspaceActions, workspace?.workspaces, filter) {
+            if (workspaceActions != null && workspace != null && filter != null &&
+                model.workspaceActions === workspaceActions && shell.workspaceId == filter &&
+                model.workspace?.workspaces?.none { it.workspaceId == filter } == true
+            ) shell.workspaceId = null
+        }
         fun createChat(workspaceId: String?) = model.create(workspaceId, { shell.workspaceId == workspaceId }) { missing ->
             if (shell.workspaceId == missing) shell.workspaceId = null
         }
-        var editing by remember { mutableStateOf<SessionSummary?>(null) }
+        var editing by remember(workspaceActions) { mutableStateOf<SessionSummary?>(null) }
+        var managing by remember(workspaceActions) { mutableStateOf(false) }
+        val manage: (() -> Unit)? = workspaceActions?.let { actions ->
+            { if (model.workspaceActions === actions) managing = true }
+        }
         val labels = remember(strings) { ChatHomeLabels.from(strings) }
         ChatHomeShell(
             sessions = model.sessions,
@@ -336,6 +350,7 @@ private fun ChatListContent(model: ChatHostModel, strings: L10n, onSettings: () 
             status = model.status,
             onRetry = model::refresh,
             onSessionLongPress = { editing = it },
+            onManageWorkspaces = manage,
             modifier = Modifier.safeDrawingPadding(),
         ) { drawer ->
             Column(Modifier.fillMaxSize()) {
@@ -351,6 +366,9 @@ private fun ChatListContent(model: ChatHostModel, strings: L10n, onSettings: () 
                         DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
                             DropdownMenuItem(text = { Text(strings.shellSearchChats) },
                                 onClick = { expanded = false; navigate(LibraryRoute) }, modifier = Modifier.testTag("open-library"))
+                            DropdownMenuItem(text = { Text(strings.remoteWorkspaceManage) },
+                                enabled = manage != null, modifier = Modifier.testTag("open-workspaces"),
+                                onClick = { expanded = false; manage?.invoke() })
                             DropdownMenuItem(text = { Text(strings.desktopAgents) },
                                 onClick = { expanded = false; navigate(AgentRoutePage) }, modifier = Modifier.testTag("open-agents"))
                             DropdownMenuItem(text = { Text(strings.catalogPlugins) },
@@ -378,7 +396,9 @@ private fun ChatListContent(model: ChatHostModel, strings: L10n, onSettings: () 
                             Text(strings.shellChatsLoadFailed + " · " + strings.commonRetry)
                         }
                     } else if (model.workspaceFailed) {
-                        TextButton(onClick = model::followWorkspace) { Text(strings.remoteWorkspace + " · " + strings.commonRetry) }
+                        TextButton(onClick = model::followWorkspace, modifier = Modifier.testTag("workspace-retry")) {
+                            Text(strings.remoteWorkspaceErrLoad + " · " + strings.commonRetry)
+                        }
                     } else if (model.status == ChatHomeStatus.Loading) {
                         CircularProgressIndicator(Modifier.padding(12.dp).size(22.dp))
                     } else {
@@ -406,26 +426,130 @@ private fun ChatListContent(model: ChatHostModel, strings: L10n, onSettings: () 
                 }
             }
         }
+        if (managing && workspace != null && workspaceActions != null) {
+            key(workspaceActions) {
+                WorkspaceDialogs(model, workspaceActions, workspace, shell, strings) { managing = false }
+            }
+        }
         editing?.let { row ->
-            var title by remember(row) { mutableStateOf(row.title.orEmpty()) }
-            AlertDialog(
-                onDismissRequest = { editing = null },
-                title = { Text(strings.shellChatTitle) },
-                text = {
-                    Column {
-                        OutlinedTextField(title, { title = it }, singleLine = true)
-                        TextButton(onClick = { model.archive(row.sessionId, false); editing = null },
-                            enabled = !row.running && model.status == ChatHomeStatus.Ready) { Text(strings.shellArchive) }
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = { model.rename(row.sessionId, title.trim()); editing = null },
-                        enabled = title.isNotBlank() && model.status == ChatHomeStatus.Ready) { Text(strings.commonRename) }
-                },
-                dismissButton = { TextButton(onClick = { editing = null }) { Text(strings.commonCancel) } },
-            )
+            key(workspaceActions, row) {
+                SessionEditor(model, row, workspaceActions, strings) { if (editing === row) editing = null }
+            }
         }
     }
+}
+
+@Composable
+private fun WorkspaceDialogs(
+    model: ChatHostModel,
+    actions: WorkspaceActions,
+    snapshot: WorkspaceSnapshot,
+    shell: ChatHomeShellState,
+    strings: L10n,
+    dismiss: () -> Unit,
+) {
+    val carrier = model.carrier ?: return
+    var browsing by remember(actions) { mutableStateOf(false) }
+    suspend fun submit(edit: WorkspaceEdit): String? {
+        val selected = shell.workspaceId
+        return actions.edit(snapshot, edit, strings) { id ->
+            if (shell.workspaceId == selected && model.workspaceActions === actions) shell.workspaceId = id
+        }
+    }
+    if (browsing) {
+        WorkspaceFolderPicker(
+            carrier, strings,
+            onDismiss = { browsing = false },
+            onPick = { submit(WorkspaceEdit.Add(it)) },
+            onAuthRequired = actions::authenticationFailed,
+        )
+    } else {
+        WorkspaceManager(
+            snapshot.workspaces, strings, enabled = true,
+            onDismiss = dismiss, onBrowse = { browsing = true }, onEdit = ::submit,
+        )
+    }
+}
+
+@Composable
+private fun SessionEditor(
+    model: ChatHostModel,
+    row: SessionSummary,
+    actions: WorkspaceActions?,
+    strings: L10n,
+    dismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val owner = model.carrier ?: return
+    var title by remember { mutableStateOf(row.title.orEmpty()) }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val id = row.sessionId
+    fun editable(): SessionSummary? {
+        if (!scope.isActive || saving || model.carrier !== owner || model.workspaceActions !== actions ||
+            model.status != ChatHomeStatus.Ready || id in model.workspace?.archivedIds.orEmpty()
+        ) return null
+        return model.sessions.singleOrNull { it.sessionId == id && !it.isSubagent && !it.blank }
+    }
+    val current = editable()
+    val pinned = id in model.workspace?.pinnedIds.orEmpty()
+    AlertDialog(
+        onDismissRequest = { if (!saving) dismiss() },
+        title = { Text(strings.shellChatTitle) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(title, { title = it }, singleLine = true, enabled = !saving)
+                if (actions != null) key(pinned) {
+                    TextButton(
+                        modifier = Modifier.testTag(if (pinned) "session-unpin" else "session-pin"),
+                        enabled = current != null,
+                        onClick = {
+                            if (editable() == null) return@TextButton
+                            saving = true
+                            error = null
+                            scope.launch {
+                                try {
+                                    error = actions.pin(id, !pinned, strings)
+                                    if (error == null) dismiss()
+                                } finally {
+                                    saving = false
+                                }
+                            }
+                        },
+                    ) { Text(if (pinned) strings.shellUnpin else strings.commonPin) }
+                }
+                TextButton(
+                    modifier = Modifier.testTag("session-archive"),
+                    onClick = {
+                        if (editable()?.running == false) {
+                            model.archive(id, false)
+                            dismiss()
+                        }
+                    },
+                    enabled = current?.running == false,
+                ) { Text(strings.shellArchive) }
+                if (saving) LinearProgressIndicator()
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                modifier = Modifier.testTag("session-rename"),
+                onClick = {
+                    if (editable() != null && title.isNotBlank()) {
+                        model.rename(id, title.trim())
+                        dismiss()
+                    }
+                },
+                enabled = title.isNotBlank() && current != null,
+            ) { Text(strings.commonRename) }
+        },
+        dismissButton = {
+            TextButton(onClick = dismiss, enabled = !saving, modifier = Modifier.testTag("session-cancel")) {
+                Text(strings.commonCancel)
+            }
+        },
+    )
 }
 
 @Composable

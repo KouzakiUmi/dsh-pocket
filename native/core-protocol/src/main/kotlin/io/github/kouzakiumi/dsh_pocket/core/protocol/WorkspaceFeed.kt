@@ -33,7 +33,8 @@ data class WorkspaceSnapshot(
  * forbidden HTTP refusal, carrier refusal, and closure still propagate to the
  * collector; other connection and protocol transport failures are retried.
  * Cancelling collection cancels the current logical stream, closes its link,
- * and stops any pending resubscription.
+ * and stops any pending resubscription. [onReset] retires actions owned by a
+ * previous baseline on link loss or access replacement, even for identical IDs.
  *
  * Reduction mirrors Dart's workspace controller: `baseline` and access-change
  * `replace` frames swap the whole state, `upsert` rows enter at the front until
@@ -44,13 +45,17 @@ data class WorkspaceSnapshot(
  * is not grouped locally; Dart only attaches it when `session/create` carries
  * the workspace id (falling back to `cwd` after `workspace/not-found`).
  */
-fun workspaceFeed(carrier: DshCarrier): Flow<WorkspaceSnapshot> =
-    workspaceFeedWithResubscribeDelay(carrier, DEFAULT_RESUBSCRIBE_DELAY_MS)
+fun workspaceFeed(carrier: DshCarrier, onReset: () -> Unit = {}): Flow<WorkspaceSnapshot> =
+    workspaceFeedWithResubscribeDelay(carrier, DEFAULT_RESUBSCRIBE_DELAY_MS, onReset)
 
-internal fun workspaceFeedWithResubscribeDelay(carrier: DshCarrier, resubscribeDelayMillis: Long): Flow<WorkspaceSnapshot> {
+internal fun workspaceFeedWithResubscribeDelay(
+    carrier: DshCarrier,
+    resubscribeDelayMillis: Long,
+    onReset: () -> Unit = {},
+): Flow<WorkspaceSnapshot> {
     require(resubscribeDelayMillis > 0) { "resubscribeDelayMillis must be positive" }
     return flow {
-        val reducer = WorkspaceFeedReducer()
+        val reducer = WorkspaceFeedReducer(onReset)
         while (true) {
             try {
                 followWorkspaceLink(carrier, reducer) { emit(it) }
@@ -95,6 +100,7 @@ private suspend fun followWorkspaceLink(
             reducer.apply(value)?.let { emit(it) }
         }
     } finally {
+        reducer.reset()
         frames.close()
         runCatching { link.cancel(streamId) }
         withContext(NonCancellable) {
@@ -114,28 +120,41 @@ private fun DshException.isFatalWorkspaceFeedFailure(): Boolean = when {
 private const val ENDPOINT_WORKSPACE_FOLLOW = "workspace/follow"
 private const val DEFAULT_RESUBSCRIBE_DELAY_MS = 500L
 
-private class WorkspaceFeedReducer {
+private class WorkspaceFeedReducer(private val onReset: () -> Unit) {
+    private var ready = false
     private val rows = LinkedHashMap<String, Workspace>()
     private var order = emptyList<String>()
     private val removed = HashSet<String>()
     private var pinnedIds = emptyList<String>()
     private var archivedIds = emptySet<String>()
 
+    fun reset() {
+        if (!ready) return
+        ready = false
+        onReset()
+    }
+
     fun apply(value: JsonElement?): WorkspaceSnapshot? {
         val frame = value as? JsonObject ?: return null
-        when (frame.stringValue("type")) {
+        val type = frame.stringValue("type")
+        if (!ready && type != "baseline" && type != "replace") return null
+        when (type) {
             "baseline", "replace" -> {
-                val full = frame.objectValue("value") ?: JsonObject(emptyMap())
-                val items = (full.arrayValue("items") ?: JsonArray(emptyList())).map { Workspace.fromJson(it) }
+                reset()
+                val full = frame.objectValue("value") ?: invalidBaseline()
+                val items = full.arrayValue("items")?.map { Workspace.fromJson(it) } ?: invalidBaseline()
+                if (items.any { it.workspaceId.isBlank() }) invalidBaseline()
                 rows.clear()
                 for (workspace in items) rows[workspace.workspaceId] = workspace
-                order = items.map { it.workspaceId }
-                pinnedIds = stringListOrEmpty(full["pinnedSessionIds"])
-                archivedIds = stringListOrEmpty(full["archivedSessionIds"]).toSet()
+                removed.removeAll(rows.keys)
+                order = rows.keys.toList()
+                pinnedIds = full.baselineIds("pinnedSessionIds")
+                archivedIds = full.baselineIds("archivedSessionIds").toSet()
+                ready = true
             }
             "upsert" -> {
                 val workspace = Workspace.fromJson(frame["workspace"])
-                if (workspace.workspaceId.isEmpty() || workspace.workspaceId in removed) return null
+                if (workspace.workspaceId.isBlank() || workspace.workspaceId in removed) return null
                 rows[workspace.workspaceId] = workspace
                 if (!order.contains(workspace.workspaceId)) {
                     order = listOf(workspace.workspaceId) + order
@@ -147,9 +166,9 @@ private class WorkspaceFeedReducer {
                 rows.remove(workspaceId)
                 order = order.filterNot { it == workspaceId }
             }
-            "order" -> order = stringListOrEmpty(frame["workspaceIds"])
-            "archived" -> archivedIds = stringListOrEmpty(frame["archivedSessionIds"]).toSet()
-            "pinned" -> pinnedIds = stringListOrEmpty(frame["pinnedSessionIds"])
+            "order" -> order = frame.ids("workspaceIds") ?: return null
+            "archived" -> archivedIds = frame.ids("archivedSessionIds")?.toSet() ?: return null
+            "pinned" -> pinnedIds = frame.ids("pinnedSessionIds") ?: return null
             else -> return null
         }
         return snapshot()
@@ -175,10 +194,19 @@ private fun remoteError(json: JsonElement?): DshRemoteException {
     )
 }
 
-private fun stringListOrEmpty(json: JsonElement?): List<String> =
-    (json as? JsonArray)?.mapNotNull { element ->
-        (element as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
-    } ?: emptyList()
+// Retrying the same incompatible registry forever would leave management disabled with no explanation.
+private fun invalidBaseline(): Nothing =
+    throw DshCarrierRefusedException("workspace/invalid-baseline", "invalid workspace baseline")
+
+private fun JsonObject.baselineIds(key: String): List<String> =
+    if (key in this) ids(key) ?: invalidBaseline() else emptyList()
+
+private fun JsonObject.ids(key: String): List<String>? {
+    val values = arrayValue(key) ?: return null
+    return values.map {
+        (it as? JsonPrimitive)?.takeIf { id -> id.isString && id.content.isNotBlank() }?.content ?: return null
+    }.distinct()
+}
 
 private fun JsonObject.objectValue(key: String): JsonObject? = this[key] as? JsonObject
 

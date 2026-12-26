@@ -12,7 +12,7 @@ SUITES = {
             "SessionOwnerTest", "SessionWhitelistTest", "SessionSyncTest", "NativeTurnTrackerTest",
             "SessionTransportTest", "SessionTransportAuthTest",
             "SessionTransportHistoryTest", "SessionTransportPingTest",
-            "HttpWsCarrierTest", "LegacyDartCarrierBridgeTest",
+            "HttpWsCarrierTest", "LegacyDartCarrierBridgeTest", "DirectoryPickerTest",
             "SessionInteractionTest", "SessionCommandsTest", "HostOutcomeTest", "SessionDirectoryTest", "NativeChatSessionTest", "LocalEngineLoginTest", "AgentOperationsTest", "AgentSocketChannelTest", "WorkspaceFeedTest",
         ),
         "core-platform": (
@@ -23,7 +23,7 @@ SUITES = {
         "feature-chat": ("ChatMarkdownParserTest", "ChatComposerModelTest", "ChatRequestStateTest", "ChatTimelineModelTest", "ChatScreenStateTest", "ChatHomeShellModelTest", "ChatModelSheetLogicTest", "ChatImageRulesTest"),
         "feature-hive": ("HiveCanvasLayoutTest", "HiveRoomModelTest", "HiveWatchClientTest"),
         "feature-shell": (
-            "ChatHostModelTest", "EngineReportTest", "NativeOnboardingTest", "NativeShellBackgroundTest",
+            "ChatHostModelTest", "WorkspaceActionsTest", "EngineReportTest", "NativeOnboardingTest", "NativeShellBackgroundTest",
             "ShellNotificationAdapterTest", "ShellNotificationPublisherTest", "ShellNotificationAccessTest",
         ),
         "feature-settings": ("SessionLibraryLogicTest", "PluginSettingsLogicTest", "McpSettingsLogicTest", "ScheduleSettingsLogicTest", "SkillSettingsLogicTest", "AgentSettingsLogicTest", "ModelRoutesTest", "WorkspaceReaderTest"),
@@ -33,7 +33,10 @@ SUITES = {
     }),
     "device": ("outputs/androidTest-results/connected", {
         "core-design": ("DshThemeAndComponentsTest",),
-        "feature-chat": ("ChatMarkdownTest", "ChatComposerTest", "ChatRequestCardTest", "ChatTimelineTest", "ChatScreenTest", "ChatHomeShellTest", "ChatModelSheetTest", "ChatImageInputTest"),
+        "feature-chat": (
+            "ChatMarkdownTest", "ChatComposerTest", "ChatRequestCardTest", "ChatTimelineTest", "ChatScreenTest",
+            "ChatHomeShellTest", "ChatModelSheetTest", "ChatImageInputTest", "WorkspaceManagerTest", "WorkspaceFolderPickerTest",
+        ),
         "core-platform": ("FlutterSharedPrefsStoreInstrumentedTest", "FlutterSecureSecretStoreInstrumentedTest", "SecretStoreRecoveryTest"),
         "feature-hive": ("HiveCanvasTest", "HiveRoomScreenTest", "HiveRouteTest"),
         "feature-settings": ("SessionLibraryTest", "PluginSettingsTest", "McpSettingsTest", "ScheduleSettingsTest", "SkillSettingsTest", "AgentSettingsTest", "ChannelSettingsTest", "WorkspaceBrowserTest"),

@@ -31,6 +31,60 @@ private const val TEST_TIMEOUT_MS = 2_000L
 
 class WorkspaceFeedTest {
     @Test(timeout = 30_000)
+    fun malformedAccessReplacementRevokesTheOldBaselineAndLeavesRetryToTheUser(): Unit = runBlocking {
+        val carrier = FakeCarrier()
+        var resets = 0
+        val observed = mutableListOf<WorkspaceSnapshot>()
+        val result = async {
+            runCatching {
+                workspaceFeedWithResubscribeDelay(carrier, 5L, onReset = { resets++ }).toList(observed)
+            }
+        }
+        val link = carrier.awaitLink()
+        val id = link.awaitOpen().streamId
+        link.item(id, json("""{"type":"baseline","value":{"items":[]}}"""))
+        link.item(id, json("""{"type":"replace","value":{"items":false}}"""))
+        val error = withTimeout(TEST_TIMEOUT_MS) { result.await().exceptionOrNull() }
+        assertEquals("workspace/invalid-baseline", (error as DshCarrierRefusedException).code)
+        assertEquals(1, resets)
+        assertEquals(1, observed.size)
+        assertEquals(1, carrier.openAttempts)
+        assertEquals(1, link.closed.size)
+    }
+
+    @Test(timeout = 30_000)
+    fun disconnectAndAccessReplacementRetireActionsEvenWhenTheSameIdsReturn(): Unit = runBlocking {
+        val carrier = FakeCarrier()
+        val observed = Channel<String>(Channel.UNLIMITED)
+        val job = launch {
+            workspaceFeedWithResubscribeDelay(carrier, 5L, onReset = { observed.trySend("reset") })
+                .collect { observed.send(it.pinnedIds.joinToString()) }
+        }
+        suspend fun next() = withTimeout(TEST_TIMEOUT_MS) { observed.receive() }
+        val baseline = json("""{"type":"baseline","value":{"items":[],"pinnedSessionIds":["s"]}}""")
+        val increment = json("""{"type":"pinned","pinnedSessionIds":["stale"]}""")
+        val first = carrier.awaitLink()
+        val id = first.awaitOpen().streamId
+        first.item(id, increment)
+        first.item(id, baseline)
+        assertEquals("s", next())
+        first.lose(DshCarrierLostException("offline"))
+        assertEquals("reset", next())
+        val second = carrier.awaitLink()
+        val freshId = second.awaitOpen().streamId
+        second.item(freshId, increment)
+        second.item(freshId, baseline)
+        assertEquals("s", next())
+        second.item(freshId, json("""{"type":"pinned","pinnedSessionIds":[42]}"""))
+        second.item(freshId, json("""{"type":"replace","value":{"items":[],"pinnedSessionIds":["s"]}}"""))
+        assertEquals("reset", next())
+        assertEquals("s", next())
+        job.cancelAndJoin()
+        assertEquals("reset", next())
+        assertEquals(0, carrier.calls)
+    }
+
+    @Test(timeout = 30_000)
     fun collectionIsColdAndOpensOnlyWorkspaceFollowWithExactEmptyArgs(): Unit = runBlocking {
         val carrier = FakeCarrier()
         val feed = workspaceFeed(carrier)

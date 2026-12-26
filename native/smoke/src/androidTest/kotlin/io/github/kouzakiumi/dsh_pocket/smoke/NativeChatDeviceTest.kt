@@ -279,6 +279,27 @@ class NativeChatDeviceTest {
         node("chat-auto-approve").assertIsOff()
     }
 
+    @Test fun invalidWorkspaceReplacementDismissesAnOpenSessionEditorAndOffersReadOnlyRetry() = withMainChat(1) {
+        val publish = workspacePublisher()
+        node("chat-nav-drawer").performClick()
+        node("home-workspace").assertExists()
+        node("home-session-main").performSemanticsAction(SemanticsActions.OnLongClick)
+        val archive = checkNotNull(enabledNode("session-archive").fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        publish(JSONObject().put("type", "replace").put("value", JSONObject().put("items", false)))
+        compose.waitUntil(10_000) { gone("session-cancel") && gone("home-workspace") }
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.waitUntil(10_000) { gone("home-sidebar") }
+        node("workspace-retry").performClick()
+        take(workspaceStreams)
+        node("chat-nav-drawer").performClick()
+        node("home-workspace").assertExists()
+        compose.runOnIdle { archive() }
+        node("home-session-main").assertIsSelected().performClick()
+        compose.waitUntil(10_000) { gone("home-sidebar") }
+        assertTrue(workspaceCalls.isEmpty())
+        assertWorkspaceChatUnchanged()
+    }
+
     @Test fun pinAndUnpinFollowTheHostWithoutReopeningTheSelectedChat() = withMainChat(1) {
         val publish = workspacePublisher()
         node("chat-nav-drawer").performClick()

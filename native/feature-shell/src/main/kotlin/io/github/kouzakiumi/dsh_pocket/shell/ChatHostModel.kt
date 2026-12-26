@@ -80,6 +80,8 @@ internal class ChatHostModel : ViewModel() {
         private set
     var workspace by mutableStateOf<WorkspaceSnapshot?>(null)
         private set
+    var workspaceActions by mutableStateOf<WorkspaceActions?>(null)
+        private set
     var workspaceFailed by mutableStateOf(false)
         private set
     var selection by mutableStateOf<Conversation?>(null)
@@ -169,8 +171,20 @@ internal class ChatHostModel : ViewModel() {
         get() = host?.takeIf { visible && status != ChatHomeStatus.SignInRequired }
 
     private fun stopDirectory() {
+        retireWorkspace()
         directoryTask?.cancel()
         workspaceTask?.cancel()
+    }
+
+    private fun retireWorkspace() {
+        workspaceActions?.retire()
+        workspaceActions = null
+    }
+
+    private fun requireDirectorySignIn() {
+        if (selection != null) return
+        status = ChatHomeStatus.SignInRequired
+        stopDirectory()
     }
 
     private fun launchDirectoryTask(
@@ -187,8 +201,7 @@ internal class ChatHostModel : ViewModel() {
             if (source !== directoryHost) return@launch
             if (selection == null && failure is DshHttpException && failure.requiresSignIn) {
                 // The other reader must not publish a late baseline or select a requested chat.
-                status = ChatHomeStatus.SignInRequired
-                stopDirectory()
+                requireDirectorySignIn()
             } else {
                 onFailure()
             }
@@ -203,13 +216,24 @@ internal class ChatHostModel : ViewModel() {
 
     fun followWorkspace() {
         val source = directoryHost ?: return
+        retireWorkspace()
         workspaceTask?.cancel()
         workspaceFailed = false
         workspaceTask = launchDirectoryTask(source, onFailure = { workspaceFailed = true }) {
-            workspaceFeed(source.carrier).collect {
+            workspaceFeed(source.carrier, onReset = {
+                if (isActive && source === directoryHost) retireWorkspace()
+            }).collect {
                 ensureActive()
                 if (source !== directoryHost) return@collect
                 workspace = it
+                val actions = workspaceActions
+                if (actions == null) {
+                    workspaceActions = WorkspaceActions(
+                        source.directory, it,
+                        onAuthRequired = { if (source === directoryHost) requireDirectorySignIn() },
+                        onRefreshNeeded = { if (source === directoryHost) workspaceFailed = true },
+                    )
+                } else actions.update(it)
                 val current = selection
                 if (current != null && current.id in it.archivedIds) {
                     current.close()

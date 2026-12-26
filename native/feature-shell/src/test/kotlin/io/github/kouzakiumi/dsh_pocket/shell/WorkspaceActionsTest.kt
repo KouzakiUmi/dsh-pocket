@@ -1,0 +1,131 @@
+package io.github.kouzakiumi.dsh_pocket.shell
+
+import io.github.kouzakiumi.dsh_pocket.chat.WorkspaceEdit
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import kotlin.time.Duration
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.*
+import org.junit.Test
+
+class WorkspaceActionsTest {
+    private val strings = L10n.forTag("en")
+    private val a = Workspace("a", "/a", "Alpha", listOf("s"))
+    private val b = Workspace("b", "/b", "Beta", emptyList())
+    private val c = Workspace("c", "/c", "Third", emptyList())
+    private val initial = WorkspaceSnapshot(listOf(a, b, c), emptyList(), emptySet())
+    private val calls = mutableListOf<Pair<String, JsonObject>>()
+    private val selected = mutableListOf<String>()
+    private var expired = 0
+    private var refreshNeeded = 0
+
+    private fun actions(
+        timeoutMs: Long = 2_000,
+        reply: suspend () -> String,
+    ): WorkspaceActions {
+        val carrier = object : DshCarrier {
+            override val kind = "test"
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("unexpected second feed")
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                calls += endpoint to args.getValue("request").jsonObject
+                return DshRpcResult.Ok(Json.parseToJsonElement(reply()))
+            }
+        }
+        return WorkspaceActions(SessionDirectory.from(carrier), initial, { expired++ }, timeoutMs, { refreshNeeded++ })
+    }
+
+    private suspend fun WorkspaceActions.applyEdit(edit: WorkspaceEdit) =
+        this.edit(initial, edit, strings) { selected.add(it) }
+
+    @Test(timeout = 10_000) fun movesUseTheDisplayedOrderAndOmitTheLastAnchor(): Unit = runBlocking {
+        suspend fun checkMove(row: Workspace, up: Boolean, order: List<Workspace>, before: String?) {
+            val actions = actions {
+                val ids = order.joinToString(",") { "\"${it.workspaceId}\"" }
+                """{"workspaceIds":[$ids]}"""
+            }
+            val move = async(start = CoroutineStart.UNDISPATCHED) { actions.applyEdit(WorkspaceEdit.Move(row, up)) }
+            val (method, request) = calls.last()
+            assertEquals("workspace/insertBefore", method)
+            assertEquals(row.workspaceId, request.getValue("workspaceId").jsonPrimitive.content)
+            assertEquals(before, request["beforeWorkspaceId"]?.jsonPrimitive?.content)
+            assertFalse(move.isCompleted)
+            actions.update(initial.copy(workspaces = order))
+            assertNull(move.await())
+            // Another client moved the row. A repeated click from the old layout must not move its new neighbour.
+            assertNotNull(actions.applyEdit(WorkspaceEdit.Move(row, up)))
+        }
+        checkMove(b, true, listOf(b, a, c), "a")
+        checkMove(a, false, listOf(b, a, c), "c")
+        checkMove(b, false, listOf(a, c, b), null)
+        assertEquals(3, calls.size)
+    }
+
+    @Test(timeout = 10_000) fun addUsesTheHostIdAndHandlesUpdatesBeforeTheReply(): Unit = runBlocking {
+        val response = CompletableDeferred<String>()
+        val actions = actions { response.await() }
+        assertEquals(strings.remoteWorkspaceErrInvalidPath, actions.applyEdit(WorkspaceEdit.Add("relative")))
+        val add = async(start = CoroutineStart.UNDISPATCHED) { actions.applyEdit(WorkspaceEdit.Add("/project")) }
+        assertEquals("workspace/create", calls.single().first)
+        assertEquals("/project", calls.single().second.getValue("path").jsonPrimitive.content)
+        assertNotNull(actions.applyEdit(WorkspaceEdit.Add("/project")))
+        actions.update(initial.copy(workspaces = listOf(Workspace("new", "/canonical", "Project", emptyList()))))
+        assertTrue(selected.isEmpty())
+        response.complete("""{"created":true,"workspace":{"workspaceId":"new","path":"/canonical","title":"Project"}}""")
+        assertNull(add.await())
+        assertEquals(listOf("new"), selected)
+        assertEquals(1, calls.size)
+    }
+
+    @Test(timeout = 10_000) fun staleRowsAndArchivedOrAlreadyPinnedSessionsCannotWrite(): Unit = runBlocking {
+        val actions = actions { error("stale intent wrote to the Host") }
+        actions.update(initial.copy(
+            workspaces = listOf(a.copy(title = "Replaced"), c),
+            pinnedIds = listOf("s"), archivedIds = setOf("archived"),
+        ))
+        assertNotNull(actions.applyEdit(WorkspaceEdit.Remove(a)))
+        assertNotNull(actions.applyEdit(WorkspaceEdit.Rename(b, "Another")))
+        assertNotNull(actions.pin("archived", true, strings))
+        assertNotNull(actions.pin("s", true, strings))
+        actions.retire()
+        actions.update(initial)
+        assertNotNull(actions.applyEdit(WorkspaceEdit.Remove(a)))
+        actions.authenticationFailed()
+        assertEquals(0, expired)
+        assertTrue(calls.isEmpty())
+    }
+
+    @Test(timeout = 10_000) fun retiringDuringConfirmationNeverSelectsOrReplays(): Unit = runBlocking {
+        val actions = actions { """{"workspace":{"workspaceId":"new","path":"/project"}}""" }
+        val add = async(start = CoroutineStart.UNDISPATCHED) { actions.applyEdit(WorkspaceEdit.Add("/project")) }
+        assertFalse(add.isCompleted)
+        actions.retire()
+        actions.update(initial.copy(workspaces = listOf(Workspace("new", "/project", "New", emptyList()))))
+        add.join()
+        assertTrue(selected.isEmpty())
+        assertEquals(1, calls.size)
+    }
+
+    @Test(timeout = 10_000) fun unconfirmedRepliesAndTypedRefusalsStayDistinct(): Unit = runBlocking {
+        val actions = actions(timeoutMs = 50L) {
+            when (calls.size) {
+                1 -> """{"pinnedSessionIds":["s"]}"""
+                2 -> throw DshRemoteException("workspace/name-conflict", "private details")
+                3 -> throw DshHttpException(403, "private details")
+                else -> error("unexpected replay")
+            }
+        }
+        assertEquals(strings.hostCardUnconfirmed, actions.pin("s", true, strings))
+        assertEquals(1, refreshNeeded)
+        assertEquals(strings.remoteWorkspaceErrNameConflict, actions.applyEdit(WorkspaceEdit.Rename(a, "Beta")))
+        assertEquals(strings.stateEngineAuthFailed, actions.applyEdit(WorkspaceEdit.Remove(a)))
+        assertEquals(1, expired)
+        assertEquals(3, calls.size)
+    }
+}
