@@ -169,9 +169,10 @@ internal fun alertFromPendingRequest(
     requestToken: Long? = null,
     locale: String = "en",
     reAlert: Boolean = true,
+    publicOnly: Boolean = false,
 ): ShellAlert? = when (val event = request.event) {
     is ApprovalRequestedEvent -> {
-        val description = event.request.describe(locale)
+        val description = if (publicOnly) approvalPublicText else event.request.describe(locale)
         ShellAlert(
             hostKey = hostKey,
             sessionId = request.sessionId,
@@ -181,15 +182,16 @@ internal fun alertFromPendingRequest(
             text = description,
             publicText = approvalPublicText,
             eventId = request.eventId,
-            canApprove = true,
+            canApprove = !publicOnly,
             fullText = description,
             reAlert = reAlert,
             requestToken = requestToken,
         )
     }
     is UserQuestionRequestedEvent -> {
-        val firstQuestion = event.request.questions.firstOrNull()?.question?.takeIf { it.isNotBlank() }
-        val summary = firstQuestion ?: questionText
+        val summary = if (publicOnly) questionPublicText else {
+            event.request.questions.firstOrNull()?.question?.takeIf { it.isNotBlank() } ?: questionText
+        }
         ShellAlert(
             hostKey = hostKey,
             sessionId = request.sessionId,
@@ -216,8 +218,7 @@ internal fun alertFromPendingRequest(
  * shell-level delivery suppression (foreground current session, user stop, auto-approve) and
  * deduplication (turn identity, request token, active system posts and banners).
  *
- * Android system notification posting (`NotificationManager`, channels, `PendingIntent`,
- * `USER_PRESENT`) lives in the hosting shell service once background keep-alive is wired.
+ * [ShellNotificationPublisher] handles the standalone shell's read-only request notifications.
  */
 internal class ShellNotificationAdapter(
     private val appName: String = "DSH Pocket",

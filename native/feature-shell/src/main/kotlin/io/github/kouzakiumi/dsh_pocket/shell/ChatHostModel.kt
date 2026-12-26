@@ -4,6 +4,7 @@ import androidx.compose.runtime.*
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.kouzakiumi.dsh_pocket.chat.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
 import java.io.Closeable
@@ -16,18 +17,26 @@ interface StandaloneChatHost
 
 internal class ChatHostModel : ViewModel() {
     private val bindings = SessionBindings()
-    internal val notifications = ShellNotificationAdapter(skipApproval = ::shouldSkipApprovalNotification)
-    internal var onNotificationEffects: ((List<ShellNotificationEffect>) -> Unit)? = null
+    private val notifications = ShellNotificationAdapter()
+    private var requestAlerts: ShellRequestAlerts? = null
+    private var onNotificationEffects: ((List<ShellNotificationEffect>) -> Unit)? = null
+
+    fun attachNotifications(strings: L10n, publish: (List<ShellNotificationEffect>) -> Unit): Closeable {
+        requestAlerts?.stop()
+        val alerts = ShellRequestAlerts(notifications, strings, publish)
+        requestAlerts = alerts
+        onNotificationEffects = publish
+        return Closeable {
+            if (requestAlerts === alerts) {
+                alerts.stop()
+                requestAlerts = null
+                onNotificationEffects = null
+            }
+        }
+    }
 
     private fun emitNotifications(effects: List<ShellNotificationEffect>) {
         if (effects.isNotEmpty()) onNotificationEffects?.invoke(effects)
-    }
-
-    private fun shouldSkipApprovalNotification(hostKey: String, sessionId: String): Boolean {
-        val current = selection ?: return false
-        val grant = current.grant ?: return false
-        return current.hostKey == hostKey && current.id == sessionId &&
-            grant.hostKey == hostKey && grant.sessionId == sessionId
     }
 
     private fun syncViewedNotificationTarget() {
@@ -105,8 +114,15 @@ internal class ChatHostModel : ViewModel() {
         if (started) schedules(false)
         if (visible == started) return
         visible = started
-        selection?.foreground(started || keepSession)
+        val chat = selection
+        chat?.foreground(started || keepSession)
         emitNotifications(notifications.onForegroundChanged(started))
+        if (!started && keepSession && chat != null) {
+            // A refused or redelivered decision stays manual even if this session has a grant.
+            requestAlerts?.watch(viewModelScope, chat) { pending -> manualRequests(chat, pending) }
+        } else {
+            requestAlerts?.stop()
+        }
         if (started) {
             syncViewedNotificationTarget()
             refresh()
@@ -119,6 +135,7 @@ internal class ChatHostModel : ViewModel() {
     }
 
     fun disconnect() {
+        requestAlerts?.stop()
         schedules(false)
         login?.cancel()
         directoryTask?.cancel()
@@ -391,11 +408,7 @@ internal class ChatHostModel : ViewModel() {
 
     fun manualRequests(chat: Conversation, pending: List<PendingHostRequest>): List<PendingHostRequest> {
         val source = host ?: return pending
-        val grant = chat.grant ?: return pending
-        return pending.filterNot { ticket ->
-            val request = (ticket.event as? ApprovalRequestedEvent)?.request ?: return@filterNot false
-            source.approvalAttempts.outcome(chat.id, grant, source.key, request) != null
-        }
+        return source.approvalAttempts.manualRequests(chat.id, chat.grant, source.key, pending)
     }
 
     fun approveGranted(chat: Conversation, actions: SessionActions, pending: List<PendingHostRequest>, failure: String) {
@@ -519,6 +532,16 @@ internal class ApprovalAttempts {
     fun outcome(sessionId: String, grant: AutoAllowGrant?, hostKey: String, request: ApprovalRequest): HostOutcome? {
         if (request.sessionId != sessionId) return null
         return autoAllowOutcome(grant, hostKey, request, bySession[sessionId].orEmpty())
+    }
+
+    fun manualRequests(
+        sessionId: String, grant: AutoAllowGrant?, hostKey: String, pending: List<PendingHostRequest>,
+    ): List<PendingHostRequest> {
+        if (grant == null) return pending
+        return pending.filterNot { ticket ->
+            val request = (ticket.event as? ApprovalRequestedEvent)?.request ?: return@filterNot false
+            outcome(sessionId, grant, hostKey, request) != null
+        }
     }
 
     fun record(request: ApprovalRequest) {

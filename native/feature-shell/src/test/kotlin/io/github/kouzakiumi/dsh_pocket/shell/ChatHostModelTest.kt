@@ -1,6 +1,9 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
 import io.github.kouzakiumi.dsh_pocket.chat.QuestionDraft
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicApproval
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicQuestion
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AutoAllowGrant
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
@@ -17,6 +20,7 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestion
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestionRequest
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestionRequestedEvent
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -291,6 +295,11 @@ class ChatHostModelTest {
             webSocket.close(code, reason)
         }
 
+        fun withdraw(eventId: String) {
+            checkNotNull(socket).send(JSONObject().put("type", "item").put("streamId", checkNotNull(eventsStreamId))
+                .put("value", JSONObject().put("type", "cancel").put("eventId", eventId)).toString())
+        }
+
         fun pushQuestion(eventId: String) {
             val target = checkNotNull(eventsStreamId)
             val questions = JSONArray().put(JSONObject().put("id", "q").put("question", "Name?"))
@@ -306,6 +315,72 @@ class ChatHostModelTest {
                 .put("value", JSONObject().put("type", "waterfall").put("eventId", eventId)
                     .put("agentId", "s").put("event", "approval/request")
                     .put("request", JSONObject().put("toolName", "bash"))).toString())
+        }
+    }
+
+    @Test(timeout = 30_000) fun backgroundAlertsTrackManualTicketsAndRetireOldRegistrations(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            val first = ShellPeer()
+            server.enqueue(MockResponse().withWebSocketUpgrade(first))
+            val chat = Conversation("s", server.url("/").toString(), "cookie=a", "host")
+            val strings = L10n.forTag("zh")
+            val adapter = ShellNotificationAdapter()
+            adapter.onHostChanged(chat.hostKey)
+            adapter.onViewedSessionChanged(ShellSessionTarget(chat.hostKey, chat.id))
+            val effects = Channel<ShellNotificationEffect>(Channel.UNLIMITED)
+            val alerts = ShellRequestAlerts(adapter, strings) { batch ->
+                batch.forEach { check(effects.trySend(it).isSuccess) }
+            }
+            suspend fun next() = withTimeout(5_000) { effects.receive() }
+            try {
+                val attempts = ApprovalAttempts()
+                chat.grant = AutoAllowGrant(chat.hostKey, chat.id)
+                attempts.record(ApprovalRequest("refused", chat.id, "bash"))
+                val original = withTimeout(5_000) { chat.session.state.first { it.actions != null } }
+                val actions = checkNotNull(original.actions)
+                first.pushApproval("fresh")
+                first.pushApproval("refused")
+                withTimeout(5_000) { actions.pending.first { it.size == 2 } }
+                alerts.watch(this, chat) { attempts.manualRequests(chat.id, chat.grant, chat.hostKey, it) }
+
+                val approval = next() as ShellNotificationEffect.PostSystem
+                assertEquals("refused", approval.key)
+                assertEquals(strings.stateAlertPublicApproval, approval.content.expandedText)
+                assertFalse(approval.content.showActions)
+                assertFalse(approval.alert.canApprove)
+                assertTrue(approval.alert.reAlert)
+                first.pushQuestion("q")
+                val question = next() as ShellNotificationEffect.PostSystem
+                assertEquals("q", question.key)
+                assertEquals(strings.stateAlertPublicQuestion, question.alert.fullText)
+                assertFalse(question.content.showActions)
+                assertSame(actions, chat.session.state.value.actions)
+                first.withdraw("q")
+                assertEquals("q", (next() as ShellNotificationEffect.CancelSystem).key)
+
+                // Force a registration change without ending the background observation window.
+                chat.foreground(false)
+                assertEquals("refused", (next() as ShellNotificationEffect.CancelSystem).key)
+                val second = ShellPeer()
+                server.enqueue(MockResponse().withWebSocketUpgrade(second))
+                chat.foreground(true)
+                val restored = withTimeout(5_000) { chat.session.state.first { it.actions != null } }
+                assertNotEquals(actions, restored.actions)
+                second.pushApproval("refused")
+                val replay = next() as ShellNotificationEffect.PostSystem
+                assertEquals(approval.key, replay.key)
+                assertNotEquals(approval.alert.requestToken, replay.alert.requestToken)
+                assertFalse(replay.alert.reAlert)
+                assertTrue(replay.plan.onlyAlertOnce)
+
+                assertEquals(listOf(ShellNotificationEffect.CancelGroup(approval.group)), adapter.onForegroundChanged(true))
+                alerts.stop()
+                assertTrue(adapter.onForegroundChanged(false).isEmpty())
+                assertTrue(effects.tryReceive().isFailure)
+            } finally {
+                alerts.stop()
+                chat.close()
+            }
         }
     }
 

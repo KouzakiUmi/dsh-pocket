@@ -153,7 +153,6 @@ class ShellNotificationPublisherTest {
         assertEquals(999L, first.postedAtMs)
         assertEquals(Notification.VISIBILITY_PRIVATE, first.visibility)
         assertTrue(first.autoCancel)
-        assertFalse(first.showActions)
         assertEquals(
             Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP or
@@ -167,7 +166,6 @@ class ShellNotificationPublisherTest {
         assertEquals(ShellNotificationPublisherPolicy.DEFAULT_PUBLIC_TEXT, second.text)
         assertFalse(second.onlyAlertOnce)
         assertFalse(second.cancelExistingFirst)
-        assertFalse(second.showActions)
     }
 
     @Test fun ignoresTerminalAlertsAndNonShadeEffects() {
@@ -199,6 +197,9 @@ class ShellNotificationPublisherTest {
         assertTrue(tagAa.startsWith("shell.request."))
         assertTrue(tagBB.startsWith("shell.request."))
         assertNotEquals(tagAa, tagBB)
+        val longTag = ShellNotificationPublisherPolicy.requestTag("h1|s1", "private-id".repeat(1_000))
+        assertEquals(tagAa.length, longTag.length)
+        assertFalse(longTag.contains("private-id"))
 
         // Delimiter shifting between group and key must never collide.
         assertNotEquals(
@@ -207,13 +208,11 @@ class ShellNotificationPublisherTest {
         )
 
         // Group prefix must not match another group that shares a string prefix.
-        assertTrue(ShellNotificationPublisherPolicy.isGroupTag(tagAa, "h1|s1"))
-        assertFalse(ShellNotificationPublisherPolicy.isGroupTag(tagAa, "h1|s"))
+        assertTrue(tagAa.startsWith(ShellNotificationPublisherPolicy.groupTagPrefix("h1|s1")))
+        assertFalse(tagAa.startsWith(ShellNotificationPublisherPolicy.groupTagPrefix("h1|s")))
         assertFalse(
-            ShellNotificationPublisherPolicy.isGroupTag(
-                ShellNotificationPublisherPolicy.requestTag("h1|s10", "Aa"),
-                "h1|s1",
-            ),
+            ShellNotificationPublisherPolicy.requestTag("h1|s10", "Aa")
+                .startsWith(ShellNotificationPublisherPolicy.groupTagPrefix("h1|s1")),
         )
     }
 
@@ -278,10 +277,6 @@ class ShellNotificationPublisherTest {
         assertNull(remaining.firstOrNull { it.id == 3194 }?.tag)
 
         // Clear via CancelAll inside publish preserves post-clear requests and skips unrelated tags.
-        assertFalse(ShellNotificationPublisherPolicy.isOwnedTag(null))
-        assertFalse(ShellNotificationPublisherPolicy.isOwnedTag("dsh-chat|h1|s1"))
-        assertTrue(ShellNotificationPublisherPolicy.isOwnedTag(liveTag))
-
         val postAfterCancelAll = postEffect(hostKey = "h3", sessionId = "s3", key = "after")
         val afterTag = ShellNotificationPublisherPolicy.requestTag("h3|s3", "after")
         dispatcher.publish(listOf(postAfterCancelAll, ShellNotificationEffect.CancelAll, live))

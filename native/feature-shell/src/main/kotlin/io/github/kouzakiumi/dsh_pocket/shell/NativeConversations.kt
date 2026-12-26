@@ -100,6 +100,15 @@ internal fun NativeConversations(strings: L10n, onSettings: () -> Unit, model: C
         }
         return
     }
+    DisposableEffect(model, carrier, strings) {
+        val publisher = ShellNotificationPublisher(context, strings)
+        publisher.clear()
+        val subscription = model.attachNotifications(strings, publisher::publish)
+        onDispose {
+            subscription.close()
+            publisher.clear()
+        }
+    }
     DisposableEffect(carrier) {
         NativeShellBackgroundService.start(context)
         onDispose {
