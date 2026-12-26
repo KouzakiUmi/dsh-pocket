@@ -144,6 +144,10 @@ class EngineSettingsLogicTest {
         val choice = generationModels(listOf(plugin)).single()
         assertEquals("〔生成图像 · 1:1 · 2 张 · GPT Image 2〈office/gpt-image-2〉〕", choice.selection("1:1", 2, null).header)
         val moved = service.copy(baseUrl = "https://example.test:9443/v1")
+        assertEquals("https://example.test:9443/v1/images/generations", moved.requestPreview(plugin.catalog))
+        assertNull(moved.requestPreview(Json.parseToJsonElement(
+            """{"profiles":{"openai-gpt-image":{"path":"//other.test/path"}}}"""
+        ).jsonObject))
         assertEquals(listOf("https://api.openai.com"), moved.confirmOrigins(service, plugin.services, "?"))
         media.save(saved, ns, listOf(plugin.save(moved)))
         val mutation = peer.mutations.single()
