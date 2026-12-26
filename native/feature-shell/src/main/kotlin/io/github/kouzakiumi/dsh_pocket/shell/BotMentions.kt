@@ -34,17 +34,17 @@ internal fun activeMention(text: String, caret: Int): BotMention? {
 
 private data class Pick(val label: String, val insert: String, val bot: JsonObject?)
 
-internal class BotMentions(private val field: TextFieldState) {
+internal class BotMentions(private val input: TextFieldState) {
     private var dismissed by mutableStateOf<Int?>(null)
     private var cursor by mutableIntStateOf(0)
     private val query: BotMention?
-        get() = if (!field.selection.collapsed) null else activeMention(field.text.toString(), field.selection.start)
+        get() = if (!input.selection.collapsed) null else activeMention(input.text.toString(), input.selection.start)
 
     fun start() {
-        val range = field.selection
-        val marker = if (range.min == 0 || field.text[range.min - 1].isWhitespace()) "@" else " @"
+        val range = input.selection
+        val marker = if (range.min == 0 || input.text[range.min - 1].isWhitespace()) "@" else " @"
         dismissed = null
-        field.edit {
+        input.edit {
             replace(range.min, range.max, marker)
             selection = TextRange(range.min + marker.length)
         }
@@ -72,7 +72,7 @@ internal class BotMentions(private val field: TextFieldState) {
         if (options.isEmpty()) return { false }
         fun pick(option: Pick) {
             if (query != mention || !client.current()) return
-            field.edit {
+            input.edit {
                 replace(mention.start, mention.end, option.insert)
                 selection = TextRange(mention.start + option.insert.length)
             }
