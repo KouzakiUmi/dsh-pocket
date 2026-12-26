@@ -54,6 +54,29 @@ fun WorkspaceBrowser(
     BrowserForLogin(owner, strings, onBack, renderMarkdown, sessionFiles, initialFile)
 }
 
+/** A typed selection from a loaded, finished turn. Ordinary inline chat links still go
+ * through WorkspaceBrowser's image/video gate, including after a reconnect. */
+@Composable
+internal fun WorkspaceArtifactPreview(
+    owner: WorkspaceFileOwner,
+    cwd: String?,
+    group: ArtifactTurn,
+    file: SessionArtifact,
+    strings: L10n,
+    current: () -> Boolean,
+    onBack: () -> Unit,
+    renderMarkdown: (@Composable (String) -> Unit)?,
+) {
+    val original = remember(group.endSeq, file.path) { owner }
+    if (original != owner || !current() || group.files.none { it === file } ||
+        sessionArtifactPath(file.path, cwd) != file.path
+    ) {
+        LaunchedEffect(owner, file) { onBack() }
+        return
+    }
+    BrowserForLogin(owner, strings, onBack, renderMarkdown, null, file.path, current)
+}
+
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun BrowserForLogin(
@@ -63,6 +86,7 @@ private fun BrowserForLogin(
     renderMarkdown: (@Composable (String) -> Unit)?,
     sessionFiles: (() -> List<String>)?,
     initialFile: String?,
+    ownerCurrent: () -> Boolean = { true },
 ) {
     key(owner, initialFile) {
         val carrier = owner.carrier
@@ -78,7 +102,8 @@ private fun BrowserForLogin(
         val focus = LocalFocusManager.current
         var present by remember { mutableStateOf(true) }
         DisposableEffect(Unit) { onDispose { present = false } }
-        fun current() = present && request === state.request
+        val stillCurrent by rememberUpdatedState(ownerCurrent)
+        fun current() = present && request === state.request && stillCurrent()
         fun up() {
             if (current()) {
                 focus.clearFocus()

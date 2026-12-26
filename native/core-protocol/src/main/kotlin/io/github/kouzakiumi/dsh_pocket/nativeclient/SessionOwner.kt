@@ -597,7 +597,8 @@ class SessionOwner(
         } else emptyList()
         emit(NativeChatFrame(session, log.title, log.items, log.running, log.oldestSeq,
             log.hasMoreHistory, actions, phase, turnEnd, turns?.transportRetry, inbox,
-            cwd = log.header?.cwd, presentedFiles = log.presentedFiles))
+            cwd = log.header?.cwd, presentedFiles = log.presentedFiles,
+            artifactLog = if (phase == NativeChatFrame.Phase.READY) log.artifactLog else null))
     }
 
     @Synchronized

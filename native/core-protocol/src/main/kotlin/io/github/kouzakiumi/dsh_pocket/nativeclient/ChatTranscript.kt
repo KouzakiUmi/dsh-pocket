@@ -46,6 +46,7 @@ class ChatTranscript(val showSyntheticUserMessages: Boolean = false) {
 
     internal val eventCount: Int get() = log.size
     internal val presentedFiles: List<String> get() = currentFold().presentedFiles
+    internal val artifactLog: SessionArtifactLog? get() = currentFold().artifactLog
 
     // Queue-confined views for fork lookup. Never retain across a transport callback.
     internal fun eventAt(seq: Int): SessionLogEvent? = log[seq]
@@ -280,7 +281,8 @@ class ChatTranscript(val showSyntheticUserMessages: Boolean = false) {
             durableFold = null
             durableTail.clear()
         } else {
-            if (durableFold != null && affectsItems) durableTail.add(appended)
+            // A turn start changes file eligibility, but does not invalidate the rendered rows.
+            if (durableFold != null && (affectsItems || appended is TurnStartedEvent)) durableTail.add(appended)
             derivedRunning?.let { current ->
                 var next = current
                 if (appended is TurnStartedEvent || appended is StepStartedEvent) next = true
@@ -420,6 +422,8 @@ private class DurableFold(private val showSyntheticUserMessages: Boolean) {
     private val unresolved = LinkedHashSet<ToolBuilder>()
     var presentedFiles: List<String> = emptyList()
         private set
+    var artifactLog: SessionArtifactLog? = null
+        private set
 
     private fun tool(
         callId: String,
@@ -446,6 +450,9 @@ private class DurableFold(private val showSyntheticUserMessages: Boolean) {
     }
 
     fun apply(event: SessionLogEvent) {
+        if (event is TurnStartedEvent || event is TurnEndedEvent || event is AssistantMessageEvent ||
+            event is ToolCallEvent || event is ToolResultEvent || event.type == "deliverables/presented"
+        ) artifactLog = SessionArtifactLog(artifactLog, event)
         when (event) {
             is UserMessageEvent -> {
                 val message = event.message
@@ -549,17 +556,7 @@ private class DurableFold(private val showSyntheticUserMessages: Boolean) {
                 if (notice != null) items.add(notice)
             }
             is UnknownEvent -> if (event.type == "deliverables/presented") {
-                val data = event.data
-                if ((jInt(data, "turn") ?: 0) < 1 || jStr(data, "callId").isNullOrBlank()) return
-                val files = jArr(data, "files") ?: return
-                val paths = buildList {
-                    for (i in 0 until minOf(64, files.length())) {
-                        val file = files.optJSONObject(i) ?: continue
-                        if (!file.isNull("description") && jStr(file, "description") == null) continue
-                        val path = jStr(file, "path") ?: continue
-                        if (path.length <= 4096 && path.isNotBlank()) add(path)
-                    }
-                }
+                val paths = event.declaredFiles()?.files?.map { it.path } ?: return
                 presentedFiles = (paths + presentedFiles).distinct().take(64)
             }
             is LlmRetryEvent -> {
