@@ -4,9 +4,11 @@ import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Intent
+import android.os.Build
 import android.os.Looper
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.notifications.ChatNotificationPolicy
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -17,6 +19,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.LooperMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
@@ -28,7 +31,9 @@ class ShellNotificationAccessTest {
     private val request = ShellAlert("host", "chat", ShellAlertKind.QUESTION, "q", "Private", "Body", "Question")
 
     @Before fun prepare() {
-        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        }
         shadowOf(manager).setNotificationsEnabled(true)
         publisher.prepare(L10n.forTag("en"))
         adapter.onHostChanged(request.hostKey)
@@ -53,6 +58,45 @@ class ShellNotificationAccessTest {
         assertTrue(note.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
         assertEquals(Notification.GROUP_ALERT_SUMMARY, note.groupAlertBehavior)
         assertFalse(shadowOf(checkNotNull(note.contentIntent)).isCanceled)
+    }
+
+    @Config(sdk = [27])
+    @LooperMode(LooperMode.Mode.PAUSED)
+    @Test fun androidEightPollsOnlyWhileWatchingPostedOrBlockedRequests() {
+        val main = shadowOf(Looper.getMainLooper())
+        var checks = 0
+        publisher.observeAccessChanges {
+            checks++
+            publisher.refreshAccess()
+        }.use {
+            main.idleFor(30, TimeUnit.SECONDS)
+            assertEquals(0, checks)
+            shadowOf(manager).setNotificationsEnabled(false)
+            publisher.publish(adapter.onAlert(request))
+            shadowOf(manager).setNotificationsEnabled(true)
+            main.idleFor(29, TimeUnit.SECONDS)
+            assertEquals(0, checks)
+            assertTrue(manager.activeNotifications.isEmpty())
+            main.idleFor(1, TimeUnit.SECONDS)
+            assertEquals(1, checks)
+            assertSilentRequest()
+
+            shadowOf(manager).setNotificationsEnabled(false)
+            main.idleFor(30, TimeUnit.SECONDS)
+            assertEquals(2, checks)
+            assertTrue(manager.activeNotifications.isEmpty())
+            publisher.clear()
+            shadowOf(manager).setNotificationsEnabled(true)
+            main.idleFor(30, TimeUnit.SECONDS)
+            assertEquals(2, checks)
+            assertTrue(manager.activeNotifications.isEmpty())
+
+            // Close with another refresh scheduled. No stale callback may run after disposal.
+            publisher.publish(adapter.onAlert(request.copy(key = "next")))
+            assertEquals(1, manager.activeNotifications.size)
+        }
+        main.idleFor(30, TimeUnit.SECONDS)
+        assertEquals(2, checks)
     }
 
     @Test fun permissionAndAppSwitchBothGateRestorationUntilObserverCloses() {
