@@ -5,7 +5,9 @@ import android.app.Activity
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.SystemClock
 import android.service.notification.StatusBarNotification
 import android.view.accessibility.AccessibilityNodeInfo
@@ -18,6 +20,7 @@ import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import io.github.kouzakiumi.dsh_pocket.shell.NativeMainActivity
+import io.github.kouzakiumi.dsh_pocket.shell.NativeShellBackgroundService
 import java.net.InetAddress
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicInteger
@@ -690,5 +693,54 @@ class NativeChatDeviceTest {
             tapNotification(result, activity)
             compose.waitUntil(10_000) { turnNotifications().isEmpty() }
             assertSingleConnection()
+        }
+
+    private fun keepAliveNotifications() =
+        notificationManager.activeNotifications.filter { it.tag == null && it.id == 3194 }
+
+    private fun gone(tag: String) = compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isEmpty()
+
+    // Exercise Android's real start failure path without changing the chat transport.
+    @Test fun rejectedKeepAliveStartShowsRetryAndRetryRestoresItWithoutReconnecting() =
+        withMainChat(expectedConnections = 1) {
+            assertSame(take(eventStreams).first, take(followStreams).first)
+            val activity = compose.activity
+            val component = ComponentName(activity, NativeShellBackgroundService::class.java)
+            val packages = activity.packageManager
+            val original = packages.getComponentEnabledSetting(component)
+            fun setServiceState(state: Int) =
+                packages.setComponentEnabledSetting(component, state, PackageManager.DONT_KILL_APP)
+            try {
+                compose.waitUntil(10_000) { keepAliveNotifications().isEmpty() }
+                setServiceState(PackageManager.COMPONENT_ENABLED_STATE_DISABLED)
+                moveToBackground()
+                pollUntil(message = "Activity did not stop") { stageOf(activity) == Stage.STOPPED }
+                assertTrue("a disabled service must not start", keepAliveNotifications().isEmpty())
+                returnToForeground()
+                node("background-start-failed").assertIsDisplayed()
+                // A second refusal while visible must leave a usable retry, not simply dismiss it.
+                node("background-start-retry").assertIsDisplayed().performClick()
+                node("background-start-failed").assertIsDisplayed()
+                node("background-start-retry").assertIsEnabled()
+                assertSingleConnection()
+
+                setServiceState(original)
+                node("background-start-retry").performClick()
+                compose.waitUntil(10_000) { gone("background-start-failed") && gone("background-start-retry") }
+                assertSingleConnection()
+
+                moveToBackground()
+                pollUntil(message = "keep-alive service did not start after retry") {
+                    keepAliveNotifications().isNotEmpty()
+                }
+                assertSingleConnection()
+                returnToForeground()
+                compose.waitUntil(10_000) { keepAliveNotifications().isEmpty() }
+                node("chat-auto-approve").assertIsOff()
+                assertTrue(gone("background-start-failed"))
+                assertSingleConnection()
+            } finally {
+                setServiceState(original)
+            }
         }
 }
