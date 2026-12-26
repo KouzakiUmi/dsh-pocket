@@ -31,7 +31,7 @@ class LauncherManifestTest {
 
     @Test fun theAliasesAreTheLauncherEntries() {
         val app = manifest().children("application").single()
-        val aliases = app.children("activity-alias")
+        val aliases = app.children("activity-alias").filter { it.isLauncher() }
         assertEquals(
             LauncherIcons.aliases.map { it.className },
             aliases.map { full(it.getAttribute("android:name")) },
@@ -44,29 +44,30 @@ class LauncherManifestTest {
             // Long-press shortcuts follow the entry.
             assertTrue(element.children("meta-data").any {
                 it.getAttribute("android:name") == "android.app.shortcuts" &&
-                    it.getAttribute("android:resource") == "@xml/shortcuts"
+                    it.getAttribute("android:resource") == "@xml/pocket_shortcuts"
             })
             // Nothing but the launcher entry: shares, links and the tile stay on their activities.
             assertEquals(1, element.children("intent-filter").size)
         }
         val activities = app.children("activity")
         assertTrue(activities.none { it.isLauncher() })
-        val mainActivity = activities.single { it.getAttribute("android:name") == ".MainActivity" }
-        // Read by MainActivity.getMetaData for every alias.
-        assertTrue(mainActivity.children("meta-data").any { it.getAttribute("android:name") == "flutter_deeplinking_enabled" })
+        val entry = app.children("activity-alias").single { it.getAttribute("android:name") == ".shortcuts.EntryActivity" }
+        assertEquals("false", entry.getAttribute("android:exported"))
+        assertEquals("$ns.shell.ShellShortcutActivity", full(entry.getAttribute("android:targetActivity")))
+        val tile = app.children("service").single { it.getAttribute("android:name") == ".tile.NewChatTileService" }
+        assertEquals("android.permission.BIND_QUICK_SETTINGS_TILE", tile.getAttribute("android:permission"))
     }
 
-    @Test fun thePhoneShowsTheAppAsDshGo() {
+    @Test fun thePhoneShowsTheAppAsDshPocket() {
         val app = manifest().children("application").single()
-        // The name comes from build.gradle.kts: DSH Go, DSH Go 测试 (--side), or DSH Run (--run).
+        // The name comes from build.gradle.kts: DSH Pocket, DSH Pocket 测试 (--side), or DSH Run (--run).
         assertEquals("\${appLabel}", app.getAttribute("android:label"))
         val gradle = File("build.gradle.kts").readText()
-        assertTrue(gradle.contains("manifestPlaceholders[\"appLabel\"] = when {"))
-        assertTrue(gradle.contains("runBuild -> \"DSH Run\""))
-        assertTrue(gradle.contains("sideBuild -> \"DSH Go 测试\""))
-        assertTrue(gradle.contains("else -> \"DSH Go\""))
+        for (label in listOf("DSH Run", "DSH Pocket 测试", "DSH Pocket")) {
+            assertTrue(label, gradle.contains("\"$label\""))
+        }
         // Notification titles say the same name.
-        assertEquals("DSH Go", AppStrings.APP_NAME)
+        assertEquals("DSH Pocket", AppStrings.APP_NAME)
         // Launcher entries, Recents and the share sheet all take the application's label.
         for (element in app.children("activity") + app.children("activity-alias")) {
             assertEquals(element.getAttribute("android:name"), "", element.getAttribute("android:label"))
@@ -75,7 +76,7 @@ class LauncherManifestTest {
 
     @Test fun everyAliasIconShipsAllLayersAndDensities() {
         val app = manifest().children("application").single()
-        for (element in app.children("activity-alias")) {
+        for (element in app.children("activity-alias").filter { it.isLauncher() }) {
             val icon = element.getAttribute("android:icon").removePrefix("@mipmap/")
             assertEquals("@mipmap/${icon}_round", element.getAttribute("android:roundIcon"))
             for (name in listOf(icon, "${icon}_round")) {
@@ -84,8 +85,11 @@ class LauncherManifestTest {
                     .findAll(adaptive).associate { it.groupValues[1] to (it.groupValues[2] to it.groupValues[3]) }
                 assertEquals(name, setOf("background", "foreground", "monochrome"), layers.keys)
                 for ((type, res) in layers.values) {
-                    if (type == "drawable") assertTrue(res, File(main, "res/drawable/$res.xml").exists())
-                    else for (d in DENSITIES) assertTrue("$d/$res", File(main, "res/mipmap-$d/$res.png").exists())
+                    if (type == "drawable") {
+                        assertTrue(res, File(main, "res/drawable/$res.xml").exists())
+                    } else {
+                        for (d in DENSITIES) assertTrue("$d/$res", File(main, "res/mipmap-$d/$res.png").exists())
+                    }
                 }
                 for (d in DENSITIES) assertTrue("$d/$name", File(main, "res/mipmap-$d/$name.png").exists())
             }

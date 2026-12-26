@@ -9,8 +9,8 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import io.github.kouzakiumi.dsh_pocket.R
-import io.github.kouzakiumi.dsh_pocket.icons.LauncherIconPlugin
 import io.github.kouzakiumi.dsh_pocket.icons.LauncherIcons
+import io.github.kouzakiumi.dsh_pocket.shell.StandaloneChatHost
 import org.json.JSONObject
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicInteger
@@ -94,74 +94,47 @@ internal object LaunchThemes {
 
 /**
  * Keeps Android 13+'s splash theme on [LaunchThemes.next] (applied for the next launches), and
- * remembers what was applied: a launch reads it to know what its own splash showed.
+ * remembers the last successful update to avoid redundant system writes.
  */
 internal object LaunchThemeSync {
     private const val TAG = "DshLaunch"
     private const val PREFS = "launch_theme"
     private const val KEY_APPLIED = "applied"
 
-    /** Flutter's shared_preferences store and the custom launch screen's key (lib/launch/custom_launch.dart). */
-    private const val FLUTTER_PREFS = "FlutterSharedPreferences"
+    /** The launch screen editor keeps the existing preference file and key across upgrades. */
+    private const val APPEARANCE_PREFS = "FlutterSharedPreferences"
     private const val K_CUSTOM = "flutter.launch_custom"
 
-    /** The splash theme this launch was drawn from (null: the manifest's, blank). */
-    fun applied(context: Context): String? = if (Build.VERSION.SDK_INT >= 33) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_APPLIED, null)
-    } else {
-        null
-    }
-
     /** The custom launch screen in use, as the splash needs it; null without one. */
-    fun custom(context: Context): LaunchThemes.Custom? = try {
-        val raw = context.getSharedPreferences(FLUTTER_PREFS, Context.MODE_PRIVATE).getString(K_CUSTOM, null)
+    private fun custom(context: Context): LaunchThemes.Custom? = try {
+        val raw = context.getSharedPreferences(APPEARANCE_PREFS, Context.MODE_PRIVATE).getString(K_CUSTOM, null)
         val json = raw?.let(::JSONObject)
         if (json == null || !json.optBoolean("on", true)) {
             null
         } else {
-            LaunchThemes.Custom(json.optString("backdrop", "auto"), if (json.has("edge")) json.getInt("edge") else null)
+            LaunchThemes.Custom(json.optString("backdrop", "auto"), (json.opt("edge") as? Number)?.toInt())
         }
     } catch (_: Exception) {
         null
     }
 
-    fun dark(context: Context) =
+    private fun dark(context: Context) =
         (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
 
     private val main by lazy { Handler(Looper.getMainLooper()) }
     private val syncGen = AtomicInteger(0)
 
-    /** Brings the next launches' splash theme in line with the icon and launch screen now. Main thread. */
-    fun sync(activity: Activity, preReadVariant: String? = null) {
-        if (Build.VERSION.SDK_INT < 33) return
-        syncGen.incrementAndGet()
-        try {
-            val want = LaunchThemes.next(custom(activity), dark(activity)) {
-                preReadVariant ?: LauncherIconPlugin.current(activity)
-            }
-            val prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            if (prefs.getString(KEY_APPLIED, null) == want) return
-            activity.splashScreen.setSplashScreenTheme(styleOf(want))
-            prefs.edit().putString(KEY_APPLIED, want).commit()
-        } catch (e: Exception) {
-            // Not applied: the next launch is taken to be blank (it never assumes an icon).
-            Log.w(TAG, "splash theme: ${e.javaClass.simpleName}")
-            activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_APPLIED).commit()
-        }
-    }
-
     /** Computes the desired splash theme off the main thread and only hops back when a change is needed. */
-    fun syncAsync(activity: Activity, preReadVariant: String? = null) {
+    fun syncAsync(activity: Activity) {
         if (Build.VERSION.SDK_INT < 33) return
+        val icons = (activity.application as? StandaloneChatHost)?.launcherIcons ?: return
         val gen = syncGen.incrementAndGet()
         val app = activity.applicationContext
         val isDark = dark(activity)
         val ref = WeakReference(activity)
         thread(name = "dsh-launch-theme-sync", isDaemon = true) {
             try {
-                val want = LaunchThemes.next(custom(app), isDark) {
-                    preReadVariant ?: LauncherIconPlugin.current(app)
-                }
+                val want = LaunchThemes.next(custom(app), isDark, icons::current)
                 val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 if (gen != syncGen.get() || prefs.getString(KEY_APPLIED, null) == want) return@thread
                 val style = styleOf(want)

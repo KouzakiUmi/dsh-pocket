@@ -63,7 +63,7 @@ internal object ShareNames {
     fun unique(dir: File, name: String): File {
         var file = File(dir, candidateName(name, ""))
         var n = 2
-        while (file.exists()) file = File(dir, candidateName(name, " (${n++})"))
+        while (Files.exists(file.toPath(), NOFOLLOW_LINKS)) file = File(dir, candidateName(name, " (${n++})"))
         return file
     }
 

@@ -70,7 +70,7 @@ class CallCapture(
 
     val active get() = record != null
 
-    @SuppressLint("MissingPermission") // SpeechPlugin checks RECORD_AUDIO first.
+    @SuppressLint("MissingPermission") // The caller checks RECORD_AUDIO before capture.
     fun start(): Boolean {
         stop()
         val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)

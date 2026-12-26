@@ -21,7 +21,7 @@ import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 
 /**
- * What the islands need from a WebView that webview_flutter doesn't do: `prefers-color-scheme`
+ * WebView integration for the plugin page, including `prefers-color-scheme`
  * that follows the app, text zoom from the app's text scale, and surviving a renderer crash.
  */
 object IslandWebViews {
@@ -48,14 +48,14 @@ object IslandWebViews {
         webView.settings.textZoom = IslandPolicy.textZoom(percent)
     }
 
-    /** Wraps the WebView's client (webview_flutter's) so a dead renderer is reported, not fatal. */
+    /** Report renderer death to the owning screen. */
     fun guard(webView: WebView, onGone: (crashed: Boolean) -> Unit) {
         val current = webView.webViewClient
         if (current is GuardedWebViewClient) return
         webView.webViewClient = GuardedWebViewClient(current, onGone)
     }
 
-    /** Detaches (if a platform view still holds it) and destroys. */
+    /** Detach from the host view before destruction. */
     fun destroy(webView: WebView) {
         (webView.parent as? ViewGroup)?.removeView(webView)
         webView.stopLoading()
@@ -64,9 +64,7 @@ object IslandWebViews {
 }
 
 /**
- * Forwards everything to webview_flutter's client and handles [onRenderProcessGone]: by default a
- * renderer that crashed or was killed for memory takes the whole app with it. Every WebView of the
- * app shares one renderer, so the Dart side closes every island when this fires.
+ * Keep the owner's navigation and resource policy when handling renderer loss.
  */
 @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
 internal class GuardedWebViewClient(

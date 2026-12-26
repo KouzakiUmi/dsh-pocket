@@ -66,9 +66,10 @@ internal class EvidenceStore(private val directory: File) {
             "OutOfMemoryError", "StackOverflowError", "IllegalStateException",
             "NullPointerException", "IndexOutOfBoundsException",
         )
+        // Keep previously sanitized records readable across in-place upgrades.
         private val location = Regex(
             "(?:package:(?:dsh_app|flutter)/[A-Za-z0-9_/.-]{1,120}\\.dart:[0-9]{1,7}:[0-9]{1,7}|" +
-                "(?:io\\.github\\.kouzakiumi\\.dsh_pocket|io\\.flutter)\\.[A-Za-z0-9_.\$]+" +
+                "(?:io\\.github\\.kouzakiumi\\.dsh_pocket|androidx\\.compose|io\\.flutter)\\.[A-Za-z0-9_.\$]+" +
                 "\\([A-Za-z0-9_.-]{1,120}\\.(?:kt|java):[0-9]{1,7}\\))",
         )
 

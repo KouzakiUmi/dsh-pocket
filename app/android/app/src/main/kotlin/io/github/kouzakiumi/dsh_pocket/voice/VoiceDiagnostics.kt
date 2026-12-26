@@ -59,7 +59,7 @@ object VoiceDiagnostics {
     fun failure(context: Context, environment: VoiceEnvironment, code: Int, stage: String, error: Throwable? = null) = runCatching { synchronized(gate) {
         val fields = VoicePolicy.failureFields(environment, code, stage, System.currentTimeMillis(), error?.javaClass?.simpleName)
         val record = JSONObject(fields).toString()
-        Log.w("VoicePlugin", record)
+        Log.w("VoiceDiagnostics", record)
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val prior = records(context).takeLast(VoicePolicy.MAX_FAILURES - 1)
         val edit = prefs.edit().putString(FAILURES, JSONArray(prior + fields).toString())
@@ -69,7 +69,7 @@ object VoiceDiagnostics {
         edit.apply()
     } }.onFailure {
         // Diagnostics must not suppress the original platform result. No exception message.
-        Log.w("VoicePlugin", "diagnosticsUnavailable code=$code stage=${stage.take(16)}")
+        Log.w("VoiceDiagnostics", "diagnosticsUnavailable code=$code stage=${stage.take(16)}")
     }
 
     @Suppress("DEPRECATION")

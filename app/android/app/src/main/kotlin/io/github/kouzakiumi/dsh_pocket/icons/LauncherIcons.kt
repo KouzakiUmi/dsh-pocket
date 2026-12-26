@@ -2,7 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.icons
 
 /**
  * 桌面图标: which `<activity-alias>` (AndroidManifest.xml) is the launcher entry, and how to move
- * between them. Pure, unit-tested on the JVM; [LauncherIconPlugin] reads and writes the states.
+ * between them. Pure, unit-tested on the JVM; PocketLauncherIcons applies the component states.
  *
  * Every alias points at MainActivity and carries only MAIN / LAUNCHER (plus the static shortcuts);
  * one is enabled after any deferred switch-off. Two rules keep the app on screen while it switches:
