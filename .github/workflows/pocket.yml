@@ -38,6 +38,7 @@ jobs:
         run: |
           bash tooling/test_pocket_ci_suites.sh > /dev/null
           python3 -I -m unittest discover -s tooling -p test_check_native_results.py
+          python3 -I -m unittest discover -s tooling -p test_check_native_apk.py
       - name: Test the local bridge and Agent installer
         run: |
           node --test runtime/tests/agent-rooms.test.mjs runtime/tests/hive-redispatch.test.mjs runtime/tests/agent-peer-retry.test.mjs runtime/tests/agent-peer-messaging.test.mjs runtime/tests/pocket-acp-model.test.mjs \
@@ -429,6 +430,39 @@ jobs:
             testInvalidModelsDoNotMutateRenderedList; do
             grep -rq --include='*.xml' "$method" build/outputs/androidTest-results/connected
           done
+
+  native-package:
+    # This isolated unsigned package never enters the signing or upload jobs.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/ci/pocket-native-verify'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      DSH_MAVEN_MIRRORS: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
+        with:
+          java-version: '17'
+          distribution: temurin
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: '24'
+      - name: Prepare the Android SDK and pinned guest libraries
+        run: |
+          install -Dm644 "$GITHUB_WORKSPACE/tooling/pocket-ci-central.gradle" "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/pocket-ci-central.gradle"
+          bash tooling/prepare-android-sdk.sh
+          sed -i 's|mirrors.cloud.tencent.com/gradle/|services.gradle.org/distributions/|;s|-all.zip|-bin.zip|' native/gradle/wrapper/gradle-wrapper.properties
+          bash tooling/build-pocket.sh prepare
+      - name: Build and inspect the native application without a Flutter SDK
+        run: |
+          ./native/gradlew -p native -PpocketApplication=true --no-parallel --max-workers=2 \
+            -Dorg.gradle.jvmargs='-Xmx3584m -Dfile.encoding=UTF-8' -Pkotlin.compiler.execution.strategy=in-process \
+            :pocket:assembleArm64Release
+          apk=native/pocket/build/outputs/apk/arm64/release/pocket-arm64-release-unsigned.apk
+          python3 -I tooling/check_native_apk.py "$apk" --aapt2 "$ANDROID_HOME/build-tools/36.0.0/aapt2"
+          python3 -I tooling/bundle_plugins.py --source tooling/pocket-plugins --check-apk "$apk"
 
   android-tests:
     if: startsWith(github.ref, 'refs/heads/ci/pocket-')

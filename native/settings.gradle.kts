@@ -17,9 +17,19 @@ pluginManagement {
 dependencyResolutionManagement {
     repositories {
         google()
+        exclusiveContent {
+            forRepository { maven { url = uri("https://jitpack.io") } }
+            filter {
+                includeModule("com.github.MuntashirAkon", "libadb-android")
+                includeModule("com.github.MuntashirAkon.spake2-java", "spake2-android")
+            }
+        }
         mavenCentral()
     }
 }
 rootProject.name = "dsh-pocket-native"
 
 include(":core-protocol", ":core-platform", ":core-design", ":feature-chat", ":feature-hive", ":feature-settings", ":feature-terminal", ":feature-agent", ":feature-shell", ":smoke")
+
+// The app needs the ABI-specific guest bundle. Protocol and UI tests have no such dependency.
+if (providers.gradleProperty("pocketApplication").orNull == "true") include(":pocket")

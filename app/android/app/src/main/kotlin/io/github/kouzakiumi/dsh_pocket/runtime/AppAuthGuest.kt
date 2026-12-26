@@ -24,8 +24,7 @@ object AppAuthGuest {
     private const val WINDOWS = "windows.mjs"
     private const val FULL = "index.mjs"
 
-    /** Where Flutter packs `app/assets/engine/auth/` inside the APK's assets. */
-    private const val ASSET_DIR = "flutter_assets/assets/engine/auth"
+    private const val ASSET_DIR = io.github.kouzakiumi.dsh_pocket.BuildConfig.ENGINE_AUTH_ASSETS
     internal fun modules(windowsOnly: Boolean) = listOf(WINDOWS, "personal-context.mjs", "owned-stop.mjs") +
         if (windowsOnly) emptyList() else listOf(FULL, "bridge.mjs")
 

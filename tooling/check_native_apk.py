@@ -1,0 +1,102 @@
+"""Inspect the unsigned, isolated Android integration APK on CI."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+from zipfile import ZIP_STORED, ZipFile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from check_apk_jni import REQUIRED_CLASSES, dex_classes
+from pocket_release import ABI, AGENT_FILES, PACKAGE, ROOT, runtime
+
+APP = "L" + PACKAGE.replace(".", "/") + "/"
+NATIVE = {
+    APP + path + ";" for path in (
+        "MainActivity", "PocketApplication", "shell/NativeMainActivity", "shell/ChatHostModel",
+        "shell/ShellShortcutActivity", "shell/ShellShortcutTileService", "shell/NativeShellBackgroundService",
+        "runtime/RuntimeController", "runtime/DshService", "runtime/RuntimeInstaller",
+        "files/DshDocumentsProvider", "phone/a11y/PhoneA11yService", "notify/TimerAlarm$Receiver",
+    )
+}
+FORBIDDEN = ("Lio/flutter/", "Lio/dart/", APP + "nativeui/", APP + "DshFlutterEngine",
+             APP + "core/protocol/LegacyDart", APP + "runtime/RuntimePlugin", APP + "phone/PhonePlugin")
+
+
+def verify_code(apk):
+    names = apk.namelist()
+    if len(set(names)) != len(names):
+        raise ValueError("Duplicate APK paths")
+    defined = set()
+    for name in names:
+        if ("flutter_assets" in name.split("/") or Path(name).name in {
+                "libflutter.so", "libapp.so", "libdart.so", "kernel_blob.bin", "vm_snapshot_data",
+                "isolate_snapshot_data"}):
+            raise ValueError("Embedded Dart or Flutter asset: " + name)
+        if re.fullmatch(r"classes(?:[2-9]|[1-9][0-9]+)?\.dex", name):
+            defined.update(dex_classes(apk.read(name)))
+    forbidden = sorted(name for name in defined if name.startswith(FORBIDDEN))
+    if forbidden:
+        raise ValueError("Legacy Android classes: " + ", ".join(forbidden[:5]))
+    missing = (NATIVE | REQUIRED_CLASSES) - defined
+    if missing:
+        raise ValueError("Missing native classes: " + ", ".join(sorted(missing)))
+
+
+def verify_record(apk, name, record):
+    if apk.getinfo(name).file_size != record["bytes"]:
+        raise ValueError("Incorrect size: " + name)
+    with apk.open(name) as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != record["sha256"]:
+            raise ValueError("Incorrect digest: " + name)
+
+
+def verify_assets(apk):
+    manifest = runtime(apk)
+    for kind, layer in manifest["layers"].items():
+        path = "assets/runtime/" + layer["asset"]
+        if apk.getinfo(path).compress_type != ZIP_STORED:
+            raise ValueError("Runtime asset must support openFd: " + path)
+        if kind != "engine":  # runtime() already verifies the engine digest.
+            verify_record(apk, path, layer)
+    for name, record in manifest["jniLibs"].items():
+        verify_record(apk, f"lib/{ABI}/{name}", record)
+    for name in (
+        f"lib/{ABI}/libtawcroot.so", f"lib/{ABI}/libonnxruntime.so",
+        "assets/phone/skills.mjs", "assets/phone/skill_draft.md", "assets/alpha4/office/SKILL.md",
+        "assets/pocket-github/gh", "assets/dsh-pocket-plugins.zip", "assets/guardian/dsh-pocket-guardian.zip",
+        *("assets/agent-host/" + name for name in AGENT_FILES),
+        *("assets/" + path.relative_to(ROOT / "app/assets").as_posix()
+          for path in (ROOT / "app/assets/engine/auth").rglob("*.mjs")),
+    ):
+        if apk.getinfo(name).file_size <= 0:
+            raise ValueError("Empty native asset: " + name)
+    vendor = "assets/agent-host/lib/vendor/agent-backends/"
+    record = json.loads(apk.read(vendor + "manifest.json"))["files"]["agent-backends.mjs"]
+    verify_record(apk, vendor + "agent-backends.mjs", record)
+
+
+def verify_manifest(badging):
+    version, number = re.search(r"^version: ([0-9.]+)\+(\d+)$",
+                                (ROOT / "app/pubspec.yaml").read_text(), re.M).groups()
+    required = (f"package: name='{PACKAGE}.nativecheck' versionCode='{number}' versionName='{version}'",
+                "sdkVersion:'26'", "targetSdkVersion:'28'", f"launchable-activity: name='{PACKAGE}.MainActivity'")
+    for line in required:
+        if not any(value.startswith(line) for value in badging.splitlines()):
+            raise ValueError("Unexpected package manifest, expected " + line)
+    if f"native-code: '{ABI}'" not in map(str.strip, badging.splitlines()):
+        raise ValueError("Unexpected native library ABI")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("apk", type=Path)
+    parser.add_argument("--aapt2", type=Path, required=True)
+    args = parser.parse_args()
+    with ZipFile(args.apk) as archive:
+        verify_code(archive)
+        verify_assets(archive)
+    verify_manifest(subprocess.check_output([args.aapt2, "dump", "badging", args.apk], encoding="utf-8"))
+    print("Verified native launcher, service classes, guest archives, JNI libraries and absence of Flutter/Dart")

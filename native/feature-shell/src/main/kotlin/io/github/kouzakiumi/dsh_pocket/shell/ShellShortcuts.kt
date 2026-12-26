@@ -131,7 +131,11 @@ internal object ShellShortcuts {
     }
 }
 
-/** Non-exported and no-history. Only a fresh launcher or tile activation can issue a handoff. */
+/** Phone services can only request a host-bound recent chat through the private activity. */
+fun nativeChatIntent(context: Context, host: String, sessionId: String): Intent? =
+    ShellShortcutPolicy.validatedRecent(host, sessionId)?.let { ShellShortcuts.entry(context, it) }
+
+/** Non-exported and no-history. Only an app-issued activation can issue a handoff. */
 class ShellShortcutActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

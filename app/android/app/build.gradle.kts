@@ -138,6 +138,7 @@ android {
         versionCode = flutter.versionCode.takeIf { it > 1 } ?: buildMinuteVersionCode()
         versionName = flutter.versionName
         buildConfigField("boolean", "ROOT_RELEASE", rootRelease.toString())
+        buildConfigField("String", "ENGINE_AUTH_ASSETS", "\"flutter_assets/assets/engine/auth\"")
     }
 
     flavorDimensions += "abi"

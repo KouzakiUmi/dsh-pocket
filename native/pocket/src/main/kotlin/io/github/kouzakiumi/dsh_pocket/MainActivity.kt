@@ -1,0 +1,83 @@
+package io.github.kouzakiumi.dsh_pocket
+
+import android.app.Application
+import android.content.Intent
+import android.os.Bundle
+import io.github.kouzakiumi.dsh_pocket.phone.AppVisibility
+import io.github.kouzakiumi.dsh_pocket.phone.PhoneControl
+import io.github.kouzakiumi.dsh_pocket.phone.background.BackgroundControl
+import io.github.kouzakiumi.dsh_pocket.runtime.AndroidBackgroundProtection
+import io.github.kouzakiumi.dsh_pocket.runtime.LaunchStart
+import io.github.kouzakiumi.dsh_pocket.shell.ManagedEngineHost
+import io.github.kouzakiumi.dsh_pocket.shell.NativeMainActivity
+import io.github.kouzakiumi.dsh_pocket.shell.StandaloneChatHost
+
+class PocketApplication : Application(), StandaloneChatHost {
+    override val managedEngine: ManagedEngineHost by lazy { PocketEngineSettings(this) }
+    override val launcher = MainActivity::class.java
+
+    override fun onCreate() {
+        super.onCreate()
+        AppVisibility.register(this)
+    }
+}
+
+class MainActivity : NativeMainActivity() {
+    private val promptOwner = Any()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        val source = intent
+        LaunchStart.onActivityCreate(this)
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) openPrompt(source)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openPrompt(intent)
+    }
+
+    private fun openPrompt(source: Intent?) {
+        if (source == null || source.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        // A live, in-process prompt and matching nonce are both required. A cold external
+        // intent cannot create a prompt, recover a decision or authorize a phone operation.
+        val control = PhoneControl.peek() ?: return
+        control.prompts.attachActivity(promptOwner, this)
+        runCatching { control.prompts.handleOpenIntent(source) }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        AndroidBackgroundProtection.get(this).setAppVisible(true)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        inForeground = true
+        val control = PhoneControl.peek()
+        BackgroundControl.peek()?.let { (control?.background ?: it).restoreKeptChannel() }
+        control?.prompts?.attachActivity(promptOwner, this)
+        control?.onAppVisibilityChanged(resumed = true)
+    }
+
+    override fun onPause() {
+        inForeground = false
+        PhoneControl.peek()?.onAppVisibilityChanged(resumed = false)
+        super.onPause()
+    }
+
+    override fun onStop() {
+        AndroidBackgroundProtection.get(this).setAppVisible(false)
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        PhoneControl.peek()?.prompts?.detachOwner(promptOwner)
+        super.onDestroy()
+    }
+
+    companion object {
+        @Volatile var inForeground: Boolean = false
+            private set
+    }
+}
