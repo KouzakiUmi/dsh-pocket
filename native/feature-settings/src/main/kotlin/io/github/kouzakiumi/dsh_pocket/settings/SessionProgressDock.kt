@@ -60,17 +60,19 @@ fun SessionProgressDock(
             strings, stopping, pending.filter { it.sessionId == frame.session }.map { it.event },
             frame.items, frame.progress.retry,
         ) else null
-        SessionProgressDockContent(
-            strings, frame.session, client, rememberTimelineProgress(frame), frame.goalActivation, activity,
-            folded, onFold = { value ->
-                touched = true
-                folded = value
-                changes.trySend(value)
-            },
-            onTrajectory = { if (host.live()) onOpenTrajectory() },
-            modifier = modifier,
-            reducedMotion = reducedMotion,
-        )
+        TimelineEditing(host, actions, frame.running) {
+            SessionProgressDockContent(
+                strings, frame.session, client, rememberTimelineProgress(frame), frame.goalActivation, activity,
+                folded, onFold = { value ->
+                    touched = true
+                    folded = value
+                    changes.trySend(value)
+                },
+                onTrajectory = { if (host.live()) onOpenTrajectory() },
+                modifier = modifier,
+                reducedMotion = reducedMotion,
+            )
+        }
     }
 }
 

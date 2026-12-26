@@ -176,6 +176,7 @@ private fun TimelineSheet(s: L10n, view: SessionTimeline, tree: TimelineTree, cl
                 Text(s.chatTimeline, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                 IconButton(onClick = close) { Icon(DshIcons.Close, s.commonClose) }
             }
+            TimelineActionOverlay(s, view)
             if (page != null) {
                 key(page) { TimelineDetail(s, view, page, navigate) }
             } else {
@@ -208,7 +209,7 @@ private fun TimelineSheet(s: L10n, view: SessionTimeline, tree: TimelineTree, cl
                         items(rows, key = { it.task.id }) { row ->
                             val id = row.task.id
                             val group = id in tree.children
-                            TimelineTaskRow(s, row, tree.measures[id], group,
+                            TimelineTaskRow(s, tree, row, tree.measures[id], group,
                                 expanded = if (group) id !in folded else id in opened,
                                 toggle = {
                                     if (group) folded = if (id in folded) folded - id else folded + id
@@ -236,11 +237,12 @@ private fun TimelineOverview(
                 TimelineMeter(measure, Modifier.fillMaxSize(), ring = true)
                 Text("$pct%", style = MaterialTheme.typography.labelLarge)
             }
-            Column(Modifier.padding(start = 14.dp)) {
+            Column(Modifier.weight(1f).padding(start = 14.dp)) {
                 Text(tree.title, fontWeight = FontWeight.SemiBold)
                 Text(s.chatTimelineTaskCount(measure?.leaves?.sum()?.toLong() ?: 0L),
                     style = MaterialTheme.typography.bodySmall)
             }
+            TimelinePlanButton(s, tree)
         }
         if (tree.description.isNotBlank()) Text(tree.description, Modifier.padding(top = 6.dp), maxLines = if (open) 100 else 2,
             overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
@@ -268,7 +270,7 @@ private fun TimelineOverview(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TimelineTaskRow(
-    s: L10n, row: TimelineRow, measure: TimelineMeasure?, group: Boolean, expanded: Boolean,
+    s: L10n, tree: TimelineTree, row: TimelineRow, measure: TimelineMeasure?, group: Boolean, expanded: Boolean,
     toggle: () -> Unit, detail: () -> Unit,
 ) {
     val task = row.task
@@ -300,6 +302,7 @@ private fun TimelineTaskRow(
             if (task.note.isNotBlank()) Text(if (status == "blocked") s.chatTimelineBlockedBy(task.note) else task.note,
                 color = color)
             TextButton(onClick = detail) { Text(s.chatTimelineOpenDetails) }
+            if (status != "done") TimelineTaskButtons(s, TimelineTarget(tree, task))
         }
     }
 }
