@@ -1,5 +1,13 @@
 package io.github.kouzakiumi.dsh_pocket.smoke
 
+import android.app.Notification
+import android.app.NotificationManager
+import android.os.SystemClock
+import android.service.notification.StatusBarNotification
+import android.app.Notification
+import android.app.NotificationManager
+import android.os.SystemClock
+import android.service.notification.StatusBarNotification
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.lifecycle.Lifecycle
@@ -246,6 +254,110 @@ class NativeChatDeviceTest {
         assertTrue(claims.isEmpty())
     }
 
+    // Request notifications use the "shell.request." tag. The keep-alive service posts its own
+    // untagged ongoing notification, which must never count as a request alert.
+    private val notificationManager: NotificationManager
+        get() = compose.activity.getSystemService(NotificationManager::class.java)
+
+    private fun requestNotifications(): List<StatusBarNotification> =
+        notificationManager.activeNotifications.filter { it.tag?.startsWith("shell.request.") == true }
+
+    // Compose idling cannot be used while the Activity is stopped, so poll on wall-clock time.
+    private fun pollUntil(timeoutMs: Long = 10_000, message: String, check: () -> Boolean) {
+        val end = SystemClock.uptimeMillis() + timeoutMs
+        while (!check()) {
+            assertTrue(message, SystemClock.uptimeMillis() < end)
+            Thread.sleep(50)
+        }
+    }
+
+    private fun moveToBackground() = compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+
+    private fun returnToForeground() = compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+
+    private fun assertGenericContent(note: StatusBarNotification, vararg secrets: String) {
+        fun texts(n: Notification): List<String> = listOf(
+            Notification.EXTRA_TITLE, Notification.EXTRA_TITLE_BIG, Notification.EXTRA_TEXT,
+            Notification.EXTRA_BIG_TEXT, Notification.EXTRA_SUB_TEXT, Notification.EXTRA_SUMMARY_TEXT,
+            Notification.EXTRA_INFO_TEXT,
+        ).mapNotNull { n.extras.getCharSequence(it)?.toString() } +
+            (n.extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.map { it.toString() } ?: emptyList()) +
+            listOfNotNull(n.tickerText?.toString())
+        val all = texts(note.notification) + (note.notification.publicVersion?.let(::texts) ?: emptyList())
+        assertTrue(all.isNotEmpty())
+        for (secret in secrets) all.forEach { assertFalse("notification leaked $secret: $it", it.contains(secret)) }
+    }
+
+    // After a real stop the keep-alive service holds the same sockets, so nothing reconnects and
+    // nothing is answered on the user's behalf.
+    private fun assertSingleConnection() {
+        assertEquals(1, events.get())
+        assertEquals(1, follows.get())
+        assertTrue(eventStreams.isEmpty())
+        assertEquals(0, decisionCount.get())
+        assertTrue(decisions.isEmpty())
+        assertTrue(replies.isEmpty())
+        assertTrue(claims.isEmpty())
+    }
+
+    @Test fun pendingManualApprovalNotifiesGenericallyOnlyInBackgroundOnTheSameConnection() =
+        withMainChat(expectedConnections = 1) {
+            val stream = take(eventStreams)
+            sendApproval(stream, "bg-approval", "echo secret-command")
+            node("chat_request_approval_card").assertExists()
+            compose.waitForIdle()
+            assertTrue("foreground request must not post a system notification", requestNotifications().isEmpty())
+
+            moveToBackground()
+            pollUntil(message = "no request notification after backgrounding") { requestNotifications().isNotEmpty() }
+            Thread.sleep(1_000)
+            val posted = requestNotifications()
+            assertEquals(1, posted.size)
+            assertGenericContent(posted.single(), "secret-command", "echo ", "bash")
+            assertSingleConnection()
+
+            returnToForeground()
+            compose.waitUntil(10_000) { requestNotifications().isEmpty() }
+            node("chat_request_approval_card").assertExists()
+            node("chat-auto-approve").assertIsOff()
+            assertSingleConnection()
+            node("chat_request_reject").performScrollTo().performClick()
+            assertDecision(1, "bg-approval", "rejected")
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasTestTag("chat_request_approval_card")).fetchSemanticsNodes().isEmpty()
+            }
+            assertTrue(requestNotifications().isEmpty())
+        }
+
+    @Test fun questionArrivingInBackgroundNotifiesGenericallyAndHostWithdrawalClearsIt() =
+        withMainChat(expectedConnections = 1) {
+            val stream = take(eventStreams)
+            moveToBackground()
+            val question = JSONObject().put("type", "waterfall").put("eventId", "bg-question")
+                .put("agentId", "main").put("event", "user-questions/request")
+                .put("request", JSONObject().put("questions", JSONArray().put(
+                    JSONObject().put("id", "q").put("question", "Which secret-file?"))))
+            assertTrue(stream.first.send(JSONObject().put("type", "item").put("streamId", stream.second)
+                .put("value", question).toString()))
+            pollUntil(message = "no question notification while backgrounded") { requestNotifications().isNotEmpty() }
+            Thread.sleep(1_000)
+            val posted = requestNotifications()
+            assertEquals(1, posted.size)
+            assertGenericContent(posted.single(), "secret-file", "Which")
+            assertSingleConnection()
+
+            // The host withdraws the request while the app is still in the background.
+            assertTrue(stream.first.send(JSONObject().put("type", "item").put("streamId", stream.second)
+                .put("value", JSONObject().put("type", "cancel").put("eventId", "bg-question")).toString()))
+            pollUntil(message = "withdrawn request notification stayed") { requestNotifications().isEmpty() }
+            assertSingleConnection()
+
+            returnToForeground()
+            compose.waitForIdle()
+            assertTrue(requestNotifications().isEmpty())
+            assertSingleConnection()
+        }
+
     @Test fun refusedAutoApprovalStaysManualWhenTheHostRedeliversAfterResume() = withMainChat(
         expectedConnections = 2,
         refuseFirstDecision = true,
@@ -262,8 +374,9 @@ class NativeChatDeviceTest {
         }
         compose.onNodeWithTag("chat-status-banner").assertDoesNotExist()
 
-        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
-        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        // A real stop keeps the same connection alive, so cover reconnection with a deliberate
+        // transport drop (the mux socket fails like a lost network) instead of a lifecycle change.
+        original.first.cancel()
         val resumed = take(eventStreams)
         node("chat-auto-approve").assertIsOn()
         sendApproval(resumed, "refused", "echo refused")
