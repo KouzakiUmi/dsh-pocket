@@ -1,13 +1,60 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeTransportRetry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NativeShellBackgroundTest {
+    @Test fun backgroundRetryRequiresANewRecordInsideTheKeptSessionWindow() {
+        val notice = BackgroundTransportNotice()
+        val previous = NativeTransportRetry(4, 100)
+        val retry = NativeTransportRetry(5, 101)
+        notice.resume(retry, 102)
+        assertNull(notice.pending)
+        notice.hide(false, previous, 100) // Navigating away pauses the chat.
+        notice.resume(retry, 102)
+        assertNull(notice.pending)
+        for (ignored in listOf(null, previous, retry.copy(time = 99), retry.copy(time = 103))) {
+            notice.hide(true, previous, 100)
+            notice.resume(ignored, 102)
+            assertNull(notice.pending)
+            notice.resume(retry, 102) // A late frame cannot revive an already consumed window.
+            assertNull(notice.pending)
+        }
+        notice.hide(true, previous, 100)
+        notice.resume(retry, 101)
+        assertSame(retry, notice.pending)
+    }
+
+    @Test fun oldDismissalCannotHideANewRetryAndEachSelectedChatShowsAtMostTwoHints() {
+        val notice = BackgroundTransportNotice()
+        val first = NativeTransportRetry(1, 100)
+        val second = NativeTransportRetry(2, 200)
+        val third = NativeTransportRetry(3, 300)
+        notice.hide(true, null, 100)
+        notice.resume(first, 150)
+        assertSame(first, notice.pending)
+        notice.dismiss(first)
+        assertNull(notice.pending)
+        notice.hide(true, first, 200)
+        notice.resume(second, 250)
+        notice.dismiss(first)
+        assertSame(second, notice.pending)
+        notice.hide(true, second, 300)
+        notice.resume(third, 350)
+        assertNull(notice.pending)
+
+        val replacement = BackgroundTransportNotice()
+        replacement.hide(true, null, 300)
+        replacement.resume(third, 350)
+        assertSame(third, replacement.pending)
+    }
+
     @Test fun serviceStartsOnlyForAConnectedHiddenShell() {
         assertFalse(NativeShellBackgroundPolicy.serviceNeeded(connected = false, activityVisible = false))
         assertFalse(NativeShellBackgroundPolicy.serviceNeeded(connected = true, activityVisible = true))

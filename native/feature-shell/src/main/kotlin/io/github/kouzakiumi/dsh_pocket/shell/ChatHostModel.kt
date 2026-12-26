@@ -115,7 +115,7 @@ internal class ChatHostModel : ViewModel() {
         if (visible == started) return
         visible = started
         val chat = selection
-        chat?.foreground(started || keepSession)
+        chat?.foreground(started, keepSession)
         emitNotifications(notifications.onForegroundChanged(started))
         if (!started && keepSession && chat != null) {
             // A refused or redelivered decision stays manual even if this session has a grant.
@@ -578,6 +578,7 @@ internal class Conversation(
 ) {
     @Volatile private var active = true
     val session = NativeChatSession(id, url, cookie, binding = binding) { active && it == id }
+    val transportNotice = BackgroundTransportNotice()
     val key = "$hostKey/$id"
     val questionDrafts = QuestionDraftStore()
     val replyingContinued = mutableSetOf<Pair<SessionActions, String>>()
@@ -597,9 +598,16 @@ internal class Conversation(
 
     fun owns(actions: SessionActions): Boolean = active && session.state.value.actions === actions
 
-    fun foreground(visible: Boolean) {
-        session.foreground(visible)
-        if (!visible) {
+    fun foreground(visible: Boolean, keepSession: Boolean = false) {
+        val frame = session.state.value
+        val now = System.currentTimeMillis()
+        if (visible) {
+            transportNotice.resume(frame.takeIf { it.phase == NativeChatFrame.Phase.READY }?.transportRetry, now)
+        } else {
+            transportNotice.hide(keepSession, frame.transportRetry, now)
+        }
+        session.foreground(visible || keepSession)
+        if (!visible && !keepSession) {
             // The next snapshot issues fresh tickets. Keep the text draft and the user's grant.
             questionDrafts.clearAll()
         }

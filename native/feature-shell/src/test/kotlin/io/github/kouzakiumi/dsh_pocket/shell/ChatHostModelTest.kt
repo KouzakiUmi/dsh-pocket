@@ -368,6 +368,41 @@ class ChatHostModelTest {
         }
     }
 
+    @Test(timeout = 30_000) fun backgroundRetryUsesTheKeptChatAndNeverReplaysAfterARoutePause(): Unit = runBlocking {
+        fun retry(seq: Int) = JSONObject().put("type", "llm/retry").put("seq", seq)
+            .put("time", System.currentTimeMillis())
+            .put("data", JSONObject().put("failure", JSONObject().put("code", "TRANSPORT")))
+        MockWebServer().use { server ->
+            val peer = ShellPeer(retry(1))
+            server.enqueue(MockResponse().withWebSocketUpgrade(peer))
+            val chat = Conversation("s", server.url("/").toString(), "cookie=a", "host")
+            try {
+                val state = chat.session.state
+                val initial = withTimeout(5_000) { state.first { it.actions != null } }
+                assertNull(initial.transportRetry)
+                chat.foreground(false, keepSession = true)
+                peer.pushEvent(retry(2))
+                val live = withTimeout(5_000) { state.first { it.transportRetry?.seq == 2 } }
+                assertNull(chat.transportNotice.pending)
+                chat.foreground(true)
+                assertSame(initial.actions, state.value.actions)
+                assertSame(live.transportRetry, chat.transportNotice.pending)
+
+                chat.foreground(false)
+                assertNull(chat.transportNotice.pending)
+                assertEquals(NativeChatFrame.Phase.PAUSED, state.value.phase)
+                server.enqueue(MockResponse().withWebSocketUpgrade(ShellPeer(retry(2), retry(3))))
+                chat.foreground(true)
+                withTimeout(5_000) { state.first { it.actions != null && it.transportRetry?.seq == 3 } }
+                chat.foreground(false, keepSession = true)
+                chat.foreground(true)
+                assertNull(chat.transportNotice.pending)
+            } finally {
+                chat.close()
+            }
+        }
+    }
+
     @Test(timeout = 30_000) fun backgroundTurnsUseDurableEndsAndIgnoreUserStopsAndReplays(): Unit = runBlocking {
         fun end(seq: Int, turn: Int, kind: String, cause: String? = null): JSONObject {
             val reason = JSONObject().put("kind", kind).put("error", JSONObject().put("message", "private failure"))
