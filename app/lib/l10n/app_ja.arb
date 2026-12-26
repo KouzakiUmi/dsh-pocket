@@ -7327,6 +7327,7 @@
   "shellHostNotConnected": "「{name}」にまだ接続していません",
   "shellSearchAfterConnecting": "接続後に検索できます",
   "shellChatsLoadFailed": "チャット一覧を読み込めませんでした",
+  "shellBackgroundStartFailed": "バックグラウンドサービスを開始できませんでした。接続を保つにはアプリを開いたままにしてください。",
   "shellSearchHostChats": "「{name}」のチャットを検索",
   "shellSearchTitlesHint": "タイトルで検索（アーカイブ済みを含む）",
   "shellSearchContentHint": "タイトルと本文で検索（アーカイブ済みを含む）",

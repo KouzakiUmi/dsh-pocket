@@ -24133,6 +24133,9 @@ class L10nZh extends L10n {
   String get shellChatsLoadFailed => '对话列表加载失败';
 
   @override
+  String get shellBackgroundStartFailed => '后台保活服务启动失败。请保持应用在前台，以免聊天连接中断。';
+
+  @override
   String shellSearchHostChats(String name) {
     return '搜索「$name」上的对话';
   }

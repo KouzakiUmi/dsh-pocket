@@ -108,6 +108,7 @@
   "shellHostNotConnected": "Not connected to “{name}” yet",
   "shellSearchAfterConnecting": "Connect to search",
   "shellChatsLoadFailed": "Couldn’t load chats",
+  "shellBackgroundStartFailed": "Couldn’t start the background service. Keep the app open to stay connected.",
   "shellSearchHostChats": "Search chats on “{name}”",
   "shellSearchTitlesHint": "Search titles, including archived chats",
   "shellSearchContentHint": "Search titles and content, including archived chats",

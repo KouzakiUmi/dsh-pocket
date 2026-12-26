@@ -25348,6 +25348,10 @@ class L10nEn extends L10n {
   String get shellChatsLoadFailed => 'Couldn’t load chats';
 
   @override
+  String get shellBackgroundStartFailed =>
+      'Couldn’t start the background service. Keep the app open to stay connected.';
+
+  @override
   String shellSearchHostChats(String name) {
     return 'Search chats on “$name”';
   }

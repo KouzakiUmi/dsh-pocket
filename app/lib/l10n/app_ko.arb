@@ -7327,6 +7327,7 @@
   "shellHostNotConnected": "아직 '{name}'에 연결되지 않았어요",
   "shellSearchAfterConnecting": "연결한 뒤 검색할 수 있어요",
   "shellChatsLoadFailed": "채팅 목록을 불러오지 못했어요",
+  "shellBackgroundStartFailed": "백그라운드 서비스를 시작하지 못했어요. 연결을 유지하려면 앱을 열어 두세요.",
   "shellSearchHostChats": "'{name}'의 채팅 검색",
   "shellSearchTitlesHint": "제목으로 검색해요(보관된 채팅 포함)",
   "shellSearchContentHint": "제목과 내용으로 검색해요(보관된 채팅 포함)",

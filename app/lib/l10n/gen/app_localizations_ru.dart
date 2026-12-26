@@ -26522,6 +26522,10 @@ class L10nRu extends L10n {
   String get shellChatsLoadFailed => 'Не удалось загрузить чаты';
 
   @override
+  String get shellBackgroundStartFailed =>
+      'Не удалось запустить фоновую службу. Оставьте приложение открытым, чтобы сохранить соединение.';
+
+  @override
   String shellSearchHostChats(String name) {
     return 'Поиск чатов на «$name»';
   }

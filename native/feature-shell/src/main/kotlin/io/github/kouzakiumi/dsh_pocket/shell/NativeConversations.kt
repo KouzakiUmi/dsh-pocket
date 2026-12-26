@@ -23,6 +23,9 @@ import io.github.kouzakiumi.dsh_pocket.settings.AgentAvailability
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -113,10 +116,18 @@ internal fun NativeConversations(
             publisher.clear()
         }
     }
-    DisposableEffect(carrier) {
+    // Use the Activity's current visibility before connecting. A previous host might have
+    // been disposed while hidden, and leaving an inner destination is not an Activity stop.
+    DisposableEffect(carrier, activityLifecycle) {
+        fun updateVisibility() = NativeShellBackgroundService.setActivityVisible(
+            context, activityLifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
+        )
+        val observer = LifecycleEventObserver { _, _ -> updateVisibility() }
+        updateVisibility()
         NativeShellBackgroundService.start(context)
+        activityLifecycle.addObserver(observer)
         onDispose {
-            NativeShellBackgroundService.setWorkActive(false)
+            activityLifecycle.removeObserver(observer)
             NativeShellBackgroundService.stop(context)
         }
     }
@@ -131,22 +142,6 @@ internal fun NativeConversations(
                 NativeShellBackgroundService.setWorkActive(frame.running)
             }
         }
-    }
-    // Bind visibility to the real Activity lifecycle so pushing an outer route (e.g. Appearance)
-    // does not briefly start the foreground service right before onDispose stops it.
-    DisposableEffect(carrier, activityLifecycle) {
-        val observer = LifecycleEventObserver { _, _ ->
-            NativeShellBackgroundService.setActivityVisible(
-                context,
-                activityLifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
-            )
-        }
-        NativeShellBackgroundService.setActivityVisible(
-            context,
-            activityLifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
-        )
-        activityLifecycle.addObserver(observer)
-        onDispose { activityLifecycle.removeObserver(observer) }
     }
     val availability = remember(carrier) {
         AgentAvailability(FlutterSharedPrefsStore(context), "local", "local")
@@ -240,6 +235,34 @@ internal fun NativeConversations(
 }
 
 @Composable
+private fun BackgroundStartFailure(model: ChatHostModel, strings: L10n) {
+    val failure by NativeShellBackgroundService.failure.collectAsStateWithLifecycle()
+    val attempt = failure ?: return
+    val carrier = model.carrier ?: return
+    val context = LocalContext.current
+    Surface(color = MaterialTheme.colorScheme.errorContainer) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                strings.shellBackgroundStartFailed,
+                modifier = Modifier.weight(1f).testTag("background-start-failed")
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            TextButton(
+                onClick = {
+                    if (model.carrier === carrier) NativeShellBackgroundService.retry(context, attempt)
+                },
+                modifier = Modifier.testTag("background-start-retry"),
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer),
+            ) { Text(strings.commonRetry) }
+        }
+    }
+}
+
+@Composable
 private fun ChatListContent(model: ChatHostModel, strings: L10n, onSettings: () -> Unit, navigate: (Any) -> Unit) {
     Surface(Modifier.fillMaxSize()) {
         val workspace = model.workspace
@@ -311,6 +334,7 @@ private fun ChatListContent(model: ChatHostModel, strings: L10n, onSettings: () 
                         TextButton(onClick = model::refresh) { Text(strings.webRefresh) }
                     }
                 }
+                BackgroundStartFailure(model, strings)
                 if (chat == null) {
                     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally) {

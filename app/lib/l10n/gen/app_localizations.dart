@@ -44047,6 +44047,12 @@ abstract class L10n {
   /// **'对话列表加载失败'**
   String get shellChatsLoadFailed;
 
+  /// No description provided for @shellBackgroundStartFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'后台保活服务启动失败。请保持应用在前台，以免聊天连接中断。'**
+  String get shellBackgroundStartFailed;
+
   /// No description provided for @shellSearchHostChats.
   ///
   /// In zh, this message translates to:

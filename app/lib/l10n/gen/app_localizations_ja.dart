@@ -24219,6 +24219,10 @@ class L10nJa extends L10n {
   String get shellChatsLoadFailed => 'チャット一覧を読み込めませんでした';
 
   @override
+  String get shellBackgroundStartFailed =>
+      'バックグラウンドサービスを開始できませんでした。接続を保つにはアプリを開いたままにしてください。';
+
+  @override
   String shellSearchHostChats(String name) {
     return '「$name」のチャットを検索';
   }

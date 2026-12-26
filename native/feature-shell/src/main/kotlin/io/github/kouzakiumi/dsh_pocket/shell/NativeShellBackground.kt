@@ -16,6 +16,8 @@ import android.os.PowerManager
 import android.util.Log
 import io.github.kouzakiumi.dsh_pocket.core.platform.background.BackgroundWorkPolicy
 import io.github.kouzakiumi.dsh_pocket.core.platform.background.DemandWakeLock
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /** Pure demand decisions for the standalone shell's background service. */
 internal object NativeShellBackgroundPolicy {
@@ -43,8 +45,8 @@ internal enum class NativeShellServiceAction {
 
 /**
  * Pure lifecycle/race state machine for [NativeShellBackgroundService].
- * Deduplicates pending `startForegroundService()` calls, clears `startRequested` on `stopService()`
- * so rapid hide->show->hide cycles are never wedged, and gates `onStartCommand()` on live state.
+ * A start ID belongs to a single request, even across disconnects. Late service callbacks and
+ * retry clicks must never consume a later request or report a failure on another connection.
  */
 internal class NativeShellServiceState {
     var connected: Boolean = false
@@ -53,8 +55,12 @@ internal class NativeShellServiceState {
         private set
     var workActive: Boolean = false
         private set
-    var startRequested: Boolean = false
+    private var lastAttempt = 0L
+    var pendingStart: Long? = null
         private set
+    val startRequested: Boolean get() = pendingStart != null
+    private val failedAttempt = MutableStateFlow<Long?>(null)
+    val failure = failedAttempt.asStateFlow()
     var running: Boolean = false
         private set
 
@@ -64,6 +70,7 @@ internal class NativeShellServiceState {
         NativeShellBackgroundPolicy.wakeLockNeeded(connected, activityVisible, workActive)
 
     fun onStart(): NativeShellServiceAction {
+        if (connected) return NativeShellServiceAction.NONE
         connected = true
         return reconcile()
     }
@@ -71,12 +78,23 @@ internal class NativeShellServiceState {
     fun onStop(): NativeShellServiceAction {
         connected = false
         workActive = false
+        failedAttempt.value = null
         return stop()
     }
 
     fun onActivityVisible(visible: Boolean): NativeShellServiceAction {
+        // Multiple lifecycle events can report the same visibility. Do not retry a rejected
+        // start in a loop or cancel a user-requested foreground retry on ON_RESUME.
+        if (activityVisible == visible) return NativeShellServiceAction.NONE
         activityVisible = visible
         return reconcile()
+    }
+
+    fun onRetry(failureId: Long): NativeShellServiceAction {
+        if (!connected || !activityVisible || failedAttempt.value != failureId) {
+            return NativeShellServiceAction.NONE
+        }
+        return requestStart()
     }
 
     fun onWorkActive(active: Boolean) {
@@ -84,42 +102,47 @@ internal class NativeShellServiceState {
     }
 
     /** Returns true when this start command should keep the service promoted and running. */
-    fun onServiceStarted(): Boolean {
-        startRequested = false
-        return if (serviceNeeded()) {
-            running = true
-            true
-        } else {
-            running = false
-            false
-        }
+    fun onServiceStarted(attempt: Long): Boolean {
+        if (pendingStart != attempt) return false
+        pendingStart = null
+        // A manual retry while visible tests promotion, without keeping an idle service.
+        running = serviceNeeded()
+        return running
     }
 
-    fun onStartFailed() {
-        startRequested = false
-        running = false
+    fun onStartFailed(attempt: Long) {
+        if (pendingStart != attempt) return
+        pendingStart = null
+        failedAttempt.value = attempt
     }
 
     fun onServiceDestroyed(): NativeShellServiceAction {
-        startRequested = false
+        // The instance being destroyed might have failed promotion or been cancelled
+        // before a newer start. Its teardown must not erase or reissue that request.
+        if (!running) return NativeShellServiceAction.NONE
         running = false
         return reconcile()
     }
 
     private fun reconcile(): NativeShellServiceAction {
         if (!serviceNeeded()) return stop()
+        return requestStart()
+    }
+
+    private fun requestStart(): NativeShellServiceAction {
         if (running || startRequested) return NativeShellServiceAction.NONE
-        startRequested = true
+        pendingStart = ++lastAttempt
+        failedAttempt.value = null
         return NativeShellServiceAction.START_FOREGROUND
     }
 
     private fun stop(): NativeShellServiceAction = when {
         running -> NativeShellServiceAction.STOP_SELF
         startRequested -> {
-            // Clear startRequested because stopService may drop the queued start without invoking
+            // Clear pendingStart because stopService may drop the queued start without invoking
             // onStartCommand/onDestroy; if the old start still arrives, onStartCommand promotes
             // first and stops cleanly when serviceNeeded() is false.
-            startRequested = false
+            pendingStart = null
             NativeShellServiceAction.STOP_SERVICE
         }
         else -> NativeShellServiceAction.NONE
@@ -145,26 +168,26 @@ class NativeShellBackgroundService : Service() {
         cancel = { task -> main.removeCallbacks(task) },
     )
 
-    private var failedToPromote = false
-
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Satisfy Android's startForegroundService() contract before evaluating whether to stop,
         // so a rapid foreground return or disconnect never triggers ForegroundServiceDidNotStartInTimeException.
         val promoted = promoteForeground()
-        val keepRunning = synchronized(lock) { state.onServiceStarted() }
-        if (!promoted || !keepRunning) {
-            failedToPromote = !promoted
-            if (promoted) runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
-            synchronized(lock) {
-                if (!promoted) state.onStartFailed()
-                if (running === this) running = null
+        val attempt = intent?.getLongExtra(EXTRA_ATTEMPT, 0L) ?: 0L
+        val keepRunning = synchronized(lock) {
+            if (promoted) state.onServiceStarted(attempt) else {
+                state.onStartFailed(attempt)
+                false
             }
+        }
+        if (!keepRunning) {
+            // A stale command cannot tear down a different start already owned by this instance.
+            if (running === this && synchronized(lock) { state.serviceNeeded() }) return START_NOT_STICKY
+            if (promoted) runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        failedToPromote = false
         running = this
         refreshWakeLock()
         return START_NOT_STICKY
@@ -180,13 +203,9 @@ class NativeShellBackgroundService : Service() {
         wakeLockGate.releaseNow()
         releaseWakeLock()
         val followUp = synchronized(lock) {
-            if (running === this) running = null
-            if (failedToPromote) {
-                state.onStartFailed()
-                NativeShellServiceAction.NONE
-            } else {
-                state.onServiceDestroyed()
-            }
+            if (running !== this) return@synchronized NativeShellServiceAction.NONE
+            running = null
+            state.onServiceDestroyed()
         }
         if (followUp == NativeShellServiceAction.START_FOREGROUND) {
             applyAction(applicationContext, followUp)
@@ -270,6 +289,7 @@ class NativeShellBackgroundService : Service() {
 
     companion object {
         private const val TAG = "DshNativeShell"
+        private const val EXTRA_ATTEMPT = "nativeShellStartAttempt"
         private const val CHANNEL_ID = "dsh-native-shell"
         private const val CHANNEL_NAME = "DSH Pocket native chat"
         private const val CHANNEL_DESCRIPTION = "Keeps the native chat connected in the background"
@@ -277,6 +297,7 @@ class NativeShellBackgroundService : Service() {
         private val lock = Any()
         private val mainHandler = Handler(Looper.getMainLooper())
         private val state = NativeShellServiceState()
+        internal val failure = state.failure
         @Volatile private var running: NativeShellBackgroundService? = null
 
         fun start(context: Context) {
@@ -292,6 +313,14 @@ class NativeShellBackgroundService : Service() {
             runOnMain {
                 val action = synchronized(lock) { state.onStop() }
                 running?.wakeLockGate?.releaseNow()
+                applyAction(app, action)
+            }
+        }
+
+        internal fun retry(context: Context, failureId: Long) {
+            val app = context.applicationContext
+            runOnMain {
+                val action = synchronized(lock) { state.onRetry(failureId) }
                 applyAction(app, action)
             }
         }
@@ -325,15 +354,18 @@ class NativeShellBackgroundService : Service() {
             when (action) {
                 NativeShellServiceAction.NONE -> Unit
                 NativeShellServiceAction.START_FOREGROUND -> {
+                    val attempt = synchronized(lock) { state.pendingStart } ?: return
                     val intent = Intent(context, NativeShellBackgroundService::class.java)
+                        .putExtra(EXTRA_ATTEMPT, attempt)
                     runCatching {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        val component = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                             context.startForegroundService(intent)
                         } else {
                             context.startService(intent)
                         }
+                        checkNotNull(component) { "Native shell service unavailable" }
                     }.onFailure { failure ->
-                        synchronized(lock) { state.onStartFailed() }
+                        synchronized(lock) { state.onStartFailed(attempt) }
                         Log.w(TAG, "Could not start native shell service", failure)
                     }
                 }

@@ -7327,6 +7327,7 @@
   "shellHostNotConnected": "Aún no conectado a \"{name}\"",
   "shellSearchAfterConnecting": "Conéctate para buscar",
   "shellChatsLoadFailed": "No se pudieron cargar los chats",
+  "shellBackgroundStartFailed": "No se pudo iniciar el servicio en segundo plano. Mantén la app abierta para conservar la conexión.",
   "shellSearchHostChats": "Buscar chats en \"{name}\"",
   "shellSearchTitlesHint": "Busca por título, incluidos chats archivados",
   "shellSearchContentHint": "Busca por título y contenido, incluidos chats archivados",
