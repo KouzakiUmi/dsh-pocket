@@ -176,6 +176,9 @@ void main() {
   group('page', () {
     testWidgets('prefilled from the entry: name, counts, input type, efforts', (tester) async {
       await _open(tester, _qwen);
+      expect(find.byType(ProviderModelPage), findsOneWidget);
+      expect(find.byType(TextField), findsNWidgets(3));
+      expect(find.text('完成'), findsOneWidget);
       expect(find.text('Qwen3 Coder'), findsWidgets);
       expect(find.text('qwen3-coder'), findsWidgets, reason: 'the id under the title, the name field\'s hint');
       expect(_text(tester, _field('名称')), 'Qwen3 Coder');

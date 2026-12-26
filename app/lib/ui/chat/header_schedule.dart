@@ -6,7 +6,7 @@
 // trailing end, so the header keeps its four mirrored pieces. It reads the
 // conversation itself ([headerSchedulesProvider]); the header only places it
 // where the pill's own right padding would be. Tapping opens a compact sheet:
-// the task's name, rule and next runs, 「立即运行」 and 「管理」 (the native
+// the task's name, rule and next runs, 「立即运行」 and 「管理」 (the
 // detail page). The Host has no pause: the official README states the page
 // offers neither pause nor run-now, and the record has no paused state.
 
@@ -19,13 +19,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
-import '../../state/agent_backend_state.dart' show activeAgentBackendProvider;
 import '../../state/connection_state.dart';
 import '../../state/header_schedule_state.dart';
-import '../../state/hosts_state.dart' show activeHostProvider;
-import '../../state/read_list_identity.dart' show readListLiveConnectionProvider;
 import '../../state/schedule_editor_state.dart';
-import '../../state/sessions_state.dart' show currentSessionProvider;
 import '../common/app_sheet.dart';
 import '../common/empty_view.dart';
 import '../common/feature_tile.dart';
@@ -33,13 +29,10 @@ import '../common/list_page_row.dart';
 import '../common/sheet_navigator.dart';
 import '../common/sheet_title_bar.dart';
 import '../common/smooth_size.dart';
-import '../features/native_feature_page.dart';
 import '../features/schedules_page.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'header_schedule_format.dart';
-
-part 'native_header_schedule.dart';
 
 /// Rebuilds the moment a time on screen would read differently (a distance
 /// drops a unit, a day turns over).
@@ -196,10 +189,6 @@ class _HeaderScheduleCapState extends ConsumerState<HeaderScheduleCap> with Sche
 /// 「管理」 closes the sheet and pushes the task's detail page where
 /// [context] lives.
 Future<void> showHeaderSchedules(BuildContext context, {required String sessionId, required List<ScheduleTask> tasks}) {
-  final container = ProviderScope.containerOf(context, listen: false);
-  if (container.read(nativeActionsProvider)) {
-    return _openNativeSchedules(context, container, sessionId, tasks);
-  }
   final navigator = Navigator.of(context);
   return showAppSheet<void>(
     context,

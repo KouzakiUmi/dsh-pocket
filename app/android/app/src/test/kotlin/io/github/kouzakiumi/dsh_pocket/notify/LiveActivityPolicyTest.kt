@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.notify
 
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.runtime.VendorSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,8 +18,12 @@ class LiveActivityPolicyTest {
     )
 
     @Test fun nullTransitionHoldsOnlyForActiveRunningAndCancelsOtherwise() {
-        val running = content(LiveContent.Kind.RUNNING)
-        // Normal turn-end gap while waiting for Dart's 1.5s doneHold -> HOLD to prevent flicker.
+        val running = LiveContent.running(L10n.forTag("en"), 42L)
+        assertNull(running.host)
+        assertNull(running.sessionId)
+        assertFalse(running.canStop || running.canApprove)
+        assertEquals(running.publicText, running.text)
+        // An explicit end skips the hold for a transient gap.
         assertEquals(
             LiveNullAction.HOLD,
             decideNullTransition(permitted = true, explicitClear = false, currentShown = running, holdExpired = false),

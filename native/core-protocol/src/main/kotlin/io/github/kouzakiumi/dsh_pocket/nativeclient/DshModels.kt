@@ -569,6 +569,10 @@ data class QueuedPrompt(val message: Message, val steering: Boolean) {
     val id: String get() = message.id
     val requestId: String? get() = message.source.requestId
     val text: String get() = message.text
+
+    // Queue edits replace the entire content. Preserve attachments and app-only notes.
+    val canEditText: Boolean get() = message.parts.isNotEmpty() &&
+        message.parts.all { it is TextPart } && "<dsh-note>" !in text
 }
 
 data class TurnEndReason(

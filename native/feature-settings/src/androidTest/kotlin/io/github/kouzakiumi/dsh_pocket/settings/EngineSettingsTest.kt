@@ -1,0 +1,184 @@
+package io.github.kouzakiumi.dsh_pocket.settings
+
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.time.Duration
+import kotlinx.serialization.json.*
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+class EngineSettingsTest {
+    @get:Rule val rule = createComposeRule()
+    private val first = EngineHost()
+    private val host = mutableStateOf(first, referentialEqualityPolicy())
+    private val s = L10n.of(L10nLocale.En)
+    private val routes = CopyOnWriteArrayList<String>()
+
+    private fun show(page: String? = null, local: Boolean = false) {
+        rule.setContent {
+            val selected = host.value
+            DshTheme(darkTheme = false) {
+                EngineSettings(
+                    selected, s, onBack = { routes += "back" }, onProviders = { routes += "providers" },
+                    onMcp = { routes += "mcp" }, onPlugins = { routes += "plugins" }, initialNamespace = page,
+                    current = { host.value === selected }, local = local,
+                )
+            }
+        }
+    }
+
+    private fun visible(tag: String) {
+        rule.waitUntil(5_000) { rule.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    private fun tap(tag: String) {
+        val wanted = hasTestTag(tag) and isEnabled()
+        rule.waitUntil(5_000) {
+            runCatching { rule.onNode(hasScrollToNodeAction()).performScrollToNode(wanted) }.isSuccess
+        }
+        rule.onNode(wanted).performClick()
+    }
+
+    @Test fun runtimeRejectedSaveRetainsDraftAndResetWaitsForConfirmation() {
+        first.reject = true
+        show("agent-loop")
+        tap("engine.field.agent-loop.maxParallelToolCalls")
+        rule.onNodeWithTag("engine.input").performTextReplacement("4")
+        rule.onNodeWithTag("engine.apply").performClick()
+        visible("engine.editor.error")
+        rule.onNodeWithTag("engine.input").assertTextContains("4")
+        rule.onNodeWithText("untrusted detail", substring = true).assertDoesNotExist()
+        first.reject = false
+        rule.onNodeWithTag("engine.apply").performClick()
+        visible("engine.saved")
+        assertEquals(4, first.limit)
+        tap("engine.field.agent-loop.maxParallelToolCalls")
+        rule.onNodeWithTag("engine.reset").performClick()
+        assertEquals(2, first.writes.size)
+        rule.onNodeWithText(s.commonConfirm).performClick()
+        visible("engine.saved")
+        assertEquals(2, first.limit)
+        assertEquals("unset", first.writes.last().getValue("ops").jsonArray.single().jsonObject.engineText("op"))
+    }
+
+    @Test fun subagentConsentAndFirstSelectionAreOneMutationAndTheLastModelStays() {
+        show("subagent")
+        tap("engine.models.toggle")
+        rule.onNodeWithText(s.engineSubagentPickFirstModel).assertExists()
+        assertTrue(first.writes.isEmpty())
+        tap("engine.route.p.m")
+        visible("engine.saved")
+        assertEquals(2, first.writes.single().getValue("ops").jsonArray.size)
+        tap("engine.route.p.m")
+        visible("engine.error")
+        rule.onNodeWithText(s.engineSubagentKeepOneModel).assertExists()
+        assertEquals(1, first.writes.size)
+    }
+
+    @Test fun updatingWebProvidersTogetherAndRedirectingASharedLocalKey() {
+        show("web", local = true)
+        tap("engine.search.api")
+        visible("engine.saved")
+        val ops = first.writes.single().getValue("ops").jsonArray
+        assertEquals(2, ops.size)
+        assertEquals("deepseek-fetch-api", ops.last().jsonObject.engineText("value"))
+        tap("engine.field.web-deepseek-api.apiKey")
+        rule.onNodeWithText("untrusted detail", substring = true).assertDoesNotExist()
+        assertEquals(listOf("providers"), routes)
+    }
+
+    @Test fun switchingHostsDropsSecretInputEvenIfHostsCompareEqual() {
+        show("web")
+        tap("engine.field.web-search-deepseek.apiKey")
+        rule.onNodeWithTag("engine.input").performTextInput("synthetic")
+        val second = EngineHost()
+        rule.runOnIdle { host.value = second }
+        rule.waitUntil(5_000) { rule.onAllNodes(hasTestTag("engine.input")).fetchSemanticsNodes().isEmpty() }
+        tap("engine.field.web-search-deepseek.apiKey")
+        rule.onNodeWithTag("engine.apply").assertIsNotEnabled()
+        assertTrue(first.writes.isEmpty() && second.writes.isEmpty())
+    }
+
+    @Test fun retryAndDedicatedOwnersStayReachableWithoutWritingSettings() {
+        first.offline = true
+        show()
+        visible("engine.error")
+        first.offline = false
+        rule.onNodeWithTag("engine.error").performClick()
+        tap("engine.providers")
+        tap("engine.mcp")
+        tap("engine.plugins")
+        assertEquals(listOf("providers", "mcp", "plugins"), routes)
+        assertTrue(first.writes.isEmpty())
+    }
+}
+
+private class EngineHost : DshCarrier {
+    override val kind = "synthetic"
+    override fun equals(other: Any?) = other is EngineHost
+    override fun hashCode() = 1
+    override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("Unexpected watch")
+    val writes = CopyOnWriteArrayList<JsonObject>()
+    @Volatile var offline = false
+    @Volatile var reject = false
+    @Volatile var limit = 2
+    private var allow = false
+    private var useApi = false
+
+    private fun row(ns: String, dict: String, value: String, base: String = value): JsonObject =
+        Json.parseToJsonElement(
+            """{"ns":"$ns","revision":${writes.size},"schema":{"type":"object","dict":$dict},
+                "value":$value,"base":$base,"user":${if (value == base) "{}" else value}}""",
+        ).jsonObject
+
+    private fun describe() = buildJsonObject {
+        put("writable", true)
+        putJsonArray("namespaces") {
+            add(row("agent-loop", """{"maxParallelToolCalls":{"type":"number","meta":{"min":1,"step":1}}}""",
+                """{"maxParallelToolCalls":$limit}""", """{"maxParallelToolCalls":2}"""))
+            val web = """{"searchProvider":"deepseek-official","fetchProvider":"http"}"""
+            add(row("web", """{"searchProvider":{"type":"string"},"fetchProvider":{"type":"string"}}""",
+                if (useApi) """{"searchProvider":"deepseek-search-api","fetchProvider":"deepseek-fetch-api"}""" else web, web))
+            for (ns in listOf("web-search-deepseek", "web-deepseek-api")) add(row(
+                ns, """{"apiKey":{"type":"string","meta":{"role":"secret"}},"apiKeyEnv":{"type":"string","meta":{"role":"credential-ref"}}}""",
+                """{"apiKeyEnv":"DEEPSEEK_API_KEY","apiKey":"untrusted detail"}""",
+            ))
+            val initial = """{"enabled":false,"allowedModels":[]}"""
+            add(row(SUBAGENT_MODELS, """{"enabled":{"type":"boolean"},"allowedModels":{"type":"array",
+                "inner":{"type":"object","dict":{"provider":{"type":"string"},"model":{"type":"string"}}}}}""",
+                if (allow) """{"enabled":true,"allowedModels":[{"provider":"p","model":"m"}]}""" else initial, initial))
+        }
+    }
+
+    override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+        if (offline) throw DshTransportException("offline")
+        val value = when (endpoint) {
+            "settings/describe" -> describe()
+            "credentials/describe" -> Json.parseToJsonElement(
+                """{"DEEPSEEK_API_KEY":{"configured":true,"writable":true,"source":"file"}}""",
+            )
+            "models/catalog" -> Json.parseToJsonElement("""{"groups":[{"id":"p","models":[{"id":"m"}]}]}""")
+            "settings/mutate" -> {
+                writes.add(args)
+                if (reject) return DshRpcResult.Error(DshRemoteException("settings/rejected", "untrusted detail"))
+                when (args.engineText("ns")) {
+                    "agent-loop" -> limit = args.getValue("ops").jsonArray.single().jsonObject["value"]?.jsonPrimitive?.int ?: 2
+                    "web" -> useApi = true
+                    SUBAGENT_MODELS -> allow = true
+                    else -> error("Unexpected mutation")
+                }
+                JsonNull
+            }
+            else -> error("Unexpected endpoint")
+        }
+        return DshRpcResult.Ok(value)
+    }
+}

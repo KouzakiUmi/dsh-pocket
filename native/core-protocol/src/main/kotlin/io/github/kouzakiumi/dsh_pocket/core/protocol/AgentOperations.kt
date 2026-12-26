@@ -328,9 +328,11 @@ class AgentOperations(private val channel: AgentChannel) {
         session("rename", key) { put("title", title) }
     }
 
-    suspend fun stopTask(key: String, taskId: String) {
+    /** A completed RPC can still mean the Host could not stop this task. */
+    suspend fun stopTask(key: String, taskId: String): Boolean {
         requireText(taskId, "taskId")
-        session("task-stop", key) { put("taskId", taskId) }
+        return session("task-stop", key) { put("taskId", taskId) }
+            .agentObjectOrEmpty().agentBoolean("stopped") == true
     }
 
     suspend fun taskOutput(key: String, taskId: String): String? {

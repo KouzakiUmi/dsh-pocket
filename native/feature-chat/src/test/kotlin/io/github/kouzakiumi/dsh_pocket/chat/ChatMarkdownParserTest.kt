@@ -144,7 +144,13 @@ class ChatMarkdownParserTest {
         assertTrue(ChatMarkdownParser.isSafeImageUrl("data:image/png;base64,AQID"))
         assertFalse(ChatMarkdownParser.isSafeImageUrl("data:image/svg+xml;base64,PHN2Zz4="))
         assertFalse(ChatMarkdownParser.isSafeImageUrl("javascript:alert(1)"))
-        assertFalse(ChatMarkdownParser.isSafeImageUrl("../secret.png"))
+        for (path in listOf(
+            "file:///data/private.png", "content://media/42", "/sdcard/photo.png", "photo.png", "../secret.png",
+            "//example.org/photo.png", "https:///photo.png", "https://name@example.org/photo.png",
+        )) assertFalse(path, ChatMarkdownParser.isSafeImageUrl(path))
+
+        val inline = ChatMarkdownParser.parseInlines("![](https://example.com/a.png)").single() as MarkdownInline.Link
+        assertEquals(listOf(MarkdownInline.Text(inline.url)), inline.label)
 
         val inlines = ChatMarkdownParser.parseInlines("[ok](https://ok.test) [bad](javascript:alert(1))")
         val links = inlines.filterIsInstance<MarkdownInline.Link>()

@@ -124,6 +124,71 @@ class SessionInteractionTest {
         actions.pending.first { requests -> requests.any { it.eventId == id } }.single { it.eventId == id }
     }
 
+    @Test(timeout = 30_000) fun stageOnTheBoundMountAndSendOnlyTheReceipt() = runBlocking {
+        Host().use { host ->
+            host.connect("files")
+            host.snapshot()
+            val actions = checkNotNull(host.actions())
+            val name = "笔记 + #1&2.txt"
+            val bytes = byteArrayOf(1, 0, -1, 25)
+            host.server.enqueue(MockResponse().setBody("""{"ok":true,"value":{"receiptId":"ticket"}}"""))
+            val id = actions.commands.stageFile(name, bytes)
+            assertEquals("ticket", id)
+            val upload = checkNotNull(host.server.takeRequest(5, TimeUnit.SECONDS))
+            assertEquals("POST", upload.method)
+            assertEquals("session=fixture", upload.getHeader("Cookie"))
+            assertEquals("host.example:8443", upload.getHeader("Host"))
+            assertEquals("application/octet-stream", upload.getHeader("Content-Type"))
+            val url = checkNotNull(upload.requestUrl)
+            assertEquals("/mount/api/session/uploadFileBinary", url.encodedPath)
+            assertEquals("s", url.queryParameter("sessionId"))
+            assertEquals(name, url.queryParameter("name"))
+            assertArrayEquals(bytes, upload.body.readByteArray())
+            val submitted = async(start = CoroutineStart.UNDISPATCHED) {
+                actions.commands.prompt("", fileReceiptIds = listOf(id), requestId = "send")
+            }
+            val body = host.reply(host.take("session/prompt")).getJSONObject("request")
+            val part = body.getJSONArray("content").getJSONObject(0)
+            assertEquals("file", part.getString("type"))
+            assertEquals("ticket", part.getString("receiptId"))
+            assertFalse(part.has("data"))
+            assertEquals("send", submitted.await())
+            host.open()
+            assertTrue(runCatching { actions.commands.stageFile(name, bytes) }.exceptionOrNull() is RetiredSessionOperation)
+            assertEquals(3, host.server.requestCount)
+        }
+    }
+
+    @Test(timeout = 30_000) fun onlyAnExplicitMissingBinaryRoutePermitsInlineStaging() = runBlocking {
+        Host().use { host ->
+            host.connect("files")
+            host.snapshot()
+            val commands = checkNotNull(host.actions()).commands
+            for (bad in listOf(
+                MockResponse().setResponseCode(503).addHeader("Retry-After", "0"),
+                MockResponse().setResponseCode(307).addHeader("Location", "/another"),
+                MockResponse().setBody("""{"ok":false,"error":{"code":"refused"}}"""),
+                MockResponse().setBody("""{"ok":true,"value":{"receiptId":42}}"""),
+                MockResponse().setBody("""{"ok":true,"value":{"receiptId":" "}}"""),
+                MockResponse().setBody("x".repeat(65537)),
+            )) {
+                host.server.enqueue(bad)
+                assertTrue(runCatching { commands.stageFile("document", byteArrayOf(1)) }.exceptionOrNull() is DshException)
+                val posted = checkNotNull(host.server.takeRequest(5, TimeUnit.SECONDS))
+                assertEquals("/mount/api/session/uploadFileBinary", posted.requestUrl?.encodedPath)
+            }
+            host.server.enqueue(MockResponse().setResponseCode(404))
+            val stage = async(start = CoroutineStart.UNDISPATCHED) { commands.stageFile("doc", byteArrayOf(1, 2, 3)) }
+            checkNotNull(host.server.takeRequest(5, TimeUnit.SECONDS))
+            val args = host.reply(host.take("fileUploads/upload"), JSONObject().put("receiptId", "legacy"))
+            assertEquals("s", args.getString("agentId"))
+            assertEquals("AQID", args.getJSONObject("request").getString("data"))
+            assertEquals("doc", args.getJSONObject("request").getString("name"))
+            assertEquals("legacy", stage.await())
+            assertEquals(9, host.server.requestCount)
+        }
+    }
+
     @Test(timeout = 30_000) fun oneFollowPerSessionAndOneDispatchPerInFlightCommand() = runBlocking {
         Host().use { host ->
             host.connect("first")

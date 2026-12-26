@@ -2,7 +2,6 @@
 // for the first-party commands, prefix-first filtering.
 
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
 import '../../state/commands_state.dart';
@@ -10,7 +9,6 @@ import '../common/app_sheet.dart' show groupTitleStyle;
 import 'composer_popover.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
-import 'native_composer_palette.dart';
 
 /// The part kept when completing at [caret]. A known token is replaced as a
 /// whole, while an unknown token leaves the draft to the right untouched.
@@ -139,17 +137,15 @@ List<Object> _grouped(List<SlashCommand> commands, bool typed) => [
 ///
 /// Commands with a [SlashCommand.group] are listed under their headings while
 /// nothing is typed; a filtered list is one ranked list.
-class SlashPalette extends ConsumerWidget {
+class SlashPalette extends StatelessWidget {
   const SlashPalette({
     super.key,
     required this.content,
     required this.onPick,
-    required this.scope,
     required this.isCurrent,
     this.iconOf = slashIcon,
   });
 
-  final Object scope;
   final bool Function() isCurrent;
   final PaletteContent content;
   final ValueChanged<SlashCommand> onPick;
@@ -165,90 +161,58 @@ class SlashPalette extends ConsumerWidget {
   static const radius = AppShape.xl;
   static const rowInset = ComposerPopover.rowInset;
 
-  List<ComposerPaletteRow> _nativeRows(L10n l10n) {
-    ComposerPaletteRow row(SlashCommand command, {bool hint = false, bool selected = false, bool suffix = false}) {
-      final name = command.name;
-      return ComposerPaletteRow({
-        'kind': hint ? 'hint' : 'item',
-        'title': [
-          if (command.label != name) command.label,
-          '/$name',
-          if (command.hint case final arg? when arg.isNotEmpty) arg,
-        ].join(' '),
-        'detail': _description(l10n, command, showHintOnly: hint, hasSuffix: suffix),
-        'semantics': l10n.activitySlashCommandSemantics(command.label, name),
-        'icon': iconOf(command).codePoint,
-        'selected': selected,
-      }, pick: hint ? null : () => onPick(command));
-    }
-
-    return switch (content) {
-      PaletteHint(:final command) => [row(command, hint: true)],
-      PaletteMatches(:final commands) when commands.isEmpty => [
-        ComposerPaletteRow({'kind': 'empty', 'title': l10n.activitySlashNoMatch, 'icon': AppIcons.noResults.codePoint}),
-      ],
-      PaletteMatches(:final commands, :final typed, :final hasSuffix) => [
-        for (final (index, entry) in _grouped(commands, typed).indexed)
-          if (entry is String)
-            ComposerPaletteRow({'kind': 'heading', 'title': entry})
-          else
-            row(entry as SlashCommand, selected: typed && index == 0, suffix: hasSuffix),
-      ],
-    };
-  }
-
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
 
-    final Widget body = usesAndroidPalette(ref)
-        ? NativeComposerPalette(scope: scope, isCurrent: isCurrent, rows: _nativeRows(l10n))
-        : switch (content) {
-            PaletteMatches(:final commands) when commands.isEmpty => Padding(
-              padding: const EdgeInsets.fromLTRB(14, 14, 18, 14),
-              child: Row(
-                children: [
-                  SizedBox(width: 32, child: Icon(AppIcons.noResults, size: 20, color: dsh.textTertiary)),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      l10n.activitySlashNoMatch,
-                      style: theme.textTheme.bodySmall?.copyWith(color: dsh.textTertiary),
-                    ),
-                  ),
-                ],
+    final Widget body = switch (content) {
+      PaletteMatches(:final commands) when commands.isEmpty => Padding(
+        padding: const EdgeInsets.fromLTRB(14, 14, 18, 14),
+        child: Row(
+          children: [
+            SizedBox(width: 32, child: Icon(AppIcons.noResults, size: 20, color: dsh.textTertiary)),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                l10n.activitySlashNoMatch,
+                style: theme.textTheme.bodySmall?.copyWith(color: dsh.textTertiary),
               ),
             ),
-            PaletteMatches(:final commands, :final typed, :final hasSuffix) => ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: _rowHeight * _maxRows),
-              child: Builder(
-                builder: (context) {
-                  final rows = _grouped(commands, typed);
-                  return ListView.builder(
-                    shrinkWrap: true,
-                    padding: const EdgeInsets.symmetric(vertical: rowInset),
-                    itemCount: rows.length,
-                    itemBuilder: (context, i) => switch (rows[i]) {
-                      final String heading => _GroupHeading(heading),
-                      final command as SlashCommand => _CommandTile(
-                        command: command,
-                        icon: iconOf(command),
-                        highlighted: typed && identical(command, commands.first),
-                        hasSuffix: hasSuffix,
-                        onTap: () => onPick(command),
-                      ),
-                    },
-                  );
-                },
-              ),
-            ),
-            PaletteHint(:final command) => Padding(
+          ],
+        ),
+      ),
+      PaletteMatches(:final commands, :final typed, :final hasSuffix) => ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: _rowHeight * _maxRows),
+        child: Builder(
+          builder: (context) {
+            final rows = _grouped(commands, typed);
+            return ListView.builder(
+              shrinkWrap: true,
               padding: const EdgeInsets.symmetric(vertical: rowInset),
-              child: _CommandTile(command: command, icon: iconOf(command), showHintOnly: true),
-            ),
-          };
+              itemCount: rows.length,
+              itemBuilder: (context, i) => switch (rows[i]) {
+                final String heading => _GroupHeading(heading),
+                final command as SlashCommand => _CommandTile(
+                  command: command,
+                  icon: iconOf(command),
+                  highlighted: typed && identical(command, commands.first),
+                  hasSuffix: hasSuffix,
+                  onTap: () {
+                    if (isCurrent()) onPick(command);
+                  },
+                ),
+              },
+            );
+          },
+        ),
+      ),
+      PaletteHint(:final command) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: rowInset),
+        child: _CommandTile(command: command, icon: iconOf(command), showHintOnly: true),
+      ),
+    };
 
     return ComposerPopover(label: l10n.activitySlashCommands, radius: radius, child: body);
   }

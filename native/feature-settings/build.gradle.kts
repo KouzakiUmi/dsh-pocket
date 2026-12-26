@@ -25,10 +25,14 @@ dependencies {
     api(project(":core-platform"))
     api(project(":core-protocol"))
     implementation(libs.activity)
+    implementation(libs.okhttp)
+    implementation("androidx.webkit:webkit:1.15.0") // Apache-2.0, same as app/android
     implementation(libs.lifecycle.runtime)
     implementation(libs.lifecycle.viewmodel)
     implementation(libs.coil.compose)
     implementation(libs.coil.gif)
+    implementation("androidx.media3:media3-exoplayer:1.8.0")
+    implementation("org.yaml:snakeyaml:2.4")
     testImplementation(libs.junit)
     testImplementation(libs.json)
     androidTestImplementation(platform(libs.compose.bom))
@@ -37,4 +41,14 @@ dependencies {
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.compose.test)
     debugImplementation(libs.compose.testManifest)
+}
+
+// Parse the exact serialized preset documents shared with the Dart client.
+tasks.withType<Test>().configureEach {
+    val fixtures = file("../../app/test/features/fixtures")
+    inputs.files(fileTree(fixtures) { include("preset_*.yaml") })
+    systemProperty("preset.fixtures", fixtures.absolutePath)
+    val forum = file("../../app/test/forum/fixtures")
+    inputs.dir(forum)
+    systemProperty("forum.fixtures", forum.absolutePath)
 }

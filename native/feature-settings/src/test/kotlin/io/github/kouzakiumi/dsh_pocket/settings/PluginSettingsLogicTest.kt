@@ -1,6 +1,12 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLink
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxOptions
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import kotlin.time.Duration
+import kotlinx.serialization.json.JsonObject
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -21,6 +27,49 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PluginSettingsLogicTest {
+
+    @Test
+    fun marketUpdateRequiresPinnedIntegrityAndUnchangedInventoryBeforeRemoval(): Unit = runBlocking {
+        val index = Json.parseToJsonElement(
+            """{"format":1,"plugins":[
+                {"name":"pkg","versions":[{"version":"1.1.0","publishTimestamp":1,"source":{"type":"npm"}}]},
+                {"name":"bad","versions":[{"version":"1.0.0","publishTimestamp":1,
+                    "source":{"type":"npm","registry":"https://secret@other.invalid/"}}]}
+            ]}""",
+        ).jsonObject
+        val sidecar = Json.parseToJsonElement(
+            """{"schema":1,"plugins":{"pkg":{"tier":"community","version":"1.1.0","integrity":"sha512-YWJj",
+                "risk":{"level":"low","flags":["install-scripts"]}}}}""",
+        ).jsonObject
+        val entry = parseMarket(index, sidecar, "en", "2.3.23+1").single()
+        assertEquals("high", entry.risk)
+        val before = PluginBundle("pkg", installed = true, removable = true, version = "1.0.0")
+        val action = PluginChange(before, entry)
+        val writes = mutableListOf<String>()
+        var version = "1.0.1"
+        val carrier = object : DshCarrier {
+            override val kind = "fixture"
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("unexpected")
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                if (endpoint == "pluginManager/listBundles") return DshRpcResult.Ok(Json.parseToJsonElement(
+                    """[{"name":"pkg","installed":true,"removable":true,"version":"$version"}]""",
+                ))
+                writes += endpoint
+                if (endpoint == "pluginManager/installBundle") {
+                    assertEquals("pkg@1.1.0", args.getValue("spec").jsonPrimitive.content)
+                    assertFalse("approvedBuilds" in args.getValue("options").jsonObject)
+                }
+                return DshRpcResult.Ok(Json.parseToJsonElement("""{"application":"applied"}"""))
+            }
+        }
+        val gateway = CarrierPluginSettingsGateway(carrier)
+        assertTrue(runCatching { action.apply(gateway, emptyList(), "bad") { _, _ -> "mismatch" } }.isFailure)
+        assertTrue(runCatching { action.apply(gateway, emptyList(), "stale") { _, _ -> entry.integrity } }.isFailure)
+        assertTrue(writes.isEmpty())
+        version = before.version!!
+        assertTrue(action.apply(gateway, emptyList(), "ok") { _, _ -> entry.integrity }.succeeded)
+        assertEquals(listOf("pluginManager/removeBundle", "pluginManager/installBundle"), writes)
+    }
 
     private class FakeGateway(
         var caps: PluginHostCapabilities = PluginHostCapabilities(

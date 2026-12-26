@@ -8,10 +8,8 @@ import 'package:dsh_app/ui/chat/render/markdown_body.dart';
 import 'package:dsh_app/ui/settings/appearance/font_picker.dart';
 import 'package:dsh_app/ui/settings/chat_text_size_tile.dart';
 import 'package:dsh_app/ui/settings/settings_widgets.dart';
-import 'package:dsh_app/ui/theme/native_card_theme.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -76,33 +74,6 @@ Future<ProviderContainer> _pumpFontPickers(
 
 Finder _sheetTile(String label) =>
     find.descendant(of: find.byType(SheetGroup), matching: find.widgetWithText(ListTile, label));
-
-class _NativePicker {
-  _NativePicker(this.messenger) {
-    messenger.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
-      if (call.method == 'resize') return call.arguments;
-      if (call.method != 'create') return null;
-      final args = call.arguments as Map;
-      final channel = MethodChannel('dsh/native/font_picker/${args['id']}');
-      channels.add(channel);
-      messenger.setMockMethodCallHandler(channel, (request) async {
-        if (request.method == 'render') renders.add((request.arguments as Map).cast<Object?, Object?>());
-        return null;
-      });
-      return 700 + channels.length;
-    });
-  }
-
-  final TestDefaultBinaryMessenger messenger;
-  final channels = <MethodChannel>[];
-  final renders = <Map<Object?, Object?>>[];
-
-  void dispose() {
-    for (final channel in [SystemChannels.platform_views, ...channels]) {
-      messenger.setMockMethodCallHandler(channel, null);
-    }
-  }
-}
 
 void main() {
   setUp(() {
@@ -224,7 +195,7 @@ void main() {
     expect(hanStyle.headerTitleTextStyle(const TextStyle(fontSize: 15)).fontFamily, 'NotoSansSC');
   });
 
-  testWidgets('explicit choices beat pack custom UI/code assets in widgets and native fields', (tester) async {
+  testWidgets('explicit choices beat pack custom UI/code assets in widgets', (tester) async {
     final pack = _pack(ui: 'ui.ttf');
     AppType.configureFonts(UiFontChoice.system, MonoFontChoice.maple);
     final theme = buildLightTheme(themePack: pack, loadedFonts: _loaded);
@@ -257,49 +228,6 @@ void main() {
     expect(tester.widget<Text>(find.text('+added = 1')).style?.fontFamily, 'MapleMonoNF');
     expect(tester.widget<Text>(find.text('1')).style?.fontFamily, 'MapleMonoNF');
 
-    final settingsFont = nativeSettingsFont(captured);
-    expect(settingsFont['uiFont'], {'family': 'system'});
-    expect(nativeCardFields(captured, Colors.white)['uiFont'], {'family': 'system'});
-    final style = DshThemeStyle.of(captured);
-    expect(nativeUiFontFields(style), {'family': 'system'});
-    expect(nativeMonoFontFields(style), {'family': 'MapleMonoNF'});
-
-    // sourceHan explicit choice and custom themeFont asset in followTheme.
-    AppType.configureFonts(UiFontChoice.sourceHan, MonoFontChoice.system);
-    final hanTheme = buildLightTheme(themePack: pack, loadedFonts: _loaded);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: hanTheme,
-        home: Builder(
-          builder: (context) {
-            captured = context;
-            return const SizedBox();
-          },
-        ),
-      ),
-    );
-    expect(nativeSettingsFont(captured)['uiFont'], {'family': 'NotoSansSC'});
-    expect(nativeMonoFontFields(DshThemeStyle.of(captured)), {'family': 'monospace'});
-
-    AppType.configureFonts(UiFontChoice.followTheme, MonoFontChoice.followTheme);
-    final followTheme = buildLightTheme(themePack: pack, loadedFonts: _loaded);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: followTheme,
-        home: Builder(
-          builder: (context) {
-            captured = context;
-            return const SizedBox();
-          },
-        ),
-      ),
-    );
-    expect(nativeCardFields(captured, Colors.white)['uiFont'], {
-      'themeFont': {'id': 'user-fontpack', 'file': 'ui.ttf', 'revision': 3},
-    });
-    expect(nativeMonoFontFields(DshThemeStyle.of(captured)), {
-      'themeFont': {'id': 'user-fontpack', 'file': 'code.ttf', 'revision': 3},
-    });
   });
 
   testWidgets('non-Android picker previews theme fonts for followTheme and user fonts for explicit options', (
@@ -342,48 +270,6 @@ void main() {
     expect(followTileNow.selected, isFalse);
     final followSampleNow = find.descendant(of: _sheetTile('跟随主题'), matching: find.text('Ag 永 01'));
     expect(tester.widget<Text>(followSampleNow).style?.fontFamily, 'serif');
-  });
-
-  test('Android followTheme preview descriptor and options reflect the pack independently of choice', () {
-    final customPack = _pack(ui: 'ui.ttf');
-    final customStyle = buildLightTheme(themePack: customPack, loadedFonts: _loaded).extension<DshThemeStyle>()!;
-    expect(nativeUiPreviewFields(customStyle), {
-      'themeFont': {'id': 'user-fontpack', 'file': 'ui.ttf', 'revision': 3},
-    });
-    final serifStyle = buildLightTheme(themePack: _pack(), loadedFonts: _loaded).extension<DshThemeStyle>()!;
-    expect(nativeUiPreviewFields(serifStyle), {'family': 'serif'});
-    final style = customStyle;
-    expect(nativeMonoPreviewFields(style), {
-      'themeFont': {'id': 'user-fontpack', 'file': 'code.ttf', 'revision': 3},
-    });
-  });
-
-  testWidgets('Android native font picker model carries followTheme option and theme preview', (tester) async {
-    final native = _NativePicker(tester.binding.defaultBinaryMessenger);
-    addTearDown(native.dispose);
-    final pack = _pack();
-    final theme = buildLightTheme(themePack: pack, loadedFonts: _loaded);
-    await _pumpFontPickers(tester, os: 'android', theme: theme);
-
-    await tester.tap(find.byKey(SpotKey(Spots.uiFont.id)));
-    await tester.pumpAndSettle();
-    final uiModel = native.renders.last;
-    expect(uiModel['selectedId'], 'followTheme');
-    expect((uiModel['options'] as List).first, {'id': 'followTheme', 'label': '跟随主题'});
-    expect((uiModel['options'] as List), hasLength(3));
-    expect(uiModel['followThemeFont'], {'family': 'serif'});
-
-    Navigator.of(tester.element(find.byType(AndroidView))).pop();
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(SpotKey(Spots.monoFont.id)));
-    await tester.pumpAndSettle();
-    final monoModel = native.renders.last;
-    expect(monoModel['selectedId'], 'followTheme');
-    expect((monoModel['options'] as List).first, {'id': 'followTheme', 'label': '跟随主题'});
-    expect((monoModel['options'] as List), hasLength(4));
-    expect(monoModel['followThemeFont'], {
-      'themeFont': {'id': 'user-fontpack', 'file': 'code.ttf', 'revision': 3},
-    });
   });
 
   testWidgets('non-Android chat text size preview uses theme font in followTheme and user font when explicit', (

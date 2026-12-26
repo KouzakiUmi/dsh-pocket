@@ -24,7 +24,6 @@ import '../engine_settings/schema_form.dart';
 import '../shell/page_frame.dart';
 import '../shell/quick_panel.dart';
 import '../web/dsh_web_launcher.dart';
-import 'native_interface_page.dart';
 import 'quick_panel_items_sheet.dart';
 import 'settings_widgets.dart';
 import 'slim_mode_section.dart';
@@ -42,7 +41,6 @@ class InterfacePage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final os = ref.watch(operatingSystemProvider);
-    if (os == 'android') return const NativeInterfacePage();
     final l10n = context.l10n;
     final mode = ref.watch(uiModeProvider.select((s) => s.mode));
     final settings = ref.watch(settingsProvider);

@@ -1,4 +1,4 @@
-"""Exercise the real dev-run entry with local adb output; no device or Flutter.
+"""Exercise the real dev-run entry with local adb output; no device or SDK.
 
     python3 -m unittest discover -s tooling -p test_dev_run_devices.py -v
 """
@@ -22,9 +22,9 @@ if args == ['devices']:
     sys.stdout.buffer.write((root / 'devices.txt').read_bytes())
     raise SystemExit(int(os.environ['DEV_RUN_TEST_ADB_STATUS']))
 if len(args) == 6 and args[0] == '-s' and args[2:] == [
-    'shell', 'dumpsys', 'package', 'io.github.kouzakiumi.dsh_pocket'
+    'shell', 'dumpsys', 'package', 'io.github.kouzakiumi.dsh_pocket.rootdev'
 ]:
-    # Stop at the existing debug-build gate, before restart or Flutter attach.
+    # Stop at the existing debug-build gate, before restart.
     print('flags=[]')
 else:
     raise SystemExit(97)
@@ -46,11 +46,11 @@ class DevRunDevicesTest(unittest.TestCase):
             lines = [b"List of devices attached"] + [row.encode() for row in rows] + [b"", b""]
             (root / "devices.txt").write_bytes(newline.join(lines))
             env = dict(os.environ, PATH=str(binary.parent) + os.pathsep + os.environ.get("PATH", ""),
-                       DSH_ANDROID_TOOLS=str(root / "no-sdk"), DSH_FLUTTER=str(root / "no-flutter"),
+                       DSH_ANDROID_TOOLS=str(root / "no-sdk"),
                        DEV_RUN_TEST_ROOT=str(root), DEV_RUN_TEST_ADB_STATUS=str(adb_status))
             for key in ("WINDIR", "BASH_ENV", "ENV"):
                 env.pop(key, None)
-            args = ["bash", str(script), "--attach"]
+            args = ["bash", str(script), "--restart"]
             if serial is not None:
                 args += ["-s", serial]
             result = subprocess.run(args, env=env, cwd=root, capture_output=True, text=True, timeout=5)
@@ -62,7 +62,7 @@ class DevRunDevicesTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("isn't a debug build", result.stderr)
         self.assertEqual(calls, [["devices"], ["-s", expected, "shell", "dumpsys", "package",
-                                              "io.github.kouzakiumi.dsh_pocket"]])
+                                              "io.github.kouzakiumi.dsh_pocket.rootdev"]])
 
     def test_lf_device_reaches_existing_debug_gate(self):
         self.assert_selected(["fixture-1\tdevice"], b"\n", "fixture-1")
@@ -103,7 +103,7 @@ class DevRunDevicesTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("isn't a debug build", result.stderr)
         self.assertEqual(calls, [["-s", "fixture-explicit", "shell", "dumpsys", "package",
-                                 "io.github.kouzakiumi.dsh_pocket"]])
+                                 "io.github.kouzakiumi.dsh_pocket.rootdev"]])
 
 
 if __name__ == "__main__":

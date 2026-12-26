@@ -5,10 +5,8 @@ import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/attachments.dart';
 import 'package:dsh_app/state/draft_store.dart';
 import 'package:dsh_app/state/model_channels_state.dart';
-import 'package:dsh_app/state/voice_state.dart';
 import 'package:dsh_app/ui/chat/agent_chat_screen.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
-import 'package:dsh_app/ui/chat/native_composer_editor.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -16,9 +14,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../chat/support/composer_fakes.dart';
 import '../chat/support/harness.dart';
-import '../chat/support/plus_grid.dart';
 
 class _Agent extends AgentChatController {
   var _sessionId = 'A';
@@ -61,18 +57,16 @@ class _PendingPicker extends FakePicker {
 
 class _Rig {
   final picker = _PendingPicker();
-  final grid = PlusGridHarness();
   late final _Agent agent;
   late final ChatHarness ui;
   late ProviderContainer container;
 
-  _Rig({FakeVoiceBridge? bridge}) {
+  _Rig() {
     agent = _Agent();
     ui = ChatHarness(
       picker: picker,
       extra: [
-        operatingSystemProvider.overrideWithValue('android'),
-        if (bridge != null) voiceBridgeProvider.overrideWithValue(bridge),
+        operatingSystemProvider.overrideWithValue('ios'),
         agentBackendsProvider.overrideWith((ref) async => null),
         modelChannelsProvider.overrideWith((ref) async => null),
         agentChatProvider.overrideWith(() => agent),
@@ -95,11 +89,9 @@ class _Rig {
   }
 
   Future<void> choose(WidgetTester tester) async {
-    await grid.composer.pick('attach');
+    await tester.tap(find.bySemanticsLabel('添加图片或文件'));
     await pumpFrames(tester);
-    final index = grid.tiles.indexWhere((tile) => tile['label'] == '文件');
-    expect(index, isNonNegative);
-    await grid.pick(index);
+    await tester.tap(find.text('文件'));
     await pumpFrames(tester);
     expect(picker.calls, ['files']);
   }
@@ -125,7 +117,7 @@ void main() {
     final rig = _Rig();
     await rig.pump(tester);
     final controller = tester.widget<Composer>(find.byType(Composer).first).controller;
-    await rig.grid.composer.enterEditorText(tester, 'unsent original');
+    await tester.enterText(find.byType(TextField), 'unsent original');
     rig.container.read(draftStoreProvider.notifier).save('agent:local.local:codex:new', 'target notes', const []);
     final ref = tester.element(find.byType(AgentChatScreen)) as WidgetRef;
     await continueInAgent(ref, 'codex', 'handoff preview');
@@ -155,44 +147,14 @@ void main() {
     expect(rig.container.read(draftStoreProvider).drafts, isEmpty);
   });
 
-  for (final focused in [false, true]) {
-    testWidgets('Android Agent keeps paste available with voice enabled (focused: $focused)', (tester) async {
-      final bridge = FakeVoiceBridge();
-      final rig = _Rig(bridge: bridge);
-      await rig.pump(tester);
-      final composer = tester.widget<Composer>(find.byType(Composer));
-      await composer.voice!.refresh();
-      await pumpFrames(tester);
-      expect(rig.grid.composer.model('mic')['enabled'], true);
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
-        if (call.method == 'Clipboard.hasStrings') return {'value': true};
-        if (call.method == 'Clipboard.getData') return {'text': 'agent draft'};
-        return null;
-      });
-      final field = find.byType(NativeComposerEditor);
-      if (focused) {
-        await tester.tap(field);
-        await rig.grid.composer.emitEditorFocus(true);
-        await pumpFrames(tester);
-      }
-      expect(tester.widget<Composer>(find.byType(Composer).first).focusNode!.hasFocus, focused);
-      await tester.longPress(field);
-      await pumpFrames(tester);
-      expect(bridge.calls, isEmpty);
-      await rig.grid.composer.pasteEditorClipboard(tester);
-      await pumpFrames(tester);
-      expect(composer.controller.text, 'agent draft');
-    });
-  }
-
   testWidgets('switching away and back with the menu open retires the selection', (tester) async {
     final rig = _Rig();
     await rig.pump(tester);
-    await rig.grid.composer.pick('attach');
+    await tester.tap(find.bySemanticsLabel('添加图片或文件'));
     await pumpFrames(tester);
     await rig.session(tester, 'B');
     await rig.session(tester, 'A');
-    await rig.grid.pick(0);
+    await tester.tap(find.text('文件'));
     await pumpFrames(tester);
     expect(rig.picker.calls, isEmpty);
   });
@@ -205,7 +167,7 @@ void main() {
     await rig.session(tester, 'A');
     await rig.finish(tester);
 
-    expect(rig.grid.composer.models.values.where((m) => m['mode'] == 'draft'), isEmpty);
+    expect(find.text('selected.txt'), findsNothing);
     expect(rig.attachments, isEmpty);
     expect(tester.takeException(), isNull);
   });
@@ -226,11 +188,11 @@ void main() {
   testWidgets('a file picked for the current agent draft is added normally', (tester) async {
     final rig = _Rig();
     await rig.pump(tester);
-    await rig.grid.composer.enterEditorText(tester, 'keep this draft');
+    await tester.enterText(find.byType(TextField), 'keep this draft');
     await rig.choose(tester);
     await rig.finish(tester);
 
-    expect(rig.grid.composer.model('draft')['items'].single['label'], 'selected.txt');
+    expect(find.text('selected.txt'), findsOneWidget);
     expect(rig.attachments.single.name, 'selected.txt');
     expect(tester.widget<Composer>(find.byType(Composer).first).controller.text, 'keep this draft');
     expect(tester.takeException(), isNull);

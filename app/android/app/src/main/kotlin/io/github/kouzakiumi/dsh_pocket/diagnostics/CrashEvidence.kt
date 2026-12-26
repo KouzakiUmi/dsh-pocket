@@ -44,7 +44,7 @@ internal object CrashEvidence {
         stack.asSequence()
             .filter { frame ->
                 val name = frame.className
-                name.startsWith("io.github.kouzakiumi.dsh_pocket.") || name.startsWith("io.flutter.")
+                name.startsWith("io.github.kouzakiumi.dsh_pocket.") || name.startsWith("androidx.compose.")
             }
             .mapNotNull { frame ->
                 val file = frame.fileName ?: return@mapNotNull null

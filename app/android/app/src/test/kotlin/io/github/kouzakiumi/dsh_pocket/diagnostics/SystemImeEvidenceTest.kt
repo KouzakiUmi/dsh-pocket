@@ -57,7 +57,7 @@ class SystemImeEvidenceTest {
         assertNull(parse(line(tracker()) + "x".repeat(2048)))
     }
     @Test fun android12RequestsRequireOwnPidAndAnchoredMessageShape() {
-        val message = "showSoftInput() view=FlutterView{abc} flags=0 reason=SHOW_SOFT_INPUT"
+        val message = "showSoftInput() view=AndroidComposeView{abc} flags=0 reason=SHOW_SOFT_INPUT"
         val event = parse(line(message, "InputMethodManager"))!!
         assertEquals("requestShow", event.event)
         assertEquals("inputMethodManager", event.origin)

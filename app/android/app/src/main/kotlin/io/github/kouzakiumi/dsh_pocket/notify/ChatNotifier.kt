@@ -468,7 +468,7 @@ class ChatNotifier(private val app: Context) {
         }
         entry.decision = decision
         actionStatus(identity, entry.post, AppStrings.get(app, R.string.notify_action_processing))
-        val sent = NotifyPlugin.dispatchAction(
+        val sent = NotificationActions.dispatchAction(
             buildApprovalActionPayload(
                 host = entry.post.host,
                 group = group,

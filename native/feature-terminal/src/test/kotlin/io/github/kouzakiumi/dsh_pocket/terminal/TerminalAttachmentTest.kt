@@ -91,4 +91,44 @@ class TerminalAttachmentTest {
         assertFalse(attachment.resize(500, 30))
         assertEquals(100 to 30, sent.single().int("cols") to sent.single().int("rows"))
     }
+
+    @Test fun losingControlDiscardsQueuedCommandsEvenIfTheSameStreamRegainsControl() {
+        val attachment = attachment()
+        attachment.frame(snapshot(window = 64))
+        attachment.write("in flight")
+        attachment.write("stale")
+        attachment.resize(60, 20)
+        attachment.frame("""{"type":"state","info":{"id":"t"},"writable":false}""")
+        attachment.frame("""{"type":"state","info":{"id":"t"},"writable":true}""")
+        attachment.frame("""{"type":"ack","sequence":1}""")
+        assertTrue(attachment.write("fresh"))
+        assertEquals(listOf("in flight", "fresh"), data())
+        assertEquals(listOf(1L, 2L), sent.map { it.long("sequence") })
+    }
+
+    @Test fun tinyUtf8BudgetsNeverSendAPrefixOrSplitASurrogatePair() {
+        for ((limit, text) in listOf(1 to "Aé", 2 to "é中", 3 to "abc🙂", 4 to "ok\uD800")) {
+            val attachment = attachment(TerminalEnvironment(maxInputBytes = limit))
+            attachment.frame(snapshot())
+            val error = assertThrows(TerminalStreamException::class.java) { attachment.write(text) }
+            assertEquals("inputFull", error.issue)
+            assertTrue(sent.isEmpty())
+        }
+        val attachment = attachment(TerminalEnvironment(maxInputBytes = 4))
+        attachment.frame(snapshot())
+        assertTrue(attachment.write("a中🙂éé"))
+        assertEquals(listOf("a中", "🙂", "éé"), data())
+    }
+
+    @Test fun unrelatedSnapshotsAndStatusUpdatesCannotGrantControl() {
+        val wrong = TerminalAttachment(TerminalEnvironment(), "other") { sent.add(it) }
+        assertThrows(TerminalStreamException::class.java) { wrong.frame(snapshot()) }
+        val attached = attachment()
+        attached.frame(snapshot(writable = false))
+        assertThrows(TerminalStreamException::class.java) {
+            attached.frame("""{"type":"state","info":{"id":"other"},"writable":true}""")
+        }
+        assertFalse(attached.write("x"))
+        assertTrue(sent.isEmpty())
+    }
 }

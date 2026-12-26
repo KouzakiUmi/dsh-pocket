@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Android versionCode for dsh-go builds: the build minute, readable.
+"""Use the build minute for Android versionCode in DSH Pocket.
 
     code = (year - 2026) * 10^8 + MMDDhhmm        clock at UTC+8
 
@@ -7,10 +7,9 @@
     2027-01-02 03:04  ->     101020304
     2046-12-31 23:59  ->  2,012,312,359   (last one under Android's 2,100,000,000)
 
-A later minute is always a larger number, across months and years, so dev and
-release builds share one sequence: whatever is built later installs over
-whatever was built earlier. The clock is a fixed UTC+8, not the machine's zone,
-so a timezone or DST change can't make it go backwards.
+Later minutes have larger numbers even across months and years. All Android
+variants use the same UTC+8 clock. The debug package has a separate application
+ID and its own upgrade sequence.
 
     python3 tooling/build_number.py                              # now
     python3 tooling/build_number.py --at 2026-10-25T12:34+08:00

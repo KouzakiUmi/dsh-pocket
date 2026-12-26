@@ -1,8 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.nativemedia
 
 /**
- * One microphone in the app: the composer's dictation (voice/VoicePlugin) or a plugin's listening
- * ([NativeMediaPlugin]), never both. Dictation wins: starting it makes a listening plugin stop
+ * One microphone in the app, shared by dictation and plugin audio capture.
+ * Dictation wins. Starting it makes a listening plugin stop
  * first, and a plugin cannot start while dictation runs. Main thread only.
  */
 object MicArbiter {

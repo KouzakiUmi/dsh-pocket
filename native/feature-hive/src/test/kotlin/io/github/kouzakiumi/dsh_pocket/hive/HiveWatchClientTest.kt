@@ -5,8 +5,10 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPush
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshClosedException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import kotlin.time.Duration
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -47,6 +49,7 @@ class HiveWatchClientTest {
 
         val sentFrames = mutableListOf<JsonElement>()
         val rpcs = mutableListOf<RecordedRpc>()
+        val dshStops = mutableListOf<String>()
         var failNextSend = false
         var linkCount = 0
         var linkClosedCount = 0
@@ -68,6 +71,10 @@ class HiveWatchClientTest {
                 }
                 sentFrames.add(frame)
             }, { linkClosedCount += 1 })
+        }
+
+        override suspend fun stopDsh(sessionId: String) {
+            dshStops.add(sessionId)
         }
 
         override suspend fun close() {
@@ -229,7 +236,6 @@ class HiveWatchClientTest {
             onRequest = { op, _ ->
                 when (op) {
                     "room-open" -> Json.parseToJsonElement("""{"room":"room-99"}""")
-                    "cancel" -> Json.parseToJsonElement("""{"outcome":"confirmed"}""")
                     "room-say" -> throw DshRemoteException("agent-backends/offline", "Offline")
                     else -> JsonObject(emptyMap())
                 }
@@ -240,6 +246,8 @@ class HiveWatchClientTest {
             client.start()
             yield()
 
+            val hive = transport.openChannelFor("host-a/hive")
+            transport.emitFrame("""["data",$hive,[[1,{"here":{"id":"phone","sessions":[{"key":"dsh/1","room":"room-99","seat":"s1","busy":true}]}}]]]""")
             val opened = client.openRoom("Plan release", listOf("dsh"), title = "Release", each = true,
                 modes = mapOf("dsh" to "default"))
             assertEquals("room-99", opened)
@@ -251,10 +259,13 @@ class HiveWatchClientTest {
             client.answerTask("room-99", "t1", "Ship")
             client.answerAsk("dsh/1", "ask-1", optionId = "allow", text = "  ok  ")
             client.stopRoom("room-99")
+            val room = transport.openChannelFor("host-a/t/room-99")
+            transport.emitFrame("""["data",$room,[[1,{"id":"a","at":[1],"seat":{"id":"s1","node":"phone","agent":"dsh"}}]]]""")
             client.stopMember("dsh/1")
+            assertEquals(listOf("1"), transport.dshStops)
 
             assertEquals(
-                listOf("room-open", "room-add", "room-assign", "room-answer", "ask-answer", "room-stop", "cancel"),
+                listOf("room-open", "room-add", "room-assign", "room-answer", "ask-answer", "room-stop"),
                 transport.rpcs.map { it.op },
             )
             val askArgs = transport.rpcs[4].args
@@ -273,6 +284,129 @@ class HiveWatchClientTest {
         } finally {
             client.close()
             supervisor.cancel()
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun orderedSetupWritesOnlySupportedFieldsAndRechecksAvailabilityAtDispatch(): Unit = runBlocking {
+        val scope = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext.job))
+        val transport = FakeTransport { _, _ -> Json.parseToJsonElement("""{"room":"opened"}""") }
+        val client = HiveWatchClient(transport, scope)
+        try {
+            client.start()
+            yield()
+            val hive = transport.openChannelFor("host-a/hive")
+            transport.emitFrame("""["data",$hive,[[1,{"here":{"id":"phone","agents":[{"id":"codex"},{"id":"dsh"}]}}]]]""")
+            transport.emitFrame("""["node","peer",1,["host-a"],"boot"]""")
+            yield()
+            val peer = transport.openChannelFor("peer/hive")
+            transport.emitFrame("""["data",$peer,[[1,{"here":{"id":"desk","agents":[{"id":"codex"}]}}]]]""")
+            val owner = checkNotNull(client.connection.value)
+            val local = HiveCandidate("phone", "codex")
+            val remote = HiveCandidate("desk", "codex")
+            val plan = HiveRoomSetup(
+                seats = listOf(HiveSeatPick(local, "read-only"), HiveSeatPick(remote, "full-access", true)),
+                first = setOf(remote), cwd = " /phone ", folders = mapOf("desk" to "/desk"), title = " Work ",
+            )
+            assertEquals("opened", client.createRoom(owner, "review", plan, emptySet(), false))
+            assertEquals(Json.parseToJsonElement("""
+                {"text":"review","agents":["codex","codex@desk"],"first":["codex@desk"],
+                 "title":"Work","cwd":"/phone","folders":{"desk":"/desk"},
+                 "modes":{"codex":"read-only","codex@desk":"full-access"}}
+            """), transport.rpcs.single().args)
+            client.createRoom(owner, "review", plan.copy(each = true), emptySet(), false)
+            assertEquals(JsonPrimitive(true), transport.rpcs.last().args["each"])
+            assertFalse("first" in transport.rpcs.last().args)
+            transport.emitFrame("""["data",$peer,[[2,{"here":{"id":"desk","disabled":["codex"],"agents":[{"id":"codex"}]}}]]]""")
+            assertTrue(runCatching { client.createRoom(owner, "review", plan, emptySet(), false) }.isFailure)
+            assertEquals(2, transport.rpcs.size)
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun reconnectWithSameIdentityCannotFollowAnOldOpenOrCompleteAnOldMemberChange(): Unit = runBlocking {
+        val scope = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext.job))
+        val gate = CompletableDeferred<Unit>()
+        val transport = FakeTransport { op, _ ->
+            gate.await()
+            if (op == "room-open") Json.parseToJsonElement("""{"room":"old"}""")
+            else Json.parseToJsonElement("""{"models":{"current":"first","options":[{"id":"next"}]}}""")
+        }
+        val client = HiveWatchClient(transport, scope, reconnectDelayMs = 60_000)
+        fun announce() {
+            val hive = transport.openChannelFor("host-a/hive")
+            transport.emitFrame("""["data",$hive,[[1,{"here":{"id":"phone","agents":[{"id":"codex"}],
+                "sessions":[{"key":"codex/one","room":"r","seat":"s"}]},"room":"r"}]]]""")
+        }
+        try {
+            client.start()
+            yield()
+            announce()
+            yield()
+            val room = transport.openChannelFor("host-a/t/r")
+            transport.emitFrame("""["data",$room,[[1,{"id":"a","at":[1],"seat":{"id":"s","node":"phone","agent":"codex"}}]]]""")
+            val owner = checkNotNull(client.connection.value)
+            val member = client.member(owner, checkNotNull(client.current(owner).seatTarget("r", "s")))
+            val plan = HiveRoomSetup().toggle(HiveCandidate("phone", "codex"))
+            val create = async { runCatching { client.createRoom(owner, "review", plan, emptySet(), false) } }
+            val read = async { runCatching { member.read() } }
+            yield()
+            assertEquals(2, transport.rpcs.size)
+            transport.pushChannel.send(AgentPush.Down)
+            yield()
+            assertEquals(null, client.connection.value)
+            client.refresh()
+            yield()
+            announce()
+            assertTrue(checkNotNull(client.connection.value) !== owner)
+            gate.complete(Unit)
+            assertTrue(create.await().exceptionOrNull() is DshClosedException)
+            assertTrue(read.await().exceptionOrNull() is DshClosedException)
+            assertTrue(runCatching { member.setMode("read-only") }.exceptionOrNull() is DshClosedException)
+            assertTrue(runCatching { client.createRoom(owner, "review", plan, emptySet(), false) }.isFailure)
+            assertEquals(2, transport.rpcs.size)
+            assertFalse(transport.sentFrames.any { it.toString().contains("/t/old") })
+        } finally {
+            gate.complete(Unit)
+            client.close()
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun changingHostBehindSameNodeClearsRoomCursorsAndInvalidatesThePriorOwner(): Unit = runBlocking {
+        val scope = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext.job))
+        val transport = FakeTransport()
+        val client = HiveWatchClient(transport, scope, reconnectDelayMs = 60_000)
+        try {
+            client.start()
+            yield()
+            val hive = transport.openChannelFor("host-a/hive")
+            transport.emitFrame("""["data",$hive,[[1,{"here":{"id":"before"},"room":"r"}]],{"epoch":"old"}]""")
+            yield()
+            val room = transport.openChannelFor("host-a/t/r")
+            transport.emitFrame("""["data",$room,[[1,{"id":"s","at":[1],"seat":{"id":"s","node":"before","agent":"dsh"}}]]]""")
+            val before = checkNotNull(client.connection.value)
+            val member = client.member(before, checkNotNull(client.current(before).seatTarget("r", "s")))
+            transport.emitFrame("""["data",$hive,[[2,{"here":{"id":"after"}}]]]""")
+            assertEquals(null, client.connection.value)
+            assertTrue(client.view.value.rooms.isEmpty())
+            client.refresh()
+            yield()
+            val reopened = transport.openChannelFor("host-a/hive")
+            assertTrue(reopened > hive)
+            val frame = transport.sentFrames.filterIsInstance<JsonArray>().single {
+                it[0].jsonPrimitive.content == "open" && it[1].jsonPrimitive.int == reopened
+            }
+            assertEquals(JsonObject(emptyMap()), frame[3])
+            transport.emitFrame("""["data",$reopened,[[1,{"here":{"id":"after"}}]]]""")
+            assertEquals("after", client.connection.value?.hostId)
+            assertTrue(runCatching { member.setMode("default") }.exceptionOrNull() is DshClosedException)
+            assertTrue(transport.rpcs.isEmpty())
+            assertEquals(1, transport.sentFrames.count { it.toString().contains("/t/r") })
+        } finally {
+            client.close()
         }
     }
 

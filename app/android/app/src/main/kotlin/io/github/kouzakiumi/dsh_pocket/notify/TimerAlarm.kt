@@ -10,7 +10,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
-import io.flutter.plugin.common.MethodCall
 import io.github.kouzakiumi.dsh_pocket.MainActivity
 import io.github.kouzakiumi.dsh_pocket.R
 import io.github.kouzakiumi.dsh_pocket.i18n.AppStrings
@@ -23,18 +22,18 @@ import io.github.kouzakiumi.dsh_pocket.theme.ThemeAccent
  */
 internal object TimerAlarm {
     private const val CHANNEL = "dsh-timer"
-    private val texts = listOf("title", "text", "publicText", "sessionId", "host")
-
-    fun schedule(context: Context, call: MethodCall) {
-        val id = requireNotNull(call.argument<String>("id")?.takeIf { it.isNotEmpty() }) { "id is required" }
-        val at = requireNotNull(call.argument<Number>("atMs")) { "atMs is required" }.toLong()
-        // Named by Flutter in the app's language; made again on every start, so a new language reaches it.
+    fun schedule(
+        context: Context, id: String, at: Long, channelName: String?,
+        title: String?, text: String?, publicText: String?, sessionId: String?, host: String?,
+    ) {
+        require(id.isNotEmpty()) { "id is required" }
         context.getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CHANNEL, call.argument<String>("channelName") ?: AppStrings.APP_NAME,
+            NotificationChannel(CHANNEL, channelName ?: AppStrings.APP_NAME,
                 NotificationManager.IMPORTANCE_HIGH),
         )
         val intent = Intent(context, Receiver::class.java).setData(uri(id))
-        for (key in texts) intent.putExtra(key, call.argument<String>(key))
+            .putExtra("title", title).putExtra("text", text).putExtra("publicText", publicText)
+            .putExtra("sessionId", sessionId).putExtra("host", host)
         val alarm = PendingIntent.getBroadcast(context, 0, intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val alarms = context.getSystemService(AlarmManager::class.java)

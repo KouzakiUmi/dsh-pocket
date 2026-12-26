@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.nativeclient
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ForkOutcome
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionActions
 import java.io.Closeable
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,11 +17,21 @@ class NativeChatFrame internal constructor(
     val hasMore: Boolean,
     val actions: SessionActions?,
     val phase: Phase,
+    /** Latest durable outcome after the initial snapshot, until a newer turn starts. */
+    val turnEnd: NativeTurnEnd? = null,
+    /** Most recent model transport retry after the initial snapshot, across turns. */
+    val transportRetry: NativeTransportRetry? = null,
+    /** Human prompts in delivery order. Invalidated with the host registration. */
+    val inbox: List<QueuedPrompt> = emptyList(),
+    /** Loaded file references survive the route pause that opens the workspace. */
+    val cwd: String? = null,
+    val presentedFiles: List<String> = emptyList(),
 ) {
     enum class Phase { LOADING, READY, RECONNECTING, SIGN_IN_REQUIRED, REFUSED, CHILD, PAUSED, CLOSED }
 
     internal fun unavailable(next: Phase) =
-        NativeChatFrame(session, title, items, false, oldestSeq, hasMore, null, next)
+        NativeChatFrame(session, title, items, false, oldestSeq, hasMore, null, next, turnEnd, transportRetry,
+            cwd = cwd, presentedFiles = presentedFiles)
 }
 
 /**
@@ -30,14 +41,26 @@ class NativeChatFrame internal constructor(
  * Host or cookie changes are handled by [close] and a new instance (new [binding]) rather than
  * mutating the binding in place; [SessionOwner.open] ignores a new cookie under the same binding.
  */
-class NativeChatSession(
+class NativeChatSession private constructor(
     private val session: String,
-    baseUrl: String,
-    cookie: String,
-    hostHeader: String? = null,
-    binding: Int = 1,
+    binding: Int,
     eligible: (String) -> Boolean,
+    startReader: (SessionOwner, Int) -> Unit,
 ) : Closeable {
+    constructor(
+        session: String, baseUrl: String, cookie: String, hostHeader: String? = null,
+        binding: Int = 1, eligible: (String) -> Boolean,
+    ) : this(session, binding, eligible, { owner, life ->
+        owner.open(life, binding, baseUrl, hostHeader, cookie, session)
+    })
+
+    /** A verified non-HTTP carrier stays owned by its host. Closing chat closes its mux only. */
+    constructor(
+        session: String, carrier: DshCarrier, binding: Int = 1, eligible: (String) -> Boolean,
+    ) : this(session, binding, eligible, { owner, life ->
+        owner.openCarrier(life, binding, carrier, session)
+    })
+
     private val frames = MutableStateFlow(
         NativeChatFrame(session, null, emptyList(), false, null, false, null, NativeChatFrame.Phase.LOADING),
     )
@@ -61,7 +84,7 @@ class NativeChatSession(
             if (!closed && !background) unavailable(NativeChatFrame.Phase.RECONNECTING)
         }
         try {
-            owner.open(life, binding, baseUrl, hostHeader, cookie, session)
+            startReader(owner, life)
         } catch (failure: Exception) {
             owner.close()
             throw failure

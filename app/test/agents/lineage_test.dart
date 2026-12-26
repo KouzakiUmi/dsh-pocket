@@ -8,7 +8,6 @@
 import 'dart:async';
 
 import 'package:dsh_app/state/agents_state.dart';
-import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/workspace_state.dart';
@@ -32,7 +31,6 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../chat/support/harness.dart';
 import '../chat/support/sample_chat.dart';
-import '../support/native_settings_view.dart';
 import 'support.dart';
 
 ChatState _parentChat() => ChatState(
@@ -99,118 +97,9 @@ void main() {
   setUp(() => runClock = () => agentsNow);
   tearDown(() => runClock = DateTime.now);
 
-  group('native compact rows', () {
-    testWidgets('sends full labels, compact model names, semantics and openable flags to Android', (tester) async {
-      usePhoneView(tester);
-      late Map model;
-      mockNativeSettingsView((_, m) => model = m);
-      const longLabel = '这是一个极长的子代理任务标题包含多行\n换行与混合模型路径用来验证窄屏与大字号仍然只有一行标题';
-      final sessions = <String, SessionSummary>{
-        parentId: SessionSummary(
-          sessionId: parentId,
-          updatedAt: agentsNow,
-          running: false,
-          blank: false,
-          agentAvailable: true,
-          projections: SessionProjections(1, {
-            'subagentCatalog': [
-              {'id': 'c1', 'mode': 'continuable', 'label': '审查鉴权与边界条件'},
-              {'id': 'c2', 'mode': 'external', 'label': '外部任务'},
-            ],
-          }),
-        ),
-        'c1': SessionSummary(
-          sessionId: 'c1',
-          updatedAt: agentsNow,
-          running: false,
-          blank: false,
-          agentAvailable: true,
-          parentSessionId: parentId,
-          origin: 'subagent',
-          projections: SessionProjections(1, {
-            'subagent': {'mode': 'continuable', 'label': '审查鉴权与边界条件'},
-            'subagentTiming': {'settledMs': 83000, 'lastTurnCompleted': true},
-            'modelSelection': {
-              'lastUsed': {'provider': 'workbuddy', 'model': 'kimi-k3.2-flash'},
-            },
-            'subagentCatalog': [
-              {'id': 'c3', 'mode': 'one-shot', 'label': longLabel},
-            ],
-          }),
-        ),
-        'c3': SessionSummary(
-          sessionId: 'c3',
-          updatedAt: agentsNow,
-          running: true,
-          blank: false,
-          agentAvailable: true,
-          parentSessionId: 'c1',
-          origin: 'subagent',
-          projections: SessionProjections(1, {
-            'subagent': {'mode': 'one-shot', 'label': longLabel},
-            'subagentTiming': {
-              'settledMs': 0,
-              'active': {'since': agentsNow.subtract(const Duration(seconds: 47)).millisecondsSinceEpoch},
-            },
-            'modelSelection': {
-              'next': {'provider': 'custom-gw', 'model': 'vendor/gpt-5.2-codex'},
-            },
-          }),
-        ),
-        'c2': SessionSummary(
-          sessionId: 'c2',
-          updatedAt: agentsNow,
-          running: false,
-          blank: false,
-          agentAvailable: false,
-          parentSessionId: parentId,
-          origin: 'subagent',
-          projections: SessionProjections(1, {
-            'subagent': {'mode': 'external', 'label': '外部任务'},
-          }),
-        ),
-      };
-      final harness = ChatHarness(session: parentId);
-      await tester.pumpWidget(
-        testApp(
-          const Scaffold(body: Text('home')),
-          overrides: [
-            ...harness.overrides,
-            operatingSystemProvider.overrideWithValue('android'),
-            ...agentsOverrides(sessions),
-          ],
-        ),
-      );
-      final context = tester.element(find.text('home'));
-      unawaited(
-        Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => const LineageSheet(sessionId: parentId))),
-      );
-      await pumpFrames(tester, 8);
-      final rows = [for (final group in model['groups'] as List) ...((group as Map)['rows'] as List).cast<Map>()];
-      expect(rows, hasLength(3));
-      final c1 = rows[0], c3 = rows[1], ext = rows[2];
-      expect(c1['kind'], 'action');
-      expect(c1['enabled'], isTrue);
-      expect(c1['detail'], contains('kimi-k3.2-flash'));
-      expect(c1['detail'], isNot(contains('workbuddy')));
-      expect(c3['title'], '↳ ${longLabel.replaceAll('\n', ' ')}');
-      expect(c3['detail'], endsWith('gpt-5.2-codex'));
-      expect(c3['detail'], isNot(contains('custom-gw / vendor')));
-      expect(ext['enabled'], isFalse);
-      for (final row in rows) {
-        expect(row['style'], 'lineage');
-        expect(row['title'], isNot(contains('\n')));
-        expect(row['semanticLabel'], isNotEmpty);
-      }
-      expect(c1['semanticLabel'], contains('模型：workbuddy / kimi-k3.2-flash'));
-      expect(c3['semanticLabel'], contains('模型：custom-gw / vendor/gpt-5.2-codex'));
-      expect(c3['semanticLabel'], contains('这是一个极长的子代理任务标题包含多行 换行与混合模型路径'));
-    });
-  });
-
   group('details tab', () {
     testWidgets('the tree: states, nesting, short models with full model semantics', (tester) async {
-      await _pumpTab(tester);
+      final container = await _pumpTab(tester);
       expect(find.text('3 个子代理'), findsOneWidget);
       expect(find.text('审查改动'), findsWidgets);
       expect(find.text('对照官方文档'), findsOneWidget);
@@ -234,6 +123,10 @@ void main() {
         find.descendant(of: find.widgetWithText(SubagentRow, '对照官方文档'), matching: find.byType(AgentAvatar)),
       );
       expect(nested.left - top.left, closeTo(SubagentRow.indent, 0.01));
+      await tester.tap(find.widgetWithText(SubagentRow, '对照官方文档'));
+      await pumpFrames(tester, 4);
+      expect(container.read(currentSessionProvider), nestedId);
+      expect(fakeConnection.client.subagentRoute(nestedId)?.parentSessionId, reviewerId);
     });
 
     testWidgets('long model route and long title stay one-line each on narrow rows; full route in semantics', (

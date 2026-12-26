@@ -5,17 +5,31 @@ plugins {
     alias(libs.plugins.serialization)
 }
 
+val systemLabels = layout.buildDirectory.dir("generated/shell-labels/res").get().asFile
+val generateSystemLabels by tasks.registering(Exec::class) {
+    val generator = file("../../tooling/pocket-l10n/pocket_l10n.py")
+    val catalogs = file("../../app/lib/l10n")
+    inputs.file(generator)
+    inputs.files(fileTree(catalogs) { include("app_*.arb") })
+    outputs.dir(systemLabels)
+    commandLine("python3", "-I", generator, "android-labels", "--arb-dir", catalogs,
+        "--out", systemLabels)
+}
+
 android {
     namespace = "io.github.kouzakiumi.dsh_pocket.shell"
     compileSdk = 36
     defaultConfig { minSdk = 26 }
     buildFeatures { compose = true }
+    sourceSets.getByName("main").res.srcDir(systemLabels)
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    testOptions.unitTests.isIncludeAndroidResources = true
 }
 
+tasks.named("preBuild") { dependsOn(generateSystemLabels) }
 kotlin { compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 } }
 
 dependencies {
@@ -27,6 +41,10 @@ dependencies {
     implementation(project(":feature-settings"))
     implementation(project(":feature-terminal"))
     implementation(project(":feature-agent"))
+    implementation(project(":feature-ssh"))
+    implementation(project(":feature-computer"))
+    implementation(project(":feature-relay"))
+    api(project(":feature-phone"))
     api(libs.activity)
     implementation(libs.lifecycle.runtime)
     implementation(libs.lifecycle.viewmodel)
@@ -35,7 +53,16 @@ dependencies {
     implementation(libs.coroutines)
     implementation(libs.coil.compose)
     implementation(libs.coil.gif)
+    implementation(libs.okhttp)
     testImplementation(libs.junit)
     testImplementation(libs.json)
     testImplementation(libs.mockwebserver)
+    testImplementation("org.robolectric:robolectric:4.15.1")
+}
+
+// Robolectric resolves the instrumented platform outside Gradle's repository list.
+if (System.getenv("GITHUB_ACTIONS") == "true") {
+    tasks.withType<Test>().configureEach {
+        systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
+    }
 }

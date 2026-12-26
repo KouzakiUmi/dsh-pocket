@@ -49,6 +49,17 @@ internal object DshWire {
         }
     }
 
+    // The binary route responds with a result directly, without a client-request envelope.
+    fun decodeUploadResponse(text: String): DshRpcResult {
+        val result = parseObject(text, "Invalid upload response")
+        return when (result["ok"]) {
+            JsonPrimitive(true) -> DshRpcResult.Ok(result["value"] as? JsonObject
+                ?: throw DshProtocolException("Missing file receipt"))
+            JsonPrimitive(false) -> DshRpcResult.Error(result.remoteError())
+            else -> throw DshProtocolException("Invalid upload result")
+        }
+    }
+
     fun open(streamId: String, endpoint: String, payload: JsonObject): JsonObject = buildJsonObject {
         put("type", "open")
         put("streamId", streamId)

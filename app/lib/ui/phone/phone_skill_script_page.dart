@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
 import '../../phone/phone_channel.dart';
-import '../../state/android_features.dart';
 import '../../state/phone_skills_state.dart';
 import '../bots/bot_sheets.dart';
 import '../common/brief_notice.dart';
@@ -17,31 +16,19 @@ import '../theme/theme.dart';
 import 'phone_skill_script_text.dart';
 import 'phone_skills_page.dart';
 import 'phone_widgets.dart';
-import 'native_phone_skill_script_page.dart';
 
 /// 回放脚本: a learned skill's script in plain words, its parameters and the
 /// steps the phone replays in order.
-class PhoneSkillScriptPage extends ConsumerWidget {
+class PhoneSkillScriptPage extends ConsumerStatefulWidget {
   const PhoneSkillScriptPage({super.key, required this.name});
 
   final String name;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
-      ? NativePhoneSkillScriptPage(name: name)
-      : _FlutterPhoneSkillScriptPage(name: name);
+  ConsumerState<PhoneSkillScriptPage> createState() => _PhoneSkillScriptPageState();
 }
 
-class _FlutterPhoneSkillScriptPage extends ConsumerStatefulWidget {
-  const _FlutterPhoneSkillScriptPage({required this.name});
-
-  final String name;
-
-  @override
-  ConsumerState<_FlutterPhoneSkillScriptPage> createState() => _FlutterPhoneSkillScriptPageState();
-}
-
-class _FlutterPhoneSkillScriptPageState extends ConsumerState<_FlutterPhoneSkillScriptPage> {
+class _PhoneSkillScriptPageState extends ConsumerState<PhoneSkillScriptPage> {
   // Names identify the current script's parameters. Keep old rows from starting
   // another rename until the saved names have been read back into this page.
   bool _renaming = false;

@@ -264,7 +264,7 @@ class VoiceCallService : Service() {
         const val ACTION_TOGGLE_MUTE = "io.github.kouzakiumi.dsh_pocket.VOICE_CALL_TOGGLE_MUTE"
         const val ACTION_HANG_UP = "io.github.kouzakiumi.dsh_pocket.VOICE_CALL_HANG_UP"
 
-        // All SpeechPlugin and Service callbacks run on the main thread.
+        // All call and service callbacks run on the main thread.
         private val state = VoiceCallServiceState()
         private var running: VoiceCallService? = null
         private var callbacks: Callbacks? = null

@@ -1,284 +1,123 @@
 package io.github.kouzakiumi.dsh_pocket
 
-import android.content.ComponentName
-import android.content.Context
+import android.app.Application
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.content.res.Configuration
-import android.graphics.Color
-import android.media.AudioManager
-import android.os.Build
 import android.os.Bundle
-import android.view.Display
-import android.view.Surface
-import android.view.SurfaceHolder
-import android.view.SurfaceView
-import android.view.View
-import android.view.ViewGroup
-import io.flutter.embedding.android.FlutterActivity
-import io.flutter.embedding.engine.FlutterEngine
-import io.flutter.embedding.engine.FlutterEngineCache
-import io.flutter.plugin.common.MethodChannel
+import android.webkit.WebView
 import io.github.kouzakiumi.dsh_pocket.diagnostics.CrashEvidence
-import io.github.kouzakiumi.dsh_pocket.launch.LaunchScreen
-import io.github.kouzakiumi.dsh_pocket.launch.LaunchThemeSync
+import io.github.kouzakiumi.dsh_pocket.islands.IslandWebViews
+import io.github.kouzakiumi.dsh_pocket.settings.PluginWebHost
+import io.github.kouzakiumi.dsh_pocket.settings.PluginWebViews
+import io.github.kouzakiumi.dsh_pocket.settings.VoicePlatform
+import io.github.kouzakiumi.dsh_pocket.speech.PocketVoicePlatform
+import io.github.kouzakiumi.dsh_pocket.phone.AppVisibility
 import io.github.kouzakiumi.dsh_pocket.phone.PhoneControl
-import io.github.kouzakiumi.dsh_pocket.remote.RemoteBackgroundService
+import io.github.kouzakiumi.dsh_pocket.phone.PocketPhoneSettingsHost
+import io.github.kouzakiumi.dsh_pocket.phone.PocketPhoneSkills
+import io.github.kouzakiumi.dsh_pocket.settings.PermissionLocalHost
+import io.github.kouzakiumi.dsh_pocket.phone.background.BackgroundControl
+import io.github.kouzakiumi.dsh_pocket.mlkit.MlKitRuntime
+import io.github.kouzakiumi.dsh_pocket.qr.QrRuntime
 import io.github.kouzakiumi.dsh_pocket.runtime.AndroidBackgroundProtection
 import io.github.kouzakiumi.dsh_pocket.runtime.LaunchStart
-import io.github.kouzakiumi.dsh_pocket.text.CachedTextActions
-import java.lang.ref.WeakReference
-import java.util.TimeZone
+import io.github.kouzakiumi.dsh_pocket.shell.ManagedEngineHost
+import io.github.kouzakiumi.dsh_pocket.shell.LauncherIconHost
+import io.github.kouzakiumi.dsh_pocket.shell.DeviceSettingsHost
+import io.github.kouzakiumi.dsh_pocket.shell.NativeMainActivity
+import io.github.kouzakiumi.dsh_pocket.shell.StandaloneChatHost
 
-class MainActivity : FlutterActivity() {
-    private var appChannel: MethodChannel? = null
+class PocketApplication : Application(), StandaloneChatHost, VoicePlatform by PocketVoicePlatform() {
+    override val workOnly = BuildConfig.ROOT_RELEASE
+    override val managedEngine: ManagedEngineHost by lazy { PocketEngineSettings(this) }
+    override val deviceSettings: DeviceSettingsHost by lazy { PocketDeviceSettings(this) }
+    override val launcherIcons: LauncherIconHost by lazy { PocketLauncherIcons(this) }
+    private val phone by lazy { PocketPhoneSettingsHost(this) }
+    override fun phoneSettings() = phone
+    override val phoneSkills by lazy { PocketPhoneSkills(this) }
+    override val localPermissions: PermissionLocalHost get() = PocketPermissionLocalHost(this)
+    override fun personalization(): io.github.kouzakiumi.dsh_pocket.settings.PersonalizationHost =
+        PocketPersonalizationHost(this)
+    override val launcher = MainActivity::class.java
 
-    /** The selection toolbar's text actions, asked of the engine once (see [CachedTextActions]). */
-    private var textActions: CachedTextActions? = null
-
-    /**
-     * One engine per process, outliving this activity: swiping the app away from recents keeps
-     * Dart running, and with it the event subscriptions behind turn-finished / needs-you
-     * notifications. Plugins are registered once, with the engine.
-     */
-    override fun provideFlutterEngine(context: Context): FlutterEngine = DshFlutterEngine.getOrCreate(context)
-
-    override fun shouldDestroyEngineWithHost(): Boolean = false
-
-    /**
-     * This activity's own <meta-data> (normal theme, Flutter deep linking off), whichever launcher
-     * alias opened it: Flutter reads it for getComponentName(), which is the alias — that has
-     * none of it, and is disabled once the user picks another 桌面图标 (icons/).
-     */
-    override fun getMetaData(): Bundle? =
-        packageManager.getActivityInfo(ComponentName(this, MainActivity::class.java), PackageManager.GET_META_DATA).metaData
-
-    override fun onCreate(savedInstanceState: Bundle?) {
+    override fun onCreate() {
+        super.onCreate()
         CrashEvidence.install(this)
-        // 「打开 App 时自动启动」: DSH boots while Flutter starts, not after its first frame.
-        LaunchStart.onActivityCreate(this)
-        // 启动画面: the first activity of a cold start hands the system's launch window to Dart's.
-        val launchVariant = LaunchScreen.onActivityCreate(this, coldDart = FlutterEngineCache.getInstance().get(ENGINE_ID) == null)
-        // Recreated, or reopened from recents: the launch intent is an old notification tap or
-        // link that was handled back then. Don't let the plugins route it again.
-        if (savedInstanceState != null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) {
-            intent.action = Intent.ACTION_MAIN
-            intent.replaceExtras(Bundle())
+        AppVisibility.register(this)
+        if (android.os.Build.VERSION.SDK_INT < 28 || Application.getProcessName() == packageName) launcherIcons.install()
+        QrRuntime.install(MlKitRuntime::initialize)
+        PluginWebHost.views = object : PluginWebViews {
+            override fun setDark(webView: WebView, dark: Boolean) = IslandWebViews.setDark(webView, dark)
+            override fun setTextZoom(webView: WebView, percent: Int) = IslandWebViews.setTextZoom(webView, percent)
+            override fun guard(webView: WebView, onGone: (Boolean) -> Unit) = IslandWebViews.guard(webView, onGone)
+            override fun destroy(webView: WebView) = IslandWebViews.destroy(webView)
         }
-        super.onCreate(savedInstanceState)
-        // Fully transparent system bars, no OEM scrim behind the gesture handle.
-        window.statusBarColor = Color.TRANSPARENT
-        window.navigationBarColor = Color.TRANSPARENT
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            window.isNavigationBarContrastEnforced = false
-            window.isStatusBarContrastEnforced = false
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) window.setDecorFitsSystemWindows(false)
-        // The app's sounds follow the media volume (feel/FeelPlugin.kt): Android 8 points idle volume
-        // keys at the ringer, 9 and later already at media.
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) volumeControlStream = AudioManager.STREAM_MUSIC
-        current = WeakReference(this)
-        // After LaunchScreen read what this launch's splash showed: the next ones show the icon
-        // (and launch screen) chosen now (Android 13+), off the UI thread.
-        LaunchThemeSync.syncAsync(this, preReadVariant = launchVariant)
+    }
+}
+
+class MainActivity : NativeMainActivity() {
+    private val promptOwner = Any()
+
+    internal fun attachPhonePrompts(control: PhoneControl) {
+        if (isDestroyed || isFinishing || !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) return
+        if (PhoneControl.peek() !== control) return
+        control.prompts.attachActivity(promptOwner, this)
+        control.onAppVisibilityChanged(resumed = true)
     }
 
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        cachedMaxMode = null
-        // Light / dark: a custom launch screen's plain splash colour (the page's) may change with it.
-        LaunchThemeSync.syncAsync(this)
-        // The language: other apps' text actions are named in it.
-        textActions?.forget()
+    override fun onCreate(savedInstanceState: Bundle?) {
+        val source = intent
+        LaunchStart.onActivityCreate(this)
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) openPrompt(source)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openPrompt(intent)
+    }
+
+    private fun openPrompt(source: Intent?) {
+        if (source == null || source.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        // A live, in-process prompt and matching nonce are both required. A cold external
+        // intent cannot create a prompt, recover a decision or authorize a phone operation.
+        val control = PhoneControl.peek() ?: return
+        control.prompts.attachActivity(promptOwner, this)
+        runCatching { control.prompts.handleOpenIntent(source) }
     }
 
     override fun onStart() {
-        startedCount++
         super.onStart()
-        RemoteBackgroundService.onHostStarted(applicationContext)
         AndroidBackgroundProtection.get(this).setAppVisible(true)
-    }
-
-    override fun onStop() {
-        startedCount = (startedCount - 1).coerceAtLeast(0)
-        RemoteBackgroundService.onHostStopped()
-        AndroidBackgroundProtection.get(this).setAppVisible(false)
-        super.onStop()
-        PhoneControl.peek()?.onAppVisibilityChanged(resumed = false)
     }
 
     override fun onResume() {
         super.onResume()
-        io.github.kouzakiumi.dsh_pocket.phone.background.BackgroundControl.peek()?.let { bg ->
-            (PhoneControl.peek()?.background ?: bg).restoreKeptChannel()
-        }
-        PhoneControl.peek()?.onAppVisibilityChanged(resumed = true)
+        io.github.kouzakiumi.dsh_pocket.launch.LaunchThemeSync.syncAsync(this)
         inForeground = true
-        // Another app may have been changed meanwhile.
-        textActions?.forget()
-        applyRefreshRate()
-    }
-
-    /**
-     * The window's preferred display mode, from the in-app refresh-rate setting.
-     *
-     * `preferredDisplayModeId = 0` means "no preference": the system picks, and its own
-     * refresh-rate setting and power saving still decide. Apps that never ask stay at 60 or
-     * 90 Hz on some 120 Hz phones (OriginOS, HyperOS, ColorOS); once an app does ask, those
-     * systems show their per-app switch as an in-app setting – hence the setting in 设置 › 性能.
-     *
-     * auto: fastest mode while Flutter is producing frames, released after the last one.
-     * max: pinned. system: never declared.
-     */
-    private fun applyRefreshRate() {
-        val want = if (inForeground && (refreshMode == "max" || (refreshMode != "system" && framesActive))) {
-            maxDisplayMode()
-        } else null
-        val target = want?.modeId ?: 0
-        if (window.attributes.preferredDisplayModeId != target) {
-            window.attributes = window.attributes.apply { preferredDisplayModeId = target }
-        }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
-        val cached = votedView?.get()
-        val view = if (cached != null && cached.isAttachedToWindow) {
-            cached
-        } else {
-            flutterSurfaceView(findViewById<View>(FlutterActivity.FLUTTER_VIEW_ID)) ?: return
-        }
-        if (view !== cached) {
-            votedView = WeakReference(view)
-            // Coming back from the background, onResume runs before the surface is made again.
-            view.holder.addCallback(object : SurfaceHolder.Callback {
-                override fun surfaceCreated(holder: SurfaceHolder) = applyRefreshRate()
-                override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
-                override fun surfaceDestroyed(holder: SurfaceHolder) {}
-            })
-        }
-        val surface = view.holder.surface
-        if (surface.isValid) surface.setFrameRate(want?.refreshRate ?: 0f, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
-    }
-
-    private fun maxDisplayMode(): Display.Mode? {
-        @Suppress("DEPRECATION")
-        val display = windowManager.defaultDisplay
-        val now = display.mode
-        val cached = cachedMaxMode
-        if (cached != null && display.displayId == cachedDisplayId &&
-            now.physicalWidth == cachedWidth && now.physicalHeight == cachedHeight) {
-            return cached
-        }
-        val best = display.supportedModes
-            .filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }
-            .maxByOrNull { it.refreshRate }
-        cachedDisplayId = display.displayId
-        cachedWidth = now.physicalWidth
-        cachedHeight = now.physicalHeight
-        cachedMaxMode = best
-        return best
-    }
-
-    private var cachedMaxMode: Display.Mode? = null
-    private var cachedDisplayId: Int = Display.INVALID_DISPLAY
-    private var cachedWidth: Int = 0
-    private var cachedHeight: Int = 0
-
-    /** Flutter's SurfaceView, which [applyRefreshRate] also votes on. */
-    private var votedView: WeakReference<SurfaceView>? = null
-
-    private fun flutterSurfaceView(view: View?): SurfaceView? {
-        if (view is SurfaceView) return view
-        if (view is ViewGroup) {
-            for (index in 0 until view.childCount) {
-                flutterSurfaceView(view.getChildAt(index))?.let { return it }
-            }
-        }
-        return null
+        val control = PhoneControl.peek()
+        BackgroundControl.peek()?.let { (control?.background ?: it).restoreKeptChannel() }
+        control?.prompts?.attachActivity(promptOwner, this)
+        control?.onAppVisibilityChanged(resumed = true)
     }
 
     override fun onPause() {
         inForeground = false
-        applyRefreshRate()
-        super.onPause()
         PhoneControl.peek()?.onAppVisibilityChanged(resumed = false)
+        super.onPause()
     }
 
-    /** Per activity: the handler acts on this activity, so it goes with it (see [cleanUpFlutterEngine]). */
-    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
-        super.configureFlutterEngine(flutterEngine)
-        textActions = CachedTextActions.install(flutterEngine)
-        appChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dsh/app")
-        appChannel!!.setMethodCallHandler { call, result ->
-            when (call.method) {
-                "getTimeZoneId" -> result.success(TimeZone.getDefault().id)
-                "initializePairingScanner" -> {
-                    try {
-                        io.github.kouzakiumi.dsh_pocket.mlkit.MlKitRuntime.initialize(applicationContext)
-                        result.success(null)
-                    } catch (_: Exception) {
-                        result.error("scanner_initialization_failed", "The barcode scanner could not be initialized", null)
-                    }
-                }
-                // A browser sign-in finished (a Custom Tab on top of this task): clearing down
-                // to this activity closes the tab and shows the app again.
-                // 设置 → 性能 → 刷新率: auto | max | system, and whether Flutter is drawing.
-                "setRefreshRateMode" -> {
-                    when (call.argument<String>("mode")) {
-                        "auto", "max", "system" -> refreshMode = call.argument<String>("mode")!!
-                    }
-                    applyRefreshRate()
-                    result.success(null)
-                }
-                "setFrameActive" -> {
-                    framesActive = call.argument<Boolean>("active") ?: framesActive
-                    applyRefreshRate()
-                    result.success(null)
-                }
-                "bringToFront" -> {
-                    startActivity(
-                        Intent(this, MainActivity::class.java)
-                            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-                    )
-                    result.success(null)
-                }
-                else -> result.notImplemented()
-            }
-        }
+    override fun onStop() {
+        AndroidBackgroundProtection.get(this).setAppVisible(false)
+        super.onStop()
     }
 
-    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
-        appChannel?.setMethodCallHandler(null)
-        appChannel = null
-        textActions = null
-        votedView = null
-        cachedMaxMode = null
-        super.cleanUpFlutterEngine(flutterEngine)
+    override fun onDestroy() {
+        PhoneControl.peek()?.prompts?.detachOwner(promptOwner)
+        super.onDestroy()
     }
-
-    // Back on the home screen sends the app to the background instead of finishing the activity
-    // (Android 12's default for launcher roots): coming back finds it as it was.
-    override fun popSystemNavigator(): Boolean = moveTaskToBack(true)
-
-    /** Flutter produced motion frames recently (owned solely by RefreshRateService in auto mode). */
-    private var framesActive = false
 
     companion object {
-        private const val ENGINE_ID = "dsh-main"
-        /** 设置 › 性能 › 刷新率; the Flutter side owns the stored choice. */
-        private var refreshMode = "auto"
-
-        /** Number of started [MainActivity] instances (between onStart and onStop). */
-        @Volatile var startedCount = 0
-            private set
-
-        /** The activity is started (visible even while a dialog pauses it). */
-        val isStarted: Boolean get() = startedCount > 0
-
-        /** The app is on screen (resumed). */
-        @Volatile var inForeground = false
-            private set
-
-        /** The activity now, for what needs one later (the splash theme of the next launches). */
-        @Volatile var current: WeakReference<MainActivity>? = null
+        @Volatile var inForeground: Boolean = false
             private set
     }
 }

@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.notify
 
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.i18n.AppStrings
 import io.github.kouzakiumi.dsh_pocket.phone.Json
 
@@ -8,8 +9,7 @@ import io.github.kouzakiumi.dsh_pocket.phone.Json
  * status bar chip, the top of the shade, the lock screen), and that HyperOS, ColorOS, MagicOS and
  * One UI draw in their islands / chips. Pure, so the JVM tests cover it.
  *
- * Two sources: phone control (native, [LiveActivity] builds it) and the agent's runs (reduced in
- * Dart, `lib/notify/live_activity.dart`). Phone control wins:
+ * Phone control takes priority over ordinary chat progress.
  * DSH driving the phone is what the person must be able to see and stop.
  */
 data class LiveContent(
@@ -97,6 +97,14 @@ data class LiveContent(
     }
 
     companion object {
+        /** No transcript, title, host, session ID or inline action enters the system notification. */
+        fun running(strings: L10n, since: Long) = LiveContent(
+            kind = Kind.RUNNING, title = AppStrings.APP_NAME,
+            text = strings.livePublicRunning, publicText = strings.livePublicRunning,
+            chip = strings.liveChipWorking, focusChip = strings.liveFocusChipWorking,
+            sinceMs = since, mood = "working", locale = strings.locale.tag, stopAllowed = false,
+        )
+
         /** The agent's live activity as Dart sends it; null for a missing or malformed one. */
         fun fromMap(m: Map<*, *>?, extras: Map<*, *>? = null): LiveContent? {
             m ?: return null

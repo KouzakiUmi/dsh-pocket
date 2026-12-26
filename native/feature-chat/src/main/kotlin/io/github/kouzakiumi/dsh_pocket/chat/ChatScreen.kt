@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,7 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.text.input.clearText
-import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -37,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -47,13 +49,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -71,10 +77,12 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClose
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonNewChat
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRetry
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hubSessionLoadEarlier
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.remoteSignInAgain
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatEarlierHistoryFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateLoading
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HostOutcome
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PendingHostRequest
+import io.github.kouzakiumi.dsh_pocket.core.protocol.PromptMode
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ContinuedQuestion
 import io.github.kouzakiumi.dsh_pocket.core.protocol.QuestionAnswer
 import io.github.kouzakiumi.dsh_pocket.core.protocol.QuestionTimeoutListener
@@ -101,6 +109,7 @@ data class ChatScreenCallbacks(
     val onRespond: (PendingHostRequest, HostOutcome) -> Unit = { _, _ -> },
     val onRetry: (() -> Unit)? = null,
     val onReconnect: (() -> Unit)? = null,
+    val onSignInAgain: (() -> Unit)? = null,
     val onLoadHistory: (() -> Unit)? = null,
     val onOpenDrawer: (() -> Unit)? = null,
     val onNavigateBack: (() -> Unit)? = null,
@@ -119,11 +128,16 @@ data class ChatScreenCallbacks(
     val onFileChange: ((ChatFileChange) -> Unit)? = null,
     val onImageAttachment: ((ImageAttachment) -> Unit)? = null,
     val onFileAttachment: ((FileAttachment) -> Unit)? = null,
-    val imageModel: (ImageAttachment) -> Any? = { null },
-    val onSendOptions: (() -> Unit)? = null,
+    val loadImage: (suspend (ImageAttachment) -> ByteArray)? = null,
+    /** Stable for one live registration so a menu cannot submit to a replacement host. */
+    val onSendOptions: ((ChatDraftSubmission, PromptMode) -> Unit)? = null,
     val onSlashQuery: ((String?) -> Unit)? = null,
     val voice: ChatComposerVoice? = null,
     val onDismissError: (() -> Unit)? = null,
+    val replyActions: (@Composable (AssistantChatItem) -> Unit)? = null,
+    val queuedPrompts: (@Composable () -> Unit)? = null,
+    val workspaceCwd: String? = null,
+    val onWorkspaceFile: ((String) -> Unit)? = null,
 )
 
 /** Stable test tags for Compose UI regressions. */
@@ -135,6 +149,7 @@ object ChatScreenTags {
     const val NewChat = "chat-new-chat"
     const val StatusBanner = "chat-status-banner"
     const val StatusRetry = "chat-status-retry"
+    const val StatusSignIn = "chat-status-sign-in"
     const val StatusDismiss = "chat-status-dismiss"
     const val HistoryHeader = "chat-history-header"
     const val HistoryLoad = "chat-history-load"
@@ -171,7 +186,20 @@ fun ChatScreen(
     val scope = rememberCoroutineScope()
 
     key(state.sessionKey) {
-        val draftState = rememberTextFieldState(initialText = state.initialDraft)
+        // A refused handshake needs manual sign-in. Leave the text intact, but release
+        // the focused editor so the IME cannot pan the only recovery action off screen.
+        val focus = LocalFocusManager.current
+        val keyboard = LocalSoftwareKeyboardController.current
+        LaunchedEffect(state.connection) {
+            if (state.connection == ChatConnectionState.SignInRequired) {
+                focus.clearFocus(force = true)
+                keyboard?.hide()
+            }
+        }
+        val signedOut = state.connection == ChatConnectionState.SignInRequired
+        var selectedChange by remember(signedOut) { mutableStateOf<ChatFileChange?>(null) }
+        // The conversation owns rotation recovery. Keep large drafts and shared content out of Bundles.
+        val draftState = remember { TextFieldState(initialText = state.initialDraft) }
         // Dictation and slash completion replace only the field. The timeline, quote,
         // IME focus and in-flight request cards keep their session identity.
         var appliedRevision by remember { mutableIntStateOf(state.draftRevision) }
@@ -187,6 +215,10 @@ fun ChatScreen(
             }
         }
         val timelineState = rememberChatTimelineState()
+        val commandDraft by remember(draftState) {
+            derivedStateOf { draftState.text.firstOrNull { !it.isWhitespace() } == '/' }
+        }
+        val visualOwner = if (!commandDraft && LocalChatPreferences.current.visualReplies) state.answerableReply() else null
         var localQuote by remember { mutableStateOf(state.quote) }
         var lastSubmittedDraft by remember { mutableStateOf<String?>(null) }
         var lastSubmittedQuote by remember { mutableStateOf<String?>(null) }
@@ -212,27 +244,53 @@ fun ChatScreen(
             }
         }
 
+        fun currentDraft() = chatDraftSubmission(currentState, draftState.text.toString(), localQuote)
+        fun submitted(draft: ChatDraftSubmission) {
+            lastSubmittedDraft = draft.text
+            lastSubmittedQuote = draft.quote
+        }
         val submitDraft: () -> Unit = {
-            val submission = chatDraftSubmission(
-                state = currentState,
-                draftText = draftState.text.toString(),
-                quote = localQuote,
-            )
-            if (submission != null) {
-                lastSubmittedDraft = submission.text
-                lastSubmittedQuote = submission.quote
-                currentCallbacks.onSend(submission)
+            currentDraft()?.let {
+                submitted(it)
+                currentCallbacks.onSend(it)
+            }
+        }
+
+        // A bare slash command uses its own action path, never a prompt delivery mode.
+        val options = callbacks.onSendOptions?.takeIf {
+            state.running && !state.stopping && !state.busy && state.sendAllowed &&
+                (!commandDraft || localQuote != null || state.attachments.isNotEmpty())
+        }
+        var held by remember(options, state.draftRevision, state.draftClearToken) {
+            mutableStateOf<ChatDraftSubmission?>(null)
+        }
+        if (options != null) held?.let { draft ->
+            ChatSendModeSheet(strings, onDismiss = { held = null }) { steer ->
+                if (held !== draft) return@ChatSendModeSheet
+                held = null
+                val now = currentState
+                if (currentCallbacks.onSendOptions === options && now.sessionKey == state.sessionKey &&
+                    now.running && !now.stopping && appliedRevision == now.draftRevision &&
+                    now.draftRevision == state.draftRevision && now.draftClearToken == state.draftClearToken &&
+                    currentDraft() == draft
+                ) {
+                    submitted(draft)
+                    options(draft, if (steer) PromptMode.STEER else PromptMode.QUEUE)
+                }
             }
         }
 
         val colors = MaterialTheme.colorScheme
         val chrome = DshThemeTokens.surfaces.chrome
 
-        Column(
+        ChatScreenContent(
             modifier = modifier
                 .fillMaxSize()
-                .background(colors.background)
+                .background(if (LocalChatPreferences.current.wallpaper) Color.Transparent else colors.background)
                 .testTag(ChatScreenTags.Root),
+            change = selectedChange,
+            strings = strings,
+            onClose = { selectedChange = null },
         ) {
             ChatTopBar(
                 state = state,
@@ -246,17 +304,11 @@ fun ChatScreen(
                 ChatStatusBanner(
                     banner = banner,
                     strings = strings,
-                    onRetry = {
-                        if (banner.useReconnect) {
-                            (currentCallbacks.onReconnect ?: currentCallbacks.onRetry)?.invoke()
-                        } else {
-                            currentCallbacks.onRetry?.invoke()
-                        }
-                    },
-                    hasRetryAction = if (banner.useReconnect) {
-                        callbacks.onReconnect != null || callbacks.onRetry != null
-                    } else {
-                        callbacks.onRetry != null
+                    onAction = when (banner.action) {
+                        ChatBannerAction.SignIn -> callbacks.onSignInAgain
+                        ChatBannerAction.Reconnect -> callbacks.onReconnect ?: callbacks.onRetry
+                        ChatBannerAction.Retry -> callbacks.onRetry
+                        null -> null
                     },
                     onDismiss = callbacks.onDismissError,
                 )
@@ -297,11 +349,33 @@ fun ChatScreen(
                         onLink = callbacks.onLink,
                         onImage = callbacks.onImage,
                         onTool = callbacks.onTool,
+                        workspaceCwd = callbacks.workspaceCwd,
+                        onWorkspaceFile = if (signedOut) null else callbacks.onWorkspaceFile,
                         onNotice = callbacks.onNotice,
-                        onFileChange = callbacks.onFileChange,
+                        onFileChange = callbacks.onFileChange ?: if (signedOut) null else { change: ChatFileChange ->
+                            if (state.sessionKey == currentState.sessionKey &&
+                                currentState.connection != ChatConnectionState.SignInRequired
+                            ) {
+                                focus.clearFocus(force = true)
+                                keyboard?.hide()
+                                selectedChange = change
+                            }
+                        },
                         onImageAttachment = callbacks.onImageAttachment,
                         onFileAttachment = callbacks.onFileAttachment,
-                        imageModel = callbacks.imageModel,
+                        loadImage = callbacks.loadImage,
+                        replyActions = callbacks.replyActions,
+                        visualOwner = visualOwner,
+                        onVisualDraft = { answer ->
+                            val now = currentState
+                            if (visualOwner != null && visualOwner === now.answerableReply() &&
+                                state.sessionKey == now.sessionKey && appliedRevision == now.draftRevision
+                            ) {
+                                appendVisualAnswer(draftState.text.toString(), answer)?.let {
+                                    draftState.setTextAndPlaceCursorAtEnd(it)
+                                }
+                            }
+                        },
                     )
                 }
 
@@ -399,6 +473,7 @@ fun ChatScreen(
                     }
                 }
 
+                currentCallbacks.queuedPrompts?.invoke()
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -423,7 +498,11 @@ fun ChatScreen(
                             currentCallbacks.onRemoveQuote?.invoke()
                         },
                         onPlus = callbacks.onAddAttachment,
-                        onSendOptions = callbacks.onSendOptions,
+                        onSendOptions = if (options == null) null else ({
+                            if (currentCallbacks.onSendOptions === options && currentState.running &&
+                                !currentState.stopping && appliedRevision == currentState.draftRevision
+                            ) held = currentDraft()
+                        }),
                         voice = callbacks.voice,
                         onSlashQuery = callbacks.onSlashQuery,
                         onReceiveImages = callbacks.onReceiveImages,
@@ -432,6 +511,24 @@ fun ChatScreen(
                 }
             }
         }
+    }
+}
+
+// Keep the timeline mounted so closing a diff preserves its reading anchor and pending drafts.
+@Composable
+private fun ChatScreenContent(
+    modifier: Modifier,
+    change: ChatFileChange?,
+    strings: L10n,
+    onClose: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Box(modifier) {
+        val covered = if (change == null) Modifier else {
+            Modifier.clearAndSetSemantics { }.focusProperties { canFocus = false }
+        }
+        Column(Modifier.fillMaxSize().then(covered), content = content)
+        if (change != null) ChatFileDiff(change, strings, onClose)
     }
 }
 
@@ -448,7 +545,7 @@ private fun ChatTopBar(
     val dshColors = DshThemeTokens.colors
     val displayTitle = state.title.ifBlank { strings.chatChat }
     val statusDotColor = when {
-        state.statusError != null -> colors.error
+        state.statusError != null || state.connection == ChatConnectionState.SignInRequired -> colors.error
         state.connection == ChatConnectionState.Disconnected -> dshColors.warning
         state.connection == ChatConnectionState.Connecting ||
             state.connection == ChatConnectionState.Reconnecting ||
@@ -555,8 +652,7 @@ private fun ChatTopBar(
 private fun ChatStatusBanner(
     banner: ChatBannerModel,
     strings: L10n,
-    onRetry: () -> Unit,
-    hasRetryAction: Boolean,
+    onAction: (() -> Unit)?,
     onDismiss: (() -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -611,14 +707,16 @@ private fun ChatStatusBanner(
             modifier = Modifier.weight(1f),
         )
 
-        if (banner.showRetry && hasRetryAction) {
+        // A press that began on Retry must not complete on a newly displayed Sign in button.
+        if (onAction != null) key(banner.action) {
+            val signIn = banner.action == ChatBannerAction.SignIn
             TextButton(
-                onClick = onRetry,
+                onClick = onAction,
                 contentPadding = PaddingValues(horizontal = DshSpace.sm, vertical = 0.dp),
-                modifier = Modifier.testTag(ChatScreenTags.StatusRetry),
+                modifier = Modifier.testTag(if (signIn) ChatScreenTags.StatusSignIn else ChatScreenTags.StatusRetry),
             ) {
                 Text(
-                    text = strings.commonRetry,
+                    text = if (signIn) strings.remoteSignInAgain else strings.commonRetry,
                     style = MaterialTheme.typography.labelLarge,
                     color = if (banner.tone == ChatBannerTone.Error) colors.error else colors.primary,
                 )

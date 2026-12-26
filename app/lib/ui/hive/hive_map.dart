@@ -7,15 +7,11 @@
 // Three layers: what stays, under the marks, and over them. Only the last two are
 // painted again, and only while something moves.
 
-import 'dart:async' show Timer, unawaited;
 import 'dart:math';
-import 'dart:typed_data' show Float32List;
 import 'dart:ui' show PathMetric;
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart' show MethodChannel, PlatformException, MissingPluginException;
 
 import '../../l10n/l10n.dart';
 import '../../state/hive_state.dart';
@@ -25,8 +21,6 @@ import '../theme/theme.dart';
 import 'hive_doing.dart';
 import 'hive_layout.dart';
 import 'hive_motion.dart';
-
-part 'native_hive_canvas.dart';
 
 /// Work and messages use honey in the stock palette and the active pack’s accents otherwise.
 class HiveTint {
@@ -283,9 +277,12 @@ class _HiveMapState extends State<HiveMap> with SingleTickerProviderStateMixin {
                   return (at: at, reach: spots.map((spot) => (spot - at).distance).reduce(max) + radius * 2.3);
                 }(),
           ];
-          return _HiveCanvas(
-            _Ground(layout, tint, nests),
+          return Stack(
+            clipBehavior: Clip.none,
             children: [
+              Positioned.fill(
+                child: RepaintBoundary(child: CustomPaint(painter: _Ground(layout, tint, nests))),
+              ),
               Positioned.fill(
                 child: RepaintBoundary(
                   child: GestureDetector(

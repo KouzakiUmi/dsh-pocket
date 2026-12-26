@@ -1,12 +1,8 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../theme/native_card_theme.dart';
 import '../../l10n/l10n.dart';
-import '../../state/android_features.dart';
 import '../../state/settings_state.dart';
-import '../common/native_panel_host.dart';
 import '../engine_settings/field_sheets.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
@@ -46,10 +42,9 @@ class ChatTextSizeTile extends ConsumerWidget {
   static Future<void> edit(BuildContext context, WidgetRef ref, double scale) async {
     // The keyboard can evict this row from the lazy list.
     final settings = ref.read(settingsProvider.notifier);
-    final android = ref.read(operatingSystemProvider) == 'android';
     final next = await showFieldSheet<double>(
       context,
-      (_) => android ? _NativeChatTextSizeSheet(scale) : _ChatTextSizeSheet(scale),
+      (_) => _ChatTextSizeSheet(scale),
     );
     if (next != null) await settings.setChatTextScale(next);
   }
@@ -129,111 +124,6 @@ class _ChatTextSizeSheetState extends State<_ChatTextSizeSheet> {
           ),
         ),
       ],
-    );
-  }
-}
-
-// Use the resolved chat style, including theme packs that override the system
-// font. Only an already loaded theme asset can identify an installed file.
-Map<String, String> _previewFont(BuildContext context) {
-  final family = AppType.chatBody(context).fontFamily;
-  final style = DshThemeStyle.of(context);
-  final pack = style.pack;
-  if (family != null && pack != null && style.loadedFonts[pack.typography.uiFont] == family) {
-    return {'previewFamily': 'theme', 'themeId': pack.id, 'themeFont': pack.typography.uiFont};
-  }
-  const supported = {'NotoSansSC', 'JetBrainsMono', 'MapleMonoNF', 'monospace', 'serif'};
-  return {'previewFamily': family != null && supported.contains(family) ? family : 'system'};
-}
-
-class _NativeChatTextSizeSheet extends StatefulWidget {
-  const _NativeChatTextSizeSheet(this.scale);
-
-  final double scale;
-
-  @override
-  State<_NativeChatTextSizeSheet> createState() => _NativeChatTextSizeSheetState();
-}
-
-class _NativeChatTextSizeSheetState extends State<_NativeChatTextSizeSheet> {
-  late String _draft = chatTextSizeLabel(widget.scale);
-  int _viewEpoch = 1;
-  bool _current = true;
-  bool _settled = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final current = ModalRoute.isCurrentOf(context) != false;
-    if (current && !_current) _viewEpoch++;
-    _current = current;
-  }
-
-  Future<void> _handleAction(MethodCall call) async {
-    if (!mounted || _settled) return;
-    final route = ModalRoute.of(context);
-    if (route == null || !route.isActive || !route.isCurrent) return;
-    final args = call.arguments;
-    if (args is! Map || args['viewEpoch'] is! int || args['viewEpoch'] != _viewEpoch) return;
-    switch (call.method) {
-      case 'changed':
-        // Native owns the live preview. Keep a copy for retry without
-        // echoing every keystroke back into the focused EditText.
-        if (args['draft'] case final String text) _draft = text;
-      case 'save':
-        final text = args['draft'];
-        if (text is! String) return;
-        final scale = _parseScale(text);
-        if (scale == null) return;
-        _settled = true;
-        route.navigator!.pop(scale);
-      case 'cancel':
-        _settled = true;
-        route.navigator!.pop();
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final colors = Theme.of(context).colorScheme;
-    final panel = NativePanelHost(
-      viewType: 'dsh/native/chat_text_size',
-      eagerGestures: true,
-      errorKey: const ValueKey('native-chat-text-size-error'),
-      retryKey: const ValueKey('native-chat-text-size-retry'),
-      errorTitle: l10n.hubSettingsChatTextSize,
-      errorMessage: l10n.commonFailedTryAgain,
-      onCancel: () => Navigator.pop(context),
-      onRetry: () => setState(() => _viewEpoch++),
-      model: {
-        'viewEpoch': _viewEpoch,
-        'draft': _draft,
-        'initialSize': widget.scale * ChatTextSize.base,
-        'base': ChatTextSize.base,
-        'min': ChatTextSize.min,
-        'max': ChatTextSize.max,
-        'systemSize': MediaQuery.textScalerOf(context).scale(ChatTextSize.base),
-        'title': l10n.hubSettingsChatTextSize,
-        'range': l10n.numberRange('${ChatTextSize.min}', '${ChatTextSize.max}'),
-        'previewTitle': l10n.chatPreview,
-        'previewText': l10n.viewEmptySubtitle,
-        ..._previewFont(context),
-        'reset': l10n.remoteRestoreDefault,
-        'cancel': l10n.commonCancel,
-        'save': l10n.commonSave,
-        'fg': colors.onSurface.toARGB32(),
-        'muted': colors.onSurfaceVariant.toARGB32(),
-        ...nativeCardFields(context, colors.surfaceContainerLowest),
-        'accent': colors.primary.toARGB32(),
-        'onAccent': colors.onPrimary.toARGB32(),
-        'error': colors.error.toARGB32(),
-      },
-      onAction: _handleAction,
-    );
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: SafeArea(top: false, child: SizedBox(height: 440, child: panel)),
     );
   }
 }

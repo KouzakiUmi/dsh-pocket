@@ -51,6 +51,10 @@ class ChatTimelineModelTest {
         assertEquals(items.size, first.distinct().size)
         assertEquals(first, chatTimelineKeys(items))
         assertEquals("u1", first.first())
+        val streamed = listOf(items.first(), AssistantChatItem(id = "draft", text = "next", reasoning = ""))
+        val previous = chatTimelineKeys(listOf(items.first(), items.last()))
+        assertTrue(chatTimelineKeys(streamed, previous) === previous)
+        assertEquals(listOf("draft", "u1"), chatTimelineKeys(streamed.reversed(), previous))
     }
 
     @Test fun pinnedReaderFollowsInitialAndStreamingUpdates() {
@@ -196,9 +200,33 @@ class ChatTimelineModelTest {
             "diffs",
             JSONArray().put(JSONObject().put("path", "old.txt").put("oldText", "x").put("newText", "")),
         )
-        val change = chatFileChanges(tool("apply_patch", JSONObject().put("input", patch).toString(), meta)).single()
+        val deletion = tool("apply_patch", JSONObject().put("input", patch).toString(), meta)
+        val change = chatFileChanges(deletion).single()
         assertTrue(change.deleted)
         assertFalse(change.created)
+        val files = chatWorkspaceFiles(
+            listOf(tool("write", """{"file_path":"old.txt"}"""), deletion,
+                tool("present", """{"files":[{"path":"./chart.png"},{"path":"/work-other/private"}]}"""),
+                tool("read", """{"file_path":"read-only.txt"}""")),
+            cwd = "/work/", presented = listOf("/work/result.pdf", "/work/../outside", "../bad", "chart.png"),
+        )
+        assertEquals(listOf("result.pdf", "chart.png"), files)
+    }
+
+    @Test fun mediaResultsOnlyExposeCompletedWorkspaceImagesAndVideos() {
+        val media = JSONObject("""{"v":1,"kind":"video","items":[
+            {"path":"/work/movie.mp4","poster":"cover.png"},{"path":"./pictures/still.webp"},
+            {"path":"https://example.org/a.jpg"},{"path":"content://device/a.png"},{"path":"file:/a.mp4"},
+            {"path":"/work-other/a.jpg"},{"path":"../outside.png"},{"path":"secret.txt"}]}""")
+        val item = tool("get_media_result", "{}", JSONObject().put("dsh-go/media", media))
+        for (status in listOf("running", "failed")) {
+            media.put("status", status)
+            assertTrue(chatWorkspaceFiles(listOf(item), "/work", emptyList()).isEmpty())
+        }
+        media.put("status", "done")
+        assertEquals(listOf("movie.mp4", "pictures/still.webp"),
+            chatWorkspaceFiles(listOf(item), "/work", listOf("movie.mp4")))
+        assertEquals(listOf("pictures/still.webp"), chatMediaResult(item, null)?.files)
     }
 
     @Test fun groupedCountsAreUnknownWhenAnyHunkExceedsBudget() {

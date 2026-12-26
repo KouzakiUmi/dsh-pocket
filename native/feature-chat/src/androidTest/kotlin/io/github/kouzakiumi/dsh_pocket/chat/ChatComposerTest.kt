@@ -122,7 +122,11 @@ class ChatComposerTest {
     }
 
     @Test fun hardwareEnterSendsAndShiftEnterBreaks() {
-        compose.setContent { Composer(status = ChatComposerStatus(hardwareEnterSends = true)) }
+        compose.setContent {
+            androidx.compose.runtime.CompositionLocalProvider(
+                LocalChatPreferences provides ChatPreferences(hardwareEnterSends = true),
+            ) { Composer() }
+        }
         focus()
         field().performTextInput("a")
         field().performKeyInput { pressKey(Key.Enter) }

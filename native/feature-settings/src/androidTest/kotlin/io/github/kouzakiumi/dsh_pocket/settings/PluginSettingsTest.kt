@@ -12,6 +12,7 @@ import androidx.compose.ui.test.performTextInput
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsMarketTitle
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxFrameHandler
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLink
@@ -63,6 +64,7 @@ class PluginSettingsTest {
         }
         rule.onNodeWithTag(PluginSettingsTags.Root).assertIsDisplayed()
         rule.onNodeWithTag(PluginSettingsTags.Unsupported).assertIsDisplayed()
+        rule.onNodeWithText(en.pluginsMarketTitle).assertIsDisplayed()
     }
 
     @Test

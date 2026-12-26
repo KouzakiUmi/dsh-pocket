@@ -7,6 +7,8 @@ import androidx.compose.ui.test.performClick
 import io.github.kouzakiumi.dsh_pocket.shell.NativeMainActivity
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -14,7 +16,29 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [30])
 class NativeMainActivityTest {
-    @get:Rule val compose = createAndroidComposeRule<NativeMainActivity>()
+    // A stuck launch can block Compose's own idle timeout. Capture thread stacks
+    // before Gradle terminates the worker, without logging Intents or view state.
+    @get:Rule(order = 0) val diagnostics: TestWatcher = object : TestWatcher() {
+        private var watchdog: Thread? = null
+        override fun starting(description: Description) {
+            watchdog = kotlin.concurrent.thread(isDaemon = true, name = "smoke-watchdog") {
+                try { Thread.sleep(45_000) } catch (_: InterruptedException) { return@thread }
+                for ((thread, stack) in Thread.getAllStackTraces()) {
+                    if (thread.name == "main" || thread.name.contains("Test worker") ||
+                        stack.any { it.className.startsWith("io.github.kouzakiumi.") }
+                    ) {
+                        System.err.println("Stalled launcher ${thread.name} ${thread.state}\n" + stack.take(48).joinToString("\n"))
+                    }
+                }
+            }
+        }
+
+        override fun finished(description: Description) {
+            watchdog?.interrupt()
+        }
+    }
+
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<NativeMainActivity>()
 
     @Test fun typedRouteCanChangeAppearanceWithoutFlutter() {
         compose.waitUntil(5_000) {

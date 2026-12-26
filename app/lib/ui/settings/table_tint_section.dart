@@ -5,11 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
-import '../../state/android_features.dart';
 import '../../state/table_tint_state.dart';
 import '../theme/app_icons.dart';
 import '../theme/table_tint.dart';
-import 'native_settings_list.dart';
 import 'settings_widgets.dart';
 
 extension on TableTint {
@@ -24,39 +22,10 @@ extension on TableTint {
     TableTint.fill => l10n.hubTableTintFillHint,
     TableTint.none => l10n.hubTableTintNoneHint,
   };
-
-  Map<String, Object?> row(ThemeData theme, L10n l10n) {
-    final fills = tableTintColors(theme, this);
-    return {
-      'id': name,
-      'title': title(l10n),
-      'detail': detail(l10n),
-      'header': fills.header.toARGB32(),
-      'stripe': fills.stripe?.toARGB32(),
-    };
-  }
 }
 
 class TableTintSection extends ConsumerWidget {
   const TableTintSection({super.key});
-
-  static NativeSettingsPanel nativePanel(BuildContext context, WidgetRef ref) {
-    final l10n = context.l10n;
-    final theme = Theme.of(context);
-    final selected = ref.watch(tableTintProvider);
-    return NativeSettingsPanel(
-      name: 'table_tint',
-      method: 'select',
-      rows: [for (final tint in TableTint.values) tint.row(theme, l10n)],
-      options: {'selected': selected.name},
-      onAction: (id, _) {
-        final tint = TableTint.values.asNameMap()[id];
-        if (tint == null) return null;
-        Feel.tap();
-        return ref.read(tableTintProvider.notifier).set(tint);
-      },
-    );
-  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -67,32 +36,29 @@ class TableTintSection extends ConsumerWidget {
       title: l10n.hubTableTint,
       spot: Spots.tableTint,
       children: [
-        if (ref.watch(operatingSystemProvider) == 'android')
-          NativeSettingsList(nativePanel(context, ref))
-        else
-          for (final tint in TableTint.values)
-            Semantics(
-              checked: tint == selected,
-              inMutuallyExclusiveGroup: true,
-              child: SettingsTile(
-                key: ValueKey('table-tint-${tint.name}'),
-                title: tint.title(l10n),
-                subtitle: tint.detail(l10n),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _TableTintPreview(tint: tint, selected: tint == selected),
-                    const SizedBox(width: 10),
-                    Icon(
-                      tint == selected ? AppIcons.radioOn : AppIcons.radioOff,
-                      size: 24,
-                      color: tint == selected ? theme.colorScheme.primary : null,
-                    ),
-                  ],
-                ),
-                onTap: () => unawaited(ref.read(tableTintProvider.notifier).set(tint)),
+        for (final tint in TableTint.values)
+          Semantics(
+            checked: tint == selected,
+            inMutuallyExclusiveGroup: true,
+            child: SettingsTile(
+              key: ValueKey('table-tint-${tint.name}'),
+              title: tint.title(l10n),
+              subtitle: tint.detail(l10n),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _TableTintPreview(tint: tint, selected: tint == selected),
+                  const SizedBox(width: 10),
+                  Icon(
+                    tint == selected ? AppIcons.radioOn : AppIcons.radioOff,
+                    size: 24,
+                    color: tint == selected ? theme.colorScheme.primary : null,
+                  ),
+                ],
               ),
+              onTap: () => unawaited(ref.read(tableTintProvider.notifier).set(tint)),
             ),
+          ),
       ],
     );
   }

@@ -25,7 +25,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
-import '../../state/android_features.dart';
 import '../../state/phone_state.dart';
 import '../common/app_dialog.dart';
 import '../common/brief_notice.dart';
@@ -33,7 +32,6 @@ import '../common/list_page_row.dart';
 import '../features/feature_kit.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
-import 'native_phone_always_allow_page.dart';
 
 /// The row value for 始终允许: 未开启 / 已允许 N 个应用; null while unread.
 String? phoneAlwaysAllowSummary(L10n l10n, PhonePolicies? policies) {
@@ -43,23 +41,14 @@ String? phoneAlwaysAllowSummary(L10n l10n, PhonePolicies? policies) {
       : l10n.phoneAlwaysAllowOff;
 }
 
-class PhoneAlwaysAllowPage extends ConsumerWidget {
+class PhoneAlwaysAllowPage extends ConsumerStatefulWidget {
   const PhoneAlwaysAllowPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
-      ? const NativePhoneAlwaysAllowPage()
-      : const _FlutterPhoneAlwaysAllowPage();
+  ConsumerState<PhoneAlwaysAllowPage> createState() => _PhoneAlwaysAllowPageState();
 }
 
-class _FlutterPhoneAlwaysAllowPage extends ConsumerStatefulWidget {
-  const _FlutterPhoneAlwaysAllowPage();
-
-  @override
-  ConsumerState<_FlutterPhoneAlwaysAllowPage> createState() => _FlutterPhoneAlwaysAllowPageState();
-}
-
-class _FlutterPhoneAlwaysAllowPageState extends ConsumerState<_FlutterPhoneAlwaysAllowPage> {
+class _PhoneAlwaysAllowPageState extends ConsumerState<PhoneAlwaysAllowPage> {
   /// A write is in flight: the switch and the list wait.
   bool _busy = false;
 

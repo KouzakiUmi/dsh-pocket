@@ -1,0 +1,167 @@
+package io.github.kouzakiumi.dsh_pocket.ssh
+
+import android.content.Context
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSecureSecretStore
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.NamespacedSecretStore
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.SecretStore
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+
+/** Holds no password, token or Activity. Recoveries re-read the exact profile from secure storage. */
+internal class SshOrigin(
+    private val book: SshBook,
+    private val generation: AtomicLong,
+) {
+    private val initial = generation.get()
+    fun current() = generation.get() == initial
+    suspend fun credentials(host: SshHost) = book.credentials(host, forConnection = true)
+}
+
+/** Serializes the read/compare/write operation even across Activity replacements. */
+internal class SshBook(
+    private val read: () -> String?,
+    private val commit: (String?) -> Boolean,
+    secretStore: SecretStore,
+) {
+    constructor(prefs: PrefsStore, secrets: SecretStore) : this(
+        { prefs.string(HOSTS) },
+        { if (it == null) prefs.remove(HOSTS) else prefs.putString(HOSTS, it) },
+        secrets,
+    )
+
+    constructor(context: Context) : this(FlutterSharedPrefsStore(context), FlutterSecureSecretStore(context))
+
+    private val secrets = NamespacedSecretStore(secretStore, "remote.ssh.")
+
+    private class Snapshot(val raw: String?) {
+        val records = raw?.let { Json.parseToJsonElement(it).jsonArray.map { row -> row.jsonObject } }.orEmpty()
+        val hosts = records.map(SshHost::decode)
+
+        init {
+            if (hosts.distinctBy { it.id }.size != hosts.size) failSsh(Problem.HOSTS)
+        }
+
+        fun index(id: String, expected: SshHost?): Int {
+            val index = hosts.indexOfFirst { it.id == id }
+            if (hosts.getOrNull(index) != expected) failSsh(Problem.STALE)
+            return index
+        }
+
+        fun replacing(index: Int, next: SshHost?): JsonArray {
+            val result = records.toMutableList()
+            when {
+                next == null -> result.removeAt(index)
+                index < 0 -> result.add(next.encode())
+                else -> result[index] = next.encode(records[index])
+            }
+            return JsonArray(result)
+        }
+    }
+
+    private suspend fun <T> transaction(
+        problem: Problem,
+        block: suspend (Snapshot) -> T,
+    ): T = withContext(Dispatchers.IO) {
+        lock.withLock {
+            try {
+                block(Snapshot(read()))
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (failure: SshFailure) {
+                throw failure
+            } catch (_: Exception) {
+                failSsh(problem)
+            }
+        }
+    }
+
+    suspend fun hosts() = transaction(Problem.HOSTS) { it.hosts }
+
+    fun origin(host: SshHost) = SshOrigin(this, generation(host.id))
+
+    private suspend fun values(id: String): List<String?> = SECRET_FIELDS.map { secrets.read("$id.$it") }
+
+    suspend fun credentials(host: SshHost, forConnection: Boolean = false): SshSecrets = transaction(Problem.READ_KEY) {
+        if (forConnection) {
+            if (it.hosts.none { saved -> saved.sameConnection(host) }) failSsh(Problem.STALE)
+        } else it.index(host.id, host)
+        val fields = values(host.id)
+        SshSecrets(fields[0].orEmpty(), fields[1].orEmpty(), fields[2].orEmpty(), fields[3].orEmpty())
+    }
+
+    suspend fun save(expected: SshHost?, next: SshHost, entered: SshSecrets) {
+        val checked = entered.forHost(next)
+        if (expected != null && expected.id != next.id) failSsh(Problem.STALE)
+        change(next.id, expected, next, checked.values().map { it.ifEmpty { null } })
+    }
+
+    suspend fun remove(host: SshHost) = change(host.id, host, null, List(SECRET_FIELDS.size) { null })
+
+    /** A stale first-use dialog cannot overwrite a moved host, new pin, or deleted record. */
+    suspend fun pin(host: SshHost, pin: HostPin?) {
+        if (host.pin != null && pin != null && host.pin != pin) failSsh(Problem.KEY_CHANGED)
+        change(host.id, host, host.copy(pin = pin), null)
+    }
+
+    private suspend fun put(key: String, value: String?) {
+        if (value == null) secrets.delete(key) else secrets.write(key, value)
+    }
+
+    private suspend fun change(id: String, expected: SshHost?, next: SshHost?, updated: List<String?>?) {
+        transaction(Problem.SAVE) { snapshot ->
+            val index = snapshot.index(id, expected)
+            val replacement = snapshot.replacing(index, next).toString()
+            // Finish reading *all* old fields before modifying any. An unreadable key is not blank.
+            val before = if (updated == null) emptyList() else values(id)
+            if (expected == null && before.any { it != null }) failSsh(Problem.STALE)
+            val touched = mutableListOf<Int>()
+            var committing = false
+            currentCoroutineContext().ensureActive()
+            withContext(NonCancellable) {
+                try {
+                    updated?.forEachIndexed { i, value ->
+                        if (value != before[i]) {
+                            touched.add(i)
+                            put("$id.${SECRET_FIELDS[i]}", value)
+                        }
+                    }
+                    committing = true
+                    if (!commit(replacement)) failSsh(Problem.SAVE)
+                    // First trust belongs to the in-flight login. Editing, removal, or resetting an
+                    // existing pin invalidates that host's active transport and any pending retry.
+                    val invalidates = if (updated == null) expected?.pin != null else {
+                        touched.isNotEmpty() || expected == null || next == null || !expected.sameConnection(next)
+                    }
+                    if (invalidates) generation(id).incrementAndGet()
+                    Unit
+                } catch (_: Exception) {
+                    // A failed SharedPreferences commit can still update the in-memory map.
+                    if (committing) runCatching { commit(snapshot.raw) }
+                    for (i in touched.asReversed()) runCatching { put("$id.${SECRET_FIELDS[i]}", before[i]) }
+                    failSsh(Problem.SAVE)
+                }
+            }
+        }
+    }
+
+    companion object {
+        const val HOSTS = "remote_ssh_hosts"
+        private val lock = Mutex()
+        private val generations = ConcurrentHashMap<String, AtomicLong>()
+        private fun generation(id: String) = generations.computeIfAbsent(id) { AtomicLong() }
+    }
+}

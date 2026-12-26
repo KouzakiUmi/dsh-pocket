@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionProjections
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.Workspace
@@ -69,6 +70,10 @@ class ChatHomeShellTest {
     private fun Shell(
         rows: List<SessionSummary> = sessions,
         status: ChatHomeStatus = ChatHomeStatus.Ready,
+        folders: List<Workspace> = workspaces,
+        manage: (() -> Unit)? = null,
+        prefs: WorkspacePrefs = WorkspacePrefs(),
+        onSelect: ((String?) -> Unit)? = null,
     ) {
         DeviceConfigurationOverride(
             DeviceConfigurationOverride.ForcedSize(DpSize(width.dp, 800.dp)),
@@ -82,7 +87,10 @@ class ChatHomeShellTest {
                     onNewSession = { events += "new:$it" },
                     onOpenSettings = { events += "settings" },
                     state = state,
-                    workspaces = workspaces,
+                    workspaces = folders,
+                    prefs = prefs,
+                    onWorkspaceSelected = onSelect,
+                    onManageWorkspaces = manage,
                     currentSessionId = "a",
                     status = status,
                     onRetry = { events += "retry" },
@@ -159,6 +167,44 @@ class ChatHomeShellTest {
         row("b").assertIsDisplayed()
         tag(ChatHomeTags.NewChat).performClick()
         assertEquals(listOf("new:w"), recorded())
+    }
+
+    @Test fun firstWorkspaceCanBeAddedFromTheDrawerWithoutOpeningAnotherChat() {
+        compose.setContent { Shell(folders = emptyList(), manage = { events += "manage" }) }
+        openDrawer()
+        tag(ChatHomeTags.Workspace).performClick()
+        tag(ChatHomeTags.ManageWorkspaces).performClick()
+        assertEquals(listOf("manage"), recorded())
+        row("a").assertIsDisplayed().assertIsSelected()
+        compose.runOnIdle { assertNull(state.workspaceId) }
+    }
+
+    @Test fun workspaceMenuReportsOnlyChosenFiltersAndKeepsSessionPinsSeparate() {
+        val folders = workspaces + Workspace("p", "/tmp/p", "Pinned folder", listOf("a"))
+        val prefs = WorkspacePrefs(pinned = listOf("p"), groups = mapOf("w" to "Team", "p" to "Team"))
+        compose.setContent {
+            Shell(folders = folders, prefs = prefs, onSelect = {
+                events += "filter:$it"
+                if (it != "p") state.workspaceId = it
+            })
+        }
+        openDrawer()
+        tag(ChatHomeTags.Workspace).performClick()
+        tag("home-workspace-section-0").assertTextEquals(labels.pinned)
+        tag("home-workspace-section-1").assertTextEquals("Team")
+        tag("home-workspace-w").performClick()
+        row("a").assertDoesNotExist()
+        row("b").assertIsDisplayed()
+        tag(ChatHomeTags.Workspace).performClick()
+        tag("home-workspace-w").assertIsSelected()
+        // A retired owner can refuse a selection without the menu changing the active filter.
+        tag("home-workspace-p").performClick()
+        row("a").assertDoesNotExist()
+        row("b").assertIsDisplayed()
+        tag(ChatHomeTags.Workspace).performClick()
+        tag("home-workspace-all").performClick()
+        row("a").assertIsDisplayed().assertIsSelected()
+        assertEquals(listOf("filter:w", "filter:p", "filter:null"), recorded())
     }
 
     @Test fun wideWindowKeepsTheListAndContentState() {

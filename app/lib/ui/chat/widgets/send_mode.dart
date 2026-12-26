@@ -9,14 +9,11 @@ import '../../../l10n/l10n.dart';
 import '../../../state/chat_state.dart' show SendMode;
 import '../../common/app_sheet.dart';
 import '../../common/edge_fade.dart';
-import '../../common/native_action_panel.dart';
 import '../../common/pressable.dart';
 import '../../common/sheet_title_bar.dart';
 import '../../settings/settings_widgets.dart' show SettingsTile;
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
-import '../native_composer_key.dart';
-import '../native_composer_strip.dart';
 
 /// The ways a message can land on a running DSH turn.
 const allSendModes = {SendMode.steer, SendMode.interrupt, SendMode.queue};
@@ -37,44 +34,42 @@ Future<SendMode?> showSendModeSheet(
         (SendMode.interrupt, AppIcons.interrupt, l.chatInterruptAndSend, l.chatInterruptHint),
         (SendMode.queue, AppIcons.queued, l.chatQueue, l.chatQueueHint),
       ])
-        if (modes.contains(mode)) PanelAction(title, () => Navigator.pop(sheet, mode), icon: icon, hint: subtitle),
+        if (modes.contains(mode))
+          SettingsTile(
+            tinted: false,
+            chevron: false,
+            icon: icon,
+            title: title,
+            subtitle: subtitle,
+            onTap: () => Navigator.pop(sheet, mode),
+          ),
       if (onDictate != null)
-        PanelAction(
-          l.chatDictateMore,
-          () {
+        SettingsTile(
+          tinted: false,
+          chevron: false,
+          icon: AppIcons.voice,
+          title: l.chatDictateMore,
+          subtitle: l.chatDictateMoreHint,
+          onTap: () {
             Navigator.pop(sheet);
             onDictate();
           },
-          icon: AppIcons.voice,
-          hint: l.chatDictateMoreHint,
         ),
     ];
     return SafeArea(
       top: false,
-      child: usesNativeComposer(sheet)
-          ? NativeActionPanel(title: l.chatSendMode, groups: [PanelActionGroup(rows)])
-          : Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SheetTitleBar(l.chatSendMode),
-                SheetGroup(
-                  margin: const EdgeInsets.symmetric(horizontal: SheetTitleBar.inset),
-                  children: [
-                    for (final row in rows)
-                      SettingsTile(
-                        tinted: false,
-                        chevron: false,
-                        icon: row.icon,
-                        title: row.label,
-                        subtitle: row.hint,
-                        onTap: row.onTap,
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 20),
-              ],
-            ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SheetTitleBar(l.chatSendMode),
+          SheetGroup(
+            margin: const EdgeInsets.symmetric(horizontal: SheetTitleBar.inset),
+            children: rows,
+          ),
+          const SizedBox(height: 20),
+        ],
+      ),
     );
   },
 );
@@ -82,11 +77,9 @@ Future<SendMode?> showSendModeSheet(
 /// Compact floating glass capsule expanded directly above the composer when
 /// long-pressing send during a running turn (gated by `AppMotion.dynamicToolbar`).
 class SendModeToolbar extends StatelessWidget {
-  const SendModeToolbar({super.key, required this.onPick, this.modes = allSendModes, this.onDictate, this.scope});
+  const SendModeToolbar({super.key, required this.onPick, this.modes = allSendModes, this.onDictate});
 
   final ValueChanged<SendMode> onPick;
-  // Only the local binding changes when another draft offers the same modes.
-  final Object? scope;
 
   /// The ways offered: an agent that cannot be told mid-turn has no 插话.
   final Set<SendMode> modes;
@@ -121,82 +114,65 @@ class SendModeToolbar extends StatelessWidget {
           tier: GlassTier.chrome,
           stadium: true,
           padding: const EdgeInsets.all(5),
-          child: usesNativeComposer(context)
-              ? NativeComposerStrip(
-                  mode: 'modes',
-                  height: (MediaQuery.textScalerOf(context).scale(13) * 1.35 + 12).clamp(36, double.infinity),
-                  items: [
+          child: Material(
+            type: MaterialType.transparency,
+            child: HorizontalEdgeFade(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 4,
+                  children: [
                     for (final (id, icon, label, hint, iconColor, highlight, onTap) in items)
-                      ComposerStripItem(
-                        (scope, id),
-                        label,
-                        icon,
-                        hint: hint,
-                        tint: iconColor,
-                        fill: highlight ? colors.primary.withValues(alpha: .1) : Colors.transparent,
-                        onOpen: onTap,
-                      ),
-                  ],
-                )
-              : Material(
-                  type: MaterialType.transparency,
-                  child: HorizontalEdgeFade(
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        spacing: 4,
-                        children: [
-                          for (final (id, icon, label, hint, iconColor, highlight, onTap) in items)
-                            Tooltip(
-                              message: hint,
-                              child: Semantics(
-                                button: true,
-                                label: label,
-                                hint: hint,
-                                excludeSemantics: true,
-                                onTap: onTap,
-                                child: Pressable(
-                                  child: InkWell(
-                                    key: ValueKey('send-mode-$id'),
-                                    customBorder: const StadiumBorder(),
-                                    onTap: onTap,
-                                    child: Container(
-                                      constraints: const BoxConstraints(minHeight: 36),
-                                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                                      decoration: highlight
-                                          ? ShapeDecoration(
-                                              color: colors.primary.withValues(alpha: 0.1),
-                                              shape: const StadiumBorder(),
-                                            )
-                                          : null,
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        spacing: 6,
-                                        children: [
-                                          Icon(icon, size: 16, color: iconColor),
-                                          Text(
-                                            label,
-                                            maxLines: 1,
-                                            softWrap: false,
-                                            style: theme.textTheme.labelMedium?.copyWith(
-                                              fontSize: 13,
-                                              fontWeight: FontWeight.w500,
-                                              color: colors.onSurface,
-                                            ),
-                                          ),
-                                        ],
+                      Tooltip(
+                        message: hint,
+                        child: Semantics(
+                          button: true,
+                          label: label,
+                          hint: hint,
+                          excludeSemantics: true,
+                          onTap: onTap,
+                          child: Pressable(
+                            child: InkWell(
+                              key: ValueKey('send-mode-$id'),
+                              customBorder: const StadiumBorder(),
+                              onTap: onTap,
+                              child: Container(
+                                constraints: const BoxConstraints(minHeight: 36),
+                                padding: const EdgeInsets.symmetric(horizontal: 12),
+                                decoration: highlight
+                                    ? ShapeDecoration(
+                                        color: colors.primary.withValues(alpha: 0.1),
+                                        shape: const StadiumBorder(),
+                                      )
+                                    : null,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  spacing: 6,
+                                  children: [
+                                    Icon(icon, size: 16, color: iconColor),
+                                    Text(
+                                      label,
+                                      maxLines: 1,
+                                      softWrap: false,
+                                      style: theme.textTheme.labelMedium?.copyWith(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w500,
+                                        color: colors.onSurface,
                                       ),
                                     ),
-                                  ),
+                                  ],
                                 ),
                               ),
                             ),
-                        ],
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
+                  ],
                 ),
+              ),
+            ),
+          ),
         ),
       ),
     );

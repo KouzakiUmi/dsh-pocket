@@ -51,6 +51,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -78,15 +79,17 @@ import androidx.compose.ui.unit.min
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
 import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.Workspace
 import java.time.Instant
 import java.time.ZoneId
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-/** Whether the session list itself is still arriving. Existing rows stay visible either way. */
-enum class ChatHomeStatus { Loading, Ready, Failed }
+/** Existing rows survive transient failures. The host replaces the list when sign-in is required. */
+enum class ChatHomeStatus { Loading, Ready, Failed, SignInRequired }
 
 /** The shell's saved state. Read [workspaceId] to know where the list is scoped. */
 @Stable
@@ -117,6 +120,7 @@ object ChatHomeTags {
     const val Sidebar = "home-sidebar"
     const val Search = "home-search"
     const val Workspace = "home-workspace"
+    const val ManageWorkspaces = "home-manage-workspaces"
     const val NewChat = "home-new-chat"
     const val Settings = "home-settings"
     fun session(id: String) = "home-session-$id"
@@ -151,8 +155,12 @@ fun ChatHomeShell(
     status: ChatHomeStatus = ChatHomeStatus.Ready,
     onRetry: () -> Unit = {},
     onSessionLongPress: ((SessionSummary) -> Unit)? = null,
+    onManageWorkspaces: (() -> Unit)? = null,
     now: Instant = Instant.now(),
     zone: ZoneId = ZoneId.systemDefault(),
+    prefs: WorkspacePrefs = WorkspacePrefs(),
+    /** When supplied, the caller validates the login and updates [ChatHomeShellState.workspaceId]. */
+    onWorkspaceSelected: ((String?) -> Unit)? = null,
     content: @Composable (openDrawer: () -> Unit) -> Unit,
 ) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
@@ -199,6 +207,8 @@ fun ChatHomeShell(
             state = state,
             list = list,
             workspaces = workspaces,
+            prefs = prefs,
+            onWorkspaceSelected = onWorkspaceSelected,
             currentSessionId = currentSessionId,
             pendingIds = pendingIds,
             unreadIds = unreadIds,
@@ -209,6 +219,7 @@ fun ChatHomeShell(
                 onOpenSession(it)
             },
             onSessionLongPress = onSessionLongPress,
+            onManageWorkspaces = onManageWorkspaces,
             onNewSession = {
                 closeDrawer()
                 onNewSession(state.workspaceId)
@@ -272,6 +283,8 @@ private fun Sidebar(
     state: ChatHomeShellState,
     list: LazyListState,
     workspaces: List<Workspace>,
+    prefs: WorkspacePrefs,
+    onWorkspaceSelected: ((String?) -> Unit)?,
     currentSessionId: String?,
     pendingIds: Set<String>,
     unreadIds: Set<String>,
@@ -279,6 +292,7 @@ private fun Sidebar(
     onRetry: () -> Unit,
     onOpenSession: (String) -> Unit,
     onSessionLongPress: ((SessionSummary) -> Unit)?,
+    onManageWorkspaces: (() -> Unit)?,
     onNewSession: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -294,13 +308,15 @@ private fun Sidebar(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            TextButton(onNewSession, Modifier.testTag(ChatHomeTags.NewChat)) {
+            TextButton(onNewSession, Modifier.testTag(ChatHomeTags.NewChat), enabled = status == ChatHomeStatus.Ready) {
                 Icon(ChatComposerIcons.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Text(labels.newChat, Modifier.padding(start = 4.dp), maxLines = 1)
             }
         }
         SearchField(state.search, labels)
-        if (workspaces.isNotEmpty() || state.workspaceId != null) WorkspaceFilter(state, workspaces, labels)
+        if (workspaces.isNotEmpty() || state.workspaceId != null || onManageWorkspaces != null) {
+            WorkspaceFilter(state, workspaces, labels, prefs, onWorkspaceSelected, onManageWorkspaces)
+        }
 
         if (status == ChatHomeStatus.Failed) {
             Row(
@@ -427,8 +443,15 @@ private fun SearchField(search: TextFieldState, labels: ChatHomeLabels) {
 }
 
 @Composable
-private fun WorkspaceFilter(state: ChatHomeShellState, workspaces: List<Workspace>, labels: ChatHomeLabels) {
-    var open by remember { mutableStateOf(false) }
+private fun WorkspaceFilter(
+    state: ChatHomeShellState,
+    workspaces: List<Workspace>,
+    labels: ChatHomeLabels,
+    prefs: WorkspacePrefs,
+    onSelected: ((String?) -> Unit)?,
+    onManage: (() -> Unit)?,
+) {
+    var menu by remember { mutableStateOf<Any?>(null) }
     val selected = workspaces.firstOrNull { it.workspaceId == state.workspaceId }
     val current = when {
         state.workspaceId == null -> labels.allChats
@@ -438,36 +461,68 @@ private fun WorkspaceFilter(state: ChatHomeShellState, workspaces: List<Workspac
     val description = labels.switchWorkspace(current)
     Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp)) {
         TextButton(
-            onClick = { open = true },
+            onClick = { menu = Any() },
             modifier = Modifier.testTag(ChatHomeTags.Workspace).semantics { contentDescription = description },
         ) {
             Text(current, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Icon(DshIcons.ChevronRight, contentDescription = null, modifier = Modifier.padding(start = 4.dp).size(16.dp))
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        val shown = menu
+        DropdownMenu(expanded = shown != null, onDismissRequest = { menu = null }) {
+            // A click from the previous registry must not select a reused ID.
+            val scope = key(workspaces) { rememberCoroutineScope() }
             fun pick(id: String?) {
-                state.workspaceId = id
-                open = false
+                if (!scope.isActive || shown == null || menu !== shown) return
+                menu = null
+                if (onSelected == null) state.workspaceId = id else onSelected(id)
             }
             DropdownMenuItem(
                 text = { Text(labels.allChats) },
                 onClick = { pick(null) },
-                modifier = Modifier.semantics { this.selected = state.workspaceId == null },
+                modifier = Modifier.testTag("home-workspace-all").semantics { this.selected = state.workspaceId == null },
             )
-            for (workspace in workspaces) {
+            if (onManage != null) {
                 DropdownMenuItem(
-                    text = {
-                        Text(
-                            workspace.title.ifBlank { workspace.path },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                    onClick = { pick(workspace.workspaceId) },
-                    modifier = Modifier.semantics {
-                        this.selected = state.workspaceId == workspace.workspaceId
+                    text = { Text(labels.manageWorkspaces) },
+                    modifier = Modifier.testTag(ChatHomeTags.ManageWorkspaces),
+                    onClick = {
+                        if (scope.isActive && shown != null && menu === shown) {
+                            menu = null
+                            onManage()
+                        }
                     },
                 )
+                HorizontalDivider()
+            }
+            val sections = remember(workspaces, prefs, labels) {
+                workspaceSections(workspaces, prefs, labels.pinned, labels.other)
+            }
+            for ((index, section) in sections.withIndex()) {
+                section.title?.let { title ->
+                    Text(
+                        title,
+                        Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            .testTag("home-workspace-section-$index").semantics { heading() },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                for (workspace in section.rows) key(workspace.workspaceId) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                workspace.title.ifBlank { workspace.path },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        onClick = { pick(workspace.workspaceId) },
+                        modifier = Modifier.testTag("home-workspace-${workspace.workspaceId}").semantics {
+                            this.selected = state.workspaceId == workspace.workspaceId
+                        },
+                    )
+                }
             }
         }
     }

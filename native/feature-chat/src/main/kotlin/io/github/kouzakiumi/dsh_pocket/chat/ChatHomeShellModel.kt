@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.Workspace
 import java.time.DayOfWeek
@@ -16,6 +17,34 @@ import java.time.temporal.TemporalAdjusters
 enum class ChatHomeSection { Pinned, Today, Yesterday, ThisWeek, Earlier, Results }
 
 data class ChatHomeGroup(val section: ChatHomeSection, val sessions: List<SessionSummary>)
+
+internal data class WorkspaceSection(val title: String?, val rows: List<Workspace>)
+
+/** Like Dart workspaceSections, preserve the Host's order within each local section. */
+internal fun workspaceSections(
+    workspaces: List<Workspace>,
+    prefs: WorkspacePrefs,
+    pinnedTitle: String,
+    otherTitle: String,
+): List<WorkspaceSection> {
+    val pins = prefs.pinned.toSet()
+    val pinned = mutableListOf<Workspace>()
+    val groups = linkedMapOf<String, MutableList<Workspace>>()
+    val rest = mutableListOf<Workspace>()
+    for (row in workspaces) {
+        val group = prefs.groups[row.workspaceId]
+        when {
+            row.workspaceId in pins -> pinned.add(row)
+            group.isNullOrBlank() -> rest.add(row)
+            else -> groups.getOrPut(group) { mutableListOf() }.add(row)
+        }
+    }
+    return buildList {
+        if (pinned.isNotEmpty()) add(WorkspaceSection(pinnedTitle, pinned))
+        for ((name, rows) in groups) add(WorkspaceSection(name, rows))
+        if (rest.isNotEmpty()) add(WorkspaceSection(if (isEmpty()) null else otherTitle, rest))
+    }
+}
 
 fun chatHomeTitle(session: SessionSummary, untitled: String): String =
     session.title?.trim()?.takeIf { it.isNotEmpty() } ?: untitled

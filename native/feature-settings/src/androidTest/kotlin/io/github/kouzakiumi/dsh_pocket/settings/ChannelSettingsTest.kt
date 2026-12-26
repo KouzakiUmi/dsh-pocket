@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
@@ -325,7 +326,8 @@ class ChannelSettingsTest {
 
     private fun tapEditor(tag: String) {
         prepareEditorTag(tag)
-        compose.onNodeWithTag(tag).performClick()
+        // The IME can move the scrolling dialog between locating a chip and injecting a touch.
+        compose.onNodeWithTag(tag).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
     }
 
     private fun enter(tag: String, text: String) {

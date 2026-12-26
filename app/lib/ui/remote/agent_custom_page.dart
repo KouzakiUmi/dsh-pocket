@@ -23,9 +23,7 @@ import '../common/list_page_row.dart';
 import '../common/sheet_title_bar.dart';
 import '../features/feature_format.dart';
 import '../features/feature_widgets.dart';
-import '../features/native_feature_page.dart';
 import '../providers/provider_widgets.dart' show FormFieldBlock, FormFieldLabel;
-import '../settings/native_offline_row.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
@@ -148,55 +146,6 @@ class _AgentCustomAgentsPageState extends ConsumerState<AgentCustomAgentsPage> {
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(context.l10n.commonCopied)));
   }
 
-  Future<void> _openActions(HostRef host, HostConnection connection, AgentCustomAgent agent) async {
-    if (!mounted || _removing.contains(agent) || !_ownerCurrent(host, connection) || !_currentAgent(agent)) return;
-    final picked = await showAppSheet<String>(
-      context,
-      isScrollControlled: true,
-      builder: (sheet) => SafeArea(
-        top: false,
-        child: Consumer(
-          builder: (context, ref, _) {
-            final currentHost = ref.watch(activeHostProvider);
-            final currentConnection = ref.watch(activeConnectionProvider).value;
-            final agents = ref.watch(_customAgentsProvider).asData?.value;
-            final available =
-                currentHost == host && identical(currentConnection, connection) && agents?.contains(agent) == true;
-            final l10n = context.l10n;
-            void choose(String action) {
-              if (available) Navigator.of(sheet).pop(action);
-            }
-
-            return NativeActionPanel(
-              title: agent.label,
-              groups: [
-                PanelActionGroup([
-                  PanelAction(
-                    l10n.agentCustomCopyCommand,
-                    available ? () => choose('copy') : null,
-                    icon: AppIcons.copy,
-                  ),
-                  PanelAction(
-                    l10n.commonDelete,
-                    available ? () => choose('remove') : null,
-                    icon: AppIcons.delete,
-                    danger: true,
-                  ),
-                ]),
-              ],
-            );
-          },
-        ),
-      ),
-    );
-    if (!mounted || picked == null || !_ownerCurrent(host, connection) || !_currentAgent(agent)) return;
-    if (picked == 'copy') {
-      _copy(agent);
-    } else if (picked == 'remove') {
-      await _remove(host, connection, agent);
-    }
-  }
-
   Future<void> _remove(HostRef host, HostConnection connection, AgentCustomAgent agent) async {
     final l10n = context.l10n;
     if (!mounted || !_ownerCurrent(host, connection) || !_currentAgent(agent)) return;
@@ -225,55 +174,6 @@ class _AgentCustomAgentsPageState extends ConsumerState<AgentCustomAgentsPage> {
     _changed();
   }
 
-  Widget _nativePage(
-    BuildContext context, {
-    required HostRef host,
-    required HostConnection? connection,
-    required AsyncValue<List<AgentCustomAgent>?> agents,
-  }) {
-    final l10n = context.l10n;
-    final data = NativeSettingsData(l10n);
-    final list = agents.asData?.value;
-    final rows = <NativeRow>[];
-    if (connection == null || (list == null && !agents.hasError && !agents.isLoading)) {
-      rows.add(nativeOfflineRow(ref, data));
-    } else if (list == null && agents.hasError) {
-      rows.add(
-        data.link(
-          'retry',
-          l10n.commonRetry,
-          () => ref.invalidate(_customAgentsProvider),
-          detail: featureErrorText(l10n.agentCustomLoadFailed, agents.error!),
-        ),
-      );
-    } else if (list == null) {
-      rows.add(data.info('loading', l10n.stateLoading, ''));
-    } else {
-      for (var i = 0; i < list.length; i++) {
-        final agent = list[i];
-        final busy = _removing.contains(agent);
-        rows.add({
-          ...data.link(
-            'agent-$i',
-            agent.label,
-            busy ? null : () => unawaited(_openActions(host, connection, agent)),
-            detail: busy ? l10n.agentHostRemoving : null,
-          ),
-          'icon': AppIcons.bot.codePoint,
-        });
-      }
-      if (list.isEmpty) rows.add(data.info('empty', l10n.agentCustomEmpty, ''));
-      rows.add(data.entry('add', l10n.agentCustomAdd, AppIcons.add, () => unawaited(_add())));
-    }
-    return NativeSettingsPage(
-      title: l10n.agentCustomTitle,
-      subtitle: l10n.agentCustomIntro,
-      data: data,
-      scope: (host, connection?.client, list, agents.hasError),
-      groups: [data.group('agents', '', rows)],
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
@@ -282,9 +182,6 @@ class _AgentCustomAgentsPageState extends ConsumerState<AgentCustomAgentsPage> {
     final connection = ref.watch(activeConnectionProvider).value;
     final agents = ref.watch(_customAgentsProvider);
     _removing.retainAll(agents.asData?.value ?? const <AgentCustomAgent>[]);
-    if (ref.watch(nativeActionsProvider)) {
-      return _nativePage(context, host: host, connection: connection, agents: agents);
-    }
     return AppPage.list(
       title: l10n.agentCustomTitle,
       subtitle: Text(l10n.agentCustomIntro),

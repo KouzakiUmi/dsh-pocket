@@ -1,7 +1,4 @@
-"""Exercise the shipped build-apk shell with tiny files and a fake Flutter.
-
-No Flutter, Gradle, JVM, actual runtime archive or APK is built by these tests.
-"""
+"""Exercise the Android build entry with a fake Gradle wrapper and tiny local fixtures."""
 
 import hashlib
 import json
@@ -38,37 +35,45 @@ class BuildApkRuntimeTest(unittest.TestCase):
         (self.root / "tooling/check_apk_jni.py").write_text(
             "import os, sys\nopen(os.environ['RUNTIME_GATE_TEST_JNI'], 'a').write(sys.argv[1] + '\\n')\n"
             "sys.exit(int(os.environ.get('JNI_CHECK_EXIT', '0')))\n")
-        # Stand-in for tooling/companion_pack.py: notes each call; the pack is a placeholder file.
-        self.pack_file = self.root / "pack-calls.txt"
-        (self.root / "tooling/companion_pack.py").write_text(
-            "import os, sys\nopen(os.environ['RUNTIME_GATE_TEST_PACK'], 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
-            "sys.exit(int(os.environ.get('PACK_CHECK_EXIT', '0')) if sys.argv[1] == 'check' else 0)\n")
-        pack = self.root / "whale-girl-source.zip"
-        pack.write_bytes(b"pack")
-        self.calls_file = self.root / "flutter-calls.jsonl"
-        tools = self.root / "bin"
-        tools.mkdir()
-        flutter = tools / "flutter"
-        flutter.write_text(f"#!{sys.executable}\n" + '''import json, os, pathlib, sys
+        self.calls_file = self.root / "gradle-calls.jsonl"
+        (self.root / "app/android").mkdir()
+        wrapper = self.root / "native/gradlew"
+        wrapper.parent.mkdir()
+        wrapper.write_text(f"""exec "{sys.executable}" - "$@" <<'PY'
+""" + r"""
+import json, os, pathlib, re, sys
 args = sys.argv[1:]
 with open(os.environ['RUNTIME_GATE_TEST_CALLS'], 'a') as out:
-    out.write(json.dumps(args) + '\\n')
-if code := int(os.environ.get('RUNTIME_GATE_TEST_FLUTTER_EXIT', '0')):
+    out.write(json.dumps(args) + '\n')
+if code := int(os.environ.get('RUNTIME_GATE_TEST_GRADLE_EXIT', '0')):
     sys.exit(code)
-flavor = args[args.index('--flavor') + 1]
-mode = next((arg[2:] for arg in reversed(args) if arg in ('--release', '--debug', '--profile')), 'release')
-apk = pathlib.Path('build/app/outputs/flutter-apk') / f'app-{flavor}-{mode}.apk'
+assert args[:2] == ['-p', 'app/android']
+assert pathlib.Path('app/android').is_dir()
+variant = re.fullmatch(r':app:assemble(Arm64|X64)(Release|Debug)', args[2])
+flavor, mode = (s.lower() for s in variant.groups())
+apk = pathlib.Path('app/build/app/outputs/apk') / flavor / mode / f'app-{flavor}-{mode}.apk'
 apk.parent.mkdir(parents=True, exist_ok=True)
 apk.write_bytes(b'fake APK: shell flow only')
-''')
-        flutter.chmod(0o755)
+PY
+""")
+        tools = self.root / "bin"
+        tools.mkdir()
         aapt = tools / "aapt2"
-        aapt.write_text(f"#!{sys.executable}\n" + '''print("package: name='fixture' versionCode='10251234' versionName='1.0.0'")
-''')
+        aapt.write_text(f"#!{sys.executable}\n" + """
+import os, sys
+suffix = '.rootdev' if sys.argv[-1].endswith('-debug.apk') else ''
+if os.environ.get('DSH_RUN_BUILD') == '1':
+    suffix = '.run'
+if os.environ.get('DSH_SIDE_BUILD') == '1':
+    suffix = '.test'
+package = os.environ.get('FIXTURE_PACKAGE', 'io.github.kouzakiumi.dsh_pocket' + suffix)
+print(f"package: name='{package}' versionCode='10251234' versionName='1.0.0'")
+""")
         aapt.chmod(0o755)
         self.env = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ["PATH"],
-                        RUNTIME_GATE_TEST_CALLS=str(self.calls_file), RUNTIME_GATE_TEST_JNI=str(self.jni_file),
-                        RUNTIME_GATE_TEST_PACK=str(self.pack_file), DSH_COMPANION_PACK=str(pack))
+                        RUNTIME_GATE_TEST_CALLS=str(self.calls_file), RUNTIME_GATE_TEST_JNI=str(self.jni_file))
+        for key in ("DSH_ROOT_RELEASE", "DSH_RUN_BUILD", "DSH_SIDE_BUILD", "JAVA_HOME"):
+            self.env.pop(key, None)
 
     def run_script(self, *args, keep_daemon=True):
         self.calls_file.unlink(missing_ok=True)
@@ -77,73 +82,13 @@ apk.write_bytes(b'fake APK: shell flow only')
                                "--build-name", "1.0.0", "-n", "10251234", *args],
                               env=self.env, capture_output=True, text=True, timeout=15)
 
-    def test_release_places_and_checks_the_companion_pack(self):
-        self.make_bundle("arm64", 2)
-        result = self.run_script()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        place, check = self.pack_file.read_text().splitlines()
-        self.assertTrue(place.startswith("place ") and check.startswith("check "), (place, check))
-
-        self.env["PACK_CHECK_EXIT"] = "1"
-        result = self.run_script()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("companion pack", result.stderr)
-        del self.env["PACK_CHECK_EXIT"]
-
-        self.pack_file.unlink()
-        self.env["DSH_COMPANION_PACK"] = str(self.root / "missing.zip")
-        result = self.run_script()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("--no-companion", result.stderr)
-        # A pack an earlier build placed sits out a --no-companion build and comes back after.
-        placed = self.root / "app/assets/companion/whale-girl.zip"
-        placed.parent.mkdir(parents=True)
-        placed.write_bytes(b"placed")
-        self.assertEqual(self.run_script("--no-companion").returncode, 0)
-        self.assertFalse(self.pack_file.exists())
-        self.assertEqual(placed.read_bytes(), b"placed")
-        self.assertFalse((self.root / "app/build/.whale-girl.zip.held").exists())
-
-    def test_exit_cleanup_leaves_daemons_outside_gradle_stop_alive(self):
-        android = self.root / "app/android"
-        android.mkdir()
-        stop_log = self.root / "gradle-stop.log"
-        gradlew = android / "gradlew"
-        gradlew.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$RUNTIME_GATE_TEST_STOP_LOG"\n')
-        gradlew.chmod(0o755)
-        self.env["RUNTIME_GATE_TEST_STOP_LOG"] = str(stop_log)
-        # Use the actual name predicate, but forward only our own peer's PID.
-        # No unrelated workspace process can reach the shipped shell's kill.
-        real_pgrep = shutil.which("pgrep")
-        self.assertIsNotNone(real_pgrep)
-        pgrep = self.root / "bin/pgrep"
-        pgrep.write_text(f"#!{sys.executable}\nimport os, subprocess, sys\n"
-                         f"pids = subprocess.check_output([{real_pgrep!r}, *sys.argv[1:]], text=True)\n"
-                         "for pid in pids.splitlines():\n"
-                         "    if pid == os.environ['RUNTIME_GATE_TEST_PEER_PID']: print(pid)\n")
-        pgrep.chmod(0o755)
-        for flutter_exit in (0, 23):
-            for keep_daemon in (False, True):
-                with self.subTest(flutter_exit=flutter_exit, keep_daemon=keep_daemon):
-                    stop_log.unlink(missing_ok=True)
-                    self.env["RUNTIME_GATE_TEST_FLUTTER_EXIT"] = str(flutter_exit)
-                    # A stand-in for another version/home: Gradle's scoped stop
-                    # leaves it alone; a global name-based SIGTERM reaches it.
-                    peer = subprocess.Popen(["bash", "-c",
-                                             "exec -a org.gradle.launcher.daemon.bootstrap.GradleDaemon sleep 30"])
-                    self.env["RUNTIME_GATE_TEST_PEER_PID"] = str(peer.pid)
-                    try:
-                        result = self.run_script("--debug", keep_daemon=keep_daemon)
-                        self.assertEqual(result.returncode, flutter_exit, result.stderr)
-                        if keep_daemon:
-                            self.assertFalse(stop_log.exists())
-                        else:
-                            self.assertEqual(stop_log.read_text().splitlines(), ["--stop", "-q"])
-                        with self.assertRaises(subprocess.TimeoutExpired):
-                            peer.wait(timeout=0.2)
-                    finally:
-                        peer.terminate()
-                        peer.wait(timeout=5)
+    def test_daemon_scope_and_gradle_exit_status(self):
+        for keep_daemon in (False, True):
+            self.env["RUNTIME_GATE_TEST_GRADLE_EXIT"] = "23"
+            result = self.run_script("--debug", keep_daemon=keep_daemon)
+            self.assertEqual(result.returncode, 23, result.stderr)
+            self.assertEqual(len(self.calls()), 1)
+            self.assertEqual("--no-daemon" in self.calls()[0], not keep_daemon)
 
     def calls(self):
         if not self.calls_file.exists():
@@ -181,7 +126,7 @@ apk.write_bytes(b'fake APK: shell flow only')
     def assert_blocked(self, result, message):
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(message, result.stderr)
-        self.assertEqual(self.calls(), [], "preflight must finish before any Flutter build")
+        self.assertEqual(self.calls(), [], "preflight must finish before any Gradle build")
 
     def test_release_missing_runtime_blocks_each_flavor(self):
         for flavor in ("arm64", "x64", "all"):
@@ -206,8 +151,11 @@ apk.write_bytes(b'fake APK: shell flow only')
         self.make_bundle("x64", 2)
         result = self.run_script("-f", "all")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual([args[args.index("--flavor") + 1] for args in self.calls()], ["arm64", "x64"])
-        self.assertEqual({args[args.index("--build-number") + 1] for args in self.calls()}, {"10251234"})
+        self.assertEqual(self.calls(), [
+            ["-p", "app/android", ":app:assemble" + variant + "Release",
+             "-PpocketVersionName=1.0.0", "-PpocketVersionCode=10251234"]
+            for variant in ("Arm64", "X64")
+        ])
         checked = [Path(line).name for line in self.jni_file.read_text().splitlines()]
         self.assertEqual(checked, ["app-arm64-release.apk", "app-x64-release.apk"])
 
@@ -268,65 +216,51 @@ apk.write_bytes(b'fake APK: shell flow only')
         self.assertIn("tawcroot launch option will be unavailable", result.stderr)
         self.assertEqual(len(self.calls()), 1)
 
-    def test_debug_and_profile_keep_allowing_no_runtime(self):
-        for mode in ("debug", "profile"):
-            with self.subTest(mode=mode):
-                result = self.run_script("--" + mode, "-f", "x64")
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(len(self.calls()), 1)
+    def test_debug_allows_missing_runtime_and_requires_its_own_package(self):
+        result = self.run_script("--debug", "-f", "x64")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(":app:assembleX64Debug", self.calls()[0])
+        self.env["FIXTURE_PACKAGE"] = "io.github.kouzakiumi.dsh_pocket"
+        result = self.run_script("--debug")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(".rootdev", result.stderr)
 
-    def test_dry_run_does_not_require_runtime_or_invoke_flutter(self):
+    def test_dry_run_does_not_require_runtime_or_invoke_gradle(self):
         result = self.run_script("--dry-run", "-f", "all")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.calls(), [])
-        self.assertEqual(result.stdout.count("flutter build apk"), 2)
+        self.assertEqual(result.stdout.count("bash native/gradlew -p app/android :app:assemble"), 2)
 
-    def test_public_release_builds_ask_for_a_star(self):
-        star = "--dart-define-from-file=../tooling/star-prompt-on.json"
-        self.assertEqual(json.loads((ROOT / "tooling/star-prompt-on.json").read_text()), {"DSH_STAR_PROMPT": "true"})
+    def test_release_channels_stay_separate(self):
         self.make_bundle("arm64", 2)
-        result = self.run_script()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn(star, self.calls()[0])
-        # Ahead of the extra flags: a DSH_STAR_PROMPT there, inline or in a file, wins.
-        result = self.run_script("--", "--dart-define-from-file=release.json")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        args = self.calls()[0]
-        self.assertLess(args.index(star), args.index("--dart-define-from-file=release.json"))
-        token = self.root / "beta.token"
-        token.write_text("dshc_fixture\n")
-        token.chmod(0o600)
-        self.env["DSH_BETA_TOKEN_FILE"] = str(token)
-        for args in (("--no-star",), ("--side",), ("--beta",), ("--debug",)):
-            with self.subTest(args=args):
-                result = self.run_script(*args)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertNotIn(star, self.calls()[0])
+        for flag, suffix in (("--run", ".run"), ("--side", ".test")):
+            result = self.run_script(flag)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("io.github.kouzakiumi.dsh_pocket" + suffix, result.stdout)
+            self.assert_blocked(self.run_script("--debug", flag), "require --release")
+        self.assert_blocked(self.run_script("--side", "--run"), "cannot be combined")
+        self.env["DSH_ROOT_RELEASE"] = "1"
+        self.assert_blocked(self.run_script("--side"), "DSH_ROOT_RELEASE")
 
     def test_leading_zero_build_number_uses_one_decimal_value(self):
         result = self.run_script("--debug", "-n", "00010251234")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(self.calls()), 1)
         args = self.calls()[0]
-        self.assertEqual(args[args.index("--build-number") + 1], "10251234")
-        self.assertIn("--dart-define=DSH_APP_VERSION=1.0.0+10251234", args)
-        # The existing fake aapt2 returns integer metadata 10251234; the actual
-        # shell has completed its readback check, without running Flutter/Gradle.
+        self.assertIn("-PpocketVersionCode=10251234", args)
 
-    def test_placeholder_build_number_is_rejected_before_flutter(self):
+    def test_placeholder_build_number_is_rejected_before_gradle(self):
         for value in ("1", "0001"):
             with self.subTest(value=value):
                 self.assert_blocked(self.run_script("--debug", "-n", value), "reserved")
 
-    def test_invalid_custom_build_number_is_rejected_before_flutter(self):
+    def test_invalid_custom_build_number_is_rejected_before_gradle(self):
         for value in ("0", "0000", "2100000001"):
             with self.subTest(value=value):
                 self.assert_blocked(self.run_script("--debug", "-n", value), "versionCode must be")
 
-    def test_extra_mode_flags_cannot_bypass_the_release_gate(self):
-        for arg in ("--release", "--profile", "--debug", "--no-debug", "--release=true"):
-            with self.subTest(arg=arg):
-                self.assert_blocked(self.run_script("--debug", "--", arg), "set by this script")
+    def test_extra_flags_cannot_bypass_the_release_gate(self):
+        self.assert_blocked(self.run_script("--debug", "--", ":app:assembleArm64Release"), "unsupported")
 
 
 if __name__ == "__main__":

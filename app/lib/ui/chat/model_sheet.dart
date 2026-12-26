@@ -32,7 +32,6 @@ import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'composer.dart';
 import 'model_search_index.dart';
-import 'native_model_list.dart';
 
 /// 模型名的短写:去掉重复的厂商路径(`deepseek/deepseek-…`)和 "DeepSeek-" 前缀,连字符换空格,
 /// 首字母大写。`DeepSeek-V4-Pro` → `V4 Pro`;`deepseek/deepseek-v4.1-flash` → `V4.1 Flash`。
@@ -539,10 +538,7 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
 
   /// Search query for filtering models.
   String _searchQuery = '';
-  ProviderGroup? _nativeGroup;
-  bool? _searchNative;
-  List<ModelInfo>? _nativeModels;
-  List<AgentOption>? _nativeOptions;
+  ProviderGroup? _searchGroup;
   late ModelSearchIndex _search;
   late final TextEditingController _searchController = TextEditingController();
 
@@ -574,17 +570,12 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
     setState(() => _searchQuery = '');
   }
 
-  void _pickModel(ModelInfo model, {bool native = false}) {
+  void _pickModel(ModelInfo model) {
     final view = ref.read(modelListViewProvider);
     if (!_active || view.readOnly) return;
     final available = findModel(view.value, ModelSelection(provider: model.provider, model: model.id));
     if (available == null || !identical(available, model)) return;
     _close?.cancel();
-    final same = _selection?.provider == model.provider && _selection?.model == model.id;
-    if (native && same) {
-      if (!widget.confirmSelection && ModalRoute.of(context)?.isCurrent == true) Navigator.of(context).pop();
-      return;
-    }
     final keep = _selection?.reasoningEffort;
     final supported = model.efforts.any((e) => e.id == keep);
     final next = ModelSelection(
@@ -598,7 +589,6 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
     });
     if (widget.confirmSelection) return;
     widget.onSelected(next);
-    if (native && mounted && _active && ModalRoute.of(context)?.isCurrent == true) Navigator.of(context).pop();
   }
 
   void _pickEffort(String effort) {
@@ -730,7 +720,6 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
       ),
     );
     // A new press (including search or scroll) supersedes the effort animation.
-    // Native model callbacks and accessibility actions can arrive without a press.
     return UiTrace(
       scope: 'models',
       child: Listener(onPointerDown: (_) => _close?.cancel(), child: sheet),
@@ -819,65 +808,13 @@ class _ModelSheetState extends ConsumerState<_ModelSheet> {
     );
   }
 
-  ({List<ModelInfo> models, List<AgentOption> options}) _nativeEntriesFor(ProviderGroup group) {
-    final ids = <String>{};
-    final models = <ModelInfo>[];
-    final options = <AgentOption>[];
-    for (final m in group.models) {
-      // Keep the first matching model per ID to match findModel() and
-      // NativeModelPicker catalog indexing.
-      if (m.provider != group.id || m.id.trim().isEmpty || !ids.add(m.id)) continue;
-      models.add(m);
-      options.add(AgentOption(id: m.id, label: shortModelName(m.name), description: m.description));
-    }
-    return (models: models, options: options);
-  }
-
   Widget _modelList(ProviderGroup group, ModelInfo? selected, bool readOnly, String query) {
-    final useNative = usesAndroidModelPicker(ref);
-    // Keep the platform view within one host and channel. A refreshed
-    // catalog updates the revision without tearing down the Android surface.
-    if (!identical(_nativeGroup, group) || _searchNative != useNative) {
-      _nativeGroup = group;
-      _searchNative = useNative;
-      if (useNative) {
-        final entries = _nativeEntriesFor(group);
-        _nativeModels = entries.models;
-        _nativeOptions = entries.options;
-        _search = ModelSearchIndex(entries.options.length, (i) {
-          final option = entries.options[i];
-          return (option.label, option.description);
-        });
-      } else {
-        _nativeModels = null;
-        _nativeOptions = null;
-        _search = ModelSearchIndex(group.models.length, (i) {
-          final model = group.models[i];
-          return (shortModelName(model.name), model.description);
-        });
-      }
-    }
-    if (useNative) {
-      final models = _nativeModels!;
-      final options = _nativeOptions!;
-      if (options.isEmpty) {
-        return EmptyView(padding: _emptyPadding, icon: AppIcons.noApiKey, title: context.l10n.viewModelNone);
-      }
-      final visible = _search.visible(query);
-      if (visible.isEmpty) return const _EmptySearch();
-      return NativeModelList(
-        key: ValueKey((_scope, group.id)),
-        models: options,
-        visible: visible,
-        current: selected?.provider == group.id ? selected?.id : null,
-        onPick: readOnly
-            ? null
-            : (id) {
-                if (!mounted || _channelExpanded || !identical(group, _nativeGroup)) return;
-                final model = models.where((m) => m.id == id).firstOrNull;
-                if (model != null) _pickModel(model, native: true);
-              },
-      );
+    if (!identical(_searchGroup, group)) {
+      _searchGroup = group;
+      _search = ModelSearchIndex(group.models.length, (i) {
+        final model = group.models[i];
+        return (shortModelName(model.name), model.description);
+      });
     }
     final filtered = query.isEmpty ? group.models : [for (final i in _search.visible(query)) group.models[i]];
     if (filtered.isEmpty) return const _EmptySearch();
@@ -1287,6 +1224,8 @@ class _EmptySearch extends StatelessWidget {
 
 Key _cardKey(ModelInfo model) => ValueKey('${model.provider}\u0000${model.id}');
 
+enum ModelCardLayout { dsh, agent, room }
+
 /// One card of a [ModelCardGrid]: [name] as shown, [description] its one line.
 typedef ModelCardEntry<T> = ({T value, Key key, String name, String? description});
 
@@ -1307,7 +1246,32 @@ class ModelCardGrid<T> extends StatelessWidget {
   final Key? selected;
   final ValueChanged<T>? onPick;
 
-  static const gap = NativeModelList.gap;
+  static const gap = 12.0;
+
+  bool _fitsTwoColumns(BuildContext context, double width) {
+    const horizontal = 2 * (14 + 1.5); // label padding and selection border
+    final half = (width - gap) / 2 - horizontal;
+    if (half <= 0) return false;
+    final title = (Theme.of(context).textTheme.titleSmall ?? const TextStyle(fontSize: 14)).copyWith(
+      height: 1.3,
+      fontWeight: MediaQuery.boldTextOf(context) ? FontWeight.bold : FontWeight.w600,
+    );
+    final painter = TextPainter(
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 2,
+    );
+    try {
+      for (final entry in entries) {
+        painter.text = TextSpan(text: entry.name, style: title);
+        painter.layout(maxWidth: half);
+        if (painter.didExceedMaxLines) return false;
+      }
+      return true;
+    } finally {
+      painter.dispose();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1324,15 +1288,7 @@ class ModelCardGrid<T> extends StatelessWidget {
         // Two columns while every name fits its card in two lines; a longer
         // one (a channel's own model name, a price tag after it) gets the
         // whole row, the group in one column.
-        if (layout == ModelCardLayout.agent ||
-            measureModelCards(
-                  modelCardMetrics(context),
-                  constraints.maxWidth,
-                  entries.length,
-                  (i) => entries[i].name,
-                  (i) => entries[i].description?.isNotEmpty ?? false,
-                ).columns ==
-                1) {
+        if (layout == ModelCardLayout.agent || !_fitsTwoColumns(context, constraints.maxWidth)) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
@@ -1426,7 +1382,7 @@ class _ModelCard extends StatelessWidget {
           stadium: pill,
           borderRadius: pill ? null : style.groupRadius,
           child: AnimatedContainer(
-            constraints: BoxConstraints(minHeight: pill ? NativeModelList.compactHeight : 48),
+            constraints: BoxConstraints(minHeight: pill ? 52 : 48),
             duration: duration,
             curve: AppMotion.std,
             padding: _ModelCard.padding,

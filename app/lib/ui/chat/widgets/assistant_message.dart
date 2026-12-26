@@ -61,7 +61,6 @@ class AssistantMessage extends StatefulWidget {
     this.onRegenerate,
     this.regenerating = false,
     this.onQuote,
-    this.onReadChat,
     this.onSecondLook,
     this.footnote,
     this.footnoteBuilder,
@@ -88,7 +87,6 @@ class AssistantMessage extends StatefulWidget {
 
   /// 「引用」:整条回复,或「选择文字」里选中的一段,放到输入框上方。
   final ValueChanged<String>? onQuote;
-  final VoidCallback? onReadChat;
 
   /// 「叫别的 Agent 看看」;null = 没有别的 Agent,或这不是对话的最后一条回复。
   final VoidCallback? onSecondLook;
@@ -253,23 +251,20 @@ class _AssistantMessageState extends State<AssistantMessage> {
         if (text.isNotEmpty)
           assistantMessageSurface(
             context,
-            chatMessageBody(
-              context,
-              MessageSelection(
-                text: text,
-                onQuote: widget.onQuote,
-                onMore: () => _menu(text),
-                onTap: widget.onTap,
-                live: streaming,
-                extraActions: (selected, clearSelection) => nativeSelectionToolbarItems(
-                  context,
-                  resolveMessageId: (ref, sessionId) =>
-                      ref.read(chatProvider(sessionId).notifier).replyMessageId(widget.item),
-                  selected: selected,
-                  clearSelection: clearSelection,
-                ),
-                child: textAfterThinking ? _FirstTextIn(child: _markdown(text, streaming)) : _markdown(text, streaming),
+            MessageSelection(
+              text: text,
+              onQuote: widget.onQuote,
+              onMore: () => _menu(text),
+              onTap: widget.onTap,
+              live: streaming,
+              extraActions: (selected, clearSelection) => nativeSelectionToolbarItems(
+                context,
+                resolveMessageId: (ref, sessionId) =>
+                    ref.read(chatProvider(sessionId).notifier).replyMessageId(widget.item),
+                selected: selected,
+                clearSelection: clearSelection,
               ),
+              child: textAfterThinking ? _FirstTextIn(child: _markdown(text, streaming)) : _markdown(text, streaming),
             ),
             showRole: true,
           ),
@@ -330,7 +325,6 @@ class _AssistantMessageState extends State<AssistantMessage> {
       actions: [
         MessageAction.copy,
         MessageAction.selectText,
-        if (widget.onReadChat != null) MessageAction.nativeReader,
         if (onQuote != null) MessageAction.quote,
         MessageAction.share,
         if (!isDesktop) MessageAction.readAloud,
@@ -341,8 +335,6 @@ class _AssistantMessageState extends State<AssistantMessage> {
     );
     if (!mounted || action == null) return;
     switch (action) {
-      case MessageAction.nativeReader:
-        widget.onReadChat?.call();
       case MessageAction.copy:
         await copyMessage(context, text);
       case MessageAction.selectText:

@@ -1,6 +1,5 @@
 import 'dart:ui' show PointerDeviceKind;
 
-import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/ui/terminal/terminal_keyboard.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -46,7 +45,7 @@ void main() {
     expect(attach.written, '中\r');
   });
 
-  testWidgets('a real touch reopens Android IME; copy, scrolling and mouse selection do not', (tester) async {
+  testWidgets('a real touch reopens the IME; copy, scrolling and mouse selection do not', (tester) async {
     String? copied;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
       if (call.method == 'Clipboard.setData') copied = (call.arguments as Map)['text'] as String;
@@ -54,12 +53,12 @@ void main() {
     });
     addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
     final backend = FakeTerminalBackend()..createdScreen = 'hello world\r\n\$ ';
-    await pumpTerminalPage(tester, backend, overrides: [operatingSystemProvider.overrideWithValue('android')]);
+    await pumpTerminalPage(tester, backend);
     final attach = backend.attachOf(backend.created.single['id']! as String);
     final keyboard = tester.state<TerminalKeyboardState>(find.byType(TerminalKeyboard));
     addTearDown(tester.view.resetViewInsets);
 
-    // Model the geometry that Android Back produces, without faking focus loss.
+    // Dismiss the keyboard without changing focus.
     tester.view.viewInsets = const FakeViewPadding(bottom: 240);
     await settleTerminal(tester);
     expect(keyboard.hasConnection, isTrue);
@@ -109,9 +108,9 @@ void main() {
   });
 
   for (final inset in [0.0, 240.0]) {
-    testWidgets('a tap preserves composition with an Android IME inset of $inset', (tester) async {
+    testWidgets('a tap preserves composition with an IME inset of $inset', (tester) async {
       final backend = FakeTerminalBackend();
-      await pumpTerminalPage(tester, backend, overrides: [operatingSystemProvider.overrideWithValue('android')]);
+      await pumpTerminalPage(tester, backend);
       final attach = backend.attachOf(backend.created.single['id']! as String);
       addTearDown(tester.view.resetViewInsets);
       tester.view.viewInsets = FakeViewPadding(bottom: inset);
@@ -134,9 +133,9 @@ void main() {
     });
   }
 
-  testWidgets('switching the Android IME from docked to floating keeps the composing client', (tester) async {
+  testWidgets('switching the IME from docked to floating keeps the composing client', (tester) async {
     final backend = FakeTerminalBackend();
-    await pumpTerminalPage(tester, backend, overrides: [operatingSystemProvider.overrideWithValue('android')]);
+    await pumpTerminalPage(tester, backend);
     final attach = backend.attachOf(backend.created.single['id']! as String);
     addTearDown(tester.view.resetViewInsets);
     tester.view.viewInsets = const FakeViewPadding(bottom: 240);
@@ -168,7 +167,7 @@ void main() {
 
   testWidgets('the terminal actions can reopen a dismissed keyboard', (tester) async {
     final backend = FakeTerminalBackend();
-    await pumpTerminalPage(tester, backend, overrides: [operatingSystemProvider.overrideWithValue('android')]);
+    await pumpTerminalPage(tester, backend);
     addTearDown(tester.view.resetViewInsets);
     tester.view.viewInsets = const FakeViewPadding(bottom: 240);
     await settleTerminal(tester);

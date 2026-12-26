@@ -9,8 +9,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../theme/native_card_theme.dart';
-import '../native_settings_page.dart' show NativeSettingsScaffold;
 import '../../../desktop/platform.dart';
 import '../../../l10n/l10n.dart';
 import '../../../performance/performance_state.dart';
@@ -24,12 +22,10 @@ import '../../../state/plugins_state.dart';
 import '../../../state/preference_write_queue.dart';
 import '../../../state/sessions_state.dart';
 import '../../../state/slim_mode_state.dart';
-import '../../../personal_build.dart';
 import '../../common/app_sheet.dart' show groupTitleStyle;
 import '../../common/ask_ai.dart';
 import '../../common/capsule_chip.dart';
 import '../../common/list_page_row.dart';
-import '../../common/native_panel_host.dart';
 import '../../common/search_capsule.dart';
 import '../../features/all_features_page.dart' show dshWebOpenerProvider;
 import '../../features/feature_catalog.dart';
@@ -178,7 +174,6 @@ class _SettingsSearchPageState extends ConsumerState<SettingsSearchPage> {
     final l10n = context.l10n;
     final query = _field.text;
     ref.watch(_pluginSpotsProvider); // alive between searches, as before the index
-    if (ref.watch(operatingSystemProvider) == 'android') return _android(l10n);
     final desktop = isDesktop;
     final androidFeatures = !desktop && ref.watch(androidSystemFeaturesProvider);
     List<SearchHit> search({required bool androidFeatures}) => ref
@@ -239,110 +234,6 @@ class _SettingsSearchPageState extends ConsumerState<SettingsSearchPage> {
           ],
         ),
       ],
-    );
-  }
-
-  int _epoch = 0;
-
-  Widget _android(L10n l) {
-    final index = ref.watch(_searchIndexProvider((androidFeatures: true, desktop: false, locale: l.localeName)));
-    final session = ref.watch(currentSessionProvider);
-    final ask = ref.watch(askAiAvailableProvider);
-    final colors = Theme.of(context).colorScheme;
-    final reasons = <SpotCondition?, String?>{};
-    String? reason(SpotCondition? c) => reasons.putIfAbsent(c, () => unavailableReason(ref, c, l));
-    final actions = <String, void Function(String)>{};
-    final entries = <Map<String, Object>>[];
-    for (final entry in index.nativeSpots) {
-      final spot = entry.spot;
-      final id = 'spot:${spot.id}';
-      final blocked = reason(spot.condition) ?? (spot.isEntry ? null : reason(SettingsIndex.page(spot.page).condition));
-      actions[id] = (q) => _openSpot(spot, available: blocked == null, query: q);
-      entries.add({
-        'id': id,
-        'title': spot.title(l),
-        'detail': blocked ?? SettingsIndex.path(spot, l).join(' › '),
-        'feature': false,
-        'enabled': true,
-        'bonus': spot.freq.bonus,
-        'words': entry.words,
-      });
-    }
-    for (final entry in index.nativeFeatures) {
-      final item = entry.item;
-      final id = 'feature:${item.id}';
-      final enabled = !item.needsSession || session != null;
-      if (enabled) actions[id] = (q) => _openFeature(item, query: q);
-      entries.add({
-        'id': id,
-        'title': item.title,
-        'detail': '${l.hubSettingsAllFeatures} › ${entry.section.title}',
-        'feature': true,
-        'enabled': enabled,
-        'bonus': 0,
-        'words': entry.words,
-      });
-    }
-
-    // A covered search route cannot act on a stale result when it returns.
-    final active = ModalRoute.isCurrentOf(context) != false;
-    final epoch = ++_epoch;
-    return NativeSettingsScaffold(
-      body: SafeArea(
-        child: NativePanelHost(
-          viewType: 'dsh/native/settings_search',
-          eagerGestures: true,
-          errorKey: const ValueKey('native-settings-search-error'),
-          retryKey: const ValueKey('native-settings-search-retry'),
-          errorMessage: l.commonFailedTryAgain,
-          onRetry: () => setState(() {}),
-          model: {
-            'viewEpoch': epoch,
-            'title': l.searchSettingsHint,
-            'hint': l.searchSettingsHint,
-            'backLabel': l.commonBack,
-            'clearLabel': l.commonClear,
-            'commonLabel': l.searchCommon,
-            'recentLabel': l.searchRecent,
-            'settingsLabel': l.commonSettings,
-            'featuresLabel': l.searchFeatures,
-            'noResults': l.searchNoResults,
-            if (ask) 'askTemplate': l.searchAskAi('{query}'),
-            'suggestions': SettingsSearchPage.suggestions(l),
-            'recent': ref.watch(recentSearchesProvider),
-            'bg': colors.surface.toARGB32(),
-            ...nativeCardFields(context, colors.surfaceContainerLow),
-            'fg': colors.onSurface.toARGB32(),
-            'muted': colors.onSurfaceVariant.toARGB32(),
-            'accent': colors.primary.toARGB32(),
-            'divider': colors.outlineVariant.toARGB32(),
-            'entries': entries,
-          },
-          onAction: (call) async {
-            final args = call.arguments;
-            if (!mounted ||
-                !active ||
-                args is! Map ||
-                args['viewEpoch'] is! int ||
-                args['viewEpoch'] != _epoch ||
-                ModalRoute.of(context)?.isCurrent != true ||
-                ref.read(currentSessionProvider) != session) {
-              return;
-            }
-            if (call.method == 'back') {
-              unawaited(Navigator.of(context).maybePop());
-              return;
-            }
-            final query = args['query'];
-            if (query is! String || query.trim().isEmpty) return;
-            if (call.method == 'open') {
-              actions[args['id']]?.call(query);
-            } else if (call.method == 'ask' && ask && ref.read(askAiAvailableProvider)) {
-              unawaited(askAiQuestion(context, query.trim()));
-            }
-          },
-        ),
-      ),
     );
   }
 

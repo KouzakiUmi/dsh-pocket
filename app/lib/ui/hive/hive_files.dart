@@ -11,9 +11,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/attachments.dart';
-import '../chat/native_composer_key.dart';
-import '../chat/native_composer_strip.dart';
-import '../common/native_action_panel.dart';
 import '../common/app_sheet.dart';
 import '../common/expand_reveal.dart';
 import '../common/pressable.dart';
@@ -42,34 +39,24 @@ class HiveAttachKey extends ConsumerWidget {
       messenger?.showSnackBar(SnackBar(content: Text(l10n.hiveFilesTooMany(limits.maxFiles))));
       return;
     }
-    final native = usesNativeComposer(context);
     final images = await showAppSheet<bool>(
       context,
-      builder: (context) => native
-          ? NativeActionPanel(
-              groups: [
-                PanelActionGroup([
-                  PanelAction(l10n.hiveFilesPictures, () => Navigator.pop(context, true), icon: AppIcons.image),
-                  PanelAction(l10n.hiveFilesFiles, () => Navigator.pop(context, false), icon: AppIcons.file),
-                ]),
-              ],
-            )
-          : Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ListTile(
-                  leading: const Icon(AppIcons.image),
-                  title: Text(l10n.hiveFilesPictures),
-                  onTap: () => Navigator.of(context).pop(true),
-                ),
-                ListTile(
-                  leading: const Icon(AppIcons.file),
-                  title: Text(l10n.hiveFilesFiles),
-                  onTap: () => Navigator.of(context).pop(false),
-                ),
-                const SizedBox(height: 8),
-              ],
-            ),
+      builder: (context) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            leading: const Icon(AppIcons.image),
+            title: Text(l10n.hiveFilesPictures),
+            onTap: () => Navigator.of(context).pop(true),
+          ),
+          ListTile(
+            leading: const Icon(AppIcons.file),
+            title: Text(l10n.hiveFilesFiles),
+            onTap: () => Navigator.of(context).pop(false),
+          ),
+          const SizedBox(height: 8),
+        ],
+      ),
     );
     if (images == null || !context.mounted) return;
     final picker = ref.read(attachmentPickerProvider);
@@ -103,18 +90,6 @@ class HiveAttachKey extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
-    if (usesNativeComposer(context)) {
-      return NativeComposerKey(
-        mode: 'hiveAttach',
-        size: size,
-        icon: AppIcons.add,
-        iconSize: size * 0.5,
-        label: context.l10n.hiveFilesAdd,
-        fill: scheme.onSurface.withValues(alpha: 0.06),
-        foreground: scheme.onSurfaceVariant,
-        onPressed: () => unawaited(_pick(context, ref)),
-      );
-    }
     return Tooltip(
       message: context.l10n.hiveFilesAdd,
       child: Pressable(
@@ -142,75 +117,50 @@ class HiveFileTray extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ExpandReveal(
     open: files.isNotEmpty,
-    child: usesNativeComposer(context)
-        ? Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            child: NativeComposerStrip(
-              mode: 'hive',
-              height: 64,
-              items: [
-                for (final file in files)
-                  ComposerStripItem(
-                    file,
-                    file.name,
-                    AppIcons.file,
-                    hint: hiveFileSize(file.size),
-                    photo: file.isImage ? file : null,
-                    tint: Theme.of(context).colorScheme.onPrimaryContainer,
-                    fill: Theme.of(context).colorScheme.primaryContainer,
-                    removeLabel: context.l10n.hiveFilesRemove(file.name),
-                    onRemove: () {
+    child: SizedBox(
+        height: 72,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.fromLTRB(10, 10, 10, 4),
+          itemCount: files.length,
+          separatorBuilder: (_, _) => const SizedBox(width: 8),
+          itemBuilder: (context, index) {
+            final file = files[index];
+            return Stack(
+              key: ValueKey(file.id),
+              clipBehavior: Clip.none,
+              children: [
+                _Tile(name: file.name, size: file.size, image: file.isImage ? file.bytes : null),
+                Positioned(
+                  top: -6,
+                  right: -6,
+                  child: Pressable(
+                    onTap: () {
                       Feel.tick();
                       onRemove(file);
                     },
-                  ),
-              ],
-            ),
-          )
-        : SizedBox(
-            height: 72,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.fromLTRB(10, 10, 10, 4),
-              itemCount: files.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 8),
-              itemBuilder: (context, index) {
-                final file = files[index];
-                return Stack(
-                  key: ValueKey(file.id),
-                  clipBehavior: Clip.none,
-                  children: [
-                    _Tile(name: file.name, size: file.size, image: file.isImage ? file.bytes : null),
-                    Positioned(
-                      top: -6,
-                      right: -6,
-                      child: Pressable(
-                        onTap: () {
-                          Feel.tick();
-                          onRemove(file);
-                        },
-                        semanticLabel: context.l10n.hiveFilesRemove(file.name),
-                        child: DecoratedBox(
-                          decoration: ShapeDecoration(
-                            shape: const CircleBorder(),
-                            color: Theme.of(context).colorScheme.inverseSurface,
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.all(4),
-                            child: Icon(
-                              AppIcons.close,
-                              size: 10,
-                              color: Theme.of(context).colorScheme.onInverseSurface,
-                            ),
-                          ),
+                    semanticLabel: context.l10n.hiveFilesRemove(file.name),
+                    child: DecoratedBox(
+                      decoration: ShapeDecoration(
+                        shape: const CircleBorder(),
+                        color: Theme.of(context).colorScheme.inverseSurface,
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: Icon(
+                          AppIcons.close,
+                          size: 10,
+                          color: Theme.of(context).colorScheme.onInverseSurface,
                         ),
                       ),
                     ),
-                  ],
-                );
-              },
-            ),
-          ),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
   );
 }
 

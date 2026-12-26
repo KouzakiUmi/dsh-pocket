@@ -45,6 +45,7 @@ class ChatTranscript(val showSyntheticUserMessages: Boolean = false) {
     val events: List<SessionLogEvent> get() = log.values.toList()
 
     internal val eventCount: Int get() = log.size
+    internal val presentedFiles: List<String> get() = currentFold().presentedFiles
 
     // Queue-confined views for fork lookup. Never retain across a transport callback.
     internal fun eventAt(seq: Int): SessionLogEvent? = log[seq]
@@ -417,6 +418,8 @@ private class DurableFold(private val showSyntheticUserMessages: Boolean) {
     private val approvalCalls = HashMap<String, ApprovalAskedOwner>()
     val messageKeys = HashSet<String>()
     private val unresolved = LinkedHashSet<ToolBuilder>()
+    var presentedFiles: List<String> = emptyList()
+        private set
 
     private fun tool(
         callId: String,
@@ -545,6 +548,20 @@ private class DurableFold(private val showSyntheticUserMessages: Boolean) {
                 val notice = ChatTranscript.turnNotice(event.seq, event.reason)
                 if (notice != null) items.add(notice)
             }
+            is UnknownEvent -> if (event.type == "deliverables/presented") {
+                val data = event.data
+                if ((jInt(data, "turn") ?: 0) < 1 || jStr(data, "callId").isNullOrBlank()) return
+                val files = jArr(data, "files") ?: return
+                val paths = buildList {
+                    for (i in 0 until minOf(64, files.length())) {
+                        val file = files.optJSONObject(i) ?: continue
+                        if (!file.isNull("description") && jStr(file, "description") == null) continue
+                        val path = jStr(file, "path") ?: continue
+                        if (path.length <= 4096 && path.isNotBlank()) add(path)
+                    }
+                }
+                presentedFiles = (paths + presentedFiles).distinct().take(64)
+            }
             is LlmRetryEvent -> {
                 val suffix = if (event.maxRetries == null) "" else "/${event.maxRetries}"
                 val failure = if (event.failure == null) "" else ": ${event.failure.message}"
@@ -612,6 +629,7 @@ private class DurableFold(private val showSyntheticUserMessages: Boolean) {
             is LlmRetryEvent -> true
             is ToolResultEvent -> !event.isSurfaceReplacement
             is ApprovalAskedEvent -> event.callId != null
+            is UnknownEvent -> event.type == "deliverables/presented"
             else -> false
         }
     }

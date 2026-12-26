@@ -86,6 +86,9 @@ void main() {
     final backend = await pumpPage(tester, overrides: const {'gpt-6.1-sol': ModelOverride(contextWindow: 1000000)});
     await tester.tap(find.text('GPT-6.1 Sol'));
     await settle(tester);
+    expect(find.byType(ModelContextPage), findsOneWidget);
+    expect(find.text('GPT-6.1 Sol'), findsWidgets);
+    expect(find.text(appL10n.commonSave), findsOneWidget);
     final field = tester.widget<TextField>(find.byType(TextField));
     expect(field.controller?.text, '1M', reason: 'the editor opens on the stored override');
     await tester.enterText(find.byType(TextField), '');

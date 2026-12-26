@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.core.protocol
 
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
@@ -16,15 +17,29 @@ import okhttp3.Response
  * logs or exception messages. The returned value is the complete `Cookie`
  * header (`dsh-auth-...=...`) expected by [HttpWsCarrier].
  */
-public suspend fun loginLocalEngine(port: Int, token: String): String {
+public suspend fun loginLocalEngine(port: Int, token: String): String = loginLoopback(port, token, null)
+
+/** Dial the local tunnel while preserving the DSH instance's own loopback authority. */
+public suspend fun loginForwardedEngine(port: Int, remotePort: Int, token: String): String {
+    require(remotePort in 1..65535) { "Invalid forwarded engine port" }
+    return loginLoopback(port, token, "127.0.0.1:$remotePort")
+}
+
+private suspend fun loginLoopback(port: Int, token: String, authority: String?): String {
     require(port in 1..65535) { "Invalid local engine port" }
     require(token.isNotEmpty()) { "Launch token must not be empty" }
-    val host = DshHost("http://127.0.0.1:$port/", null)
+    val host = DshHost("http://127.0.0.1:$port/", authority)
+    val sent = AtomicBoolean()
     val client = OkHttpClient.Builder()
         .proxy(Proxy.NO_PROXY)
         .retryOnConnectionFailure(false)
         .followRedirects(false)
         .followSslRedirects(false)
+        // OkHttp may follow up a 503 Retry-After: 0 despite retryOnConnectionFailure(false).
+        .addNetworkInterceptor { chain ->
+            if (!sent.compareAndSet(false, true)) throw java.io.IOException("login already sent")
+            chain.proceed(chain.request())
+        }
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .callTimeout(15, TimeUnit.SECONDS)

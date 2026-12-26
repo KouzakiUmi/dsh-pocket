@@ -2,23 +2,18 @@
 // step page): every line of it, built a screenful at a time, ANSI colours
 // kept, selectable, with copy-all and a jump to the end.
 
-import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
-import '../../state/android_features.dart' show operatingSystemProvider;
 import '../common/brief_notice.dart';
 import '../common/side_insets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
-import '../theme/native_card_theme.dart';
 import '../theme/theme.dart';
 import 'render/ansi_text.dart';
 
@@ -46,10 +41,6 @@ class OutputPage extends StatefulWidget {
   /// 文字颜色;默认代码井前景色(报错传危险色)。
   final Color? color;
 
-  static const _nativeChannel = MethodChannel('io.github.kouzakiumi.dsh_pocket/native_output');
-  static int _nextNativeOwner = 0;
-  static int? _nativeHandlerOwner;
-
   static Route<void> route(
     BuildContext context, {
     required String title,
@@ -57,48 +48,9 @@ class OutputPage extends StatefulWidget {
     bool ansi = false,
     Color? color,
   }) {
-    if (!kIsWeb && ProviderScope.containerOf(context, listen: false).read(operatingSystemProvider) == 'android') {
-      return PageRouteBuilder<void>(
-        opaque: false,
-        barrierColor: Colors.transparent,
-        transitionDuration: Duration.zero,
-        reverseTransitionDuration: Duration.zero,
-        pageBuilder: (_, _, _) => _NativeOutputGate(title: title, text: text, ansi: ansi, color: color),
-      );
-    }
     return MaterialPageRoute<void>(
       builder: (_) => OutputPage(title: title, text: text, ansi: ansi, color: color),
     );
-  }
-
-  static void _listenForNative(int owner, L10n l10n) {
-    _nativeHandlerOwner = owner;
-    _nativeChannel.setMethodCallHandler((call) async {
-      if (call.method == 'dismissed') {
-        if (call.arguments == owner) _clearNativeHandler(owner);
-        return null;
-      }
-      if (call.method != 'formatSummary' || _nativeHandlerOwner != owner) throw MissingPluginException();
-      if (call.arguments case [final int source, final int lines, final int chars] when source == owner) {
-        final numbers = NumberFormat.decimalPattern(l10n.localeName);
-        return l10n.chatOutputSummary(lines, numbers.format(lines), numbers.format(chars));
-      }
-      return null;
-    });
-  }
-
-  static void _clearNativeHandler(int owner) {
-    if (_nativeHandlerOwner != owner) return;
-    _nativeHandlerOwner = null;
-    _nativeChannel.setMethodCallHandler(null);
-  }
-
-  static Future<void> _closeNative(int owner) async {
-    try {
-      await _nativeChannel.invokeMethod<void>('close', owner);
-    } on Object {
-      // Closing must still finish when the activity or plugin has gone away.
-    }
   }
 
   @override
@@ -306,157 +258,6 @@ class _OutputPageState extends State<OutputPage> {
                 ),
               ],
             ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Opens Android's native fullscreen output dialog. Failures stay in this
-/// small gate with retry and close actions; the Flutter document page is only
-/// used on non-Android platforms.
-class _NativeOutputGate extends StatefulWidget {
-  const _NativeOutputGate({required this.title, required this.text, required this.ansi, this.color});
-
-  final String title;
-  final String text;
-  final bool ansi;
-  final Color? color;
-
-  @override
-  State<_NativeOutputGate> createState() => _NativeOutputGateState();
-}
-
-class _NativeOutputGateState extends State<_NativeOutputGate> {
-  int? _owner;
-  bool _opening = false;
-  bool _failed = false;
-  bool _handedOff = false;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _handedOff) return;
-      unawaited(_openNative());
-    });
-  }
-
-  Future<void> _openNative() async {
-    if (_handedOff || _opening) return;
-    // A timed-out attempt may still have a queued dismissal or summary.
-    final owner = _owner = ++OutputPage._nextNativeOwner;
-    setState(() => _opening = true);
-    final l10n = context.l10n;
-    final theme = Theme.of(context);
-    final dark = theme.brightness == Brightness.dark;
-    final dsh = theme.extension<DshColors>() ?? (dark ? DshColors.dark : DshColors.light);
-    final surfaces = theme.extension<DshSurfaces>();
-
-    // The gate closes as soon as Android shows its dialog. Retain only the
-    // locale, never the route, its context or the potentially huge document.
-    OutputPage._listenForNative(owner, l10n);
-
-    final args = <String, Object?>{
-      'owner': owner,
-      'title': widget.title,
-      'text': widget.text,
-      'ansi': widget.ansi,
-      'backTooltip': l10n.commonBack,
-      'toEndTooltip': l10n.chatOutputToEnd,
-      'toStartTooltip': l10n.chatOutputToStart,
-      'copyAllTooltip': l10n.chatOutputCopyAll,
-      'copiedNotice': l10n.chatOutputCopied,
-      'dark': dark,
-      'bgTop': (surfaces?.backdropTop ?? (dark ? DshPalette.nightTop : DshPalette.mistTop)).toARGB32(),
-      'bgBottom': (surfaces?.backdropBottom ?? (dark ? DshPalette.nightBottom : DshPalette.mistBottom)).toARGB32(),
-      'titleColor': theme.colorScheme.onSurface.toARGB32(),
-      'summaryColor': dsh.textTertiary.toARGB32(),
-      'buttonBg': (surfaces?.chrome.fill ?? (dark ? const Color(0x1AFFFFFF) : const Color(0xB8FFFFFF))).toARGB32(),
-      'buttonBorder': (surfaces?.chrome.hairline ?? (dark ? const Color(0x24FFFFFF) : const Color(0x14000000)))
-          .toARGB32(),
-      'buttonFg': theme.colorScheme.onSurface.toARGB32(),
-      ...nativeCodeWellFields(context),
-      if (DshThemeStyle.of(context).pack != null) ...{
-        'noticeBg': theme.colorScheme.inverseSurface.toARGB32(),
-        'noticeFg': theme.colorScheme.onInverseSurface.toARGB32(),
-      },
-      'wellBg': dsh.codeWellBg.toARGB32(),
-      'wellBorder': dsh.codeWellBorder.toARGB32(),
-      'textColor': (widget.color ?? dsh.codeWellFg).toARGB32(),
-      'ansiPalette': [for (final c in dsh.ansi) c.toARGB32()],
-    };
-
-    var opened = false;
-    try {
-      opened =
-          await OutputPage._nativeChannel.invokeMethod<bool>('open', args).timeout(const Duration(seconds: 4)) ?? false;
-    } on TimeoutException {
-      // The native channel processes open and close in order. Only close
-      // this attempt, even if another output has already taken its place.
-      unawaited(OutputPage._closeNative(owner));
-    } on Object {
-      opened = false;
-    }
-
-    if (!mounted) {
-      if (opened) await OutputPage._closeNative(owner);
-      return;
-    }
-    final route = ModalRoute.of(context);
-    final navigator = Navigator.of(context);
-    if (route == null || !route.isActive) {
-      if (opened) await OutputPage._closeNative(owner);
-      return;
-    }
-
-    if (opened) {
-      _handedOff = true;
-      navigator.removeRoute(route);
-      return;
-    }
-    OutputPage._clearNativeHandler(owner);
-    setState(() {
-      _opening = false;
-      _failed = true;
-    });
-  }
-
-  @override
-  void dispose() {
-    final owner = _owner;
-    if (!_handedOff && owner != null) {
-      OutputPage._clearNativeHandler(owner);
-      unawaited(OutputPage._closeNative(owner));
-    }
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (!_failed) return const SizedBox.shrink();
-    final l10n = context.l10n;
-    return ColoredBox(
-      color: Colors.black54,
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: AlertDialog(
-            scrollable: true,
-            title: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(l10n.commonFailedTryAgain),
-                if (_opening) const Padding(padding: EdgeInsets.only(top: 16), child: LinearProgressIndicator()),
-              ],
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.of(context).maybePop(), child: Text(l10n.commonClose)),
-              FilledButton(onPressed: _opening ? null : _openNative, child: Text(l10n.commonRetry)),
-            ],
           ),
         ),
       ),

@@ -56,7 +56,6 @@ import 'agent_api_keys_page.dart';
 import 'agent_providers_page.dart';
 import 'agent_setup.dart';
 import 'model_channels_page.dart';
-import 'native_agent_sign_in_page.dart';
 
 /// How new chats with [backend] sign in, in a few words, with its dot: the
 /// API key they run on, the account, or neither. [auth] overrides detection.
@@ -209,8 +208,7 @@ Uri? agentLoginPageUri(String backend, AgentBackendAuthView job) {
   return hosts.contains(uri!.host) ? uri : null;
 }
 
-/// Android mirrors the page natively; other platforms keep the Flutter page.
-class AgentSignInPage extends ConsumerWidget {
+class AgentSignInPage extends ConsumerStatefulWidget {
   const AgentSignInPage({super.key, required this.backendId, this.choose = false});
 
   /// An agent that signs in to many services (pi) has its own page of them.
@@ -227,28 +225,13 @@ class AgentSignInPage extends ConsumerWidget {
   final bool choose;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
-      ? NativeAgentSignInPage(backendId: backendId, choose: choose)
-      : _FlutterAgentSignInPage(backendId: backendId, choose: choose);
-}
-
-class _FlutterAgentSignInPage extends ConsumerStatefulWidget {
-  const _FlutterAgentSignInPage({required this.backendId, this.choose = false});
-
-  final String backendId;
-
-  /// Opened to start using the agent (from the host sheet): once it can run,
-  /// it becomes the chat's agent and the page closes; 「仍然使用」 does so at once.
-  final bool choose;
-
-  @override
-  ConsumerState<_FlutterAgentSignInPage> createState() => _AgentSignInPageState();
+  ConsumerState<AgentSignInPage> createState() => _AgentSignInPageState();
 }
 
 /// What opens under the card.
 enum _Flow { none, starting, waiting, onHost, signedIn, failed }
 
-class _AgentSignInPageState extends ConsumerState<_FlutterAgentSignInPage> {
+class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
   static const _pollEvery = Duration(seconds: 2);
 
   AgentChannel? _channel;

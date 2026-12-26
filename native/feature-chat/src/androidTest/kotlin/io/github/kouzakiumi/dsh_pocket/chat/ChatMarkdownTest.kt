@@ -92,7 +92,7 @@ class ChatMarkdownTest {
 
     @Test
     fun rendersFormulaTableBandsAndSafeOrBlockedImages() {
-        val openedImages = mutableListOf<String>()
+        val openedLinks = mutableListOf<String>()
         val tableHeader = "| A | B | C | D |\n| --- | --- | --- | --- |"
         val tableRows = (1..25).joinToString("\n") { "| r$it-a | r$it-b | r$it-c | r$it-d |" }
         val md = """
@@ -113,7 +113,7 @@ class ChatMarkdownTest {
                 Box(modifier = Modifier.verticalScroll(rememberScrollState())) {
                     ChatMarkdown(
                         text = md,
-                        onImage = { openedImages.add(it) },
+                        onLink = { openedLinks.add(it) },
                         labels = ChatMarkdownLabels(formula = "Math", imageFallback = "Image"),
                     )
                 }
@@ -124,8 +124,11 @@ class ChatMarkdownTest {
         val tableBands = rule.onAllNodesWithTag("markdown_table_scroll_1")
         tableBands.assertCountEquals(2)
         tableBands[0].performScrollTo().performTouchInput { swipeLeft() }
-        rule.onNodeWithTag("markdown_image").performScrollTo().performClick()
-        assertEquals(listOf("https://example.com/pic.png"), openedImages)
+        rule.onNodeWithTag("markdown_image").assertDoesNotExist()
+        rule.onNodeWithText("safe").assertExists()
+        assertTrue(openedLinks.isEmpty())
+        rule.onNodeWithTag("markdown_image_link").performScrollTo().performClick()
+        assertEquals(listOf("https://example.com/pic.png"), openedLinks)
         rule.onNodeWithTag("markdown_image_blocked").assertExists()
     }
 

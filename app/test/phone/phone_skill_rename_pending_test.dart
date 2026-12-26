@@ -245,6 +245,7 @@ void main() {
   testWidgets('rename waits for its native reply, list reload and detail readback before another edit', (tester) async {
     final native = _RenameNative();
     await pumpPhone(tester, const PhoneSkillScriptPage(name: _name), native: native);
+    expect(find.byKey(const ValueKey('phone-skill-script-remove')), findsOneWidget);
     final lists = native.callsOf('skills.list').length;
     final gets = native.callsOf('skills.get').length;
     final write = Completer<Map<String, Object?>>();

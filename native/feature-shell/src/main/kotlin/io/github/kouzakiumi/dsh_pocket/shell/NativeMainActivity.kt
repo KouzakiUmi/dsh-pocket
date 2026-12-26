@@ -1,18 +1,30 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
 import android.app.Application
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.RadioButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -21,10 +33,12 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import io.github.kouzakiumi.dsh_pocket.core.design.DshAccent
+import androidx.navigation.toRoute
+import io.github.kouzakiumi.dsh_pocket.chat.LocalChatPreferences
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsScaffold
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
@@ -32,12 +46,12 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsValueRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.design.FontConfig
 import io.github.kouzakiumi.dsh_pocket.core.design.MonoFontChoice
-import io.github.kouzakiumi.dsh_pocket.core.design.ThemePack
 import io.github.kouzakiumi.dsh_pocket.core.design.UiFontChoice
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
-import io.github.kouzakiumi.dsh_pocket.core.platform.storage.AccentSourcePreference
+import io.github.kouzakiumi.dsh_pocket.core.platform.entry.IncomingShare
+import io.github.kouzakiumi.dsh_pocket.settings.LaunchScreenOverlay
+import io.github.kouzakiumi.dsh_pocket.settings.share.ShareScreen
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.AppearancePrefs
-import io.github.kouzakiumi.dsh_pocket.core.platform.storage.AppearanceSnapshot
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.ThemeModePreference as Mode
 import kotlinx.coroutines.Dispatchers
@@ -46,13 +60,42 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
-/** Standalone smoke launcher. Pocket registers this activity privately in debug builds only. */
+internal fun android.content.Context.nativeLauncher(): Class<out NativeMainActivity> =
+    (applicationContext as? StandaloneChatHost)?.launcher ?: NativeMainActivity::class.java
+
+/** Shared by the standalone application, the smoke harness and Pocket's private debug preview. */
 open class NativeMainActivity : ComponentActivity() {
-    protected open val engineSettings: EngineSettingsHost? = null
+    protected open val engineSettings: EngineSettingsHost?
+        get() = (application as? StandaloneChatHost)?.managedEngine
+    private val shell by viewModels<ShellModel>()
+
+    // Clear extras before ComponentActivity constructs default ViewModel arguments. Even an
+    // explicit launch cannot supply navigation state, credentials, a session ID or a draft.
+    private fun sanitized(source: Intent?): Intent = Intent(this, javaClass).apply {
+        when (source?.action) {
+            Intent.ACTION_MAIN -> {
+                action = Intent.ACTION_MAIN
+                if (source.hasCategory(Intent.CATEGORY_LAUNCHER)) addCategory(Intent.CATEGORY_LAUNCHER)
+            }
+            ShellNotificationPublisherPolicy.RESUME_ACTION -> action = ShellNotificationPublisherPolicy.RESUME_ACTION
+        }
+        flags = (source?.flags ?: 0) and ShellNotificationPublisherPolicy.RESUME_INTENT_FLAGS
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        val source = intent
+        setIntent(sanitized(source))
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null && source != null) shell.receive(source)
         enableEdgeToEdge()
-        setContent { NativeShell(engine = engineSettings) }
+        setContent { NativeShell(engine = engineSettings, model = shell) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        // This is a one-time delivery. Keep the task's original, sanitized launch identity
+        // so returning from a notification or a share never changes its recreation request.
+        super.onNewIntent(sanitized(intent))
+        shell.receive(intent)
     }
 }
 
@@ -60,6 +103,8 @@ open class NativeMainActivity : ComponentActivity() {
 @Serializable internal object Appearance
 @Serializable internal object Conversations
 @Serializable internal object EnginePage
+@Serializable internal object SharePreview
+@Serializable internal data class PreferencesPage(val destination: ShellPage)
 
 private fun Mode.label(strings: L10n) = when (this) {
     Mode.SYSTEM -> strings.commonFollowSystem
@@ -69,9 +114,36 @@ private fun Mode.label(strings: L10n) = when (this) {
 
 // A preview may survive recreation, but must never overwrite Pocket's settings.
 internal class ShellModel(app: Application, private val saved: SavedStateHandle) : AndroidViewModel(app) {
-    private val prefs = AppearancePrefs(FlutterSharedPrefsStore(app))
-    private val load = MutableStateFlow<Result<AppearanceSnapshot>?>(null)
-    val appearance = load.asStateFlow()
+    val inbox = ShellInbox()
+
+    fun receive(source: Intent) {
+        val app = getApplication<Application>()
+        if (app is StandaloneChatHost) inbox.receive(app, source, viewModelScope)
+    }
+    val device = (app as? StandaloneChatHost)?.deviceSettings
+    val launcherIcons = (app as? StandaloneChatHost)?.launcherIcons
+    private val store = FlutterSharedPrefsStore(app)
+    val updates = PocketUpdates(app, store, viewModelScope)
+    private val prefs = AppearancePrefs(store)
+    private val choices = ShellPreferences(store, device)
+    private val themes by lazy { LocalThemeLibrary(getApplication<Application>().filesDir) }
+
+    private fun snapshot(publishColor: Boolean = false): ShellConfiguration {
+        var appearance = prefs.snapshot()
+        val pack = themes.selected(appearance.themePackId)
+        val accent = shellAccent(getApplication<Application>(), appearance, pack)
+        if (publishColor) {
+            // Only a committed appearance change updates the notification accent.
+            val color = accent.seed.toArgb().toLong() and 0xffffffffL
+            if (color != appearance.notifyColor) {
+                check(prefs.setNotifyColor(color))
+                appearance = appearance.copy(notifyColor = color)
+            }
+        }
+        return ShellConfiguration(appearance, choices.read(), accent, pack)
+    }
+    private val load = MutableStateFlow<Result<ShellConfiguration>?>(null)
+    val configuration = load.asStateFlow()
     val overrideMode = saved.getStateFlow<String?>("preview", null)
 
     private val writing = MutableStateFlow(false)
@@ -79,15 +151,33 @@ internal class ShellModel(app: Application, private val saved: SavedStateHandle)
     val saving = writing.asStateFlow()
     val saveFailed = failed.asStateFlow()
 
+    // Clear the previous process's request and turn notifications on a fresh launch even if
+    // the user stays on Home or sign-in fails. Rotation retains this Activity's ViewModel.
+    val sessionPublisher = if (app is StandaloneChatHost) {
+        ShellNotificationPublisher(app).also { it.clear() }
+    } else null
+
     init { reload() }
 
-    fun save(write: AppearancePrefs.() -> Boolean) {
+    fun installedThemes() = themes.installed()
+
+    fun importTheme(uri: Uri) = save {
+        require(uri.scheme == "content")
+        val stream = checkNotNull(getApplication<Application>().contentResolver.openInputStream(uri))
+        setThemePack(stream.use(themes::install))
+    }
+
+    fun save(write: AppearancePrefs.() -> Boolean) = persist(publishColor = true) { prefs.write() }
+
+    fun change(write: ShellPreferences.() -> Boolean) = persist { choices.write() }
+
+    private fun persist(publishColor: Boolean = false, write: () -> Boolean) {
         if (getApplication<Application>() !is StandaloneChatHost || !writing.compareAndSet(false, true)) return
         failed.value = false
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                check(prefs.write())
-                load.value = Result.success(prefs.snapshot())
+                check(write())
+                load.value = Result.success(snapshot(publishColor))
             } catch (_: Exception) {
                 failed.value = true
             } finally {
@@ -99,20 +189,23 @@ internal class ShellModel(app: Application, private val saved: SavedStateHandle)
     fun reload() {
         load.value = null
         viewModelScope.launch(Dispatchers.IO) {
-            load.value = runCatching { prefs.snapshot() }
+            load.value = runCatching { snapshot() }
         }
     }
 
     fun preview(mode: Mode) {
         saved["preview"] = mode.wireValue
     }
+
+    override fun onCleared() = updates.cancel()
 }
 
 @Composable
-private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel = viewModel()) {
-    val result by model.appearance.collectAsStateWithLifecycle()
+private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
+    val result by model.configuration.collectAsStateWithLifecycle()
     val overrideMode by model.overrideMode.collectAsStateWithLifecycle()
-    val settings = result?.getOrNull()
+    val config = result?.getOrNull()
+    val settings = config?.appearance
     val locales = LocalConfiguration.current.locales
     val strings = L10n.of(L10nLocale.resolve(settings?.language?.wireValue, List(locales.size()) { locales[it].language }))
     val systemDark = isSystemInDarkTheme()
@@ -134,18 +227,17 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel = viewMod
         return
     }
     val mode = overrideMode?.let { Mode.parse(it) } ?: settings.themeMode
-    val dark = mode == Mode.DARK || (mode == Mode.SYSTEM && systemDark)
-    val accent = remember(settings) {
-        if (settings.accentSource == AccentSourcePreference.CUSTOM) {
-            DshAccent.derive(settings.accentCustomColor.toInt())
-        } else {
-            DshAccent.preset(settings.accentPresetId)
-        }
+    val options = config.options
+    LaunchedEffect(model.device, options.alerts.liveEnabled) {
+        model.device?.liveEnabled(options.alerts.liveEnabled)
     }
+    val dark = mode == Mode.DARK || (mode == Mode.SYSTEM && systemDark)
+    val pack = config.pack
     DshTheme(
         darkTheme = dark,
-        accent = accent,
-        themePack = ThemePack.builtInById(settings.themePackId),
+        blurEnabled = options.blur,
+        accent = config.accent,
+        themePack = pack,
         fontConfig = FontConfig(
             UiFontChoice.fromPref(settings.uiFont.wireValue),
             MonoFontChoice.fromPref(settings.monoFont.wireValue),
@@ -153,72 +245,234 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel = viewMod
     ) {
         val nav = rememberNavController()
         val standalone = model.getApplication<Application>() is StandaloneChatHost
-        NavHost(navController = nav, startDestination = Home) {
-            composable<Home> {
-                DshSettingsScaffold(title = strings.commonSettings) {
-                    item {
-                        DshSettingsSection {
-                            DshSettingsValueRow(
-                                title = strings.shellThemeMode,
-                                value = mode.label(strings),
-                                modifier = Modifier.testTag("theme-mode"),
-                                onClick = { nav.navigate(Appearance) { launchSingleTop = true } },
-                            )
-                            if (engine != null) DshSettingsRow(
-                                title = strings.phoneEngineTitle, modifier = Modifier.testTag("open-engine"),
-                                onClick = { nav.navigate(EnginePage) { launchSingleTop = true } },
-                            )
-                            if (standalone) DshSettingsRow(
-                                title = strings.shellChatList,
-                                modifier = Modifier.testTag("open-chats"),
-                                onClick = { nav.navigate(Conversations) { launchSingleTop = true } },
-                            )
-                        }
-                    }
-                    if (standalone) item {
-                        DshSettingsSection(title = strings.hubSettingsAppearance) {
-                            AppearanceChoices(model, settings, strings)
-                        }
-                    }
+        if (standalone) ShellRefreshRate(options.refresh)
+        if (standalone) LaunchedEffect(strings) {
+            ShellShortcuts.prepare(model.getApplication<Application>(), strings)
+        }
+        fun showChat() {
+            if (nav.currentDestination?.hasRoute<Conversations>() == true) return
+            if (!nav.popBackStack<Conversations>(inclusive = false)) {
+                nav.navigate(Conversations) { launchSingleTop = true }
+            }
+        }
+        val managed = standalone && engine is ManagedEngineHost
+        fun openPage(page: ShellPage) {
+            when {
+                page == ShellPage.Theme -> nav.navigate(Appearance) { launchSingleTop = true }
+                page == ShellPage.Appearance || page == ShellPage.Settings ->
+                    nav.navigate(Home) { launchSingleTop = true }
+                page == ShellPage.Engine && engine != null -> nav.navigate(EnginePage) { launchSingleTop = true }
+                page == ShellPage.SharedLinks -> model.inbox.offer(ShellEntry.Share())
+                page in devicePages -> nav.navigate(PreferencesPage(page)) { launchSingleTop = true }
+                else -> {
+                    model.inbox.offer(ShellEntry.Page(page))
+                    showChat()
                 }
             }
-            composable<EnginePage> {
-                if (engine != null) EngineStatus(engine, strings) { nav.popBackStack() }
-            }
-            composable<Conversations> {
-                if (standalone) NativeConversations(strings, onSettings = { nav.navigate(Appearance) })
-            }
-            composable<Appearance> {
-                DshSettingsScaffold(
-                    title = strings.shellThemeMode,
-                    onNavigateBack = { nav.popBackStack() },
-                    backContentDescription = strings.commonBack,
-                ) {
-                    item {
-                        DshSettingsSection(modifier = Modifier.selectableGroup()) {
-                            Mode.entries.forEach { option ->
-                                val selected = mode == option
-                                DshSettingsRow(
-                                    title = option.label(strings),
-                                    modifier = Modifier.testTag("mode-${option.wireValue}").selectable(
-                                        selected = selected,
-                                        role = Role.RadioButton,
-                                        onClick = { model.preview(option) },
-                                    ),
-                                    trailing = { RadioButton(selected = selected, onClick = null) },
+        }
+        Box {
+            NavHost(navController = nav, startDestination = if (managed) Conversations else Home,
+                enterTransition = { if (options.animations) fadeIn() else EnterTransition.None },
+                exitTransition = { if (options.animations) fadeOut() else ExitTransition.None },
+            ) {
+                composable<Home> {
+                    DshSettingsScaffold(title = strings.commonSettings) {
+                        item {
+                            DshSettingsSection {
+                                DshSettingsValueRow(
+                                    title = strings.shellThemeMode,
+                                    value = mode.label(strings),
+                                    modifier = Modifier.testTag("theme-mode"),
+                                    onClick = { nav.navigate(Appearance) { launchSingleTop = true } },
+                                )
+                                if (engine != null) DshSettingsRow(
+                                    title = strings.phoneEngineTitle, modifier = Modifier.testTag("open-engine"),
+                                    onClick = { nav.navigate(EnginePage) { launchSingleTop = true } },
+                                )
+                                if (standalone) DshSettingsRow(
+                                    title = strings.shellChatList,
+                                    modifier = Modifier.testTag("open-chats"),
+                                    onClick = ::showChat,
+                                )
+                                if (standalone) DshSettingsRow(
+                                    strings.searchSettingsHint, Modifier.testTag("settings-search"),
+                                    onClick = { openPage(ShellPage.Search) },
                                 )
                             }
-                            if (standalone && mode != settings.themeMode) {
-                                DshSettingsRow(title = strings.commonSave, showChevron = false,
-                                    modifier = Modifier.testTag("save-theme-mode"),
-                                    onClick = { model.save { setThemeMode(mode) } })
+                        }
+                        if (standalone) item {
+                            DshSettingsSection(title = strings.hubSettingsAppearance) {
+                                AppearanceChoices(model, settings, pack, strings)
+                                DshSettingsRow(strings.wallpaperTitle, onClick = { openPage(ShellPage.Wallpaper) })
+                                DshSettingsRow(strings.launchScreenTitle, onClick = { openPage(ShellPage.LaunchScreen) })
+                            if (model.launcherIcons != null) DshSettingsRow(strings.pluginsAppIcon,
+                                onClick = { openPage(ShellPage.Launcher) })
                             }
-                            if (model.saveFailed.collectAsStateWithLifecycle().value) {
-                                androidx.compose.material3.Text(strings.commonSaveFailedRetry)
+                        }
+                        if (standalone) item { DeviceSettingsLinks(strings, model.device, options.simple, ::openPage) }
+                    }
+                }
+                composable<PreferencesPage> { entry ->
+                    val destination = entry.toRoute<PreferencesPage>().destination
+                    if (standalone && destination in devicePages) {
+                        DeviceSettingsPage(destination, strings, model, options, engine != null, ::openPage) {
+                            nav.popBackStack()
+                        }
+                    }
+                }
+                composable<SharePreview> { route ->
+                    // The payload never enters the back stack. Process recreation cannot reopen a file or a key.
+                    val request = remember(route) { model.inbox.current }
+                    val share = request?.entry as? ShellEntry.Share
+                    val previous = remember(route) { nav.previousBackStackEntry }
+                    val host = if (previous?.destination?.hasRoute<Conversations>() == true)
+                        viewModel<ChatHostModel>(viewModelStoreOwner = previous) else null
+                    fun close() {
+                        if (nav.currentBackStackEntry !== route) return
+                        if (request != null && share != null) model.inbox.finish(request)
+                        nav.popBackStack()
+                    }
+                    BackHandler { close() }
+                    if (request == null || share == null) {
+                        LaunchedEffect(route) { close() }
+                    } else {
+                        val chat = share.conversation
+                        val carrier = remember(route) { host?.carrier }
+                        val selected = remember(route) { host?.selection }
+                        fun current() = model.inbox.current === request && (carrier == null ||
+                            (host?.owns(carrier) == true && host.selection === selected)) &&
+                            (chat == null || (carrier != null && chat === selected))
+                        val frame = remember(route) { chat?.session?.state?.value }
+                        val profile = remember(route) {
+                            if (host?.managedLocal == true && !host.safeMode)
+                                (model.getApplication<Application>() as? StandaloneChatHost)?.personalization() else null
+                        }
+                        if (!current()) EntryProblem(strings.stateLinkOpenFailed, strings, ::close)
+                        else strings.ShareScreen(
+                            ::close, frame?.items.orEmpty(), frame?.title.orEmpty(), share.link, share.file,
+                            personalization = profile,
+                            current = ::current, onEdit = { text ->
+                                if (current() && nav.currentBackStackEntry === route) {
+                                    if (chat != null) {
+                                        chat.draft = if (chat.draft.isBlank()) text else chat.draft + "\n\n" + text
+                                        chat.importedText = chat.draft
+                                        chat.draftVersion++
+                                        close()
+                                    } else {
+                                        // Use the normal target and draft confirmation for external content.
+                                        request.entry = ShellEntry.Compose(IncomingShare(text, emptyList(), 0))
+                                        request.routed = false
+                                        nav.popBackStack()
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
+                composable<EnginePage> {
+                    if (engine != null) EngineStatus(engine, strings,
+                        onDiagnostics = if (model.device != null) ({ openPage(ShellPage.Diagnostics) }) else null,
+                    ) { nav.popBackStack() }
+                }
+                composable<Conversations> {
+                    if (standalone) CompositionLocalProvider(LocalChatPreferences provides options.chat) {
+                        NativeConversations(
+                            strings, checkNotNull(model.sessionPublisher), model.inbox,
+                            options = options,
+                            onVisualReplies = { value -> model.change { set(SwitchKey.VisualReplies, value) } },
+                            onSimple = { value -> model.change { simple(value) } },
+                            onSetupPage = ::openPage,
+                            onEngine = { openPage(ShellPage.Engine) },
+                            onSettings = {
+                                if (managed) nav.navigate(Home) { launchSingleTop = true }
+                                else nav.navigate(Appearance)
+                            },
+                        )
+                    }
+                }
+                composable<Appearance> {
+                    DshSettingsScaffold(
+                        title = strings.shellThemeMode,
+                        onNavigateBack = { nav.popBackStack() },
+                        backContentDescription = strings.commonBack,
+                    ) {
+                        item {
+                            DshSettingsSection(modifier = Modifier.selectableGroup()) {
+                                Mode.entries.forEach { option ->
+                                    val selected = mode == option
+                                    DshSettingsRow(
+                                        title = option.label(strings),
+                                        modifier = Modifier.testTag("mode-${option.wireValue}").selectable(
+                                            selected = selected,
+                                            role = Role.RadioButton,
+                                            onClick = { model.preview(option) },
+                                        ),
+                                        trailing = { RadioButton(selected = selected, onClick = null) },
+                                    )
+                                }
+                                if (standalone && mode != settings.themeMode) {
+                                    DshSettingsRow(title = strings.commonSave, showChevron = false,
+                                        modifier = Modifier.testTag("save-theme-mode"),
+                                        onClick = { model.save { setThemeMode(mode) } })
+                                }
+                                if (model.saveFailed.collectAsStateWithLifecycle().value) {
+                                    androidx.compose.material3.Text(strings.commonSaveFailedRetry)
+                                }
                             }
                         }
                     }
                 }
+            }
+            if (managed) LaunchScreenOverlay(strings, !options.animations, options.lightweight)
+        }
+        val delivery = model.inbox.current
+        val entry = delivery?.entry
+        if (standalone && delivery != null) {
+            if (entry == ShellEntry.Invalid) {
+                EntryProblem(strings.stateLinkOpenFailed, strings) { model.inbox.finish(delivery) }
+            } else LaunchedEffect(nav, delivery, entry) {
+                if (model.inbox.current !== delivery || delivery.routed || entry == ShellEntry.Loading) return@LaunchedEffect
+                val page = (entry as? ShellEntry.Page)?.page
+                if (options.simple && (entry is ShellEntry.Forum || page == ShellPage.Forum)) {
+                    delivery.entry = ShellEntry.Invalid
+                    return@LaunchedEffect
+                }
+                if (entry is ShellEntry.Forum) {
+                    delivery.routed = true
+                    if (nav.currentDestination?.hasRoute<PreferencesPage>() != true ||
+                        nav.currentBackStackEntry?.toRoute<PreferencesPage>()?.destination != ShellPage.Forum
+                    ) openPage(ShellPage.Forum)
+                    return@LaunchedEffect
+                }
+                if (entry is ShellEntry.Share || page == ShellPage.SharedLinks) {
+                    if (entry !is ShellEntry.Share) delivery.entry = ShellEntry.Share()
+                    delivery.routed = true
+                    nav.navigate(SharePreview) { launchSingleTop = true }
+                    return@LaunchedEffect
+                }
+                if ((page == ShellPage.Diagnostics && model.device == null) ||
+                    (page == ShellPage.Launcher && model.launcherIcons == null)) {
+                    delivery.entry = ShellEntry.Invalid
+                    return@LaunchedEffect
+                }
+                when (page) {
+                    in devicePages -> openPage(checkNotNull(page))
+                    ShellPage.Settings, ShellPage.Appearance -> nav.navigate(Home) { launchSingleTop = true }
+                    ShellPage.Theme -> nav.navigate(Appearance) { launchSingleTop = true }
+                    ShellPage.Engine -> if (engine != null) nav.navigate(EnginePage) { launchSingleTop = true }
+                        else {
+                            delivery.entry = ShellEntry.Invalid
+                            return@LaunchedEffect
+                        }
+                    else -> {
+                        showChat()
+                        if (entry != ShellEntry.Resume) {
+                            delivery.routed = true
+                            return@LaunchedEffect
+                        }
+                    }
+                }
+                model.inbox.finish(delivery)
             }
         }
     }

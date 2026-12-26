@@ -14,7 +14,6 @@ import '../../l10n/l10n.dart';
 import '../../state/engine_settings_state.dart';
 import '../theme/theme.dart';
 import 'field_row.dart';
-import 'native_engine_fields.dart';
 import 'namespace_copy.dart';
 import 'schema_form.dart';
 
@@ -64,40 +63,6 @@ class WebSearchSettingsPage extends ConsumerWidget {
     return EngineFormScaffold(
       title: l10n.engineSearchTitle,
       namespaces: const [messagesNs],
-      nativeGroups: (context, ref, data, settings, editor) {
-        final fields = _ApiSwitch._fields;
-        final enabled = settings.canWrite(webNs) && !fields.any(settings.isSaving);
-        final error = fields.map(settings.errorOf).nonNulls.firstOrNull;
-        final layer = settings.layerOf(fields.first);
-        final api = apiSelected(settings);
-        return [
-          if (switchable(settings))
-            data.group('search-api', '', [
-              data.switchRow(
-                'search-provider',
-                l10n.engineSearchNewApi,
-                error ??
-                    (layer == FieldLayer.locked
-                        ? lockedHint
-                        : layer == FieldLayer.user
-                        ? l10n.engineFieldModified
-                        : ''),
-                api,
-                enabled
-                    ? (on) async {
-                        if (!editor.active ||
-                            !identical(settings, ref.read(engineSettingsProvider).value) ||
-                            api == on) {
-                          return;
-                        }
-                        _ApiSwitch.change(ref, settings, on);
-                      }
-                    : null,
-              ),
-            ]),
-          ...nativeEngineGroups(context, ref, data, settings, editor, [searchFields(api)]),
-        ];
-      },
       builder: (context, settings) {
         final api = apiSelected(settings);
         return schemaFormGroups([

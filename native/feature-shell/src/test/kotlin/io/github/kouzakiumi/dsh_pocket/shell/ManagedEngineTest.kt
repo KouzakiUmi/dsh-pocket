@@ -1,0 +1,210 @@
+package io.github.kouzakiumi.dsh_pocket.shell
+
+import android.app.Application
+import android.os.Looper
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.ChatViewPrefs
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.SecretStore
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
+import io.github.kouzakiumi.dsh_pocket.core.protocol.HttpWsCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
+import io.github.kouzakiumi.dsh_pocket.core.protocol.WorkspaceSnapshot
+import java.io.ByteArrayOutputStream
+import java.nio.file.Files
+import java.time.Instant
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+class ManagedTestActivity : NativeMainActivity()
+class ManagedTestApplication : Application(), StandaloneChatHost {
+    override val launcher = ManagedTestActivity::class.java
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [30], application = ManagedTestApplication::class)
+class ManagedEngineTest {
+    private val app get() = RuntimeEnvironment.getApplication()
+    private val url = "http://127.0.0.1:2323"
+
+    @Test fun localThemeSelectionSurvivesUpgradeAndRejectsDuplicateImports() {
+        val files = Files.createTempDirectory("themes").toFile()
+        try {
+            val library = LocalThemeLibrary(files)
+            val folder = files.resolve("themes/user-paper").apply { check(mkdirs()) }
+            val manifest = folder.resolve("theme.json")
+            manifest.writeText("""{"schema":1,"id":"paper","name":"Personal"}""")
+            val restored = checkNotNull(library.selected("user-paper"))
+            assertEquals(folder.canonicalPath, restored.folderPath)
+            assertEquals("paper", restored.publicId)
+            assertNull(library.selected("user-../paper"))
+            val bytes = ByteArrayOutputStream()
+            ZipOutputStream(bytes).use {
+                it.putNextEntry(ZipEntry("wrapped/theme.json"))
+                it.write("""{"schema":1,"id":"other","name":"Other"}""".toByteArray())
+            }
+            val archive = bytes.toByteArray()
+            assertEquals("user-other", library.install(archive.inputStream()))
+            assertTrue(runCatching { library.install(archive.inputStream()) }.isFailure)
+            manifest.writeText("{}")
+            assertNull(library.selected("user-paper"))
+            assertEquals("user-other", library.installed().single().id)
+            assertEquals("paper", library.selected("paper")?.id)
+        } finally {
+            files.deleteRecursively()
+        }
+    }
+
+    @Test fun interruptedTransferDoesNotRetireTheOldLoginOrAcceptItsLateCallback() {
+        val model = ChatHostModel(app)
+        val releases = AtomicInteger()
+        fun login(current: Boolean = true): ChatConnection {
+            val desktop = HttpWsCarrier("http://127.0.0.1:1/")
+            return ChatConnection.forwarded(RemoteProfile("computer", "same"), 0, 0, "",
+                MutableStateFlow(false), { current }, { releases.incrementAndGet() },
+                hasDsh = false, agents = { desktop })
+        }
+        fun settled(count: Int) {
+            val main = shadowOf(Looper.getMainLooper())
+            val limit = System.nanoTime() + 5_000_000_000L
+            while ((model.connecting || releases.get() != count) && System.nanoTime() < limit) {
+                main.idle()
+                Thread.sleep(5)
+            }
+            assertFalse(model.connecting)
+            assertEquals(count, releases.get())
+        }
+        assertFalse(model.connectRemote(null) { error("no active login screen") })
+        model.foreground(true)
+        assertTrue(model.connectRemote(null) { login() })
+        settled(0)
+        val original = checkNotNull(model.carrier)
+        val firstId = model.loginIdentity
+        model.foreground(false)
+        assertTrue(model.agentOnly)
+        assertNull(model.localOrigin)
+        assertFalse(model.connectRemote(null) { error("stale caller") })
+        assertTrue(model.connectRemote(original) { login(current = false) })
+        settled(1)
+        assertTrue(model.loginFailed)
+        assertSame(original, model.carrier)
+        assertEquals(firstId, model.loginIdentity)
+        assertTrue(model.connectRemote(original) { login() })
+        settled(2)
+        assertFalse(model.loginFailed)
+        assertNotSame(original, model.carrier)
+        assertNotEquals(firstId, model.loginIdentity)
+        assertFalse(model.connectRemote(original) { error("late completion") })
+        model.disconnect()
+        settled(3)
+        assertFalse(model.connected)
+    }
+
+    @Test fun remoteProfilesWithTheSameDeviceIdAreSeparatedByKind(): Unit = runBlocking {
+        val store = FlutterSharedPrefsStore(app)
+        for (kind in listOf("ssh", "relay", "computer")) {
+            assertTrue(ChatViewPrefs(store, kind, "one").saveWorkspace(WorkspacePrefs(selected = kind)))
+        }
+        assertTrue(ChatViewPrefs(store, "computer", "one").saveSelection("before-upgrade"))
+        for (kind in listOf("ssh", "relay", "computer")) {
+            val view = ChatViewPersistence.remote(store, this, RemoteProfile(kind, "one"))
+            assertEquals("$kind:one", view.hostId)
+            assertEquals(kind, view.state.prefs.selected)
+            val rows = listOf(SessionSummary("before-upgrade", Instant.EPOCH, running = false, blank = false, agentAvailable = true))
+            assertEquals(if (kind == "computer") "before-upgrade" else null,
+                view.state.takeRestore(rows, WorkspaceSnapshot(emptyList(), emptyList(), emptySet())))
+        }
+    }
+
+    @Test fun providerWritesStayInsideTheCurrentDeviceLogin(): Unit = runBlocking {
+        val records = mutableMapOf("ssh_secret" to "unrelated")
+        val backing = object : SecretStore {
+            override suspend fun contains(key: String) = key in records
+            override suspend fun read(key: String) = records[key]
+            override suspend fun readAll() = records.toMap()
+            override suspend fun write(key: String, value: String) { records[key] = value }
+            override suspend fun delete(key: String) { records.remove(key) }
+            override suspend fun deleteAll() = records.clear()
+        }
+        var live = true
+        val editor = ManagedProviderStore(backing) { live }
+        editor.write("provider_key_route", "new")
+        assertTrue(runCatching { editor.read("provider_key_route") }.isFailure)
+        assertTrue(runCatching { editor.readAll() }.isFailure)
+        assertTrue(runCatching { editor.deleteAll() }.isFailure)
+        assertTrue(runCatching { editor.delete("ssh_secret") }.isFailure)
+        live = false
+        assertTrue(runCatching { editor.delete("provider_key_route") }.isFailure)
+        assertTrue(runCatching { editor.write("deepseek_api_key", "late") }.isFailure)
+        assertEquals(mapOf("ssh_secret" to "unrelated", "provider_key_route" to "new"), records)
+    }
+
+    @Test fun rejectCredentialsInUrlsAndNonCanonicalLocalAddresses() {
+        for (invalid in listOf(
+            "2323", "http://127.0.0.1:+2323", "http://127.0.0.1:02323", "http://127.0.0.1:0",
+            "http://127.0.0.1:65536", "http://localhost:2323", "$url@other", "$url/?token=test",
+            "$url/extra", "https://127.0.0.1:2323/", "http://user@127.0.0.1:2323",
+        )) {
+            assertThrows(IllegalArgumentException::class.java) { ManagedEngineRun(invalid, "test") { true } }
+        }
+        assertThrows(IllegalArgumentException::class.java) { ManagedEngineRun(url, " ") { true } }
+        assertEquals("ManagedEngineRun", ManagedEngineRun("$url/", "secret") { true }.toString())
+    }
+
+    @Test fun replacementEvenOnTheSamePortRejectsTheLoginAndNoStaleRetryIsSent(): Unit = runBlocking {
+        var generation = 1
+        val first = ManagedEngineRun(url, "secret") { generation == 1 }
+        var exchanges = 0
+        suspend fun exchange(port: Int, token: String): String {
+            assertEquals(2323, port)
+            assertEquals("secret", token)
+            exchanges++
+            generation = 2
+            return "cookie"
+        }
+        repeat(2) {
+            assertTrue(runCatching { first.signIn(::exchange) }.exceptionOrNull() is IllegalStateException)
+        }
+        assertEquals(1, exchanges)
+        assertEquals("cookie", ManagedEngineRun(url, "secret") { generation == 2 }.signIn(::exchange))
+        assertEquals(2, exchanges)
+    }
+
+    @Test fun appOwnedEngineLoadsTheLegacyLocalViewWithoutAskingAHostToIdentifyItself(): Unit = runBlocking {
+        val store = FlutterSharedPrefsStore(app)
+        val prefs = ChatViewPrefs(store, "local", "local")
+        assertTrue(prefs.saveWorkspace(WorkspacePrefs(selected = "w")))
+        assertTrue(store.putString("last_session_id", "before-upgrade"))
+        val carrier = HttpWsCarrier(url)
+        carrier.close() // No network call can supply the view identity.
+        var current = true
+        val run = ManagedEngineRun(url, "secret") { current }
+        val view = ChatViewPersistence.load(store, carrier, this, run)
+        assertEquals("local:local", view.hostId)
+        assertEquals("w", view.state.prefs.selected)
+        val rows = listOf(SessionSummary("before-upgrade", Instant.EPOCH, running = false, blank = false, agentAvailable = true))
+        assertEquals("before-upgrade", view.state.takeRestore(rows, WorkspaceSnapshot(emptyList(), emptyList(), emptySet())))
+        current = false
+        assertTrue(runCatching { ChatViewPersistence.load(store, carrier, this, run) }.isFailure)
+        assertNull(ChatViewPersistence.load(store, carrier, this).hostId)
+        assertEquals("before-upgrade", prefs.loadSelection())
+    }
+
+    @Test fun ticketsCanOnlyBeDeliveredToTheActualLauncher() {
+        val target = ShellShortcut.Recent("local:local", "id")
+        val forward = checkNotNull(ShellShortcuts.handoff(app, ShellShortcuts.entry(app, target)))
+        assertEquals(ManagedTestActivity::class.java.name, forward.component?.className)
+        assertNull(ShellShortcuts.take(forward))
+        assertEquals(target, ShellShortcuts.take(forward, app.nativeLauncher()))
+        assertNull(ShellShortcuts.take(forward, app.nativeLauncher()))
+    }
+}

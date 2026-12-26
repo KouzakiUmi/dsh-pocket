@@ -2,7 +2,6 @@
 // Never connects to or deletes a user's sessions.
 import 'dart:async';
 
-import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/drawer_view_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
@@ -24,7 +23,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../drawer/support.dart';
 import '../shell/golden_harness.dart';
-import '../shell/native_action_harness.dart';
 import '../workspace/support.dart';
 import 'read_list_refresh_test.dart' show SwitchConnection, switchConnectionProvider;
 
@@ -83,7 +81,6 @@ Future<({DrawerHost host, HostConnection connection, ProviderContainer container
   WidgetTester tester, {
   _DeletionBackend? backend,
   bool showChat = false,
-  bool android = false,
 }) async {
   SharedPreferences.setMockInitialValues({});
   final host = _host('A');
@@ -97,7 +94,6 @@ Future<({DrawerHost host, HostConnection connection, ProviderContainer container
       brightness: Brightness.light,
       home: HomeShell(chatBuilder: showChat ? null : (_) => const SizedBox.expand(), initiallyOpen: true),
       overrides: [
-        if (android) operatingSystemProvider.overrideWithValue('android'),
         ...workspaceOverrides(host, current: 's1', prefs: const WorkspacePrefs(loaded: true)).skip(1),
         switchConnectionProvider.overrideWith(() => SwitchConnection(connection)),
         activeConnectionProvider.overrideWith((ref) => ref.watch(switchConnectionProvider)),
@@ -146,63 +142,17 @@ Future<HostConnection> _switchToB(WidgetTester tester, ProviderContainer contain
 }
 
 void main() {
-  testWidgets('Android blocks disabled and stale menu taps, and waits for acknowledgement', (tester) async {
-    final native = NativeActionHarness(tester);
-    final backend = _DeletionBackend()
-      ..supportReply = Completer<bool>()
-      ..firstDeleteReply = Completer<void>();
-    final fixture = await _start(tester, backend: backend, android: true);
-    final search = find.byType(SessionSearchBar);
-    final before = tester.getRect(search);
-    final listIndex = native.listIndexOfTitle('A first');
-    expect(listIndex, greaterThanOrEqualTo(0));
-    await native.longPressList(listIndex);
-    await _settle(tester);
-    final index = native.rows().length - 1;
-    final revision = native.panel['revision'] as int;
-    expect(native.rows().last['enabled'], isFalse);
-    await native.pick(index);
-    await _settle(tester);
-    expect(_confirmation, findsNothing);
-    backend.supportReply!.complete(true);
-    await _settle(tester);
-    expect(native.rows().last['enabled'], isTrue);
-    await native.pick(index, revision: revision);
-    await _settle(tester);
-    expect(_confirmation, findsNothing);
-    await native.pick(index);
-    await _settle(tester);
-    expect(_confirmation, findsOneWidget);
-    expect(native.panel['title'], contains('A first'));
-    expect(native.rows().last['danger'], isTrue);
-    expect(backend.calls, isEmpty);
-    await native.pick(1);
-    await native.pick(1);
-    await _settle(tester);
-    expect(native.panel['busy'], isTrue);
-    expect(native.panel['groups'], isEmpty);
-    expect(backend.calls.map((call) => call.id), ['s1']);
-    expect(native.listIndexOfTitle('A first'), greaterThanOrEqualTo(0));
-    backend.firstDeleteReply!.complete();
-    await _settle(tester);
-    expect(find.text('已永久删除 1 个对话'), findsOneWidget);
-    expect(tester.getRect(search), before);
-    expect(native.listIndexOfTitle('A first'), -1);
-    expect(fixture.host.argsOf('workspace/archiveSession'), isEmpty);
-  });
-
-  testWidgets('Android bulk delete remains cancelled across host changes', (tester) async {
-    final native = NativeActionHarness(tester);
-    final fixture = await _start(tester, android: true);
+  testWidgets('bulk deletion can be cancelled and a host switch retires the next confirmation', (tester) async {
+    final fixture = await _start(tester);
     await _bulkConfirmation(tester, fixture.container);
-    expect(native.rows().last['enabled'], isTrue);
-    await native.pick(0);
+    expect(tester.widget<FilledButton>(_confirm).onPressed, isNotNull);
+    await tester.tap(find.descendant(of: _confirmation, matching: find.text('取消')));
     await _settle(tester);
     expect(fixture.backend.calls, isEmpty);
     await _bulkConfirmation(tester, fixture.container);
-    final revision = native.panel['revision'] as int;
+    final staleConfirm = tester.widget<FilledButton>(_confirm).onPressed!;
     await _switchToB(tester, fixture.container, fixture.backend);
-    await native.pick(1, revision: revision);
+    staleConfirm();
     await _settle(tester);
     expect(fixture.backend.calls, isEmpty);
   });

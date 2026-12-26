@@ -50,6 +50,22 @@ class ParserTest(unittest.TestCase):
 
 
 class GenerateTest(unittest.TestCase):
+    def test_android_system_labels_use_the_same_catalogs_and_escape_xml(self):
+        from xml.etree import ElementTree
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            write_arbs(root, {"commonNewChat": "新对话"}, en={"commonNewChat": "Chat & <compose>"})
+            g.android_labels(root, root / "res")
+            labels = list((root / "res").glob("values*/shell_labels.xml"))
+            self.assertEqual(len(g.LOCALES), len(labels))
+            for item in labels:
+                label = ElementTree.parse(item).find("string")
+                self.assertEqual("shell_tile_new_chat", label.get("name"))
+                self.assertEqual('"Chat & <compose>"' if item.parent.name == "values" else '"新对话"', label.text)
+            write_arbs(root, {"commonNewChat": "Chat {id}"})
+            with self.assertRaises(g.L10nError):
+                g.android_labels(root, root / "res")
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)

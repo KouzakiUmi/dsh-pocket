@@ -1,5 +1,6 @@
 import 'package:dsh_app/state/drawer_view_state.dart';
 import 'package:dsh_app/state/session_attention_state.dart';
+import 'package:dsh_app/state/session_created_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/workspaces_state.dart';
 import 'package:dsh_app/ui/common/expand_reveal.dart';
@@ -37,6 +38,16 @@ class _Session extends SessionSummary {
   }
 }
 
+class _Created extends SessionCreatedController {
+  final List<List<String>> ensured = [];
+
+  @override
+  Map<String, DateTime> build() => const {};
+
+  @override
+  void ensure(Iterable<String> ids) => ensured.add(ids.toList());
+}
+
 class _Workspaces extends WorkspacesController {
   @override
   WorkspacesState build() => const WorkspacesState(status: WorkspacesStatus.ready);
@@ -49,6 +60,8 @@ Future<ProviderContainer> _pump(
   List<SessionSummary> sessions, {
   DrawerView view = const DrawerView(loaded: true),
   _Workspaces? workspaces,
+  _Created? created,
+  Widget leading = const SizedBox(height: 44),
   Set<String> unread = const {},
   ValueChanged<String>? onOpen,
   ValueChanged<SessionSummary>? onLongPress,
@@ -62,6 +75,7 @@ Future<ProviderContainer> _pump(
         drawerScopeProvider.overrideWithValue(DrawerScope(sessions: sessions, bots: const [], scoped: false)),
         workspacesProvider.overrideWith(() => workspaces ?? _Workspaces()),
         currentSessionProvider.overrideWith(() => FakeCurrentSession(null)),
+        if (created != null) sessionCreatedProvider.overrideWith(() => created),
         pendingInteractionsProvider.overrideWith(() => FixedPending(const {})),
         unreadSessionIdsProvider.overrideWithValue(unread),
       ],
@@ -81,7 +95,7 @@ Future<ProviderContainer> _pump(
                     if (!ref.watch(drawerViewProvider).loaded) return const SizedBox.shrink();
                     return DrawerConversationList(
                       now: sampleNow,
-                      leading: const SizedBox(height: 44),
+                      leading: leading,
                       onOpen: onOpen ?? (_) {},
                       onLongPress: onLongPress ?? (_) {},
                     );
@@ -104,6 +118,21 @@ Finder get _scrollable => find.descendant(of: find.byType(DrawerConversationList
 Finder _tile(String id) => find.byKey(ValueKey('session-$id'));
 
 void main() {
+  testWidgets('created sort requests timestamps and keeps a custom leading row', (tester) async {
+    final created = _Created();
+    await _pump(
+      tester,
+      [_Session(1), _Session(2)],
+      view: const DrawerView(loaded: true, sort: DrawerSort.created),
+      created: created,
+      leading: const Text('CUSTOM-FLUTTER-LEADING'),
+    );
+    expect(find.byType(ListView), findsOneWidget);
+    expect(find.text('CUSTOM-FLUTTER-LEADING'), findsOneWidget);
+    expect(find.byType(SessionTile), findsNWidgets(2));
+    expect({for (final list in created.ensured) ...list}, {'s1', 's2'});
+  });
+
   testWidgets('1347 conversations only prepare nearby titles, including after selection changes', (tester) async {
     final sessions = List.generate(1347, _Session.new);
     final container = await _pump(tester, sessions);

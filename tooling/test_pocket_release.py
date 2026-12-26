@@ -74,7 +74,10 @@ class PocketReleaseTests(unittest.TestCase):
                         'bytes': len(backend), 'sha256': hashlib.sha256(backend).hexdigest()}}})
                 new.writestr(release.AGENT_HOST + name, content)
             for path in old.namelist():
+                if path.endswith(('/libapp.so', '/libflutter.so')):
+                    continue
                 data = old.read(path)
+                path = path.replace('assets/flutter_assets/assets/', 'assets/')
                 if path == release.MANIFEST:
                     manifest = json.loads(data)
                     manifest.update(dshVersion='0.3.0-rc.4', runtimeVersion='r29-dsh0.3.0-rc.4-node26.15.0-test',

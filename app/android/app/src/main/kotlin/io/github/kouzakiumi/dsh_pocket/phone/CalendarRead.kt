@@ -72,7 +72,7 @@ private fun calendarTime(millis: Long, allDay: Boolean, zone: ZoneId): String =
     else Instant.ofEpochMilli(millis).atZone(zone).toOffsetDateTime().toString()
 
 private fun calendarPermissionRequired() = SysResult(false,
-    "CALENDAR_PERMISSION_REQUIRED：在小屋 → 系统数字助理 → 允许读取日历，或从 Android 应用权限授予日历访问。") // l10n:keep agent tool result
+    "CALENDAR_PERMISSION_REQUIRED：请在 Android 设置 → 应用 → DSH Pocket → 权限中允许访问日历，再试一次。") // l10n:keep agent tool result
 
 private fun calendarUnavailable() = SysResult(false,
     "CALENDAR_UNAVAILABLE：没有可读取的 Android 日历提供程序。") // l10n:keep agent tool result

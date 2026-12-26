@@ -20,7 +20,7 @@ class MediaVideoUniqueTest {
         try {
             fun save(source: File) = workers.submit(Callable {
                 start.await()
-                MediaPlugin.writeUnique(album, "same.mp4") { output -> source.inputStream().use { it.copyTo(output) } }
+                MediaFiles.writeUnique(album, "same.mp4") { output -> source.inputStream().use { it.copyTo(output) } }
             })
             val a = save(first)
             val b = save(second)
@@ -44,7 +44,7 @@ class MediaVideoUniqueTest {
     @Test fun failedStreamDeletesOnlyItsOwnedPartialFile() = withDirectory { dir ->
         val original = File(dir, "same.mp4").apply { writeText("keep") }
         val error = runCatching {
-            MediaPlugin.writeUnique(dir, "same.mp4") { output ->
+            MediaFiles.writeUnique(dir, "same.mp4") { output ->
                 output.write(byteArrayOf(1, 2, 3))
                 throw IOException("interrupted source")
             }
@@ -52,7 +52,7 @@ class MediaVideoUniqueTest {
         assertTrue(error is IOException)
         assertEquals("keep", original.readText())
         assertEquals(listOf("same.mp4"), dir.list()!!.toList())
-        val retried = MediaPlugin.writeUnique(dir, "same.mp4") { it.write(4) }
+        val retried = MediaFiles.writeUnique(dir, "same.mp4") { it.write(4) }
         assertEquals("same (2).mp4", retried.name)
         assertArrayEquals(byteArrayOf(4), retried.readBytes())
     }

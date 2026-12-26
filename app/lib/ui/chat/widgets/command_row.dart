@@ -6,7 +6,6 @@ import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../slash_palette.dart' show slashIconFor;
 import 'command_result_text.dart';
-import 'native_process_row.dart';
 import 'stream_row.dart';
 
 /// 斜杠指令的执行记录:指令图标 + 等宽的 `/compact`,下面是 DSH 返回的结果文字。
@@ -36,23 +35,6 @@ class CommandRow extends StatelessWidget {
         ? (notice.success ? l10n.commonCompleted : l10n.chatCommandFailed)
         : commandResultCopy(notice) ?? text;
 
-    if (nativeProcessRows(context)) {
-      final action = compact?.action;
-      return NativeProcessRow(
-        kind: 'command',
-        label: notice.line,
-        icon: slashIconFor(notice.name),
-        iconFill: tileBg,
-        iconColor: tileFg,
-        muted: failed ? dsh.danger : dsh.textTertiary,
-        busy: !notice.done,
-        result: result,
-        statusIcon: failed ? AppIcons.close : null,
-        statusColor: dsh.danger,
-        semantics: [notice.line, if (!notice.done) l10n.commonInProgress, if (failed) l10n.chatCommandFailed].join(' '),
-        action: action == null ? null : (label: action.label, onPressed: action.invoke),
-      );
-    }
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(

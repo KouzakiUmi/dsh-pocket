@@ -4,6 +4,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -11,6 +12,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
@@ -31,9 +33,8 @@ import okio.ByteString
  * redirects, no `Origin`, authority-bound `Host`, validated cookie, loopback
  * ping suppression, and the `/api/remote.mux` frame vocabulary.
  *
- * Unary calls intentionally accept JSON envelopes only. Multipart/binary unary
- * results remain on the legacy Dart path until the protocol module defines a
- * typed binary attachment contract.
+ * Workspace byte windows and Office previews accept a bounded multipart
+ * attachment in addition to JSON. Other endpoints keep their JSON contract.
  */
 class HttpWsCarrier(
     baseUrl: String,
@@ -52,7 +53,7 @@ class HttpWsCarrier(
     private val links = ConcurrentHashMap.newKeySet<OkHttpMuxLink>()
 
     private val client = OkHttpClient.Builder()
-        .apply { if (directLoopback) proxy(java.net.Proxy.NO_PROXY) }
+        .apply { if (host.loopback) proxy(java.net.Proxy.NO_PROXY) }
         .retryOnConnectionFailure(false)
         .followRedirects(false)
         .followSslRedirects(false)
@@ -323,12 +324,47 @@ internal class HttpUnary(
         val rpcId = newRpcId()
         // A 503 Retry-After response must never replay a write.
         val bytes = DshWire.rpcRequest(rpcId, endpoint, args).toString().encodeToByteArray()
-        val request = host.request("api/$endpoint", credential).post(object : RequestBody() {
-            override fun contentType() = DshWire.JSON
-            override fun contentLength() = bytes.size.toLong()
-            override fun isOneShot() = true
-            override fun writeTo(sink: BufferedSink) { sink.write(bytes) }
-        }).build()
+        val request = host.request("api/$endpoint", credential).post(oneShot(bytes, DshWire.JSON)).build()
+        return exchange(request, endpoint, timeout, enqueue) { readRpcResponse(it, rpcId, endpoint) }
+    }
+
+    /** Share the authenticated mount, cookie, dispatch fence and cancellation with normal RPCs. */
+    suspend fun upload(
+        sessionId: String,
+        name: String,
+        bytes: ByteArray,
+        enqueue: (Call, Callback) -> Unit,
+    ): DshRpcResult {
+        val endpoint = "session/uploadFileBinary"
+        val base = host.request("api/$endpoint", credential).build()
+        val url = base.url.newBuilder().addQueryParameter("sessionId", sessionId)
+            .addQueryParameter("name", name).build()
+        val request = base.newBuilder().url(url)
+            .post(oneShot(bytes, "application/octet-stream".toMediaType())).build()
+        return exchange(request, endpoint, 10.minutes, enqueue) { response ->
+            response.use {
+                if (it.code != 200) throw DshHttpException(it.code, httpRpcStatusMessage(it.code, endpoint))
+                val body = it.body ?: throw DshProtocolException("Missing upload response")
+                if (body.source().request(64L * 1024L + 1L)) throw DshProtocolException("Upload response too large")
+                DshWire.decodeUploadResponse(body.string())
+            }
+        }
+    }
+
+    private fun oneShot(bytes: ByteArray, type: okhttp3.MediaType) = object : RequestBody() {
+        override fun contentType() = type
+        override fun contentLength() = bytes.size.toLong()
+        override fun isOneShot() = true
+        override fun writeTo(sink: BufferedSink) { sink.write(bytes) }
+    }
+
+    private suspend fun exchange(
+        request: Request,
+        endpoint: String,
+        timeout: Duration?,
+        enqueue: (Call, Callback) -> Unit,
+        decode: (Response) -> DshRpcResult,
+    ): DshRpcResult {
         return withOptionalTimeout(timeout, endpoint) {
             suspendCancellableCoroutine<DshRpcResult> { continuation ->
                 val call = try {
@@ -350,7 +386,7 @@ internal class HttpUnary(
                         }
 
                         override fun onResponse(call: Call, response: Response) {
-                            val result = runCatching { readRpcResponse(response, rpcId, endpoint) }
+                            val result = runCatching { decode(response) }
                             continuation.resumeWith(result)
                         }
                     })
@@ -369,6 +405,7 @@ internal class HttpUnary(
 
     private fun readRpcResponse(response: Response, rpcId: String, endpoint: String): DshRpcResult =
         response.use {
+            if (isWorkspaceFileEndpoint(endpoint)) return@use readWorkspaceFileResponse(it, rpcId, endpoint)
             val body = it.body?.string().orEmpty()
             if (it.code != 200) {
                 throw DshHttpException(it.code, httpRpcStatusMessage(it.code, endpoint), body)

@@ -4,17 +4,13 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../theme/native_card_theme.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
-import '../../state/android_features.dart';
 import '../../state/quick_panel_state.dart';
 import '../common/app_sheet.dart';
 import '../common/list_page_row.dart';
-import '../common/native_panel_host.dart';
 import '../common/sheet_title_bar.dart';
 import '../shell/drawer/drawer_destination.dart';
 import '../shell/quick_panel.dart';
@@ -57,95 +53,9 @@ class _QuickPanelItemsSheetState extends ConsumerState<QuickPanelItemsSheet> {
     _save();
   }
 
-  int _viewEpoch = 1;
-  int _revision = 0;
-  bool _current = true;
-
-  void _newAttempt() {
-    _viewEpoch++;
-    _revision = 0;
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final current = ModalRoute.isCurrentOf(context) != false;
-    // Discard any unconfirmed native drag or tap while the sheet was covered.
-    if (!_current && current) _newAttempt();
-    _current = current;
-  }
-
-  Future<void> _handleAction(MethodCall call) async {
-    if (!mounted) return;
-    final route = ModalRoute.of(context);
-    if (route == null || !route.isActive || !route.isCurrent) return;
-    final args = call.arguments;
-    if (args is! Map || args['viewEpoch'] is! int || args['viewEpoch'] != _viewEpoch) return;
-    final id = args['id'];
-    if (id is! String) return;
-    final item = DrawerDestination.values.asNameMap()[id];
-    if (item == null) return;
-    if (call.method == 'dragStart') {
-      Feel.press();
-      return;
-    }
-    final seq = args['seq'];
-    if (seq is! int || seq != _revision + 1) return;
-    switch (call.method) {
-      case 'toggle':
-        final checked = args['checked'];
-        if (checked is! bool) return;
-        if (_ticked.contains(item) == checked) {
-          // Acknowledge an idempotent action without rewriting preferences.
-          setState(() => _revision = seq);
-          return;
-        }
-        _revision = seq;
-        Feel.tap();
-        _toggle(item);
-      case 'move':
-        final to = args['to'];
-        if (to is! int || to < 0 || to >= _rows.length) return;
-        _revision = seq;
-        _move(_rows.indexOf(item), to);
-    }
-  }
-
-  Widget _nativeList(BuildContext context) {
-    final l10n = context.l10n;
-    final colors = Theme.of(context).colorScheme;
-    return NativePanelHost(
-      viewType: 'dsh/native/quick_panel_items',
-      initialHeight: DrawerDestination.values.length * 52.0 + 12,
-      autoResize: true,
-      eagerGestures: true,
-      errorKey: const ValueKey('native-quick-panel-items-error'),
-      retryKey: const ValueKey('native-quick-panel-items-retry'),
-      errorMessage: l10n.commonFailedTryAgain,
-      onRetry: () => setState(_newAttempt),
-      onAction: _handleAction,
-      model: {
-        'viewEpoch': _viewEpoch,
-        'revision': _revision,
-        'rows': [
-          for (final item in _rows) {'id': item.name, 'label': item.label(l10n), 'checked': _ticked.contains(item)},
-        ],
-        'dragLabel': l10n.shellDragToReorder,
-        'moveUp': l10n.moveUp,
-        'moveDown': l10n.moveDown,
-        'fg': colors.onSurface.toARGB32(),
-        'muted': colors.onSurfaceVariant.toARGB32(),
-        ...nativeCardFields(context, colors.surfaceContainerLowest),
-        'accent': colors.primary.toARGB32(),
-        'divider': colors.outlineVariant.toARGB32(),
-      },
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final android = ref.watch(operatingSystemProvider) == 'android';
     return SafeArea(
       top: false,
       child: ConstrainedBox(
@@ -156,14 +66,7 @@ class _QuickPanelItemsSheetState extends ConsumerState<QuickPanelItemsSheet> {
           children: [
             SheetTitleBar(l10n.hubQuickPanelItems),
             Flexible(
-              child: android
-                  ? FutureBuilder<void>(
-                      future: ref.read(quickPanelProvider.notifier).loaded,
-                      builder: (context, snapshot) => snapshot.connectionState == ConnectionState.done
-                          ? _nativeList(context)
-                          : const SizedBox(height: 160, child: Center(child: CircularProgressIndicator())),
-                    )
-                  : _flutterList(context),
+              child: _flutterList(context),
             ),
             const SizedBox(height: 4),
           ],

@@ -31,7 +31,6 @@ import 'peer_message.dart' show peerMark;
 import 'question_reply_card.dart';
 import 'stream_motion.dart';
 import 'disclosure_column.dart';
-import 'native_process_row.dart';
 import 'stream_row.dart';
 import 'tool_images.dart';
 
@@ -263,52 +262,6 @@ class _ToolHeader extends StatelessWidget {
     final (:name, :peer, :verb, :summary, :code, :blocked, :expanded, :opens, :trail) = heading;
     final failed = trail.status == ToolStatus.failed && !blocked && (trail.phone?.fault ?? true);
     final summaryColor = failed ? dsh.danger : dsh.textTertiary;
-    if (nativeProcessRows(context)) {
-      final l = context.l10n;
-      final (bg, fg) = dsh.tool(blocked ? ToolTone.neutral : ToolGlyphs.toneFor(name));
-      final status = switch (trail.kind) {
-        'patchStopped' => l.commonStopped,
-        'phone' => trail.phone?.word,
-        'awaitingApproval' => l.commonWaitingApproval,
-        'denied' => l.commonDeclined,
-        'cancelled' => l.commonCancelled,
-        _ => null,
-      };
-      final busy = trail.kind == 'spinner';
-      final counts = trail.counts;
-      return NativeProcessRow(
-        kind: 'tool',
-        label: verb,
-        summary: summary,
-        muted: summaryColor,
-        icon: blocked ? AppIcons.lock : ToolGlyphs.iconFor(name),
-        iconFill: bg,
-        iconColor: fg,
-        leading: !blocked && peer != null ? peerMark(peer, size: StreamRow.lead) : null,
-        mono: code,
-        highlight: code && !failed ? pillSpan(context, summary, shell: name == 'bash' || name == 'pwsh') : null,
-        expanded: opens ? null : expanded,
-        chevron: opens ? AppIcons.disclosure : null,
-        busy: busy,
-        status: status,
-        statusIcon: trail.kind == 'failed' ? AppIcons.failed : null,
-        statusColor: failed
-            ? dsh.danger
-            : trail.phone != null || trail.kind == 'cancelled'
-            ? dsh.textTertiary
-            : dsh.warning,
-        counts: counts,
-        onTap: onTap,
-        semantics: [
-          verb,
-          if (summary.isNotEmpty) summary,
-          ?status,
-          if (busy) l.commonInProgress,
-          if (trail.kind == 'failed') l.chatCommandFailed,
-          if (counts != null) '+${counts.added} −${counts.removed}',
-        ].join(' '),
-      );
-    }
     final summaryStyle = code
         ? AppType.mono(size: 12.5, color: summaryColor, height: 1.3)
         : StreamRow.detail(context)?.copyWith(color: summaryColor);
@@ -907,62 +860,44 @@ class _ToolGroupState extends State<ToolGroup> {
       setState(() => _expanded = !_expanded);
     }
 
-    final tool = _leadingTool(tools);
-    final tone = dsh.tool(ToolGlyphs.toneFor(tool));
-    final header = nativeProcessRows(context)
-        ? NativeProcessRow(
-            kind: 'group',
-            label: summary.label,
-            semantics: failed > 0 ? l10n.chatToolFailures(summary.label, failed) : summary.label,
-            icon: ToolGlyphs.iconFor(tool),
-            iconFill: tone.$1,
-            iconColor: tone.$2,
-            status: failed > 0 ? '$failed' : null,
-            statusIcon: failed > 0 ? AppIcons.failed : null,
-            statusColor: dsh.danger,
-            expanded: _expanded,
-            chevron: AppIcons.expand,
-            onTap: toggle,
-            trailing: stripImages.isEmpty ? null : ToolImageStrip(images: stripImages),
-          )
-        : StreamRowFrame(
-            onTap: toggle,
-            child: Row(
-              children: [
-                Expanded(
-                  child: Semantics(
-                    button: true,
-                    expanded: _expanded,
-                    label: failed > 0 ? l10n.chatToolFailures(summary.label, failed) : summary.label,
-                    excludeSemantics: true,
-                    onTap: toggle,
-                    child: Row(
-                      children: [
-                        ToolGlyph(name: _leadingTool(tools), size: StreamRow.lead),
-                        const SizedBox(width: StreamRow.gap),
-                        Expanded(
-                          child: Text(
-                            summary.label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: StreamRow.label(context),
-                          ),
-                        ),
-                        if (failed > 0) ...[
-                          const SizedBox(width: 8),
-                          Icon(AppIcons.failed, size: 14, color: dsh.danger),
-                          Text('$failed', style: AppType.tabular(AppType.monoLabel(color: dsh.danger))),
-                        ],
-                      ],
+    final header = StreamRowFrame(
+      onTap: toggle,
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              button: true,
+              expanded: _expanded,
+              label: failed > 0 ? l10n.chatToolFailures(summary.label, failed) : summary.label,
+              excludeSemantics: true,
+              onTap: toggle,
+              child: Row(
+                children: [
+                  ToolGlyph(name: _leadingTool(tools), size: StreamRow.lead),
+                  const SizedBox(width: StreamRow.gap),
+                  Expanded(
+                    child: Text(
+                      summary.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: StreamRow.label(context),
                     ),
                   ),
-                ),
-                if (stripImages.isNotEmpty) ...[const SizedBox(width: 8), ToolImageStrip(images: stripImages)],
-                const SizedBox(width: 4),
-                ExcludeSemantics(child: StreamChevron(open: _expanded)),
-              ],
+                  if (failed > 0) ...[
+                    const SizedBox(width: 8),
+                    Icon(AppIcons.failed, size: 14, color: dsh.danger),
+                    Text('$failed', style: AppType.tabular(AppType.monoLabel(color: dsh.danger))),
+                  ],
+                ],
+              ),
             ),
-          );
+          ),
+          if (stripImages.isNotEmpty) ...[const SizedBox(width: 8), ToolImageStrip(images: stripImages)],
+          const SizedBox(width: 4),
+          ExcludeSemantics(child: StreamChevron(open: _expanded)),
+        ],
+      ),
+    );
 
     // Keep the group header reachable while the expanded tools scroll: the
     // collapse control must not disappear above the viewport on long output.

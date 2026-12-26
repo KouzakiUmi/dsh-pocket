@@ -14,7 +14,6 @@ import '../phone/phone_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
-import 'native_settings_page.dart';
 import 'settings_widgets.dart';
 
 /// Re-reads what the system allows whenever the app comes back (the person may
@@ -323,63 +322,6 @@ class _NotificationSettingsPageState extends ConsumerState<NotificationSettingsP
       (Spots.notifyApproval, l10n.pluginsApprovalDescription, prefs.approval, notifier.setApproval),
       (Spots.notifyQuestion, l10n.pluginsQuestionsDescription, prefs.question, notifier.setQuestion),
     ];
-
-    if (os == 'android') {
-      final data = NativeSettingsData(l10n);
-      NativeRow warning(String id, _NotificationNotice notice) => data.group(id, notice.title, [
-        {
-          ...data.link(id, l10n.pluginsTurnOn, notice.open, detail: notice.text),
-          'detailColor': DshColors.of(context).warning.toARGB32(),
-        },
-      ]);
-      // A child tap may arrive before the master switch has repainted.
-      Future<void> Function(bool)? child(Future<void> Function(bool) save) {
-        if (!on) return null;
-        return (value) async {
-          if (ref.read(notifyPrefsProvider).enabled) await save(value);
-        };
-      }
-
-      return NativeSettingsPage(
-        title: l10n.pluginsNotifications,
-        subtitle: l10n.pluginsNotificationsDescription,
-        data: data,
-        scope: (system.enabled, system.attention, system.failed, system.done, liveSupported),
-        groups: [
-          if (note != null) warning('notify-blocked', note),
-          data.group('master', '', [
-            data.toggle(Spots.notifyEnabled, l10n.pluginsNotificationsAndBanners, on, notifier.setEnabled),
-          ]),
-          data.group('alerts', l10n.pluginsAlerts, [
-            for (final (spot, detail, value, save) in alerts) data.toggle(spot, detail, value, child(save)),
-          ], footer: l10n.pluginsRemoteAlertsRequirement),
-          if (liveNote != null) warning('live-blocked', liveNote),
-          data.group('live', l10n.liveSettingsTitle, [
-            data.toggle(
-              Spots.notifyLive,
-              liveSupported ? l10n.liveSettingsSubtitle : l10n.liveUnsupported,
-              prefs.live && liveSupported,
-              liveSupported ? child(notifier.setLive) : null,
-            ),
-          ], footer: [l10n.liveSettingsFooter, ?liveDiag].join('\n')),
-          data.group('system', l10n.pluginsSystemSettings, [
-            data.link(
-              Spots.notifySystem.id,
-              Spots.notifySystem.title(l10n),
-              () => unawaited(_openSystem()),
-              spot: Spots.notifySystem,
-              detail: l10n.pluginsEnableFloatingNotifications,
-            ),
-            data.link(
-              'notify-test',
-              l10n.pluginsSendTestNotification,
-              on ? () => unawaited(_sendTestNotification()) : null,
-              detail: l10n.pluginsSendTestNotificationSubtitle,
-            ),
-          ], footer: l10n.pluginsLockScreenPrivacy),
-        ],
-      );
-    }
 
     return AppPage.list(
       title: l10n.pluginsNotifications,

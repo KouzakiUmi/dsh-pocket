@@ -60,12 +60,9 @@ import '../chat/run_info.dart' show formatClock, formatSpan, speedFigure, traces
 import '../chat/turn_summary.dart' show FileChange, sessionChangesOf;
 import '../chat/usage_sheet.dart' show formatPercent, formatTokens;
 import '../chat/widgets/live_clock.dart';
-import '../chat/widgets/message_menu.dart' show showSelectTextSheet;
-import '../chat/widgets/native_message_document.dart';
 import '../common/fade_in.dart';
 import '../features/feature_format.dart' show formatWhen;
 import '../common/list_page_row.dart';
-import '../common/native_action_panel.dart';
 import '../common/page_hero.dart' show HeroStat;
 import '../common/sheet_title_bar.dart';
 import '../common/side_insets.dart';
@@ -167,16 +164,8 @@ class AgentConversationPanel extends ConsumerWidget {
         ? const <DrawerDestination>[]
         : ref.watch(quickPanelProvider.select((p) => p.items));
     final body = switch (pane) {
-      progress || subagents when ref.watch(nativeActionsProvider) => _NativeDetailPane(
-        key: ValueKey((view.backendId, view.conversation, view.conversationKey, pane)),
-        pane: pane,
-        transcript: transcript,
-        todos: todos,
-        plans: plans,
-      ),
       progress => _ProgressPane(goal: goal, todos: todos, plans: plans),
       subagents => _SubagentsPane(transcript: transcript),
-      usage when ref.watch(nativeActionsProvider) => AgentUsageBody(inset: 16, onCompacting: toChat),
       usage => ListView(
         padding: _paneListPadding,
         children: [AgentUsageBody(inset: 16, onCompacting: toChat)],
@@ -890,155 +879,6 @@ class _Subagents extends StatelessWidget {
 
 const _paneListPadding = EdgeInsets.only(top: 4, bottom: 16);
 
-/// One vertical scroll owner per tab. Plan source, lane IDs and navigation
-/// stay in Dart; full plans reuse the selectable native Markdown reader.
-class _NativeDetailPane extends ConsumerStatefulWidget {
-  const _NativeDetailPane({
-    required super.key,
-    required this.pane,
-    required this.transcript,
-    required this.todos,
-    required this.plans,
-  });
-
-  final String pane;
-  final AgentTranscript transcript;
-  final List<TodoItem> todos;
-  final List<AgentPlan> plans;
-
-  @override
-  ConsumerState<_NativeDetailPane> createState() => _NativeDetailPaneState();
-}
-
-class _NativeDetailPaneState extends ConsumerState<_NativeDetailPane> {
-  final _shown = <AgentPlan, bool>{};
-  final _previews = <AgentPlan, String>{};
-  int _visit = 0;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _previews.clear();
-  }
-
-  String _preview(AgentPlan plan) => _previews.putIfAbsent(plan, () {
-    final document = NativeMessageDocument(context)..markdown(plan.text);
-    final rendered = document.out.toString().trim();
-    final title = _planTitle(plan);
-    final text = rendered.startsWith('$title\n') ? rendered.substring(title.length).trimLeft() : rendered;
-    final prefix = text.characters.take(360).toString();
-    return prefix.length < text.length ? '$prefix…' : prefix;
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final l = context.l10n;
-    final container = ProviderScope.containerOf(context, listen: false);
-    final owner = agentSheetOwner(container);
-    final visit = _visit;
-    final pane = widget.pane;
-    final transcript = widget.transcript;
-    listenForAgentSheetChanges(
-      ref,
-      () => setState(() {
-        _visit++;
-        _shown.clear();
-        _previews.clear();
-      }),
-    );
-    bool current() =>
-        mounted &&
-        visit == _visit &&
-        ref.read(agentPaneProvider) == pane &&
-        owner == agentSheetOwner(container) &&
-        identical(ref.read(agentChatProvider).transcript, transcript);
-
-    final scope = <Object>[owner, visit, transcript];
-    final groups = <PanelActionGroup>[];
-    if (pane == AgentConversationPanel.progress) {
-      final goal = transcript.goal;
-      groups.addAll(
-        nativeProgressGroups(
-          context,
-          todos: widget.todos,
-          objective: goal?.objective,
-          phase: goal?.phase,
-          blockedReason: goal == null ? null : _blockedReason(goal),
-          meta: goal == null ? null : _goalMeta(l, goal),
-        ),
-      );
-      final plans = widget.plans;
-      final active = plans.toSet();
-      _shown.removeWhere((plan, _) => !active.contains(plan));
-      _previews.removeWhere((plan, _) => !active.contains(plan));
-      for (final plan in plans) {
-        scope.add(plan);
-        final latest = identical(plan, plans.first);
-        final shown = _shown[plan] ?? latest;
-        final heading = _planTitle(plan);
-        final prefix = heading.characters.take(80).toString();
-        final title = prefix.length < heading.length ? '$prefix…' : prefix;
-        bool valid() => current() && transcript.plans.contains(plan);
-        groups.add(
-          PanelActionGroup([
-            PanelAction(
-              title.isEmpty ? l.agentPlansTitle : title,
-              () {
-                if (!valid()) return;
-                Feel.tick();
-                setState(() => _shown[plan] = !shown);
-              },
-              icon: shown ? AppIcons.collapse : AppIcons.expand,
-              hint: [
-                if (plan.open) l.agentPlanOpen,
-                if (plan.time case final at?) formatWhen(at),
-                shown ? l.commonCollapse : l.shellExpand,
-              ].join(' · '),
-            ),
-            if (shown)
-              PanelAction(
-                l.agentPlanReviewExpand,
-                () {
-                  if (valid()) unawaited(showSelectTextSheet(context, plan.text, markdown: true));
-                },
-                hint: _preview(plan),
-                icon: AppIcons.planMode,
-              ),
-          ], title: latest ? l.agentPlansTitle : null),
-        );
-      }
-    } else {
-      final rows = _laneRows(transcript);
-      final names = _laneNames(transcript);
-      final actions = <PanelAction>[];
-      for (final (:lane, :indent) in rows) {
-        final id = lane.agentId;
-        scope.add((lane, id));
-        final look = _laneLook(l, lane);
-        actions.add(
-          PanelAction(
-            '${'↳ ' * indent}${look.title}',
-            () {
-              if (!current() || id != lane.agentId) return;
-              AgentLanePage.open(context, lane.callId, expected: lane);
-            },
-            icon: AppIcons.subagents,
-            hint: [look.state, ?lane.kind, ...look.facts].join(' · '),
-            danger: look.tone == StatusTone.error,
-          ),
-        );
-      }
-      groups.add(PanelActionGroup(actions, title: l.botsSubagentCount(rows.length)));
-      groups.add(
-        PanelActionGroup([
-          for (final relay in transcript.relays.reversed) _relayInfo(l, relay, names),
-        ], title: l.agentRelaysTitle),
-      );
-    }
-    return NativeActionPanel(scope: scope, groups: groups, repeatable: true, canCancel: false);
-  }
-}
-
 class _ProgressPane extends StatelessWidget {
   const _ProgressPane({required this.goal, required this.todos, required this.plans});
 
@@ -1087,7 +927,7 @@ Map<String, String> _laneNames(AgentTranscript transcript) => {
   for (final lane in transcript.lanes.values) ?lane.agentId: lane.kind ?? goalHeadline(lane.description),
 };
 
-PanelAction _relayInfo(L10n l, AgentRelay relay, Map<String, String> names) {
+({String label, String hint}) _relayInfo(L10n l, AgentRelay relay, Map<String, String> names) {
   String who(String? id) {
     if (id == null) return l.agentRelayMain;
     final name = names[id]?.trim() ?? '';
@@ -1096,8 +936,8 @@ PanelAction _relayInfo(L10n l, AgentRelay relay, Map<String, String> names) {
 
   final direction = '${who(relay.from)} → ${who(relay.to)}';
   final hasText = relay.text.trim().isNotEmpty;
-  return PanelAction.info(
-    hasText ? relay.text : direction,
+  return (
+    label: hasText ? relay.text : direction,
     hint: [if (hasText) direction, ?_relayState(l, relay.state)].join(' · '),
   );
 }

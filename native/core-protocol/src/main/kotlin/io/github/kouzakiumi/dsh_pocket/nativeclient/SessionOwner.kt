@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.nativeclient
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ForkOutcome
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.RetiredSessionOperation
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionCommands
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionActions
@@ -42,7 +43,9 @@ class SessionOwner(
 
     /** One holder of a session. Reopening keeps the watch but takes a new id,
      * so an older holder's close cannot cancel the newer holder's follow. */
-    private class Registration(val watch: SessionWatch, var id: Int, var quiet: Boolean, var attempt: Int?)
+    private class Registration(val watch: SessionWatch, var id: Int, var quiet: Boolean, var attempt: Int?) {
+        val turns = NativeTurnTracker()
+    }
 
     private var controls: SessionControls? = null
     internal var onFrame: ((NativeChatFrame) -> Unit)? = null
@@ -154,6 +157,7 @@ class SessionOwner(
 
     private val sessions = mutableMapOf<String, Registration>()
     private var host: HttpUrl? = null
+    private var carrier: DshCarrier? = null
     private var binding: Int? = null
     private var hostHeader: String? = null
     private var transport: SessionTransport? = null
@@ -226,17 +230,33 @@ class SessionOwner(
         require(session.isNotBlank())
         require(attempt == null || attempt > 0)
         require(cookie == null || (cookie.isNotBlank() && cookie.all { it in ' '..'~' }))
+        return register(life, binding, url, hostHeader, cookie, null, session, quiet, attempt)
+    }
+
+    /** Authenticated tunnel identities can only enter through an interactive native owner. */
+    @Synchronized
+    internal fun openCarrier(life: Int, binding: Int, carrier: DshCarrier, session: String): Opened {
+        require(!loopbackOnly && controls != null && binding > 0 && session.isNotBlank())
+        require(carrier.allowsEndpoint("\$events") && carrier.allowsEndpoint("session/follow"))
+        return register(life, binding, null, null, null, carrier, session, false, null)
+    }
+
+    private fun register(
+        life: Int, binding: Int, url: HttpUrl?, hostHeader: String?, cookie: String?,
+        carrier: DshCarrier?, session: String, quiet: Boolean, attempt: Int?,
+    ): Opened {
         checkLifetime(life)
-        if (url != this.host || binding != this.binding || hostHeader != this.hostHeader) {
+        if (carrier !== this.carrier || url != this.host || binding != this.binding || hostHeader != this.hostHeader) {
             // SessionTransport validates the forwarded authority against the socket URL.
             // Build first: a rejected candidate must not retire the live one.
-            val candidate = createTransport(url, hostHeader, cookie, life, generation + 1)
+            val candidate = createTransport(url, hostHeader, cookie, carrier, life, generation + 1)
             // Never move a watch between transport queues, even for identical IDs.
             controls?.disconnect()
             transport?.close()
             sessions.clear()
             paused = false
             this.host = url
+            this.carrier = carrier
             this.binding = binding
             this.hostHeader = hostHeader
             generation++
@@ -497,6 +517,7 @@ class SessionOwner(
         transport?.close()
         transport = null
         host = null
+        carrier = null
         binding = null
         hostHeader = null
     }
@@ -508,9 +529,9 @@ class SessionOwner(
     private fun live(life: Int, source: Int) = attached && life == lifetime && source == generation
 
     private fun createTransport(
-        url: HttpUrl, authority: String?, cookie: String?, life: Int, source: Int,
+        url: HttpUrl?, authority: String?, cookie: String?, carrier: DshCarrier?, life: Int, source: Int,
     ) = SessionTransport(
-        url.toString(), cookie, hostHeader = authority,
+        url?.toString(), cookie, hostHeader = authority, carrier = carrier,
         onConnectionStarted = {
             synchronized(this) {
                 if (live(life, source)) {
@@ -561,6 +582,7 @@ class SessionOwner(
 
     private fun publishFrame(session: String, watch: SessionWatch) {
         val emit = onFrame ?: return
+        val holder = sessions[session]?.takeIf { it.watch === watch } ?: return
         val log = watch.transcript
         val actions = controls?.actions(session)
         val phase = when {
@@ -568,8 +590,14 @@ class SessionOwner(
             actions == null -> NativeChatFrame.Phase.REFUSED
             else -> NativeChatFrame.Phase.READY
         }
+        val turns = holder.turns.takeIf { phase == NativeChatFrame.Phase.READY }
+        val turnEnd = turns?.advance(log)
+        val inbox = if (phase == NativeChatFrame.Phase.READY) log.inbox.filter {
+            it.id.isNotBlank() && it.message.role == MessageRole.USER && it.message.source.isHuman
+        } else emptyList()
         emit(NativeChatFrame(session, log.title, log.items, log.running, log.oldestSeq,
-            log.hasMoreHistory, actions, phase))
+            log.hasMoreHistory, actions, phase, turnEnd, turns?.transportRetry, inbox,
+            cwd = log.header?.cwd, presentedFiles = log.presentedFiles))
     }
 
     @Synchronized

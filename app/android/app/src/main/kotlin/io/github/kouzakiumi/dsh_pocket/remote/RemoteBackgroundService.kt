@@ -186,7 +186,7 @@ internal class RemoteBackgroundService : Service() {
         private const val CHANNEL_ID = "dsh-remote-background"
         private const val NOTIFICATION_ID = 3092
 
-        // Activity, MethodChannel and Service callbacks all run on the main thread.
+        // Activity and Service callbacks all run on the main thread.
         private var remoteActive = false
         private var remoteWorkActive = false
         private var audioEnabled = false

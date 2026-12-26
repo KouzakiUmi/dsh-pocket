@@ -7,7 +7,7 @@ ndk="$ANDROID_HOME/ndk/28.2.13676358"
 version=$(sed -n 's/^version: \([0-9.]*\)+.*/\1/p' app/pubspec.yaml)
 number=$(python3 -I tooling/build_number.py)
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-export DSH_ROOT_RELEASE=1 DSH_MAVEN_MIRRORS=0 FLUTTER_SUPPRESS_ANALYTICS=true
+export DSH_ROOT_RELEASE=1 DSH_MAVEN_MIRRORS=0
 stage=${1:-all}
 case "$stage" in all|prepare|assemble|test) ;; *) echo 'Unknown build stage' >&2; exit 2 ;; esac
 plugins=${POCKET_PLUGIN_SNAPSHOT:-tooling/pocket-plugins}
@@ -43,15 +43,11 @@ if [[ "$stage" != prepare ]]; then
 fi
 
 if [[ "$stage" == assemble || "$stage" == all ]]; then
-  (
-    cd app
-    flutter pub get --enforce-lockfile
-    python3 -I tool/l10n_merge.py
-    flutter build apk --release --no-pub --flavor arm64 --target-platform android-arm64 \
-      --build-name "$version" --build-number "$number" \
-      --dart-define=DSH_ROOT_RELEASE=true "--dart-define=DSH_APP_VERSION=$version+$number"
-  )
-  apk=app/build/app/outputs/flutter-apk/app-arm64-release.apk
+  bash native/gradlew -p app/android :app:assembleArm64Release \
+    "-PpocketVersionName=$version" "-PpocketVersionCode=$number"
+  apk=app/build/app/outputs/apk/arm64/release/app-arm64-release.apk
+  python3 -I tooling/check_native_apk.py "$apk" --aapt2 "$ANDROID_HOME/build-tools/36.0.0/aapt2" \
+    --release-number "$number"
   python3 -I tooling/bundle_plugins.py --source "$plugins" --check-apk "$apk"
   if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
     printf 'version=%s\nnumber=%s\n' "$version" "$number" >> "$GITHUB_OUTPUT"
@@ -63,8 +59,7 @@ if [[ "$stage" == test || "$stage" == all ]]; then
   # Exercise the packaged guest path repair on a filesystem with POSIX symlinks.
   (
     export POCKET_TEST_PLUGINS="$PWD/app/android/app/src/main/assets/dsh-pocket-plugins.zip"
-    cd app/android
-    bash gradlew :app:testArm64DebugUnitTest \
+    bash native/gradlew -p app/android :app:testArm64DebugUnitTest \
       --tests 'io.github.kouzakiumi.dsh_pocket.runtime.DirectLaunchTest' \
       --tests 'io.github.kouzakiumi.dsh_pocket.runtime.RuntimeLaunchRouteTest' \
       --tests 'io.github.kouzakiumi.dsh_pocket.runtime.ProotTempFilesTest' \

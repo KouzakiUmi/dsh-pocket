@@ -14,7 +14,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
-import '../../state/android_features.dart';
 import '../../state/connection_state.dart' show hostNameProvider;
 import '../../state/device_hub_state.dart';
 import '../../state/hosts_state.dart';
@@ -30,28 +29,16 @@ import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
-import 'native_devices_page.dart';
 
 /// Devices signed in to the active host, and a way to sign one out.
-///
-/// Android renders the shared native settings page; other platforms keep the
-/// Flutter list below.
-class DevicesPage extends ConsumerWidget {
+class DevicesPage extends ConsumerStatefulWidget {
   const DevicesPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) =>
-      ref.watch(operatingSystemProvider) == 'android' ? const NativeDevicesPage() : const _FlutterDevicesPage();
+  ConsumerState<DevicesPage> createState() => _DevicesPageState();
 }
 
-class _FlutterDevicesPage extends ConsumerStatefulWidget {
-  const _FlutterDevicesPage();
-
-  @override
-  ConsumerState<_FlutterDevicesPage> createState() => _FlutterDevicesPageState();
-}
-
-class _FlutterDevicesPageState extends ConsumerState<_FlutterDevicesPage> {
+class _DevicesPageState extends ConsumerState<DevicesPage> {
   Timer? _poll;
   final _signingOut = <String>{};
 

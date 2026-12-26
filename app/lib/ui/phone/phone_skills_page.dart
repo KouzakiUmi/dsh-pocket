@@ -7,7 +7,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
-import '../../state/android_features.dart' show operatingSystemProvider;
 import '../../phone/phone_channel.dart';
 import '../../state/phone_skills_state.dart';
 import '../../state/phone_state.dart' show phoneChannelProvider;
@@ -20,7 +19,6 @@ import '../shell/page_frame.dart';
 import '../features/feature_kit.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
-import 'native_phone_skills_page.dart';
 import 'phone_skill_chat.dart';
 import 'phone_skill_detail_page.dart';
 import 'phone_skill_import.dart';
@@ -39,26 +37,9 @@ class PhoneSkillsPage extends ConsumerStatefulWidget {
   ConsumerState<PhoneSkillsPage> createState() => _PhoneSkillsPageState();
 }
 
-/// Android renders [NativePhoneSkillsPage]; other platforms keep the Flutter page.
-class _PhoneSkillsPageState extends ConsumerState<PhoneSkillsPage> {
-  @override
-  Widget build(BuildContext context) => ref.watch(operatingSystemProvider) == 'android'
-      ? NativePhoneSkillsPage(drafts: widget.drafts)
-      : _FlutterPhoneSkillsPage(drafts: widget.drafts);
-}
-
 enum _Tab { mine, drafts }
 
-class _FlutterPhoneSkillsPage extends ConsumerStatefulWidget {
-  const _FlutterPhoneSkillsPage({this.drafts = false});
-
-  final bool drafts;
-
-  @override
-  ConsumerState<_FlutterPhoneSkillsPage> createState() => _FlutterPhoneSkillsPageState();
-}
-
-class _FlutterPhoneSkillsPageState extends ConsumerState<_FlutterPhoneSkillsPage> {
+class _PhoneSkillsPageState extends ConsumerState<PhoneSkillsPage> {
   late _Tab _tab = widget.drafts ? _Tab.drafts : _Tab.mine;
   bool _importing = false;
 
@@ -569,9 +550,8 @@ class _PhoneSkillDraftCardState extends ConsumerState<PhoneSkillDraftCard> {
 
 enum PhoneSkillDraftDiscardResult { undone, discarded, failed, abandoned }
 
-/// The shared five-second undo window. Flutter chat cards keep their historical
-/// behaviour of finishing after they leave the screen; native pages pass
-/// [mayDiscard] so a retired host, route or listing snapshot abandons the write.
+/// The undo window stays open for five seconds. An optional [mayDiscard]
+/// check lets a caller cancel the write if its snapshot has expired.
 Future<PhoneSkillDraftDiscardResult> discardPhoneSkillDraft({
   required WidgetRef ref,
   required BuildContext context,

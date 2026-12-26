@@ -306,7 +306,10 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
 
     // SharedPreferences keeps only a weak reference to its listeners.
     private val operatorPreferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == null || key == OPERATOR_MODEL_KEY) bridge.toolsChanged()
+        if (key == null || key == OPERATOR_MODEL_KEY) {
+            operatorBridge.retire()
+            bridge.toolsChanged()
+        }
     }
 
     /** Private prepared invocation only; status/cancel/duplicates never take a Task admission. */
@@ -511,6 +514,8 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     internal fun stopTraceSelfCheckIfInitialized(client: Any) {
         if (traceSelfCheckLazy.isInitialized()) traceSelfCheck.stop(client)
     }
+
+    internal fun operatorBusy() = sessions.anyActive() || hasActiveTask()
 
     /** Any active phone task or running self-check requiring CPU WakeLock in DshService. */
     fun hasActiveTask(): Boolean =

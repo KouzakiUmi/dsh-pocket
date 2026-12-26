@@ -1,6 +1,3 @@
-// Reuse the font files already packaged by the host in debug builds.
-extra["pocketFontPrefix"] = "flutter_assets/assets/fonts/"
-
 allprojects {
     repositories {
         if (System.getenv("DSH_MAVEN_MIRRORS") != "0") {
@@ -10,7 +7,13 @@ allprojects {
         google()
         mavenCentral()
         // libadb-android (不打扰模式 self-ADB path) is published on JitPack only.
-        maven { url = uri("https://jitpack.io") }
+        exclusiveContent {
+            forRepository { maven { url = uri("https://jitpack.io") } }
+            filter {
+                includeModule("com.github.MuntashirAkon", "libadb-android")
+                includeModule("com.github.MuntashirAkon.spake2-java", "spake2-android")
+            }
+        }
     }
 }
 
@@ -23,9 +26,6 @@ rootProject.layout.buildDirectory.value(newBuildDir)
 subprojects {
     val newSubprojectBuildDir: Directory = newBuildDir.dir(project.name)
     project.layout.buildDirectory.value(newSubprojectBuildDir)
-}
-subprojects {
-    project.evaluationDependsOn(":app")
 }
 
 tasks.register<Delete>("clean") {

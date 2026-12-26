@@ -2,6 +2,7 @@
 //
 //   flutter test test/search
 
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/session_search.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/ui/shell/session_search_page.dart';
@@ -108,14 +109,14 @@ void main() {
     expect(find.text('昨天'), findsOneWidget);
   });
 
-  testWidgets('picking a result pops with its id', (tester) async {
+  testWidgets('picking a search result on HarmonyOS pops with its id', (tester) async {
     final backend = FakeContentSearch(results: {'登录': (items: loginHits, hasMore: false)});
     String? picked;
     usePhoneSurface(tester);
     await tester.pumpWidget(
       goldenApp(
         brightness: Brightness.light,
-        overrides: searchOverrides(backend),
+        overrides: [...searchOverrides(backend), operatingSystemProvider.overrideWithValue('ohos')],
         home: Builder(
           builder: (context) => Scaffold(
             body: Center(
@@ -130,8 +131,10 @@ void main() {
     );
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
     await tester.enterText(find.byType(TextField), '登录');
     await settleSearch(tester);
+    expect(find.byType(SearchResultTile), findsNWidgets(4));
     await tester.tap(tileOf('Retrofit 拦截器加 token 刷新'));
     await tester.pumpAndSettle();
     expect(picked, 's4');

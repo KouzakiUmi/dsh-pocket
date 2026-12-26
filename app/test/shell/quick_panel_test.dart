@@ -581,6 +581,7 @@ void main() {
       await _pump(tester);
       await _swipeOpen(tester);
       final rows = QuickPanelPrefs.defaultItems.map(_row).toList();
+      expect(find.descendant(of: _panel, matching: find.byType(AndroidView)), findsNothing);
       for (final row in rows) {
         expect(row, findsOneWidget);
       }

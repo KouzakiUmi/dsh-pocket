@@ -337,8 +337,6 @@ List<Override> configOverrides(MemoryPluginConfigApi api, {FakeSettingsHost? hos
   final fake = host ?? (FakeSettingsHost()..bundles = configBundles());
   return [
     ...engineOverrides(DshClient.withCarrier(fake), local: local),
-    // These are the independent Flutter page's fixtures. Android coverage
-    // lives in native_plugin_config_test.dart and opts in explicitly.
     operatingSystemProvider.overrideWithValue('ohos'),
     pluginConfigApiProvider.overrideWithValue(api),
   ];

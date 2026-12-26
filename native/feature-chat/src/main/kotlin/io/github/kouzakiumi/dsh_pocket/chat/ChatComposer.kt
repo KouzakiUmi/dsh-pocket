@@ -12,6 +12,7 @@ import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -35,6 +36,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -88,12 +90,28 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextAlign
 import coil3.compose.AsyncImage
+import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeSendButtonShape
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeSendButtonStyle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAddAttachment
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatFile
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatGallery
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatImage
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatQueue
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatQueueHint
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSendMode
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSteer
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSteerHint
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatTakePhoto
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mediaInstallTitle
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** A pending attachment chip. [preview] is any Coil model, or null for a name only. */
@@ -210,7 +228,9 @@ fun ChatComposer(
     }
     val lines = maxLines?.coerceAtLeast(1) ?: autoLines
 
-    val keys = remember(draft, status) { ComposerKeyHandler() }
+    val enterSends = LocalChatPreferences.current.hardwareEnterSends
+    val keyStatus = if (enterSends && !status.hardwareEnterSends) status.copy(hardwareEnterSends = true) else status
+    val keys = remember(draft, keyStatus) { ComposerKeyHandler() }
     val contentResolver = LocalContext.current.contentResolver
     val receiveImages by rememberUpdatedState(onReceiveImages)
     val slashListener by rememberUpdatedState(onSlashQuery)
@@ -251,7 +271,7 @@ fun ChatComposer(
                 alt = event.isAltPressed,
                 softKeyboard = native.flags and AndroidKeyEvent.FLAG_SOFT_KEYBOARD != 0,
             ),
-            status,
+            keyStatus,
             draftBlank = draft.text.isBlank(),
             hasAttachments = attachments.isNotEmpty(),
             voice = voiceState,
@@ -350,6 +370,64 @@ fun ChatComposer(
                 )
             },
         )
+    }
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun ChatSendModeSheet(strings: L10n, onDismiss: () -> Unit, onSelect: (steer: Boolean) -> Unit) {
+    DshBottomSheet(onDismissRequest = onDismiss, title = strings.chatSendMode) {
+        DshSettingsRow(strings.chatQueue, subtitle = strings.chatQueueHint, showChevron = false,
+            onClick = { onSelect(false) })
+        DshSettingsRow(strings.chatSteer, subtitle = strings.chatSteerHint, showChevron = false,
+            onClick = { onSelect(true) })
+    }
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun ChatAttachmentSheet(
+    strings: L10n,
+    images: ChatImageInput,
+    includeFiles: Boolean,
+    onDismiss: () -> Unit,
+    onGenerate: (() -> Unit)? = null,
+    current: () -> Boolean,
+) {
+    fun pick(action: () -> Unit) {
+        if (!current() || images.busy) return
+        onDismiss()
+        action()
+    }
+    DshBottomSheet(onDismissRequest = onDismiss, title = if (includeFiles) strings.chatAddAttachment else strings.chatImage,
+        modifier = Modifier.testTag("chat-add-attachment")) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            AttachmentChoice(strings.chatGallery, ChatComposerIcons.Gallery,
+                Modifier.weight(1f).testTag("chat-pick-images")) { pick(images::pick) }
+            AttachmentChoice(strings.chatTakePhoto, ChatComposerIcons.Camera,
+                Modifier.weight(1f).testTag("chat-take-photo")) { pick(images::takePhoto) }
+            if (includeFiles) AttachmentChoice(strings.chatFile, ChatComposerIcons.File,
+                Modifier.weight(1f).testTag("chat-pick-files")) { pick(images::pickFiles) }
+        }
+        if (onGenerate != null) TextButton(onClick = { pick(onGenerate) }, modifier = Modifier.fillMaxWidth()) {
+            Text(strings.mediaInstallTitle)
+        }
+        TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().testTag("chat-picker-close")) {
+            Text(strings.commonCancel)
+        }
+    }
+}
+
+@Composable
+private fun AttachmentChoice(label: String, icon: ImageVector, modifier: Modifier, onClick: () -> Unit) {
+    Column(
+        modifier.clip(DshShapeTokens.radiusMd).background(MaterialTheme.colorScheme.surfaceVariant)
+            .clickable(role = Role.Button, onClick = onClick).padding(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Text(label, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
     }
 }
 

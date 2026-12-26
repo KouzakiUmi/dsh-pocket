@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.FileAttachment
@@ -52,6 +53,7 @@ data class ChatTimelineLabels(
     val markdown: ChatMarkdownLabels = ChatMarkdownLabels(),
     val fullText: String = expand,
     val close: String = collapse,
+    val visualStrings: L10n? = null,
 )
 
 /**
@@ -78,10 +80,15 @@ fun ChatTimeline(
     onFileChange: ((ChatFileChange) -> Unit)? = null,
     onImageAttachment: ((ImageAttachment) -> Unit)? = null,
     onFileAttachment: ((FileAttachment) -> Unit)? = null,
-    imageModel: (ImageAttachment) -> Any? = { null },
+    loadImage: (suspend (ImageAttachment) -> ByteArray)? = null,
+    replyActions: (@Composable (AssistantChatItem) -> Unit)? = null,
+    visualOwner: AssistantChatItem? = null,
+    onVisualDraft: ((String) -> Unit)? = null,
+    workspaceCwd: String? = null,
+    onWorkspaceFile: ((String) -> Unit)? = null,
 ) {
-    val keys = remember(items) { chatTimelineKeys(items) }
     var previousKeys by remember { mutableStateOf(emptyList<String>()) }
+    val keys = remember(items) { chatTimelineKeys(items, previousKeys) }
 
     LaunchedEffect(state) {
         var first = true
@@ -117,50 +124,56 @@ fun ChatTimeline(
         }
     }
 
-    LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .testTag(TIMELINE_TAG)
-            .pointerInput(state) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    var dragged = false
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!dragged && (change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
-                            dragged = true
-                            state.onUserScroll()
+    ChatTextScale {
+        LazyColumn(
+            modifier = modifier
+                .fillMaxSize()
+                .testTag(TIMELINE_TAG)
+                .pointerInput(state) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        var dragged = false
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!dragged && (change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                                dragged = true
+                                state.onUserScroll()
+                            }
+                            if (!change.pressed) break
                         }
-                        if (!change.pressed) break
+                        state.refreshPinned()
                     }
-                    state.refreshPinned()
-                }
-            },
-        state = state.listState,
-        contentPadding = contentPadding,
-    ) {
-        itemsIndexed(
-            items = items,
-            key = { index, _ -> keys[index] },
-            contentType = { _, item -> item.contentType() },
-        ) { index, item ->
-            ChatTimelineItem(
-                item = item,
-                itemKey = keys[index],
-                labels = labels,
-                onFork = onFork,
-                onEdit = onEdit,
-                onQuote = onQuote,
-                onLink = onLink,
-                onImage = onImage,
-                onTool = onTool,
-                onNotice = onNotice,
-                onFileChange = onFileChange,
-                onImageAttachment = onImageAttachment,
-                onFileAttachment = onFileAttachment,
-                imageModel = imageModel,
-            )
+                },
+            state = state.listState,
+            contentPadding = contentPadding,
+        ) {
+            itemsIndexed(
+                items = items,
+                key = { index, _ -> keys[index] },
+                contentType = { _, item -> item.contentType() },
+            ) { index, item ->
+                ChatTimelineItem(
+                    item = item,
+                    itemKey = keys[index],
+                    labels = labels,
+                    onFork = onFork,
+                    onEdit = onEdit,
+                    onQuote = onQuote,
+                    onLink = onLink,
+                    onImage = onImage,
+                    onTool = onTool,
+                    onNotice = onNotice,
+                    onFileChange = onFileChange,
+                    workspaceCwd = workspaceCwd,
+                    onWorkspaceFile = onWorkspaceFile,
+                    onImageAttachment = onImageAttachment,
+                    onFileAttachment = onFileAttachment,
+                    loadImage = loadImage,
+                    replyActions = replyActions,
+                    onVisualDraft = if (item === visualOwner) onVisualDraft else null,
+                )
+            }
         }
     }
 }

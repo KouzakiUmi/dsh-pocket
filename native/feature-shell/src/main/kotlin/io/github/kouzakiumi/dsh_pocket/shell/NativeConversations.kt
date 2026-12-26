@@ -1,10 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
-import android.app.Activity
-import android.content.Intent
-import android.speech.RecognizerIntent
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -13,31 +11,60 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.settings.AgentAvailability
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
 import kotlinx.serialization.Serializable
 import io.github.kouzakiumi.dsh_pocket.settings.WorkspaceBrowser
+import io.github.kouzakiumi.dsh_pocket.settings.WallpaperBackdrop
+import io.github.kouzakiumi.dsh_pocket.settings.share.isShareLink
 import io.github.kouzakiumi.dsh_pocket.settings.AgentSettings
+import io.github.kouzakiumi.dsh_pocket.settings.EngineSettings
+import io.github.kouzakiumi.dsh_pocket.settings.AccountSettings
+import io.github.kouzakiumi.dsh_pocket.settings.VoiceSettings
+import io.github.kouzakiumi.dsh_pocket.settings.VoiceCallDialog
+import io.github.kouzakiumi.dsh_pocket.settings.rememberVoiceSession
+import io.github.kouzakiumi.dsh_pocket.settings.PermissionSettings
+import io.github.kouzakiumi.dsh_pocket.settings.PresetSettings
+import io.github.kouzakiumi.dsh_pocket.settings.PersonalizationSettings
+import io.github.kouzakiumi.dsh_pocket.settings.UnavailableLocalSkillGateway
+import io.github.kouzakiumi.dsh_pocket.phoneui.PhoneSettings
 import io.github.kouzakiumi.dsh_pocket.settings.ChannelSettings
+import io.github.kouzakiumi.dsh_pocket.settings.ProviderSettings
 import io.github.kouzakiumi.dsh_pocket.settings.SkillSettings
 import io.github.kouzakiumi.dsh_pocket.terminal.TerminalRoute
 import io.github.kouzakiumi.dsh_pocket.settings.ScheduleSettings
 import io.github.kouzakiumi.dsh_pocket.settings.McpSettings
 import io.github.kouzakiumi.dsh_pocket.settings.PluginSettings
+import io.github.kouzakiumi.dsh_pocket.settings.marketPluginLinkName
+import io.github.kouzakiumi.dsh_pocket.settings.MediaGeneration
+import io.github.kouzakiumi.dsh_pocket.settings.MediaGenerationSheet
+import io.github.kouzakiumi.dsh_pocket.settings.MediaSettings
 import io.github.kouzakiumi.dsh_pocket.agent.AgentRoute
 import io.github.kouzakiumi.dsh_pocket.hive.HiveRoute
 import io.github.kouzakiumi.dsh_pocket.settings.SessionLibrary
@@ -45,6 +72,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.kouzakiumi.dsh_pocket.chat.*
 import io.github.kouzakiumi.dsh_pocket.core.design.DshHoldToConfirmDialog
+import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsScaffold
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
@@ -52,60 +83,397 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatFrame.Phase
 import java.net.URI
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 
-@Serializable private object ChatListRoute
-@Serializable private object RoomsRoute
-@Serializable private object WorkspaceBrowserPage
-@Serializable private object AgentSettingsPage
-@Serializable private object ChannelSettingsPage
-@Serializable private object SkillSettingsPage
-@Serializable private object TerminalRoutePage
-@Serializable private object ScheduleSettingsPage
-@Serializable private object McpSettingsPage
-@Serializable private object PluginSettingsPage
-@Serializable private object AgentRoutePage
-@Serializable private object LibraryRoute
+@Serializable internal object ChatListRoute
+@Serializable internal object RemoteHostsPage
+@Serializable internal object RoomsRoute
+@Serializable internal object WorkspaceBrowserPage
+// File paths and conversation references stay in memory, outside the saved navigation stack.
+private class ChatFilePreview(val chat: Conversation, val cwd: String?, val path: String)
+@Serializable internal object AgentSettingsPage
+@Serializable internal data class EngineSettingsPage(val section: String? = null)
+@Serializable internal data class HostSettingsPage(val destination: ShellPage)
+@Serializable internal object ChannelSettingsPage
+@Serializable internal object ProviderSettingsPage
+@Serializable internal object SkillSettingsPage
+@Serializable internal object TerminalRoutePage
+@Serializable internal object ScheduleSettingsPage
+@Serializable internal object McpSettingsPage
+@Serializable internal data class PluginSettingsPage(val plugin: String? = null)
+@Serializable internal object MediaSettingsPage
+@Serializable internal object AgentRoutePage
+@Serializable internal object LibraryRoute
+
+internal tailrec fun Context.findComponentActivity(): ComponentActivity? = when (this) {
+    is ComponentActivity -> this
+    is ContextWrapper -> baseContext?.findComponentActivity()
+    else -> null
+}
+
+/** Keeps the selected session subscribed only when the hosting Activity itself stopped. */
+internal fun shouldKeepSessionOnStop(activityStarted: Boolean, routeLeaving: Boolean): Boolean =
+    !activityStarted && !routeLeaving
 
 @Composable
-internal fun NativeConversations(strings: L10n, onSettings: () -> Unit, model: ChatHostModel = viewModel()) {
+internal fun NativeConversations(
+    strings: L10n,
+    publisher: ShellNotificationPublisher,
+    inbox: ShellInbox,
+    options: ShellOptions,
+    onVisualReplies: (Boolean) -> Unit,
+    onSimple: (Boolean) -> Unit,
+    onSetupPage: (ShellPage) -> Unit,
+    onEngine: () -> Unit,
+    onSettings: () -> Unit,
+    model: ChatHostModel = viewModel(),
+) {
+    SideEffect {
+        model.bindInbox(inbox)
+        model.setNotificationPrefs(options.alerts)
+    }
+    LaunchedEffect(inbox.current) { if (inbox.current == null) model.resumeAfterEntry() }
     val carrier = model.carrier
+    val localContext = LocalContext.current
+    val context = localContext.applicationContext
+    val activityLifecycle = remember(localContext) {
+        localContext.findComponentActivity()?.lifecycle
+    } ?: LocalLifecycleOwner.current.lifecycle
     if (carrier == null) {
         LifecycleStartEffect(model) {
             model.foreground(true)
             onStopOrDispose { model.foreground(false) }
         }
         Surface(Modifier.fillMaxSize()) {
-            BeforeLocalLogin(strings) { LocalSignIn(model, strings) }
+            BeforeLocalLogin(strings, model, onSimple, onSetupPage) { setup, previous, refresh, skipKey ->
+                val engine = model.engine
+                var remote by remember(model) { mutableStateOf(previous != null) }
+                val request = inbox.current?.takeIf { it.routed }
+                val incoming = request?.takeIf { it.entry.opensRemote() }
+                val page = (request?.entry as? ShellEntry.Page)?.page
+                val phone = page?.phone
+                if (page?.voiceLink != null) {
+                    VoiceSettings(strings, page.voiceLink) { model.finishEntry(request) }
+                } else if (phone != null && request != null) {
+                    val service = remember(request) { (context as? StandaloneChatHost)?.phoneSettings() }
+                    if (service == null) EntryProblem(strings.stateLinkOpenFailed, strings) { model.finishEntry(request) }
+                    else PhoneSettings(strings, service, initialPage = phone.link,
+                        onOpenEngine = onEngine, onBack = { model.finishEntry(request) })
+                } else if (remote || incoming != null) {
+                    key(incoming) {
+                        RemoteHostPicker(
+                            strings, model, source = null, offer = incoming?.entry as? ShellEntry.Pairing,
+                            reopenRelay = incoming?.entry == ShellEntry.RelaySwitch,
+                            previous = if (incoming == null && model.firstLogin) previous else null,
+                            onAccepted = {
+                                remote = true
+                                incoming?.let(model::finishEntry)
+                            },
+                            onBack = {
+                                remote = false
+                                model.stayOnLogin()
+                                incoming?.let(model::finishEntry)
+                            },
+                        )
+                    }
+                } else if (engine == null) LocalSignIn(model, strings) { remote = true }
+                else EngineStatus(engine, strings, login = model, onRemote = { model.stayOnLogin(); remote = true },
+                    setup = setup, refreshSetup = refresh, skipKey = skipKey,
+                    onDiagnostics = { inbox.offer(ShellEntry.Page(ShellPage.Diagnostics)) }, back = onSettings)
+            }
         }
         return
     }
+    val login = model.loginIdentity
+    val shortcutRows = model.sessions
+    val archived = model.workspace?.archivedIds
+    val loaded = model.status == ChatHomeStatus.Ready && model.workspaceActions != null
+    LaunchedEffect(login, strings, shortcutRows, archived, loaded) {
+        if (loaded && archived != null && model.carrier === carrier) {
+            model.publishRecents(strings, shortcutRows, archived)
+        }
+    }
+    DisposableEffect(model, login, publisher, strings) {
+        publisher.prepare(strings)
+        val subscription = model.attachNotifications(strings, publisher::publish)
+        val access = publisher.observeAccessChanges {
+            model.refreshNotificationRequests()
+            publisher.refreshAccess()
+        }
+        onDispose {
+            access.close()
+            subscription.close()
+            publisher.clear()
+        }
+    }
+    // Use the Activity's current visibility before connecting. A previous host might have
+    // been disposed while hidden, and leaving an inner destination is not an Activity stop.
+    DisposableEffect(login, activityLifecycle) {
+        fun updateVisibility() = NativeShellBackgroundService.setActivityVisible(
+            context, activityLifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
+        )
+        val observer = LifecycleEventObserver { _, _ -> updateVisibility() }
+        updateVisibility()
+        NativeShellBackgroundService.start(context)
+        activityLifecycle.addObserver(observer)
+        onDispose {
+            activityLifecycle.removeObserver(observer)
+            NativeShellBackgroundService.stop(context)
+        }
+    }
+    val selected = model.selection
+    // Collect directly in a Composition-scoped effect (not collectAsStateWithLifecycle) so
+    // background turn starts and completions keep updating the wake-lock gate while STOPPED.
+    val settings = (context as? StandaloneChatHost)?.deviceSettings
+    val device = settings?.takeIf { model.managedLocal }
+    val liveStrings by rememberUpdatedState(strings)
+    LaunchedEffect(selected, device, login) {
+        val liveOwner = Any()
+        var live = false
+        var active = false
+        var binding: java.io.Closeable? = null
+        val phone = if (device != null && !model.safeMode) (context as? StandaloneChatHost)?.phoneSettings() else null
+        try {
+            selected?.session?.state?.collect { frame ->
+                if (phone != null && frame.phase == NativeChatFrame.Phase.READY && binding == null) {
+                    binding = phone.bindOperator(carrier, selected.id) {
+                        model.selection === selected && model.owns(carrier) && model.managedLocal && !model.safeMode &&
+                            when (selected.session.state.value.phase) {
+                                NativeChatFrame.Phase.READY, NativeChatFrame.Phase.PAUSED -> true
+                                else -> false
+                            }
+                    }
+                } else if (binding != null && frame.phase != NativeChatFrame.Phase.READY &&
+                    frame.phase != NativeChatFrame.Phase.PAUSED) {
+                    binding?.close()
+                    binding = null
+                }
+                if (frame.running != active) {
+                    active = frame.running
+                    NativeShellBackgroundService.setWorkActive(active)
+                    device?.localTurn(active)
+                }
+                // A refused or child transcript can still report a running turn.
+                val showLive = frame.running && frame.phase == NativeChatFrame.Phase.READY &&
+                    model.selection === selected && model.owns(carrier)
+                if (showLive != live) {
+                    live = showLive
+                    settings?.liveTurn(liveOwner, live, liveStrings)
+                }
+            }
+        } finally {
+            if (live) settings?.liveTurn(liveOwner, false, liveStrings)
+            binding?.close()
+            NativeShellBackgroundService.setWorkActive(false)
+            if (active) device?.localTurn(false)
+        }
+    }
+    // A complete navigation graph belongs to exactly one login. In particular, a replaced
+    // client's open editor must not be restored with a new host or a different service set.
+    key(login) {
+        HostDestinations(strings, model, carrier, activityLifecycle, inbox, options, onVisualReplies, onEngine, onSettings)
+    }
+}
+
+@Composable
+private fun HostDestinations(
+    strings: L10n, model: ChatHostModel, carrier: DshCarrier, activityLifecycle: Lifecycle,
+    inbox: ShellInbox, options: ShellOptions, onVisualReplies: (Boolean) -> Unit,
+    onEngine: () -> Unit, onSettings: () -> Unit,
+) {
     val context = LocalContext.current.applicationContext
-    val availability = remember(carrier) {
-        AgentAvailability(FlutterSharedPrefsStore(context), "local", "local")
+    val application = context as? StandaloneChatHost
+    val agentHost = model.agentCarrier ?: return
+    val profile = model.chatView?.hostId
+    val availability = remember(carrier, profile) {
+        profile?.let { AgentAvailability(FlutterSharedPrefsStore(context), it.substringBefore(':'), it.substringAfter(':')) }
     }
     val nav = rememberNavController()
+    var preview by remember(carrier) { mutableStateOf<ChatFilePreview?>(null) }
     val back: () -> Unit = { nav.popBackStack() }
+    val active by nav.currentBackStackEntryAsState()
+    val delivery = inbox.current?.takeIf { it.routed }
+    if (delivery != null && active != null && active?.destination?.hasRoute<ChatListRoute>() == false) {
+        // Do not silently discard an open editor when another app brings the task forward.
+        AlertDialog(
+            onDismissRequest = { model.finishEntry(delivery) },
+            title = { Text(strings.shellChatList) },
+            confirmButton = { TextButton(onClick = {
+                if (inbox.current === delivery && model.carrier === carrier) {
+                    nav.popBackStack<ChatListRoute>(inclusive = false)
+                }
+            }) { Text(strings.commonOpen) } },
+            dismissButton = { TextButton(onClick = { model.finishEntry(delivery) }) { Text(strings.commonCancel) } },
+        )
+    }
     NavHost(nav, startDestination = ChatListRoute,
         enterTransition = { EnterTransition.None }, exitTransition = { ExitTransition.None }) {
         composable<ChatListRoute> {
-            LifecycleStartEffect(model) {
-                model.foreground(true)
-                onStopOrDispose { model.foreground(false) }
+            var routeLeaving by remember { mutableStateOf(false) }
+            fun openDestination(route: Any) {
+                if (model.carrier !== carrier || nav.currentDestination?.hasRoute<ChatListRoute>() != true) return
+                val file = route as? ChatFilePreview
+                if (file != null) {
+                    val frame = file.chat.session.state.value
+                    if (model.selection !== file.chat || !model.owns(carrier) || file.cwd != frame.cwd ||
+                        (frame.phase != Phase.READY && frame.phase != Phase.PAUSED)) return
+                }
+                preview = file
+                if (route == AgentRoutePage) model.setMemberChat(carrier, null)
+                routeLeaving = true
+                model.foreground(false, keepSession = false)
+                nav.navigate(if (file == null) route else WorkspaceBrowserPage) { launchSingleTop = true }
             }
-            ChatListContent(model, strings, onSettings) { route ->
-                model.foreground(false)
-                nav.navigate(route) { launchSingleTop = true }
+            val request = inbox.current?.takeIf { it.routed }
+            val page = (request?.entry as? ShellEntry.Page)?.page
+            if (request != null && (request.entry.opensRemote() || page?.availableBeforeLogin == true)) LaunchedEffect(request) {
+                if (inbox.current === request && model.carrier === carrier) {
+                    if (page?.availableBeforeLogin == true) openDestination(HostSettingsPage(page)) else {
+                        model.stagePairing(carrier, request.entry as? ShellEntry.Pairing)
+                        openDestination(RemoteHostsPage)
+                    }
+                    model.finishEntry(request)
+                }
+            }
+            if (model.agentOnly) {
+                AgentOnlyHome(strings, model, carrier, request, onSettings, ::openDestination)
+                return@composable
+            }
+            LifecycleStartEffect(model) {
+                routeLeaving = false
+                model.foreground(true)
+                onStopOrDispose {
+                    // Use the real Activity lifecycle (not NavBackStackEntry's) so route changes
+                    // and pops pause the session, while an actual Activity stop keeps it alive.
+                    val keepSession = shouldKeepSessionOnStop(
+                        activityStarted = activityLifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
+                        routeLeaving = routeLeaving,
+                    )
+                    model.foreground(false, keepSession = keepSession)
+                }
+            }
+            WallpaperBackdrop(!options.animations, options.lightweight) { wallpaper ->
+                CompositionLocalProvider(LocalChatPreferences provides options.chat.copy(wallpaper = wallpaper, visualReplies = options.visualReplies)) {
+                    ChatListContent(
+                        model = model, strings = strings, inbox = inbox,
+                        onSettings = {
+                            routeLeaving = true
+                            model.foreground(false, keepSession = false)
+                            onSettings()
+                        },
+                        navigate = ::openDestination,
+                    )
+                }
+            }
+        }
+        composable<RemoteHostsPage> {
+            RemoteHostPicker(strings, model, carrier, model.pairing(carrier)) {
+                model.stagePairing(carrier, null)
+                back()
             }
         }
         composable<AgentRoutePage> {
             val disabled by produceState<Set<String>?>(null, availability) {
-                value = withContext(Dispatchers.IO) { availability.disabledBackends() }
+                value = withContext(Dispatchers.IO) { availability?.disabledBackends().orEmpty() }
             }
             val hidden = disabled
-            if (hidden == null) LinearProgressIndicator() else AgentRoute(carrier, strings, back, hidden)
+            if (hidden == null) LinearProgressIndicator() else {
+                val member = model.memberChat(carrier)
+                AgentRoute(agentHost, strings, back, hidden, initialSessionKey = member, onInitialSessionHandled = {
+                    if (model.memberChat(carrier) == member) model.setMemberChat(carrier, null)
+                })
+            }
         }
-        composable<PluginSettingsPage> { PluginSettings(carrier, strings, back) }
+        composable<PluginSettingsPage> { entry ->
+            val web = remember(carrier) { model.pluginWeb(carrier) }
+            PluginSettings(carrier, strings, back, current = { model.owns(carrier) },
+                local = model.managedLocal, web = web, safeMode = model.safeMode,
+                linked = entry.toRoute<PluginSettingsPage>().plugin)
+        }
+        composable<MediaSettingsPage> { entry ->
+            MediaSettings(carrier, strings, back, current = { model.owns(carrier) }, onPlugins = {
+                if (nav.currentBackStackEntry === entry && model.owns(carrier)) nav.navigate(PluginSettingsPage())
+            })
+        }
+        composable<EngineSettingsPage> { entry ->
+            fun show(route: Any) {
+                if (nav.currentBackStackEntry === entry && model.owns(carrier)) nav.navigate(route)
+            }
+            EngineSettings(
+                carrier, strings, back,
+                onProviders = { show(ProviderSettingsPage) }, onMcp = { show(McpSettingsPage) },
+                onPlugins = { show(PluginSettingsPage()) },
+                initialNamespace = entry.toRoute<EngineSettingsPage>().section,
+                current = { model.owns(carrier) }, local = model.managedLocal,
+            )
+        }
         composable<McpSettingsPage> { McpSettings(carrier, strings, back) }
+        composable<HostSettingsPage> { entry ->
+            val destination = entry.toRoute<HostSettingsPage>().destination
+            val selected = model.selection
+            val local = model.managedLocal
+            fun current() = model.owns(carrier) && selected === model.selection
+            fun openSession(id: String) {
+                if (current() && nav.currentBackStackEntry === entry) {
+                    model.requestSession(carrier, id)
+                    nav.popBackStack<ChatListRoute>(inclusive = false)
+                }
+            }
+            when (destination) {
+                ShellPage.Voice, ShellPage.VoiceReading -> VoiceSettings(
+                    strings, destination.voiceLink, carrier.takeIf { local },
+                    remoteCarrier = carrier.takeIf { model.relayHost && !model.agentOnly },
+                    account = remember(entry) { model.voiceAccount(carrier) }, current = ::current, onBack = back,
+                )
+                ShellPage.Account -> {
+                    val origin = model.localOrigin
+                    if (origin == null) EntryProblem(strings.phoneControlRemoteHost, strings, back)
+                    else AccountSettings(carrier, origin, strings,
+                        isCurrent = { current() && model.localOrigin == origin },
+                        onProviders = { if (current()) nav.navigate(ProviderSettingsPage) },
+                        onCredentialsChanged = { model.credentialsChanged(carrier) },
+                        onBack = back)
+                }
+                ShellPage.Permissions -> PermissionSettings(
+                    carrier, selected?.id, strings, remember(entry, local) {
+                        if (local) application?.localPermissions else null
+                    }, ::current,
+                    onPhoneControl = { if (current()) nav.navigate(HostSettingsPage(ShellPage.PhoneConfirm)) },
+                    onEngine = onEngine, onBack = back,
+                )
+                ShellPage.Personalization, ShellPage.ReplyPrefs -> {
+                    val normal = local && !model.safeMode
+                    val profile = remember(entry, normal) { if (normal) application?.personalization() else null }
+                    if (profile == null && destination == ShellPage.ReplyPrefs)
+                        EntryProblem(strings.phoneControlRemoteHost, strings, back)
+                    else PersonalizationSettings(
+                        strings, profile, ::current, back,
+                        onPresets = { if (current()) nav.navigate(HostSettingsPage(ShellPage.Presets)) },
+                        visualReplies = options.visualReplies,
+                        onVisualReplies = { if (current() && model.managedLocal && !model.safeMode) onVisualReplies(it) },
+                        initialReply = destination == ShellPage.ReplyPrefs,
+                    )
+                }
+                ShellPage.Presets -> PresetSettings(
+                    carrier, strings, model.sessions.firstOrNull { it.sessionId == selected?.id }?.cwd ?: model.defaultCwd,
+                    isCurrent = ::current, onSession = ::openSession, onBack = back,
+                )
+                else -> {
+                    val service = remember(entry) { application?.phoneSettings() }
+                    if (service == null || destination.phone == null) EntryProblem(strings.stateLinkOpenFailed, strings, back)
+                    else PhoneSettings(strings, service, initialPage = destination.phone.link, isLocalHost = local,
+                        onOpenEngine = onEngine,
+                        onUsePhoneSkill = if (!local || selected == null) null else { name ->
+                            if (current() && nav.currentBackStackEntry === entry && model.managedLocal && selected.insertSkill(name)) {
+                                nav.popBackStack<ChatListRoute>(inclusive = false)
+                            }
+                        },
+                        onOpenPhoneSession = if (local) ::openSession else null,
+                        onManageProviders = if (local) ({ if (current()) nav.navigate(ProviderSettingsPage) }) else null,
+                        onBack = back)
+                }
+            }
+        }
         composable<ScheduleSettingsPage> {
             LifecycleStartEffect(model) {
                 model.schedules(true)
@@ -121,67 +489,297 @@ internal fun NativeConversations(strings: L10n, onSettings: () -> Unit, model: C
         composable<SkillSettingsPage> {
             val selected = model.selection
             SkillSettings(carrier, strings, back, initialSessionId = selected?.id,
+                localGateway = if (model.managedLocal) application?.phoneSkills ?: UnavailableLocalSkillGateway
+                    else UnavailableLocalSkillGateway,
                 onUseHostSkill = { sessionId, skill ->
                     if (selected != null && selected === model.selection && sessionId == selected.id &&
-                        skill.isNotBlank() && skill.none { it.isWhitespace() || it.isISOControl() }
-                    ) {
-                        selected.draft = "/$skill " + selected.draft
-                        selected.draftVersion++
-                        back()
-                    }
+                        model.owns(carrier) && selected.insertSkill(skill)
+                    ) back()
                 })
         }
-        composable<ChannelSettingsPage> { ChannelSettings(carrier, strings, back) }
-        composable<AgentSettingsPage> { AgentSettings(carrier, strings, back, availability = availability) }
+        composable<ChannelSettingsPage> { ChannelSettings(agentHost, strings, back) }
+        composable<ProviderSettingsPage> {
+            val local = remember(model, carrier) { model.providerStore(carrier) }
+            ProviderSettings(carrier, strings, local, model.workOnly, back)
+        }
+        composable<AgentSettingsPage> { AgentSettings(agentHost, strings, back, availability = availability) }
         composable<WorkspaceBrowserPage> {
             val selected = model.selection
-            if (selected != null) WorkspaceBrowser(carrier, selected.id, strings, back)
+            val file = preview
+            DisposableEffect(file) {
+                onDispose { if (preview === file) preview = null }
+            }
+            if (selected != null && (file == null || (file.chat === selected &&
+                    file.cwd == selected.session.state.value.cwd))) WorkspaceBrowser(
+                carrier, selected.id, strings, back,
+                initialFile = file?.path,
+                sessionFiles = { chatWorkspaceFiles(selected.session.state.value) },
+                renderMarkdown = { text ->
+                    ChatMarkdown(text, onLink = chatLinkHandler(model, selected, inbox, strings),
+                        labels = ChatMarkdownLabels.fromL10n(strings))
+                },
+            )
             else LaunchedEffect(Unit) { back() }
         }
-        composable<RoomsRoute> {
+        composable<RoomsRoute> { source ->
             val disabled by produceState<Set<String>?>(null, availability) {
-                value = withContext(Dispatchers.IO) { availability.disabledBackends() }
+                value = withContext(Dispatchers.IO) { availability?.disabledBackends().orEmpty() }
             }
             val hidden = disabled
             if (hidden == null) LinearProgressIndicator()
-            else HiveRoute(carrier, strings, back, disabledLocally = hidden)
+            else HiveRoute(
+                agentHost, strings, back, disabledLocally = hidden, isLocalHost = model.managedLocal,
+                onOpenMemberChat = { member ->
+                    if (nav.currentBackStackEntry === source && model.setMemberChat(carrier, member.key)) {
+                        nav.navigate(AgentRoutePage) { launchSingleTop = true }
+                    }
+                },
+            )
         }
         composable<LibraryRoute> {
-            SessionLibrary(carrier, strings, back, { id -> model.requestSession(id); back() })
+            SessionLibrary(carrier, strings, back, { id ->
+                if (model.carrier === carrier) {
+                    model.requestSession(carrier, id)
+                    back()
+                }
+            })
+        }
+    }
+}
+
+private fun Conversation.insertSkill(name: String): Boolean {
+    if (name.isBlank() || name.any { it.isWhitespace() || it.isISOControl() }) return false
+    draft = "/$name " + draft
+    draftVersion++
+    return true
+}
+
+/** A desktop can supply Agent Host without a running DSH. Nothing here starts a DSH feed. */
+@Composable
+private fun AgentOnlyHome(
+    strings: L10n, model: ChatHostModel, carrier: DshCarrier, request: ShellDelivery?,
+    onSettings: () -> Unit, openDestination: (Any) -> Unit,
+) {
+    if (request != null && !request.entry.opensRemote() && (request.entry as? ShellEntry.Page)?.page?.availableBeforeLogin != true) {
+        if ((request.entry as? ShellEntry.Page)?.page == ShellPage.Channels) {
+            LaunchedEffect(request) {
+                if (model.carrier === carrier) {
+                    openDestination(ChannelSettingsPage)
+                    model.finishEntry(request)
+                }
+            }
+        } else {
+            EntryProblem(strings.computerNoDshTitle, strings) { model.finishEntry(request) }
+        }
+    }
+    DshSettingsScaffold(title = strings.computerSectionTitle, modifier = Modifier.testTag("agent-only")) {
+        item {
+            DshSettingsSection {
+                DshSettingsRow(strings.computerNoDshTitle)
+                DshSettingsRow(strings.desktopAgents, Modifier.testTag("open-agents"), onClick = { openDestination(AgentRoutePage) })
+                DshSettingsRow(strings.hiveTitle, Modifier.testTag("open-hive"), onClick = { openDestination(RoomsRoute) })
+                DshSettingsRow(strings.modelChannelsTitle, Modifier.testTag("open-channels"), onClick = { openDestination(ChannelSettingsPage) })
+                DshSettingsRow(strings.agentSettingsTitle, Modifier.testTag("open-agent-settings"), onClick = { openDestination(AgentSettingsPage) })
+                DshSettingsRow(strings.remoteSwitchHost, Modifier.testTag("open-remote"), onClick = { openDestination(RemoteHostsPage) })
+                DshSettingsRow(strings.commonSettings, onClick = onSettings)
+                DshSettingsRow(strings.commonClose, Modifier.testTag("disconnect"), onClick = {
+                    if (model.carrier === carrier) model.disconnect()
+                })
+            }
         }
     }
 }
 
 @Composable
-private fun ChatListContent(model: ChatHostModel, strings: L10n, onSettings: () -> Unit, navigate: (Any) -> Unit) {
-    Surface(Modifier.fillMaxSize()) {
-        val workspace = model.workspace
-        val chat = model.selection
-        val shell = rememberChatHomeShellState()
-        fun createChat(workspaceId: String?) = model.create(workspaceId, { shell.workspaceId == workspaceId }) { missing ->
-            if (shell.workspaceId == missing) shell.workspaceId = null
+private fun ChatBackgroundNotice(model: ChatHostModel, strings: L10n, inbox: ShellInbox) {
+    // A rejection can arrive while STOPPED. Keep the row up to date before the first
+    // foreground composition can count a lower-priority transport notice.
+    val failure by NativeShellBackgroundService.failure.collectAsState()
+    val attempt = failure
+    val carrier = model.carrier ?: return
+    val context = LocalContext.current
+    // Keep the actionable service failure first. A model retry needs no service action.
+    if (attempt != null) {
+        BackgroundNoticeRow(
+            strings.shellBackgroundStartFailed, "background-start-failed",
+            strings.commonRetry, "background-start-retry", error = true,
+        ) {
+            if (model.carrier === carrier) NativeShellBackgroundService.retry(context, attempt)
         }
-        var editing by remember { mutableStateOf<SessionSummary?>(null) }
+    } else {
+        val notice = model.selection?.transportNotice ?: return
+        if (notice.checking != null) return
+        val blockedAt = notice.restrictedAt
+        if (blockedAt != null && model.managedLocal) {
+            BackgroundNoticeRow(
+                strings.stateBackgroundRestricted, "background-transport-retry",
+                strings.phoneBackgroundGotIt, "background-transport-dismiss", error = false,
+                settings = {
+                    TextButton(modifier = Modifier.testTag("background-transport-settings"), onClick = {
+                        if (model.owns(carrier) && model.selection?.transportNotice === notice &&
+                            notice.restrictedAt == blockedAt && inbox.current == null
+                        ) {
+                            notice.dismiss(blockedAt)
+                            inbox.offer(ShellEntry.Page(ShellPage.Background))
+                        }
+                    }) { Text(strings.phoneBackgroundAllow) }
+                },
+            ) { notice.dismiss(blockedAt) }
+            SideEffect { notice.presented(blockedAt) }
+            return
+        }
+        val retry = notice.pending ?: return
+        BackgroundNoticeRow(
+            strings.shellBackgroundTransportRetry, "background-transport-retry",
+            strings.phoneBackgroundGotIt, "background-transport-dismiss", error = false,
+        ) { notice.dismiss(retry) }
+        SideEffect { notice.presented(retry) }
+    }
+}
+
+@Composable
+private fun BackgroundNoticeRow(
+    message: String, messageTag: String, action: String, actionTag: String, error: Boolean,
+    settings: (@Composable () -> Unit)? = null, onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(color = if (error) colors.errorContainer else colors.secondaryContainer) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                message,
+                modifier = Modifier.weight(1f).testTag(messageTag)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            settings?.invoke()
+            TextButton(
+                onClick = onClick,
+                modifier = Modifier.testTag(actionTag),
+                colors = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current),
+            ) { Text(action) }
+        }
+    }
+}
+
+@Composable
+private fun ChatListContent(
+    model: ChatHostModel, strings: L10n, inbox: ShellInbox, onSettings: () -> Unit, navigate: (Any) -> Unit,
+) {
+    Surface(Modifier.fillMaxSize(), color = if (LocalChatPreferences.current.wallpaper) Color.Transparent
+        else MaterialTheme.colorScheme.surface) {
+        if (model.status == ChatHomeStatus.SignInRequired) {
+            // Replace the entire home, including any open drawer, menu or edit dialog.
+            val expired = model.carrier ?: return@Surface
+            Column(
+                Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    strings.stateEngineAuthFailed,
+                    Modifier.testTag("directory-auth-failed").semantics { liveRegion = LiveRegionMode.Polite },
+                    color = MaterialTheme.colorScheme.error,
+                )
+                Button(
+                    onClick = { model.signInToDirectoryAgain(expired) },
+                    modifier = Modifier.testTag("directory-sign-in"),
+                ) { Text(strings.remoteSignInAgain) }
+            }
+            return@Surface
+        }
+        val workspaceActions = model.workspaceActions
+        val workspace = model.workspace.takeIf { workspaceActions != null }
+        val chat = model.selection
+        // The login owns the drawer. Saved navigation state must never select a different host's folder.
+        val shell = model.drawer ?: return@Surface
+        val view = model.chatView ?: return@Surface
+        val drawerStatus = when {
+            model.status == ChatHomeStatus.Failed -> ChatHomeStatus.Failed
+            workspaceActions != null -> model.status
+            model.workspaceFailed -> ChatHomeStatus.Failed
+            else -> ChatHomeStatus.Loading
+        }
+        fun createChat(workspaceId: String?) {
+            if (model.drawer === shell && shell.workspaceId == workspaceId && workspaceActions != null &&
+                model.workspaceActions === workspaceActions && model.status == ChatHomeStatus.Ready
+            ) model.create(workspaceId)
+        }
+        var editing by remember(workspaceActions) { mutableStateOf<SessionSummary?>(null) }
+        var managing by remember(workspaceActions) { mutableStateOf(false) }
+        val manage: (() -> Unit)? = workspaceActions?.let { actions ->
+            { if (model.workspaceActions === actions) managing = true }
+        }
         val labels = remember(strings) { ChatHomeLabels.from(strings) }
+        val delivery = inbox.current?.takeIf {
+            it.routed && !it.entry.opensRemote() && (it.entry as? ShellEntry.Page)?.page?.availableBeforeLogin != true
+        }
+        if (delivery != null) key(delivery) {
+            val entry = delivery.entry
+            if (entry is ShellEntry.Compose) {
+                EntryDraftDialog(model, delivery, entry, strings, drawerStatus, workspaceActions)
+            } else LaunchedEffect(delivery, entry, workspaceActions, drawerStatus) {
+                if (inbox.current !== delivery || model.drawer !== shell) return@LaunchedEffect
+                when (entry) {
+                    is ShellEntry.Recent -> if (drawerStatus == ChatHomeStatus.Ready) {
+                        model.openRecent(delivery, strings.shellChatGone)
+                    }
+                    is ShellEntry.Page -> {
+                        when (entry.page) {
+                            ShellPage.Workspaces -> {
+                                if (workspaceActions == null || model.workspaceActions !== workspaceActions) return@LaunchedEffect
+                                managing = true
+                            }
+                            ShellPage.Plugins -> navigate(PluginSettingsPage(entry.plugin))
+                            ShellPage.Media -> navigate(MediaSettingsPage)
+                            ShellPage.Channels -> navigate(ChannelSettingsPage)
+                            ShellPage.Providers -> navigate(ProviderSettingsPage)
+                            ShellPage.Schedules -> navigate(ScheduleSettingsPage)
+                            ShellPage.Permissions, ShellPage.Presets, ShellPage.Account,
+                            ShellPage.Personalization, ShellPage.ReplyPrefs -> navigate(HostSettingsPage(entry.page))
+                            ShellPage.EngineSettings, ShellPage.WebSearch, ShellPage.Subagent,
+                            ShellPage.AgentLoop, ShellPage.Shell -> navigate(EngineSettingsPage(entry.page.engineNamespace))
+                            else -> Unit
+                        }
+                        model.finishEntry(delivery)
+                    }
+                    else -> Unit
+                }
+            }
+        }
         ChatHomeShell(
-            sessions = model.sessions,
+            sessions = if (workspaceActions == null) emptyList() else model.sessions,
             labels = labels,
             state = shell,
-            onOpenSession = model::open,
+            onOpenSession = { id ->
+                if (workspaceActions != null && model.workspaceActions === workspaceActions) model.open(id)
+            },
             onNewSession = ::createChat,
             onOpenSettings = onSettings,
             currentSessionId = chat?.id,
             workspaces = workspace?.workspaces.orEmpty(),
             pinnedIds = workspace?.pinnedIds.orEmpty(),
             archivedIds = workspace?.archivedIds.orEmpty(),
-            status = model.status,
-            onRetry = model::refresh,
+            status = drawerStatus,
+            onRetry = {
+                if (model.drawer === shell) {
+                    if (model.status == ChatHomeStatus.Failed) model.refresh()
+                    if (model.workspaceFailed) model.followWorkspace()
+                }
+            },
             onSessionLongPress = { editing = it },
+            onManageWorkspaces = manage,
+            prefs = view.state.prefs,
+            onWorkspaceSelected = { id ->
+                if (workspaceActions != null) model.filterWorkspace(workspaceActions, id)
+            },
             modifier = Modifier.safeDrawingPadding(),
         ) { drawer ->
             Column(Modifier.fillMaxSize()) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(onClick = model::disconnect, modifier = Modifier.testTag("disconnect")) {
+                    TextButton(onClick = { if (model.drawer === shell) model.disconnect() }, modifier = Modifier.testTag("disconnect")) {
                         Text(strings.commonClose)
                     }
                     Box {
@@ -192,10 +790,19 @@ private fun ChatListContent(model: ChatHostModel, strings: L10n, onSettings: () 
                         DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
                             DropdownMenuItem(text = { Text(strings.shellSearchChats) },
                                 onClick = { expanded = false; navigate(LibraryRoute) }, modifier = Modifier.testTag("open-library"))
+                            DropdownMenuItem(text = { Text(strings.remoteSwitchHost) },
+                                onClick = { expanded = false; navigate(RemoteHostsPage) }, modifier = Modifier.testTag("open-remote"))
+                            if (chat != null) DropdownMenuItem(text = { Text(strings.commonShare) }, onClick = {
+                                expanded = false
+                                if (model.selection === chat) inbox.offer(ShellEntry.Share(conversation = chat))
+                            })
+                            DropdownMenuItem(text = { Text(strings.remoteWorkspaceManage) },
+                                enabled = manage != null, modifier = Modifier.testTag("open-workspaces"),
+                                onClick = { expanded = false; manage?.invoke() })
                             DropdownMenuItem(text = { Text(strings.desktopAgents) },
                                 onClick = { expanded = false; navigate(AgentRoutePage) }, modifier = Modifier.testTag("open-agents"))
                             DropdownMenuItem(text = { Text(strings.catalogPlugins) },
-                                onClick = { expanded = false; navigate(PluginSettingsPage) }, modifier = Modifier.testTag("open-plugins"))
+                                onClick = { expanded = false; navigate(PluginSettingsPage()) }, modifier = Modifier.testTag("open-plugins"))
                             DropdownMenuItem(text = { Text(strings.agentInventoryMcp) },
                                 onClick = { expanded = false; navigate(McpSettingsPage) }, modifier = Modifier.testTag("open-mcp"))
                             DropdownMenuItem(text = { Text(strings.viewScheduleTitle) },
@@ -212,19 +819,53 @@ private fun ChatListContent(model: ChatHostModel, strings: L10n, onSettings: () 
                                 onClick = { expanded = false; navigate(WorkspaceBrowserPage) }, modifier = Modifier.testTag("open-files"))
                             DropdownMenuItem(text = { Text(strings.hiveTitle) },
                                 onClick = { expanded = false; navigate(RoomsRoute) }, modifier = Modifier.testTag("open-hive"))
+                            DropdownMenuItem(text = { Text(strings.hubSettingsProviders) },
+                                onClick = { expanded = false; navigate(ProviderSettingsPage) }, modifier = Modifier.testTag("open-providers"))
+                            DropdownMenuItem(text = { Text(strings.engineSettingsTitle) },
+                                onClick = { expanded = false; navigate(EngineSettingsPage()) }, modifier = Modifier.testTag("open-engine-settings"))
+                            if (model.managedLocal) DropdownMenuItem(text = { Text(strings.engineAccountTitle) },
+                                onClick = { expanded = false; navigate(HostSettingsPage(ShellPage.Account)) })
+                            DropdownMenuItem(text = { Text(strings.featuresPermissions) },
+                                onClick = { expanded = false; navigate(HostSettingsPage(ShellPage.Permissions)) })
+                            DropdownMenuItem(text = { Text(strings.featuresAgentPresets) },
+                                onClick = { expanded = false; navigate(HostSettingsPage(ShellPage.Presets)) })
+                            if (model.managedLocal) DropdownMenuItem(text = { Text(strings.phoneControlTitle) },
+                                onClick = { expanded = false; navigate(HostSettingsPage(ShellPage.Phone)) })
                         }
                     }
                     if (model.status == ChatHomeStatus.Failed) {
-                        TextButton(onClick = model::refresh) { Text(strings.shellChatsLoadFailed + " · " + strings.commonRetry) }
+                        TextButton(onClick = { if (model.drawer === shell) model.refresh() },
+                            modifier = Modifier.testTag("directory-retry")) {
+                            Text(strings.shellChatsLoadFailed + " · " + strings.commonRetry)
+                        }
                     } else if (model.workspaceFailed) {
-                        TextButton(onClick = model::followWorkspace) { Text(strings.remoteWorkspace + " · " + strings.commonRetry) }
+                        TextButton(onClick = {
+                            if (model.drawer === shell && model.workspaceFailed) model.followWorkspace()
+                        }, modifier = Modifier.testTag("workspace-retry")) {
+                            Text(strings.remoteWorkspaceErrLoad + " · " + strings.commonRetry)
+                        }
                     } else if (model.status == ChatHomeStatus.Loading) {
                         CircularProgressIndicator(Modifier.padding(12.dp).size(22.dp))
                     } else {
-                        TextButton(onClick = model::refresh) { Text(strings.webRefresh) }
+                        TextButton(onClick = { if (model.drawer === shell) model.refresh() },
+                            modifier = Modifier.testTag("directory-refresh")) {
+                            Text(strings.webRefresh)
+                        }
                     }
                 }
+                if (view.failed) {
+                    BackgroundNoticeRow(
+                        strings.commonSaveFailed, "view-save-failed", strings.commonClose, "view-save-dismiss",
+                        error = true, onClick = view::dismissFailure,
+                    )
+                }
+                ChatBackgroundNotice(model, strings, inbox)
                 if (chat == null) {
+                    model.error?.let { message ->
+                        BackgroundNoticeRow(message, "entry-failed", strings.commonClose, "entry-dismiss", true) {
+                            model.error = null
+                        }
+                    }
                     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally) {
                         if (!shell.sidebarPersistent) {
@@ -233,39 +874,146 @@ private fun ChatListContent(model: ChatHostModel, strings: L10n, onSettings: () 
                             }
                         }
                         TextButton(onClick = { createChat(shell.workspaceId) },
-                            enabled = model.status == ChatHomeStatus.Ready) { Text(labels.newChat) }
+                            enabled = drawerStatus == ChatHomeStatus.Ready) { Text(labels.newChat) }
                     }
                 } else {
-                    ActiveChat(model, chat, strings, if (shell.sidebarPersistent) null else drawer) {
-                        createChat(shell.workspaceId)
-                    }
+                    ActiveChat(model, chat, strings, if (shell.sidebarPersistent) null else drawer, inbox,
+                        previewFile = { cwd, path -> navigate(ChatFilePreview(chat, cwd, path)) },
+                        create = if (drawerStatus == ChatHomeStatus.Ready) {
+                            { if (model.selection === chat) createChat(shell.workspaceId) }
+                        } else null,
+                    )
                 }
             }
         }
+        if (managing && workspace != null && workspaceActions != null) {
+            key(workspaceActions) {
+                WorkspaceDialogs(model, workspaceActions, workspace, strings) { managing = false }
+            }
+        }
         editing?.let { row ->
-            var title by remember(row) { mutableStateOf(row.title.orEmpty()) }
-            AlertDialog(
-                onDismissRequest = { editing = null },
-                title = { Text(strings.shellChatTitle) },
-                text = {
-                    Column {
-                        OutlinedTextField(title, { title = it }, singleLine = true)
-                        TextButton(onClick = { model.archive(row.sessionId, false); editing = null },
-                            enabled = !row.running && model.status == ChatHomeStatus.Ready) { Text(strings.shellArchive) }
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = { model.rename(row.sessionId, title.trim()); editing = null },
-                        enabled = title.isNotBlank() && model.status == ChatHomeStatus.Ready) { Text(strings.commonRename) }
-                },
-                dismissButton = { TextButton(onClick = { editing = null }) { Text(strings.commonCancel) } },
-            )
+            key(workspaceActions, row) {
+                SessionEditor(model, row, workspaceActions, strings) { if (editing === row) editing = null }
+            }
         }
     }
 }
 
 @Composable
-private fun LocalSignIn(model: ChatHostModel, strings: L10n) {
+private fun WorkspaceDialogs(
+    model: ChatHostModel,
+    actions: WorkspaceActions,
+    snapshot: WorkspaceSnapshot,
+    strings: L10n,
+    dismiss: () -> Unit,
+) {
+    val carrier = model.carrier ?: return
+    val prefs = model.chatView?.state?.prefs ?: return
+    var browsing by remember(actions) { mutableStateOf(false) }
+    suspend fun submit(edit: WorkspaceEdit) = model.editWorkspace(actions, snapshot, edit, strings)
+    if (browsing) {
+        WorkspaceFolderPicker(
+            carrier, strings,
+            onDismiss = { browsing = false },
+            onPick = { submit(WorkspaceEdit.Add(it)) },
+            onAuthRequired = actions::authenticationFailed,
+            recent = prefs.recent,
+        )
+    } else {
+        WorkspaceManager(
+            snapshot.workspaces, strings, enabled = true,
+            onDismiss = dismiss, onBrowse = { browsing = true }, onEdit = ::submit,
+            prefs = prefs,
+            onPinWorkspace = { row, pinned -> model.pinWorkspace(actions, row, pinned) },
+            onGroupWorkspace = { row, group -> model.groupWorkspace(actions, row, group) },
+        )
+    }
+}
+
+@Composable
+private fun SessionEditor(
+    model: ChatHostModel,
+    row: SessionSummary,
+    actions: WorkspaceActions?,
+    strings: L10n,
+    dismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val owner = model.carrier ?: return
+    var title by remember { mutableStateOf(row.title.orEmpty()) }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val id = row.sessionId
+    fun editable(): SessionSummary? {
+        if (!scope.isActive || saving || model.carrier !== owner || model.workspaceActions !== actions ||
+            model.status != ChatHomeStatus.Ready || id in model.workspace?.archivedIds.orEmpty()
+        ) return null
+        return model.sessions.singleOrNull { it.sessionId == id && !it.isSubagent && !it.blank }
+    }
+    val current = editable()
+    val pinned = id in model.workspace?.pinnedIds.orEmpty()
+    AlertDialog(
+        onDismissRequest = { if (!saving) dismiss() },
+        title = { Text(strings.shellChatTitle) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                OutlinedTextField(title, { title = it }, singleLine = true, enabled = !saving)
+                if (actions != null) key(pinned) {
+                    TextButton(
+                        modifier = Modifier.testTag(if (pinned) "session-unpin" else "session-pin"),
+                        enabled = current != null,
+                        onClick = {
+                            if (editable() == null) return@TextButton
+                            saving = true
+                            error = null
+                            scope.launch {
+                                try {
+                                    error = actions.pin(id, !pinned, strings)
+                                    if (error == null) dismiss()
+                                } finally {
+                                    saving = false
+                                }
+                            }
+                        },
+                    ) { Text(if (pinned) strings.shellUnpin else strings.commonPin) }
+                }
+                TextButton(
+                    modifier = Modifier.testTag("session-archive"),
+                    onClick = {
+                        if (editable()?.running == false) {
+                            model.archive(id, false)
+                            dismiss()
+                        }
+                    },
+                    enabled = current?.running == false,
+                ) { Text(strings.shellArchive) }
+                if (saving) LinearProgressIndicator()
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                modifier = Modifier.testTag("session-rename"),
+                onClick = {
+                    if (editable() != null && title.isNotBlank()) {
+                        model.rename(id, title.trim())
+                        dismiss()
+                    }
+                },
+                enabled = title.isNotBlank() && current != null,
+            ) { Text(strings.commonRename) }
+        },
+        dismissButton = {
+            TextButton(onClick = dismiss, enabled = !saving, modifier = Modifier.testTag("session-cancel")) {
+                Text(strings.commonCancel)
+            }
+        },
+    )
+}
+
+@Composable
+private fun LocalSignIn(model: ChatHostModel, strings: L10n, onRemote: () -> Unit) {
+    val focus = LocalFocusManager.current
     // Deliberately not saveable. Neither Intent extras nor saved state may supply credentials.
     var port by remember { mutableStateOf("") }
     var token by remember { mutableStateOf("") }
@@ -282,17 +1030,43 @@ private fun LocalSignIn(model: ChatHostModel, strings: L10n) {
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), singleLine = true)
         if (model.loginFailed) Text(strings.remoteErrSignIn, Modifier.testTag("login-error"),
             color = MaterialTheme.colorScheme.error)
-        Button(onClick = { model.connect(number, token); token = "" },
+        Button(onClick = {
+            focus.clearFocus()
+            model.connect(number, token)
+            token = ""
+        },
             enabled = !model.connecting && number in 1..65535 && token.isNotBlank(),
             modifier = Modifier.testTag("engine-login")) {
             Text(if (model.connecting) strings.chatConnecting else strings.commonSignIn)
         }
+        OutlinedButton(onClick = onRemote, enabled = !model.connecting,
+            modifier = Modifier.testTag("engine-remote")) { Text(strings.remoteManageHosts) }
     }
 }
 
 @Composable
+private fun chatLinkHandler(
+    model: ChatHostModel, chat: Conversation, inbox: ShellInbox, strings: L10n,
+): (String) -> Unit {
+    val handler = LocalUriHandler.current
+    return { link ->
+        if (model.selection === chat) runCatching {
+            val uri = URI(link)
+            if (uri.scheme.equals("dshgo", true) || isShareLink(link) || marketPluginLinkName(link) != null) {
+                inbox.openPage(link)
+            } else {
+                require(uri.scheme in setOf("http", "https") && uri.host != null && uri.userInfo == null)
+                handler.openUri(link)
+            }
+        }.onFailure { model.error = strings.remoteHostedCannotOpen }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
-                       drawer: (() -> Unit)?, create: () -> Unit) {
+                       drawer: (() -> Unit)?, inbox: ShellInbox, previewFile: (String?, String) -> Unit,
+                       create: (() -> Unit)?) {
     val frame by key(chat) { chat.session.state.collectAsStateWithLifecycle() }
     val actions = frame.actions
     val requests = if (actions == null) emptyList() else key(actions) {
@@ -301,14 +1075,62 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     val continued = if (actions == null) emptyList() else key(actions) {
         actions.continuedQuestions.collectAsStateWithLifecycle().value
     }
-    val images = rememberChatImageInput(chat.key) { model.error = strings.stateChatAttachmentInvalid }
+    val images = rememberChatImageInput(chat.key) {
+        if (model.selection === chat) model.error = strings.stateChatAttachmentInvalid
+    }
+    val host = model.carrier ?: return
+    val voice = rememberVoiceSession(
+        strings, owner = chat, localCarrier = host.takeIf { model.managedLocal },
+        remoteCarrier = host.takeIf { model.relayHost && !model.agentOnly },
+        account = remember(chat) { model.voiceAccount(host) },
+        current = { chat === model.selection && model.owns(host) },
+        onDraft = { text ->
+            if (chat === model.selection && model.owns(host) && text.isNotBlank()) {
+                chat.draft = if (chat.draft.isBlank()) text else chat.draft.trimEnd() + " " + text
+                chat.draftVersion++
+            }
+        },
+        onError = { if (chat === model.selection && model.owns(host)) model.error = it },
+    )
+    var call by remember(voice) { mutableStateOf(false) }
+    var reading by remember(voice) { mutableStateOf<String?>(null) }
+    val dictation = ChatComposerVoice(
+        ComposerVoiceState.valueOf(voice.phase.name), voice::start, voice::release, voice::stop, voice::cancel,
+    )
+    var picking by remember(chat) { mutableStateOf(false) }
+    var chooseMedia by remember(chat, actions) { mutableStateOf(false) }
+    var generation by remember(chat, actions) { mutableStateOf<MediaGeneration?>(null) }
+    if (picking) ChatAttachmentSheet(strings, images, includeFiles = true, onDismiss = { picking = false },
+        onGenerate = if (actions != null && host.allowsEndpoint("settings/describe")) ({ chooseMedia = true }) else null,
+        current = { picking && model.selection === chat && !chat.busy })
+    if (chooseMedia && actions != null) {
+        fun active() = chooseMedia && model.selection === chat && chat.owns(actions) && !chat.busy
+        MediaGenerationSheet(host, strings, current = ::active, onClose = { chooseMedia = false },
+            onSettings = {
+                if (active()) inbox.offer(ShellEntry.Page(ShellPage.Media))
+                chooseMedia = false
+            },
+            onChoose = { generation = it; chooseMedia = false })
+    }
     var chooseModel by remember(actions) { mutableStateOf(false) }
     var confirmGrant by remember(actions) { mutableStateOf(false) }
-    var currentModel by remember(chat) { mutableStateOf<String?>(null) }
-    val uriHandler = LocalUriHandler.current
+    var currentModel by remember(chat, model.modelRevision) { mutableStateOf<String?>(null) }
     val editScope = rememberCoroutineScope()
     val manualRequests = remember(chat, actions, requests, chat.grant) {
         model.manualRequests(chat, requests)
+    }
+    LaunchedEffect(voice, manualRequests.isNotEmpty()) {
+        if (manualRequests.isNotEmpty()) {
+            call = false
+            voice.cancel()
+            voice.stopReading()
+        }
+    }
+    if (call) {
+        val reply = frame.items.asReversed().firstOrNull {
+            it is AssistantChatItem && !it.streaming && it.text.isNotBlank()
+        } as? AssistantChatItem
+        VoiceCallDialog(strings, voice, frame.title.orEmpty(), reply?.text) { call = false }
     }
     LaunchedEffect(chat, actions, requests, chat.grant) {
         if (actions != null) model.approveGranted(chat, actions, requests, strings.stateChatAutoApproveFailed)
@@ -317,6 +1139,11 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = { chooseModel = true }, modifier = Modifier.weight(1f)) {
                 Text(currentModel ?: strings.activityModel, maxLines = 1)
+            }
+            if (voice.showCallButton && manualRequests.isEmpty()) {
+                TextButton(onClick = { call = true }, modifier = Modifier.weight(1f)) {
+                    Text(strings.speechCallTile, maxLines = 1)
+                }
             }
             Text(strings.chatAllowSessionBypass, style = MaterialTheme.typography.labelMedium,
                 modifier = Modifier.weight(1f))
@@ -335,9 +1162,6 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             }, onDismiss = { confirmGrant = false },
         )
     }
-    val reconnect = {
-        if (frame.phase == Phase.SIGN_IN_REQUIRED) model.disconnect() else model.retry(chat)
-    }
     val state = ChatScreenState(
         sessionKey = chat.key,
         draftRevision = chat.draftVersion,
@@ -350,6 +1174,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             Phase.READY -> ChatConnectionState.Connected
             Phase.LOADING -> ChatConnectionState.Connecting
             Phase.RECONNECTING, Phase.PAUSED -> ChatConnectionState.Reconnecting
+            Phase.SIGN_IN_REQUIRED -> ChatConnectionState.SignInRequired
             else -> ChatConnectionState.Disconnected
         },
         sessionReady = actions != null,
@@ -357,7 +1182,6 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         busy = chat.busy,
         stopping = chat.stopping,
         statusError = model.error ?: when (frame.phase) {
-            Phase.SIGN_IN_REQUIRED -> strings.remoteSignInAgain
             Phase.REFUSED, Phase.CHILD -> strings.stateChatSyncRequired
             else -> null
         },
@@ -380,7 +1204,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             }
         }
     }
-    val query = slash
+    val query = slash.takeIf { generation == null }
     if (query != null && query.none { it.isWhitespace() }) {
         val matches = (listOf("model", "new") + catalog).distinct().filter { it.startsWith(query, true) }
         if (matches.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -400,56 +1224,83 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             confirmButton = { TextButton(onClick = { chat.commandResult = null }) { Text(strings.commonClose) } })
     }
 
-    // The recognizer owns recording and consent. Only its final text becomes an editable draft.
-    var listeningFor by remember { mutableStateOf<Conversation?>(null) }
-    val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { response ->
-        val intended = listeningFor
-        listeningFor = null
-        if (intended === chat && chat === model.selection && response.resultCode == Activity.RESULT_OK) {
-            val result = response.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-            if (!result.isNullOrBlank() && chat.draft.isBlank()) {
-                chat.draft = result
-                chat.draftVersion++
-            } else if (result.isNullOrBlank()) model.error = strings.speechListenFailed
-        }
+    val entry = chat.pendingEntry
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(chat, entry, lifecycle) {
+        if (entry == null) return@LaunchedEffect
+        lifecycle.currentStateFlow.first { it == Lifecycle.State.RESUMED }
+        if (chat !== model.selection || chat.pendingEntry !== entry) return@LaunchedEffect
+        chat.pendingEntry = null
+        entry.share?.let { share -> images.receiveFiles(share.images + share.files) }
+        if (entry.voice && chat.draft.isBlank()) dictation.onStart(false)
     }
-    val dictation = ChatComposerVoice(
-        state = if (listeningFor == null) ComposerVoiceState.Idle else ComposerVoiceState.Starting,
-        onStart = {
-            if (listeningFor == null && model.selection === chat) {
-                listeningFor = chat
-                try {
-                    speech.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                        .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                        .putExtra(RecognizerIntent.EXTRA_LANGUAGE, strings.locale.tag)
-                        .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true))
-                } catch (_: RuntimeException) {
-                    listeningFor = null
-                    model.error = strings.speechListenFailed
-                }
-            }
-        },
-        onRelease = {}, onStop = {}, onCancel = { listeningFor = null },
-    )
-    ChatScreen(state, strings, ChatScreenCallbacks(
-        voice = dictation,
-        onSlashQuery = { slash = it },
-        onSend = { draft ->
-            if (actions != null && !images.busy && images.attachments == draft.attachments) {
-                val line = draft.text.trim()
-                if (draft.attachments.isEmpty() && draft.quote == null && line.startsWith("/")) {
-                    when (line) {
-                        "/" -> Unit
-                        "/model" -> { chat.accept(draft.text); chooseModel = true }
-                        "/new" -> create()
-                        else -> model.command(chat, actions, draft, strings.chatCommandFailed)
-                    }
-                } else model.send(chat, actions, draft, images.images, strings.stateSendFailed) {
+    val imageLoader = remember(actions) {
+        actions?.let { owner -> chatImageLoader({ chat.owns(owner) }, owner.commands::image) }
+    }
+    // Keep this callback across streaming frames, but retire it with its registration.
+    val sendPrompt: (ChatDraftSubmission, PromptMode?) -> Unit = remember(chat, actions, images, voice, strings, generation) {
+        { draft: ChatDraftSubmission, mode: PromptMode? ->
+            if (actions != null && chat.owns(actions) && !images.busy && images.attachments == draft.attachments) {
+                voice.cancel()
+                voice.stopReading()
+                model.send(chat, actions, draft, images.images, images.files, strings, mode, generation) {
+                    generation = null
                     draft.attachments.forEach { images.remove(it.id) }
                 }
             }
+        }
+    }
+    val workspaceCwd = frame.cwd
+    ChatScreen(state, strings, ChatScreenCallbacks(
+        loadImage = imageLoader,
+        workspaceCwd = workspaceCwd,
+        onWorkspaceFile = { path -> previewFile(workspaceCwd, path) },
+        voice = dictation,
+        queuedPrompts = {
+            generation?.let { selected ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { chooseMedia = true }, enabled = !chat.busy, modifier = Modifier.weight(1f)) {
+                        Text(selected.summary(strings), maxLines = 2)
+                    }
+                    TextButton(onClick = { generation = null }, enabled = !chat.busy) { Text(strings.mediaModeExit) }
+                }
+            }
+            if (actions != null && frame.inbox.isNotEmpty()) key(chat, actions) {
+                ChatQueue(model, chat, frame, actions, strings)
+            }
         },
-        onDraftChanged = { chat.draft = it },
+        replyActions = { reply ->
+            val active = voice.reading && reading == reply.id
+            TextButton(onClick = {
+                if (active) voice.stopReading() else {
+                    reading = reply.id
+                    voice.read(reply.text)
+                }
+            }) { Text(if (active) strings.speechReadAloudStop else strings.speechReadAloud) }
+        },
+        onSlashQuery = { slash = if (chat.importedText == chat.draft) null else it },
+        onSendOptions = sendPrompt,
+        onSend = { draft ->
+            val line = draft.text.trim()
+            if (generation == null && draft.attachments.isEmpty() && draft.quote == null && line.startsWith("/") &&
+                draft.text != chat.importedText
+            ) {
+                if (actions != null && !images.busy && images.attachments.isEmpty()) {
+                    voice.cancel()
+                    voice.stopReading()
+                    when (line) {
+                        "/" -> Unit
+                        "/model" -> { chat.accept(draft.text); chooseModel = true }
+                        "/new" -> if (create != null) create() else model.error = strings.chatCommandFailed
+                        else -> model.command(chat, actions, draft, strings.chatCommandFailed)
+                    }
+                }
+            } else sendPrompt(draft, null)
+        },
+        onDraftChanged = {
+            if (it != chat.importedText) chat.importedText = null
+            chat.draft = it
+        },
         onStop = { model.stop(chat, frame, strings.stateChatStopFailed) },
         onQuestionEdit = { ticket ->
             if (actions != null) editScope.launch {
@@ -472,10 +1323,12 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             if (actions != null) model.reply(chat, actions, ticket, outcome,
                 if (ticket.event is ApprovalRequestedEvent) strings.stateChatApprovalFailed else strings.stateChatAnswerFailed)
         },
-        onRetry = reconnect, onReconnect = reconnect, onDismissError = { model.error = null },
+        onRetry = { model.retry(chat) }, onSignInAgain = { model.signInAgain(chat) },
+        onDismissError = { model.error = null },
         onLoadHistory = { model.history(chat, frame, strings.stateChatHistoryFailed) },
         onOpenDrawer = drawer, onNewChat = create,
-        onAddAttachment = images::pick, onRemoveAttachment = images::remove, onReceiveImages = images::receive,
+        onAddAttachment = { if (model.selection === chat && !chat.busy) picking = true },
+        onRemoveAttachment = images::remove, onReceiveImages = images::receive,
         onFork = actions?.let { available -> { item ->
             item.seq?.let { model.fork(chat, available, it, null, strings.stateChatForkUnavailable) }
         } },
@@ -484,12 +1337,6 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                 model.fork(chat, available, item.seq, item.text, strings.stateChatForkUnavailable)
             } else model.error = strings.stateChatAttachmentInvalid
         } },
-        onLink = { link ->
-            runCatching {
-                val uri = URI(link)
-                require(uri.scheme in setOf("http", "https") && uri.host != null && uri.userInfo == null)
-                uriHandler.openUri(link)
-            }.onFailure { model.error = strings.remoteHostedCannotOpen }
-        },
+        onLink = chatLinkHandler(model, chat, inbox, strings),
     ), Modifier.imePadding())
 }

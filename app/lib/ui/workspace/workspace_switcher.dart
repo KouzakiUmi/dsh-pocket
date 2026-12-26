@@ -16,7 +16,6 @@ import '../../state/workspaces_state.dart';
 import '../common/app_sheet.dart';
 import '../common/empty_view.dart';
 import '../common/list_page_row.dart';
-import '../common/native_action_panel.dart';
 import '../common/row_marks.dart';
 import '../common/search_capsule.dart';
 import '../common/sheet_title_bar.dart';
@@ -105,11 +104,10 @@ enum _SheetAction { add, manage }
 
 /// 「工作区」: 全部对话, the host's workspaces, 「添加工作区」, 「管理工作区」.
 Future<void> showWorkspaceSheet(BuildContext context, {required VoidCallback onManage}) async {
-  final native = usesNativeWorkspaceUi(context);
   final action = await showAppSheet<_SheetAction>(
     context,
     isScrollControlled: true,
-    builder: (_) => native ? const _NativeWorkspaceSheet() : const WorkspaceSheet(),
+    builder: (_) => const WorkspaceSheet(),
   );
   if (!context.mounted) return;
   switch (action) {
@@ -257,130 +255,6 @@ class _WorkspaceSheetState extends ConsumerState<WorkspaceSheet> {
               const SizedBox(height: 4),
             ],
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _NativeWorkspaceSheet extends ConsumerStatefulWidget {
-  const _NativeWorkspaceSheet();
-
-  @override
-  ConsumerState<_NativeWorkspaceSheet> createState() => _NativeWorkspaceSheetState();
-}
-
-class _NativeWorkspaceSheetState extends ConsumerState<_NativeWorkspaceSheet> {
-  final _search = TextEditingController();
-
-  @override
-  void dispose() {
-    _search.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final workspaces = ref.watch(workspacesProvider.select((s) => s.workspaces));
-    final searchable = workspaces.length >= 5 || _search.text.isNotEmpty;
-    final query = _search.text.trim().toLowerCase();
-    var sections = ref.watch(workspaceSectionsProvider);
-    final selected = ref.watch(selectedWorkspaceProvider)?.workspaceId;
-    final counts = ref.watch(workspaceCountsProvider);
-    final total = ref.watch(sessionsProvider.select((s) => s.value?.length ?? 0));
-    final connection = ref.watch(activeConnectionProvider);
-    final local = connection.value?.isLocal ?? true;
-    final prefs = ref.read(workspacePrefsProvider.notifier);
-
-    if (query.isNotEmpty) {
-      final groups = ref.watch(workspacePrefsProvider.select((p) => p.groups));
-      bool matches(String? text) => text?.toLowerCase().contains(query) ?? false;
-      final filtered = <WorkspaceSection>[];
-      for (final section in sections) {
-        final items = [
-          for (final w in section.items)
-            if (matches(workspaceTitle(w)) ||
-                matches(w.path) ||
-                matches(displayPath(w.path, local: local)) ||
-                matches(groups[w.workspaceId]))
-              w,
-        ];
-        if (items.isNotEmpty) filtered.add(WorkspaceSection(section.kind, section.title, items));
-      }
-      sections = filtered;
-    }
-
-    void pick(String? id) {
-      prefs.select(id);
-      Navigator.of(context).pop();
-    }
-
-    final groups = <PanelActionGroup>[
-      if (query.isEmpty)
-        PanelActionGroup([
-          PanelAction(
-            l10n.remoteWorkspaceAllChats,
-            () => pick(null),
-            icon: selected == null ? AppIcons.selected : AppIcons.conversations,
-            hint: total == 0 ? null : '$total',
-          ),
-        ]),
-      if (query.isNotEmpty && sections.isEmpty)
-        PanelActionGroup([PanelAction(l10n.botsNoResults, null, icon: AppIcons.noResults)]),
-      for (final section in sections)
-        PanelActionGroup([
-          for (final w in section.items)
-            PanelAction(
-              workspaceTitle(w),
-              () => pick(w.workspaceId),
-              onLongPress: feelPress(() => showWorkspaceActions(context, w)),
-              icon: selected == w.workspaceId ? AppIcons.selected : AppIcons.workspace,
-              hint: (counts[w.workspaceId] ?? 0) == 0
-                  ? displayPath(w.path, local: local)
-                  : '${displayPath(w.path, local: local)} · ${counts[w.workspaceId]}',
-            ),
-        ], title: section.title),
-      PanelActionGroup([
-        PanelAction(
-          l10n.remoteWorkspaceAdd,
-          () => Navigator.of(context).pop(_SheetAction.add),
-          icon: AppIcons.newFolder,
-        ),
-        if (workspaces.isNotEmpty)
-          PanelAction(
-            l10n.remoteWorkspaceManage,
-            () => Navigator.of(context).pop(_SheetAction.manage),
-            icon: AppIcons.configure,
-          ),
-      ]),
-    ];
-
-    const margin = EdgeInsets.fromLTRB(SheetTitleBar.inset, 0, SheetTitleBar.inset, 12);
-    final height = MediaQuery.sizeOf(context).height * 0.8;
-    return SafeArea(
-      top: false,
-      minimum: EdgeInsets.only(bottom: searchable ? MediaQuery.viewInsetsOf(context).bottom : 0),
-      child: ConstrainedBox(
-        constraints: BoxConstraints(minHeight: searchable ? height : 0, maxHeight: height),
-        // The eager native ScrollView must receive a bounded viewport.
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (searchable)
-              Padding(
-                padding: margin,
-                child: SearchCapsule(
-                  controller: _search,
-                  hint: MaterialLocalizations.of(context).searchFieldLabel,
-                  onChanged: (_) => setState(() {}),
-                  onClear: () => setState(_search.clear),
-                ),
-              ),
-            Flexible(child: NativeActionPanel(title: l10n.remoteWorkspace, groups: groups)),
-            const SizedBox(height: 4),
-          ],
         ),
       ),
     );

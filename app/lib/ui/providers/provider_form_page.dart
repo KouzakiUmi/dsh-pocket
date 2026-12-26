@@ -11,7 +11,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
-import '../../state/android_features.dart';
 import '../../state/providers_state.dart';
 import '../common/app_dialog.dart';
 import '../common/app_sheet.dart';
@@ -24,7 +23,6 @@ import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
-import 'native_provider_form_page.dart';
 import 'provider_model_page.dart';
 import 'provider_widgets.dart';
 
@@ -54,27 +52,15 @@ const _protocols = [
   PillSegment(ProviderApi.openaiResponses, 'Responses'),
 ];
 
-/// Pops with the provider id once saved. Android uses the native settings
-/// mirror; every other platform keeps the original Flutter form below.
-class ProviderFormPage extends ConsumerWidget {
+/// Pops with the provider id once saved.
+class ProviderFormPage extends ConsumerStatefulWidget {
   const ProviderFormPage({super.key, this.existing});
 
   /// Null to add a new provider.
   final CustomProvider? existing;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
-      ? NativeProviderFormPage(existing: existing)
-      : _FlutterProviderFormPage(existing: existing);
-}
-
-class _FlutterProviderFormPage extends ConsumerStatefulWidget {
-  const _FlutterProviderFormPage({super.key, this.existing});
-
-  final CustomProvider? existing;
-
-  @override
-  ConsumerState<_FlutterProviderFormPage> createState() => _FlutterProviderFormPageState();
+  ConsumerState<ProviderFormPage> createState() => _ProviderFormPageState();
 }
 
 /// The fields that can carry an error, in page order.
@@ -89,8 +75,8 @@ class _HeaderDraft {
   String value;
 }
 
-class _FlutterProviderFormPageState extends ConsumerState<_FlutterProviderFormPage>
-    with FieldPaste<_FlutterProviderFormPage> {
+class _ProviderFormPageState extends ConsumerState<ProviderFormPage>
+    with FieldPaste<ProviderFormPage> {
   late final _name = TextEditingController(text: widget.existing?.displayName ?? '');
   late final _baseUrl = TextEditingController(text: widget.existing?.baseUrl ?? '');
   final _key = TextEditingController();
@@ -735,8 +721,7 @@ class _ModelRow extends StatelessWidget {
   }
 }
 
-/// The original manual-model dialog, also used by the native mirror. Its id
-/// validation and pop result are unchanged.
+/// Validate a manually entered model ID against the existing models.
 Future<String?> showProviderManualModel(
   BuildContext context, {
   required Set<String> taken,

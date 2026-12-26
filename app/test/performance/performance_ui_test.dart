@@ -8,7 +8,6 @@ import 'package:dsh_app/app.dart';
 import 'package:dsh_app/desktop/platform.dart';
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/performance/performance_state.dart';
-import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/locale_state.dart';
 import 'package:dsh_app/state/ui_mode_state.dart';
 import 'package:dsh_app/ui/common/app_sheet.dart';
@@ -462,59 +461,13 @@ void main() {
       expect(scope(tester).dynamicToolbar, isFalse);
     });
 
-    testWidgets('Android performance retry restores the search target and retires the failed view', (tester) async {
-      window(tester);
-      final bus = tester.binding.defaultBinaryMessenger;
-      final channels = <MethodChannel>[];
-      final targets = <Object?>[];
-      bus.setMockMethodCallHandler(SystemChannels.platform_views, (call) async {
-        if (call.method == 'resize') return call.arguments;
-        if (call.method != 'create') return null;
-        final channel = MethodChannel('dsh/native/performance/${call.arguments['id']}');
-        channels.add(channel);
-        bus.setMockMethodCallHandler(channel, (request) async {
-          expect(request.method, 'render');
-          targets.add(request.arguments['target']);
-          if (channels.length == 1) throw PlatformException(code: 'render_failed');
-          return null;
-        });
-        return 7 + channels.length;
-      });
-      addTearDown(() {
-        for (final channel in [SystemChannels.platform_views, ...channels]) {
-          bus.setMockMethodCallHandler(channel, null);
-        }
-      });
-      final container = await mount(
-        tester,
-        const SpotFocus(target: 'text-scramble', child: PerformancePage()),
-        overrides: [operatingSystemProvider.overrideWithValue('android')],
-      );
-      await tester.pumpAndSettle();
-      expect(find.byType(AndroidView), findsNothing);
-      expect(find.byKey(const ValueKey('performance-motion-details')), findsNothing);
-      await tester.tap(find.byKey(const ValueKey('native-performance-retry')));
-      await tester.pumpAndSettle();
-      expect(channels, hasLength(2));
-      expect(targets.length, greaterThanOrEqualTo(2));
-      expect(targets, everyElement('text-scramble'));
-      expect(tester.widget<AndroidView>(find.byType(AndroidView)).viewType, 'dsh/native/performance');
-      expect(SpotFocus.maybeOf(tester.element(find.byType(AndroidView)))!.done, isTrue);
-      final original = container.read(performancePrefsProvider).blur;
-      await bus.handlePlatformMessage(
-        channels.first.name,
-        channels.first.codec.encodeMethodCall(MethodCall('blur', original != true)),
-        (_) {},
-      );
-      await tester.pump();
-      expect(container.read(performancePrefsProvider).blur, original);
-    });
-
     testWidgets('SpotFocus targeting a detail switch opens motion details automatically', (tester) async {
       window(tester);
       await mount(tester, const SpotFocus(target: 'text-scramble', child: PerformancePage()));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('performance-text-scramble')), findsOneWidget);
+      final target = find.byKey(const ValueKey('performance-text-scramble'));
+      expect(target, findsOneWidget);
+      expect(SpotFocus.maybeOf(tester.element(target))!.done, isTrue);
     });
   });
 

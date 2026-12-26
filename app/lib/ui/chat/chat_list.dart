@@ -15,7 +15,6 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
-import '../../platform/native_panel.dart' show NativePanelResizeNotification;
 import '../../plugins/native/native_surface.dart' show nativeTurnNoteProvider;
 import '../../state/agents_state.dart' show hostSessionsProvider, selectConversation;
 import '../../state/app_notes.dart';
@@ -33,7 +32,6 @@ import '../../state/settings_state.dart';
 import '../../ui_config/ui_config.dart' show UiHideItem, uiHiddenProvider;
 import '../common/app_dialog.dart';
 import '../common/bleed.dart';
-import '../common/brief_notice.dart';
 import '../common/fluid_bits.dart';
 import '../hive/second_look_sheet.dart';
 import '../common/smooth_size.dart';
@@ -45,7 +43,6 @@ import '../update/update_sheet.dart' show checkForUpdates;
 import 'agent/agent_mark.dart';
 import 'chat_rows.dart';
 import 'chat_rows_cache.dart';
-import 'native_chat_reader.dart';
 import 'media/media_paths.dart';
 import 'composer_toast.dart';
 import 'dsh_ui/dsh_ui.dart';
@@ -62,7 +59,6 @@ import 'widgets/change_card.dart';
 import 'widgets/command_row.dart';
 import 'widgets/action_card.dart';
 import 'widgets/message_stamp.dart';
-import 'widgets/native_process_row.dart' show ProcessRowCache;
 import 'widgets/notice_row.dart';
 import 'widgets/peer_message.dart';
 import 'widgets/question_card.dart';
@@ -282,7 +278,6 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
 
   @override
   void dispose() {
-    _reader?.close();
     if (widget.toTop?.onTap == _goToTop) widget.toTop?.onTap = null;
     // This conversation's calls leave the tool summary caches with it.
     forgetToolSummaries({
@@ -303,7 +298,6 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     super.didUpdateWidget(oldWidget);
     if (oldWidget.sessionId != widget.sessionId) {
       _readingAnchors.clear();
-      _reader?.close();
     }
     if (oldWidget.toTop != widget.toTop) {
       if (oldWidget.toTop?.onTap == _goToTop) oldWidget.toTop?.onTap = null;
@@ -879,13 +873,6 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
       artifacts: ref.watch(sessionArtifactsProvider(widget.sessionId)),
       compactTools: false,
     );
-    _readerHost = host;
-    _reader?.update(
-      _rows,
-      scope: (host, widget.sessionId, false, widget.onQuote != null),
-      running: s.running,
-      needsInput: s.approvals.isNotEmpty || s.questions.isNotEmpty,
-    );
     if (_openingVersion case final reveal?) {
       ref.listen(activeHostProvider, (_, next) {
         if (next != reveal.host) _openingVersion = null;
@@ -1136,37 +1123,6 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
   // ---------------------------------------------------------------------------
   // 显式分叉打开新对话；重答和编辑保留为同一对话的版本。
 
-  NativeChatLink? _reader;
-  late HostRef _readerHost;
-
-  void _readChat() {
-    if (!mounted) return;
-    final host = _readerHost;
-    final id = widget.sessionId;
-    final s = ref.read(chatProvider(id));
-    if (s.approvals.isNotEmpty || s.questions.isNotEmpty) {
-      showBriefNotice(
-        context,
-        s.approvals.isNotEmpty ? context.l10n.activityWaitingApproval : context.l10n.activityWaitingAnswer,
-      );
-      return;
-    }
-    _reader = NativeChatLink.open(
-      context,
-      _rows,
-      scope: (host, id, false, widget.onQuote != null),
-      isCurrent: () =>
-          mounted &&
-          id == widget.sessionId &&
-          ref.read(activeHostProvider) == host &&
-          ref.read(currentSessionProvider) == id,
-      onClosed: () => _reader = null,
-      onQuote: widget.onQuote == null ? null : (text) => widget.onQuote?.call(text),
-      running: s.running,
-      shownImages: () => ref.read(sessionMediaPathsProvider(id)),
-    );
-  }
-
   Widget _reply(AssistantChatItem item, bool showActions, TurnTrace? footnote) {
     // A picture a media card shows is not drawn again in the reply.
     if (item.text.contains('![')) {
@@ -1184,7 +1140,6 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     final message = AssistantMessage(
       item: item,
       showActions: showActions,
-      onReadChat: nativeChatReaderAvailable ? _readChat : null,
       onBranch: branchable ? () => _branch(item) : null,
       branching: _forkingId == item.id,
       onRegenerate: prompt == null ? null : () => _regenerate(item, prompt),
@@ -1524,7 +1479,6 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
     final bubble = UserBubble(
       item: item,
       text: withoutAppNotes(item.text),
-      onReadChat: nativeChatReaderAvailable ? _readChat : null,
       attachments: item.images.isEmpty && item.files.isEmpty
           ? null
           : SentAttachments.echoed(sessionId: widget.sessionId, images: item.images, files: item.files),

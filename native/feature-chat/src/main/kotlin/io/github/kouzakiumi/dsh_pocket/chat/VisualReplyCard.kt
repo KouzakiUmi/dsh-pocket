@@ -1,0 +1,271 @@
+package io.github.kouzakiumi.dsh_pocket.chat
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import kotlin.math.abs
+
+@Composable
+internal fun VisualReplyCard(
+    card: VisualReply, strings: L10n, draft: ((String) -> Unit)?, source: @Composable () -> Unit,
+) {
+    var raw by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().testTag("chat-visual-reply"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(card.title.orEmpty(), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            TextButton(onClick = { raw = !raw }) { Text(if (raw) strings.commonClose else strings.viewShowSource) }
+        }
+        if (raw) source() else VisualPart(card.body, strings, draft?.let { add -> { answer: String -> add(card.answer(answer)) } })
+    }
+}
+
+@Composable
+private fun tone(name: String?): Color = with(DshThemeTokens.colors) {
+    when (name) {
+        "good" -> success
+        "warn" -> warning
+        "bad" -> danger
+        "info" -> info
+        "muted" -> textTertiary
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+}
+
+@Composable
+private fun VisualPart(part: ReplyPart, s: L10n, draft: ((String) -> Unit)?) {
+    val type = MaterialTheme.typography
+    when (part) {
+        is ReplyPart.Group -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (part.row) {
+                for (pair in part.items.chunked(2)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        pair.forEach { child -> Box(Modifier.weight(1f)) { VisualPart(child, s, draft) } }
+                    }
+                }
+            } else part.items.forEach { VisualPart(it, s, draft) }
+        }
+        is ReplyPart.Note -> {
+            if (part.tone == null || part.tone == "muted") Text(part.text, color = tone(part.tone))
+            else Surface(shape = MaterialTheme.shapes.medium, color = tone(part.tone).copy(alpha = .12f)) {
+                Text(part.text, Modifier.fillMaxWidth().padding(12.dp), color = MaterialTheme.colorScheme.onSurface)
+            }
+        }
+        is ReplyPart.Metric -> Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(part.label, style = type.labelLarge)
+                Text(part.value, color = tone(part.tone), style = type.headlineSmall)
+                part.caption?.let { Text(it, style = type.bodySmall) }
+            }
+        }
+        is ReplyPart.Rows -> Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                part.title?.let { title ->
+                    Text(listOfNotNull(title, part.badge).joinToString(" · "), style = type.titleSmall)
+                }
+                part.items.forEachIndexed { index, entry ->
+                    if (index > 0) HorizontalDivider()
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text(entry.label, style = type.bodyMedium)
+                            entry.detail?.let { Text(it, style = type.bodySmall) }
+                        }
+                        val status = when (entry.status) {
+                            "done" -> s.commonCompleted to "good"
+                            "current" -> s.commonInProgress to "info"
+                            "failed" -> s.commonFailed to "bad"
+                            "todo" -> s.viewUiNotStarted to "muted"
+                            else -> entry.value?.let { it to null }
+                        }
+                        if (status != null) Text(status.first, Modifier.weight(1f),
+                            color = tone(status.second), style = type.labelLarge)
+                    }
+                }
+            }
+        }
+        is ReplyPart.Chart -> ReplyChart(part, s)
+        is ReplyPart.Options -> ReplyChoices(part, s, draft)
+        is ReplyPart.Confirm -> Column {
+            val positive = part.yes ?: s.commonConfirm
+            val negative = part.no ?: s.commonCancel
+            OutlinedButton(enabled = draft != null, onClick = {
+                draft?.invoke(if (positive == s.commonConfirm) positive else s.viewUiReplyConfirm(positive))
+            }) { Text("$positive → ${s.pullRequestDraft}") }
+            TextButton(enabled = draft != null, onClick = {
+                draft?.invoke(if (negative == s.commonCancel) negative else s.viewUiReplyCancel(negative))
+            }) { Text("$negative → ${s.pullRequestDraft}") }
+        }
+    }
+}
+
+@Composable
+private fun ReplyChoices(part: ReplyPart.Options, s: L10n, draft: ((String) -> Unit)?) {
+    var selected by remember(part) { mutableStateOf(emptySet<Int>()) }
+    var checked by remember(part) { mutableStateOf(false) }
+    val answer = part.answer
+    val enabled = !checked && (answer != null || draft != null)
+    Column(Modifier.fillMaxWidth()) {
+        part.question?.let { Text(it, style = MaterialTheme.typography.titleSmall) }
+        if (part.multi) Text(s.viewUiMultiple, style = MaterialTheme.typography.labelMedium)
+        part.choices.forEachIndexed { index, choice ->
+            val picked = index in selected
+            Row(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .toggleable(picked, enabled = enabled, role = if (part.multi) Role.Checkbox else Role.RadioButton) {
+                    selected = if (!part.multi) setOf(index) else if (it) selected + index else selected - index
+                }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (part.multi) Checkbox(picked, null, enabled = enabled)
+                else RadioButton(picked, null, enabled = enabled)
+                Column(Modifier.weight(1f)) {
+                    Text(choice.label)
+                    choice.detail?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+        }
+        if (answer == null) {
+            OutlinedButton(enabled = enabled && selected.isNotEmpty(), onClick = {
+                val labels = selected.sorted().joinToString("、") { part.choices[it].label }
+                draft?.invoke(s.viewUiReplyChoice(labels))
+            }) { Text("→ ${s.pullRequestDraft}") }
+        } else {
+            if (checked) {
+                val correct = selected == answer
+                Text(if (correct) s.viewUiQuizCorrect else s.viewUiQuizWrong,
+                    color = tone(if (correct) "good" else "bad"))
+                Text(s.viewUiQuizAnswerIs(answer.sorted().joinToString("、") { part.choices[it].label }))
+                part.explain?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            }
+            OutlinedButton(enabled = selected.isNotEmpty(), onClick = {
+                if (checked) selected = emptySet()
+                checked = !checked
+            }) { Text(if (checked) s.viewUiQuizRetry else s.viewUiQuizCheck) }
+        }
+    }
+}
+
+@Composable
+private fun ReplyChart(chart: ReplyPart.Chart, s: L10n) {
+    val scheme = MaterialTheme.colorScheme
+    val colors = DshThemeTokens.colors
+    val palette = listOf(scheme.primary, colors.success, colors.warning, scheme.tertiary, colors.danger, colors.info)
+    val kind = when (chart.kind) {
+        "line" -> s.viewChartLine
+        "area" -> s.viewChartArea
+        "donut" -> s.viewChartDonut
+        "hbar" -> s.viewChartHorizontalBar
+        else -> s.viewChartBar
+    }
+    val donut = chart.kind == "donut"
+    val count = chart.categories.size
+    val low = minOf(0.0, chart.series.minOf { it.values.min() })
+    val high = maxOf(0.0, chart.series.maxOf { it.values.max() })
+    fun ratio(v: Double) = if (high == low) 0f else ((v - low) / (high - low)).toFloat()
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(if (chart.unit.isBlank()) kind else "$kind · ${s.viewChartUnit(chart.unit)}",
+            style = MaterialTheme.typography.labelLarge)
+        Canvas(Modifier.fillMaxWidth().height(150.dp).padding(4.dp)) {
+            val w = size.width
+            val h = size.height
+            val n = chart.series.size
+            val horizontal = chart.kind == "hbar"
+            fun point(index: Int, value: Double): Offset {
+                val a = (index + .5f) / count
+                return if (horizontal) Offset(w * ratio(value), h * a) else Offset(w * a, h * (1 - ratio(value)))
+            }
+            if (!donut) {
+                val zero = point(0, 0.0)
+                if (horizontal) drawLine(scheme.outlineVariant, Offset(zero.x, 0f), Offset(zero.x, h))
+                else drawLine(scheme.outlineVariant, Offset(0f, zero.y), Offset(w, zero.y))
+            }
+            chart.series.forEachIndexed { i, series ->
+                val color = palette[i]
+                when (chart.kind) {
+                    "donut" -> {
+                        val radius = size.minDimension * .39f
+                        val origin = center - Offset(radius, radius)
+                        val total = series.values.sum()
+                        var angle = -90f
+                        series.values.forEachIndexed { j, v ->
+                            val sweep = (360 * v / total).toFloat()
+                            drawArc(palette[j % palette.size], angle, sweep, false, origin, Size(radius * 2, radius * 2),
+                                style = Stroke(radius * .44f))
+                            angle += sweep
+                        }
+                    }
+                    "line", "area" -> {
+                        val points = series.values.mapIndexed { j, value -> point(j, value) }
+                        val path = Path().apply {
+                            moveTo(points.first().x, points.first().y)
+                            for (j in 1 until count) lineTo(points[j].x, points[j].y)
+                        }
+                        drawPath(path, color, style = Stroke(2.dp.toPx()))
+                        if (chart.kind == "area") {
+                            val y = point(0, 0.0).y
+                            path.lineTo(points.last().x, y)
+                            path.lineTo(points.first().x, y)
+                            path.close()
+                            drawPath(path, color.copy(alpha = .12f))
+                        }
+                        points.forEach { drawCircle(color, 3.dp.toPx(), it) }
+                    }
+                    else -> {
+                        val slot = (if (horizontal) h else w) * .78f / count / n
+                        series.values.forEachIndexed { j, value ->
+                            val p = point(j, value)
+                            val zero = point(j, 0.0)
+                            val delta = slot * (i - n / 2f)
+                            if (horizontal) drawRect(color, Offset(minOf(p.x, zero.x), p.y + delta),
+                                Size(abs(p.x - zero.x), slot * .92f))
+                            else drawRect(color, Offset(p.x + delta, minOf(p.y, zero.y)),
+                                Size(slot * .92f, abs(p.y - zero.y)))
+                        }
+                    }
+                }
+            }
+        }
+        fun dot(index: Int) = palette[index % palette.size]
+        if (chart.series.size > 1 || chart.series.first().name != null) {
+            Text(buildAnnotatedString {
+                chart.series.forEachIndexed { i, series ->
+                    withStyle(SpanStyle(color = dot(i))) { append("● ") }
+                    append(series.name ?: s.viewChartSeries(i.toLong() + 1))
+                    append("  ")
+                }
+            }, style = MaterialTheme.typography.labelMedium)
+        }
+        // Exact values remain selectable and available to accessibility services without canvas hit targets.
+        Column(Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState())) {
+            chart.categories.forEachIndexed { j, category ->
+                Text(buildAnnotatedString {
+                    if (donut) withStyle(SpanStyle(color = dot(j))) { append("● ") }
+                    append(category)
+                    chart.series.forEachIndexed { i, series ->
+                        val value = series.values[j].toString().removeSuffix(".0")
+                        append("   ")
+                        if (!donut && chart.series.size > 1) withStyle(SpanStyle(color = dot(i))) { append("● ") }
+                        append(value + chart.unit)
+                    }
+                }, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        chart.caption?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    }
+}

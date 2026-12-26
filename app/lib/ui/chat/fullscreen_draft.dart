@@ -2,8 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../../l10n/l10n.dart';
 import '../theme/theme.dart';
-import '../theme/app_icons.dart';
-import 'native_composer_key.dart';
 
 /// The dock has unbounded height and its Scaffold has consumed the IME inset.
 /// Use the window metrics once, at the root overlay, instead of sizing the dock.
@@ -52,21 +50,7 @@ class _FullscreenDraftState extends State<FullscreenDraft> {
                           Row(
                             children: [
                               Expanded(child: Text(l10n.commonEdit, style: Theme.of(context).textTheme.titleMedium)),
-                              if (usesNativeComposer(context))
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(vertical: 6),
-                                  child: NativeComposerKey(
-                                    mode: 'done',
-                                    icon: AppIcons.done,
-                                    iconSize: 20,
-                                    label: l10n.commonDone,
-                                    fill: Theme.of(context).colorScheme.primary,
-                                    foreground: Theme.of(context).colorScheme.onPrimary,
-                                    onPressed: widget.onDone,
-                                  ),
-                                )
-                              else
-                                TextButton(onPressed: widget.onDone, child: Text(l10n.commonDone)),
+                              TextButton(onPressed: widget.onDone, child: Text(l10n.commonDone)),
                             ],
                           ),
                           Expanded(child: widget.child),

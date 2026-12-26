@@ -30,6 +30,9 @@ data class TerminalEnvironment(
     val maxRows: Int = 200,
     val scrollback: Int = 1000,
 ) {
+    internal fun size(cols: Int, rows: Int) =
+        cols.coerceIn(2, maxCols.coerceIn(2, 1000)) to rows.coerceIn(1, maxRows.coerceIn(1, 500))
+
     companion object {
         fun fromJson(json: JsonElement?): TerminalEnvironment {
             val map = json as? JsonObject ?: return TerminalEnvironment()

@@ -12,7 +12,6 @@ import '../../../state/agent_backend_state.dart';
 import '../../../state/connection_state.dart';
 import '../../../state/hosts_state.dart';
 import '../../common/app_sheet.dart';
-import '../../common/native_action_panel.dart';
 import '../../common/sheet_title_bar.dart';
 import '../../settings/settings_widgets.dart' show SettingsTile;
 import 'agent_mark.dart';
@@ -117,7 +116,7 @@ class _HandoffSheetState extends ConsumerState<_HandoffSheet> {
     if (_invalid) return;
     // The one source change caused by our own successful continuation is
     // expected. Any other change retires this sheet, including switching away
-    // and back before a delayed native callback arrives.
+    // and back while this sheet is open.
     if (_starting &&
         _sameHost &&
         ref.read(agentBackendChoiceProvider) == _target?.id &&
@@ -229,8 +228,6 @@ class _HandoffSheetState extends ConsumerState<_HandoffSheet> {
     final hint = theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant);
     final target = _target;
     final selection = _selection;
-    final native = ref.watch(nativeActionsProvider);
-    final loading = available.isLoading || inventory.isLoading;
     final failed = available.hasError || inventory.hasError;
 
     if (_invalid) {
@@ -257,66 +254,38 @@ class _HandoffSheetState extends ConsumerState<_HandoffSheet> {
           children: [
             SheetTitleBar(target == null ? l10n.agentHandoffTitle : l10n.agentHandoffTo(target.label)),
             if (target == null) ...[
-              if (native && !failed)
-                Flexible(
-                  child: NativeActionPanel(
-                    key: ValueKey((
-                      selection,
-                      loading,
-                      Object.hashAll(targets.map((b) => (b.id, b.label, b.version, b.signInMissing))),
-                    )),
-                    detail: loading
-                        ? null
-                        : targets.isEmpty
-                        ? l10n.agentHandoffNone
-                        : l10n.agentHandoffIntro,
-                    busy: loading,
-                    groups: [
-                      PanelActionGroup([
-                        for (final b in targets)
-                          PanelAction(
-                            b.label,
-                            () => _pick(b, source, selection),
-                            hint: b.signInMissing ? l10n.agentBackendNeedsLogin : b.version,
-                          ),
-                      ]),
-                    ],
-                  ),
-                )
-              else ...[
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(SheetTitleBar.inset + 4, 0, SheetTitleBar.inset + 4, 12),
-                  child: Text(
-                    failed
-                        ? l10n.agentHandoffFailed
-                        : targets.isEmpty
-                        ? l10n.agentHandoffNone
-                        : l10n.agentHandoffIntro,
-                    style: hint,
-                  ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(SheetTitleBar.inset + 4, 0, SheetTitleBar.inset + 4, 12),
+                child: Text(
+                  failed
+                      ? l10n.agentHandoffFailed
+                      : targets.isEmpty
+                      ? l10n.agentHandoffNone
+                      : l10n.agentHandoffIntro,
+                  style: hint,
                 ),
-                if (failed)
-                  TextButton(
-                    onPressed: () {
-                      ref.invalidate(agentBackendsProvider);
-                      ref.invalidate(disabledAgentBackendsProvider);
-                    },
-                    child: Text(l10n.commonRetry),
-                  )
-                else if (!native && targets.isNotEmpty)
-                  SheetGroup(
-                    margin: const EdgeInsets.symmetric(horizontal: SheetTitleBar.inset),
-                    children: [
-                      for (final b in targets)
-                        SettingsTile(
-                          leading: AgentMark(id: b.id, label: b.label),
-                          title: b.label,
-                          subtitle: b.signInMissing ? l10n.agentBackendNeedsLogin : b.version,
-                          onTap: () => _pick(b, source, selection),
-                        ),
-                    ],
-                  ),
-              ],
+              ),
+              if (failed)
+                TextButton(
+                  onPressed: () {
+                    ref.invalidate(agentBackendsProvider);
+                    ref.invalidate(disabledAgentBackendsProvider);
+                  },
+                  child: Text(l10n.commonRetry),
+                )
+              else if (targets.isNotEmpty)
+                SheetGroup(
+                  margin: const EdgeInsets.symmetric(horizontal: SheetTitleBar.inset),
+                  children: [
+                    for (final b in targets)
+                      SettingsTile(
+                        leading: AgentMark(id: b.id, label: b.label),
+                        title: b.label,
+                        subtitle: b.signInMissing ? l10n.agentBackendNeedsLogin : b.version,
+                        onTap: () => _pick(b, source, selection),
+                      ),
+                  ],
+                ),
             ] else
               FutureBuilder<String>(
                 key: ObjectKey(_text),

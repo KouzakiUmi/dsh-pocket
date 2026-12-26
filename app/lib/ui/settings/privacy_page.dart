@@ -10,7 +10,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../desktop/platform.dart';
 import '../../l10n/l10n.dart';
-import '../../state/android_features.dart';
 import '../../state/credential_recovery.dart';
 import '../../state/engine_settings_state.dart';
 import '../../usage/usage_net.dart' show UsageBuild;
@@ -21,7 +20,6 @@ import '../share_code/profile_share_sheet.dart';
 import '../share_hosted/hosted_links_tile.dart';
 import '../shell/page_frame.dart';
 import 'credential_recovery_dialog.dart';
-import 'native_privacy_page.dart';
 import 'settings_widgets.dart';
 import 'usage_stats_section.dart';
 
@@ -32,7 +30,6 @@ class PrivacyPage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    if (ref.watch(operatingSystemProvider) == 'android') return const NativePrivacyContent();
     final l10n = context.l10n;
     final engine = ref.watch(engineSettingsProvider).value;
     return AppPage.list(

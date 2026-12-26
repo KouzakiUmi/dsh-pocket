@@ -4,16 +4,12 @@
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../theme/native_card_theme.dart';
 import '../../theme/theme_style.dart';
 import '../../../l10n/l10n.dart';
-import '../../../state/android_features.dart';
 import '../../../state/settings_state.dart';
 import '../../common/app_sheet.dart';
-import '../../common/native_panel_host.dart';
 import '../../theme/app_icons.dart';
 import '../settings_widgets.dart';
 
@@ -115,7 +111,6 @@ class _FontSheet<T extends Enum> extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final android = ref.watch(operatingSystemProvider) == 'android';
     return SafeArea(
       top: false,
       child: Column(
@@ -124,7 +119,7 @@ class _FontSheet<T extends Enum> extends ConsumerWidget {
         children: [
           SheetHeader(title),
           Flexible(
-            child: android ? _NativeFontOptions<T>(options: options, selected: selected) : _flutterOptions(context),
+            child: _flutterOptions(context),
           ),
           const SizedBox(height: 12),
         ],
@@ -150,81 +145,6 @@ class _FontSheet<T extends Enum> extends ConsumerWidget {
             ),
         ],
       ),
-    );
-  }
-}
-
-class _NativeFontOptions<T extends Enum> extends StatefulWidget {
-  const _NativeFontOptions({required this.options, required this.selected});
-
-  final List<_FontOption<T>> options;
-  final T selected;
-
-  @override
-  State<_NativeFontOptions<T>> createState() => _NativeFontOptionsState<T>();
-}
-
-class _NativeFontOptionsState<T extends Enum> extends State<_NativeFontOptions<T>> {
-  int _epoch = 1;
-  bool _current = true;
-  bool _settled = false;
-
-  String get _kind => widget.selected is UiFontChoice ? 'ui' : 'mono';
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final current = ModalRoute.isCurrentOf(context) != false;
-    // A tap reaching the native list just as another route covers it can
-    // lock its rows. Give the visible sheet a fresh selection attempt.
-    if (!_current && current) _epoch++;
-    _current = current;
-  }
-
-  Future<void> _select(MethodCall call) async {
-    if (_settled || call.method != 'select') return;
-    final args = call.arguments;
-    if (args is! Map || args['viewEpoch'] is! int || args['viewEpoch'] != _epoch || args['kind'] != _kind) return;
-    final route = ModalRoute.of(context);
-    if (route == null || !route.isActive || !route.isCurrent) return;
-    for (final (value, _, _) in widget.options) {
-      if (value.name != args['id']) continue;
-      _settled = true;
-      route.navigator!.pop(value);
-      return;
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return NativePanelHost(
-      viewType: 'dsh/native/font_picker',
-      initialHeight: 16.0 + 76.0 * widget.options.length,
-      autoResize: true,
-      eagerGestures: true,
-      errorKey: const ValueKey('native-font-picker-error'),
-      retryKey: const ValueKey('native-font-picker-retry'),
-      errorMessage: context.l10n.commonFailedTryAgain,
-      onRetry: () => setState(() => _epoch++),
-      onAction: _select,
-      model: {
-        'viewEpoch': _epoch,
-        'kind': _kind,
-        'selectedId': widget.selected.name,
-        'sample': _sample,
-        'options': [
-          for (final (value, label, _) in widget.options) {'id': value.name, 'label': label},
-        ],
-        'followThemeFont': _kind == 'ui'
-            ? nativeUiPreviewFields(DshThemeStyle.of(context))
-            : nativeMonoPreviewFields(DshThemeStyle.of(context)),
-        'fg': colors.onSurface.toARGB32(),
-        'muted': colors.onSurfaceVariant.toARGB32(),
-        ...nativeCardFields(context, colors.surfaceContainerLowest),
-        'accent': colors.primary.toARGB32(),
-        'divider': colors.outlineVariant.toARGB32(),
-      },
     );
   }
 }

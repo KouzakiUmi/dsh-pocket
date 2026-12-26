@@ -47,16 +47,16 @@ class EvidenceStoreTest {
             "source" to "platform",
             "errorType" to "OutOfMemoryError",
             "message" to "PRIVATE_CHAT",
-            "stack" to "io.github.kouzakiumi.dsh_pocket.nativeui.NativeFontPanelView(NativeFontPanelView.kt:42)\n" +
-                "io.flutter.embedding.engine.dart.DartMessenger(DartMessenger.java:880)\n" +
+            "stack" to "io.github.kouzakiumi.dsh_pocket.shell.NativeMainActivity(NativeMainActivity.kt:42)\n" +
+                "androidx.compose.runtime.ComposerImpl(Composer.kt:880)\n" +
                 "android.os.Handler.handleCallback(Handler.java:942)",
         ), 2)
         val row = EvidenceStore(dir.root).read("appErrors").single()
         assertEquals("platform", row["source"])
         assertEquals("OutOfMemoryError", row["errorType"])
         assertEquals(
-            "io.github.kouzakiumi.dsh_pocket.nativeui.NativeFontPanelView(NativeFontPanelView.kt:42)\n" +
-                "io.flutter.embedding.engine.dart.DartMessenger(DartMessenger.java:880)",
+            "io.github.kouzakiumi.dsh_pocket.shell.NativeMainActivity(NativeMainActivity.kt:42)\n" +
+                "androidx.compose.runtime.ComposerImpl(Composer.kt:880)",
             row["stack"],
         )
         assertFalse(File(dir.root, "appErrors.json").readText().contains("PRIVATE_CHAT"))

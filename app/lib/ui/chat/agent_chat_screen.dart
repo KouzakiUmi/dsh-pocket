@@ -969,7 +969,7 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
           detail: headerDetails.isEmpty ? null : headerDetails.join(' · '),
           onOpenDrawer: widget.onOpenDrawer,
           back: widget.back,
-          onNewChat: started && !android
+          onNewChat: started
               ? () {
                   Feel.tick();
                   unawaited(controller.newChat());
@@ -1008,7 +1008,6 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
                     onTapOutside: (_) => _dismissPalette(),
                     child: SlashPalette(
                       content: palette,
-                      scope: (draft, input, connection?.client, generation),
                       isCurrent: ownsPalette,
                       onPick: _pick,
                       iconOf: agentSlashIcon,
@@ -1090,7 +1089,6 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
             deferEscapeToFocus: _focus,
             onDismiss: _dismissSendToolbar,
             panel: SendModeToolbar(
-              scope: _sendToolbar?.menu,
               onPick: _pickSendToolbarMode,
               modes: _sendModes(view),
               onDictate: _dictateFor(_sendToolbar),

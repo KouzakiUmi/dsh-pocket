@@ -1,8 +1,9 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,7 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Icon
@@ -22,19 +23,26 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
+import androidx.compose.ui.window.Dialog
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.FileAttachment
@@ -59,9 +67,13 @@ internal fun ChatTimelineItem(
     onTool: ((ToolChatItem) -> Unit)?,
     onNotice: ((NoticeChatItem) -> Unit)?,
     onFileChange: ((ChatFileChange) -> Unit)?,
+    workspaceCwd: String?,
+    onWorkspaceFile: ((String) -> Unit)?,
     onImageAttachment: ((ImageAttachment) -> Unit)?,
     onFileAttachment: ((FileAttachment) -> Unit)?,
-    imageModel: (ImageAttachment) -> Any?,
+    loadImage: (suspend (ImageAttachment) -> ByteArray)?,
+    replyActions: (@Composable (AssistantChatItem) -> Unit)? = null,
+    onVisualDraft: ((String) -> Unit)? = null,
 ) {
     Box(
         Modifier
@@ -78,16 +90,20 @@ internal fun ChatTimelineItem(
                 onQuote = onQuote,
                 onImageAttachment = onImageAttachment,
                 onFileAttachment = onFileAttachment,
-                imageModel = imageModel,
+                loadImage = loadImage,
             )
             is AssistantChatItem -> AssistantMessage(
                 item = item,
                 itemKey = itemKey,
                 labels = labels,
                 onFork = onFork,
+                replyActions = replyActions,
+                onVisualDraft = onVisualDraft,
                 onQuote = onQuote,
                 onLink = onLink,
                 onImage = onImage,
+                onImageAttachment = onImageAttachment,
+                loadImage = loadImage,
             )
             is ToolChatItem -> ToolMessage(
                 item = item,
@@ -97,9 +113,11 @@ internal fun ChatTimelineItem(
                 onLink = onLink,
                 onImage = onImage,
                 onFileChange = onFileChange,
+                workspaceCwd = workspaceCwd,
+                onWorkspaceFile = onWorkspaceFile,
                 onImageAttachment = onImageAttachment,
                 onFileAttachment = onFileAttachment,
-                imageModel = imageModel,
+                loadImage = loadImage,
             )
             is NoticeChatItem -> NoticeMessage(item, itemKey, labels, onNotice)
         }
@@ -115,7 +133,7 @@ private fun UserMessage(
     onQuote: ((String) -> Unit)?,
     onImageAttachment: ((ImageAttachment) -> Unit)?,
     onFileAttachment: ((FileAttachment) -> Unit)?,
-    imageModel: (ImageAttachment) -> Any?,
+    loadImage: (suspend (ImageAttachment) -> ByteArray)?,
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(
@@ -136,21 +154,7 @@ private fun UserMessage(
                     }
                 }
             }
-            if (item.images.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    item.images.forEach { image ->
-                        ImageAttachmentTile(
-                            image = image,
-                            label = labels.image,
-                            model = imageModel(image),
-                            onClick = onImageAttachment?.let { callback -> { callback(image) } },
-                        )
-                    }
-                }
-            }
+            ImageAttachments(item.images, labels.image, loadImage, onImageAttachment)
             item.files.forEach { file ->
                 FileAttachmentTile(
                     file = file,
@@ -178,15 +182,20 @@ private fun UserMessage(
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun AssistantMessage(
     item: AssistantChatItem,
     itemKey: String,
     labels: ChatTimelineLabels,
+    replyActions: (@Composable (AssistantChatItem) -> Unit)?,
+    onVisualDraft: ((String) -> Unit)?,
     onFork: ((AssistantChatItem) -> Unit)?,
     onQuote: ((String) -> Unit)?,
     onLink: (String) -> Unit,
     onImage: (String) -> Unit,
+    onImageAttachment: ((ImageAttachment) -> Unit)?,
+    loadImage: (suspend (ImageAttachment) -> ByteArray)?,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (item.reasoning.isNotBlank()) {
@@ -210,7 +219,7 @@ private fun AssistantMessage(
                 onImage = onImage,
             )
         }
-        if (item.text.isNotBlank()) {
+        if (item.text.isNotBlank() || item.images.isNotEmpty()) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = DshThemeTokens.style.cardShape(),
@@ -219,7 +228,7 @@ private fun AssistantMessage(
                 border = DshThemeTokens.style.assistantBorder?.let { androidx.compose.foundation.BorderStroke(1.dp, it) },
             ) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BoundedMessage(item.text, labels) {
+                    if (item.text.isNotBlank()) BoundedMessage(item.text, labels) {
                         ChatMarkdown(
                             labels = labels.markdown,
                             text = item.text,
@@ -227,10 +236,14 @@ private fun AssistantMessage(
                             onLink = onLink,
                             onImage = onImage,
                             useReadingFont = true,
+                            visualStrings = if (item.settledReply && LocalChatPreferences.current.visualReplies)
+                                labels.visualStrings else null,
+                            onVisualDraft = onVisualDraft,
                         )
                     }
-                    if (onFork != null && item.seq != null || onQuote != null) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ImageAttachments(item.images, labels.image, loadImage, onImageAttachment)
+                    if (onFork != null && item.seq != null || onQuote != null || replyActions != null) {
+                        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             if (onFork != null && item.seq != null) {
                                 TextButton(
                                     modifier = Modifier.testTag("$TIMELINE_ITEM_TAG-$itemKey-fork"),
@@ -243,6 +256,7 @@ private fun AssistantMessage(
                                     onClick = { onQuote(item.text) },
                                 ) { Text(labels.quote) }
                             }
+                            if (!item.streaming) replyActions?.invoke(item)
                         }
                     }
                 }
@@ -321,14 +335,18 @@ private fun ToolMessage(
     onLink: (String) -> Unit,
     onImage: (String) -> Unit,
     onFileChange: ((ChatFileChange) -> Unit)?,
+    workspaceCwd: String?,
+    onWorkspaceFile: ((String) -> Unit)?,
     onImageAttachment: ((ImageAttachment) -> Unit)?,
     onFileAttachment: ((FileAttachment) -> Unit)?,
-    imageModel: (ImageAttachment) -> Any?,
+    loadImage: (suspend (ImageAttachment) -> ByteArray)?,
 ) {
     val summary = remember(item.callId, item.name, item.arguments) { chatToolSummary(item) }
     val changes = remember(item.callId, item.name, item.arguments, item.status, item.meta) { chatFileChanges(item) }
     var expanded by rememberSaveable(key = itemKey) { mutableStateOf(false) }
-    val statusColor = when (item.status) {
+    val media = remember(item, workspaceCwd) { chatMediaResult(item, workspaceCwd) }
+    val status = media?.status ?: item.status
+    val statusColor = when (status) {
         ToolStatus.FAILED, ToolStatus.DENIED -> DshThemeTokens.colors.danger
         ToolStatus.SUCCEEDED -> DshThemeTokens.colors.success
         ToolStatus.AWAITING_APPROVAL -> DshThemeTokens.colors.warning
@@ -360,7 +378,10 @@ private fun ToolMessage(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    summary.detail?.let { detail ->
+                    val detail = if (media != null && labels.visualStrings != null) {
+                        media.description(labels.visualStrings)
+                    } else summary.detail
+                    detail?.let {
                         Text(
                             text = detail,
                             style = MaterialTheme.typography.bodySmall,
@@ -371,7 +392,7 @@ private fun ToolMessage(
                     }
                 }
                 Text(
-                    text = labels.toolStatus[item.status] ?: labels.tool,
+                    text = labels.toolStatus[status] ?: labels.tool,
                     style = MaterialTheme.typography.labelMedium,
                     color = statusColor,
                 )
@@ -380,6 +401,11 @@ private fun ToolMessage(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+            media?.files?.forEach { path ->
+                TextButton(onClick = { onWorkspaceFile?.invoke(path) }, enabled = onWorkspaceFile != null) {
+                    Text(path, Modifier.fillMaxWidth(), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
             }
             if (changes.isNotEmpty()) {
                 FileChangeCard(itemKey = itemKey, changes = changes, labels = labels, onFileChange = onFileChange)
@@ -394,14 +420,10 @@ private fun ToolMessage(
                         )
                     }
                 }
-                item.resultParts.filterIsInstance<ImagePart>().forEach { part ->
-                    ImageAttachmentTile(
-                        image = part.attachment,
-                        label = labels.image,
-                        model = imageModel(part.attachment),
-                        onClick = onImageAttachment?.let { callback -> { callback(part.attachment) } },
-                    )
-                }
+                ImageAttachments(
+                    item.resultParts.mapNotNull { (it as? ImagePart)?.attachment },
+                    labels.image, loadImage, onImageAttachment,
+                )
                 item.resultParts.filterIsInstance<FilePart>().forEach { part ->
                     FileAttachmentTile(
                         file = part.attachment,
@@ -433,6 +455,26 @@ private fun ToolMessage(
             }
         }
     }
+}
+
+private fun ChatMediaResult.description(strings: L10n): String = with(strings) {
+    val kind = if (video) mediaKindVideo else mediaKindImage
+    val state = when (status) {
+        ToolStatus.RUNNING -> mediaGenerating
+        ToolStatus.SUCCEEDED -> mediaAiGenerated
+        else -> when (error) {
+            "cancelled" -> mediaCancelled
+            "policy", "policy-input" -> mediaErrorPolicyInput
+            "policy-output" -> mediaErrorPolicyOutput
+            "auth", "unauthorized" -> mediaErrorAuth
+            "balance", "insufficient-balance" -> mediaErrorBalance
+            "quota", "daily-limit" -> mediaErrorQuota
+            "unavailable", "network", "timeout", "server" -> mediaErrorUnavailable
+            "expired" -> mediaErrorExpired
+            else -> mediaErrorGeneric
+        }
+    }
+    "$kind · $state"
 }
 
 @Composable
@@ -544,29 +586,69 @@ private fun FileChangeCard(
 }
 
 @Composable
+private fun ImageAttachments(
+    images: List<ImageAttachment>,
+    label: String,
+    loadImage: (suspend (ImageAttachment) -> ByteArray)?,
+    onClick: ((ImageAttachment) -> Unit)?,
+) {
+    if (images.isEmpty()) return
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(images.size) { index ->
+            val image = images[index]
+            ImageAttachmentTile(image, label, loadImage, onClick?.let { callback -> { callback(image) } })
+        }
+    }
+}
+
+@Composable
 private fun ImageAttachmentTile(
     image: ImageAttachment,
     label: String,
-    model: Any?,
+    loadImage: (suspend (ImageAttachment) -> ByteArray)?,
     onClick: (() -> Unit)?,
-) {
+): Unit = key(loadImage, image.attachmentId) {
+    var preview by remember { mutableStateOf(false) }
+    val thumbnail = attachmentBitmap(image, loadImage, 320)
+    val open: (() -> Unit)? = onClick ?: if (thumbnail != null) ({ preview = true }) else null
     val modifier = Modifier
         .size(96.dp)
         .clip(RoundedCornerShape(12.dp))
         .background(MaterialTheme.colorScheme.surfaceVariant)
-        .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-    if (model != null) {
-        AsyncImage(
-            model = model,
-            contentDescription = label,
-            contentScale = ContentScale.Crop,
-            modifier = modifier,
-        )
+        .then(if (open != null) Modifier.clickable(onClick = open) else Modifier)
+    if (thumbnail != null) {
+        Image(thumbnail.asImageBitmap(), label, modifier, contentScale = ContentScale.Crop)
+        if (preview) Dialog(onDismissRequest = { preview = false }) {
+            val large = attachmentBitmap(image, loadImage, 1600)
+            Image(
+                (large ?: thumbnail).asImageBitmap(), image.name ?: label,
+                Modifier.fillMaxWidth().clickable { preview = false },
+                contentScale = ContentScale.Fit,
+            )
+        }
     } else {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
             Text(text = label, style = MaterialTheme.typography.labelMedium)
         }
     }
+}
+
+@Composable
+private fun attachmentBitmap(
+    image: ImageAttachment,
+    load: (suspend (ImageAttachment) -> ByteArray)?,
+    side: Int,
+): Bitmap? {
+    if (load == null) return null
+    return produceState<Bitmap?>(null, load, image.attachmentId, side) {
+        value = try {
+            withContext(Dispatchers.IO) { decodeUpright(load(image), side) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }.value
 }
 
 @Composable

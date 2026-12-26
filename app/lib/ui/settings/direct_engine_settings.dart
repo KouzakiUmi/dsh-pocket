@@ -13,7 +13,6 @@ import '../common/brief_notice.dart';
 import '../phone/trace/phone_trace_page.dart';
 import '../theme/app_icons.dart';
 import 'settings_widgets.dart';
-import 'native_settings_page.dart';
 
 const _guardianName = 'dsh-pocket-guardian.zip';
 
@@ -156,57 +155,6 @@ class DirectEngineSettings extends ConsumerStatefulWidget {
 mixin EngineDiagnosticControls<T extends ConsumerStatefulWidget> on ConsumerState<T> {
   bool _saving = false;
   bool _exporting = false;
-
-  NativeRow developerSettingsGroup(NativeSettingsData data) {
-    final runtime = ref.watch(localRuntimeProvider);
-    final l = data.l10n;
-    final status = runtime.status;
-    final view = _deriveEnginePanelState(l, runtime, saving: _saving);
-    return data.group('developer', l.phoneDeveloperOptions, [
-      data.link('engine-trace', '${l.phoneControlTitle} · ${l.activityTraceTitle}', _openTrace),
-      data.info(
-        'engine-current-mode',
-        l.phoneActualLaunchMode,
-        [view.currentModeValue, ?view.currentModeHint].join(' · '),
-      ),
-      if (view.showReturnCompatible)
-        data.link(
-          'return-compatible',
-          l.phoneReturnCompatible,
-          view.enabled ? () => _change(false, returnCompatible: true) : null,
-          detail: view.stopped ? null : l.phoneDirectStopFirst,
-        ),
-      data.switchRow(
-        'personal-root-enabled',
-        l.phonePersonalRootStart,
-        view.rootHint,
-        status.personalRootEnabled,
-        view.canChange ? _changeRoot : null,
-      ),
-      data.link(
-        'export-root-guardian',
-        l.phoneGuardianExport,
-        _exporting ? null : _exportGuardian,
-        detail: _exporting ? l.commonInProgress : l.phoneGuardianHint,
-      ),
-      data.switchRow(
-        'direct-engine',
-        l.phoneDirectEngine,
-        view.directHint,
-        status.directEngineEnabled,
-        view.enabled ? _change : null,
-      ),
-      data.switchRow(
-        'tawc-engine',
-        l.phoneTawcEngine,
-        view.tawcHint,
-        status.tawcEngineEnabled,
-        view.tawcEnabled ? _changeTawc : null,
-      ),
-    ]);
-  }
-
-  void _openTrace() => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const PhoneTracePage()));
 
   Future<void> _exportGuardian() async {
     if (_exporting) return;

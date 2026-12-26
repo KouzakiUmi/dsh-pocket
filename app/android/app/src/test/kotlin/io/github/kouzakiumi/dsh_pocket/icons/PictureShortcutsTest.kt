@@ -7,8 +7,8 @@ import org.junit.Test
 
 class PictureShortcutsTest {
     @Test fun anEmptyNameIsTheApps() {
-        assertEquals("DSH Go", PictureShortcuts.label(null))
-        assertEquals("DSH Go", PictureShortcuts.label("   "))
+        assertEquals("DSH Pocket", PictureShortcuts.label(null))
+        assertEquals("DSH Pocket", PictureShortcuts.label("   "))
     }
 
     @Test fun namesAreOneLineAndCutByCharacter() {
@@ -23,7 +23,7 @@ class PictureShortcutsTest {
     @Test fun eachPictureIsItsOwnShortcut() {
         assertNotEquals(PictureShortcuts.id(1), PictureShortcuts.id(2))
         assertTrue(PictureShortcuts.id(5).startsWith(PictureShortcuts.PREFIX))
-        // Not the recent conversations' ids (ShortcutsPlugin.RECENT_PREFIX).
+        // Older conversation pins used the chat: prefix.
         assertTrue(!PictureShortcuts.id(5).startsWith("chat:"))
     }
 }

@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
-import '../../state/android_features.dart';
 import '../../state/account_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/models_state.dart' show modelCatalogProvider;
@@ -26,7 +25,6 @@ import '../settings/index/spots.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
-import 'native_providers_page.dart';
 import 'new_chat_defaults_card.dart';
 import 'providers_page_data.dart';
 import 'provider_detail_page.dart';
@@ -39,19 +37,6 @@ export 'providers_page_data.dart' show catalogHasDeepSeek;
 
 class ProvidersPage extends ConsumerWidget {
   const ProvidersPage({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    if (ref.watch(operatingSystemProvider) == 'android') {
-      return const NativeProvidersPage();
-    }
-    return const _FlutterProvidersPage();
-  }
-}
-
-/// The original Flutter presentation, kept intact on every non-Android host.
-class _FlutterProvidersPage extends ConsumerWidget {
-  const _FlutterProvidersPage();
 
   void _push(BuildContext context, Widget page) =>
       Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));

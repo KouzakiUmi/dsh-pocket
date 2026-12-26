@@ -1,4 +1,4 @@
-# R8 rules for the release build (Flutter adds its own on top).
+# R8 rules for the release build.
 
 # Conscrypt's pre-Lollipop socket adapters reference platform classes that
 # don't exist on minSdk 26; those paths are never reached.

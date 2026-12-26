@@ -3,48 +3,22 @@
 // See THIRD_PARTY_NOTICES.md.
 
 import 'dart:async';
-import 'dart:collection';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart' show kLongPressTimeout, kTouchSlop;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:gpt_markdown/plusparse/plusparse.dart';
 
 import '../../../desktop/platform.dart';
 import '../../../desktop/ui/right_click.dart';
 import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
-import '../../../platform/native_panel.dart' show defaultMaxNativePanelPayloadBytes, nativePayloadFits;
-import '../../../plugins/native/native_state.dart' show nativeMessageActionsProvider;
-import '../../../state/table_tint_state.dart';
-import '../../common/native_action_panel.dart' show nativeActionsProvider;
-import '../../common/native_panel_host.dart';
-import '../../plugins/native/native_taps.dart' show NativeComposerScope;
 import '../../speech/speech_ui.dart';
-import '../../theme/app_icons.dart';
-import '../../theme/native_card_theme.dart';
-import '../render/code_block.dart';
-import '../render/long_text.dart';
-import '../render/markdown_blocks.dart' show MarkdownReplyScope;
-import '../mention/mention_chip.dart' show ReferenceText;
-import '../mention/mention_syntax.dart';
-import '../render/markdown_body.dart';
-import '../render/native_reply_parser.dart';
-import '../native_cache_memory.dart';
-import '../horizontal_drag_region.dart';
-import '../render/markdown_image.dart' show MarkdownGalleryScope;
-import '../render/native_message_math.dart';
 import '../../theme/theme.dart';
 import '../secret_mask.dart';
 import 'message_menu.dart';
-import 'native_message_document.dart';
-
-part 'native_message_body.dart';
-part 'native_message_table.dart';
 
 /// A message's text, selectable where it is: a long-press selects the word
 /// under the finger, the handles drag the range. The toolbar over the
@@ -271,7 +245,7 @@ class _MessageSelectionState extends State<MessageSelection> with AutomaticKeepA
   }
 }
 
-/// Apply the same edge scroll limits to Android handles and Flutter regions.
+/// Clamp scrolling near the selection edges to the viewport.
 double? _selectionScrollTarget(ScrollableState scrollable, RenderBox viewport, Rect bounds, double y) {
   final height = viewport.size.height;
   final band = math.min(64.0, height / 3);

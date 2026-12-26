@@ -10,8 +10,6 @@ import '../../../state/composer_quote.dart';
 import '../../common/expand_reveal.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
-import '../native_composer_key.dart';
-import '../native_composer_strip.dart';
 import '../secret_mask.dart';
 
 /// 引用片:输入框上方的一行,引号 + 单行省略的引文 + ✕。
@@ -55,22 +53,6 @@ class QuoteChip extends StatelessWidget {
     final height = heightOf(context);
     // Display only, like the bubbles: the message sent keeps the original.
     final line = quoteLine(maskSecrets(quote, mark: '•'));
-    if (usesNativeComposer(context)) {
-      return NativeComposerStrip(
-        mode: 'quote',
-        height: height,
-        items: [
-          ComposerStripItem(
-            quote,
-            line,
-            AppIcons.quote,
-            hint: l10n.chatQuoteSemantics(line),
-            removeLabel: l10n.chatRemoveQuote,
-            onRemove: onRemove,
-          ),
-        ],
-      );
-    }
     return Semantics(
       container: true,
       explicitChildNodes: true,

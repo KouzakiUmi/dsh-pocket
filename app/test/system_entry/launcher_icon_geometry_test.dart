@@ -3,8 +3,9 @@
 // the launcher's safe zone, left and right insets equal, the tile glyph inside
 // Material's live area. Plus the wiring the launcher depends on and nothing
 // checks at build time: shortcut actions, classes, package, labels, icons,
-// and the limits the Dart and Kotlin sides share.
+// and the attachment and recent-conversation budgets for each platform.
 
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui';
@@ -15,9 +16,10 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'support/vector_drawable.dart';
 
-const _kotlin = 'android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket';
+const _shellRoot = '../native/feature-shell/src/main';
 
-String _source(String relative) => File('$_kotlin/$relative').readAsStringSync();
+String _source(String module, String relative) =>
+    File('../native/$module/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/$relative').readAsStringSync();
 
 /// `const val NAME = <value>` in a Kotlin file.
 String _constant(String source, String name) {
@@ -78,7 +80,7 @@ void main() {
   });
 
   test('the tile glyph sits in the 24dp icon live area, centred', () {
-    final glyph = VectorGlyph.load('ic_tile_new_chat');
+    final glyph = VectorGlyph.load('ic_shell_shortcut_tile', root: '$_shellRoot/res');
     expect(glyph.viewport, const Size(24, 24));
     final b = glyph.bounds;
     expect(b.left, greaterThanOrEqualTo(2 - 0.05));
@@ -92,7 +94,7 @@ void main() {
 
   group('static shortcuts', () {
     final xml = readRes('xml/shortcuts.xml');
-    final entry = _source('shortcuts/EntryActivity.kt');
+    final entry = _source('feature-shell', 'shell/ShellShortcuts.kt');
     final gradle = File('android/app/build.gradle.kts').readAsStringSync();
     final applicationId = RegExp(r'applicationId = "([^"]+)"').firstMatch(gradle)!.group(1)!;
     final strings = readRes('values-zh/entry_strings.xml');
@@ -115,29 +117,51 @@ void main() {
         final icon = attr(s, 'icon').replaceFirst('@drawable/', '');
         expect(File('$resDir/drawable/$icon.xml').existsSync(), isTrue, reason: icon);
       }
-      expect(labels['tile_new_chat'], '新对话');
+      // The native tile uses the commonNewChat catalog at installation and at runtime.
+      final zh = jsonDecode(File('lib/l10n/app_zh.arb').readAsStringSync()) as Map<String, dynamic>;
+      expect(zh['commonNewChat'], '新对话');
+      expect(labels['tile_new_chat'], zh['commonNewChat']);
       // English is the default resource set (values/), Chinese values-zh/.
       expect(readRes('values/entry_strings.xml'), contains('<string name="shortcut_new_chat">New chat</string>'));
     });
 
-    test('point at EntryActivity with the actions it knows', () {
-      expect(
-        [for (final s in shortcuts) attr(s, 'action')],
-        [_constant(entry, 'ACTION_NEW_CHAT'), _constant(entry, 'ACTION_VOICE')],
-      );
+    test('point at the preserved entry alias with the actions it handles in every variant', () {
+      expect(applicationId, 'io.github.kouzakiumi.dsh_pocket');
+      expect(gradle, contains('res/xml/shortcuts.xml'));
+      expect(gradle, contains('"pocket_shortcuts.xml"'));
+      expect(gradle, contains('packageId.set(variant.applicationId)'));
+      expect(gradle, contains(r'android:targetPackage=\"${packageId.get()}\"'));
+      expect(gradle, contains('variant.sources.res?.addGeneratedSourceDirectory('));
+
+      final prefix = _constant(entry, 'LegacyAction');
+      expect(entry, contains('LegacyAction + "NEW_CHAT" -> ShellShortcut.NewChat'));
+      expect(entry, contains('LegacyAction + "VOICE_INPUT" -> ShellShortcut.Voice'));
+      expect([for (final s in shortcuts) attr(s, 'action')], ['${prefix}NEW_CHAT', '${prefix}VOICE_INPUT']);
+      final alias = _constant(entry, 'LegacyEntry');
+      expect(alias, '$applicationId.shortcuts.EntryActivity');
       for (final s in shortcuts) {
         expect(attr(s, 'targetPackage'), applicationId);
-        expect(attr(s, 'targetClass'), '$applicationId.shortcuts.EntryActivity');
+        expect(attr(s, 'targetClass'), alias);
       }
     });
   });
 
-  test('limits agree between Dart and Kotlin', () {
-    final share = _source('share/SharePlugin.kt');
-    final shortcuts = _source('shortcuts/ShortcutsPlugin.kt');
-    expect(int.parse(_constant(share, 'MAX_ITEMS')), maxAttachments);
-    expect(_bytes(_constant(share, 'MAX_FILE_BYTES')), maxFileBytes);
-    expect(_bytes(_constant(share, 'MAX_TOTAL_BYTES')), maxMessageBytes);
-    expect(int.parse(_constant(shortcuts, 'MAX_RECENT')), maxRecentShortcuts);
+  test('native intake fits the composer and stays inside the cross-platform limits', () {
+    final share = _source('core-platform', 'core/platform/entry/NativeShareRules.kt');
+    final composer = _source('feature-chat', 'chat/ChatImageInput.kt');
+    expect(int.parse(_constant(share, 'MaxItems')), maxAttachments);
+    expect(int.parse(_constant(composer, 'MaxChatImages')), maxAttachments);
+    // Native imports share one bounded in-memory composer budget.
+    final perFile = _bytes(_constant(share, 'MaxFileBytes'));
+    final total = _bytes(_constant(composer, 'MaxChatImagesTotalBytes'));
+    expect(perFile, _bytes(_constant(composer, 'MaxChatImageBytes')));
+    expect(perFile, 20 * 1024 * 1024);
+    expect(total, 32 * 1024 * 1024);
+    expect(perFile, lessThanOrEqualTo(maxFileBytes));
+    expect(total, lessThanOrEqualTo(maxMessageBytes));
+
+    final host = _source('feature-shell', 'shell/ChatHostModel.kt');
+    final recents = RegExp(r'fun publishRecents\b([\s\S]*?)ShellShortcuts\.publish\(').firstMatch(host);
+    expect(recents?.group(1), contains('.take($maxRecentShortcuts)'));
   });
 }

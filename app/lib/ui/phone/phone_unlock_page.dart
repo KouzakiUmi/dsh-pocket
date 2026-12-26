@@ -27,7 +27,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
-import '../../state/android_features.dart';
 import '../../state/phone_state.dart';
 import '../common/brief_notice.dart';
 import '../common/list_page_row.dart';
@@ -38,7 +37,6 @@ import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'app_rules_page.dart';
 import 'hold_to_confirm.dart';
-import 'native_phone_unlock_page.dart';
 import 'phone_widgets.dart';
 
 extension PhoneUnlockText on PhoneUnlock {
@@ -104,22 +102,14 @@ String? phoneUnlockSummary(L10n l10n, PhonePolicies? policies) {
   return n == 0 ? l10n.phoneUnlockNone : l10n.phoneUnlockCount(n);
 }
 
-class PhoneUnlockPage extends ConsumerWidget {
+class PhoneUnlockPage extends ConsumerStatefulWidget {
   const PhoneUnlockPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) =>
-      ref.watch(operatingSystemProvider) == 'android' ? const NativePhoneUnlockPage() : const _FlutterPhoneUnlockPage();
+  ConsumerState<PhoneUnlockPage> createState() => _PhoneUnlockPageState();
 }
 
-class _FlutterPhoneUnlockPage extends ConsumerStatefulWidget {
-  const _FlutterPhoneUnlockPage();
-
-  @override
-  ConsumerState<_FlutterPhoneUnlockPage> createState() => _FlutterPhoneUnlockPageState();
-}
-
-class _FlutterPhoneUnlockPageState extends ConsumerState<_FlutterPhoneUnlockPage> {
+class _PhoneUnlockPageState extends ConsumerState<PhoneUnlockPage> {
   /// The rule being switched (its switch waits).
   PhoneUnlock? _busy;
 

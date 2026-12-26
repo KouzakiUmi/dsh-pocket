@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -66,6 +67,8 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatTimelineActive
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatTimelineDone
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatTimelineEmpty
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonBack
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonConfirm
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonPaused
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRetry
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonSend
@@ -74,6 +77,13 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.desktopHiveRooms
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveAfresh
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveAllDone
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveAskDeny
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveAskAllowForRoom
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveAskRejectWithReason
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveAskRejectReasonHint
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveAsksApproveAllOnce
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveRecipientKey
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.roomMemberAway
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.roomOther
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveAskOwnWords
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveAsksTitle
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveBusy
@@ -122,6 +132,10 @@ data class HiveRoomScreenState(
     val error: String? = null,
     val messageDraft: String = "",
     val sending: Boolean = false,
+    val recipient: String? = null,
+    val inactiveAsks: Set<Pair<String, HiveHostAsk>> = emptySet(),
+    val inactiveTasks: Set<String> = emptySet(),
+    val answersEnabled: Boolean = true,
 )
 
 /** Callbacks owned by the room/transport integration layer. */
@@ -143,6 +157,9 @@ data class HiveRoomCallbacks(
     val onAssign: ((String, String) -> Unit)? = null,
     val onRetry: (() -> Unit)? = null,
     val onBack: (() -> Unit)? = null,
+    val onManageMember: ((roomId: String, seatId: String) -> Unit)? = null,
+    val onClearRecipient: ((roomId: String) -> Unit)? = null,
+    val onAllowInRoom: ((sessionKey: String, ask: HiveHostAsk) -> Unit)? = null,
 )
 
 /** Stable test tags for [HiveRoomScreen] Compose UI regressions. */
@@ -168,6 +185,7 @@ object HiveRoomTags {
 
     fun roomItem(roomId: String): String = "hive-room-item:$roomId"
     fun member(sessionKey: String): String = "hive-member:$sessionKey"
+    fun manage(seatId: String): String = "hive-manage:$seatId"
     fun stopMember(sessionKey: String): String = "hive-stop-member:$sessionKey"
     fun ask(askId: String): String = "hive-ask:$askId"
     fun askOption(askId: String, optionId: String): String = "hive-ask-option:$askId:$optionId"
@@ -211,8 +229,9 @@ fun HiveRoomScreen(
         if (effectiveRoomId == null) {
             state.host.sessions
         } else {
-            state.host.sessions.filter { it.room == effectiveRoomId }
-
+            roomView?.seats.orEmpty().keys.mapNotNull { seatId ->
+                state.host.seatTarget(effectiveRoomId, seatId)?.let { state.host.directSession(it) }
+            }
         }
     }
     val focus = LocalFocusManager.current
@@ -327,13 +346,18 @@ fun HiveRoomScreen(
                 }
             }
 
-            if (roomSessions.isNotEmpty()) {
+            if (roomSessions.isNotEmpty() || !roomView?.seats.isNullOrEmpty()) {
                 HiveMemberStrip(
                     sessions = roomSessions,
+                    host = state.host,
+                    seats = roomView?.seats.orEmpty(),
                     selectedCellId = state.selectedCellId,
                     strings = strings,
                     onOpenMemberChat = callbacks.onOpenMemberChat,
                     onStopMember = callbacks.onStopMember,
+                    onManage = if (effectiveRoomId != null && callbacks.onManageMember != null) {
+                        { seat -> callbacks.onManageMember?.invoke(effectiveRoomId, seat) }
+                    } else null,
                 )
             }
 
@@ -349,12 +373,26 @@ fun HiveRoomScreen(
                         style = MaterialTheme.typography.labelLarge,
                         color = colors.primary,
                     )
+                    val once = pendingAsks.mapNotNull { (session, ask) ->
+                        if (ask.kind != "permission" || (session.key to ask) in state.inactiveAsks) return@mapNotNull null
+                        ask.options.firstOrNull { it.kind == "allow-once" }?.let {
+                            HiveRoomAskAnswer(session.key, ask.id, optionId = it.id)
+                        }
+                    }
+                    if (once.size > 1) TextButton(
+                        onClick = { once.forEach(callbacks.onAnswerAsk) },
+                        enabled = state.answersEnabled, modifier = Modifier.testTag("hive-approve-once"),
+                    ) { Text(strings.hiveAsksApproveAllOnce(once.size.toLong())) }
                     for ((session, ask) in pendingAsks) {
                         HiveAskCard(
                             session = session,
                             ask = ask,
                             strings = strings,
-                            onAnswer = { answer -> focus.clearFocus(); currentCallbacks.onAnswerAsk(answer) },
+                            enabled = state.answersEnabled && (session.key to ask) !in state.inactiveAsks,
+                            onAnswer = { answer -> focus.clearFocus(); callbacks.onAnswerAsk(answer) },
+                            onAllowInRoom = if (session.room != null && callbacks.onAllowInRoom != null &&
+                                session.agent != "acp:perch" && !skipsHiveApproval(session.mode)
+                            ) ({ callbacks.onAllowInRoom?.invoke(session.key, ask) }) else null,
                         )
                     }
                 }
@@ -381,6 +419,7 @@ fun HiveRoomScreen(
                     strings = strings,
                     onAnswerTask = callbacks.onAnswerTask,
                     onAssign = callbacks.onAssign,
+                    inactiveTasks = state.inactiveTasks,
                 )
                 HiveRoomTab.Timeline -> HiveRoomTimelineContent(
                     roomView = roomView,
@@ -402,17 +441,24 @@ fun HiveRoomScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(DshSpace.sm),
             ) {
-                OutlinedTextField(
-                    value = state.messageDraft,
-                    onValueChange = { text -> currentCallbacks.onMessageDraftChange(effectiveRoomId, text) },
-                    singleLine = true,
-                    placeholder = { Text(strings.hiveNewRoomHint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag(HiveRoomTags.ComposerInput),
-                )
+                Column(Modifier.weight(1f)) {
+                    state.recipient?.let { id ->
+                        val name = roomView?.seats?.get(id)?.displayName ?: id
+                        TextButton(
+                            onClick = { callbacks.onClearRecipient?.invoke(effectiveRoomId) },
+                            modifier = Modifier.testTag("hive-recipient-clear"),
+                        ) { Text(strings.hiveRecipientKey(name) + " ×", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    }
+                    OutlinedTextField(
+                        value = state.messageDraft,
+                        onValueChange = { text -> callbacks.onMessageDraftChange(effectiveRoomId, text) },
+                        singleLine = true,
+                        placeholder = { Text(strings.hiveNewRoomHint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        modifier = Modifier.fillMaxWidth().testTag(HiveRoomTags.ComposerInput),
+                    )
+                }
                 Button(
-                    onClick = { currentCallbacks.onSendMessage?.invoke(effectiveRoomId, state.messageDraft) },
+                    onClick = { callbacks.onSendMessage?.invoke(effectiveRoomId, state.messageDraft) },
                     enabled = !state.sending && state.messageDraft.isNotBlank(),
                     modifier = Modifier.testTag(HiveRoomTags.ComposerSend),
                 ) {
@@ -518,10 +564,13 @@ private fun HiveRoomTopBar(
 @Composable
 private fun HiveMemberStrip(
     sessions: List<HiveHostSession>,
+    host: HiveHostView,
+    seats: Map<String, HiveRoomSeat>,
     selectedCellId: String?,
     strings: L10n,
     onOpenMemberChat: ((HiveHostSession) -> Unit)?,
     onStopMember: ((String) -> Unit)?,
+    onManage: ((String) -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
     val dshColors = DshThemeTokens.colors
@@ -544,16 +593,23 @@ private fun HiveMemberStrip(
                 .padding(horizontal = DshSpace.gutter),
             horizontalArrangement = Arrangement.spacedBy(DshSpace.sm),
         ) {
-            for (session in sessions) {
-                val isSelected = selectedCellId == session.key
+            val members = if (seats.isEmpty()) sessions.map { null to it }
+                else seats.values.map { seat -> seat to sessions.singleOrNull { it.seat == seat.id } }
+            for ((seat, session) in members) {
+                val isSelected = session != null && selectedCellId == session.key
+                val away = seat != null && host.place(seat.node) == null
+                val mode = session?.mode ?: seat?.mode
+                val waiting = session?.waiting == true || !session?.asks.isNullOrEmpty()
                 val dotColor = when {
-                    session.waiting || session.asks.isNotEmpty() -> colors.primary
-                    session.busy -> dshColors.warning
+                    away -> colors.outline
+                    waiting -> colors.primary
+                    session?.busy == true -> dshColors.warning
                     else -> dshColors.success
                 }
                 val statusLabel = when {
-                    session.waiting || session.asks.isNotEmpty() -> strings.hiveWaitsForYou
-                    session.busy -> strings.hiveBusy
+                    away -> strings.roomMemberAway
+                    waiting -> strings.hiveWaitsForYou
+                    session?.busy == true -> strings.hiveBusy
                     else -> strings.hiveIdle
                 }
                 Surface(
@@ -568,9 +624,11 @@ private fun HiveMemberStrip(
                     ) {
                         Row(
                             modifier = Modifier
-                                .testTag(HiveRoomTags.member(session.key))
-                                .clickable(enabled = onOpenMemberChat != null) {
-                                    onOpenMemberChat?.invoke(session)
+                                .testTag(HiveRoomTags.member(session?.key ?: seat?.id.orEmpty()))
+                                .clickable(enabled = seat != null && onManage != null ||
+                                    session != null && onOpenMemberChat != null) {
+                                    if (seat != null && onManage != null) onManage(seat.id)
+                                    else if (session != null) onOpenMemberChat?.invoke(session)
                                 },
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(DshSpace.xs),
@@ -583,21 +641,28 @@ private fun HiveMemberStrip(
                             )
                             Column {
                                 Text(
-                                    text = session.label,
+                                    text = seat?.displayName ?: session?.label.orEmpty(),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = colors.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = statusLabel,
+                                    text = statusLabel + (mode?.let { " · " + strings.hiveModeName(it) } ?: ""),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = colors.onSurfaceVariant,
+                                    color = if (skipsHiveApproval(mode)) colors.error else colors.onSurfaceVariant,
                                     maxLines = 1,
                                 )
                             }
                         }
-                        if (session.busy && onStopMember != null) {
+                        if (seat != null && onManage != null) {
+                            TextButton(
+                                onClick = { onManage(seat.id) },
+                                contentPadding = PaddingValues(horizontal = DshSpace.xs, vertical = 0.dp),
+                                modifier = Modifier.testTag(HiveRoomTags.manage(seat.id)),
+                            ) { Text(strings.commonMore) }
+                        }
+                        if (seat != null && session?.busy == true && onStopMember != null) {
                             TextButton(
                                 onClick = { onStopMember(session.key) },
                                 contentPadding = PaddingValues(horizontal = DshSpace.xs, vertical = 0.dp),
@@ -622,10 +687,41 @@ private fun HiveAskCard(
     session: HiveHostSession,
     ask: HiveHostAsk,
     strings: L10n,
+    enabled: Boolean,
     onAnswer: (HiveRoomAskAnswer) -> Unit,
+    onAllowInRoom: (() -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
-    var freeText by remember(ask.id) { mutableStateOf("") }
+    var freeText by remember(session.key, ask) { mutableStateOf("") }
+    var rejectWithReason by remember(session.key, ask) { mutableStateOf(false) }
+    var allowInRoom by remember(session.key, ask, enabled) { mutableStateOf(false) }
+    var always by remember(session.key, ask, enabled) { mutableStateOf<HiveAskOption?>(null) }
+    val permission = ask.kind == "permission"
+    val reject = ask.options.firstOrNull { it.kind == "reject" }?.takeIf { permission }
+    if (allowInRoom && onAllowInRoom != null) {
+        HiveRiskDialog(session.label, strings, { allowInRoom = false }) {
+            if (allowInRoom && enabled) {
+                allowInRoom = false
+                onAllowInRoom()
+            }
+        }
+    }
+    always?.let { option ->
+        AlertDialog(
+            onDismissRequest = { always = null },
+            title = { Text(option.label) },
+            text = { Text(listOfNotNull(session.label, ask.title, ask.text).joinToString("\n")) },
+            confirmButton = {
+                TextButton({
+                    if (enabled && always == option) {
+                        always = null
+                        onAnswer(HiveRoomAskAnswer(session.key, ask.id, optionId = option.id))
+                    }
+                }, Modifier.testTag("hive-ask-always-confirm")) { Text(strings.commonConfirm) }
+            },
+            dismissButton = { TextButton({ always = null }) { Text(strings.commonCancel) } },
+        )
+    }
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -662,7 +758,9 @@ private fun HiveAskCard(
                     for (option in ask.options) {
                         OutlinedButton(
                             onClick = {
-                                onAnswer(
+                                if (permission && option.kind in setOf("allow-always", "allow_always")) {
+                                    always = option
+                                } else onAnswer(
                                     HiveRoomAskAnswer(
                                         sessionKey = session.key,
                                         askId = ask.id,
@@ -671,15 +769,25 @@ private fun HiveAskCard(
                                     ),
                                 )
                             },
+                            enabled = enabled,
                             contentPadding = PaddingValues(horizontal = DshSpace.md, vertical = DshSpace.xs),
                             modifier = Modifier.testTag(HiveRoomTags.askOption(ask.id, option.id)),
                         ) {
                             Text(text = option.label, maxLines = 1)
                         }
                     }
+                    if (permission && onAllowInRoom != null && ask.options.any { it.kind == "allow-once" }) {
+                        TextButton(
+                            { allowInRoom = true }, Modifier.testTag("hive-allow-room-${ask.id}"), enabled = enabled,
+                        ) { Text(strings.hiveAskAllowForRoom(session.label)) }
+                    }
+                    if (reject != null) TextButton(
+                        { rejectWithReason = !rejectWithReason }, enabled = enabled,
+                        modifier = Modifier.testTag("hive-reject-reason-${ask.id}"),
+                    ) { Text(strings.hiveAskRejectWithReason) }
                 }
             }
-            if (ask.free) {
+            if ((!permission && ask.free) || (reject != null && rejectWithReason)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -687,9 +795,10 @@ private fun HiveAskCard(
                 ) {
                     OutlinedTextField(
                         value = freeText,
-                        onValueChange = { freeText = it },
+                        onValueChange = { if (it.length <= 100_000) freeText = it },
+                        enabled = enabled,
                         singleLine = true,
-                        placeholder = { Text(strings.hiveAskOwnWords, maxLines = 1) },
+                        placeholder = { Text(if (permission) strings.hiveAskRejectReasonHint else strings.hiveAskOwnWords, maxLines = 1) },
                         modifier = Modifier
                             .weight(1f)
                             .testTag(HiveRoomTags.askFreeText(ask.id)),
@@ -700,32 +809,16 @@ private fun HiveAskCard(
                                 HiveRoomAskAnswer(
                                     sessionKey = session.key,
                                     askId = ask.id,
+                                    optionId = reject?.id,
                                     text = freeText.trim(),
+                                    deny = permission,
                                 ),
                             )
                         },
-                        enabled = freeText.isNotBlank(),
+                        enabled = enabled && freeText.isNotBlank(),
                         modifier = Modifier.testTag(HiveRoomTags.askSubmit(ask.id)),
                     ) {
-                        Text(strings.commonSend)
-                    }
-                }
-            }
-            if (ask.options.isEmpty()) {
-                Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                    TextButton(
-                        onClick = {
-                            onAnswer(
-                                HiveRoomAskAnswer(
-                                    sessionKey = session.key,
-                                    askId = ask.id,
-                                    deny = true,
-                                ),
-                            )
-                        },
-                        modifier = Modifier.testTag(HiveRoomTags.askDeny(ask.id)),
-                    ) {
-                        Text(strings.hiveAskDeny, color = colors.error)
+                        Text(if (permission) strings.hiveAskDeny else strings.commonSend)
                     }
                 }
             }
@@ -851,6 +944,7 @@ private fun HiveTaskBoardContent(
     strings: L10n,
     onAnswerTask: ((String, String, String) -> Unit)?,
     onAssign: ((String, String) -> Unit)?,
+    inactiveTasks: Set<String>,
 ) {
     val tasks = roomView?.tasks?.values?.toList().orEmpty()
     if (tasks.isEmpty()) {
@@ -918,7 +1012,7 @@ private fun HiveTaskBoardContent(
                             color = stateColor,
                         )
                     }
-                    if (task.state == HiveRoomTaskState.Open && roomId != null && onAssign != null) {
+                    if (task.state != HiveRoomTaskState.Done && roomId != null && onAssign != null) {
                         TextButton(onClick = { onAssign(roomId, task.id) },
                             modifier = Modifier.testTag("hive-assign-" + task.id)) { Text(strings.roomGiveTo) }
                     }
@@ -951,11 +1045,28 @@ private fun HiveTaskBoardContent(
                             task.options.forEachIndexed { index, option ->
                                 OutlinedButton(
                                     onClick = { onAnswerTask(roomId, task.id, option) },
+                                    enabled = task.id !in inactiveTasks,
                                     modifier = Modifier.testTag(HiveRoomTags.taskOption(task.id, index)),
                                 ) {
                                     Text(option, maxLines = 1)
                                 }
                             }
+                        }
+                    }
+                    if (task.state == HiveRoomTaskState.Need && roomId != null && onAnswerTask != null) {
+                        var response by remember(roomId, task.rev) { mutableStateOf("") }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                response, { if (it.length <= 100_000) response = it },
+                                Modifier.weight(1f).testTag("hive-task-answer-${task.id}"),
+                                enabled = task.id !in inactiveTasks,
+                                placeholder = { Text(strings.roomOther) }, maxLines = 3,
+                            )
+                            TextButton(
+                                { onAnswerTask(roomId, task.id, response.trim()) },
+                                Modifier.testTag("hive-task-send-${task.id}"),
+                                enabled = response.isNotBlank() && task.id !in inactiveTasks,
+                            ) { Text(strings.commonSend) }
                         }
                     }
                     if (!task.result.isNullOrBlank()) {

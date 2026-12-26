@@ -13,7 +13,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
-import '../../state/android_features.dart';
 import '../../state/agent_settings_state.dart';
 import '../../state/providers_state.dart' show normalizeProviderKey;
 import '../common/capsule_chip.dart';
@@ -26,7 +25,6 @@ import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
-import 'native_agent_api_key_form_page.dart';
 
 /// Where a key can point. Base URLs and models are the ones each vendor's own
 /// Claude / Codex guide sets; [name] is how the Host lists the key.
@@ -52,7 +50,7 @@ const _endpointApis = [
 ];
 
 /// Pops with the Host's keys once saved; the saved key is the one new chats use.
-class AgentApiKeyFormPage extends ConsumerWidget {
+class AgentApiKeyFormPage extends ConsumerStatefulWidget {
   const AgentApiKeyFormPage({super.key, required this.backend, required this.saved, this.existing, this.target});
 
   final AgentSettingsTarget? target;
@@ -67,31 +65,10 @@ class AgentApiKeyFormPage extends ConsumerWidget {
   final AgentApiKey? existing;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
-      ? NativeAgentApiKeyFormPage(backend: backend, saved: saved, existing: existing, target: target)
-      : _FlutterAgentApiKeyFormPage(backend: backend, saved: saved, existing: existing, target: target);
+  ConsumerState<AgentApiKeyFormPage> createState() => _AgentApiKeyFormPageState();
 }
 
-class _FlutterAgentApiKeyFormPage extends ConsumerStatefulWidget {
-  const _FlutterAgentApiKeyFormPage({
-    super.key,
-    required this.backend,
-    required this.saved,
-    this.existing,
-    this.target,
-  });
-
-  final String backend;
-  final AgentApiKeys saved;
-  final AgentApiKey? existing;
-  final AgentSettingsTarget? target;
-
-  @override
-  ConsumerState<_FlutterAgentApiKeyFormPage> createState() => _AgentApiKeyFormPageState();
-}
-
-class _AgentApiKeyFormPageState extends ConsumerState<_FlutterAgentApiKeyFormPage>
-    with FieldPaste<_FlutterAgentApiKeyFormPage> {
+class _AgentApiKeyFormPageState extends ConsumerState<AgentApiKeyFormPage> with FieldPaste<AgentApiKeyFormPage> {
   /// agy: a Gemini key, with no address or model to fill.
   late final _keyOnly = widget.backend == 'acp:agy';
   late final _official = switch (widget.backend) {

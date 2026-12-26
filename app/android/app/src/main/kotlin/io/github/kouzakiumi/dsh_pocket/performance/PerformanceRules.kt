@@ -90,7 +90,7 @@ object PerformanceRules {
         DeviceTier.LOW, DeviceTier.MEDIUM, DeviceTier.HIGH -> false
     }
 
-    /** Old-space budget, not RSS: reserve most physical RAM for Android, Flutter and tools. */
+    /** Old-space budget, not RSS: reserve most physical RAM for Android, the UI and tools. */
     fun oldSpaceMiB(memoryBytes: Long?): Int {
         if (memoryBytes == null || memoryBytes <= 0) return 512
         val quarter = memoryBytes / MIB / 4
