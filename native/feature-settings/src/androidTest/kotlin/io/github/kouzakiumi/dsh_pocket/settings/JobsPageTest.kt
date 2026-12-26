@@ -45,6 +45,25 @@ class JobsPageTest {
         rule.onNodeWithTag("job-stop").assertIsNotEnabled()
     }
 
+    @Test fun outgoingRouteCannotPopThePageBehindIt() {
+        val carrier = JobsPageCarrier()
+        var current by mutableStateOf(true)
+        var pops = 0
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                JobsPage(carrier, "s", strings, onBack = { pops++ }) { current }
+            }
+        }
+        rule.onNodeWithText("watch build").performClick()
+        rule.onNodeWithTag("job-stop").performClick()
+        rule.runOnIdle { current = false }
+        rule.onNodeWithText(strings.featuresJobStopTitle).assertDoesNotExist()
+        rule.runOnIdle {
+            assertEquals(0, pops)
+            assertEquals(0, carrier.calls.size)
+        }
+    }
+
     @Test fun replacingTheHostWithTheSameSessionIdDropsThePendingConfirmation() {
         val first = JobsPageCarrier()
         val second = JobsPageCarrier()
