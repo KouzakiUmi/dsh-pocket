@@ -5,10 +5,12 @@ object StreamingPcm {
     class Tap(val source: String, val id: Long, val send: (Tap, ByteArray, () -> Boolean) -> Unit)
     @Volatile private var tap: Tap? = null
 
+    @Synchronized
     fun enable(source: String, id: Long, send: (Tap, ByteArray, () -> Boolean) -> Unit) {
         tap = Tap(source, id, send)
     }
 
+    @Synchronized
     fun disable(id: Long? = null) {
         if (id == null || tap?.id == id) tap = null
     }

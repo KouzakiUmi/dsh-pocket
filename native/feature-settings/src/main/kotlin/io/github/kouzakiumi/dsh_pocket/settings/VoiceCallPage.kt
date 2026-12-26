@@ -107,7 +107,7 @@ fun VoiceCallDialog(
         var settings by remember { mutableStateOf(false) }
         var transcript by remember { mutableStateOf(false) }
         VoiceCallPage(strings, title, call.phase, call.ended, call.muted, call.speaker, call.choices,
-            call.since, call.turns.lastOrNull()?.you.orEmpty(), call.caption, call.error, reducedMotion, { call.level },
+            call.since, call.heard, call.caption, call.error, reducedMotion, { call.level },
             call::toggleMute, call::hangUp, call::toggleSpeaker, call::skip, { transcript = true }, { settings = true }, requests)
         if (call.ended == null) {
             if (transcript) CallTranscript(strings, call.turns) { transcript = false }

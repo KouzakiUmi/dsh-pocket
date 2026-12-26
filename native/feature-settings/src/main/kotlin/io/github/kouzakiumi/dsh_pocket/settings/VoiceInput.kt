@@ -15,6 +15,7 @@ import kotlinx.serialization.json.*
 
 /** Shared app microphone and WAV capture. Only the Android host owns the recorder. */
 interface VoicePlatform {
+    fun liveWords(context: Context, call: Boolean, words: (String) -> Unit): AutoCloseable? = null
     /** The real host supplies a continuous capture. Single-shot dictation is never used as a call. */
     suspend fun openCall(context: Context, pause: String, bargeIn: Boolean, speaker: Boolean,
                          events: VoiceCallEvents): VoiceCallDevice? = null

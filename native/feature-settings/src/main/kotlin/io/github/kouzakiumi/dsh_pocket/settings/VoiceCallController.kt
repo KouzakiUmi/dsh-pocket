@@ -23,6 +23,7 @@ internal class VoiceCallController(
     private val services = VoiceCallServices(voice, s)
     private val chat = VoiceCallConversation(scope, session, ::live, ::reply, ::waitForDecision) { end(CallEnd.Failed) }
     private var device: VoiceCallDevice? = null
+    private var captions: AutoCloseable? = null
     private var input: CallInput? = null
     private var output = CallOutput()
     private var playing: VoiceCallPlayback? = null
@@ -62,6 +63,8 @@ internal class VoiceCallController(
         private set
     var caption by mutableStateOf("")
         private set
+    var heard by mutableStateOf("")
+        private set
     var prompt by mutableStateOf<SpeechPrompt?>(null)
         private set
     val turns = mutableStateListOf<CallTurn>()
@@ -95,6 +98,7 @@ internal class VoiceCallController(
                 since = SystemClock.elapsedRealtime()
                 phase = CallPhase.Listening
                 if (saved.background) opened.background(true, title)
+                captions = voice.platform?.liveWords(voice.app, true, ::words)
                 observeChoices()
             } catch (cancel: CancellationException) {
                 if (isActive) end(CallEnd.Failed)
@@ -181,6 +185,7 @@ internal class VoiceCallController(
         device?.mute(off)
         if (off) {
             level = 0f
+            heard = turns.lastOrNull()?.you.orEmpty()
             recognizing++
             recognition?.cancel()
             if (overlap) carryOn()
@@ -201,6 +206,7 @@ internal class VoiceCallController(
 
     override fun speechStarted(overPlayback: Boolean) {
         if (!canHear()) return
+        heard = ""
         cue?.cancel()
         if (playing != null && (overPlayback || phase == CallPhase.Speaking)) {
             if (!choices.bargeIn) return
@@ -211,6 +217,12 @@ internal class VoiceCallController(
                 scheduleCut()
             }
         } else phase = CallPhase.Hearing
+    }
+
+    private fun words(text: String) {
+        if (!canHear() || !overlap && phase != CallPhase.Hearing) return
+        heard = text.trim()
+        if (overlap && heard.codePointCount(0, heard.length) >= 4 && overWords(heard) == OverWords.Speech) cutIn()
     }
 
     private fun scheduleCut() {
@@ -234,6 +246,7 @@ internal class VoiceCallController(
     }
 
     private fun carryOn() {
+        heard = turns.lastOrNull()?.you.orEmpty()
         overlap = false
         confirmation?.cancel()
         playing?.duck(false)
@@ -281,6 +294,7 @@ internal class VoiceCallController(
         stopVoice()
         chat.forget()
         turns.add(CallTurn(text))
+        heard = text
         caption = ""
         readable = ""
         spoken = 0
@@ -410,6 +424,8 @@ internal class VoiceCallController(
         prompt = null
         scope.cancel()
         stopVoice()
+        captions?.close()
+        captions = null
         device?.close()
         device = null
         input = null

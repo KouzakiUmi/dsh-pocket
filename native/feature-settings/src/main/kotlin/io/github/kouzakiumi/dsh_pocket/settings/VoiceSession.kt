@@ -280,7 +280,11 @@ class VoiceSession internal constructor(
                 val text = if ((catalog != null || direct) && platform != null) {
                     val finish = CompletableDeferred<Unit>()
                     stopSignal = finish
+                    var captions: AutoCloseable? = null
                     val audio = try {
+                        captions = platform.liveWords(app, false) { words ->
+                            if (ticket == generation && active() && phase == VoicePhase.Listening) partial = words
+                        }
                         platform.capture(catalog?.seconds ?: if (mode == "deepseek") 118 else 120, finish, ready = {
                             scope.launch {
                                 if (ticket == generation && phase == VoicePhase.Starting) {
@@ -292,6 +296,7 @@ class VoiceSession internal constructor(
                             scope.launch { if (ticket == generation && phase == VoicePhase.Listening) level = value }
                         })
                     } finally {
+                        captions?.close()
                         lease?.close()
                         if (stopSignal === finish) stopSignal = null
                     }
