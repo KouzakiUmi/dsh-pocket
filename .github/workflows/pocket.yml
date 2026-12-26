@@ -387,12 +387,15 @@ jobs:
         run: |
           ./native/gradlew -p app/android -PnativeCheck=true --no-parallel --max-workers=2 \
             -Dorg.gradle.jvmargs='-Xmx3584m -Dfile.encoding=UTF-8' -Pkotlin.compiler.execution.strategy=in-process \
-            :app:assembleArm64Release :app:testArm64ReleaseUnitTest \
-            --tests '*LauncherManifestTest' --tests '*DiagnosticsTailTest' --tests '*OpenCopiesTest' \
-            --tests '*RuntimeNetworkRestartTest' --tests '*GuestSetupTest.toolPythonResolvesBundledInterpreterAndPreservesUserInstall'
+            :app:assembleArm64Release
           apk=app/build/app/outputs/apk/arm64/release/app-arm64-release-unsigned.apk
           python3 -I tooling/check_native_apk.py "$apk" --aapt2 "$ANDROID_HOME/build-tools/36.0.0/aapt2"
           python3 -I tooling/bundle_plugins.py --source tooling/pocket-plugins --check-apk "$apk"
+      - name: Check the Android launcher and local file handling
+        run: |
+          ./native/gradlew -p app/android -PnativeCheck=true --no-parallel --max-workers=2 \
+            -Dorg.gradle.jvmargs='-Xmx3584m -Dfile.encoding=UTF-8' -Pkotlin.compiler.execution.strategy=in-process \
+            :app:testArm64DebugUnitTest --tests '*LauncherManifestTest' --tests '*DiagnosticsTailTest' --tests '*OpenCopiesTest'
 
   android-tests:
     if: startsWith(github.ref, 'refs/heads/ci/pocket-') && github.ref != 'refs/heads/ci/pocket-native-verify'

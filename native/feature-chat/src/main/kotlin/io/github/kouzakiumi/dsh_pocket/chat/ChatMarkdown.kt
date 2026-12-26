@@ -852,29 +852,29 @@ private fun MarkdownImageBlock(
         val image = bytes
         if (image == null) {
             Text(description, color = colors.textTertiary, modifier = Modifier.padding(DshSpace.md))
-            return@key
-        }
-        var preview by remember { mutableStateOf(false) }
-        AsyncImage(
-            model = image,
-            contentDescription = description,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp, max = 360.dp)
-                .clip(DshShapeTokens.radiusMd)
-                .testTag("markdown_image")
-                .clickable {
-                    preview = true
-                    onImage(url)
-                },
-        )
-        if (preview) {
-            Dialog(onDismissRequest = { preview = false }) {
-                AsyncImage(
-                    model = image,
-                    contentDescription = description,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxWidth().clickable { preview = false },
-                )
+        } else {
+            var preview by remember { mutableStateOf(false) }
+            AsyncImage(
+                model = image,
+                contentDescription = description,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp, max = 360.dp)
+                    .clip(DshShapeTokens.radiusMd)
+                    .testTag("markdown_image")
+                    .clickable {
+                        preview = true
+                        onImage(url)
+                    },
+            )
+            if (preview) {
+                Dialog(onDismissRequest = { preview = false }) {
+                    AsyncImage(
+                        model = image,
+                        contentDescription = description,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxWidth().clickable { preview = false },
+                    )
+                }
             }
         }
     }

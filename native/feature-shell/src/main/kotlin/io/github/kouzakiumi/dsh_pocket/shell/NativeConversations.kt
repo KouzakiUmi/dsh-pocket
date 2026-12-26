@@ -475,7 +475,8 @@ private fun HostDestinations(
         composable<WorkspaceBrowserPage> {
             val selected = model.selection
             if (selected != null) WorkspaceBrowser(carrier, selected.id, strings, back, renderMarkdown = { text ->
-                ChatMarkdown(text, labels = ChatMarkdownLabels.fromL10n(strings))
+                ChatMarkdown(text, onLink = chatLinkHandler(model, selected, inbox, strings),
+                    labels = ChatMarkdownLabels.fromL10n(strings))
             })
             else LaunchedEffect(Unit) { back() }
         }
@@ -978,6 +979,24 @@ private fun LocalSignIn(model: ChatHostModel, strings: L10n, onRemote: () -> Uni
     }
 }
 
+@Composable
+private fun chatLinkHandler(
+    model: ChatHostModel, chat: Conversation, inbox: ShellInbox, strings: L10n,
+): (String) -> Unit {
+    val handler = LocalUriHandler.current
+    return { link ->
+        if (model.selection === chat) runCatching {
+            val uri = URI(link)
+            if (uri.scheme.equals("dshgo", true) || isShareLink(link)) {
+                inbox.openPage(link)
+            } else {
+                require(uri.scheme in setOf("http", "https") && uri.host != null && uri.userInfo == null)
+                handler.openUri(link)
+            }
+        }.onFailure { model.error = strings.remoteHostedCannotOpen }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
@@ -1031,7 +1050,6 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     var chooseModel by remember(actions) { mutableStateOf(false) }
     var confirmGrant by remember(actions) { mutableStateOf(false) }
     var currentModel by remember(chat, model.modelRevision) { mutableStateOf<String?>(null) }
-    val uriHandler = LocalUriHandler.current
     val editScope = rememberCoroutineScope()
     val manualRequests = remember(chat, actions, requests, chat.grant) {
         model.manualRequests(chat, requests)
@@ -1240,16 +1258,6 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                 model.fork(chat, available, item.seq, item.text, strings.stateChatForkUnavailable)
             } else model.error = strings.stateChatAttachmentInvalid
         } },
-        onLink = { link ->
-            runCatching {
-                val uri = URI(link)
-                if (uri.scheme.equals("dshgo", true) || isShareLink(link)) {
-                    if (model.selection === chat) inbox.openPage(link)
-                } else {
-                    require(uri.scheme in setOf("http", "https") && uri.host != null && uri.userInfo == null)
-                    uriHandler.openUri(link)
-                }
-            }.onFailure { model.error = strings.remoteHostedCannotOpen }
-        },
+        onLink = chatLinkHandler(model, chat, inbox, strings),
     ), Modifier.imePadding())
 }
