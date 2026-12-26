@@ -228,6 +228,9 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
     }
     val mode = overrideMode?.let { Mode.parse(it) } ?: settings.themeMode
     val options = config.options
+    LaunchedEffect(model.device, options.alerts.liveEnabled) {
+        model.device?.liveEnabled(options.alerts.liveEnabled)
+    }
     val dark = mode == Mode.DARK || (mode == Mode.SYSTEM && systemDark)
     val pack = config.pack
     DshTheme(
