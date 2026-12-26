@@ -1,7 +1,11 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
 import android.app.WallpaperManager
+import android.content.Context
+import android.content.Intent
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
@@ -18,9 +22,16 @@ import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.*
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
-internal fun shellAccent(context: android.content.Context, snapshot: AppearanceSnapshot): DshAccent {
-    ThemePack.builtInById(snapshot.themePackId)?.let { return DshAccent.fromThemePack(it) }
+private object LocalThemePicker : ActivityResultContracts.OpenDocument() {
+    override fun createIntent(context: Context, input: Array<String>): Intent =
+        super.createIntent(context, input).putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+}
+
+internal fun shellAccent(context: Context, snapshot: AppearanceSnapshot, pack: ThemePack?): DshAccent {
+    if (pack != null) return DshAccent.fromThemePack(pack)
     if (snapshot.accentSource == AccentSourcePreference.CUSTOM) return DshAccent.derive(snapshot.accentCustomColor.toInt())
     if (snapshot.accentSource == AccentSourcePreference.WALLPAPER) {
         val rgb = runCatching {
@@ -37,7 +48,7 @@ internal fun shellAccent(context: android.content.Context, snapshot: AppearanceS
 }
 
 @Composable
-internal fun AppearanceChoices(model: ShellModel, snapshot: AppearanceSnapshot, strings: L10n) {
+internal fun AppearanceChoices(model: ShellModel, snapshot: AppearanceSnapshot, pack: ThemePack?, strings: L10n) {
     val saving by model.saving.collectAsState()
     val failed by model.saveFailed.collectAsState()
     ChoiceRow("language", strings.engineLanguageTitle, strings, snapshot.language,
@@ -47,17 +58,31 @@ internal fun AppearanceChoices(model: ShellModel, snapshot: AppearanceSnapshot, 
                 locale.getDisplayLanguage(locale)
             }
         }) { model.save { setLanguage(it) } }
-    ChoiceRow("pack", strings.engineFieldTheme, strings, ThemePack.builtInById(snapshot.themePackId),
-        listOf(null) + ThemePack.BUILT_INS, saving, { pack ->
-            if (pack == null) strings.commonDefault
-            else (if (strings.locale == L10nLocale.Zh) pack.titleZh else pack.titleEn) ?: pack.name
-        }) { model.save { setThemePack(it?.id) } }
+    val installed by produceState<List<ThemePack>>(emptyList(), model, pack?.id) {
+        value = withContext(Dispatchers.IO) { model.installedThemes() }
+    }
+    ChoiceRow("pack", strings.engineFieldTheme, strings, pack,
+        listOf(null) + ThemePack.BUILT_INS + installed, saving,
+        { it?.displayName(strings.locale.tag) ?: strings.commonDefault }) { model.save { setThemePack(it?.id) } }
+    val picker = rememberLauncherForActivityResult(LocalThemePicker) { uri ->
+        if (uri != null) model.importTheme(uri)
+    }
+    var pickerFailed by remember { mutableStateOf(false) }
+    DshSettingsRow(strings.pluginsImportLocal, subtitle = strings.pluginsWorkshopKindTheme + " · ZIP",
+        enabled = !saving, onClick = {
+            pickerFailed = runCatching {
+                picker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+            }.isFailure
+        })
+    if (pickerFailed) Text(strings.dsImportFailed)
     val presets = mapOf(
         "mist" to strings.shellAccentMist, "daiqing" to strings.shellAccentDaiqing,
         "dusk" to strings.shellAccentDusk, "turquoise" to strings.shellAccentTurquoise,
         "amber" to strings.shellAccentAmber, "graphite" to strings.shellAccentGraphite,
     )
-    if (snapshot.themePackId == null) {
+    if (pack == null) {
+        fun AppearancePrefs.selectAccent(source: AccentSourcePreference): Boolean =
+            setAccentSource(source) && (snapshot.themePackId == null || setThemePack(null))
         val choices = presets + ("custom" to strings.phoneAccentCustom) +
             if (Build.VERSION.SDK_INT >= 27) mapOf("wallpaper" to strings.pluginsFollowWallpaper) else emptyMap()
         val current = if (snapshot.accentSource == AccentSourcePreference.PRESET) snapshot.accentPresetId
@@ -67,8 +92,8 @@ internal fun AppearanceChoices(model: ShellModel, snapshot: AppearanceSnapshot, 
             { choices[it] ?: strings.phoneAccentCustom }) { id ->
             when (id) {
                 "custom" -> editing = true
-                "wallpaper" -> model.save { setAccentSource(AccentSourcePreference.WALLPAPER) }
-                else -> model.save { setAccentPreset(id) && setAccentSource(AccentSourcePreference.PRESET) }
+                "wallpaper" -> model.save { selectAccent(AccentSourcePreference.WALLPAPER) }
+                else -> model.save { setAccentPreset(id) && selectAccent(AccentSourcePreference.PRESET) }
             }
         }
         if (editing) {
@@ -83,7 +108,7 @@ internal fun AppearanceChoices(model: ShellModel, snapshot: AppearanceSnapshot, 
                 confirmButton = { TextButton(enabled = rgb != null, onClick = {
                     if (rgb != null) {
                         editing = false
-                        model.save { setAccentCustomColor(rgb or 0xff000000L) && setAccentSource(AccentSourcePreference.CUSTOM) }
+                        model.save { setAccentCustomColor(rgb or 0xff000000L) && selectAccent(AccentSourcePreference.CUSTOM) }
                     }
                 }) { Text(strings.commonSave) } },
                 dismissButton = { TextButton(onClick = { editing = false }) { Text(strings.commonCancel) } },
