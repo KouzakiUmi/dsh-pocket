@@ -4,7 +4,18 @@ plugins {
     alias(libs.plugins.compose)
 }
 
+// The static Umi frame is already packaged by feature-chat. Include only the original
+// motion sheets and their timing manifest here, under the same pocket/ asset path.
+val progressArt = tasks.register<Sync>("prepareProgressArt") {
+    from("../../app/assets") {
+        include("pocket/activity.json", "pocket/activity_2.png", "pocket/activity_3.png", "pocket/activity_4.png")
+    }
+    into(layout.buildDirectory.dir("generated/progress-assets"))
+}
+tasks.named("preBuild") { dependsOn(progressArt) }
+
 android {
+    sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/progress-assets").get().asFile)
     namespace = "io.github.kouzakiumi.dsh_pocket.settings"
     compileSdk = 36
     defaultConfig {
