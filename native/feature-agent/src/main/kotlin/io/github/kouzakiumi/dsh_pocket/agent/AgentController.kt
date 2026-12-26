@@ -10,6 +10,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPlacement
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPush
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentQuestionAnswer
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionCapabilities
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionCost
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentTurnTarget
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
@@ -86,6 +87,7 @@ data class AgentChat(
     /** A model, effort or mode request is on its way; nothing else is sent meanwhile. */
     val configuring: Boolean = false,
     val instanceId: String? = null,
+    val activity: AgentActivityState = AgentActivityState(),
 ) {
     /** Claude and Codex can be told something mid-turn; an ACP agent runs one prompt at a time. */
     private val steers: Boolean get() = !backendId.startsWith("acp:")
@@ -137,6 +139,9 @@ class AgentController(
 ) {
     private val mutable = MutableStateFlow(AgentUiState())
     val state: StateFlow<AgentUiState> = mutable.asStateFlow()
+    val activity = AgentActivityController(operations, scope, mutable) { item ->
+        submit(item.text, emptyList(), retry = item)
+    }
 
     private val timeline = AgentTimeline()
     private var turn: AgentTurnTarget? = null
@@ -256,7 +261,9 @@ class AgentController(
         reattach = scope.launch { readAgain(owner, chat) }
     }
 
-    fun send(text: String, images: List<PromptImage> = emptyList()) {
+    fun send(text: String, images: List<PromptImage> = emptyList()) = submit(text, images, retry = null)
+
+    private fun submit(text: String, images: List<PromptImage>, retry: AgentQueued?) {
         val chat = mutable.value.chat ?: return
         // A message must not overtake a switch of the model it should run on.
         if (chat.sending || chat.configuring || (text.isBlank() && images.isEmpty())) return
@@ -271,27 +278,41 @@ class AgentController(
             return
         }
         val owner = generation
+        fun currentRetry() = owner == generation && (retry == null ||
+            mutable.value.chat?.timeline?.queue?.any { it === retry } == true)
+        fun rememberRetry(item: AgentQueued) = updateChat(owner) {
+            it.copy(activity = it.activity.copy(resent = it.activity.resent + item.ref))
+        }
         updateChat(owner) { it.copy(sending = true) }
         mutable.update { it.copy(notice = null) }
         scope.launch {
             try {
                 // An ended session is picked up again first; the person asked for this message now.
                 val key = if (ended) resumeEnded(owner, chat) else chat.key
-                if (key == null || owner != generation) return@launch
+                if (key == null || !currentRetry()) return@launch
                 val current = mutable.value.chat ?: return@launch
-                val receipt = operations.submit(key, text, newId(), current.placement, images)
-                if (owner != generation) return@launch
+                if (current.connection != AgentConnection.Connected || current.key != key) return@launch
+                val placement = if (retry?.steer == true && current.timeline.running && !current.backendId.startsWith("acp:")) {
+                    AgentPlacement.STEER
+                } else current.placement
+                val receipt = operations.submit(key, text, newId(), placement, images)
+                if (!currentRetry()) return@launch
                 if (receipt.accepted) {
-                    updateChat(owner) { it.copy(acceptedCount = it.acceptedCount + 1) }
+                    // A retry came from the queue. It must never clear a new composer draft.
+                    if (retry != null) rememberRetry(retry)
+                    else updateChat(owner) { it.copy(acceptedCount = it.acceptedCount + 1) }
                 } else {
                     notice(AgentNotice.Failed(receipt.reason.orEmpty()))
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: DshRemoteException) {
-                if (owner == generation) notice(AgentNotice.Failed(error.message))
+                if (currentRetry()) notice(AgentNotice.Failed(error.message))
             } catch (_: Exception) {
-                if (owner == generation) notice(AgentNotice.SubmitUnsure)
+                if (currentRetry()) {
+                    if (retry != null) rememberRetry(retry)
+                    notice(AgentNotice.SubmitUnsure)
+                }
             } finally {
                 updateChat(owner) { it.copy(sending = false) }
             }
@@ -529,19 +550,21 @@ class AgentController(
         buffered = null
         timeline.reset()
         timeline.apply(attachment.events)
+        timeline.cost(session.cost)
+        val snapshot = timeline.snapshot()
         turn = session.turn
         updateChat(owner) {
             it.copy(
                 sessionId = session.sessionId.ifEmpty { it.sessionId },
                 key = session.key,
                 instanceId = session.instanceId,
-                title = timeline.snapshot().title ?: session.title ?: it.title,
+                title = snapshot.title ?: session.title ?: it.title,
                 connection = AgentConnection.Connected,
                 capabilities = attachment.capabilities,
                 answering = emptySet(),
                 stopping = false,
                 configuring = false,
-                timeline = timeline.snapshot(),
+                timeline = snapshot,
             )
         }
         early.forEach(::receive)
@@ -623,13 +646,18 @@ class AgentController(
         val owner = generation
         when (push) {
             is AgentPush.Events -> {
-                if (push.key != chat.key) return
+                if (push.key != chat.key || chat.connection != AgentConnection.Connected) return
                 if (push.reset) timeline.reset()
                 timeline.apply(push.events)
+                timeline.cost(AgentSessionCost.fromJson(push.cost))
+                val reset = push.reset || push.events.any { it.text("parentCallId") == null && it.text("type") == "session.reset" }
                 val target = turnTarget(push.turn)
                 if (target != null) {
                     turn = target
-                } else if (push.events.any { it.text("type") == "turn.start" || it.text("type") == "turn.end" }) {
+                } else if (reset || push.events.any {
+                        it.text("parentCallId") == null && (it.text("type") == "turn.start" || it.text("type") == "turn.end")
+                    }
+                ) {
                     // A stale target would make the Host ignore the stop without saying so.
                     turn = null
                 }
@@ -641,7 +669,8 @@ class AgentController(
                     it.copy(
                         timeline = snapshot,
                         title = snapshot.title ?: it.title,
-                        answering = it.answering intersect open,
+                        answering = if (reset) emptySet() else it.answering intersect open,
+                        activity = if (reset) AgentActivityState() else it.activity,
                     )
                 }
             }
@@ -699,6 +728,6 @@ class AgentController(
 
     private fun updateChat(owner: Int, change: (AgentChat) -> AgentChat) {
         if (owner != generation) return
-        mutable.update { state -> state.chat?.let { state.copy(chat = change(it)) } ?: state }
+        mutable.update { state -> state.chat?.let { state.copy(chat = change(it).reconcileActivity(it)) } ?: state }
     }
 }

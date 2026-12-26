@@ -79,6 +79,7 @@ data class AgentControlActions(
 data class AgentScreenActions(
     /** No default: a route that forgets to wire it must not compile. */
     val controls: AgentControlActions,
+    val activity: AgentActivityController,
     val onBack: () -> Unit = {},
     val onRefresh: () -> Unit = {},
     val onNew: (backendId: String) -> Unit = {},
@@ -349,9 +350,13 @@ private fun ChatPage(chat: AgentChat, strings: L10n, actions: AgentScreenActions
 
     Column(Modifier.fillMaxSize()) {
         ConnectionBanner(chat.connection, strings, actions.onReconnect)
+        AgentActivityBar(chat, strings, actions.activity)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             val labels = remember(strings) { buildChatTimelineLabels(strings) }
-            ChatTimeline(chat.timeline.items, labels, Modifier.fillMaxSize())
+            ChatTimeline(
+                chat.timeline.items, labels, Modifier.fillMaxSize(),
+                onTool = { openAgentTool(chat, it, actions.activity) },
+            )
         }
         Requests(chat, strings, actions)
         if (attachFailed) {

@@ -1,0 +1,247 @@
+package io.github.kouzakiumi.dsh_pocket.agent
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
+import io.github.kouzakiumi.dsh_pocket.core.design.DshConfirmDialog
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGroup
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGutter
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import kotlinx.coroutines.CancellationException
+
+internal object AgentActivityTags {
+    const val Tasks = "agent-tasks"
+    const val Lanes = "agent-lanes"
+    const val Usage = "agent-usage"
+    const val Queue = "agent-queue"
+    const val Panel = "agent-activity"
+    const val Confirm = "agent-activity-confirm"
+    const val Back = "agent-activity-back"
+    const val Earlier = "agent-lane-earlier"
+    const val Retry = "agent-activity-retry"
+    const val Compact = "agent-compact"
+    const val Expand = "agent-usage-expand"
+    const val OutputText = "agent-output-text"
+    fun output(id: String) = "agent-output-$id"
+    fun stopTask(id: String) = "agent-stop-task-$id"
+    fun lane(id: String) = "agent-lane-$id"
+    fun stopLane(id: String) = "agent-stop-lane-$id"
+    fun resend(id: String) = "agent-resend-$id"
+}
+
+@Composable
+internal fun AgentActivityBar(chat: AgentChat, strings: L10n, actions: AgentActivityController) {
+    if (chat.connection != AgentConnection.Connected) return
+    val log = chat.timeline
+    val usage = log.usage
+    val caps = chat.capabilities
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
+        if (log.queue.isNotEmpty()) {
+            val dropped = log.queue.any { it.dropped && it.ref !in chat.activity.resent }
+            TextButton({ actions.open(chat, AgentPanel.Queue) }, Modifier.testTag(AgentActivityTags.Queue)) {
+                val label = if (dropped) strings.agentControlQueuedDropped else strings.agentQueued
+                Text("$label · ${log.queue.size}", color = if (dropped) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+            }
+        }
+        if (log.tasks.isNotEmpty() || caps.tasks) {
+            val running = log.tasks.count { it.live }
+            TextButton({ actions.open(chat, AgentPanel.Tasks) }, Modifier.testTag(AgentActivityTags.Tasks)) {
+                Text(if (running > 0) strings.agentControlTasksRunning(running.toLong()) else strings.agentControlTasks)
+            }
+        }
+        if (log.lanes.isNotEmpty() || caps.subagents || caps.subagentHistory) {
+            TextButton({ actions.open(chat, AgentPanel.Lanes) }, Modifier.testTag(AgentActivityTags.Lanes)) {
+                Text(if (log.lanes.isEmpty()) strings.agentCmdAgents else strings.botsSubagentCount(log.lanes.size.toLong()))
+            }
+        }
+        if (caps.context || caps.compact || usage.used != null || usage.cost != null || usage.limits.isNotEmpty() ||
+            usage.last != null || usage.compacting
+        ) {
+            TextButton({ actions.open(chat, AgentPanel.Usage) }, Modifier.testTag(AgentActivityTags.Usage)) {
+                val limit = usage.limits.maxByOrNull { it.utilization }
+                val percent = agentContextFraction(usage.used, usage.max)
+                when {
+                    usage.compacting || chat.activity.compacting -> Text(strings.agentControlCompacting)
+                    limit != null && limit.utilization >= 0.8 -> Text(
+                        strings.agentControlLimitUsed(agentWindowName(strings, limit.name), agentPercent(limit.utilization)),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    percent != null -> Text("${strings.activityUsage} · ${agentPercent(percent)}")
+                    else -> Text(strings.activityUsage)
+                }
+            }
+        }
+    }
+    val panel = chat.activity.panel ?: return
+    key(chat.activity.visit) { ActivitySheet(chat, panel, strings, actions) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ActivitySheet(chat: AgentChat, panel: AgentPanel, strings: L10n, actions: AgentActivityController) {
+    val title = when (panel) {
+        AgentPanel.Tasks -> strings.agentControlTasks
+        AgentPanel.Lanes -> strings.agentCmdAgents
+        AgentPanel.Usage -> strings.activityUsage
+        AgentPanel.Queue -> strings.agentQueued
+        is AgentPanel.Output -> strings.featuresJobOutput
+        is AgentPanel.Lane -> strings.agentLaneTitle
+    }
+    DshBottomSheet(
+        title = title,
+        showDragHandle = false,
+        closeContentDescription = strings.commonClose,
+        modifier = Modifier.testTag(AgentActivityTags.Panel),
+        onDismissRequest = { actions.open(chat, null) },
+    ) {
+        val failure = chat.activity.failed
+        if (failure != null) {
+            Text(
+                if (failure is AgentAction.Compact) strings.chatCommandCompactionFailed else strings.stateChatStopFailed,
+                modifier = Modifier.padding(horizontal = DshSheetGutter),
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        when (panel) {
+            AgentPanel.Tasks -> AgentTasks(chat, strings, actions)
+            AgentPanel.Lanes -> AgentLanes(chat, strings, actions)
+            AgentPanel.Usage -> AgentUsagePanel(chat, strings, actions)
+            AgentPanel.Queue -> QueuedInputs(chat, strings, actions)
+            is AgentPanel.Output -> chat.timeline.tasks.firstOrNull { it.ref === panel.ref }?.let {
+                AgentOutput(chat, it, strings, actions)
+            }
+            is AgentPanel.Lane -> chat.timeline.lanes.firstOrNull { it.ref === panel.ref }?.let {
+                AgentLanePanel(chat, it, strings, actions)
+            }
+        }
+    }
+    val action = chat.activity.confirmation ?: return
+    val compact = action is AgentAction.Compact
+    DshConfirmDialog(
+        title = when (action) {
+            is AgentAction.Compact -> strings.agentControlCompactTitle
+            is AgentAction.StopTask -> strings.featuresJobStopTitle
+            is AgentAction.StopLane -> "${strings.commonStop} · ${strings.agentLaneTitle}"
+        },
+        message = when (action) {
+            is AgentAction.Compact -> strings.agentControlCompactBody
+            is AgentAction.StopTask -> action.name
+            is AgentAction.StopLane -> action.name
+        }.take(600),
+        confirmLabel = if (compact) strings.agentControlCompactConfirm else strings.commonStop,
+        dismissLabel = strings.commonCancel,
+        destructive = true,
+        modifier = Modifier.testTag(AgentActivityTags.Confirm),
+        onConfirm = { actions.confirm(chat) },
+        onDismiss = { actions.decline(chat) },
+    )
+}
+
+@Composable
+internal fun AgentPanelBack(title: String, strings: L10n, onBack: () -> Unit, action: @Composable () -> Unit = {}) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TextButton(onBack, Modifier.testTag(AgentActivityTags.Back)) { Text(strings.commonBack) }
+        Text(
+            title,
+            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+            style = MaterialTheme.typography.titleSmall,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        action()
+    }
+}
+
+@Composable
+internal fun AgentReadError(message: String, strings: L10n, retry: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = DshSheetGutter),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(message, Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
+        TextButton(retry, Modifier.testTag(AgentActivityTags.Retry)) { Text(strings.commonRetry) }
+    }
+}
+
+/** The caller keys this composition by visit and resource. Leaving cancels its sole read. */
+@Composable
+internal fun <T : Any> AgentRead(
+    strings: L10n,
+    message: String,
+    load: suspend () -> T?,
+    content: @Composable (T, () -> Unit) -> Unit,
+) {
+    var attempt by remember { mutableIntStateOf(0) }
+    var loading by remember(attempt) { mutableStateOf(true) }
+    var value by remember(attempt) { mutableStateOf<T?>(null) }
+    LaunchedEffect(attempt) {
+        try {
+            value = load()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            value = null
+        }
+        loading = false
+    }
+    val result = value
+    when {
+        loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
+        result == null -> AgentReadError(message, strings) { attempt++ }
+        else -> content(result) { attempt++ }
+    }
+}
+
+@Composable
+private fun QueuedInputs(chat: AgentChat, strings: L10n, actions: AgentActivityController) {
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(chat.timeline.queue, key = { it.id }) { item ->
+            val resend = item.dropped && item.ref !in chat.activity.resent
+            val label = when {
+                resend -> strings.agentControlQueuedDropped
+                item.steer -> strings.chatSteerNextStep
+                else -> strings.chatQueuedAfterTurn
+            }
+            DshSheetGroup(title = label) {
+                Column(Modifier.padding(12.dp)) {
+                    Text(item.text, style = MaterialTheme.typography.bodyMedium)
+                    if (resend && item.text.isNotBlank()) {
+                        TextButton(
+                            { actions.retryQueued(chat, item) },
+                            Modifier.testTag(AgentActivityTags.resend(item.id)),
+                            enabled = !chat.sending && !chat.configuring && chat.takesInputNow,
+                        ) { Text(strings.agentControlResend) }
+                    }
+                }
+            }
+        }
+    }
+}

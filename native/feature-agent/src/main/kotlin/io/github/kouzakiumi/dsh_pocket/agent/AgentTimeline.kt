@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionCost
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NoticeChatItem
@@ -49,15 +50,20 @@ data class AgentTimelineSnapshot(
     val questions: List<AgentQuestionRequest> = emptyList(),
     val title: String? = null,
     val running: Boolean = false,
+    val tasks: List<AgentTask> = emptyList(),
+    val lanes: List<AgentLane> = emptyList(),
+    val usage: AgentUsage = AgentUsage(),
+    val queue: List<AgentQueued> = emptyList(),
 )
 
 private const val TOOL_OUTPUT_TAIL = 4096
 
 /**
- * Folds agent channel events into chat rows, after Dart `AgentTranscript`. Subagent lanes,
- * plans, tasks, goals and usage are not shown; their events are skipped. Not thread safe.
+ * Folds agent events into chat rows and session activity, after Dart `AgentTranscript`.
+ * A lane has its own rows. Lifecycle events and routing belong to the root alone.
  */
-class AgentTimeline {
+class AgentTimeline(private val lane: Boolean = false) {
+    private var activity = if (lane) null else AgentActivityLog()
     private val rows = LinkedHashMap<String, ChatItem>()
     private val permissions = LinkedHashMap<String, AgentPermissionRequest>()
     private val permissionCalls = HashMap<String, String>()
@@ -67,6 +73,7 @@ class AgentTimeline {
     private var cursor = 0
 
     fun reset() {
+        if (!lane) activity = AgentActivityLog()
         rows.clear()
         permissions.clear()
         permissionCalls.clear()
@@ -78,18 +85,30 @@ class AgentTimeline {
 
     fun apply(events: List<JsonObject>) = events.forEach { applyOne(it) }
 
+    internal fun cost(report: AgentSessionCost?) {
+        activity?.cost(report)
+    }
+
     fun snapshot() = AgentTimelineSnapshot(
         items = rows.values.toList(),
         permissions = permissions.values.toList(),
         questions = questions.values.toList(),
         title = title,
         running = status == "running" || status == "requires-action",
+        tasks = activity?.tasks.orEmpty(),
+        lanes = activity?.lanes.orEmpty(),
+        usage = activity?.usage ?: AgentUsage(),
+        queue = activity?.queue.orEmpty(),
     )
 
-    private fun applyOne(event: JsonObject) {
+    internal fun applyOne(event: JsonObject) {
         val type = event.text("type") ?: return
-        // A subagent's own output belongs to its lane, not to the main conversation.
-        if (!type.startsWith("subagent.") && event.text("parentCallId") != null) return
+        val parent = event.text("parentCallId")
+        if (!lane && !type.startsWith("subagent.") && parent != null) {
+            activity?.child(parent, event)
+            return
+        }
+        activity?.apply(type, event)
         when (type) {
             "session.ready" -> event.text("title")?.takeIf { it.isNotEmpty() }?.let { title = it }
             "session.title" -> title = event.text("title")

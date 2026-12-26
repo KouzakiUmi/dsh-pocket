@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -87,6 +88,10 @@ fun AgentRoute(
     val controller = model.bind(carrier, strings.locale.tag)
     key(controller) {
         val state by controller.state.collectAsStateWithLifecycle()
+        LifecycleStartEffect(controller) {
+            controller.activity.foreground(true)
+            onStopOrDispose { controller.activity.foreground(false) }
+        }
         LaunchedEffect(controller) {
             model.entry.enter(controller, initialSessionKey, onInitialSessionHandled)
         }
@@ -103,8 +108,9 @@ fun AgentRoute(
     }
 }
 
-private fun AgentController.actions(onBack: () -> Unit) = AgentScreenActions(
+internal fun AgentController.actions(onBack: () -> Unit) = AgentScreenActions(
     controls = this.controlActions(),
+    activity = this.activity,
     onBack = onBack,
     onRefresh = this::refresh,
     onNew = this::startNew,
