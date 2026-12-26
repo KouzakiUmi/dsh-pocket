@@ -33,6 +33,7 @@ dependencies {
     androidTestImplementation(libs.junit)
     androidTestImplementation(libs.mockwebserver)
     androidTestImplementation(libs.androidx.runner)
+    androidTestImplementation(libs.androidx.uiautomator)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.compose.test)
 }

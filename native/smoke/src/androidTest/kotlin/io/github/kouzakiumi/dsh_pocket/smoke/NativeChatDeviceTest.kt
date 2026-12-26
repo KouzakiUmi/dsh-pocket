@@ -11,7 +11,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.SystemClock
 import android.service.notification.StatusBarNotification
-import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
@@ -21,6 +20,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import io.github.kouzakiumi.dsh_pocket.shell.NativeMainActivity
 import io.github.kouzakiumi.dsh_pocket.shell.NativeShellBackgroundService
@@ -322,27 +324,27 @@ class NativeChatDeviceTest {
         // Sending our own PendingIntent from HOME is subject to background launch restrictions.
         // Let System UI send it. Match the actual localized text, not the ongoing service title.
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val automation = instrumentation.uiAutomation
+        val device = UiDevice.getInstance(instrumentation)
         val delivered = LinkedBlockingQueue<Intent>()
         val listener = Consumer<Intent> { delivered.add(it) }
         val text = checkNotNull(note.notification.extras.getCharSequence(Notification.EXTRA_TEXT)).toString()
         instrumentation.runOnMainSync { activity.addOnNewIntentListener(listener) }
         try {
-            assertTrue(automation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS))
-            pollUntil(message = "notification not clickable in the shade") {
-                val root = automation.rootInActiveWindow ?: return@pollUntil false
-                val label = root.findAccessibilityNodeInfosByText(text)
-                    .firstOrNull { it.isVisibleToUser && it.text?.toString() == text } ?: return@pollUntil false
-                val row = generateSequence(label) { it.parent }.firstOrNull { it.isClickable }
-                row?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+            // The shade can occupy a separate window and its text need not expose a clickable
+            // accessibility parent. Tap the visible body with a real touch through System UI.
+            assertTrue("could not open notification shade", device.openNotification())
+            val body = checkNotNull(device.wait(Until.findObject(By.text(text)), 10_000L)) {
+                "Notification body missing from shade (channel=${note.notification.channelId}, " +
+                    "foreground=${device.currentPackageName})"
             }
+            body.click()
             pollUntil(message = "notification tap did not resume the same Activity") {
                 stageOf(activity) == Stage.RESUMED
             }
         } finally {
             instrumentation.runOnMainSync { activity.removeOnNewIntentListener(listener) }
             if (stageOf(activity) == Stage.STOPPED) {
-                automation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                device.pressBack()
             }
         }
         assertSame(activity, compose.activity)
