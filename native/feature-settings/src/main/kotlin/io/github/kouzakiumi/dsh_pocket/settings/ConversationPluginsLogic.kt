@@ -44,6 +44,7 @@ internal data class ConversationPlugins(
     val pages: List<ConversationWebPage> = emptyList(),
     val actions: List<PluginActionSpec> = emptyList(),
     val pluginPanels: List<ConversationPanelEntry> = emptyList(),
+    val webSlots: JsonObject? = null,
 ) {
     val web get() = sources.isNotEmpty() || pages.isNotEmpty()
     val choices get() = panels.size + if (web) 1 else 0
@@ -156,7 +157,7 @@ internal fun conversationPluginsFrom(
     val tabs = pages(TAB)
     val views = pages(VIEW)
     val visible = if (tabs.isEmpty()) views + pages(MAIN) else tabs + views
-    return declared.copy(sources = sources, pages = visible)
+    return declared.copy(sources = sources, pages = visible, webSlots = slots)
 }
 
 internal data class PanelLine(val label: String, val value: String? = null, val unsupported: Boolean = false)

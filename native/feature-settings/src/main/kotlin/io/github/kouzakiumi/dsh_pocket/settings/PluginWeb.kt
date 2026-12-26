@@ -229,7 +229,7 @@ class PluginWebHost(
     @SuppressLint("SetJavaScriptEnabled")
     internal fun open(
         view: WebView, platform: PluginWebViews, cookies: CookieManager, name: String?, page: PluginPage,
-        session: String?, cordis: Boolean, sidebar: Boolean, current: () -> Boolean,
+        session: String?, cordis: Boolean, sidebar: Boolean, place: PluginWebPlace?, current: () -> Boolean,
         theme: () -> JsonObject, onReady: (Boolean) -> Unit, fail: () -> Unit,
     ) {
         check(current() && (name == null || validPluginName(name)))
@@ -308,6 +308,8 @@ class PluginWebHost(
                     name != null -> "window.__dshAppOpen({pluginItem:[${JsonPrimitive(name)}]});"
                     target != null && !opened -> webSessionTarget(target, cordis)
                     sidebar && !opened -> "window.__dshAppOpen && window.__dshAppOpen({sidebar:true});"
+                    place == PluginWebPlace.Settings && !opened -> "window.__dshAppOpen({settings:'general'});"
+                    place == PluginWebPlace.NewChat && !opened -> "window.__dshAppOpen({newSession:true});"
                     else -> ""
                 }
                 opened = true
@@ -355,9 +357,10 @@ fun SessionWeb(
 }
 
 @Composable
-private fun AuthenticatedWeb(
+internal fun AuthenticatedWeb(
     host: PluginWebHost, views: PluginWebViews, name: String?, session: String?, local: Boolean, strings: L10n,
     current: () -> Boolean, onClose: () -> Unit, cordis: Boolean = false, sidebar: Boolean = false,
+    place: PluginWebPlace? = null,
 ) {
     BackHandler(onBack = onClose)
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
@@ -365,7 +368,7 @@ private fun AuthenticatedWeb(
             TextButton(onClick = onClose) { Text(strings.commonBack) }
             Text(name ?: strings.commonWeb, maxLines = 1)
         }
-        PluginWebFrame(host, views, name, session, local, strings, current, cordis, sidebar)
+        PluginWebFrame(host, views, name, session, local, strings, current, cordis, sidebar, place = place)
     }
 }
 
@@ -374,6 +377,7 @@ internal fun PluginWebFrame(
     host: PluginWebHost, views: PluginWebViews, name: String?, session: String?, local: Boolean, strings: L10n,
     current: () -> Boolean, cordis: Boolean = false, sidebar: Boolean = false,
     island: PluginIsland? = null, onIslandFailure: (() -> Unit)? = null,
+    place: PluginWebPlace? = null,
 ) {
     val context = LocalContext.current
     var retry by remember { mutableIntStateOf(0) }
@@ -383,7 +387,7 @@ internal fun PluginWebFrame(
     val theme by rememberUpdatedState(remember(colors, dark) { islandTheme(colors, dark) })
     val owner by rememberUpdatedState(current)
     Column(Modifier.fillMaxSize()) {
-        key(host, name, session, cordis, sidebar, island, retry) {
+        key(host, name, session, cordis, sidebar, island, place, retry) {
             var failed by remember { mutableStateOf(false) }
             var visible by remember { mutableStateOf(island == null) }
             var ready by remember { mutableStateOf<WebView?>(null) }
@@ -428,7 +432,7 @@ internal fun PluginWebFrame(
                             return true
                         }
                     }
-                    host.open(view, views, isolated, name, page, session, cordis, sidebar,
+                    host.open(view, views, isolated, name, page, session, cordis, sidebar, place,
                         { live.get() && owner() && !failed }, { theme }, { visible = it }) { failed = true }
                     awaitCancellation()
                 } catch (cancel: CancellationException) {

@@ -8,6 +8,33 @@ import org.junit.Test
 class PluginExtensionsTest {
     private fun json(raw: String) = Json.parseToJsonElement(raw).jsonObject
 
+    @Test fun surfacePreferencesShareFlutterKeysAndPreserveOtherHosts() {
+        val raw = """{"ssh:1|tools":["future"],"ssh:2|tools":["message.actions"]}"""
+        val changed = updatePluginSurface(raw, "ssh:1", "tools", "composer.actions", false)
+        assertEquals(setOf("tools"), hiddenConversationPanels(changed, "ssh:1", "composer.actions"))
+        assertEquals(setOf("tools"), hiddenConversationPanels(changed, "ssh:2", "message.actions"))
+        assertEquals(json(raw), json(updatePluginSurface(changed, "ssh:1", "tools", "composer.actions", true)))
+        assertTrue(runCatching { updatePluginSurface("bad", "ssh:1", "tools", "panels", true) }.isFailure)
+    }
+
+    @Test fun pluginDetailListsOnlyWebPlacesThatStillNeedSeparateNavigation() {
+        val slots = json("""{
+          "conversation.input.dock":[{"package":"tools"}],
+          "conversation.input.extra":[{"package":"tools"}],
+          "plugins.detail.section":[{"package":"tools"}],
+          "sidebar.right.pane.tab":[{"package":"tools"}],
+          "conversation.chat.extra":[{"package":"other"}],
+          "settings.item":[{"package":"tools","official":true}],
+          "shell.overlay":[{"package":"tools"}],
+          "deliverables.images":[{"package":"tools"}]
+        }""")
+        assertEquals(listOf(PluginWebPlace.Composer, PluginWebPlace.Overlay, PluginWebPlace.Files),
+            slots.pluginWebPlaces("tools"))
+        assertEquals(listOf(PluginWebPlace.Messages), slots.pluginWebPlaces("other"))
+        assertTrue(PluginWebPlace.Messages.scoped)
+        assertFalse(PluginWebPlace.Sidebar.scoped)
+    }
+
     @Test fun declarationsRequireEnabledBundlesAndSurfaceSpecificConsent() {
         val bundles = listOf(PluginBundle("tools", enabled = true, installed = true))
         val native = json("""{"v":1,"plugins":[
