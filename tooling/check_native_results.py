@@ -22,6 +22,8 @@ SUITES = {
             "BackgroundWorkPolicyTest", "NetworkAccessRunTest", "ChatNotificationPolicyTest", "NativeShareRulesTest",
         ),
         "core-design": ("ThemePackParserTest", "PaletteAndFontsTest"),
+        "core-noise": ("NoiseIkTest",),
+        "core-qr": ("QrInputTest",),
         "feature-chat": ("ChatMarkdownParserTest", "ChatComposerModelTest", "ChatRequestStateTest", "ChatTimelineModelTest", "ChatScreenStateTest", "ChatHomeShellModelTest", "ChatModelSheetLogicTest", "ChatImageRulesTest"),
         "feature-hive": ("HiveCanvasLayoutTest", "HiveRoomModelTest", "HiveWatchClientTest", "HiveSeatControlsTest", "HiveSeatClientTest"),
         "feature-shell": (

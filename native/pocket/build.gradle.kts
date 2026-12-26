@@ -107,6 +107,7 @@ dependencies {
     implementation(project(":feature-shell"))
     implementation(project(":core-platform"))
     implementation(project(":core-protocol"))
+    implementation(project(":core-qr"))
     implementation("org.tukaani:xz:1.10")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.27.0")
     implementation("com.google.mlkit:text-recognition-chinese:16.0.1")

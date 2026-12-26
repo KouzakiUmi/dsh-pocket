@@ -6,6 +6,8 @@ import android.os.Bundle
 import io.github.kouzakiumi.dsh_pocket.phone.AppVisibility
 import io.github.kouzakiumi.dsh_pocket.phone.PhoneControl
 import io.github.kouzakiumi.dsh_pocket.phone.background.BackgroundControl
+import io.github.kouzakiumi.dsh_pocket.mlkit.MlKitRuntime
+import io.github.kouzakiumi.dsh_pocket.qr.QrRuntime
 import io.github.kouzakiumi.dsh_pocket.runtime.AndroidBackgroundProtection
 import io.github.kouzakiumi.dsh_pocket.runtime.LaunchStart
 import io.github.kouzakiumi.dsh_pocket.shell.ManagedEngineHost
@@ -20,6 +22,7 @@ class PocketApplication : Application(), StandaloneChatHost {
     override fun onCreate() {
         super.onCreate()
         AppVisibility.register(this)
+        QrRuntime.install(MlKitRuntime::initialize)
     }
 }
 

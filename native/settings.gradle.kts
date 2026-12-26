@@ -28,6 +28,7 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "dsh-pocket-native"
+include(":core-qr", ":core-noise")
 
 include(":core-protocol", ":core-platform", ":core-design", ":feature-chat", ":feature-hive", ":feature-settings", ":feature-terminal", ":feature-agent", ":feature-shell", ":smoke")
 
