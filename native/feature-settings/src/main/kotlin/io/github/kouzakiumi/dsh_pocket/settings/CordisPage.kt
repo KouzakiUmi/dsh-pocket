@@ -29,127 +29,135 @@ fun CordisPage(
     host: PluginWebHost?, local: Boolean, relay: Boolean, refreshKey: Long = 0L,
 ) {
     key(PresetOwnerKey(carrier), sessionId, host, local, relay) {
-        val owner by rememberUpdatedState(current)
-        val source = remember { PresetHost(carrier) { owner() } }
-        DisposableEffect(source) { onDispose { source.retire() } }
-        if (!source.live()) {
-            LaunchedEffect(source) { onBack() }
-            return@key
-        }
-        val client = remember { CordisClient(source, relay) }
-        val scope = rememberCoroutineScope()
-        var rows by remember { mutableStateOf(emptyList<CordisPlugin>()) }
-        var loading by remember { mutableStateOf(false) }
-        var failed by remember { mutableStateOf(false) }
-        var selection by remember { mutableStateOf<CordisVisit?>(null) }
-        var web by remember { mutableStateOf<CordisVisit?>(null) }
-        var busy by remember { mutableStateOf<CordisAction?>(null) }
-        var notice by remember { mutableStateOf<String?>(null) }
-        val revision by rememberUpdatedState(refreshKey)
-        var readRevision by remember { mutableLongStateOf(refreshKey) }
+        CordisPageBody(carrier, sessionId, strings, onBack, current, host, local, relay, refreshKey)
+    }
+}
 
-        fun refresh() {
-            if (!source.live() || loading || busy != null || !client.supported || web != null) return
-            loading = true
-            readRevision = revision
-            scope.launch {
-                try {
-                    val inventory = client.inventory()
-                    rows = inventory
-                    failed = false
-                    if (selection != null && inventory.none { it.id == selection?.id }) {
-                        selection = null
-                        notice = strings.catalogCordisPluginGone
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    if (source.live()) failed = true
-                } finally {
-                    loading = false
+@Composable
+private fun CordisPageBody(
+    carrier: DshCarrier, sessionId: String?, strings: L10n, onBack: () -> Unit, current: () -> Boolean,
+    host: PluginWebHost?, local: Boolean, relay: Boolean, refreshKey: Long,
+) {
+    val owner by rememberUpdatedState(current)
+    val source = remember { PresetHost(carrier) { owner() } }
+    DisposableEffect(source) { onDispose { source.retire() } }
+    if (!source.live()) {
+        LaunchedEffect(source) { onBack() }
+        return
+    }
+    val client = remember { CordisClient(source, relay) }
+    val scope = rememberCoroutineScope()
+    var rows by remember { mutableStateOf(emptyList<CordisPlugin>()) }
+    var loading by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    var selection by remember { mutableStateOf<CordisVisit?>(null) }
+    var web by remember { mutableStateOf<CordisVisit?>(null) }
+    var busy by remember { mutableStateOf<CordisAction?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    val revision by rememberUpdatedState(refreshKey)
+    var readRevision by remember { mutableLongStateOf(refreshKey) }
+
+    fun refresh() {
+        if (!source.live() || loading || busy != null || !client.supported || web != null) return
+        loading = true
+        readRevision = revision
+        scope.launch {
+            try {
+                val inventory = client.inventory()
+                rows = inventory
+                failed = false
+                if (selection != null && inventory.none { it.id == selection?.id }) {
+                    selection = null
+                    notice = strings.catalogCordisPluginGone
                 }
-            }
-        }
-        LifecycleStartEffect(source) {
-            refresh()
-            onStopOrDispose { }
-        }
-        // A change arriving during an inventory read needs one more read once it finishes.
-        LaunchedEffect(refreshKey, busy, loading, web) {
-            if (readRevision != refreshKey) refresh()
-        }
-        val page = web
-        if (page != null) {
-            fun closeWeb() {
-                if (web !== page) return
-                web = null
-                refresh()
-            }
-            BackHandler(onBack = ::closeWeb)
-            SessionWeb(host, page.id.session, local, relay, strings, current = { web === page && source.live() },
-                onClose = ::closeWeb, cordis = true)
-            return@key
-        }
-
-        BackHandler(onBack = onBack)
-        CordisInventory(strings, client.supported, sessionId, rows, loading, failed,
-            if (selection == null) notice else null, onBack, ::refresh) { plugin ->
-            if (selection == null && busy == null && !loading && source.live() && plugin in rows) {
-                notice = null
-                selection = CordisVisit(plugin.id)
-            }
-        }
-        val visit = selection ?: return@key
-        val plugin = rows.singleOrNull { it.id == visit.id } ?: return@key
-        var titles by remember(visit) { mutableStateOf(emptyMap<String, String>()) }
-        LaunchedEffect(visit) {
-            // Session metadata is optional. Keep the plugin usable without it.
-            titles = try {
-                client.titles()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                emptyMap()
+                if (source.live()) failed = true
+            } finally {
+                loading = false
             }
         }
-        fun active() = selection === visit && web == null && !loading && source.live() && plugin in rows
-        key(visit) {
-            CordisSheet(strings, plugin, titles[visit.id.session], client, loading, busy, notice,
-                onDismiss = {
-                    if (selection === visit) {
-                        selection = null
-                        notice = null
-                    }
-                },
-                onWeb = { if (active() && busy == null) web = CordisVisit(visit.id) },
-                onAction = { action ->
-                    if (active() && busy == null) {
-                        busy = action
-                        notice = null
-                        scope.launch {
-                            try {
-                                val changed = client.change(plugin, action, ::active)
-                                if (active()) {
-                                    if (!changed) notice = strings.catalogCordisPluginGone
-                                    else if (action == CordisAction.Remove) {
-                                        selection = null
-                                        notice = strings.catalogCordisRemoved
-                                    }
+    }
+    LifecycleStartEffect(source) {
+        refresh()
+        onStopOrDispose { }
+    }
+    // A change arriving during an inventory read needs one more read once it finishes.
+    LaunchedEffect(refreshKey, busy, loading, web) {
+        if (readRevision != refreshKey) refresh()
+    }
+    val page = web
+    if (page != null) {
+        fun closeWeb() {
+            if (web !== page) return
+            web = null
+            refresh()
+        }
+        BackHandler(onBack = ::closeWeb)
+        SessionWeb(host, page.id.session, local, relay, strings, current = { web === page && source.live() },
+            onClose = ::closeWeb, cordis = true)
+        return
+    }
+
+    BackHandler(onBack = onBack)
+    CordisInventory(strings, client.supported, sessionId, rows, loading, failed,
+        if (selection == null) notice else null, onBack, ::refresh) { plugin ->
+        if (selection == null && busy == null && !loading && source.live() && plugin in rows) {
+            notice = null
+            selection = CordisVisit(plugin.id)
+        }
+    }
+    val visit = selection ?: return
+    val plugin = rows.singleOrNull { it.id == visit.id } ?: return
+    var titles by remember(visit) { mutableStateOf(emptyMap<String, String>()) }
+    LaunchedEffect(visit) {
+        // Session metadata is optional. Keep the plugin usable without it.
+        titles = try {
+            client.titles()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+    fun active() = selection === visit && web == null && !loading && source.live() && plugin in rows
+    key(visit) {
+        CordisSheet(strings, plugin, titles[visit.id.session], client, loading, busy, notice,
+            onDismiss = {
+                if (selection === visit) {
+                    selection = null
+                    notice = null
+                }
+            },
+            onWeb = { if (active() && busy == null) web = CordisVisit(visit.id) },
+            onAction = { action ->
+                if (active() && busy == null) {
+                    busy = action
+                    notice = null
+                    scope.launch {
+                        try {
+                            val changed = client.change(plugin, action, ::active)
+                            if (active()) {
+                                if (!changed) notice = strings.catalogCordisPluginGone
+                                else if (action == CordisAction.Remove) {
+                                    selection = null
+                                    notice = strings.catalogCordisRemoved
                                 }
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (_: Exception) {
-                                if (active()) notice = if (action == CordisAction.Stop) strings.catalogCordisStopFailed
-                                    else strings.catalogCordisRemoveFailed
-                            } finally {
-                                busy = null
-                                refresh()
                             }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            if (active()) notice = if (action == CordisAction.Stop) strings.catalogCordisStopFailed
+                                else strings.catalogCordisRemoveFailed
+                        } finally {
+                            busy = null
+                            refresh()
                         }
                     }
-                },
-            )
-        }
+                }
+            },
+        )
     }
 }
 

@@ -74,131 +74,143 @@ fun AgentTeamPage(
     workOnly: Boolean = true,
 ) {
     key(TeamConnection(carrier), sessionId, workOnly) {
-        val scope = rememberCoroutineScope()
-        val isCurrent by rememberUpdatedState(current)
-        var live by remember { mutableStateOf(true) }
-        DisposableEffect(Unit) { onDispose { live = false } }
-        fun active() = live && isCurrent()
-        var ticket by remember { mutableIntStateOf(0) }
-        var board by remember { mutableStateOf<TeamBoard?>(null, referentialEqualityPolicy()) }
-        var loading by remember { mutableStateOf(sessionId.isNotBlank()) }
-        var failed by remember { mutableStateOf(false) }
-        var switching by remember { mutableStateOf(false) }
-        var notice by remember { mutableStateOf<String?>(null) }
-        var tab by remember { mutableStateOf(TeamTab.Members) }
-        var member by remember { mutableStateOf<TeamMember?>(null) }
-        fun refresh() {
-            if (!active() || loading || switching || sessionId.isBlank()) return
-            loading = true
-            ticket++
+        AgentTeamPageBody(carrier, sessionId, strings, onBack, current, workOnly)
+    }
+}
+
+@Composable
+private fun AgentTeamPageBody(
+    carrier: DshCarrier,
+    sessionId: String,
+    strings: L10n,
+    onBack: () -> Unit,
+    current: () -> Boolean,
+    workOnly: Boolean,
+) {
+    val scope = rememberCoroutineScope()
+    val isCurrent by rememberUpdatedState(current)
+    var live by remember { mutableStateOf(true) }
+    DisposableEffect(Unit) { onDispose { live = false } }
+    fun active() = live && isCurrent()
+    var ticket by remember { mutableIntStateOf(0) }
+    var board by remember { mutableStateOf<TeamBoard?>(null, referentialEqualityPolicy()) }
+    var loading by remember { mutableStateOf(sessionId.isNotBlank()) }
+    var failed by remember { mutableStateOf(false) }
+    var switching by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var tab by remember { mutableStateOf(TeamTab.Members) }
+    var member by remember { mutableStateOf<TeamMember?>(null) }
+    fun refresh() {
+        if (!active() || loading || switching || sessionId.isBlank()) return
+        loading = true
+        ticket++
+    }
+    LaunchedEffect(ticket) {
+        if (!active() || sessionId.isBlank()) return@LaunchedEffect
+        try {
+            val result = readTeam(carrier, sessionId)
+            if (active()) {
+                board = result
+                failed = false
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            if (active()) failed = true
+        } finally {
+            if (active()) loading = false
         }
-        LaunchedEffect(ticket) {
-            if (!active() || sessionId.isBlank()) return@LaunchedEffect
+    }
+    fun toggle(shown: TeamBoard) {
+        val enabled = shown.enabled ?: return
+        if (!active() || board !== shown || workOnly || switching || loading || failed) return
+        switching = true
+        notice = null
+        scope.launch {
             try {
-                val result = readTeam(carrier, sessionId)
-                if (active()) {
-                    board = result
-                    failed = false
-                }
+                if (!active() || board !== shown) return@launch
+                val applied = setTeamMode(carrier, sessionId, !enabled)
+                if (!active()) return@launch
+                if (applied) {
+                    if (enabled) notice = strings.botsTeamModeOffDone
+                    loading = true
+                    ticket++
+                } else notice = strings.botsTeamModeUnsupported
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                if (active()) failed = true
+                if (active()) notice = strings.botsTeamModeFailed
             } finally {
-                if (active()) loading = false
+                switching = false
             }
         }
-        fun toggle(shown: TeamBoard) {
-            val enabled = shown.enabled ?: return
-            if (!active() || board !== shown || workOnly || switching || loading || failed) return
-            switching = true
-            notice = null
-            scope.launch {
-                try {
-                    if (!active() || board !== shown) return@launch
-                    val applied = setTeamMode(carrier, sessionId, !enabled)
-                    if (!active()) return@launch
-                    if (applied) {
-                        if (enabled) notice = strings.botsTeamModeOffDone
-                        loading = true
-                        ticket++
-                    } else notice = strings.botsTeamModeUnsupported
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (_: Exception) {
-                    if (active()) notice = strings.botsTeamModeFailed
-                } finally {
-                    switching = false
+    }
+    val owner = board
+    val child = member
+    if (child != null && owner != null) {
+        ChildPreview(carrier, owner.lead, child, strings, load = { readTeamMember(carrier, owner, child) },
+            onBack = { member = null },
+            current = { active() && board === owner && member === child })
+        return
+    }
+    BackHandler { if (active()) onBack() }
+    Column(Modifier.fillMaxSize().safeDrawingPadding().testTag("agent-team")) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton({ if (active()) onBack() }) { Icon(DshIcons.ArrowBack, strings.commonBack) }
+            Text(strings.botsAgentTeam, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            TextButton(::refresh, enabled = !loading && !switching) { Text(strings.pluginsRefresh) }
+        }
+        if (loading || switching) LinearProgressIndicator(Modifier.fillMaxWidth())
+        notice?.let { Text(it, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium) }
+        val shown = board
+        when {
+            sessionId.isBlank() -> Text(strings.botsOpenChatFirst, Modifier.padding(16.dp))
+            loading -> Unit
+            failed -> AgentReadError(strings.botsTeamReadFailed, strings, ::refresh)
+            shown == null -> Text(strings.botsNoTeamOnHost, Modifier.padding(16.dp))
+            shown.enabled == false -> {
+                val hint = buildList {
+                    add(strings.botsTeamModeHint)
+                    if (shown.tasks.isNotEmpty() || shown.members.any { !it.lead }) add(strings.botsTeamModeKept)
+                    if (workOnly) add(strings.pickerTeamLocation)
                 }
+                DshSettingsRow(strings.botsTeamModeOff, subtitle = hint.joinToString("\n"))
+                if (!workOnly) DshSettingsRow(strings.botsTeamModeOn, Modifier.testTag("agent-team-enable"),
+                    enabled = !switching, onClick = { toggle(shown) })
             }
-        }
-        val owner = board
-        val child = member
-        if (child != null && owner != null) {
-            ChildPreview(carrier, owner.lead, child, strings, load = { readTeamMember(carrier, owner, child) },
-                onBack = { member = null },
-                current = { active() && board === owner && member === child })
-            return@key
-        }
-        BackHandler { if (active()) onBack() }
-        Column(Modifier.fillMaxSize().safeDrawingPadding().testTag("agent-team")) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton({ if (active()) onBack() }) { Icon(DshIcons.ArrowBack, strings.commonBack) }
-                Text(strings.botsAgentTeam, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                TextButton(::refresh, enabled = !loading && !switching) { Text(strings.pluginsRefresh) }
-            }
-            if (loading || switching) LinearProgressIndicator(Modifier.fillMaxWidth())
-            notice?.let { Text(it, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium) }
-            val shown = board
-            when {
-                sessionId.isBlank() -> Text(strings.botsOpenChatFirst, Modifier.padding(16.dp))
-                loading -> Unit
-                failed -> AgentReadError(strings.botsTeamReadFailed, strings, ::refresh)
-                shown == null -> Text(strings.botsNoTeamOnHost, Modifier.padding(16.dp))
-                shown.enabled == false -> {
-                    val hint = buildList {
-                        add(strings.botsTeamModeHint)
-                        if (shown.tasks.isNotEmpty() || shown.members.any { !it.lead }) add(strings.botsTeamModeKept)
-                        if (workOnly) add(strings.pickerTeamLocation)
+            else -> {
+                val running = shown.members.count { it.running }
+                val completed = shown.tasks.count { it.status == "completed" }
+                val status = if (running > 0) strings.botsMembersWorking(running.toLong()) else strings.botsTeamStandby
+                val totals = listOf(strings.botsMembers + " " + shown.members.size,
+                    strings.botsTasks + " " + shown.tasks.size, strings.commonCompleted + " " + completed)
+                DshSettingsRow(shown.title?.takeIf { it.isNotBlank() } ?: status,
+                    subtitle = (listOfNotNull(status.takeIf { !shown.title.isNullOrBlank() }) + totals).joinToString(" · "))
+                shown.failure?.let { DshSettingsRow(strings.botsTeamRecordUnreadable, subtitle = it, danger = true) }
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                    val labels = listOf(strings.botsMembers, strings.botsTasks, strings.botsMessages)
+                    TeamTab.entries.forEachIndexed { index, choice ->
+                        SegmentedButton(
+                            selected = choice == tab,
+                            onClick = { if (active() && board === shown) tab = choice },
+                            shape = SegmentedButtonDefaults.itemShape(index, labels.size),
+                            modifier = Modifier.testTag("agent-team-" + choice.name),
+                        ) { Text(labels[index], maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     }
-                    DshSettingsRow(strings.botsTeamModeOff, subtitle = hint.joinToString("\n"))
-                    if (!workOnly) DshSettingsRow(strings.botsTeamModeOn, Modifier.testTag("agent-team-enable"),
+                }
+                Column(Modifier.weight(1f)) {
+                    when (tab) {
+                        TeamTab.Members -> TeamRoster(shown, strings) { row ->
+                            if (active() && board === shown && !loading && !switching && member == null &&
+                                tab == TeamTab.Members) member = row
+                        }
+                        TeamTab.Tasks -> TeamTasks(shown.tasks, strings)
+                        TeamTab.Messages -> TeamMessages(carrier, shown, strings) { active() && board === shown }
+                    }
+                }
+                if (!workOnly && shown.enabled == true) {
+                    DshSettingsRow(strings.botsTeamModeTurnOff, Modifier.testTag("agent-team-disable"),
                         enabled = !switching, onClick = { toggle(shown) })
-                }
-                else -> {
-                    val running = shown.members.count { it.running }
-                    val completed = shown.tasks.count { it.status == "completed" }
-                    val status = if (running > 0) strings.botsMembersWorking(running.toLong()) else strings.botsTeamStandby
-                    val totals = listOf(strings.botsMembers + " " + shown.members.size,
-                        strings.botsTasks + " " + shown.tasks.size, strings.commonCompleted + " " + completed)
-                    DshSettingsRow(shown.title?.takeIf { it.isNotBlank() } ?: status,
-                        subtitle = (listOfNotNull(status.takeIf { !shown.title.isNullOrBlank() }) + totals).joinToString(" · "))
-                    shown.failure?.let { DshSettingsRow(strings.botsTeamRecordUnreadable, subtitle = it, danger = true) }
-                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                        val labels = listOf(strings.botsMembers, strings.botsTasks, strings.botsMessages)
-                        TeamTab.entries.forEachIndexed { index, choice ->
-                            SegmentedButton(
-                                selected = choice == tab,
-                                onClick = { if (active() && board === shown) tab = choice },
-                                shape = SegmentedButtonDefaults.itemShape(index, labels.size),
-                                modifier = Modifier.testTag("agent-team-" + choice.name),
-                            ) { Text(labels[index], maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                        }
-                    }
-                    Column(Modifier.weight(1f)) {
-                        when (tab) {
-                            TeamTab.Members -> TeamRoster(shown, strings) { row ->
-                                if (active() && board === shown && !loading && !switching && member == null &&
-                                    tab == TeamTab.Members) member = row
-                            }
-                            TeamTab.Tasks -> TeamTasks(shown.tasks, strings)
-                            TeamTab.Messages -> TeamMessages(carrier, shown, strings) { active() && board === shown }
-                        }
-                    }
-                    if (!workOnly && shown.enabled == true) {
-                        DshSettingsRow(strings.botsTeamModeTurnOff, Modifier.testTag("agent-team-disable"),
-                            enabled = !switching, onClick = { toggle(shown) })
-                    }
                 }
             }
         }
