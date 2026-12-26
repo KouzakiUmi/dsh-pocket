@@ -3,9 +3,7 @@ import 'package:dsh_app/ui/common/capsule_chip.dart';
 import 'package:dsh_app/ui/common/overview_card.dart';
 import 'package:dsh_app/ui/common/search_capsule.dart';
 import 'package:dsh_app/ui/common/segmented_pill.dart';
-import 'package:dsh_app/ui/engine/log_view.dart';
 import 'package:dsh_app/ui/shell/drawer/session_tile.dart';
-import 'package:dsh_app/ui/theme/native_card_theme.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -72,25 +70,5 @@ void main() {
     expect(tester.widget<ChoiceChip>(find.byType(ChoiceChip)).shape, isA<StadiumBorder>());
     expect(query.text, 'keep');
     expect(drawerRowShape(context), isNot(isA<BeveledRectangleBorder>()));
-  });
-
-  testWidgets('native settings font and log corner overrides clear on theme removal', (tester) async {
-    for (final pack in [_pack, null]) {
-      await tester.pumpWidget(_app(pack, const SizedBox()));
-      final context = tester.element(find.byType(Scaffold));
-      final card = nativeCardFields(context, Colors.white);
-      final log = nativeLogStyleFor(context: context, terminal: false);
-      if (pack == null) {
-        expect(card['uiFont'], isNull);
-        expect(log.containsKey('codeShape'), isFalse);
-        expect(log['cornerRadius'], AppShape.md);
-      } else {
-        expect(card['uiFont'], {'family': 'serif'});
-        expect((card['cardStyle'] as Map)['radius'], 6.0);
-        expect(log['codeShape'], 'bevel');
-        expect(log['cornerRadius'], 8.0);
-        expect(nativeLogStyleFor(context: context, terminal: true).containsKey('codeShape'), isFalse);
-      }
-    }
   });
 }

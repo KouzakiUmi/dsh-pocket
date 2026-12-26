@@ -9,15 +9,11 @@ import '../../../desktop/ui/desktop_bits.dart';
 import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../../state/drawer_view_state.dart';
-import '../../../state/hosts_state.dart';
 import '../../../state/session_attention_state.dart';
 import '../../common/capsule_chip.dart';
 import '../../common/edge_fade.dart';
-import '../../common/native_action_panel.dart' show nativeActionsProvider;
-import '../../common/native_panel_host.dart';
 import '../../common/read_list_status.dart';
 import '../../theme/app_icons.dart';
-import '../../theme/native_card_theme.dart';
 import '../../theme/theme.dart';
 
 /// One row of filter capsules, the first one's edge on the drawer's 10 line.
@@ -52,19 +48,6 @@ class DrawerFilterBar extends ConsumerWidget {
       DrawerFilter.unread when unread > 0 => '${f.label} $unread',
       _ => f.label,
     };
-    if (!desktop && ref.watch(nativeActionsProvider)) {
-      final host = ref.watch(activeHostProvider);
-      return _NativeFilters(
-        key: ValueKey(host),
-        selected: filter,
-        labels: DrawerFilter.values.map(label).toList(),
-        onPick: (next) {
-          // A host change can reach the provider before this view is detached.
-          if (ref.read(activeHostProvider) != host || ref.read(drawerFilterProvider) != filter) return;
-          if (next != filter) Feel.unlessFelt(() => ref.read(drawerFilterProvider.notifier).set(next), Haptic.tick);
-        },
-      );
-    }
     final theme = Theme.of(context);
     final spacing = desktop ? desktopGap : gap;
     // On the drawer's glass the chips' opaque canvas would hide their faint
@@ -101,74 +84,6 @@ class DrawerFilterBar extends ConsumerWidget {
               ],
             ],
           ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Reuse the registered horizontal strip. Host and conversation IDs stay in Dart.
-class _NativeFilters extends StatefulWidget {
-  const _NativeFilters({required super.key, required this.selected, required this.labels, required this.onPick});
-
-  final DrawerFilter selected;
-  final List<String> labels;
-  final ValueChanged<DrawerFilter> onPick;
-
-  @override
-  State<_NativeFilters> createState() => _NativeFiltersState();
-}
-
-class _NativeFiltersState extends State<_NativeFilters> {
-  int _revision = 0;
-  int _lastEvent = 0;
-  Map<String, Object> _model = const {};
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final skin = DshThemeStyle.of(context);
-    final size = MediaQuery.textScalerOf(context).scale(13);
-    final height = (size * 1.6 + 10).clamp(32.0, double.infinity).toDouble();
-    final card = skin.pack == null ? null : nativeCardTheme(context, modelRadius: skin.scaledBorderRadius(height / 2));
-    final next = <String, Object>{
-      'mode': 'filters',
-      'fg': colors.onSurface.toARGB32(),
-      'muted': colors.onSurfaceVariant.toARGB32(),
-      'surface': colors.surface.toARGB32(),
-      'fill': CapsuleChoiceChip.idleFill(context).toARGB32(),
-      'size': size,
-      'cardStyle': ?card?.style,
-      ...nativeSettingsFont(context),
-      'selected': widget.selected.index,
-      'items': [
-        for (final label in widget.labels) {'label': label, 'hint': context.l10n.shellFilterLabel(label)},
-      ],
-    };
-    if (!sameNativeField(_model, next)) {
-      _model = next;
-      _revision++;
-    }
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 2, 10, 4),
-      child: SizedBox(
-        height: height,
-        width: double.infinity,
-        child: NativePanelHost(
-          viewType: 'dsh/native/composer_strip',
-          model: {..._model, 'revision': _revision},
-          horizontalDrag: true,
-          inlineRetry: true,
-          retryKey: const ValueKey('native-drawer-filters-retry'),
-          onRetry: () => _lastEvent = 0,
-          onAction: (call) async {
-            if (!mounted || call.method != 'pick') return;
-            if (call.arguments case {'revision': int version, 'index': int index, 'event': int event}) {
-              if (version != _revision || event <= _lastEvent || index < 0 || index >= DrawerFilter.values.length) return;
-              _lastEvent = event;
-              widget.onPick(DrawerFilter.values[index]);
-            }
-          },
         ),
       ),
     );

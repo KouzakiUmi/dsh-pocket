@@ -87,6 +87,84 @@ void main() {
     );
   });
 
+  testWidgets('engine search persists over new lines and exits before sharing the full log', (tester) async {
+    Future<void> show(List<String> lines) async {
+      await tester.pumpWidget(
+        testApp(
+          Scaffold(
+            body: SizedBox(
+              width: 280,
+              child: TerminalCard(height: 260, title: 'Long engine log title', lines: lines, searchable: true),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await show(['before', 'Error one']);
+    final material = MaterialLocalizations.of(tester.element(find.byType(TerminalCard)));
+    await tester.tap(find.byTooltip(material.searchFieldLabel));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('engine-log-filter')), 'error');
+    await show(['before', 'Error one', 'ERROR two']);
+    expect(find.text('ERROR two', findRichText: true), findsOneWidget);
+    expect(find.text('before', findRichText: true), findsNothing);
+    expect(find.byType(IconButton), findsOneWidget);
+    await tester.tap(find.byType(IconButton));
+    await tester.pumpAndSettle();
+    expect(find.text('before', findRichText: true), findsOneWidget);
+    expect(find.byType(IconButton), findsNWidgets(3));
+  });
+
+  testWidgets('LogView filters ANSI-free lines', (tester) async {
+    await tester.pumpWidget(
+      testApp(
+        const Scaffold(
+          body: SizedBox(
+            height: 300,
+            child: LogView(
+              lines: ['\x1B[32mok line\x1B[0m', 'runtime error here', '[dsh-app] ready'],
+              filter: 'ERROR',
+              emptyText: 'nothing here',
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(AndroidView), findsNothing);
+    expect(find.text('runtime error here', findRichText: true), findsOneWidget);
+    expect(find.text('ok line', findRichText: true), findsNothing);
+    expect(find.text('[dsh-app] ready', findRichText: true), findsNothing);
+
+    await tester.pumpWidget(
+      testApp(
+        const Scaffold(
+          body: SizedBox(
+            height: 300,
+            child: LogView(lines: [], emptyText: 'nothing here'),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('nothing here', findRichText: true), findsOneWidget);
+  });
+
+  testWidgets('LogView displays engine output without a platform channel', (tester) async {
+    await tester.pumpWidget(
+      testApp(
+        const Scaffold(
+          body: SizedBox(height: 300, child: LogView(lines: ['engine started'])),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(AndroidView), findsNothing);
+    expect(find.text('engine started', findRichText: true), findsOneWidget);
+  });
+
   testWidgets('TerminalCard selects a real word and copies only the selection', (tester) async {
     usePhoneView(tester);
     await tester.pumpWidget(
