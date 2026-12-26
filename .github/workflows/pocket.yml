@@ -93,6 +93,14 @@ jobs:
           dart pub get --enforce-lockfile
           dart test --concurrency=2 test/binary_protocol_test.dart test/noise_test.dart \
             test/device_pairing_test.dart test/gateway_test.dart test/webrtc_transport_test.dart
+      - name: Prepare bundled fonts for Flutter checks
+        run: |
+          fonts="$RUNNER_TEMP/regression-test-fonts"
+          mkdir -p "$fonts"
+          for weight in Light Regular Bold; do
+            ln -sf "$GITHUB_WORKSPACE/app/assets/fonts/NotoSansSC-VF.ttf" "$fonts/NotoSansCJK-$weight.ttc"
+          done
+          echo "DSH_TEST_FONT_DIR=$fonts" >> "$GITHUB_ENV"
       - name: Check shared Dart launch and Android entry contracts
         if: github.ref == 'refs/heads/ci/pocket-native-verify'
         working-directory: app
@@ -115,11 +123,6 @@ jobs:
           DSH_DRAFT_CLASSPATH=$(<../native/build/draft-bridge.classpath)
           test -n "$DSH_DRAFT_CLASSPATH"
           export DSH_DRAFT_CLASSPATH
-          export DSH_TEST_FONT_DIR="$RUNNER_TEMP/regression-test-fonts"
-          mkdir -p "$DSH_TEST_FONT_DIR"
-          for weight in Light Regular Bold; do
-            cp assets/fonts/NotoSansSC-VF.ttf "$DSH_TEST_FONT_DIR/NotoSansCJK-$weight.ttc"
-          done
           python3 ../tooling/test_pocket_delta_release.py
           # Keep setup fail-fast, but report all independent Flutter failures in one run.
           source ../tooling/pocket-ci-suites.sh

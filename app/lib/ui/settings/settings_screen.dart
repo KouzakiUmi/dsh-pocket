@@ -7,6 +7,7 @@ import '../../desktop/platform.dart';
 import '../../desktop/ui/desktop_bits.dart';
 import '../../desktop/window.dart';
 import '../../l10n/l10n.dart';
+import '../../runtime/local_footprint.dart' show RuntimeMissing;
 import '../../runtime/runtime_state.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/account_state.dart';
