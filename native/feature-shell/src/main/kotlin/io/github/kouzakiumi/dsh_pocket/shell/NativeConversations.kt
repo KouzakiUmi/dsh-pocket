@@ -1189,6 +1189,11 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     ChatScreen(state, strings, ChatScreenCallbacks(
         loadImage = imageLoader,
         voice = dictation,
+        queuedPrompts = {
+            if (actions != null && frame.inbox.isNotEmpty()) key(chat, actions) {
+                ChatQueue(model, chat, frame, actions, strings)
+            }
+        },
         replyActions = { reply ->
             val active = voice.reading && reading == reply.id
             TextButton(onClick = {

@@ -21,6 +21,8 @@ class NativeChatFrame internal constructor(
     val turnEnd: NativeTurnEnd? = null,
     /** Most recent model transport retry after the initial snapshot, across turns. */
     val transportRetry: NativeTransportRetry? = null,
+    /** Human prompts in delivery order. Invalidated with the host registration. */
+    val inbox: List<QueuedPrompt> = emptyList(),
 ) {
     enum class Phase { LOADING, READY, RECONNECTING, SIGN_IN_REQUIRED, REFUSED, CHILD, PAUSED, CLOSED }
 

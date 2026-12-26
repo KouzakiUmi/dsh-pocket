@@ -592,8 +592,11 @@ class SessionOwner(
         }
         val turns = holder.turns.takeIf { phase == NativeChatFrame.Phase.READY }
         val turnEnd = turns?.advance(log)
+        val inbox = if (phase == NativeChatFrame.Phase.READY) log.inbox.filter {
+            it.id.isNotBlank() && it.message.role == MessageRole.USER && it.message.source.isHuman
+        } else emptyList()
         emit(NativeChatFrame(session, log.title, log.items, log.running, log.oldestSeq,
-            log.hasMoreHistory, actions, phase, turnEnd, turns?.transportRetry))
+            log.hasMoreHistory, actions, phase, turnEnd, turns?.transportRetry, inbox))
     }
 
     @Synchronized
