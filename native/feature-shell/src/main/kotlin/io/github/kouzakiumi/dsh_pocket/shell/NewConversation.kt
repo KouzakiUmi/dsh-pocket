@@ -4,13 +4,18 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionDirectory
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection
+import io.github.kouzakiumi.dsh_pocket.settings.MediaGeneration
 import io.github.kouzakiumi.dsh_pocket.settings.NewChatChoice
 import java.util.UUID
 
+// Flutter uses "new" for an unallocated chat. Only the authenticated preference owner reads it.
+internal const val NEW_DRAFT = "new"
+
 /** A draft belongs to one login, even before the host has allocated a session id. */
-internal class NewConversation {
+internal class NewConversation(initial: String = "") {
     val key = UUID.randomUUID().toString()
-    val field = TextFieldState()
+    val field = TextFieldState(initialText = initial)
+    var generation by mutableStateOf<MediaGeneration?>(null)
     var model by mutableStateOf<ModelSelection?>(null)
     var preset by mutableStateOf<NewChatChoice?>(null)
     var permission by mutableStateOf<NewChatChoice?>(null)
@@ -31,11 +36,15 @@ internal class NewConversation {
             ?: if (available.any { it.isDefault }) null else available.firstOrNull()?.id
     }
 
-    suspend fun allocate(workspace: String?, preset: String?, create: suspend () -> String): String {
+    suspend fun allocate(
+        workspace: String?, preset: String?, resolvedWorkspace: () -> String? = { workspace },
+        create: suspend () -> String,
+    ): String {
         allocated?.takeIf { it.workspace == workspace && it.preset == preset }?.let { return it.id }
         val id = create()
         check(id.isNotBlank())
-        allocated = Allocation(workspace, preset, id)
+        // A removed workspace may have caused the server to use the default folder.
+        allocated = Allocation(resolvedWorkspace(), preset, id)
         return id
     }
 }

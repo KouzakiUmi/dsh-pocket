@@ -40,13 +40,13 @@ internal fun SlashChoices(query: String?, catalog: List<String>, enabled: Boolea
     }
 }
 
-private enum class Picker { Attachments, Model, Preset, Permission }
+private enum class Picker { Attachments, Model, Preset, Permission, Media }
 
 @Composable
 internal fun NewChatPage(
     model: ChatHostModel, draft: NewConversation, strings: L10n, ready: Boolean, images: ChatImageInput,
     drawer: (() -> Unit)?, onPanel: () -> Unit, onFeatures: () -> Unit, onHive: () -> Unit, onAgents: () -> Unit,
-    workspaceTitle: String, onWorkspace: () -> Unit,
+    workspaceTitle: String, onWorkspace: () -> Unit, onMediaSettings: () -> Unit,
 ) {
     val host = model.carrier ?: return
     val directory = model.chatDirectory ?: return
@@ -122,11 +122,20 @@ internal fun NewChatPage(
                 }
             }
         }
-        SlashChoices(slash, emptyList(), enabled) { insert(slashCompletion(draft.field.text.toString(), it).text) }
+        if (draft.generation == null) {
+            SlashChoices(slash, emptyList(), enabled) { insert(slashCompletion(draft.field.text.toString(), it).text) }
+        } else {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TextButton({ picker = Picker.Media }, enabled = enabled, modifier = Modifier.weight(1f)) {
+                    Text(draft.generation?.summary(strings).orEmpty(), maxLines = 2)
+                }
+                TextButton({ draft.generation = null }, enabled = enabled) { Text(strings.mediaModeExit) }
+            }
+        }
         ChatComposer(draft.field, ChatComposerLabels.from(strings), onSend = {
             if (current() && enabled) {
                 voice.cancel()
-                val line = draft.field.text.toString().trim().takeIf { images.attachments.isEmpty() }
+                val line = draft.field.text.toString().trim().takeIf { images.attachments.isEmpty() && draft.generation == null }
                 when (line) {
                     "/" -> Unit
                     "/model" -> { draft.field.setTextAndPlaceCursorAtEnd(""); picker = Picker.Model }
@@ -145,7 +154,12 @@ internal fun NewChatPage(
     }
     when (picker) {
         Picker.Attachments -> ChatAttachmentSheet(strings, images, includeFiles = true, onDismiss = { picker = null },
+            onGenerate = if (enabled && host.allowsEndpoint("settings/describe")) ({ picker = Picker.Media }) else null,
             current = { current() && !draft.busy && picker == Picker.Attachments })
+        Picker.Media -> MediaGenerationSheet(host, strings,
+            current = { current() && !draft.busy && picker == Picker.Media }, onClose = { picker = null },
+            onSettings = { picker = null; if (current()) onMediaSettings() },
+            onChoose = { if (current() && !draft.busy) draft.generation = it; picker = null })
         Picker.Model -> NewChatModelSheet(directory, draft.model, strings, { picker = null }) {
             if (current() && !draft.busy) draft.model = it
             picker = null

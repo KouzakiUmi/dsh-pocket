@@ -102,7 +102,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         val binding: Int = connection.binding(bindings)
         val approvalAttempts = ApprovalAttempts()
         val drawer = ChatHomeShellState()
-        var newChat by mutableStateOf(NewConversation())
+        var newChat by mutableStateOf(NewConversation(view.drafts.take(NEW_DRAFT)?.text.orEmpty()))
         var firstSend: Job? = null
         // Private to this login. Never serialize a member key as a route or an Intent.
         var memberChat: String? = null
@@ -420,6 +420,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         get() = host?.takeIf { visible && it.current() && it.connection.hasDsh && status != ChatHomeStatus.SignInRequired }
 
     private fun stopDirectory() {
+        host?.let { it.view.drafts.save(NEW_DRAFT, it.newChat.field.text.toString(), null) }
         host?.firstSend?.cancel()
         retireWorkspace()
         directoryTask?.cancel()
@@ -595,7 +596,9 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             status != ChatHomeStatus.Ready || source.firstSend?.isActive == true) return
         val submission = ChatDraftSubmission(draft.field.text.toString(), attachments = images.attachments)
         if (submission.text.isBlank() && submission.attachments.isEmpty()) return
-        val workspaceId = source.drawer.workspaceId
+        val generation = draft.generation
+        generation?.problem(submission.text, images.images.size, strings)?.let { error = it; return }
+        var workspaceId = source.drawer.workspaceId
         val preset = draft.effectivePreset()
         val permission = draft.permission
         val model = draft.model
@@ -603,7 +606,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         requestedSession = null
         fun ownsDraft() = source === directoryHost && selection == null && source.newChat === draft &&
             actions === workspaceActions && source.drawer.workspaceId == workspaceId && draft.model == model &&
-            draft.permission === permission && draft.effectivePreset() == preset &&
+            draft.permission === permission && draft.generation === generation && draft.effectivePreset() == preset &&
             draft.field.text.toString() == submission.text && !images.busy && images.attachments == submission.attachments
         error = null
         draft.busy = true
@@ -611,13 +614,16 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             var created: Conversation? = null
             var failure = strings.chatCreateFailed
             try {
-                val id = draft.allocate(workspaceId, preset) {
+                val id = draft.allocate(workspaceId, preset, resolvedWorkspace = { workspaceId }) {
                     check(ownsDraft())
-                    val result = source.directory.createSession(
-                        cwd = source.connection.defaultCwd.takeIf { workspaceId == null },
-                        workspaceId = workspaceId, agentPreset = preset,
-                    )
-                    result.sessionId
+                    createInWorkspace(workspaceId, onMissing = { missing ->
+                        source.view.state.forget(missing)
+                        syncFilter(source)
+                        workspaceId = null
+                    }, stillSelected = ::ownsDraft, defaultCwd = source.connection.defaultCwd) { folder, cwd ->
+                        check(ownsDraft())
+                        source.directory.createSession(cwd = cwd, workspaceId = folder, agentPreset = preset)
+                    }.sessionId
                 }
                 ensureActive()
                 if (!ownsDraft()) return@launch
@@ -639,6 +645,9 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 created = chat
                 chat.inputKey = draft.key
                 chat.chosenModel = model
+                chat.generation = generation
+                source.view.drafts.save(chat.id, submission.text, null)
+                source.view.drafts.save(NEW_DRAFT, "", null)
                 source.newChat = NewConversation()
                 refresh()
                 chat.busy = true
@@ -655,10 +664,11 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 val live = checkNotNull(frame?.actions)
                 check(current(chat, live) && frame.phase == NativeChatFrame.Phase.READY && live.pending.value.isEmpty())
                 // No automatic dispatch from recomposition, restored drafts or later reconnects.
-                if (submission.attachments.isEmpty() && submission.text.trimStart().startsWith("/")) {
+                if (generation == null && submission.attachments.isEmpty() && submission.text.trimStart().startsWith("/")) {
                     command(chat, live, submission, strings.chatCommandFailed)
                 } else {
-                    send(chat, live, submission, images.images, images.files, strings) {
+                    send(chat, live, submission, images.images, images.files, strings, generation = generation) {
+                        chat.generation = null
                         submission.attachments.forEach { images.remove(it.id) }
                         if (source === directoryHost && current(chat)) refresh()
                     }
@@ -809,6 +819,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         selection?.close()
         selection = null
         error = null
+        if (id != NEW_DRAFT) source.view.drafts.save(NEW_DRAFT, source.newChat.field.text.toString(), null)
         val saved = source.view.drafts.take(id)
         val next = try {
             Conversation(id, source.connection, source.key,
@@ -1227,6 +1238,7 @@ internal class Conversation private constructor(
     val key = "$hostKey/$id"
     var inputKey = key
     var chosenModel by mutableStateOf<ModelSelection?>(null)
+    var generation by mutableStateOf<MediaGeneration?>(null)
     val questionDrafts = QuestionDraftStore()
     val replyingContinued = mutableSetOf<Pair<SessionActions, String>>()
     var commandResult by mutableStateOf<String?>(null)

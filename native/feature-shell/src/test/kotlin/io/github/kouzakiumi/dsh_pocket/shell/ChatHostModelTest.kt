@@ -46,6 +46,54 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatHostModelTest {
+    @Test fun botRepliesAndApprovalsStayWithTheOriginalRoomMemberAndPart() {
+        fun json(text: String) = kotlinx.serialization.json.Json.parseToJsonElement(text) as kotlinx.serialization.json.JsonObject
+        val state = json("""{
+            "bots":[{"id":"one","sessionId":"part-a"}],
+            "rooms":[{"id":"room","members":["one"]}],
+            "work":{"approvals":[
+                {"answerable":true,"botId":"one","id":"my","sessionId":"part-a"},
+                {"answerable":true,"botId":"one","id":"group","roomId":"room","sessionId":"work"},
+                {"answerable":true,"botId":"other","id":"foreign","roomId":"room","sessionId":"work"},
+                {"answerable":true,"botId":"one","id":"stale","sessionId":"part-b"},
+                {"answerable":false,"botId":"one","id":"old","sessionId":"part-a"}
+            ]}
+        }""")
+        val bot = checkNotNull(state.addressFor("one", false))
+        val room = checkNotNull(state.addressFor("room", true))
+        assertEquals("my", bot.approvals(state).single().textValue("id"))
+        assertEquals("group", room.approvals(state).single().textValue("id"))
+        assertTrue(bot.accepts(json("""{"sessionId":"part-a"}""")))
+        assertFalse(bot.accepts(json("""{"sessionId":"part-b"}""")))
+        assertFalse(room.accepts(json("""{"roomId":"different"}""")))
+        assertNull(state.addressFor("room", false))
+        assertNull(json("""{"bots":[{"id":"one"}],"rooms":[{"id":"one"}]}""").addressFor("one", false))
+    }
+
+    @Test fun botHttpUsesItsOwnEnvelopeAndWillNotReplayOnLoginChange(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""{"ok":true,"value":{"api":1}}"""))
+            server.enqueue(MockResponse().setResponseCode(503).setHeader("Retry-After", "0"))
+            val http = io.github.kouzakiumi.dsh_pocket.core.protocol.HttpWsCarrier(
+                server.url("/prefix/").toString(), "dsh-auth-fixture=local")
+            try {
+                var live = true
+                val bot = BotClient(http) { live }
+                assertEquals("1", bot.hello()["api"].toString())
+                val request = server.takeRequest()
+                assertEquals("/prefix/api/bot", request.path)
+                assertEquals("dsh-auth-fixture=local", request.getHeader("Cookie"))
+                val body = JSONObject(request.body.readUtf8())
+                assertEquals("hello", body.getString("endpoint"))
+                assertEquals(1, body.getJSONObject("payload").getJSONArray("api").getInt(0))
+                assertTrue(runCatching { bot.call("send") }.isFailure)
+                live = false
+                assertTrue(runCatching { bot.hello() }.exceptionOrNull() is RetiredSessionOperation)
+                assertEquals(2, server.requestCount)
+            } finally { http.close() }
+        }
+    }
+
     @Test fun featureCatalogPreservesOrderSessionGatesAndSimpleMode() {
         val strings = L10n.of(io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale.En)
         fun groups(simple: Boolean) = featureGroups(strings, simple).flatMap { it.second }
@@ -74,6 +122,15 @@ class ChatHostModelTest {
         assertEquals("3", allocate(pending, "project", "reviewer"))
         assertEquals("3", allocate(pending, "project", "reviewer"))
         assertEquals("4", allocate(NewConversation(), "project", "reviewer"))
+        val fallback = NewConversation("keep draft")
+        assertEquals("keep draft", fallback.field.text.toString())
+        var folder: String? = "removed"
+        assertEquals("5", fallback.allocate(folder, null, resolvedWorkspace = { folder }) {
+            folder = null
+            (++attempts).toString()
+        })
+        assertEquals("5", allocate(fallback, null, null))
+        assertEquals("6", allocate(fallback, "removed", null))
     }
 
     @Test fun firstSendMustMatchProviderModelAndExplicitEffortOnReadBack() {

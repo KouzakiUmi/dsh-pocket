@@ -65,7 +65,6 @@ import io.github.kouzakiumi.dsh_pocket.settings.ScheduleSettings
 import io.github.kouzakiumi.dsh_pocket.settings.McpSettings
 import io.github.kouzakiumi.dsh_pocket.settings.PluginSettings
 import io.github.kouzakiumi.dsh_pocket.settings.marketPluginLinkName
-import io.github.kouzakiumi.dsh_pocket.settings.MediaGeneration
 import io.github.kouzakiumi.dsh_pocket.settings.MediaGenerationSheet
 import io.github.kouzakiumi.dsh_pocket.settings.MediaSettings
 import io.github.kouzakiumi.dsh_pocket.agent.AgentRoute
@@ -102,6 +101,10 @@ private class ChatFilePreview(val chat: Conversation, val cwd: String?, val path
 @Serializable internal object SkillSettingsPage
 @Serializable internal object SessionWebRoute
 @Serializable internal object TeamRoute
+@Serializable internal object ArtifactsRoute
+@Serializable internal object ProgressRoute
+@Serializable internal object CordisRoute
+@Serializable internal object BotsRoute
 @Serializable internal object JobsRoute
 @Serializable internal object ExportRoutePage
 @Serializable internal object TerminalRoutePage
@@ -519,6 +522,45 @@ private fun HostDestinations(
                     workOnly = model.workOnly)
             } else LaunchedEffect(entry) { if (nav.currentBackStackEntry === entry) back() }
         }
+        composable<ArtifactsRoute> { entry ->
+            val selected = remember(entry) { model.selection }
+            if (selected != null && selected === model.selection && model.owns(carrier)) {
+                val frame by selected.session.state.collectAsStateWithLifecycle()
+                val cwd = remember(entry) { frame.cwd }
+                io.github.kouzakiumi.dsh_pocket.settings.SessionArtifactsPage(
+                    carrier, selected.id, strings, frame,
+                    current = { model.selection === selected && model.owns(carrier) &&
+                        selected.session.state.value.cwd == cwd && nav.currentBackStackEntry === entry },
+                    onBack = { if (nav.currentBackStackEntry === entry) back() },
+                    renderMarkdown = { text ->
+                        ChatMarkdown(text, onLink = chatLinkHandler(model, selected, inbox, strings),
+                            labels = ChatMarkdownLabels.fromL10n(strings))
+                    })
+            } else LaunchedEffect(entry) { if (nav.currentBackStackEntry === entry) back() }
+        }
+        composable<ProgressRoute> { entry ->
+            val selected = remember(entry) { model.selection }
+            if (selected != null && selected === model.selection && model.owns(carrier)) {
+                val frame by selected.session.state.collectAsStateWithLifecycle()
+                io.github.kouzakiumi.dsh_pocket.settings.SessionProgressPage(carrier, selected.id, strings, back, frame.running) {
+                    model.selection === selected && model.owns(carrier) && nav.currentBackStackEntry === entry
+                }
+            } else LaunchedEffect(entry) { if (nav.currentBackStackEntry === entry) back() }
+        }
+        composable<CordisRoute> { entry ->
+            val selected = remember(entry) { model.selection }
+            val web = remember(entry) { model.pluginWeb(carrier) }
+            io.github.kouzakiumi.dsh_pocket.settings.CordisPage(
+                carrier, selected?.id, strings, onBack = { if (nav.currentBackStackEntry === entry) back() },
+                current = { model.selection === selected && model.owns(carrier) && nav.currentBackStackEntry === entry },
+                host = web, local = model.managedLocal, relay = model.relayHost)
+        }
+        composable<BotsRoute> { entry ->
+            fun active() = model.owns(carrier) && nav.currentBackStackEntry === entry
+            BotPage(carrier, strings, back, ::active) {
+                if (active()) nav.navigate(PluginSettingsPage("ds-bot"))
+            }
+        }
         composable<JobsRoute> { entry ->
             val selected = remember(entry) { model.selection }
             if (selected != null && selected === model.selection && model.owns(carrier)) {
@@ -884,6 +926,10 @@ private fun ChatListContent(
                         "terminal" -> navigate(TerminalRoutePage)
                         "export" -> navigate(ExportRoutePage)
                         "jobs" -> navigate(JobsRoute)
+                        "artifacts" -> navigate(ArtifactsRoute)
+                        "plan-goal" -> navigate(ProgressRoute)
+                        "ds-bot" -> navigate(BotsRoute)
+                        "cordis" -> navigate(CordisRoute)
                         "agent-team", "subagents" -> if (chat != null) navigate(TeamRoute) else model.error = strings.chatOpenChatFirst
                         "skills" -> navigate(SkillSettingsPage)
                         "reference", "voice-input" -> Unit // Return to the editor as in feature_catalog.dart.
@@ -942,6 +988,10 @@ private fun ChatListContent(
                 })
                 if (chat != null) DropdownMenuItem(text = { Text(strings.catalogAgentTeam) },
                     onClick = { expanded = false; navigate(TeamRoute) }, modifier = Modifier.testTag("open-team"))
+                if (chat != null) DropdownMenuItem(text = { Text(strings.catalogArtifacts) },
+                    onClick = { expanded = false; navigate(ArtifactsRoute) }, modifier = Modifier.testTag("open-artifacts"))
+                if (chat != null) DropdownMenuItem(text = { Text(strings.catalogPlanGoal) },
+                    onClick = { expanded = false; navigate(ProgressRoute) }, modifier = Modifier.testTag("open-progress"))
                 if (chat != null) DropdownMenuItem(text = { Text(strings.catalogJobs) },
                     onClick = { expanded = false; navigate(JobsRoute) }, modifier = Modifier.testTag("open-jobs"))
                 if (chat != null) DropdownMenuItem(text = { Text(strings.featuresExportTitle) },
@@ -1022,6 +1072,7 @@ private fun ChatListContent(
                         workspaceTitle = workspace?.workspaces?.firstOrNull { it.workspaceId == shell.workspaceId }
                             ?.drawerTitle(strings.stateDefaultWorkspace) ?: strings.stateDefaultWorkspace,
                         onWorkspace = { if (workspaceActions != null) chooseWorkspace = true },
+                        onMediaSettings = { navigate(MediaSettingsPage) },
                     )
                 } else {
                     ActiveChat(model, chat, strings, if (shell.sidebarPersistent) null else drawer, inbox,
@@ -1251,7 +1302,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     )
     var picking by remember(chat) { mutableStateOf(false) }
     var chooseMedia by remember(chat, actions) { mutableStateOf(false) }
-    var generation by remember(chat, actions) { mutableStateOf<MediaGeneration?>(null) }
+    val generation = chat.generation
     if (picking) ChatAttachmentSheet(strings, images, includeFiles = true, onDismiss = { picking = false },
         onGenerate = if (actions != null && host.allowsEndpoint("settings/describe")) ({ chooseMedia = true }) else null,
         current = { picking && model.selection === chat && !chat.busy })
@@ -1262,7 +1313,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                 if (active()) inbox.offer(ShellEntry.Page(ShellPage.Media))
                 chooseMedia = false
             },
-            onChoose = { generation = it; chooseMedia = false })
+            onChoose = { if (active()) chat.generation = it; chooseMedia = false })
     }
     var chooseModel by remember(actions) { mutableStateOf(false) }
     val row = model.sessions.firstOrNull { it.sessionId == chat.id }
@@ -1365,7 +1416,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                 voice.cancel()
                 voice.stopReading()
                 model.send(chat, actions, draft, images.images, images.files, strings, mode, generation) {
-                    generation = null
+                    chat.generation = null
                     draft.attachments.forEach { images.remove(it.id) }
                 }
             }
@@ -1399,7 +1450,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                     TextButton(onClick = { chooseMedia = true }, enabled = !chat.busy, modifier = Modifier.weight(1f)) {
                         Text(selected.summary(strings), maxLines = 2)
                     }
-                    TextButton(onClick = { generation = null }, enabled = !chat.busy) { Text(strings.mediaModeExit) }
+                    TextButton(onClick = { chat.generation = null }, enabled = !chat.busy) { Text(strings.mediaModeExit) }
                 }
             }
             if (actions != null && frame.inbox.isNotEmpty()) key(chat, actions) {
@@ -1431,7 +1482,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                         "/export" -> { chat.accept(draft.text); openExport() }
                         "/terminal" -> { chat.accept(draft.text); openTerminal() }
                         "/features" -> { chat.accept(draft.text); openFeatures() }
-                        "/new" -> if (create != null) create() else model.error = strings.chatCommandFailed
+                        "/new" -> if (create != null) { chat.accept(draft.text); create() } else model.error = strings.chatCommandFailed
                         else -> model.command(chat, actions, draft, strings.chatCommandFailed)
                     }
                 }

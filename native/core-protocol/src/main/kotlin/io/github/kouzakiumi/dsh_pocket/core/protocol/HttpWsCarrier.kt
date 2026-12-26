@@ -86,6 +86,45 @@ class HttpWsCarrier(
         }
     }
 
+    /** DS Bot HTTP uses a plain envelope, independent of the session RPC protocol. */
+    suspend fun botCall(envelope: JsonObject, timeout: Duration? = null) =
+        unary.botCall(envelope, timeout) { call, callback ->
+            synchronized(closed) {
+                checkOpen()
+                call.enqueue(callback)
+            }
+        }
+
+    /** Events invalidate the current view. The authoritative state is re-read, never inferred
+     * from a possibly partial SSE payload. Keep-alive comments are not changes. */
+    suspend fun watchBots(changed: () -> Unit) = withContext(Dispatchers.IO) {
+        checkOpen()
+        val stream = client.newBuilder().callTimeout(0, TimeUnit.MILLISECONDS)
+            .readTimeout(50, TimeUnit.SECONDS).build()
+        val call = stream.newCall(request("api/bot/feed").header("Accept", "text/event-stream").build())
+        val monitor = launch(start = CoroutineStart.UNDISPATCHED) {
+            try { awaitCancellation() } finally { call.cancel() }
+        }
+        try {
+            ensureActive()
+            call.execute().use { response ->
+                if (response.code != 200) throw DshHttpException(response.code, "DS Bot feed unavailable")
+                val source = response.body?.source() ?: throw DshProtocolException("Missing Bot feed")
+                var data = false
+                while (!source.exhausted()) {
+                    ensureActive()
+                    checkOpen()
+                    val line = source.readUtf8LineStrict(4L * 1024 * 1024)
+                    if (line.startsWith("data:")) data = true
+                    if (line.isEmpty() && data) {
+                        data = false
+                        changed()
+                    }
+                }
+            }
+        } finally { monitor.cancel() }
+    }
+
     /** The same HTTP route as packages/dsh_client/lib/src/session_export.dart, including descendants.
      * Keep the caller's private staging stream open until the reader has really stopped on cancellation. */
     suspend fun exportSessionLog(sessionId: String, output: java.io.OutputStream) = withContext(Dispatchers.IO) {
@@ -177,7 +216,8 @@ class HttpWsCarrier(
             // onOpen resumes the caller while OkHttp still accounts for the upgrade as a
             // running GET. Cancelling it would tear down the socket before its close frame.
             (client.dispatcher.queuedCalls() + client.dispatcher.runningCalls())
-                .filter { it.request().method == "POST" || it.request().url.encodedPath.endsWith("/api/session.export") }
+                .filter { it.request().method == "POST" || it.request().url.encodedPath.endsWith("/api/session.export") ||
+                    it.request().url.encodedPath.endsWith("/api/bot/feed") }
                 .forEach { it.cancel() }
             client.connectionPool.evictAll()
             client.dispatcher.executorService.shutdown()
@@ -371,6 +411,19 @@ internal class HttpUnary(
         val bytes = DshWire.rpcRequest(rpcId, endpoint, args).toString().encodeToByteArray()
         val request = host.request("api/$endpoint", credential).post(oneShot(bytes, DshWire.JSON)).build()
         return exchange(request, endpoint, timeout, enqueue) { readRpcResponse(it, rpcId, endpoint) }
+    }
+
+    suspend fun botCall(envelope: JsonObject, timeout: Duration?, enqueue: (Call, Callback) -> Unit): DshRpcResult {
+        val request = host.request("api/bot", credential)
+            .post(oneShot(envelope.toString().encodeToByteArray(), DshWire.JSON)).build()
+        return exchange(request, "bot", timeout, enqueue) { response ->
+            response.use {
+                if (it.code != 200) throw DshHttpException(it.code, "DS Bot request failed")
+                val body = it.body ?: throw DshProtocolException("Missing DS Bot response")
+                if (body.source().request(16L * 1024 * 1024 + 1)) throw DshProtocolException("DS Bot response too large")
+                DshRpcResult.Ok(kotlinx.serialization.json.Json.parseToJsonElement(body.string()))
+            }
+        }
     }
 
     /** Share the authenticated mount, cookie, dispatch fence and cancellation with normal RPCs. */

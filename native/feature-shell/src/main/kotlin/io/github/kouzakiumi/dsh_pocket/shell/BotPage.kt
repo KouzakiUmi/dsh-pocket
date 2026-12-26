@@ -1,0 +1,371 @@
+package io.github.kouzakiumi.dsh_pocket.shell
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.chat.*
+import io.github.kouzakiumi.dsh_pocket.core.design.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.serialization.json.*
+
+private class BotDraft {
+    val field = TextFieldState()
+    var quote by mutableStateOf<String?>(null)
+}
+
+private enum class BotSheet { Bot, Room, Memory }
+
+@Composable
+internal fun BotPage(
+    carrier: DshCarrier, s: L10n, back: () -> Unit, current: () -> Boolean, plugin: () -> Unit,
+) {
+    val active by rememberUpdatedState(current)
+    val client = remember(carrier) { BotClient(carrier) { active() } }
+    val locale = java.util.Locale.getDefault().toLanguageTag()
+    val updates = remember(client) { Channel<Unit>(Channel.CONFLATED) }
+    val drafts = remember(client) { mutableMapOf<BotAddress, BotDraft>() }
+    var selected by remember(client) { mutableStateOf<BotAddress?>(null) }
+    var sheet by remember(client) { mutableStateOf<BotSheet?>(null) }
+    var team by remember(client) { mutableStateOf<JsonObject?>(null) }
+    var revision by remember(client) { mutableIntStateOf(0) }
+    var info by remember(client) { mutableStateOf<JsonObject?>(null) }
+    var problem by remember(client) { mutableStateOf<String?>(null) }
+    var actionError by remember(client) { mutableStateOf<String?>(null) }
+    var busy by remember(client) { mutableStateOf(false) }
+    var attempt by remember(client) { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+    fun refresh() { updates.trySend(Unit) }
+    val target = selected
+    val data = team
+    val readOnly = data?.textValue("readOnly") ?: info?.textValue("readOnly")
+    val writable = data != null && readOnly == null && !busy && problem == null
+    fun leave() {
+        if (sheet != null) sheet = null
+        else if (target != null) { selected = null; actionError = null }
+        else back()
+    }
+    BackHandler(onBack = ::leave)
+    LaunchedEffect(client, attempt) {
+        problem = null
+        try {
+            val hello = client.hello()
+            if ((hello["api"] as? JsonPrimitive)?.intOrNull != 1) {
+                problem = s.botsUpdateRequired
+                return@LaunchedEffect
+            }
+            info = hello
+            team = client.state(locale)
+        } catch (c: CancellationException) { throw c } catch (e: Exception) {
+            problem = when {
+                e is DshCarrierRefusedException -> s.botsRelayUnavailable
+                (e as? DshHttpException)?.statusCode == 404 ||
+                    (e as? DshRemoteException)?.code == "gateway/invocation-unavailable" -> s.botsInstallDescription
+                else -> s.botsTeamLoadFailed
+            }
+            return@LaunchedEffect
+        }
+        launch {
+            var retry = 1000L
+            while (isActive && active()) {
+                try {
+                    client.watch { refresh() }
+                } catch (c: CancellationException) { throw c } catch (_: Exception) { /* re-read after feed loss */ }
+                delay(retry)
+                retry = minOf(retry * 2, 15000L)
+                refresh()
+            }
+        }
+        for (event in updates) {
+            delay(180)
+            try {
+                team = client.state(locale)
+                revision++
+                problem = null
+            } catch (c: CancellationException) { throw c } catch (_: Exception) { problem = s.botsTeamLoadFailed }
+        }
+    }
+    // Re-check the immutable destination and the full approval after the last user interaction.
+    // The fresh state may belong to a newly created part even when the Bot id is unchanged.
+    fun perform(action: suspend (JsonObject) -> Unit) {
+        if (!active() || selected != target || !writable || busy) return
+        busy = true
+        actionError = null
+        scope.launch {
+            try {
+                val live = client.state(locale)
+                check(selected == target && live.textValue("readOnly") == null && info?.textValue("readOnly") == null)
+                check(target == null || live.addressFor(target.id, target.room) == target)
+                action(live)
+            } catch (c: CancellationException) { throw c } catch (_: Exception) {
+                if (active() && selected == target) actionError = s.stateSendFailed
+            } finally { busy = false; refresh() }
+        }
+    }
+    val member = if (target == null) null else data?.rows(if (target.room) "rooms" else "bots")
+        ?.singleOrNull { it.textValue("id") == target.id }
+    val title = member?.textValue("name")?.ifBlank { null } ?: if (target?.room == true) s.botsGroupChat else "DS Bot"
+    SettingsFrame(title, s, ::leave, "ds-bot") {
+        val failure = problem
+        if (failure != null || actionError != null) {
+            Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(failure ?: actionError.orEmpty(), Modifier.weight(1f))
+                TextButton({ actionError = null; if (failure != null) attempt++ else refresh() }) { Text(s.commonRetry) }
+                if (failure == s.botsInstallDescription || failure == s.botsUpdateRequired)
+                    TextButton(plugin) { Text(if (failure == s.botsUpdateRequired) s.botsUpdateRequired else s.botsInstall) }
+            }
+        }
+        if (data == null) {
+            if (failure == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+            return@SettingsFrame
+        }
+        if (readOnly != null) Text(readOnly, Modifier.padding(horizontal = 16.dp))
+        if (target == null) {
+            val main = data.ids("mainBotIds")
+            val bots = data.rows("bots").sortedBy { main.indexOf(it.textValue("id")).takeIf { index -> index >= 0 } ?: Int.MAX_VALUE }
+            val rooms = data.rows("rooms")
+            LazyColumn(Modifier.fillMaxWidth()) {
+                item {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        TextButton({ sheet = BotSheet.Bot }, enabled = writable) { Text(s.botsNewBot) }
+                        TextButton({ sheet = BotSheet.Room }, enabled = writable && bots.size >= 2) { Text(s.botsNewGroup) }
+                        TextButton(::refresh) { Text(s.webRefresh) }
+                    }
+                }
+                if (bots.isEmpty() && rooms.isEmpty()) item { Text(s.botsNoChats, Modifier.padding(20.dp)) }
+                for ((room, rows) in listOf(false to bots, true to rooms)) {
+                    if (rows.isEmpty()) continue
+                    item { Text(if (room) s.botsGroupChat else s.botsPrivateChat, Modifier.padding(16.dp)) }
+                    items(rows) { row ->
+                        val id = row.textValue("id") ?: return@items
+                        val address = data.addressFor(id, room) ?: return@items
+                        DshSettingsRow(row.textValue("name")?.ifBlank { null } ?: id,
+                            subtitle = when {
+                                room -> row.textValue("preview") ?: s.botsMemberCount(address.members.size.toLong())
+                                id in main -> s.botsMainBot
+                                else -> row.textValue("role")
+                            }, enabled = !busy, onClick = { selected = address; actionError = null })
+                    }
+                }
+            }
+        } else if (data.addressFor(target.id, target.room) != target) {
+            Text(if (target.room) s.botsRoomGone else s.botsFullTextChanged, Modifier.padding(16.dp))
+        } else key(target) {
+            BotThread(client, s, data, revision, target, title, drafts.getOrPut(target) { BotDraft() }, writable, busy, ::perform,
+                onRefresh = ::refresh, memory = { sheet = BotSheet.Memory })
+        }
+    }
+    val modal = sheet
+    if (data != null && modal != null) {
+        if (modal == BotSheet.Memory && target != null) {
+            BotMemory(client, target, s) { sheet = null }
+        } else if (modal != BotSheet.Memory) BotCreation(modal == BotSheet.Room, data, s, writable, { sheet = null }) { payload ->
+            perform { fresh ->
+                check(sheet == modal)
+                val room = modal == BotSheet.Room
+                if (room) check(payload.ids("members").all { fresh.addressFor(it, false) != null })
+                val result = client.call(if (room) "create-room" else "create-bot", payload) as JsonObject
+                check(!result.textValue("id").isNullOrBlank())
+                if (sheet == modal) sheet = null
+            }
+        }
+    }
+}
+
+@Composable
+private fun BotThread(
+    client: BotClient, s: L10n, state: JsonObject, revision: Int, address: BotAddress, title: String, draft: BotDraft,
+    writable: Boolean, busy: Boolean, perform: (suspend (JsonObject) -> Unit) -> Unit, onRefresh: () -> Unit,
+    memory: () -> Unit,
+) {
+    var history by remember { mutableStateOf(emptyList<JsonObject>()) }
+    var more by remember { mutableStateOf(false) }
+    var pages by remember { mutableIntStateOf(1) }
+    var failed by remember { mutableStateOf(false) }
+    var refresh by remember { mutableIntStateOf(0) }
+    var loaded by remember { mutableStateOf(false) }
+    LaunchedEffect(revision, pages, refresh) {
+        try {
+            var page = client.chat(address)
+            var rows = page.rows("items")
+            val cursors = mutableSetOf<JsonElement>()
+            for (index in 1 until pages) {
+                val cursor = page["cursor"]?.takeUnless { it == JsonNull } ?: break
+                check(cursors.add(cursor))
+                page = client.chat(address, cursor)
+                rows = page.rows("items") + rows
+            }
+            more = page["cursor"]?.let { it != JsonNull } == true
+            history = rows
+            loaded = true
+            failed = false
+        } catch (c: CancellationException) { throw c } catch (_: Exception) { failed = true }
+    }
+    val approvals = address.approvals(state)
+    val work = state["work"] as? JsonObject
+    val running = if (address.room) (work?.get("rooms") as? JsonObject)?.rows(address.id)?.isNotEmpty() == true
+        else (work?.get("bots") as? JsonObject)?.get(address.id) is JsonObject
+    val canWrite = loaded && !failed && writable
+    Column(Modifier.fillMaxSize().imePadding()) {
+        LazyRow(Modifier.fillMaxWidth()) {
+            if (failed) item { TextButton({ refresh++ }) { Text(s.botsMessagesReadFailed + " · " + s.commonRetry) } }
+            else if (more) item { TextButton({ pages++ }) { Text(s.hubSessionLoadEarlier) } }
+            item { TextButton({ refresh++; onRefresh() }) { Text(s.webRefresh) } }
+            if (state["memory"] != JsonPrimitive(false)) item { TextButton(memory) { Text(s.botsMemory) } }
+            if (address.room) items(state.rows("bots").filter { it.textValue("id") in address.members }) { row ->
+                val name = row.textValue("name") ?: return@items
+                TextButton({ draft.field.setTextAndPlaceCursorAtEnd(draft.field.text.toString() + "@$name ") },
+                    enabled = canWrite) { Text("@$name") }
+            }
+        }
+        val timeline = remember(history) { botChatItems(history, address.room) }
+        ChatTimeline(timeline, remember(s) { buildChatTimelineLabels(s) }, Modifier.fillMaxWidth().weight(1f),
+            onQuote = if (canWrite) ({ draft.quote = it }) else null)
+        approvals.firstOrNull()?.let { ticket ->
+            Column(Modifier.fillMaxWidth().heightIn(max = 176.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+                Text(listOfNotNull(ticket.textValue("tool"), ticket.textValue("reason")).joinToString("\n"))
+                Row {
+                    for (allow in listOf(false, true)) TextButton(onClick = {
+                        perform { live ->
+                            check(ticket in address.approvals(live))
+                            client.call("approval-answer", buildJsonObject {
+                                put("id", ticket.textValue("id")); put("choice", if (allow) "allow" else "reject")
+                            })
+                        }
+                    }, enabled = canWrite) { Text(if (allow) s.botsAllowOnce else s.botsDecline) }
+                }
+            }
+        }
+        val question = address.part?.let { (state["questions"] as? JsonObject)?.get(it) as? JsonObject }
+        if (question != null) BotQuestion(question, s, canWrite) { answer ->
+            perform { live ->
+                check((live["questions"] as? JsonObject)?.get(checkNotNull(address.part)) == question)
+                client.call(if (answer == null) "dismiss-question" else "answer-question", buildJsonObject {
+                    put("sessionId", address.part)
+                    if (answer != null) {
+                        put("questionId", checkNotNull(question.textValue("id")))
+                        put("answer", answer)
+                    }
+                })
+            }
+        }
+        ChatComposer(draft.field, ChatComposerLabels.from(s), onSend = {
+            val text = draft.field.text.toString()
+            val quote = draft.quote
+            if (canWrite && text.isNotBlank()) perform {
+                check(text == draft.field.text.toString() && quote == draft.quote)
+                client.call("send", buildJsonObject {
+                    put("sessionId", address.id); put("text", withChatQuote(quote, text))
+                })
+                if (text == draft.field.text.toString() && draft.quote == quote) {
+                    draft.field.setTextAndPlaceCursorAtEnd("")
+                    draft.quote = null
+                }
+                refresh++
+            }
+        }, onStop = {
+            if (canWrite && running) perform { fresh ->
+                val group = if (address.room) "rooms" else "bots"
+                fun job(data: JsonObject?) = (data?.get(group) as? JsonObject)?.get(address.id)
+                check(job(work) != null && job(work) == job(fresh["work"] as? JsonObject))
+                val id = if (address.room) address.id else checkNotNull(address.part)
+                check(client.current() && client.carrier.allowsEndpoint("session/cancel"))
+                val result = client.carrier.call("session/cancel", buildJsonObject { putJsonObject("request") { put("sessionId", id) } })
+                if (result is DshRpcResult.Error) throw result.error
+            }
+        }, status = ChatComposerStatus(sessionReady = loaded, sendAllowed = canWrite, busy = busy, running = running),
+            quote = draft.quote, onRemoveQuote = { draft.quote = null },
+            placeholder = if (address.room) s.botsGroupComposerHint else s.botsComposerHint(title))
+    }
+}
+
+@Composable
+private fun BotQuestion(question: JsonObject, s: L10n, enabled: Boolean, answer: (JsonObject?) -> Unit) {
+    var choices by remember(question) { mutableStateOf(emptyList<String>()) }
+    var text by remember(question) { mutableStateOf("") }
+    Column(Modifier.fillMaxWidth().heightIn(max = 200.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+        Text(question.textValue("question").orEmpty())
+        question.textValue("detail")?.let { Text(it) }
+        question.rows("options").forEach { option ->
+            val label = option.textValue("label") ?: return@forEach
+            FilterChip(label in choices, onClick = {
+                choices = if (label in choices) choices - label else if (question.flag("multiSelect")) choices + label else listOf(label)
+            }, label = { Text(label) }, enabled = enabled)
+        }
+        if (question.flag("allowCustom")) OutlinedTextField(text, { text = it }, enabled = enabled)
+        Row {
+            TextButton({ answer(null) }, enabled = enabled) { Text(s.botsSkipAnswer) }
+            TextButton({
+                answer(buildJsonObject {
+                    putJsonArray("selected") { choices.forEach { add(it) } }
+                    if (text.isNotBlank()) put("custom", text)
+                })
+            }, enabled = enabled && (choices.isNotEmpty() || text.isNotBlank())) { Text(s.commonSend) }
+        }
+    }
+}
+
+@Composable
+private fun BotCreation(room: Boolean, data: JsonObject, s: L10n, enabled: Boolean, close: () -> Unit, create: (JsonObject) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var role by remember { mutableStateOf("") }
+    var instructions by remember { mutableStateOf("") }
+    var members by remember { mutableStateOf(emptyList<String>()) }
+    AlertDialog(onDismissRequest = close, title = { Text(if (room) s.botsNewGroup else s.botsNewBot) }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            OutlinedTextField(name, { name = it }, enabled = enabled, label = { Text(if (room) s.botsGroupNameOptional else s.botsBotName) })
+            if (room) {
+                Text(s.botsMembersSelected(members.size.toLong()))
+                data.rows("bots").forEach { row ->
+                    val id = row.textValue("id") ?: return@forEach
+                    FilterChip(id in members, onClick = { members = if (id in members) members - id else members + id },
+                        label = { Text(row.textValue("name") ?: id) }, enabled = enabled)
+                }
+            } else {
+                OutlinedTextField(role, { role = it }, enabled = enabled, label = { Text(s.botsRole) })
+                OutlinedTextField(instructions, { instructions = it }, enabled = enabled, label = { Text(s.botsInstructions) })
+            }
+        }
+    }, confirmButton = {
+        TextButton({ create(buildJsonObject {
+            if (name.isNotBlank()) put("name", name.trim())
+            if (room) {
+                putJsonArray("members") { members.forEach { add(it) } }
+                put("greet", true)
+            } else {
+                if (role.isNotBlank()) put("role", role.trim())
+                if (instructions.isNotBlank()) put("instructions", instructions.trim())
+            }
+        }) }, enabled = enabled && if (room) members.size >= 2 else name.isNotBlank()) { Text(s.commonCreate) }
+    }, dismissButton = { TextButton(close) { Text(s.commonCancel) } })
+}
+
+@Composable
+private fun BotMemory(client: BotClient, address: BotAddress, s: L10n, close: () -> Unit) {
+    var result by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(client, address) {
+        result = try {
+            val view = client.call("memory-view", buildJsonObject { put(address.key, address.id) }) as JsonObject
+            val summary = (view["summary"] as? JsonObject)?.textValue("text")
+            (listOfNotNull(summary) + view.rows("entries").mapNotNull { it.textValue("text") })
+                .joinToString("\n\n").ifBlank { s.botsNoMemory }
+        } catch (c: CancellationException) { throw c } catch (_: Exception) { s.botsMemoryReadFailed }
+    }
+    AlertDialog(onDismissRequest = close, title = { Text(s.botsMemory) },
+        text = { Text(result ?: s.stateLoading, Modifier.verticalScroll(rememberScrollState())) },
+        confirmButton = { TextButton(close) { Text(s.commonClose) } })
+}

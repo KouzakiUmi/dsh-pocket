@@ -1,0 +1,126 @@
+package io.github.kouzakiumi.dsh_pocket.shell
+
+import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import io.github.kouzakiumi.dsh_pocket.nativeclient.*
+import java.util.UUID
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.*
+import kotlinx.serialization.json.*
+
+internal fun JsonObject.textValue(key: String) = (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content
+internal fun JsonObject.flag(key: String) = (get(key) as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull == true
+internal fun JsonObject.rows(key: String) = (get(key) as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+internal fun JsonObject.ids(key: String) = (get(key) as? JsonArray).orEmpty()
+    .mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+
+internal data class BotAddress(val id: String, val room: Boolean, val part: String?, val members: List<String>) {
+    init { require(id.isNotBlank()) }
+    val key get() = if (room) "roomId" else "botId"
+    fun accepts(page: JsonObject) = if (room) page.textValue("roomId") == id else
+        (page.textValue("sessionId") ?: "") == part.orEmpty()
+    fun approvals(state: JsonObject): List<JsonObject> =
+        (state["work"] as? JsonObject)?.rows("approvals").orEmpty().filter {
+            val bot = it.textValue("botId")
+            val scope = it.textValue("roomId")
+            val session = it.textValue("sessionId")
+            it.flag("answerable") && !it.textValue("id").isNullOrBlank() && !session.isNullOrBlank() &&
+                if (room) scope == id && bot in members else scope == null && bot == id && session == part
+        }
+
+    companion object {
+        fun from(row: JsonObject, room: Boolean): BotAddress? {
+            val id = row.textValue("id")?.takeIf { it.isNotBlank() } ?: return null
+            return BotAddress(id, room, row.textValue("sessionId"), row.ids("members"))
+        }
+    }
+}
+
+internal fun JsonObject.addressFor(id: String, room: Boolean): BotAddress? {
+    val match = (rows("bots") + rows("rooms")).singleOrNull { it.textValue("id") == id } ?: return null
+    if (match !in rows(if (room) "rooms" else "bots")) return null
+    return BotAddress.from(match, room)
+}
+
+internal class BotClient(val carrier: DshCarrier, val current: () -> Boolean) {
+    private suspend fun verify() {
+        currentCoroutineContext().ensureActive()
+        if (!current()) throw RetiredSessionOperation()
+    }
+
+    /** HTTP and relay use the same envelope. Never retry a write on the other transport. */
+    suspend fun call(endpoint: String, payload: JsonObject = buildJsonObject {}): JsonElement? {
+        verify()
+        val envelope = buildJsonObject { put("endpoint", endpoint); put("payload", payload) }
+        val timeout = if (endpoint == "send") 40.seconds else 20.seconds
+        val response = when {
+            carrier is HttpWsCarrier -> carrier.botCall(envelope, timeout)
+            carrier.allowsEndpoint("dsBot/call") && carrier.allowsEndpoint("dsBot/feed") ->
+                carrier.call("dsBot/call", envelope, timeout)
+            else -> throw DshCarrierRefusedException("unavailable", "DS Bot unavailable")
+        }
+        verify()
+        val result = when (response) {
+            is DshRpcResult.Error -> throw response.error
+            is DshRpcResult.Ok -> response.value as? JsonObject ?: throw DshProtocolException("Missing bot reply")
+        }
+        val ok = result["ok"] as? JsonPrimitive
+        if (ok == null || ok.isString || ok.booleanOrNull == null) throw DshProtocolException("Invalid bot reply")
+        if (!ok.boolean) throw DshRemoteException((result["error"] as? JsonObject)?.textValue("code") ?: "bot", "Bot request failed")
+        return result["value"]
+    }
+
+    suspend fun hello() = call("hello", buildJsonObject {
+        putJsonObject("client") { put("name", "dsh-go"); put("platform", "android") }
+        putJsonArray("api") { add(1) }
+    }) as JsonObject
+
+    suspend fun state(locale: String) = call("state", buildJsonObject {
+        put("locale", locale); put("avatars", "ref")
+    }) as JsonObject
+
+    suspend fun chat(address: BotAddress, cursor: JsonElement? = null): JsonObject {
+        val page = call(if (address.room) "room-chat" else "chat", buildJsonObject {
+            put(address.key, address.id)
+            if (cursor != null && cursor != JsonNull) put("cursor", cursor)
+        }) as JsonObject
+        check(address.accepts(page))
+        return page
+    }
+
+    suspend fun watch(changed: () -> Unit) {
+        verify()
+        if (carrier is HttpWsCarrier) return carrier.watchBots(changed)
+        check(carrier.allowsEndpoint("dsBot/feed"))
+        val id = UUID.randomUUID().toString()
+        val link = carrier.openLink()
+        val ended = CompletableDeferred<Unit>()
+        try {
+            link.start({ frame ->
+                if (frame.textValue("streamId") == id) when (frame.textValue("type")) {
+                    "item" -> changed()
+                    "end", "error" -> ended.complete(Unit)
+                }
+            }, { _, _ -> ended.complete(Unit) })
+            verify()
+            link.open(id, "dsBot/feed", buildJsonObject { putJsonObject("args") {} })
+            ended.await()
+        } finally {
+            runCatching { link.cancel(id) }
+            withContext(NonCancellable) { runCatching { link.close() } }
+        }
+    }
+}
+
+internal fun botChatItems(rows: List<JsonObject>, room: Boolean): List<ChatItem> =
+    rows.mapIndexedNotNull { index, row ->
+        val text = row.textValue("text").orEmpty()
+        val label = row.textValue("name")
+        val time = (row["time"] as? JsonPrimitive)?.longOrNull
+        when (row.textValue("kind")) {
+            "user" -> UserChatItem(index, time ?: 0L, text, emptyList(), emptyList())
+            "bot" -> AssistantChatItem("bot-" + (row.textValue("id") ?: index),
+                if (room && !label.isNullOrBlank()) "$label\n\n$text" else text, "", index, time, streaming = row.flag("live"))
+            else -> (text.ifBlank { row.textValue("event").orEmpty() }).takeIf { it.isNotEmpty() }
+                ?.let { NoticeChatItem(index, "bot", it) }
+        }
+    }
