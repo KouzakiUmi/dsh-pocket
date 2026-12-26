@@ -11,6 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -131,6 +132,11 @@ private fun CordisPageBody(
                 }
             },
             onWeb = { if (active() && busy == null) web = CordisVisit(visit.id) },
+            island = {
+                if (host != null && !relay) CordisIslandSeat(plugin, host, local, strings) {
+                    source.live() && selection === visit && web == null && plugin in rows
+                }
+            },
             onAction = { action ->
                 if (active() && busy == null) {
                     busy = action
@@ -209,11 +215,39 @@ private fun CordisInventory(
     }
 }
 
+/** A Cordis sheet still has its explicit web entry when this particular dynamic
+ * owner has no renderable region or when the renderer cannot start. */
+@Composable
+private fun CordisIslandSeat(
+    plugin: CordisPlugin, host: PluginWebHost, local: Boolean, strings: L10n, current: () -> Boolean,
+) {
+    val views = PluginWebHost.views ?: return
+    val owner by rememberUpdatedState(current)
+    var seat by remember(host, plugin) { mutableStateOf<PluginIsland?>(null) }
+    LaunchedEffect(host, plugin) {
+        try {
+            val inventory = host.pluginInventory(local) { owner() }
+            if (inventory != null && owner()) seat = plugin.island(inventory)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            seat = null
+        }
+    }
+    val spec = seat ?: return
+    val height = (LocalConfiguration.current.screenHeightDp * .4f).coerceIn(240f, 360f).dp
+    Surface(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(height), shape = MaterialTheme.shapes.large) {
+        PluginWebFrame(host, views, null, spec.session, local, strings, current,
+            island = spec, onIslandFailure = { seat = null })
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CordisSheet(
     s: L10n, plugin: CordisPlugin, title: String?, client: CordisClient, loading: Boolean,
     busy: CordisAction?, notice: String?, onDismiss: () -> Unit, onWeb: () -> Unit, onAction: (CordisAction) -> Unit,
+    island: @Composable () -> Unit,
 ) {
     val versions = plugin.packages.size.toLong()
     var confirm by remember(plugin) { mutableStateOf<Any?>(null) }
@@ -243,6 +277,7 @@ private fun CordisSheet(
                 if (versions > 1) DshSettingsRow(s.commonVersion, value = s.catalogCordisVersionCount(versions))
                 plugin.shown?.let { DshSettingsRow(s.catalogCordisMakeup, value = it.makeup(s)) }
             }
+            island()
             Column(inset, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = onWeb, enabled = idle, modifier = Modifier.fillMaxWidth()) { Text(s.commonOpenInWeb) }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

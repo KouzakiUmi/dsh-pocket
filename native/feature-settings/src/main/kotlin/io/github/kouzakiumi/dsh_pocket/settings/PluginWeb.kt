@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewCompat
@@ -27,6 +28,7 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -50,7 +52,7 @@ interface PluginWebViews {
     fun acceptsDocument(uri: Uri): Boolean = false
 }
 
-internal class PluginPage(val html: ByteArray, val opener: String) {
+internal class PluginPage(val html: ByteArray, val opener: String, val island: IslandAssets? = null) {
     // DSH embeds its boot state and the bridge's compatibility scripts in the authenticated
     // document. Hash just those scripts instead of allowing arbitrary inline code or eval.
     val bootHashes = Regex("(?is)<script(?:\\s[^>]*)?>(.*?)</script\\s*>")
@@ -208,20 +210,53 @@ class PluginWebHost(
         Reader(local, current).invoke(body).also { check(current()) }
     }
 
-    internal suspend fun prepare(context: Context, local: Boolean, current: () -> Boolean): PluginPage =
+    internal suspend fun pluginInventory(local: Boolean, current: () -> Boolean): JsonObject? = withContext(Dispatchers.IO) {
+        val reader = Reader(local, current)
+        reader.inventory ?: reader.document("dsh-go/v1/inventory", optional = true)
+    }
+
+    internal suspend fun prepare(context: Context, local: Boolean, current: () -> Boolean, island: PluginIsland? = null): PluginPage =
         withContext(Dispatchers.IO) {
-            val html = Reader(local, current).html()
-            PluginPage(html, context.assets.open("web/dsh_web_open.js").bufferedReader().use { it.readText() })
+            val reader = Reader(local, current)
+            val assets = island?.let {
+                check(it.valid(checkNotNull(reader.inventory ?: reader.document("dsh-go/v1/inventory"))))
+                IslandAssets(context, it)
+            }
+            val html = reader.html()
+            PluginPage(html, context.assets.open("web/dsh_web_open.js").bufferedReader().use { it.readText() }, assets)
         }
 
     @SuppressLint("SetJavaScriptEnabled")
     internal fun open(
         view: WebView, platform: PluginWebViews, cookies: CookieManager, name: String?, page: PluginPage,
-        session: String?, cordis: Boolean, sidebar: Boolean, current: () -> Boolean, fail: () -> Unit,
+        session: String?, cordis: Boolean, sidebar: Boolean, current: () -> Boolean,
+        theme: () -> JsonObject, onReady: (Boolean) -> Unit, fail: () -> Unit,
     ) {
         check(current() && (name == null || validPluginName(name)))
         val target = session?.takeIf { name == null && it.isNotBlank() }
-        fun matches(url: String) = url == root || (target != null && webSessionHop(root, url))
+        val island = page.island
+        val fragment = island?.spec?.fragment.orEmpty()
+        fun withoutFragment(url: String) = if (fragment.isEmpty()) url else url.removeSuffix(fragment)
+        fun matches(url: String) = withoutFragment(url) == root || (target != null && webSessionHop(root, withoutFragment(url)))
+        var load = 0
+        if (island != null) {
+            check(WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER))
+            view.setBackgroundColor(android.graphics.Color.TRANSPARENT)
+            WebViewCompat.addWebMessageListener(view, "DshGoIsland", setOf(root.removeSuffix("/"))) {
+                    _, message, origin, mainFrame, _ ->
+                if (mainFrame && origin.toString().trimEnd('/') == root.removeSuffix("/") && current()) {
+                    val frame = runCatching {
+                        message.data?.takeIf { it.length <= 8192 }?.let { Json.parseToJsonElement(it) as? JsonObject }
+                    }.getOrNull()
+                    if (frame != null && frame["load"].presetNumber() == load.toLong() && load > 0) {
+                        when (frame.field("t")) {
+                            "ready" -> if (island.spec.accepts(frame, load)) onReady(true) else fail()
+                            "error", "empty" -> fail()
+                        }
+                    }
+                }
+            }
+        }
         cookies.setAcceptThirdPartyCookies(view, false)
         view.settings.apply {
             javaScriptEnabled = true
@@ -242,7 +277,7 @@ class PluginWebHost(
         view.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
                 !(current() && target != null && request.isForMainFrame && request.method == "GET" &&
-                    webSessionHop(root, request.url.toString()))
+                    webSessionHop(root, withoutFragment(request.url.toString())))
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val url = request.url.toString()
@@ -259,9 +294,17 @@ class PluginWebHost(
 
             private var opened = false
 
+            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                if (island != null) {
+                    load++
+                    onReady(false)
+                }
+            }
+
             override fun onPageFinished(view: WebView, url: String) {
                 if (!current() || !matches(url)) return fail()
                 val open = when {
+                    island != null -> island.script(++load, theme())
                     name != null -> "window.__dshAppOpen({pluginItem:[${JsonPrimitive(name)}]});"
                     target != null && !opened -> webSessionTarget(target, cordis)
                     sidebar && !opened -> "window.__dshAppOpen && window.__dshAppOpen({sidebar:true});"
@@ -281,7 +324,7 @@ class PluginWebHost(
         }
         platform.guard(view) { fail() }
         cookies.setCookie(root, "$cookie; Path=/; HttpOnly; SameSite=Strict") { ok ->
-            if (ok && current()) view.loadUrl(root) else fail()
+            if (ok && current()) view.loadUrl(root + fragment) else fail()
         }
     }
 }
@@ -317,17 +360,32 @@ private fun AuthenticatedWeb(
     current: () -> Boolean, onClose: () -> Unit, cordis: Boolean = false, sidebar: Boolean = false,
 ) {
     BackHandler(onBack = onClose)
-    val context = LocalContext.current
-    var retry by remember { mutableIntStateOf(0) }
-    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val zoom = (LocalDensity.current.fontScale * 100).toInt()
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onClose) { Text(strings.commonBack) }
             Text(name ?: strings.commonWeb, maxLines = 1)
         }
-        key(host, name, session, cordis, sidebar, retry) {
+        PluginWebFrame(host, views, name, session, local, strings, current, cordis, sidebar)
+    }
+}
+
+@Composable
+internal fun PluginWebFrame(
+    host: PluginWebHost, views: PluginWebViews, name: String?, session: String?, local: Boolean, strings: L10n,
+    current: () -> Boolean, cordis: Boolean = false, sidebar: Boolean = false,
+    island: PluginIsland? = null, onIslandFailure: (() -> Unit)? = null,
+) {
+    val context = LocalContext.current
+    var retry by remember { mutableIntStateOf(0) }
+    val colors = MaterialTheme.colorScheme
+    val dark = colors.background.luminance() < 0.5f
+    val zoom = (LocalDensity.current.fontScale * 100).toInt().coerceIn(50, 300)
+    val theme by rememberUpdatedState(remember(colors, dark) { islandTheme(colors, dark) })
+    val owner by rememberUpdatedState(current)
+    Column(Modifier.fillMaxSize()) {
+        key(host, name, session, cordis, sidebar, island, retry) {
             var failed by remember { mutableStateOf(false) }
+            var visible by remember { mutableStateOf(island == null) }
             var ready by remember { mutableStateOf<WebView?>(null) }
             var pending by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
             var multiple by remember { mutableStateOf(false) }
@@ -335,7 +393,7 @@ private fun AuthenticatedWeb(
                 val callback = pending ?: return
                 pending = null
                 val valid = result.isNotEmpty() && (multiple || result.size == 1) && result.all(views::acceptsDocument)
-                callback.onReceiveValue(if (valid && current() && !failed) result.toTypedArray() else null)
+                callback.onReceiveValue(if (valid && owner() && !failed) result.toTypedArray() else null)
             }
             val single = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { deliver(listOfNotNull(it)) }
             val many = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { deliver(it) }
@@ -346,17 +404,17 @@ private fun AuthenticatedWeb(
                 var cookies: CookieManager? = null
                 try {
                     check(WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
-                    val page = host.prepare(context, local, current)
+                    val page = host.prepare(context, local, { live.get() && owner() }, island)
                     val view = WebView(context)
                     ready = view
                     WebViewCompat.setProfile(view, profile)
                     val isolated = WebViewCompat.getProfile(view).cookieManager
                     cookies = isolated
-                    if (name == null) view.webChromeClient = object : WebChromeClient() {
+                    if (name == null && island == null) view.webChromeClient = object : WebChromeClient() {
                         override fun onShowFileChooser(
                             webView: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams,
                         ): Boolean {
-                            if (!current() || !live.get() || pending != null || webView !== view ||
+                            if (!owner() || !live.get() || pending != null || webView !== view ||
                                 params.mode !in listOf(FileChooserParams.MODE_OPEN, FileChooserParams.MODE_OPEN_MULTIPLE)) {
                                 callback.onReceiveValue(null)
                                 return true
@@ -370,7 +428,8 @@ private fun AuthenticatedWeb(
                             return true
                         }
                     }
-                    host.open(view, views, isolated, name, page, session, cordis, sidebar, { live.get() && current() }) { failed = true }
+                    host.open(view, views, isolated, name, page, session, cordis, sidebar,
+                        { live.get() && owner() && !failed }, { theme }, { visible = it }) { failed = true }
                     awaitCancellation()
                 } catch (cancel: CancellationException) {
                     throw cancel
@@ -389,15 +448,34 @@ private fun AuthenticatedWeb(
                 }
             }
             val view = ready
+            if (island != null) {
+                LaunchedEffect(visible, failed) {
+                    if (!visible && !failed) {
+                        delay(island.timeout)
+                        if (!visible) failed = true
+                    }
+                    if (failed && owner()) onIslandFailure?.invoke()
+                }
+                LaunchedEffect(view, visible, theme) {
+                    if (visible && view != null && owner()) {
+                        view.evaluateJavascript("window.__dshGoIsland && window.__dshGoIsland.setTheme(" + theme + ");", null)
+                    }
+                }
+            }
             when {
+                failed && onIslandFailure != null -> Unit
                 failed -> {
-                    Text(if (name == null) strings.webPageNotOpened else strings.pluginsIslandFailed)
+                    Text(if (name == null && island == null) strings.webPageNotOpened else strings.pluginsIslandFailed)
                     Button(onClick = { retry++ }) { Text(strings.commonRetry) }
                 }
                 view == null -> Text(if (name == null) strings.stateLoading else strings.pluginsIslandOpening)
-                else -> AndroidView(factory = { view }, modifier = Modifier.fillMaxSize()) {
-                    views.setDark(it, dark)
-                    views.setTextZoom(it, zoom)
+                else -> Box(Modifier.fillMaxSize()) {
+                    AndroidView(factory = { view }, modifier = Modifier.fillMaxSize()) {
+                        it.visibility = if (visible) android.view.View.VISIBLE else android.view.View.INVISIBLE
+                        views.setDark(it, dark)
+                        views.setTextZoom(it, zoom)
+                    }
+                    if (!visible) CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp))
                 }
             }
         }

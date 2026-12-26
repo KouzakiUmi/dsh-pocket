@@ -137,7 +137,7 @@ fun hasSessionPlugins(
     }
 }
 
-private class OpenPane(val plugin: String?)
+private class OpenPane(val plugin: String?, val page: ConversationWebPage? = null, val sidebar: Boolean = false)
 
 @NonRestartableComposable
 @Composable
@@ -173,6 +173,7 @@ fun ConversationPluginsPane(
             val target = opened
             val views = PluginWebHost.views
             val onWeb: (String?) -> Unit = { if (host.live() && views != null) opened = OpenPane(it) }
+            val onPage: (ConversationWebPage) -> Unit = { if (host.live() && views != null) opened = OpenPane(null, it) }
             val shared = extensions?.runtime?.takeIf { it.scope == scope && it.host.live() }
             val runtime = shared ?: rememberPluginRuntime(host, scope, web, strings, panes)
             val body: @Composable (ConversationPanelEntry) -> Unit = { panel -> NativeConversationPanel(panel, runtime) }
@@ -182,19 +183,67 @@ fun ConversationPluginsPane(
                 target != null && views != null -> {
                     val live = { host.live() && opened === target }
                     val close = { opened = null }
-                    if (target.plugin != null) PluginWeb(web, views, target.plugin, local, strings, live, close)
-                    else SessionWeb(web, sessionId, local, false, strings, live, close)
+                    if (target.page != null) {
+                        BackHandler(onBack = close)
+                        Column(Modifier.fillMaxSize()) {
+                            TextButton(onClick = close) { Text(strings.commonBack) }
+                            ConversationIsland(target.page, web, views, local, sessionId, strings, live) {
+                                opened = OpenPane(null, sidebar = target.page.global)
+                            }
+                        }
+                    } else if (target.plugin != null) PluginWeb(web, views, target.plugin, local, strings, live, close)
+                    else SessionWeb(web, sessionId.takeUnless { target.sidebar }, local, false, strings, live, close,
+                        sidebar = target.sidebar)
                 }
-                detail -> ConversationPluginDetails(panes.detail(), strings, onWeb, body)
+                detail -> {
+                    val pages = panes.detail()
+                    if (views != null && pages.panels.isEmpty() && pages.pages.size == 1) {
+                        val page = pages.pages.single()
+                        ConversationIsland(page, web, views, local, sessionId, strings, host::live) {
+                            opened = OpenPane(null, sidebar = page.global)
+                        }
+                    } else ConversationPluginDetails(pages, strings, onWeb, onPage, body)
+                }
                 else -> ConversationPluginContent(
                     panes, strings, picked,
                     select = { if (host.live()) { picked = it; web.selectedPane = it } },
                     onPlugins = settings,
                     onWeb = onWeb,
+                    onPage = onPage,
+                    chatIsland = {
+                        val source = panes.sources.firstOrNull()
+                        if (source != null && views != null) {
+                            var fallen by remember { mutableStateOf(false) }
+                            if (!fallen) {
+                                val spec = PluginIsland("dsh-go.chat", source.name, "", sessionId)
+                                Box(Modifier.fillMaxWidth().height(240.dp).padding(horizontal = 16.dp)) {
+                                    PluginWebFrame(web, views, null, sessionId, local, strings, host::live,
+                                        island = spec, onIslandFailure = { fallen = true })
+                                }
+                            }
+                        }
+                    },
                     content = body,
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ConversationIsland(
+    page: ConversationWebPage, web: PluginWebHost, views: PluginWebViews, local: Boolean, session: String,
+    strings: L10n, current: () -> Boolean, onWeb: () -> Unit,
+) {
+    val island = page.island(session)
+    var failed by remember(island) { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize()) {
+        Text(page.title, Modifier.padding(horizontal = 20.dp, vertical = 6.dp), style = MaterialTheme.typography.titleSmall)
+        if (failed) {
+            PluginReadFailure(strings.pluginsIslandFailed, strings) { failed = false }
+            TextButton(onClick = onWeb) { Text(strings.commonOpenInWeb) }
+        } else PluginWebFrame(web, views, null, island.session, local, strings, current, island = island,
+            onIslandFailure = { failed = true })
     }
 }
 
@@ -204,6 +253,7 @@ internal fun ConversationPluginDetails(
     panes: ConversationPlugins,
     strings: L10n,
     onWeb: (String?) -> Unit,
+    onPage: ((ConversationWebPage) -> Unit)? = null,
     content: @Composable (ConversationPanelEntry) -> Unit,
 ) {
     val single = panes.panels.size == 1 && panes.pages.isEmpty()
@@ -227,16 +277,18 @@ internal fun ConversationPluginDetails(
                     DshSettingsRow(item.title, modifier = Modifier.testTag(item.key), leading = { PluginIcon(20) },
                         onClick = { selected = item })
                 }
-                panes.pages.forEach { page -> ConversationPageLink(page, strings, onWeb) }
+                panes.pages.forEach { page -> ConversationPageLink(page, strings, onWeb, onPage) }
             }
         }
     }
 }
 
 @Composable
-private fun ConversationPageLink(page: ConversationWebPage, strings: L10n, onWeb: (String?) -> Unit) {
-    DshSettingsRow(page.title, modifier = Modifier.testTag(page.key), value = strings.commonWeb,
-        leading = { PluginIcon(20) }, onClick = { onWeb(if (page.global) page.pkg else null) })
+private fun ConversationPageLink(
+    page: ConversationWebPage, strings: L10n, onWeb: (String?) -> Unit, onPage: ((ConversationWebPage) -> Unit)?,
+) {
+    DshSettingsRow(page.title, modifier = Modifier.testTag(page.key), value = if (onPage == null) strings.commonWeb else null,
+        leading = { PluginIcon(20) }, onClick = { if (onPage != null) onPage(page) else onWeb(if (page.global) page.pkg else null) })
 }
 
 @Composable
@@ -247,6 +299,8 @@ internal fun ConversationPluginContent(
     select: (String) -> Unit,
     onPlugins: () -> Unit,
     onWeb: (String?) -> Unit,
+    onPage: ((ConversationWebPage) -> Unit)? = null,
+    chatIsland: (@Composable () -> Unit)? = null,
     content: @Composable (ConversationPanelEntry) -> Unit,
 ) {
     if (panes.choices == 0) {
@@ -265,7 +319,7 @@ internal fun ConversationPluginContent(
             }
         }
         Box(Modifier.fillMaxWidth().weight(1f)) {
-            if (selected == null) ConversationWebLinks(panes, strings, onWeb)
+            if (selected == null) ConversationWebLinks(panes, strings, onWeb, onPage, chatIsland)
             else key(selected.key) { content(selected) }
         }
     }
@@ -317,7 +371,10 @@ private fun NoConversationPlugins(strings: L10n, onPlugins: () -> Unit) {
 }
 
 @Composable
-private fun ConversationWebLinks(panes: ConversationPlugins, strings: L10n, onWeb: (String?) -> Unit) {
+private fun ConversationWebLinks(
+    panes: ConversationPlugins, strings: L10n, onWeb: (String?) -> Unit,
+    onPage: ((ConversationWebPage) -> Unit)?, chatIsland: (@Composable () -> Unit)?,
+) {
     LazyColumn(Modifier.fillMaxSize().testTag("chat-plugins-pane"), contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp)) {
         if (panes.sources.isNotEmpty()) item {
             val names = panes.sources.joinToString(strings.viewListSeparator) { it.title(strings.locale.tag) }
@@ -325,10 +382,11 @@ private fun ConversationWebLinks(panes: ConversationPlugins, strings: L10n, onWe
                 .padding(horizontal = 20.dp).padding(bottom = 8.dp),
                 color = DshThemeTokens.colors.textTertiary, style = MaterialTheme.typography.bodySmall, maxLines = 2)
         }
+        if (panes.sources.isNotEmpty() && chatIsland != null) item { chatIsland() }
         item {
             DshSettingsSection(Modifier.testTag("chat-plugins-ways-in")) {
                 panes.pages.forEachIndexed { index, page ->
-                    ConversationPageLink(page, strings, onWeb)
+                    ConversationPageLink(page, strings, onWeb, onPage)
                     if (index != panes.pages.lastIndex || panes.sources.isNotEmpty()) DshSettingsDivider(indented = true)
                 }
                 panes.sources.forEach { bundle ->

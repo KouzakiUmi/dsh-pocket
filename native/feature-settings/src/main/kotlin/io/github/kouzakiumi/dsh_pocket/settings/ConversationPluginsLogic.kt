@@ -5,7 +5,7 @@ import kotlinx.serialization.json.*
 private const val TAB = "sidebar.right.pane.tab"
 private const val VIEW = "conversation.view"
 private const val MAIN = "main"
-private val chatSlots = listOf(
+internal val chatSlots = listOf(
     "conversation.session.header.actions", "conversation.session.header.utilities",
     "conversation.input.dock", "conversation.input.left", "conversation.input.right",
     "conversation.input.overlay", "conversation.composer.dock",
@@ -32,7 +32,7 @@ internal data class ConversationPanelEntry(
 }
 
 internal data class ConversationWebPage(
-    val slot: String, val pkg: String, val cell: String, val title: String,
+    val slot: String, val pkg: String, val cell: String, val title: String, val names: List<String> = emptyList(),
 ) {
     val key = "$slot|$pkg|$cell"
     val global get() = slot == MAIN
@@ -139,11 +139,17 @@ internal fun conversationPluginsFrom(
     fun label(row: JsonObject) = LocalizedPluginText.fromJson(row["label"])?.resolve(locale)
     val sources = chatSlots.flatMap(::occupants).mapNotNull { it.field("package")?.let(enabled::get) }.distinctBy { it.name }
     val titles = occupants("$TAB.title").associateBy { it.field("package") to it.field("cell") }
+    val mainTitles = occupants("sidebar.panellist").associateBy { it.field("package") to it.field("cell") }
     fun pages(slot: String) = occupants(slot).mapNotNull { row ->
         val bundle = row.field("package")?.let(enabled::get) ?: return@mapNotNull null
         val cell = row.field("cell").orEmpty()
-        val tab = if (slot == TAB) titles[bundle.name to cell]?.let(::label) else null
-        ConversationWebPage(slot, bundle.name, cell, (tab ?: label(row) ?: bundle.title(locale)).caption(80))
+        val heading = when (slot) { TAB -> titles[bundle.name to cell]; MAIN -> mainTitles[bundle.name to cell]; else -> null }
+        val title = (label(row) ?: heading?.let(::label) ?: bundle.title(locale)).caption(80)
+        val names = listOfNotNull(row, heading).flatMap { entry ->
+            val label = entry["label"]
+            if (label is JsonObject) label.values.mapNotNull { it.presetString() } else listOfNotNull(label.presetString())
+        }
+        ConversationWebPage(slot, bundle.name, cell, title, (names + title).distinct())
     }.distinctBy { it.key }
     // When there are no conversation tabs, views precede global panels. A global
     // panel never receives the containing chat's id.
