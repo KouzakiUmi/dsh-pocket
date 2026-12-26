@@ -58,6 +58,12 @@ class LauncherManifestTest {
         assertEquals("android.permission.BIND_QUICK_SETTINGS_TILE", tile.getAttribute("android:permission"))
     }
 
+    @Test fun phoneToolsDeclareCalendarReadAndClockIntentPermissions() {
+        val permissions = manifest().children("uses-permission").map { it.getAttribute("android:name") }
+        assertTrue("android.permission.READ_CALENDAR" in permissions)
+        assertTrue("com.android.alarm.permission.SET_ALARM" in permissions)
+    }
+
     @Test fun thePhoneShowsTheAppAsDshPocket() {
         val app = manifest().children("application").single()
         // The name comes from build.gradle.kts: DSH Pocket, DSH Pocket 测试 (--side), or DSH Run (--run).
