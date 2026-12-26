@@ -42,8 +42,7 @@ class DshService : Service() {
         schedule = { delay, task -> main.postDelayed(task, delay) },
         cancel = { task -> main.removeCallbacks(task) },
     )
-    private var networkCallback: ConnectivityManager.NetworkCallback? = null
-    private var networkWatch: NetworkAccess.Watch? = null
+    private val networkWatch = RuntimeNetwork.ServiceWatch(::registerNetworkCallback)
     private var installSink: RuntimeController.EventSink? = null
     private var installPercent = -1
     private var installUpgrade = false
@@ -152,7 +151,7 @@ class DshService : Service() {
                     stopSelf(startId)
                 } else {
                     // New runs schedule a refresh themselves. A service recreation can rejoin an existing run.
-                    if (!started) syncNetworkCallback(controller)
+                    if (!started) networkWatch.sync(controller.network)
                     syncWakeLock()
                 }
             }
@@ -177,7 +176,7 @@ class DshService : Service() {
         protection.detach(this)
         installSink?.let { RuntimeController.get(this).removeSink(it) }
         installSink = null
-        unregisterNetworkCallback()
+        networkWatch.close()
         wakeLockGate.releaseNow()
         releaseWakeLock()
         super.onDestroy()
@@ -200,38 +199,20 @@ class DshService : Service() {
         locationForeground = enabled
     }.isSuccess
 
-    private fun unregisterNetworkCallback() {
-        networkWatch?.let { RuntimeController.get(this).onNetworkWatchStopped(it) }
-        networkWatch = null
-        networkCallback?.let { callback ->
-            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-            runCatching { cm.unregisterNetworkCallback(callback) }
-        }
-        networkCallback = null
-    }
-
-    private fun syncNetworkCallback(controller: RuntimeController) {
-        if (networkWatch?.let(controller::isCurrentNetworkWatch) == true) return
-        unregisterNetworkCallback()
-        val watch = controller.onNetworkWatchStarted() ?: return
+    private fun registerNetworkCallback(events: RuntimeNetwork.Callback): () -> Unit {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        networkWatch = watch
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
-                controller.refreshDns(watch, properties)
+                events.onDnsChanged(properties.dnsServers)
             }
 
             // API 29+: the system cut (or restored) this uid's network, e.g. a vendor background policy.
             override fun onBlockedStatusChanged(network: Network, blocked: Boolean) {
-                controller.onNetworkBlocked(watch, blocked, MainActivity.inForeground)
+                events.onBlocked(blocked, MainActivity.inForeground)
             }
         }
-        if (runCatching { cm.registerDefaultNetworkCallback(callback) }.isSuccess) {
-            networkCallback = callback
-        } else {
-            controller.onNetworkWatchStopped(watch)
-            networkWatch = null
-        }
+        cm.registerDefaultNetworkCallback(callback)
+        return { cm.unregisterNetworkCallback(callback) }
     }
 
     private fun logBackgroundPolicy(controller: RuntimeController) {
@@ -442,9 +423,8 @@ class DshService : Service() {
         }
 
         /** Called on the main looper. Always use the current service, even for a delayed refresh. */
-        internal fun refreshNetworkWatch(controller: RuntimeController) {
-            if (running) activeService?.syncNetworkCallback(controller)
-        }
+        internal val activeNetworkWatch: RuntimeNetwork.ServiceWatch?
+            get() = if (running) activeService?.networkWatch else null
 
         /** The service is in the foreground (so the controller may start DSH directly). */
         val isRunning: Boolean get() = running

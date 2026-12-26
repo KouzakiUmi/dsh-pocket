@@ -2,13 +2,11 @@ package io.github.kouzakiumi.dsh_pocket.runtime
 
 import io.github.kouzakiumi.dsh_pocket.i18n.AppStrings
 import io.github.kouzakiumi.dsh_pocket.R
-import io.github.kouzakiumi.dsh_pocket.core.platform.background.NetworkAccess
 import android.content.Context
 import io.github.kouzakiumi.dsh_pocket.files.saf.RootMaintenanceActiveException
 import io.github.kouzakiumi.dsh_pocket.files.saf.SafSharePrefs
 import io.github.kouzakiumi.dsh_pocket.performance.PerformancePolicy
 import android.content.Intent
-import android.net.LinkProperties
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -25,6 +23,8 @@ import java.io.File
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+
+internal fun runtimeStatusEvent(status: Map<String, Any?>) = mapOf("type" to "status", "status" to status)
 
 /**
  * Process-wide owner of the local runtime: install state, the DSH process, logs, and the
@@ -120,7 +120,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
 
     private fun retireLocalAccess(generation: Int) {
         localAccessStoppedGeneration = maxOf(localAccessStoppedGeneration, generation)
-        setNetworkRun(null)
+        network.setRun(null)
         pocketGithub.setRun(null)
     }
 
@@ -140,7 +140,18 @@ class RuntimeController private constructor(private val app: Context) : DshProce
     /** The main profile as it was when the current normal run booted; becomes the LKG when healthy. */
     @Volatile private var bootProfile: ProfileSnapshot? = null
     private val runTail = ArrayDeque<String>()
-    private val networkAccess = NetworkAccess()
+    internal val network = RuntimeNetwork(
+        postToService = { refresh -> main.post { DshService.activeNetworkWatch?.let(refresh) } },
+        phase = { phase },
+        currentRun = {
+            val gen = runGen
+            gen.takeIf { !resetting && stopGen < gen && localAccessStoppedGeneration < gen && runGen == gen }
+        },
+        worker = worker,
+        writeDns = { servers -> noteDns(GuestSetup.writeResolvConf(installer.rootfs, servers), DnsConfigSource.NETWORK) },
+        log = { line -> log(line, "system") },
+        emitStatus = ::emitStatus,
+    )
     private val dnsLog = DnsConfigLog()
 
     /** Start → spawn → listening, logged in one line when DSH comes up. */
@@ -212,11 +223,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
         val runtimePhase = phase
         val url = baseUrl
         val credential = token
-        val network = networkAccess.snapshot().takeIf {
-            runtimePhase == Phase.RUNNING && process != null && it.runId == generation &&
-                !resetting && stopGen < generation && localAccessStoppedGeneration < generation && runGen == generation
-        }
-        return mapOf(
+        return mutableMapOf<String, Any?>(
             "abi" to (runCatching { manifest.abi }.getOrNull() ?: Build.SUPPORTED_ABIS.firstOrNull()),
             "bundledVersion" to runCatching { manifest.runtimeVersion }.getOrNull(),
             "installedVersion" to runCatching { installer.installedVersion() }.getOrNull(),
@@ -243,9 +250,6 @@ class RuntimeController private constructor(private val app: Context) : DshProce
             "failure" to failure?.toMap(),
             "mainFailure" to mainFailure?.toMap(),
             "healthyAt" to healthyAt,
-            "networkRunId" to network?.runId,
-            "networkBlocked" to (network?.isBlocked == true),
-            "networkBlockedAt" to network?.blockedAt,
             "personalRootEnabled" to personalRootEnabled(),
             "directEngineEnabled" to direct.enabled,
             "directEngineAvailable" to direct.available,
@@ -261,7 +265,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
             "launchSpawned" to (lastLaunch?.spawned == true),
             "launchFailureReason" to lastLaunch?.failureReason,
             "tidyingFiles" to tidyingFiles,
-        )
+        ).apply { network.addStatus(this, runtimePhase, generation, process != null) }
     }
 
     private fun personalRootEnabled() = personalRootEnabled(app)
@@ -1029,7 +1033,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
         val personalRoot = pendingPersonalRoot
         runSafe = safe
         val gen = ++runGen
-        setNetworkRun(gen)
+        network.setRun(gen)
         readyAt = null
         healthyAt = null
         synchronized(runTail) { runTail.clear() }
@@ -1182,50 +1186,8 @@ class RuntimeController private constructor(private val app: Context) : DshProce
         return true
     }
 
-    /** The default network changed: point the guest's resolv.conf at its DNS. */
-    internal fun refreshDns(watch: NetworkAccess.Watch, properties: LinkProperties) {
-        val gen = runGen
-        val servers = GuestSetup.pickDns(properties.dnsServers)
-        worker.execute {
-            if (phase == Phase.RUNNING || phase == Phase.STARTING) {
-                // Check ownership where this queued write executes, not only in the callback.
-                // If a stop/start follows this check, its startup DNS write is later on this worker.
-                if (gen != runGen || stopGen >= gen || !networkAccess.isCurrent(watch)) return@execute
-                noteDns(GuestSetup.writeResolvConf(installer.rootfs, servers), DnsConfigSource.NETWORK)
-            }
-        }
-    }
-
     private fun noteDns(report: DnsConfigReport, source: DnsConfigSource) {
         dnsLog.line(report, source, System.currentTimeMillis(), SystemClock.elapsedRealtime())?.let { log(it, "system") }
-    }
-
-    /** The system blocked or restored this app's network (DshService's default network callback). */
-    internal fun onNetworkBlocked(watch: NetworkAccess.Watch, blocked: Boolean, inForeground: Boolean) {
-        val line = networkAccess.onBlocked(watch, blocked, inForeground) ?: return
-        log(line, "system")
-        emitStatus()
-    }
-
-    private fun setNetworkRun(generation: Int?) {
-        if (networkAccess.setRun(generation)) {
-            // Reconcile the latest run on the service thread, including restarts without ACTION_START.
-            main.post { DshService.refreshNetworkWatch(this) }
-        }
-    }
-
-    internal fun isCurrentNetworkWatch(watch: NetworkAccess.Watch) = networkAccess.isCurrent(watch)
-
-    internal fun onNetworkWatchStarted(): NetworkAccess.Watch? {
-        val watch = networkAccess.startWatch() ?: return null
-        // A replacement service may have retired the old watch before its onDestroy arrives.
-        if (phase == Phase.RUNNING) emitStatus()
-        return watch
-    }
-
-    /** Retire only this registration; a late old service must not reset its replacement. */
-    internal fun onNetworkWatchStopped(watch: NetworkAccess.Watch) {
-        if (networkAccess.reset(watch)) emitStatus()
     }
 
     /** A line of the app's own into the runtime log. */
@@ -1833,7 +1795,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
     private fun log(line: String, stream: String, storageLine: String = line) = runtimeLogs.accept(line, stream, storageLine)
 
     private fun setPhase(next: Phase) {
-        if (next != Phase.STARTING && next != Phase.RUNNING) setNetworkRun(null)
+        if (next != Phase.STARTING && next != Phase.RUNNING) network.setRun(null)
         if (next == Phase.ERROR && serviceRecovery.canRecreate) note("[dsh-app] runtime failed; system service recreation disabled")
         if (next in setOf(Phase.INSTALLED, Phase.NOT_INSTALLED, Phase.INSTALLING, Phase.ERROR)) serviceRecovery.clear()
         if (next != Phase.RUNNING) {
@@ -1851,7 +1813,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
     }
 
     private fun emitStatus() = synchronized(statusPublishLock) {
-        emit(mapOf("type" to "status", "status" to statusSnapshot()))
+        emit(runtimeStatusEvent(statusSnapshot()))
     }
 
     private fun emit(event: Map<String, Any?>) {

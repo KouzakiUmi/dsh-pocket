@@ -511,7 +511,7 @@ class RuntimePlugin :
         val s = RuntimeController.EventSink { events.success(it) }
         sink = s
         ctrl.addSink(s)
-        events.success(mapOf("type" to "status", "status" to ctrl.statusSnapshot()))
+        events.success(runtimeStatusEvent(ctrl.statusSnapshot()))
     }
 
     override fun onCancel(arguments: Any?) {
