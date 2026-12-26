@@ -1,5 +1,12 @@
 # DSH Pocket Android 原生重构交接 · 2026-12-26
 
+## 2026-12-26 收尾状态
+
+- 远端 `origin/main = c41218e7` 已发布 `v2.3.22+12260103`；发布链 CI [51818467768](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/51818467768) 的 `verify`、`build`、`settings-ui`、`sign`、`release`、`delta`、`metadata` 全部成功。
+- 本地 `main = 544f8839`，在 `c41218e7` 之上完成 CLI 身份修复（`08f333f9`）、设置行禁用语义与自动审批重试（`8df1e1e6`）、原生 binding 与提问续答闭环（`24ed4928`、`0467c316`）以及永久拒绝/绑定边界补修（`544f8839`）。尚未推送，相关验证**待 CI**；本次收尾不授权推送、发布或安装。
+- 主聊天原生读取、历史超大消息分片、`workspace/not-found` 时一次默认目录回退、Kiro 取消下载清理均已落地；分别见根目录[发布说明](../../RELEASE_NOTES.md)中的已发布条目，以及 `cc4eac04`、`f4e7d0a9`、`0a90f9fc`、`da835b0f`。
+- 下方续接记录及“上一轮交接快照”保留当时的调查、授权范围和行踪证据；其中 CI 进行中、渠道增量未集成、workspace 回退尚缺等描述均为历史状态，不能当作当前待办。当前仍未完成的生产门禁以[审批与后台核对表](android-native-approval-audit.md)和文末接续清单为准。
+
 ## 2026-12-26 续接记录 · room/2n8yv
 
 天舟从本地 `0a898330` 接手，已刷新 origin 并核查所有分支、工作树和历史补丁。手机只做轻量检查，重型验证交给 CI。用户本轮仅授权推送 `ci/pocket-ukffv-native`。正式入口仍由 Flutter 启动，未改远端 main、未发布、未安装。根目录发布说明仍对应 `2.3.22+1`，以下功能属于独立壳开发进度。
@@ -17,14 +24,14 @@
 
 ### 会话复核与后续
 
-- 第二轮收尾（羲和接手 `tefea8`，因天舟达 100 轮上限）：已合入祝融 `5aaf460c`（`tdvz7p`，创建遇 `workspace/not-found` 时若所选工作区已变则不再误开默认会话）、羲和 `2e10f56c`（`tkt5xw`，[ChannelSettingsTest](../../native/feature-settings/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/settings/ChannelSettingsTest.kt) 新增过期模型拉取不覆盖手动输入与 DSH 绑定渠道不可删除两个回归，共 10 个用例）以及鹊桥 `4230a0aa`（`td7ec3`，[审批与后台核对表](android-native-approval-audit.md)）。本轮三个临时工作树与分支均已清理。`DshSettingsRow` 在 `enabled = false` 时仅省略 `clickable` 并设 `alpha(0.5f)`、缺 `semantics { disabled() }`，后续需在 `core-design` 补齐；[审批与后台核对表](android-native-approval-audit.md)列出的缺口（自动允许失败未移除去重、`binding` 固定为 `1`、独立壳缺后台服务/通知与 `watchTimeout`/续答闭环）均待后续迁移。
-- CI `51857231314`（`da835b0f`）：`settings-ui (compose)`、`settings-ui (legacy)` 与 `android-tests` 已 `success`；`verify` 仍 `in_progress`，日志待完成后复查。`173c1dad`、`5aaf460c`、`2e10f56c` 及本轮合入提交均**待 CI 验证**。本轮未推送任何分支（含远端 `main` 和 `ci/pocket-ukffv-native`）、未发布、未安装。
+- 第二轮收尾（羲和接手 `tefea8`，因天舟达 100 轮上限）：已合入祝融 `5aaf460c`（`tdvz7p`，创建遇 `workspace/not-found` 时若所选工作区已变则不再误开默认会话）、羲和 `2e10f56c`（`tkt5xw`，[ChannelSettingsTest](../../native/feature-settings/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/settings/ChannelSettingsTest.kt) 新增过期模型拉取不覆盖手动输入与 DSH 绑定渠道不可删除两个回归，共 10 个用例）以及鹊桥 `4230a0aa`（`td7ec3`，[审批与后台核对表](android-native-approval-audit.md)）。本轮三个临时工作树与分支均已清理。后续 `8df1e1e6` 已补 `DshSettingsRow` 禁用语义与自动审批失败重试；`24ed4928`、`0467c316`、`544f8839` 已补真实 binding、`watchTimeout`/续答和控制流恢复。独立壳后台服务/通知仍待生产化。
+- **历史状态（已被顶部收尾状态取代）**：CI `51857231314`（`da835b0f`）记录时 `verify` 仍 `in_progress`，该运行随后已全链成功，并由 `c41218e7` 的 `51818467768` 完成发布验证。记录时的本轮合入提交曾**待 CI 验证**，不能据此推断当前本地 `544f8839` 已验证；该提交尚未推送。记录时未推送任何分支、未发布、未安装。
 - 同 URL、同会话 ID 切换绑定见 SessionOwnerTest 和 SessionInteractionTest。同一 eventId 在新 clientId 上重送，只允许当前请求对象作答。首次快照被识别为子代理时 SessionControls 撤销写权限，前后台、分叉及队列清理已有对应回归。
 - 正式应用的 quiet 降流策略仍归 ChatController。独立壳暂停时会撤销操作并停止订阅，尚未接入后台保活与通知抑制。SessionCommands.cancel 与 Dart 均只发送 sessionId，不能声称服务端会校验某一次执行。下一步核对后台审批与定时提问，再按下文生产切换清单推进。
 
 ## 上一轮交接快照 · room/ukffv
 
-以下为接手时的历史记录，原 CI 失败和渠道工作树的当前处理结果见上方续接记录。
+以下为接手时的历史记录，原 CI 失败、渠道工作树和待办均以顶部收尾状态为准，不再代表当前代码状态。
 
 ## 从哪里接手
 
@@ -57,12 +64,12 @@
 
 | 来源 | 现场和责任 |
 | --- | --- |
-| `t89s8a`，柠檬（DSH），`ukffv/3a-dsh`，基线 `b86023aa` | `/root/workspace/ukffv-3a-dsh` 留有 **6 个 intent-to-add 文件、1476 行**。成员已停工，蓝莓负责后续比对。基础实现已在 `92b762db`，以下增量尚未集成 |
+| `t89s8a`，柠檬（DSH），`ukffv/3a-dsh`，基线 `b86023aa` | `/root/workspace/ukffv-3a-dsh` 留有 **6 个 intent-to-add 文件、1476 行**。成员已停工，蓝莓负责后续比对。基础实现已在 `92b762db`；增量当时尚未集成，现已由 `fc6b948d`、`74e5d533`、`173c1dad`、`49515050`、`6d060158`、`100b9ca7`、`da835b0f` 移植，原工作树仍须保留 |
 | `tqc4jb`，原分配给石榴（Devin），`ukffv/3a-files`，基线 `939f2f93` | `/root/workspace/ukffv-3a-files` 复查时干净，无独有提交。蓝莓已在 `12a75a2f` 接入只读目录和带版本校验的文本窗口。该树在此前清理后再次出现，先核实成员是否仍在使用 |
 
 渠道未提交文件均在 `native/feature-settings/src` 的 `settings` 包。主代码为 `ChannelSettings.kt`、`ChannelSettingsApi.kt`、`ChannelSettingsForm.kt`、`ChannelSettingsState.kt`，测试为 `ChannelSettingsApiTest.kt` 和 `ChannelSettingsTest.kt`。当前稳定补丁 ID 为 `daf9871f8040c58e0e9088ada0e9db8be6444e23`。仅备份分支指针会遗漏全部六个文件。
 
-接手时先比对 [ModelRoutes.kt](../../native/feature-settings/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/settings/ModelRoutes.kt) 和 [Dart 渠道契约](../../packages/dsh_client/lib/src/agent_backends_channels_api.dart)。主线已有列表、编辑、分配及写后回读。候选增量包括模型拉取、渠道删除、网关状态、备注、传输方式和认证头。两套代码有同名页面和测试，不能整批覆盖。保留主线地址校验、地址改变须重新输入密钥及写后回读规则。逐项移植并接入回归后，记录落点，再确认工作树没有独有内容。
+接手时先比对 [ModelRoutes.kt](../../native/feature-settings/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/settings/ModelRoutes.kt) 和 [Dart 渠道契约](../../packages/dsh_client/lib/src/agent_backends_channels_api.dart)。主线已有列表、编辑、分配及写后回读。当时候选增量包括模型拉取、渠道删除、网关状态、备注、传输方式和认证头，这些功能现已落地，剩余缺口见上方续接记录。两套代码有同名页面和测试，当时不能整批覆盖；保留主线地址校验、地址改变须重新输入密钥及写后回读规则。原工作树仍须在确认没有独有内容后再处理。
 
 ## 入口与行为边界
 
@@ -72,9 +79,9 @@
 - **已核对的成员提交** 包括 `c2845d33` 的宿主答复、`c0bb8118` 的 15 个目录端点、`b1c38e0e` 的本地登录、`d1cf6c30` 的工作区重订阅、`069d54d9` 的时间线修订，均已进入主线。Agent 的 `turn` 在 `8b9cdfcd` 已从 `instanceId` 与 `activeTurn.turnToken` 读取，缺字段时才为空。
 - **长消息** 由 `e9218baf` 增加分块纯文本阅读。[设备用例](../../native/feature-chat/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/chat/ChatTimelineTest.kt) 覆盖 2001 条消息跳转和超过 1 MiB 的末尾内容。真机快滑、首字延迟、帧率和 PSS 峰值仍未验收。
 
-## 通过 CI 后的接续顺序
+## 历史接续顺序 · 已完成项以顶部收尾状态为准
 
-1. 复核 [ChatHostModel](../../native/feature-shell/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/shell/ChatHostModel.kt) 中同 URL、同会话 ID 切主机，断线更换 clientId 后重送 eventId，前后台与 quiet 切换，取消、分叉和子代理隔离。当前取消在客户端检查会话及帧，协议仅发送 `sessionId`，未证明能绑定服务端某次执行。新建会话已传 `workspaceId`，仅在 `workspace/not-found` 时按 Dart 规则改用默认目录的逻辑尚缺。
+1. 复核 [ChatHostModel](../../native/feature-shell/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/shell/ChatHostModel.kt) 中同 URL、同会话 ID 切主机，断线更换 clientId 后重送 eventId，前后台与 quiet 切换，取消、分叉和子代理隔离。当前取消在客户端检查会话及帧，协议仅发送 `sessionId`，未证明能绑定服务端某次执行。新建会话已传 `workspaceId`；`workspace/not-found` 时一次默认目录回退已由 `cc4eac04`、`f4e7d0a9` 落地，回归见上方来源表，不再是待办。
 2. 核对自动审批的通知抑制、后台订阅保活、远端身份变化时撤销授权，以及定时提问的等待和续答。不得把自动允许直接等同于提升新会话权限。
 3. 对齐主机恢复、跨主机蜂巢和成员权限、剩余设置及文件预览。再接入正式启动、分享、深链、通知、更新、权限和进程恢复。原生 SSH、配对、中继和 Flutter 运行时移除仍未交付。
 4. 正式切换前验证长会话、中文输入法、系统粘贴、无障碍、锁屏重连和 2.3.x 覆盖升级数据保留。最终检查 Android 发布包不含 Flutter 运行时与旧 UI，并验证其他平台。涉及安装或发布须另获授权。
