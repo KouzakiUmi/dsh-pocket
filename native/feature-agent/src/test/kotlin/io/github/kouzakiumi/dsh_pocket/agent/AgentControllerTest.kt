@@ -135,9 +135,27 @@ class AgentControllerTest {
         assertEquals(1, chat.acceptedCount)
     }
 
+    @Test fun queuedAndSteeredInputsBelongToTheTurnThatOfferedThem() {
+        open()
+        replies["submit"] = { """{"accepted":true}""" }
+        val start = """{"type":"turn.start"}"""
+        pushes.tryEmit(events(start))
+        val turn = requireNotNull(chat.sendModeOwner)
+        controller.send("tap")
+        controller.sendWithMode(turn, true, "now", emptyList())
+        controller.sendWithMode(turn, false, "later", emptyList())
+        pushes.tryEmit(events("""{"type":"turn.end"}""", start))
+        controller.sendWithMode(turn, true, "expired", emptyList())
+        assertEquals(listOf("followup", "steer", "followup"), sent.filter { it.first == "submit" }.map {
+            it.second["placement"].toString().trim('"')
+        })
+        assertEquals(3, chat.acceptedCount)
+    }
+
     @Test fun anAcpAgentTakesNothingMidTurn() {
         open("acp:qwen")
         pushes.tryEmit(events("""{"type":"turn.start"}""", key = "acp:qwen/s1"))
+        assertNull(chat.sendModeOwner)
         controller.send("wait")
         assertEquals(AgentNotice.Busy, controller.state.value.notice)
         assertEquals(0, ops("submit"))
