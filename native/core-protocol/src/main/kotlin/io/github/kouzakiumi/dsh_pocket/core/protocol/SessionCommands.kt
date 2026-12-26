@@ -94,6 +94,25 @@ class SessionCommands internal constructor(
         require(sessionId.isNotBlank()) { "sessionId must not be blank" }
     }
 
+    /** Stage once for a later prompt. Never retry an uncertain upload on a second endpoint. */
+    suspend fun stageFile(name: String, bytes: ByteArray): String {
+        require(name.isNotBlank() && name != "." && name != ".." &&
+            name.none { it == '/' || it == '\\' || it.isISOControl() }) { "Expected a plain file name" }
+        require(bytes.isNotEmpty()) { "Empty attachment" }
+        val value = rpc.stageBinary(name, bytes) ?: run {
+            require(bytes.size <= 30 * 1024 * 1024) { "Attachment too large for inline upload" }
+            rpc.call("fileUploads/upload", buildJsonObject {
+                put("agentId", sessionId)
+                putJsonObject("request") {
+                    put("name", name)
+                    put("data", Base64.getEncoder().encodeToString(bytes))
+                }
+            }) as? JsonObject
+        }
+        return value?.stringValue("receiptId")?.takeIf { it.isNotBlank() }
+            ?: throw DshProtocolException("Missing file receipt")
+    }
+
     suspend fun commandNames(): List<String> {
         val value = rpc.call("commands/list", buildJsonObject { put("agentId", sessionId) })
         return (value as? JsonArray ?: throw DshProtocolException("Invalid command catalog"))

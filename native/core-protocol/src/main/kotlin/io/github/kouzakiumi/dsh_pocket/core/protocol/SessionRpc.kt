@@ -32,6 +32,9 @@ import okhttp3.Call
 
 internal fun interface SessionRpc {
     suspend fun call(endpoint: String, args: JsonObject): JsonElement?
+
+    /** Only an unavailable binary route returns null. Other failures have unknown effects. */
+    suspend fun stageBinary(name: String, bytes: ByteArray): JsonObject? = null
 }
 
 /** A retired operation might already have reached the server. Never replay it automatically. */
@@ -49,7 +52,13 @@ class SessionActions internal constructor(
     val sessionId: String,
     private val owner: SessionControls,
 ) {
-    private val rpc = SessionRpc { endpoint, args -> owner.execute(this, endpoint, args) }
+    private val rpc = object : SessionRpc {
+        override suspend fun call(endpoint: String, args: JsonObject) =
+            owner.execute(this@SessionActions, endpoint, args)
+
+        override suspend fun stageBinary(name: String, bytes: ByteArray) =
+            owner.stageBinary(this@SessionActions, name, bytes)
+    }
     val commands = SessionCommands(sessionId, rpc)
     val directory = SessionDirectory(rpc)
 
@@ -509,6 +518,33 @@ internal class SessionControls(
         }, request)
     }
 
+    suspend fun stageBinary(actions: SessionActions, name: String, bytes: ByteArray): JsonObject? {
+        val unary = synchronized(lock) { current(actions) }
+        var dispatched: Call? = null
+        try {
+            val result = unary.upload(actions.sessionId, name, bytes) { call, callback ->
+                synchronized(lock) {
+                    current(actions)
+                    dispatched = call
+                    running[call] = actions
+                    call.enqueue(callback)
+                }
+            }
+            return when (result) {
+                is DshRpcResult.Ok -> result.value as? JsonObject ?: throw DshProtocolException("Invalid receipt")
+                is DshRpcResult.Error -> throw result.error
+            }
+        } catch (failure: DshHttpException) {
+            if (failure.statusCode == 404) return null
+            throw failure
+        } finally {
+            synchronized(lock) {
+                dispatched?.let { running.remove(it) }
+                current(actions)
+            }
+        }
+    }
+
     suspend fun execute(
         actions: SessionActions,
         endpoint: String,
@@ -529,7 +565,7 @@ internal class SessionControls(
         ) {
             require(field("sessionId") == actions.sessionId) { "Command belongs to another session" }
         }
-        if (endpoint == "commands/execute" || endpoint == "commands/list") {
+        if (endpoint == "commands/execute" || endpoint == "commands/list" || endpoint == "fileUploads/upload") {
             require(args["agentId"] == JsonPrimitive(actions.sessionId))
         }
         if (endpoint == "userQuestions/answer" || endpoint == "userQuestions/holdTimeout") {

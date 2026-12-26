@@ -39,6 +39,18 @@ class SessionCommandsTest {
         val endpoints: List<String> get() = calls.map { it.endpoint }
     }
 
+    @Test fun aFileNeedsAPlainNameAndAConfirmedReceipt(): Unit = runBlocking {
+        val rpc = FakeRpc { _, _ -> buildJsonObject { put("receiptId", false) } }
+        val commands = SessionCommands("s", rpc)
+        for (bad in listOf("", " ", ".", "..", "/root/file", "..\\file", "name\n")) {
+            assertTrue(runCatching { commands.stageFile(bad, byteArrayOf(1)) }.exceptionOrNull() is IllegalArgumentException)
+        }
+        assertTrue(runCatching { commands.stageFile("a", byteArrayOf()) }.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(rpc.calls.isEmpty())
+        assertTrue(runCatching { commands.stageFile("a", byteArrayOf(1)) }.exceptionOrNull() is DshProtocolException)
+        assertEquals(listOf("fileUploads/upload"), rpc.endpoints)
+    }
+
     @Test fun hostCommandUsesTheSelectedAgentAndRequiresAcknowledgement(): Unit = runBlocking {
         val rpc = FakeRpc { endpoint, _ ->
             kotlinx.serialization.json.Json.parseToJsonElement(
