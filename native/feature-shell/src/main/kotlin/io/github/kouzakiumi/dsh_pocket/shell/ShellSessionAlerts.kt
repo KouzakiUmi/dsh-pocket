@@ -23,17 +23,10 @@ internal class ShellSessionAlerts(
     private val strings: L10n,
     private val publish: (List<ShellNotificationEffect>) -> Unit,
 ) {
-    private companion object {
-        const val MAX_RECENT_IDS = 256
-    }
-
     private var observer: Job? = null
     private var syncPending: (() -> Unit)? = null
     private var posted = emptyMap<String, PendingHostRequest>()
     private var target: ShellSessionTarget? = null
-    // Remember only identifiers across screen unlocks. Never retain an old ticket on resume.
-    private val seen = linkedSetOf<String>()
-    private var token = 0L
 
     fun watch(
         scope: CoroutineScope,
@@ -43,7 +36,6 @@ internal class ShellSessionAlerts(
     ) {
         stop()
         val target = ShellSessionTarget(chat.hostKey, chat.id)
-        if (target != this.target) seen.clear()
         this.target = target
         // Capture before launching. Foreground results must stay silent, but a new end may land
         // before the first collection (including during a reconnect).
@@ -117,6 +109,7 @@ internal class ShellSessionAlerts(
             }
             for ((id, ticket) in current) {
                 if (posted[id] === ticket) continue
+                val (token, first) = adapter.requestDelivery(target, id)
                 val alert = alertFromPendingRequest(
                     hostKey = target.hostKey,
                     request = ticket,
@@ -124,11 +117,10 @@ internal class ShellSessionAlerts(
                     approvalPublicText = strings.stateAlertPublicApproval,
                     questionText = strings.stateAlertPublicQuestion,
                     questionPublicText = strings.stateAlertPublicQuestion,
-                    requestToken = ++token,
-                    reAlert = seen.add(id),
+                    requestToken = token,
+                    reAlert = first,
                     publicOnly = true,
                 ) ?: continue
-                if (seen.size > MAX_RECENT_IDS) seen.remove(seen.first())
                 addAll(adapter.onAlert(alert))
             }
         }

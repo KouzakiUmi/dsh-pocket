@@ -520,9 +520,10 @@ class ChatHostModelTest {
             adapter.onHostChanged(chat.hostKey)
             adapter.onViewedSessionChanged(ShellSessionTarget(chat.hostKey, chat.id))
             val effects = Channel<ShellNotificationEffect>(Channel.UNLIMITED)
-            val alerts = ShellSessionAlerts(adapter, strings) { batch ->
+            fun observer() = ShellSessionAlerts(adapter, strings) { batch ->
                 batch.forEach { check(effects.trySend(it).isSuccess) }
             }
+            var alerts = observer()
             suspend fun next() = withTimeout(5_000) { effects.receive() }
             try {
                 val attempts = ApprovalAttempts()
@@ -569,10 +570,12 @@ class ChatHostModelTest {
                 alerts.stop()
                 assertTrue(adapter.onForegroundChanged(false).isEmpty())
                 assertTrue(effects.tryReceive().isFailure)
-                // Locking the screen again restores a still-live request without ringing again.
+                // Activity recreation rebinds the observer for the same live login.
+                alerts = observer()
                 alerts.watch(this, chat) { attempts.manualRequests(chat.id, chat.grant, chat.hostKey, it) }
                 val restoredPost = next() as ShellNotificationEffect.PostSystem
                 assertEquals(approval.key, restoredPost.key)
+                assertNotEquals(approval.alert.requestToken, restoredPost.alert.requestToken)
                 assertTrue(restoredPost.plan.onlyAlertOnce)
                 alerts.stop()
                 assertEquals(approval.key, (next() as ShellNotificationEffect.CancelSystem).key)
