@@ -560,6 +560,70 @@ class ChatHostModelTest {
         }
     }
 
+    @Test(timeout = 30_000) fun restoredAccessChecksLiveManualTicketsWithoutRestartingTheChat(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            val peer = ShellPeer()
+            server.enqueue(MockResponse().withWebSocketUpgrade(peer))
+            val chat = Conversation("s", server.url("/").toString(), "cookie=a", "host")
+            val strings = L10n.forTag("en")
+            val adapter = ShellNotificationAdapter()
+            adapter.onHostChanged(chat.hostKey)
+            val attempts = ApprovalAttempts()
+            val posts = Channel<ShellNotificationSpec>(Channel.UNLIMITED)
+            val cancelled = mutableSetOf<String>()
+            var enabled = true
+            val dispatcher = ShellNotificationDispatcher(object : ShellNotificationSink {
+                override fun canPost(channelId: String) = enabled
+                override fun notify(spec: ShellNotificationSpec) = enabled && posts.trySend(spec).isSuccess
+                override fun cancel(tag: String, id: Int) { cancelled.add(tag) }
+                override fun activeNotifications() = emptyList<ActiveShellNotification>()
+            }, strings)
+            val alerts = ShellSessionAlerts(adapter, strings, dispatcher::publish)
+            fun changeAccess(allowed: Boolean) {
+                enabled = allowed
+                alerts.refreshPending()
+                dispatcher.refreshAccess()
+            }
+            suspend fun next() = withTimeout(5_000) { posts.receive() }
+            try {
+                val initial = withTimeout(5_000) { chat.session.state.first { it.actions != null } }
+                val actions = checkNotNull(initial.actions)
+                chat.foreground(false, keepSession = true)
+                alerts.watch(this, chat) { attempts.manualRequests(chat.id, chat.grant, chat.hostKey, it) }
+                peer.pushApproval("automatic")
+                val approval = next()
+                peer.pushQuestion("replying")
+                val replying = next()
+                peer.pushQuestion("live")
+                val live = next()
+                changeAccess(false)
+                assertEquals(setOf(approval.tag, replying.tag, live.tag), cancelled)
+
+                // Neither local change emits a new Host pending list. The settings callback must
+                // filter both stale reminders before the dispatcher can restore them.
+                chat.grant = AutoAllowGrant(chat.hostKey, chat.id)
+                chat.replying.add(actions.pending.value.single { it.eventId == "replying" })
+                changeAccess(true)
+                val restored = posts.tryReceive().getOrThrow()
+                assertEquals(live.tag, restored.tag)
+                assertTrue(restored.onlyAlertOnce)
+                changeAccess(true)
+                assertTrue(posts.tryReceive().isFailure)
+
+                peer.pushEvent(JSONObject().put("type", "turn/end").put("seq", 1)
+                    .put("data", JSONObject().put("turn", 1).put("reason", JSONObject().put("kind", "completed"))))
+                val done = next()
+                assertEquals(strings.stateAlertPublicDone, done.text)
+                assertFalse(done.onlyAlertOnce)
+                assertSame(actions, chat.session.state.value.actions)
+                assertEquals(1, server.requestCount)
+            } finally {
+                alerts.stop()
+                chat.close()
+            }
+        }
+    }
+
     @Test(timeout = 30_000) fun foregroundRestoreKeepsGrantButRetiresTicketStateAndOldReplyGuards() = runBlocking {
         MockWebServer().use { server ->
             val first = ShellPeer()
