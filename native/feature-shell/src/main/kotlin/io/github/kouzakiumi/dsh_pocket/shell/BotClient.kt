@@ -15,7 +15,10 @@ internal fun JsonObject.rows(key: String) = (get(key) as? JsonArray).orEmpty().f
 internal fun JsonObject.ids(key: String) = (get(key) as? JsonArray).orEmpty()
     .mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
 
-internal data class BotAddress(val id: String, val room: Boolean, val part: String?, val members: List<String>) {
+internal data class BotAddress(
+    val id: String, val room: Boolean, val part: String?, val members: List<String>,
+    val createdAt: JsonElement? = null,
+) {
     init { require(id.isNotBlank()) }
     val key get() = if (room) "roomId" else "botId"
     fun accepts(page: JsonObject) = if (room) page.textValue("roomId") == id else
@@ -29,11 +32,20 @@ internal data class BotAddress(val id: String, val room: Boolean, val part: Stri
                 if (room) scope == id && bot in members else scope == null && bot == id && session == part
         }
 
+    /** A member's hidden room session must never be registered as a DM. */
+    fun hostApprovals(state: JsonObject): List<JsonObject> {
+        if (room || part.isNullOrBlank() || state.addressFor(id, false) != this) return emptyList()
+        return (state["work"] as? JsonObject)?.rows("approvals").orEmpty().filter {
+            !it.flag("answerable") && it.textValue("botId") == id && it.textValue("roomId") == null &&
+                it.textValue("sessionId") == part
+        }
+    }
+
     companion object {
         fun from(row: JsonObject, room: Boolean): BotAddress? {
             val id = row.textValue("id")?.takeIf { it.isNotBlank() } ?: return null
             val session = row.textValue("sessionId") ?: id.takeUnless { room }
-            return BotAddress(id, room, session, row.ids("members"))
+            return BotAddress(id, room, session, row.ids("members"), row["createdAt"]?.takeUnless { it == JsonNull })
         }
     }
 }

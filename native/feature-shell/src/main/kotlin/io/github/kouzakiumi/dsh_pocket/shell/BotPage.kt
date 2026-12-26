@@ -247,9 +247,12 @@ private fun BotSession(
                 val fresh = client.state(locale)
                 if (!handshake) continue
                 val now = selected
-                if (now != null && now.room) {
-                    val next = fresh.addressFor(now.id, true)
-                    if (next != null && next != now) selected = next
+                if (now != null) {
+                    val next = fresh.addressFor(now.id, now.room)
+                    if (next != null && next != now && next.createdAt == now.createdAt) {
+                        selected = next
+                        if (!now.room) screen = BotScreen.Chat
+                    }
                 }
                 team = fresh
                 revision++
@@ -401,6 +404,7 @@ private fun BotThread(
         }
     }
     val approvals = address.approvals(state)
+    val hostApprovals = address.hostApprovals(state)
     val work = state["work"] as? JsonObject
     val ownWork = (work?.get("bots") as? JsonObject)?.get(address.id) as? JsonObject
     val running = if (address.room) (work?.get("rooms") as? JsonObject)?.rows(address.id)?.isNotEmpty() == true
@@ -425,7 +429,8 @@ private fun BotThread(
         val history = feed.displayRows(!address.room && running)
         val timeline = remember(history, state, s) { botChatItems(history, address.room, state, s) }
         val visual = (timeline.lastOrNull { it is AssistantChatItem || it is UserChatItem } as? AssistantChatItem)
-            ?.takeIf { !it.streaming && !address.room && canWrite && !running && pending == null && approvals.isEmpty() }
+            ?.takeIf { !it.streaming && !address.room && canWrite && !running && pending == null &&
+                approvals.isEmpty() && hostApprovals.isEmpty() }
         if (loaded && !failed && timeline.isEmpty()) Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             if (address.room) RoomFace(client, item, state, 64) else BotFace(client, item, 64)
@@ -452,8 +457,11 @@ private fun BotThread(
                 }
             },
             onQuote = if (canWrite) ({ draft.quote = it }) else null)
-        if (approvals.isNotEmpty()) Column(Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
+        if (approvals.isNotEmpty() || hostApprovals.isNotEmpty()) Column(
+            Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()),
+        ) {
             BotApprovals(client, address, state, s, canWrite, perform)
+            if (hostApprovals.isNotEmpty()) BotHostApprovals(client, address, hostApprovals, s, canWrite, current, perform)
         }
         if (!address.room && item.flag("waiting") && (writable || busy)) DshSettingsRow(s.botsChooseModelFor(title),
             subtitle = s.botsModelGreeting, value = s.botsChooseModel, enabled = canWrite,

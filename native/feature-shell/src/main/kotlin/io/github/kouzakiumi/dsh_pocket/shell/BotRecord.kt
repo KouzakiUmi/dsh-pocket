@@ -8,12 +8,24 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequestedEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatFrame
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatSession
 import kotlinx.coroutines.*
+import kotlinx.serialization.json.JsonObject
 
 @Composable
 internal fun BotRecord(client: BotClient, part: String, s: L10n, current: () -> Boolean) {
+    BotReader(client, part, s, current, record = true) { _, data ->
+        ChatTimeline(data?.items.orEmpty(), remember(s) { buildChatTimelineLabels(s) }, Modifier.fillMaxSize())
+    }
+}
+
+@Composable
+private fun BotReader(
+    client: BotClient, part: String, s: L10n, current: () -> Boolean, record: Boolean,
+    content: @Composable (NativeChatSession?, NativeChatFrame?) -> Unit,
+) {
     val live by rememberUpdatedState(current)
     var attempt by remember { mutableIntStateOf(0) }
     var frame by remember { mutableStateOf<NativeChatFrame?>(null) }
@@ -23,6 +35,7 @@ internal fun BotRecord(client: BotClient, part: String, s: L10n, current: () -> 
     val scope = rememberCoroutineScope()
     LaunchedEffect(client, part, attempt) {
         failed = false
+        frame = null
         try {
             NativeChatSession(part, client.carrier) { it == part && client.current() && live() }.use { reader ->
                 session = reader
@@ -44,7 +57,7 @@ internal fun BotRecord(client: BotClient, part: String, s: L10n, current: () -> 
             Text(s.botsMessagesReadFailed + " · " + s.commonRetry)
         }
         data == null || data.phase != NativeChatFrame.Phase.READY -> LinearProgressIndicator(Modifier.fillMaxWidth())
-        data.hasMore && reader != null && actions != null && before != null -> TextButton({
+        record && data.hasMore && reader != null && actions != null && before != null -> TextButton({
             loading = true
             scope.launch {
                 try { if (live()) check(reader.loadEarlier(actions, before)) }
@@ -54,7 +67,34 @@ internal fun BotRecord(client: BotClient, part: String, s: L10n, current: () -> 
             }
         }, enabled = !loading) { Text(s.hubSessionLoadEarlier) }
     }
-    ChatTimeline(data?.items.orEmpty(), remember(s) { buildChatTimelineLabels(s) }, Modifier.fillMaxSize())
+    content(reader, data)
+}
+
+/** Only mount an extra Host registration while the plugin advertises an own-chat approval.
+ * The actual decision belongs to the live DSH request, never to the plugin's mirror. */
+@Composable
+internal fun BotHostApprovals(
+    client: BotClient, address: BotAddress, mirrored: List<JsonObject>, s: L10n, enabled: Boolean,
+    current: () -> Boolean, perform: BotPerform,
+) {
+    val part = checkNotNull(address.part)
+    BotReader(client, part, s, current, record = false) { reader, frame ->
+        val actions = frame?.actions
+        if (reader != null && frame?.phase == NativeChatFrame.Phase.READY && actions != null && actions.sessionId == part) {
+            val pending by actions.pending.collectAsState()
+            for (ticket in pending) {
+                val approval = (ticket.event as? ApprovalRequestedEvent)?.request ?: continue
+                if (ticket.sessionId != part || approval.sessionId != part) continue
+                ChatRequestCard(ticket, s, enabled = enabled, onRespond = { outcome ->
+                    perform { fresh ->
+                        check(current() && address.hostApprovals(fresh) == mirrored &&
+                            reader.state.value.actions === actions && ticket in actions.pending.value)
+                        actions.respond(ticket, outcome)
+                    }
+                }, modifier = Modifier.padding(horizontal = 12.dp))
+            }
+        }
+    }
 }
 
 @Composable
