@@ -373,6 +373,15 @@ jobs:
             :feature-terminal:connectedDebugAndroidTest :feature-agent:connectedDebugAndroidTest :feature-shell:connectedDebugAndroidTest
           python3 -I ../tooling/check_native_results.py device compose
 
+      - name: Preserve emulator test results for failed interaction checks
+        if: failure() && startsWith(github.ref, 'refs/heads/ci/pocket-')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: emulator-${{ matrix.suite }}-${{ github.run_attempt }}
+          path: native/*/build/outputs/androidTest-results/connected/**/TEST-*.xml
+          if-no-files-found: ignore
+          retention-days: 1
+
   native-package:
     # This isolated unsigned package never enters the signing or upload jobs.
     if: github.event_name == 'push' && github.ref == 'refs/heads/ci/pocket-native-verify'
