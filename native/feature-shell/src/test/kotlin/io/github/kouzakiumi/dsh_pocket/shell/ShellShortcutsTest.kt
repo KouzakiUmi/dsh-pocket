@@ -3,6 +3,7 @@ package io.github.kouzakiumi.dsh_pocket.shell
 import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.service.quicksettings.TileService
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
@@ -93,6 +94,29 @@ class ShellShortcutsTest {
         val copy = Intent(forward)
         assertNull(ShellShortcuts.take(forward.addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)))
         assertNull(ShellShortcuts.take(copy))
+    }
+
+    @Test fun legacyAliasRequiresARegisteredConversationAndNeverForwardsDrafts() {
+        val alias = ComponentName(app.packageName, "io.github.kouzakiumi.dsh_pocket.shortcuts.EntryActivity")
+        val old = Intent("io.github.kouzakiumi.dsh_pocket.action.OPEN_CHAT").setComponent(alias)
+            .putExtra("host", """{"kind":"local","id":"local"}""").putExtra("session_id", "known")
+        fun forward(launch: Intent) = checkNotNull(ShellShortcuts.handoff(app, launch))
+        val voice = Intent("io.github.kouzakiumi.dsh_pocket.action.VOICE_INPUT").setComponent(alias)
+        assertEquals(ShellShortcut.Voice, ShellShortcuts.take(forward(voice)))
+        assertNull(forward(Intent(voice).putExtra("command", "unexpected")).extras)
+        assertNull(forward(old).extras)
+        assertNull(ShellShortcuts.handoff(app, Intent(old).setComponent(launcher)))
+        val manager = checkNotNull(app.getSystemService(ShortcutManager::class.java))
+        val pin = ShortcutInfo.Builder(app, "chat:known").setActivity(launcher)
+            .setShortLabel("Known").setIntent(old).build()
+        assertTrue(manager.setDynamicShortcuts(listOf(pin)))
+        val issued = forward(old)
+        val copy = Intent(issued)
+        assertEquals(ShellShortcut.Recent("local:local", "known"), ShellShortcuts.take(issued))
+        assertNull(ShellShortcuts.take(copy))
+        assertNull(forward(Intent(old).putExtra("host", """{"kind":"ssh","id":"other"}""")).extras)
+        assertNull(forward(Intent(old).putExtra("io.github.kouzakiumi.dsh_pocket.entry.DRAFT", "draft")).extras)
+        assertNull(forward(Intent(old).setAction("io.github.kouzakiumi.dsh_pocket.action.OPEN_APP")).extras)
     }
 
     @Test fun aForwardContainsOnlyTheTokenAndCallerFieldsCannotChangeItsDestination() {
