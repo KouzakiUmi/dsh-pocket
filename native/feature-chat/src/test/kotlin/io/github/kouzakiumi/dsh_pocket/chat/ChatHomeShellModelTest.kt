@@ -123,6 +123,90 @@ class ChatHomeShellModelTest {
         assertEquals(listOf(null to rows.map(Workspace::workspaceId)), sections(WorkspacePrefs()))
     }
 
+    @Test fun statusFiltersUseOneFlatBlockAfterWorkspaceAndArchiveExclusions() {
+        val rows = listOf(
+            session("new", title = "Alpha 2"),
+            session("old", at = "2026-12-01T02:00:00Z", title = "Alpha").copy(running = true),
+            session("other").copy(running = true),
+            session("archived").copy(running = true),
+            session("sub", origin = "subagent"),
+            session("draft", blank = true),
+        )
+        val ids = rows.map { it.sessionId }
+        fun matches(filter: ChatHomeFilter, query: String = "") = chatHomeGroups(
+            rows, "Untitled", now, ZoneOffset.UTC,
+            query = query,
+            workspaces = listOf(Workspace("w", "/tmp/w", "W", ids - "other")),
+            workspaceId = "w",
+            pinnedIds = listOf("old"),
+            archivedIds = setOf("archived"),
+            filter = filter,
+            pendingIds = ids.toSet(),
+            unreadIds = setOf("new", "other", "draft", "sub"),
+        ).map { it.section to it.sessions.map(SessionSummary::sessionId) }
+        assertEquals(listOf(ChatHomeSection.Results to listOf("old")), matches(ChatHomeFilter.Running))
+        assertEquals(listOf(ChatHomeSection.Results to listOf("new", "old")), matches(ChatHomeFilter.Pending))
+        assertEquals(listOf(ChatHomeSection.Results to listOf("new")), matches(ChatHomeFilter.Unread))
+        assertEquals(listOf(ChatHomeSection.Results to listOf("new")), matches(ChatHomeFilter.Pending, "alpha 2"))
+        assertTrue(matches(ChatHomeFilter.Running, "alpha 2").isEmpty())
+        assertEquals(ChatHomeSection.Pinned to listOf("old"), matches(ChatHomeFilter.All).first())
+    }
+
+    @Test fun unreadUsesTheLoginBaselineAndMarksOnlyTheViewedConversation() {
+        val seen = ChatHomeSeen()
+        val initial = listOf(session("a"), session("b"))
+        assertTrue(seen.update(emptyList(), null).isEmpty())
+        assertTrue(seen.update(initial, "a").isEmpty())
+        val later = listOf(session("a").copy(updatedAt = now), session("b").copy(updatedAt = now))
+        assertTrue(seen.update(later.map { it.copy(running = true) }, "a").isEmpty())
+        assertEquals(setOf("b"), seen.update(later, "a"))
+        assertTrue(seen.update(later, "b").isEmpty())
+        assertTrue(seen.update(later, null).isEmpty())
+        val next = later + session("new").copy(updatedAt = now.plusSeconds(1))
+        assertEquals(setOf("new"), seen.update(next, null))
+        assertTrue(ChatHomeSeen().update(next, null).isEmpty())
+    }
+
+    @Test fun workspaceSearchKeepsSectionOrderAndMatchesSavedGroupsOfPinnedRows() {
+        val rows = listOf(
+            Workspace("a", "/src/first", "Alpha", emptyList()),
+            Workspace("b", "/src/shared", "Beta", emptyList()),
+            Workspace("c", "/src/gamma", "Gamma", emptyList()),
+            Workspace("d", "/else/shared", "Delta", emptyList()),
+        )
+        val prefs = WorkspacePrefs(pinned = listOf("c"), groups = mapOf("a" to "Team", "b" to "Docs", "c" to "Team"))
+        fun search(query: String) = workspaceSections(rows, prefs, "pins", "other", query)
+            .map { it.title to it.rows.map(Workspace::workspaceId) }
+        assertEquals(listOf("pins" to listOf("c"), "Team" to listOf("a")), search(" teAM "))
+        assertEquals(listOf("Docs" to listOf("b"), "other" to listOf("d")), search("/SHARED"))
+        assertEquals(listOf("Team" to listOf("a")), search("alp"))
+        assertTrue(search("absent").isEmpty())
+    }
+
+    @Test fun workspaceAliasesAreSearchableAndLocalPathsDoNotRelabelRemoteDirectories() {
+        fun display(path: String, local: Boolean = true) = drawerPath(path, local, "Phone") { "Phone/$it" }
+        assertEquals("~", display("/root"))
+        assertEquals("~/work", display("/root/work"))
+        assertEquals("/root/work", display("/root/work", local = false))
+        assertEquals("/rootfs/work", display("/rootfs/work"))
+        assertEquals("/sdcard/work", display("/sdcard/work", local = false))
+        assertEquals("Phone", display("/sdcard"))
+        val rows = listOf(
+            Workspace("w", "/root/workspace", "default-workspace", emptyList()),
+            Workspace("d", "/sdcard/documents/", " ", emptyList()),
+            Workspace("root", "/", "", emptyList()),
+        )
+        assertEquals(listOf("Default", "documents", "/"), rows.map { it.drawerTitle("Default") })
+        fun find(query: String) = workspaceSections(
+            rows, WorkspacePrefs(), "Pins", "Other", query,
+            titleOf = { it.drawerTitle("Default") }, pathOf = { display(it) },
+        ).single().rows.single().workspaceId
+        assertEquals("w", find("default"))
+        assertEquals("w", find("~/work"))
+        assertEquals("d", find("phone/doc"))
+        assertEquals("d", find("/sdcard"))
+    }
+
     @Test fun sidebarNeedsAWideAndTallWindow() {
         assertTrue(chatHomeSidebarFits(920f, 480f))
         assertTrue(!chatHomeSidebarFits(919f, 800f))
