@@ -2,6 +2,8 @@ package io.github.kouzakiumi.dsh_pocket.settings.share
 
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
+import io.github.kouzakiumi.dsh_pocket.settings.REPLY_LIMIT
+import io.github.kouzakiumi.dsh_pocket.settings.requireReplyText
 import io.github.kouzakiumi.dsh_pocket.settings.validPluginName
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -74,6 +76,11 @@ private val homes = Regex("""(?i)(?:/home|/Users)/[^/\s]+|[a-z]:\\Users\\[^\\\s]
 private val localData = Regex("""/data/(?:user/\d+|data)/[A-Za-z0-9._]+""")
 private val userInfo = Regex("""(?i)([a-z][\w+.-]{0,15}://)[^/@\s]+@""")
 
+private val sensitiveHeader = Regex("""(?i)\b(?:cookie|authorization|passphrase|credentials?)["']?\s*[:=]""")
+internal fun sensitivePreferences(text: String) =
+    secret.containsMatchIn(text) || credential.containsMatchIn(text) ||
+        userInfo.containsMatchIn(text) || sensitiveHeader.containsMatchIn(text)
+
 internal fun redactShare(value: String): String = value.replace(notes, "")
     .replace(images) { it.groupValues[1] }
     .replace(credential) { it.groupValues[1] + "••••••" }
@@ -87,6 +94,7 @@ internal class ReplayEntry(
 
 internal class Replay(
     val title: String, val start: Instant, val entries: List<ReplayEntry>, val conversation: Boolean = true,
+    val preferences: String? = null,
 ) {
     fun markdown(strings: L10n): String = with(strings) {
         buildString {
@@ -128,16 +136,7 @@ internal class Replay(
             }
         }.toString().toByteArray()
         require(body.size <= 16 * 1024 * 1024)
-        val bytes = ByteArrayOutputStream()
-        val zip = Deflater(9, true)
-        try {
-            DeflaterOutputStream(bytes, zip).use { it.write(body) }
-        } finally {
-            zip.end()
-        }
-        val code = b64(bytes.toByteArray()) + "." + b64(sha256(body).copyOf(6))
-        require(code.length <= 6 * 1024 * 1024)
-        return code
+        return encodeBody(body)
     }
 
     fun file(): String = buildJsonObject {
@@ -146,6 +145,31 @@ internal class Replay(
         put("name", title)
         put("code", code())
     }.toString() + "\n"
+}
+
+private fun encodeBody(body: ByteArray): String {
+    val bytes = ByteArrayOutputStream()
+    val zip = Deflater(9, true)
+    try {
+        DeflaterOutputStream(bytes, zip).use { it.write(body) }
+    } finally {
+        zip.end()
+    }
+    val code = b64(bytes.toByteArray()) + "." + b64(sha256(body).copyOf(6))
+    require(code.length <= 6 * 1024 * 1024)
+    return code
+}
+
+internal fun preferencesCode(value: String, name: String): String {
+    require(value.isNotBlank() && value.length <= REPLY_LIMIT && !sensitivePreferences(value))
+    requireReplyText(value)
+    return encodeBody(buildJsonObject {
+        put("v", 1)
+        put("kind", "profile")
+        put("name", name.limit(40))
+        put("created", Instant.now().toString())
+        put("agentsMd", value)
+    }.toString().toByteArray())
 }
 
 /** Snapshot only finalized, visible messages. No extra history, tool args, reasoning or attachment reads. */
@@ -276,5 +300,18 @@ private fun profilePreview(body: JsonObject, strings: L10n): Replay {
         }
         else -> error("kind")
     }
-    return Replay(title, Instant.EPOCH, lines.map { ReplayEntry("summary", 0, it) }, false)
+    val preferences = if (body.str("kind") == "profile" && body["agentsMd"] != null && body["agentsMd"] !is JsonNull) {
+        val value = requireNotNull(body.str("agentsMd"))
+        require(value.length <= REPLY_LIMIT)
+        requireReplyText(value)
+        when {
+            value.isBlank() -> null
+            sensitivePreferences(value) -> {
+                lines += strings.pluginsSecretsUnshareable
+                null
+            }
+            else -> value.also { lines += strings.pluginsPersonalPreferences + "\n" + value }
+        }
+    } else null
+    return Replay(title, Instant.EPOCH, lines.map { ReplayEntry("summary", 0, it) }, false, preferences)
 }

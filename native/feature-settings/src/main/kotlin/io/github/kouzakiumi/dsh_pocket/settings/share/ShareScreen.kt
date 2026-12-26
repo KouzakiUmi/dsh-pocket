@@ -22,6 +22,8 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.entry.NativeShareIntake
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSecureSecretStore
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
+import io.github.kouzakiumi.dsh_pocket.settings.PersonalizationHost
+import io.github.kouzakiumi.dsh_pocket.settings.ReplyEditor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -40,6 +42,7 @@ fun ShareScreen(
     file: Uri? = null,
     current: () -> Boolean = { true },
     onEdit: ((String) -> Unit)? = null,
+    personalization: PersonalizationHost? = null,
 ) = with(strings) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -145,17 +148,26 @@ fun ShareScreen(
 
     val page = preview
     if (page != null) {
-        ReplayPage(page, strings, onBack = { preview = null }, onEdit = if (onEdit == null || !canAct) null else {
-            {
-                decision = Confirmation(viewReplayContinue, page.title + "\n" + viewShareMessageCount(page.entries.size.toLong())) {
-                    perform(pluginsShareOpenFailed) {
-                        val draft = withContext(Dispatchers.Default) { page.markdown(strings) }
-                        if (draft.length > 200_000) throw TooLarge()
-                        if (live()) onEdit(draft)
+        var editPreferences by remember(page, personalization) { mutableStateOf(false) }
+        val canImport = page.preferences != null && personalization != null && canAct
+        if (editPreferences && personalization != null && page.preferences != null) {
+            ReplyEditor(strings, personalization, live, page.preferences) { editPreferences = false }
+            return@with
+        }
+        ReplayPage(page, strings, onBack = { preview = null },
+            onPreferences = if (canImport) { { editPreferences = true } } else null,
+            onEdit = if (onEdit == null || !canAct) null else {
+                {
+                    decision = Confirmation(viewReplayContinue, page.title + "\n" + viewShareMessageCount(page.entries.size.toLong())) {
+                        perform(pluginsShareOpenFailed) {
+                            val draft = withContext(Dispatchers.Default) { page.markdown(strings) }
+                            if (draft.length > 200_000) throw TooLarge()
+                            if (live()) onEdit(draft)
+                        }
                     }
                 }
-            }
-        })
+            },
+        )
         notice?.let { message ->
             AlertDialog(
                 onDismissRequest = { notice = null }, text = { Text(message) },

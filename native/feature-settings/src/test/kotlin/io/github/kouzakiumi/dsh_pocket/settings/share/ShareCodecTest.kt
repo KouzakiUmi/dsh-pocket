@@ -3,6 +3,8 @@ package io.github.kouzakiumi.dsh_pocket.settings.share
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
+import io.github.kouzakiumi.dsh_pocket.settings.ReplyConflict
+import io.github.kouzakiumi.dsh_pocket.settings.ReplyPreferences
 import java.io.File
 import java.util.Base64
 import kotlinx.serialization.json.Json
@@ -30,6 +32,18 @@ class ShareCodecTest {
         assertFalse(isShareLink("https://go.chimneys.ai@other.invalid/c/aBc1234567#k=$key"))
         blob[blob.lastIndex] = (blob.last().toInt() xor 1).toByte()
         assertTrue(runCatching { openShare(blob, key) }.isFailure)
+    }
+
+    @Test fun profileOnlyOffersSafePreferencesAndRejectsAStaleReplacement() {
+        val text = "中文回答。\n\nKeep spacing. 👩🏽‍💻\n"
+        val code = preferencesCode(text, "My preferences")
+        val proposal = decodeShare(code, strings, parseLink("dshgo://share/profile?p=$code"))
+        assertFalse(proposal.conversation)
+        assertEquals(text, proposal.preferences)
+        assertTrue(runCatching { preferencesCode(" <!-- dsh-app:managed -->", "test") }.isFailure)
+        assertTrue(runCatching { preferencesCode("API_KEY=do-not-send-this", "test") }.isFailure)
+        val before = ReplyPreferences("original", "1")
+        assertTrue(runCatching { before.verify(ReplyPreferences("edited", "1")) }.exceptionOrNull() is ReplyConflict)
     }
 
     @Test fun snapshotSharesVisibleTextOnlyAndChecksItsChecksum() {

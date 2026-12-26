@@ -12,6 +12,8 @@ import java.util.Base64
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 internal enum class Output(val suffix: String? = null, val mime: String = "text/plain") {
     Text, Code, File("dshgo", SHARE_MIME), Markdown("md", "text/markdown"), Html("html", "text/html"),
@@ -59,13 +61,37 @@ internal suspend fun export(
             Output.File -> replay.file()
         }
     }
+    shareContent(context, strings, replay.title, format, content, current)
+}
+
+internal suspend fun sharePreferences(
+    context: Context, strings: L10n, value: String, file: Boolean, current: () -> Boolean,
+) {
+    val title = strings.pluginsPersonalPreferences
+    val code = withContext(Dispatchers.Default) { preferencesCode(value, title) }
+    val payload = when {
+        file -> buildJsonObject {
+            put("dshgo", 1)
+            put("kind", "profile")
+            put("name", title)
+            put("code", code)
+        }.toString() + "\n"
+        code.length + 34 <= 1800 -> "$ORIGIN/share/#p=$code"
+        else -> code
+    }
+    shareContent(context, strings, title, if (file) Output.File else Output.Code, payload, current)
+}
+
+private suspend fun shareContent(
+    context: Context, strings: L10n, title: String, format: Output, content: String, current: () -> Boolean,
+) {
     check(current())
     if (format.suffix == null) return shareText(context, strings, content)
     val uri = withContext(Dispatchers.IO) {
         val bytes = content.toByteArray()
         if (bytes.size > FILE_LIMIT && format != Output.Markdown) throw TooLarge()
         val folder = File(context.cacheDir, "artifacts/dsh-share-export")
-        val name = replay.title.replace(Regex("""[\p{Cc}\p{Cf}/\\:*?"<>|]"""), " ").trim(' ', '.')
+        val name = title.replace(Regex("""[\p{Cc}\p{Cf}/\\:*?"<>|]"""), " ").trim(' ', '.')
             .limit(40).ifEmpty { "DSH" }
         val destination = File(folder, UUID.randomUUID().toString())
         check(destination.mkdirs())
