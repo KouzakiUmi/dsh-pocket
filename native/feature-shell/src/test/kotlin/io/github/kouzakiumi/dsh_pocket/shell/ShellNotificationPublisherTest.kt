@@ -2,6 +2,12 @@ package io.github.kouzakiumi.dsh_pocket.shell
 
 import android.app.Notification
 import android.content.Intent
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicApproval
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicDone
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicFailed
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicQuestion
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicStopped
 import io.github.kouzakiumi.dsh_pocket.core.platform.notifications.AlertContent
 import io.github.kouzakiumi.dsh_pocket.core.platform.notifications.AlertDeliveryPlan
 import io.github.kouzakiumi.dsh_pocket.core.platform.notifications.ChatNotificationPolicy
@@ -58,10 +64,10 @@ class ShellNotificationPublisherTest {
         fullText: String? = "rm -rf /tmp/build --verbose",
         publicText: String = "A request needs your attention",
         canApprove: Boolean = kind == ShellAlertKind.APPROVAL,
-        channelId: String = if (kind.attention) {
-            ChatNotificationPolicy.CHANNEL_ATTENTION
-        } else {
-            ChatNotificationPolicy.CHANNEL_DONE
+        channelId: String = when {
+            kind.attention -> ChatNotificationPolicy.CHANNEL_ATTENTION
+            kind == ShellAlertKind.FAILED -> ChatNotificationPolicy.CHANNEL_FAILED
+            else -> ChatNotificationPolicy.CHANNEL_DONE
         },
         onlyAlertOnce: Boolean = false,
         cancelExistingFirst: Boolean = false,
@@ -168,16 +174,265 @@ class ShellNotificationPublisherTest {
         assertFalse(second.cancelExistingFirst)
     }
 
-    @Test fun ignoresTerminalAlertsAndNonShadeEffects() {
+    @Test fun terminalAlertsUseTurnTagsGenericPublicContentAndExpectedChannels() {
+        val sink = FakeSink()
+        val dispatcher = ShellNotificationDispatcher(sink)
+
+        val done = postEffect(
+            hostKey = "h1",
+            sessionId = "s1",
+            kind = ShellAlertKind.DONE,
+            key = "turn",
+            title = "Secret Session",
+            text = "Final reply preview with secret data",
+            fullText = "Full secret reply",
+            publicText = "A turn finished",
+            colorArgb = 0xFF224466.toInt(),
+            category = null,
+            postedAtMs = 2_000L,
+        )
+        val stopped = postEffect(
+            hostKey = "h1",
+            sessionId = "s2",
+            kind = ShellAlertKind.STOPPED,
+            key = "turn",
+            title = "Another Secret",
+            text = "Stopped body",
+            publicText = "A turn stopped",
+            onlyAlertOnce = true,
+            postedAtMs = 2_500L,
+        )
+        val failed = postEffect(
+            hostKey = "h1",
+            sessionId = "s3",
+            kind = ShellAlertKind.FAILED,
+            key = "turn",
+            title = "Failure Session",
+            text = "API key leaked in traceback",
+            fullText = "Detailed error trace",
+            publicText = "A turn failed",
+            channelId = ChatNotificationPolicy.CHANNEL_FAILED,
+            cancelExistingFirst = true,
+            colorArgb = ChatNotificationPolicy.FAILED_COLOR_ARGB,
+            category = Notification.CATEGORY_ERROR,
+            postedAtMs = 3_000L,
+        )
+
+        dispatcher.publish(listOf(done, stopped, failed))
+
+        assertEquals(3, sink.posted.size)
+
+        val doneSpec = sink.posted[0]
+        assertEquals(ShellNotificationPublisherPolicy.turnTag("h1|s1", "turn"), doneSpec.tag)
+        assertTrue(doneSpec.tag.startsWith(ShellNotificationPublisherPolicy.TURN_TAG_PREFIX))
+        assertEquals(ShellNotificationPublisherPolicy.REQUEST_NOTIFICATION_ID, doneSpec.id)
+        assertEquals(ChatNotificationPolicy.CHANNEL_DONE, doneSpec.channelId)
+        assertEquals(ShellNotificationPublisherPolicy.APP_NAME, doneSpec.title)
+        assertEquals("A turn finished", doneSpec.text)
+        assertFalse(doneSpec.onlyAlertOnce)
+        assertFalse(doneSpec.cancelExistingFirst)
+        assertEquals(0xFF224466.toInt(), doneSpec.colorArgb)
+        assertNull(doneSpec.category)
+        assertEquals(2_000L, doneSpec.postedAtMs)
+        assertEquals(Notification.VISIBILITY_PRIVATE, doneSpec.visibility)
+        assertTrue(doneSpec.autoCancel)
+        assertEquals(
+            Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP,
+            doneSpec.resumeIntentFlags,
+        )
+
+        val stoppedSpec = sink.posted[1]
+        assertEquals(ShellNotificationPublisherPolicy.turnTag("h1|s2", "turn"), stoppedSpec.tag)
+        assertEquals(ChatNotificationPolicy.CHANNEL_DONE, stoppedSpec.channelId)
+        assertEquals(ShellNotificationPublisherPolicy.APP_NAME, stoppedSpec.title)
+        assertEquals("A turn stopped", stoppedSpec.text)
+        assertTrue(stoppedSpec.onlyAlertOnce)
+        assertEquals(2_500L, stoppedSpec.postedAtMs)
+
+        val failedSpec = sink.posted[2]
+        assertEquals(ShellNotificationPublisherPolicy.turnTag("h1|s3", "turn"), failedSpec.tag)
+        assertEquals(ChatNotificationPolicy.CHANNEL_FAILED, failedSpec.channelId)
+        assertEquals(ShellNotificationPublisherPolicy.APP_NAME, failedSpec.title)
+        assertEquals("A turn failed", failedSpec.text)
+        assertTrue(failedSpec.cancelExistingFirst)
+        assertEquals(ChatNotificationPolicy.FAILED_COLOR_ARGB, failedSpec.colorArgb)
+        assertEquals(Notification.CATEGORY_ERROR, failedSpec.category)
+        assertEquals(3_000L, failedSpec.postedAtMs)
+
+        assertEquals(
+            ShellNotificationPublisherPolicy.TURN_SILENT_GROUP,
+            ShellNotificationPublisherPolicy.silentGroupForTag(doneSpec.tag),
+        )
+        assertEquals(
+            ShellNotificationPublisherPolicy.REQUEST_SILENT_GROUP,
+            ShellNotificationPublisherPolicy.silentGroupForTag(
+                ShellNotificationPublisherPolicy.requestTag("h1|s1", "turn"),
+            ),
+        )
+        assertTrue(
+            ShellNotificationPublisherPolicy.channelAllowedForTag(
+                doneSpec.tag,
+                ChatNotificationPolicy.CHANNEL_DONE,
+            ),
+        )
+        assertTrue(
+            ShellNotificationPublisherPolicy.channelAllowedForTag(
+                failedSpec.tag,
+                ChatNotificationPolicy.CHANNEL_FAILED,
+            ),
+        )
+        assertFalse(
+            ShellNotificationPublisherPolicy.channelAllowedForTag(
+                doneSpec.tag,
+                ChatNotificationPolicy.CHANNEL_ATTENTION,
+            ),
+        )
+        assertFalse(
+            ShellNotificationPublisherPolicy.channelAllowedForTag(
+                ShellNotificationPublisherPolicy.requestTag("h1|s1", "turn"),
+                ChatNotificationPolicy.CHANNEL_DONE,
+            ),
+        )
+        assertFalse(
+            ShellNotificationPublisherPolicy.channelAllowedForTag(
+                "other.tag",
+                ChatNotificationPolicy.CHANNEL_DONE,
+            ),
+        )
+    }
+
+    @Test fun blankPublicTextUsesGenericAndLocalizedFallbacks() {
+        val defaultSink = FakeSink()
+        val defaultDispatcher = ShellNotificationDispatcher(defaultSink)
+        defaultDispatcher.publish(
+            listOf(
+                postEffect(kind = ShellAlertKind.APPROVAL, key = "a1", publicText = ""),
+                postEffect(kind = ShellAlertKind.QUESTION, key = "q1", publicText = " "),
+                postEffect(kind = ShellAlertKind.DONE, key = "turn", sessionId = "s1", publicText = ""),
+                postEffect(kind = ShellAlertKind.FAILED, key = "turn", sessionId = "s2", publicText = "  "),
+                postEffect(kind = ShellAlertKind.STOPPED, key = "turn", sessionId = "s3", publicText = "\t"),
+            ),
+        )
+        assertEquals(
+            listOf(
+                ShellNotificationPublisherPolicy.DEFAULT_PUBLIC_TEXT,
+                ShellNotificationPublisherPolicy.DEFAULT_PUBLIC_TEXT,
+                ShellNotificationPublisherPolicy.DEFAULT_DONE_PUBLIC_TEXT,
+                ShellNotificationPublisherPolicy.DEFAULT_FAILED_PUBLIC_TEXT,
+                ShellNotificationPublisherPolicy.DEFAULT_STOPPED_PUBLIC_TEXT,
+            ),
+            defaultSink.posted.map { it.text },
+        )
+
+        val zh = L10n.forTag("zh")
+        val zhSink = FakeSink()
+        val zhDispatcher = ShellNotificationDispatcher(zhSink, zh)
+        zhDispatcher.publish(
+            listOf(
+                postEffect(kind = ShellAlertKind.APPROVAL, key = "a1", publicText = ""),
+                postEffect(kind = ShellAlertKind.QUESTION, key = "q1", publicText = ""),
+                postEffect(kind = ShellAlertKind.DONE, key = "turn", sessionId = "s1", publicText = ""),
+                postEffect(kind = ShellAlertKind.FAILED, key = "turn", sessionId = "s2", publicText = ""),
+                postEffect(kind = ShellAlertKind.STOPPED, key = "turn", sessionId = "s3", publicText = ""),
+            ),
+        )
+        assertEquals(
+            listOf(
+                zh.stateAlertPublicApproval,
+                zh.stateAlertPublicQuestion,
+                zh.stateAlertPublicDone,
+                zh.stateAlertPublicFailed,
+                zh.stateAlertPublicStopped,
+            ),
+            zhSink.posted.map { it.text },
+        )
+    }
+
+    @Test fun sameKeyTurnResultsOverwriteWithinGroupAndStayIndependentFromRequests() {
+        val sink = FakeSink()
+        val dispatcher = ShellNotificationDispatcher(sink)
+        val turnTag = ShellNotificationPublisherPolicy.turnTag("h1|s1", "turn")
+        val requestTag = ShellNotificationPublisherPolicy.requestTag("h1|s1", "turn")
+        assertNotEquals(turnTag, requestTag)
+
+        // Post both a turn result and a request with the exact same group and key="turn".
+        dispatcher.publish(
+            listOf(
+                postEffect(kind = ShellAlertKind.DONE, key = "turn", publicText = "Done 1"),
+                postEffect(kind = ShellAlertKind.APPROVAL, key = "turn", publicText = "Approve 1"),
+            ),
+        )
+        assertEquals(
+            setOf(ActiveShellNotification(turnTag, 1), ActiveShellNotification(requestTag, 1)),
+            sink.activeNotifications().toSet(),
+        )
+
+        // Channel switch DONE -> FAILED on key="turn" reuses the exact same turn tag/id.
+        dispatcher.publish(
+            listOf(
+                postEffect(
+                    kind = ShellAlertKind.FAILED,
+                    key = "turn",
+                    publicText = "Failed 2",
+                    channelId = ChatNotificationPolicy.CHANNEL_FAILED,
+                    cancelExistingFirst = true,
+                    colorArgb = ChatNotificationPolicy.FAILED_COLOR_ARGB,
+                    category = Notification.CATEGORY_ERROR,
+                ),
+            ),
+        )
+        val failedSpec = sink.posted.last()
+        assertEquals(turnTag, failedSpec.tag)
+        assertEquals(ChatNotificationPolicy.CHANNEL_FAILED, failedSpec.channelId)
+        assertTrue(failedSpec.cancelExistingFirst)
+        assertEquals(
+            setOf(ActiveShellNotification(turnTag, 1), ActiveShellNotification(requestTag, 1)),
+            sink.activeNotifications().toSet(),
+        )
+
+        // STOPPED overwrites FAILED on the same turn tag/id using CHANNEL_DONE.
+        dispatcher.publish(
+            listOf(
+                postEffect(
+                    kind = ShellAlertKind.STOPPED,
+                    key = "turn",
+                    publicText = "Stopped 3",
+                    channelId = ChatNotificationPolicy.CHANNEL_DONE,
+                    cancelExistingFirst = true,
+                ),
+            ),
+        )
+        val stoppedSpec = sink.posted.last()
+        assertEquals(turnTag, stoppedSpec.tag)
+        assertEquals(ChatNotificationPolicy.CHANNEL_DONE, stoppedSpec.channelId)
+        assertEquals("Stopped 3", stoppedSpec.text)
+
+        // CancelSystem defaults to request-only so same-key turn notification stays active.
+        dispatcher.publish(
+            listOf(
+                ShellNotificationEffect.CancelSystem("h1|s1", notificationIdOf("turn"), "turn", emptyList()),
+            ),
+        )
+        assertEquals(listOf(requestTag to 1), sink.cancelled)
+        assertEquals(setOf(ActiveShellNotification(turnTag, 1)), sink.activeNotifications().toSet())
+
+        dispatcher.publish(listOf(
+            postEffect(kind = ShellAlertKind.QUESTION, key = "turn"),
+            ShellNotificationEffect.CancelSystem("h1|s1", 1, "turn", emptyList(), attention = false),
+        ))
+        assertEquals(turnTag to 1, sink.cancelled.last())
+        assertEquals(listOf(ActiveShellNotification(requestTag, 1)), sink.activeNotifications())
+    }
+
+    @Test fun ignoresNonShadeEffects() {
         val sink = FakeSink()
         val dispatcher = ShellNotificationDispatcher(sink)
         val alert = ShellAlert("h1", "s1", ShellAlertKind.APPROVAL, "e1", "Title", "Body", "Public")
 
         dispatcher.publish(
             listOf(
-                postEffect(kind = ShellAlertKind.DONE, key = "turn"),
-                postEffect(kind = ShellAlertKind.FAILED, key = "turn", channelId = ChatNotificationPolicy.CHANNEL_FAILED),
-                postEffect(kind = ShellAlertKind.STOPPED, key = "turn"),
                 ShellNotificationEffect.ShowBanner(alert, AlertContent("Title", "Body", "Body", "Body", false)),
                 ShellNotificationEffect.UpdateActionStatus("h1|s1", 1, "e1", "Title", "Working", false, null),
                 ShellNotificationEffect.DispatchApproval("h1", "h1|s1", "s1", "e1", "allowed-once", "e1", 1L),
@@ -201,10 +456,24 @@ class ShellNotificationPublisherTest {
         assertEquals(tagAa.length, longTag.length)
         assertFalse(longTag.contains("private-id"))
 
+        val turnAa = ShellNotificationPublisherPolicy.turnTag("h1|s1", "Aa")
+        val turnBB = ShellNotificationPublisherPolicy.turnTag("h1|s1", "BB")
+        assertTrue(turnAa.startsWith("shell.turn."))
+        assertTrue(turnBB.startsWith("shell.turn."))
+        assertNotEquals(turnAa, turnBB)
+        assertNotEquals(turnAa, tagAa)
+        val longTurnTag = ShellNotificationPublisherPolicy.turnTag("h1|s1", "private-id".repeat(1_000))
+        assertEquals(turnAa.length, longTurnTag.length)
+        assertFalse(longTurnTag.contains("private-id"))
+
         // Delimiter shifting between group and key must never collide.
         assertNotEquals(
             ShellNotificationPublisherPolicy.requestTag("h1|s1", "k1"),
             ShellNotificationPublisherPolicy.requestTag("h1", "s1|k1"),
+        )
+        assertNotEquals(
+            ShellNotificationPublisherPolicy.turnTag("h1|s1", "k1"),
+            ShellNotificationPublisherPolicy.turnTag("h1", "s1|k1"),
         )
 
         // Group prefix must not match another group that shares a string prefix.
@@ -214,26 +483,42 @@ class ShellNotificationPublisherTest {
             ShellNotificationPublisherPolicy.requestTag("h1|s10", "Aa")
                 .startsWith(ShellNotificationPublisherPolicy.groupTagPrefix("h1|s1")),
         )
+        assertTrue(turnAa.startsWith(ShellNotificationPublisherPolicy.turnGroupTagPrefix("h1|s1")))
+        assertFalse(turnAa.startsWith(ShellNotificationPublisherPolicy.turnGroupTagPrefix("h1|s")))
+        assertFalse(
+            ShellNotificationPublisherPolicy.turnTag("h1|s10", "Aa")
+                .startsWith(ShellNotificationPublisherPolicy.turnGroupTagPrefix("h1|s1")),
+        )
     }
 
-    @Test fun cancelSystemAndCancelGroupOnlyTargetMatchingRequestNotifications() {
+    @Test fun cancelSystemTargetsRequestsWhileCancelGroupClearsBothRequestsAndTurns() {
         val otherKeepAlive = ActiveShellNotification(tag = null, id = 3194)
         val otherChat = ActiveShellNotification(tag = "dsh-chat|h1|s1", id = 42)
         val staleSameGroup = ActiveShellNotification(
             tag = ShellNotificationPublisherPolicy.requestTag("h1|s1", "stale"),
             id = 9,
         )
-        val sink = FakeSink(preExisting = mutableListOf(otherKeepAlive, otherChat, staleSameGroup))
+        val staleTurnSameGroup = ActiveShellNotification(
+            tag = ShellNotificationPublisherPolicy.turnTag("h1|s1", "stale-turn"),
+            id = 11,
+        )
+        val sink = FakeSink(
+            preExisting = mutableListOf(otherKeepAlive, otherChat, staleSameGroup, staleTurnSameGroup),
+        )
         val dispatcher = ShellNotificationDispatcher(sink)
 
         val e1 = postEffect(hostKey = "h1", sessionId = "s1", key = "e1")
         val e2 = postEffect(hostKey = "h1", sessionId = "s1", key = "e2")
+        val turn = postEffect(hostKey = "h1", sessionId = "s1", kind = ShellAlertKind.DONE, key = "turn")
         val otherGroup = postEffect(hostKey = "h1", sessionId = "s10", key = "e1")
-        dispatcher.publish(listOf(e1, e2, otherGroup))
+        val otherGroupTurn = postEffect(hostKey = "h1", sessionId = "s10", kind = ShellAlertKind.FAILED, key = "turn")
+        dispatcher.publish(listOf(e1, e2, turn, otherGroup, otherGroupTurn))
 
         val e1Tag = ShellNotificationPublisherPolicy.requestTag("h1|s1", "e1")
         val e2Tag = ShellNotificationPublisherPolicy.requestTag("h1|s1", "e2")
+        val turnTag = ShellNotificationPublisherPolicy.turnTag("h1|s1", "turn")
         val otherGroupTag = ShellNotificationPublisherPolicy.requestTag("h1|s10", "e1")
+        val otherGroupTurnTag = ShellNotificationPublisherPolicy.turnTag("h1|s10", "turn")
 
         dispatcher.publish(
             listOf(
@@ -245,62 +530,107 @@ class ShellNotificationPublisherTest {
         sink.cancelled.clear()
         dispatcher.publish(listOf(ShellNotificationEffect.CancelGroup("h1|s1")))
         assertEquals(
-            setOf(e2Tag to 1, staleSameGroup.tag!! to 9),
+            setOf(
+                e2Tag to 1,
+                turnTag to 1,
+                staleSameGroup.tag!! to 9,
+                staleTurnSameGroup.tag!! to 11,
+            ),
             sink.cancelled.toSet(),
         )
         // h1|s10, keep-alive and Flutter chat notifications remain untouched.
         val remainingTags = sink.activeNotifications().map { it.tag }.toSet()
         assertTrue(otherGroupTag in remainingTags)
+        assertTrue(otherGroupTurnTag in remainingTags)
         assertTrue(null in remainingTags)
         assertTrue("dsh-chat|h1|s1" in remainingTags)
     }
 
-    @Test fun clearCancelsTrackedAndActiveShellRequestsWithoutTouchingOtherNotifications() {
+    @Test fun clearCancelsTrackedAndActiveRequestsAndTurnsWithoutTouchingOtherNotifications() {
         val keepAlive = ActiveShellNotification(tag = null, id = 3194)
         val flutterChat = ActiveShellNotification(tag = "dsh-chat|h1|s1", id = 7)
         val restored = ActiveShellNotification(
             tag = ShellNotificationPublisherPolicy.requestTag("h2|s9", "old"),
             id = 1,
         )
-        val sink = FakeSink(preExisting = mutableListOf(keepAlive, flutterChat, restored))
+        val restoredTurn = ActiveShellNotification(
+            tag = ShellNotificationPublisherPolicy.turnTag("h2|s9", "turn"),
+            id = 1,
+        )
+        val sink = FakeSink(preExisting = mutableListOf(keepAlive, flutterChat, restored, restoredTurn))
         val dispatcher = ShellNotificationDispatcher(sink)
 
         val live = postEffect(hostKey = "h1", sessionId = "s1", key = "live")
-        dispatcher.publish(listOf(live))
+        val liveTurn = postEffect(hostKey = "h1", sessionId = "s1", kind = ShellAlertKind.DONE, key = "turn")
+        dispatcher.publish(listOf(live, liveTurn))
         val liveTag = ShellNotificationPublisherPolicy.requestTag("h1|s1", "live")
+        val liveTurnTag = ShellNotificationPublisherPolicy.turnTag("h1|s1", "turn")
 
         dispatcher.clear()
 
-        assertEquals(setOf(liveTag to 1, restored.tag!! to 1), sink.cancelled.toSet())
+        assertEquals(
+            setOf(liveTag to 1, liveTurnTag to 1, restored.tag!! to 1, restoredTurn.tag!! to 1),
+            sink.cancelled.toSet(),
+        )
         val remaining = sink.activeNotifications().toSet()
         assertEquals(setOf(keepAlive, flutterChat), remaining)
         assertNull(remaining.firstOrNull { it.id == 3194 }?.tag)
 
-        // Clear via CancelAll inside publish preserves post-clear requests and skips unrelated tags.
+        // Clear via CancelAll inside publish preserves post-clear posts and skips unrelated tags.
         val postAfterCancelAll = postEffect(hostKey = "h3", sessionId = "s3", key = "after")
+        val turnAfterCancelAll = postEffect(hostKey = "h3", sessionId = "s3", kind = ShellAlertKind.FAILED, key = "turn")
         val afterTag = ShellNotificationPublisherPolicy.requestTag("h3|s3", "after")
-        dispatcher.publish(listOf(postAfterCancelAll, ShellNotificationEffect.CancelAll, live))
-        assertEquals(setOf(liveTag to 1, restored.tag!! to 1, afterTag to 1), sink.cancelled.toSet())
-        assertEquals(setOf(keepAlive, flutterChat, ActiveShellNotification(liveTag, 1)), sink.activeNotifications().toSet())
+        val afterTurnTag = ShellNotificationPublisherPolicy.turnTag("h3|s3", "turn")
+        dispatcher.publish(listOf(postAfterCancelAll, turnAfterCancelAll, ShellNotificationEffect.CancelAll, live, liveTurn))
+        assertEquals(
+            setOf(liveTag to 1, liveTurnTag to 1, restored.tag!! to 1, restoredTurn.tag!! to 1, afterTag to 1, afterTurnTag to 1),
+            sink.cancelled.toSet(),
+        )
+        assertEquals(
+            setOf(
+                keepAlive,
+                flutterChat,
+                ActiveShellNotification(liveTag, 1),
+                ActiveShellNotification(liveTurnTag, 1),
+            ),
+            sink.activeNotifications().toSet(),
+        )
     }
 
     @Test fun permissionFailuresAndSystemRejectionsDoNotCrashOrAbortClearing() {
         val blockedSink = FakeSink(allowPost = false)
         val blockedDispatcher = ShellNotificationDispatcher(blockedSink)
-        blockedDispatcher.publish(listOf(postEffect(key = "blocked")))
+        blockedDispatcher.publish(
+            listOf(
+                postEffect(key = "blocked"),
+                postEffect(kind = ShellAlertKind.DONE, key = "turn"),
+            ),
+        )
         assertTrue(blockedSink.posted.isEmpty())
 
         val throwingSink = FakeSink(failNotify = true, failActiveRead = true)
         val throwingDispatcher = ShellNotificationDispatcher(throwingSink)
-        throwingDispatcher.publish(listOf(postEffect(key = "boom")))
+        throwingDispatcher.publish(
+            listOf(
+                postEffect(key = "boom"),
+                postEffect(kind = ShellAlertKind.FAILED, key = "turn"),
+            ),
+        )
         throwingDispatcher.clear()
 
         val tag1 = ShellNotificationPublisherPolicy.requestTag("h1|s1", "k1")
         val tag2 = ShellNotificationPublisherPolicy.requestTag("h1|s1", "k2")
+        val turnTag = ShellNotificationPublisherPolicy.turnTag("h1|s1", "turn")
         val partialCancelSink = FakeSink(failCancelTags = setOf(tag1))
         val partialDispatcher = ShellNotificationDispatcher(partialCancelSink)
-        partialDispatcher.publish(listOf(postEffect(key = "k1"), postEffect(key = "k2")))
+        partialDispatcher.publish(
+            listOf(
+                postEffect(key = "k1"),
+                postEffect(key = "k2"),
+                postEffect(kind = ShellAlertKind.DONE, key = "turn"),
+            ),
+        )
         partialDispatcher.clear()
-        assertEquals(setOf(tag1 to 1, tag2 to 1), partialCancelSink.cancelled.toSet())
+        assertEquals(setOf(tag1 to 1, tag2 to 1, turnTag to 1), partialCancelSink.cancelled.toSet())
     }
 }

@@ -14,6 +14,11 @@ import android.util.Log
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatChats
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonWaitingApproval
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicApproval
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicDone
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicFailed
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicQuestion
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAlertPublicStopped
 import io.github.kouzakiumi.dsh_pocket.core.platform.notifications.ChatNotificationPolicy
 import java.security.MessageDigest
 import java.util.Base64
@@ -49,33 +54,82 @@ internal interface ShellNotificationSink {
 }
 
 /**
- * Pure naming, filtering and privacy rules for standalone shell manual-request notifications.
+ * Pure naming, filtering and privacy rules for standalone shell notifications.
  *
- * First round intentionally shows only [APP_NAME] and `alert.publicText` both while locked and
- * unlocked, with no session title, command/question body, action buttons, terminal alerts or
- * group summary notifications.
+ * Shows only [APP_NAME] and `alert.publicText` both while locked and unlocked, with no session
+ * title, command/question/reply body, action buttons or group summary notifications.
+ * Manual requests use `shell.request.` on [ChatNotificationPolicy.CHANNEL_ATTENTION], and
+ * terminal turn outcomes use `shell.turn.` on [ChatNotificationPolicy.CHANNEL_DONE] or
+ * [ChatNotificationPolicy.CHANNEL_FAILED].
  */
 internal object ShellNotificationPublisherPolicy {
     const val APP_NAME = "DSH Pocket"
     const val DEFAULT_PUBLIC_TEXT = "Action required"
+    const val DEFAULT_DONE_PUBLIC_TEXT = "A turn finished"
+    const val DEFAULT_FAILED_PUBLIC_TEXT = "A turn failed"
+    const val DEFAULT_STOPPED_PUBLIC_TEXT = "A turn stopped"
     const val TAG_PREFIX = "shell.request."
+    const val TURN_TAG_PREFIX = "shell.turn."
+    const val REQUEST_SILENT_GROUP = "shell.request.silent"
+    const val TURN_SILENT_GROUP = "shell.turn.silent"
     const val REQUEST_NOTIFICATION_ID = 1
     const val CHANNEL_GROUP_ID = "dsh-chat"
     const val RESUME_INTENT_FLAGS: Int =
         Intent.FLAG_ACTIVITY_NEW_TASK or
             Intent.FLAG_ACTIVITY_CLEAR_TOP or
             Intent.FLAG_ACTIVITY_SINGLE_TOP
+    val CHANNEL_IDS: List<String> = listOf(
+        ChatNotificationPolicy.CHANNEL_ATTENTION,
+        ChatNotificationPolicy.CHANNEL_DONE,
+        ChatNotificationPolicy.CHANNEL_FAILED,
+    )
 
     fun groupTagPrefix(group: String): String = "$TAG_PREFIX${encodeTagPart(group)}."
+
+    fun turnGroupTagPrefix(group: String): String = "$TURN_TAG_PREFIX${encodeTagPart(group)}."
 
     fun requestTag(group: String, key: String): String =
         "${groupTagPrefix(group)}${encodeTagPart(key)}"
 
-    fun toSpecOrNull(effect: ShellNotificationEffect.PostSystem): ShellNotificationSpec? {
-        if (!effect.alert.kind.attention) return null
-        val publicText = effect.alert.publicText.ifBlank { DEFAULT_PUBLIC_TEXT }
+    fun turnTag(group: String, key: String): String =
+        "${turnGroupTagPrefix(group)}${encodeTagPart(key)}"
+
+    fun tagFor(attention: Boolean, group: String, key: String): String =
+        if (attention) requestTag(group, key) else turnTag(group, key)
+
+    fun tagPrefixes(group: String? = null): List<String> = if (group == null) {
+        listOf(TAG_PREFIX, TURN_TAG_PREFIX)
+    } else {
+        listOf(groupTagPrefix(group), turnGroupTagPrefix(group))
+    }
+
+    fun channelAllowedForTag(tag: String, channelId: String): Boolean = when {
+        tag.startsWith(TAG_PREFIX) -> channelId == ChatNotificationPolicy.CHANNEL_ATTENTION
+        tag.startsWith(TURN_TAG_PREFIX) ->
+            channelId == ChatNotificationPolicy.CHANNEL_DONE ||
+                channelId == ChatNotificationPolicy.CHANNEL_FAILED
+        else -> false
+    }
+
+    fun silentGroupForTag(tag: String): String =
+        if (tag.startsWith(TURN_TAG_PREFIX)) TURN_SILENT_GROUP else REQUEST_SILENT_GROUP
+
+    fun defaultPublicText(kind: ShellAlertKind, strings: L10n? = null): String = when (kind) {
+        ShellAlertKind.APPROVAL -> strings?.stateAlertPublicApproval ?: DEFAULT_PUBLIC_TEXT
+        ShellAlertKind.QUESTION -> strings?.stateAlertPublicQuestion ?: DEFAULT_PUBLIC_TEXT
+        ShellAlertKind.DONE -> strings?.stateAlertPublicDone ?: DEFAULT_DONE_PUBLIC_TEXT
+        ShellAlertKind.FAILED -> strings?.stateAlertPublicFailed ?: DEFAULT_FAILED_PUBLIC_TEXT
+        ShellAlertKind.STOPPED -> strings?.stateAlertPublicStopped ?: DEFAULT_STOPPED_PUBLIC_TEXT
+    }
+
+    fun toSpec(
+        effect: ShellNotificationEffect.PostSystem,
+        strings: L10n? = null,
+    ): ShellNotificationSpec {
+        val kind = effect.alert.kind
+        val publicText = effect.alert.publicText.ifBlank { defaultPublicText(kind, strings) }
         return ShellNotificationSpec(
-            tag = requestTag(effect.group, effect.key),
+            tag = tagFor(kind.attention, effect.group, effect.key),
             id = REQUEST_NOTIFICATION_ID,
             channelId = effect.plan.channelId,
             title = APP_NAME,
@@ -98,6 +152,7 @@ internal object ShellNotificationPublisherPolicy {
 /** Executes [ShellNotificationEffect] batches against a [ShellNotificationSink]. */
 internal class ShellNotificationDispatcher(
     private val sink: ShellNotificationSink,
+    var strings: L10n? = null,
 ) {
     // Main thread only. Track posts immediately because Android can lag behind a rapid withdrawal.
     private val tracked = mutableSetOf<String>()
@@ -106,11 +161,11 @@ internal class ShellNotificationDispatcher(
         for (effect in effects) {
             when (effect) {
                 is ShellNotificationEffect.PostSystem -> {
-                    val spec = ShellNotificationPublisherPolicy.toSpecOrNull(effect) ?: continue
+                    val spec = ShellNotificationPublisherPolicy.toSpec(effect, strings)
                     if (runCatching { sink.notify(spec) }.getOrDefault(false)) tracked.add(spec.tag)
                 }
                 is ShellNotificationEffect.CancelSystem -> {
-                    val tag = ShellNotificationPublisherPolicy.requestTag(effect.group, effect.key)
+                    val tag = ShellNotificationPublisherPolicy.tagFor(effect.attention, effect.group, effect.key)
                     cancel(tag, ShellNotificationPublisherPolicy.REQUEST_NOTIFICATION_ID)
                 }
                 is ShellNotificationEffect.CancelGroup -> clear(effect.group)
@@ -123,13 +178,12 @@ internal class ShellNotificationDispatcher(
     }
 
     fun clear(group: String? = null) {
-        val prefix = group?.let(ShellNotificationPublisherPolicy::groupTagPrefix)
-            ?: ShellNotificationPublisherPolicy.TAG_PREFIX
-        val targets = tracked.filter { it.startsWith(prefix) }
+        val prefixes = ShellNotificationPublisherPolicy.tagPrefixes(group)
+        val targets = tracked.filter { tag -> prefixes.any(tag::startsWith) }
             .mapTo(linkedSetOf()) { it to ShellNotificationPublisherPolicy.REQUEST_NOTIFICATION_ID }
         for (entry in runCatching { sink.activeNotifications() }.getOrDefault(emptyList())) {
             val tag = entry.tag ?: continue
-            if (tag.startsWith(prefix)) targets.add(tag to entry.id)
+            if (prefixes.any(tag::startsWith)) targets.add(tag to entry.id)
         }
         for ((tag, id) in targets) cancel(tag, id)
     }
@@ -143,7 +197,10 @@ internal class ShellNotificationPublisher(context: Context) {
     private val sink = AndroidShellNotificationSink(context.applicationContext)
     private val dispatcher = ShellNotificationDispatcher(sink)
 
-    fun prepare(strings: L10n) = sink.prepare(strings)
+    fun prepare(strings: L10n) {
+        dispatcher.strings = strings
+        sink.prepare(strings)
+    }
 
     fun publish(effects: List<ShellNotificationEffect>) = dispatcher.publish(effects)
 
@@ -157,19 +214,27 @@ private class AndroidShellNotificationSink(private val context: Context) : Shell
     fun prepare(strings: L10n) {
         channelStrings = strings
         // The standalone shell targets SDK 28. On Android 13+ the system prompts when the first
-        // channel is created with an Activity in front. Creating it on the first STOP is too late.
-        runCatching { manager?.let { ensureChannel(it) } }
-            .onFailure { Log.w(TAG, "Could not prepare request notifications", it) }
+        // channel is created with an Activity in front. Creating them on the first STOP is too late.
+        val service = manager ?: return
+        for (channelId in ShellNotificationPublisherPolicy.CHANNEL_IDS) {
+            runCatching { ensureChannel(service, channelId) }
+                .onFailure { Log.w(TAG, "Could not prepare notification channel $channelId", it) }
+        }
     }
 
-    private fun ensureChannel(manager: NotificationManager): NotificationChannel? {
-        val channelId = ChatNotificationPolicy.CHANNEL_ATTENTION
+    private fun ensureChannel(manager: NotificationManager, channelId: String): NotificationChannel? {
         manager.getNotificationChannel(channelId)?.let { return it }
         val strings = channelStrings ?: return null
+        val name = when (channelId) {
+            ChatNotificationPolicy.CHANNEL_ATTENTION -> strings.commonWaitingApproval
+            ChatNotificationPolicy.CHANNEL_DONE -> strings.stateAlertPublicDone
+            ChatNotificationPolicy.CHANNEL_FAILED -> strings.stateAlertPublicFailed
+            else -> return null
+        }
         val groupId = ShellNotificationPublisherPolicy.CHANNEL_GROUP_ID
         manager.createNotificationChannelGroup(NotificationChannelGroup(groupId, strings.chatChats))
         manager.createNotificationChannel(
-            NotificationChannel(channelId, strings.commonWaitingApproval, NotificationManager.IMPORTANCE_HIGH).apply {
+            NotificationChannel(channelId, name, NotificationManager.IMPORTANCE_HIGH).apply {
                 group = groupId
                 lockscreenVisibility = Notification.VISIBILITY_PRIVATE
             },
@@ -183,8 +248,8 @@ private class AndroidShellNotificationSink(private val context: Context) : Shell
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return false
         if (!service.areNotificationsEnabled()) return false
-        if (spec.channelId != ChatNotificationPolicy.CHANNEL_ATTENTION) return false
-        val channel = ensureChannel(service) ?: return false
+        if (!ShellNotificationPublisherPolicy.channelAllowedForTag(spec.tag, spec.channelId)) return false
+        val channel = ensureChannel(service, spec.channelId) ?: return false
         if (channel.importance == NotificationManager.IMPORTANCE_NONE) return false
         val group = channel.group
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && group != null &&
@@ -224,7 +289,8 @@ private class AndroidShellNotificationSink(private val context: Context) : Shell
         if (spec.onlyAlertOnce) {
             // A reconnect can withdraw and then re-post. FLAG_ONLY_ALERT_ONCE alone cannot
             // silence a new post, so mute this child without switching the user's channel.
-            builder.setGroup("shell.request.silent").setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
+            builder.setGroup(ShellNotificationPublisherPolicy.silentGroupForTag(spec.tag))
+                .setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
         }
         spec.category?.let(builder::setCategory)
         resumePendingIntent(spec.resumeIntentFlags)?.let(builder::setContentIntent)
