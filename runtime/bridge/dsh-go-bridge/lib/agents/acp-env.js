@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeJson } from './api-keys.js';
+import { agentEnvironment, channelHeaders } from './identity.js';
 
 const GOOGLE_GEMINI_DEFAULT = 'https://generativelanguage.googleapis.com/v1beta';
 const OPENAI_DEFAULT = 'https://api.openai.com/v1';
@@ -128,11 +129,12 @@ function ensureOpenCodeConfig(dataRoot, channel, gatewayEndpoint) {
   const primaryModel = primaryModelOf(channel);
   const modelList = channel.models?.length ? channel.models : (primaryModel ? [primaryModel] : []);
   const models = Object.fromEntries(modelList.map(id => [id, { name: id }]));
+  const headers = channelHeaders(channel.headers);
   const options = {
     baseURL: target.baseURL,
     // Keep the credential in child env rather than plaintext on disk.
     apiKey: '{env:DSH_GO_OPENCODE_API_KEY}',
-    ...(!isGateway && channel.headers && Object.keys(channel.headers).length > 0 ? { headers: channel.headers } : {}),
+    ...(!isGateway && Object.keys(headers).length > 0 ? { headers } : {}),
   };
   const config = {
     $schema: 'https://opencode.ai/config.json',
@@ -185,7 +187,7 @@ export function resolveAcpChannelEnv({ dataRoot, backendId, channel, key, gatewa
   const effectiveKey = isGateway ? gatewayEndpoint.token : key;
   if (!effectiveKey) return {};
   const primaryModel = primaryModelOf(channel);
-  const extra = channel.extraEnv ?? {};
+  const extra = agentEnvironment(channel.extraEnv);
 
   if (backendId === 'acp:agy') {
     const baseUrl = isGateway ? gatewayEndpoint.rootUrl : (channel.endpoints?.gemini || undefined);

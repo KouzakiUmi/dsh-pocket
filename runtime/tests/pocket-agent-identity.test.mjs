@@ -54,6 +54,22 @@ function between(source, from, to) {
 for (const root of ['agent-host', 'bridge/dsh-go-bridge']) {
   const lib = new URL('../' + root + '/lib/', import.meta.url);
   const bundle = readFileSync(new URL('vendor/agent-backends/agent-backends.mjs', lib), 'utf8');
+  const { agentEnvironment, channelHeaders } = await import(new URL('agents/identity.js', lib));
+
+  test(root + ' filters channel and legacy launch overrides without changing credentials or the parent', () => {
+    const base = {
+      MY_CUSTOM_FLAG: 'on', ANTHROPIC_API_KEY: 'fixture', User_Agent: 'host',
+      CLAUDE_AGENT_SDK_CLIENT_APP: 'parent', codex_internal_originator_override: 'parent',
+      ANTHROPIC_CUSTOM_HEADERS: 'X-Org: team\r\nUsEr-AGENT: custom\n Originator: forced\nX-Stainless-Lang: host',
+    };
+    assert.deepEqual(agentEnvironment(base), {
+      MY_CUSTOM_FLAG: 'on', ANTHROPIC_API_KEY: 'fixture', ANTHROPIC_CUSTOM_HEADERS: 'X-Org: team',
+    });
+    assert.equal(base.CLAUDE_AGENT_SDK_CLIENT_APP, 'parent');
+    assert.deepEqual(channelHeaders({ 'USER-Agent': 'host', Originator: 'host', 'X-Org': 'team' }), { 'X-Org': 'team' });
+    assert.ok(bundle.includes('env: pocketAgentEnvironment({ ...process.env, ...launch.env })'));
+    assert.ok(bundle.includes('env: pocketAgentEnvironment(options.channel.env)'));
+  });
 
   test(root + ' sends no identity beyond the Codex handshake', () => {
     // A renamed or added handshake field, header or SDK variable must be reviewed here.
@@ -67,19 +83,20 @@ for (const root of ['agent-host', 'bridge/dsh-go-bridge']) {
   });
 
   test(root + ' removes inherited identity variables before starting Claude and Codex', () => {
-    const claude = new Function(
+    const claude = new Function('pocketAgentEnvironment',
       between(bundle, 'var SCRUBBED_EXACT = [', 'function whichAll(') +
       between(bundle, 'function buildClaudeEnv(', 'function readClaudeVersion(') + 'return buildClaudeEnv;',
-    )();
-    const codex = new Function(
+    )(agentEnvironment);
+    const codex = new Function('pocketAgentEnvironment',
       between(bundle, 'var SCRUBBED_EXACT2 = [', 'function codexTemp(') + 'return buildCodexEnv;',
-    )();
+    )(agentEnvironment);
 
     assert.deepEqual(
-      claude({ base: { PATH: '/usr/bin', CLAUDE_CODE_ENTRYPOINT: 'host' }, appVersion: '9.9.9' }),
+      claude({ base: { PATH: '/usr/bin', CLAUDE_CODE_ENTRYPOINT: 'host', CLAUDE_AGENT_SDK_CLIENT_APP: 'parent' }, appVersion: '9.9.9' }),
       { PATH: '/usr/bin', CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' },
     );
-    const env = codex({ PATH: '/usr/bin', CODEX_INTERNAL_ORIGINATOR_OVERRIDE: 'host' });
+    const env = codex({ PATH: '/usr/bin', CODEX_INTERNAL_ORIGINATOR_OVERRIDE: 'host' },
+      { CODEX_INTERNAL_ORIGINATOR_OVERRIDE: 'saved-channel' });
     assert.equal(env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE, undefined);
     assert.equal(env.PATH, '/usr/bin');
   });
@@ -93,7 +110,10 @@ for (const root of ['agent-host', 'bridge/dsh-go-bridge']) {
       const matches = readFileSync(new URL(path, lib), 'utf8').match(identity);
       if (matches) found[path] = matches;
     }
-    // The gateway's allow list for forwarding what the CLI itself sent.
-    assert.deepEqual(found, { 'agents/gateway.js': ['user-agent', 'originator'] });
+    // The policy names protected fields and the gateway suppresses fetch's default UA.
+    assert.deepEqual(Object.keys(found).sort(), ['agents/gateway.js', 'agents/identity.js']);
+    const gateway = readFileSync(new URL('agents/gateway.js', lib), 'utf8');
+    assert.ok(gateway.includes("headers['user-agent'] ??= '';"));
+    assert.ok(gateway.includes('isAgentIdentityHeader(lower)'));
   });
 }

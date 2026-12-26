@@ -26,7 +26,7 @@ CORE_LOCK = '101460aa08fbd567c7c7712bfee672d0b7a589e37f7d40fe0021df2656d8a0ae'
 DONOR_ENGINE = '01e8482018873d27114807927b6587891611691c916e2f58373220097833102f'
 AGENT_HOST = 'assets/flutter_assets/packages/dsh_agent_host/'
 AGENT_FILES = ('package.json', 'bin/dsh-go-agents.js', 'lib/server.js', 'lib/agents/hub.js',
-               'lib/agents/rooms.js', 'lib/agents/peers-mcp.js', 'lib/agents/gateway.js', 'lib/agents/gateway-translate.js',
+               'lib/agents/rooms.js', 'lib/agents/peers-mcp.js', 'lib/agents/gateway.js', 'lib/agents/gateway-translate.js', 'lib/agents/identity.js',
                'lib/hive/feed.js', 'lib/hive/node.js', 'lib/hive/room.js', 'lib/gateway/gateway.js', 'lib/gateway/noise.js',
                'lib/service/install.js', 'lib/vendor/agent-backends/manifest.json',
                'lib/vendor/agent-backends/agent-backends.mjs')

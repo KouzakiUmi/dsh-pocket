@@ -6,6 +6,7 @@
 // - Magpie-style First-Byte Commit Gate & bounded failover with per-candidate cooldowns.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
+import { isAgentIdentityHeader } from './identity.js';
 import {
   TranslateError,
   createLruCache,
@@ -54,11 +55,7 @@ const HOP_BY_HOP_HEADERS = new Set([
 // Upstreams receive CLI identity and SDK metadata, never arbitrary loopback headers.
 // In particular, custom authorization, proxy and browser headers belong to the local hop.
 const CLI_METADATA_HEADERS = new Set([
-  'user-agent', 'originator', 'x-client-request-id', 'x-request-id',
-  'x-codex-beta-features', 'openai-beta', 'anthropic-version', 'anthropic-beta',
-  'x-goog-api-client', 'x-stainless-lang', 'x-stainless-package-version',
-  'x-stainless-os', 'x-stainless-arch', 'x-stainless-runtime',
-  'x-stainless-runtime-version', 'x-stainless-retry-count', 'x-stainless-timeout',
+  'x-client-request-id', 'x-request-id', 'openai-beta', 'anthropic-version', 'anthropic-beta',
 ]);
 
 const RETRYABLE_STATUSES = new Set([401, 403, 408, 429, 500, 502, 503, 504, 529]);
@@ -297,18 +294,20 @@ function buildUpstreamHeaders(protocol, token, channel, inboundHeaders, translat
   for (const [key, value] of Object.entries(inboundHeaders ?? {})) {
     if (typeof value !== 'string') continue;
     const lower = key.toLowerCase();
-    if (!CLI_METADATA_HEADERS.has(lower)) continue;
+    if (!isAgentIdentityHeader(lower) && !CLI_METADATA_HEADERS.has(lower)) continue;
     if (translated && protocol !== 'anthropic' && (lower === 'anthropic-beta' || lower === 'anthropic-version')) continue;
     headers[lower] = value;
   }
 
+  // Without this, fetch supplies the gateway runtime's own User-Agent on a bare request.
+  headers['user-agent'] ??= '';
   if (isPost) headers['content-type'] = 'application/json';
 
   if (channel?.headers && typeof channel.headers === 'object') {
     for (const [k, v] of Object.entries(channel.headers)) {
       if (typeof v !== 'string') continue;
       const lower = k.toLowerCase();
-      if (HOP_BY_HOP_HEADERS.has(lower)) continue;
+      if (HOP_BY_HOP_HEADERS.has(lower) || isAgentIdentityHeader(lower)) continue;
       if (translated && protocol !== 'anthropic' && (lower === 'anthropic-beta' || lower === 'anthropic-version')) continue;
       headers[lower] = v;
     }

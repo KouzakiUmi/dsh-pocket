@@ -170,7 +170,7 @@ function fixture(t, { realAcp = false, gatewayOpts } = {}) {
   const script = join(root, 'fake-acp.cjs');
   writeFileSync(script, [
     "const fs = require('node:fs');",
-    "const keys = ['GEMINI_API_KEY','GOOGLE_GEMINI_BASE_URL','GEMINI_MODEL','GOOGLE_API_KEY','GOOGLE_GENAI_USE_VERTEXAI','OPENCODE_CONFIG','DSH_GO_OPENCODE_API_KEY','OPENAI_BASE_URL','OPENAI_API_KEY','OPENAI_MODEL','QWEN_MODEL','ANTHROPIC_BASE_URL','ANTHROPIC_AUTH_TOKEN','ANTHROPIC_API_KEY','MY_CUSTOM_FLAG','PI_ACP_PI_COMMAND'];",
+    "const keys = ['GEMINI_API_KEY','GOOGLE_GEMINI_BASE_URL','GEMINI_MODEL','GOOGLE_API_KEY','GOOGLE_GENAI_USE_VERTEXAI','OPENCODE_CONFIG','DSH_GO_OPENCODE_API_KEY','OPENAI_BASE_URL','OPENAI_API_KEY','OPENAI_MODEL','QWEN_MODEL','ANTHROPIC_BASE_URL','ANTHROPIC_AUTH_TOKEN','ANTHROPIC_API_KEY','MY_CUSTOM_FLAG','PI_ACP_PI_COMMAND','CLAUDE_AGENT_SDK_CLIENT_APP','CODEX_INTERNAL_ORIGINATOR_OVERRIDE'];",
     "const snapEnv = () => Object.fromEntries(keys.filter(k => Object.hasOwn(process.env, k)).map(k => [k, process.env[k]]));",
     "const record = (method) => fs.appendFileSync(process.argv[2], JSON.stringify({ tag: process.argv[3], method, argv: process.argv.slice(4), env: snapEnv() }) + '\\n');",
     "if (process.argv[4] === '--version') { record('version'); console.log('1.0.0'); process.exit(0); }",
@@ -491,7 +491,8 @@ test('acp:opencode, acp:qwen, and acp:custom-* inject isolated env/config/args w
     },
     models: ['model-primary', 'model-fast'],
     modelSlots: { default: 'model-primary' },
-    extraEnv: { MY_CUSTOM_FLAG: 'yes' },
+    headers: { 'User-Agent': 'channel', 'Originator': 'host', 'X-Org': 'team' },
+    extraEnv: { MY_CUSTOM_FLAG: 'yes', CLAUDE_AGENT_SDK_CLIENT_APP: 'channel', CODEX_INTERNAL_ORIGINATOR_OVERRIDE: 'host' },
     key: KEY_A,
   });
 
@@ -505,6 +506,7 @@ test('acp:opencode, acp:qwen, and acp:custom-* inject isolated env/config/args w
   assert.doesNotMatch(ocRaw, /dsh-test-key/, 'opencode.json must not contain plaintext API key');
   const ocCfg = JSON.parse(ocRaw);
   assert.equal(ocCfg.provider['dsh-go-multi-relay'].options.apiKey, '{env:DSH_GO_OPENCODE_API_KEY}');
+  assert.deepEqual(ocCfg.provider['dsh-go-multi-relay'].options.headers, { 'X-Org': 'team' });
   assert.equal(ocCfg.model, 'dsh-go-multi-relay/model-primary');
   await f.hub.close(kOpenCode);
 
@@ -538,6 +540,10 @@ test('acp:opencode, acp:qwen, and acp:custom-* inject isolated env/config/args w
   assert.equal(customCall.env.GEMINI_API_KEY, KEY_A);
   assert.equal(customCall.env.GOOGLE_GEMINI_BASE_URL, 'https://gemini.relay.example.com/v1beta');
   assert.equal(customCall.env.MY_CUSTOM_FLAG, 'yes');
+  for (const call of [ocCall, qwenCall, customCall]) {
+    assert.equal(call.env.CLAUDE_AGENT_SDK_CLIENT_APP, undefined);
+    assert.equal(call.env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE, undefined);
+  }
   assert.deepEqual(JSON.parse(readFileSync(join(f.home, '.gemini', 'oauth_creds.json'), 'utf8')), { refresh_token: 'user-gemini-oauth' });
   await f.hub.close(kCustom);
 });
@@ -552,8 +558,8 @@ test('Claude 6-slot model mapping, custom headers, stale row/token cleanup, data
     endpoints: { anthropic: 'https://claude.relay.example.com' },
     models: ['m-def', 'm-opus'],
     modelSlots: { default: 'm-def', opus: 'm-opus', sonnet: 'm-sonnet', haiku: 'm-haiku', fast: 'm-fast', subagent: 'm-sub' },
-    headers: { 'X-Org': 'acme', 'X-Trace': '1' },
-    extraEnv: { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' },
+    headers: { 'X-Org': 'acme', 'X-Trace': '1', 'user-Agent': 'channel', Originator: 'host' },
+    extraEnv: { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', CLAUDE_AGENT_SDK_CLIENT_APP: 'channel' },
     note: 'primary relay',
     key: KEY_A,
   });
@@ -567,6 +573,7 @@ test('Claude 6-slot model mapping, custom headers, stale row/token cleanup, data
   assert.equal(rowA.env.CLAUDE_CODE_SUBAGENT_MODEL, 'm-sub');
   assert.equal(rowA.env.ANTHROPIC_CUSTOM_HEADERS, 'X-Org: acme\nX-Trace: 1');
   assert.equal(rowA.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, '1');
+  assert.equal(rowA.env.CLAUDE_AGENT_SDK_CLIENT_APP, undefined);
   const tokenRefA = rowA.tokenRef;
 
   // 2. Switching to channel B removes A's stale row and orphan tokenRef from claude/channels.json.

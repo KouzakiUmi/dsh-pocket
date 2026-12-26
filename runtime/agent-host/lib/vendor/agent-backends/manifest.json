@@ -4,6 +4,7 @@
   "patches": [
     "pocket-codex-context",
     "pocket-agent-identity",
+    "pocket-agent-launch-identity",
     "pocket-agy-model",
     "pocket-acp-timeout",
     "pocket-remove-gemini-cli",
@@ -16,8 +17,8 @@
   "commit": "ede33a9878c0a011468fdf54b2f699169f7e8ecf",
   "files": {
     "agent-backends.mjs": {
-      "bytes": 1194097,
-      "sha256": "bbabf4fce94cc83f81bf9370beeaf651d9e2a89fbae0bafcc210330c1c769a2e"
+      "bytes": 1194332,
+      "sha256": "25469ebe65778ee3a99b037ca3b419ed0cb6e269142e2d3cbe73aaa58798013a"
     }
   }
 }

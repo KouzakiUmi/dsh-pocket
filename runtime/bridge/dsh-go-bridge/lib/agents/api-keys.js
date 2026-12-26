@@ -16,6 +16,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { AgentError } from './errors.js';
+import { agentEnvironment, channelHeaders } from './identity.js';
 
 export const API_KEY_BACKENDS = new Set(['claude', 'codex', 'acp:agy']);
 // Claude Code picks its model from these; a channel's modelSlots maps each tier
@@ -454,7 +455,7 @@ export function saveApiKey(module, backend, dir, raw, debug) {
 function claudeEnvOf({ model, modelSlots, headers, extraEnv, gateway }) {
   const env = {};
   if (isObject(extraEnv)) {
-    for (const [k, v] of Object.entries(extraEnv)) {
+    for (const [k, v] of Object.entries(agentEnvironment(extraEnv))) {
       if (VALID_ENV_KEY.test(k) && typeof v === 'string') env[k] = v;
     }
   }
@@ -463,8 +464,9 @@ function claudeEnvOf({ model, modelSlots, headers, extraEnv, gateway }) {
     const value = modelSlots?.[slot] || fallback;
     if (value) env[envKey] = value;
   }
-  if (!gateway && isObject(headers) && Object.keys(headers).length > 0) {
-    env.ANTHROPIC_CUSTOM_HEADERS = Object.entries(headers).map(([k, v]) => `${k}: ${v}`).join('\n');
+  const directHeaders = channelHeaders(headers);
+  if (!gateway && Object.keys(directHeaders).length > 0) {
+    env.ANTHROPIC_CUSTOM_HEADERS = Object.entries(directHeaders).map(([k, v]) => `${k}: ${v}`).join('\n');
   }
   return Object.keys(env).length > 0 ? env : undefined;
 }
@@ -472,7 +474,7 @@ function claudeEnvOf({ model, modelSlots, headers, extraEnv, gateway }) {
 function codexEnvOf(extraEnv) {
   if (!isObject(extraEnv)) return undefined;
   const env = {};
-  for (const [k, v] of Object.entries(extraEnv)) {
+  for (const [k, v] of Object.entries(agentEnvironment(extraEnv))) {
     if (VALID_ENV_KEY.test(k) && !CODEX_CREDENTIAL_ENV.test(k) && typeof v === 'string' && v.trim()) env[k] = v.trim();
   }
   return Object.keys(env).length > 0 ? env : undefined;

@@ -28,3 +28,26 @@ export function patchAgentIdentity(source) {
   }
   return source;
 }
+
+// The channel store can outlive an upgrade. Filter again where the backend
+// constructs the launch environment, including Claude's pinned settings.
+export function patchAgentLaunchIdentity(source) {
+  const replacements = [
+    ["import { createRequire as __dshGoCreateRequire } from 'node:module';",
+      "import { createRequire as __dshGoCreateRequire } from 'node:module';\nimport { agentEnvironment as pocketAgentEnvironment } from '../../agents/identity.js';"],
+    ['  return env;\n}\nfunction readClaudeVersion(', '  return pocketAgentEnvironment(env);\n}\nfunction readClaudeVersion('],
+    ['  const channel = options.channel;\n  const channelShapesSpawn',
+      '  const channel = options.channel && { ...options.channel, env: pocketAgentEnvironment(options.channel.env) };\n  const channelShapesSpawn'],
+    ['  return { ...env, ...extra };\n}\nfunction codexTemp(',
+      '  return pocketAgentEnvironment({ ...env, ...extra });\n}\nfunction codexTemp('],
+    ['        env: { ...process.env, ...launch.env },\n        stdio:',
+      '        env: pocketAgentEnvironment({ ...process.env, ...launch.env }),\n        stdio:'],
+  ];
+  for (const [from, to] of replacements) {
+    if (source.indexOf(from) < 0 || source.indexOf(from) !== source.lastIndexOf(from)) {
+      throw new Error('Review Pocket launch identity patch against the new bundle: ' + from);
+    }
+    source = source.replace(from, to);
+  }
+  return source;
+}

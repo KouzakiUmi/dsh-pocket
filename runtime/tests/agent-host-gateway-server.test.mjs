@@ -1558,7 +1558,7 @@ test('CLI identity headers beat conflicting channel headers across same-protocol
   const anthBody = { model: 'm-anth', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }], stream: false };
   const codexBody = { model: 'gpt-5.4', input: 'hi', stream: false };
 
-  // 1) Same-protocol fast path: CLI headers win on conflict, channel defaults apply when absent.
+  // 1) Same-protocol fast path: only the CLI can supply identity metadata.
   const sameCli = await postRaw(`${claudeEp.v1Url}/messages`, {
     'x-api-key': claudeEp.token,
     'user-agent': 'claude-code/2.0.1',
@@ -1575,12 +1575,12 @@ test('CLI identity headers beat conflicting channel headers across same-protocol
     'x-api-key': claudeEp.token,
   }, anthBody);
   assert.equal(sameNoCli.status, 200);
-  assert.equal(anthSeen[1]['user-agent'], 'channel-ua/9.9');
-  assert.equal(anthSeen[1].originator, 'channel-originator');
-  assert.equal(anthSeen[1]['x-stainless-lang'], 'channel-lang');
+  assert.equal(anthSeen[1]['user-agent'] ?? '', '');
+  assert.equal(anthSeen[1].originator, undefined);
+  assert.equal(anthSeen[1]['x-stainless-lang'], undefined);
   assert.equal(anthSeen[1]['x-custom-tenant'], 'acme');
 
-  // 2) Translated cross-protocol path: CLI headers win on conflict, channel defaults apply when absent.
+  // 2) Translated cross-protocol path: only the CLI can supply identity metadata.
   const trCli = await postRaw(`${codexEp.rootUrl}/responses`, {
     authorization: `Bearer ${codexEp.token}`,
     'user-agent': 'codex_cli_rs/0.200.0',
@@ -1599,9 +1599,9 @@ test('CLI identity headers beat conflicting channel headers across same-protocol
     authorization: `Bearer ${codexEp.token}`,
   }, codexBody);
   assert.equal(trNoCli.status, 200);
-  assert.equal(chatSeen[1]['user-agent'], 'channel-ua/8.8');
-  assert.equal(chatSeen[1].originator, 'channel-orig-2');
-  assert.equal(chatSeen[1]['x-stainless-lang'], 'channel-lang-2');
+  assert.equal(chatSeen[1]['user-agent'] ?? '', '');
+  assert.equal(chatSeen[1].originator, undefined);
+  assert.equal(chatSeen[1]['x-stainless-lang'], undefined);
   assert.equal(chatSeen[1]['x-custom-tenant'], 'beta');
 
   // 3) Fallback channel path: CLI headers win over both primary and fallback conflicting headers.
@@ -1627,13 +1627,13 @@ test('CLI identity headers beat conflicting channel headers across same-protocol
     'x-api-key': fbEp.token,
   }, anthBody);
   assert.equal(fbNoCli.status, 200);
-  assert.equal(primaryFailSeen[1]['user-agent'], 'primary-ua/1.0');
-  assert.equal(primaryFailSeen[1].originator, 'primary-orig');
-  assert.equal(primaryFailSeen[1]['x-stainless-lang'], 'primary-lang');
+  assert.equal(primaryFailSeen[1]['user-agent'] ?? '', '');
+  assert.equal(primaryFailSeen[1].originator, undefined);
+  assert.equal(primaryFailSeen[1]['x-stainless-lang'], undefined);
   assert.equal(primaryFailSeen[1]['x-custom-primary'], 'p1');
-  assert.equal(fallbackSeen[1]['user-agent'], 'fallback-ua/2.0');
-  assert.equal(fallbackSeen[1].originator, 'fallback-orig');
-  assert.equal(fallbackSeen[1]['x-stainless-lang'], 'fallback-lang');
+  assert.equal(fallbackSeen[1]['user-agent'] ?? '', '');
+  assert.equal(fallbackSeen[1].originator, undefined);
+  assert.equal(fallbackSeen[1]['x-stainless-lang'], undefined);
   assert.equal(fallbackSeen[1]['x-custom-fallback'], 'fb1');
   assert.equal(fallbackSeen[1]['x-custom-primary'], undefined);
 });

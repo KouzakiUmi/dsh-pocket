@@ -129,7 +129,7 @@ def check_session_payload(archive):
     for name in ('lib/agents/dsh-peer.js', 'lib/agents/peers.js', 'lib/agents/request-admission.js', 'lib/index.js', 'lib/agents/hub.js', 'lib/agents/remote.js', 'lib/agents/agent-install.js',
                  'lib/terminals/engine.js',
                  'lib/hive/node.js', 'lib/hive/feed.js', 'lib/hive/room.js', 'lib/agents/rooms.js',
-                 'lib/agents/peers-mcp.js', 'lib/agents/gateway.js', 'lib/agents/gateway-translate.js',
+                 'lib/agents/peers-mcp.js', 'lib/agents/gateway.js', 'lib/agents/gateway-translate.js', 'lib/agents/identity.js',
                  'lib/vendor/agent-backends/manifest.json', 'lib/vendor/agent-backends/agent-backends.mjs'):
         expected[BRIDGE + name] = file_digest(source / name)
     required = {DSH + 'node_modules/@deepseek-ai/dsh-api-terminal-controller/lib/types/' + name + '.js'
