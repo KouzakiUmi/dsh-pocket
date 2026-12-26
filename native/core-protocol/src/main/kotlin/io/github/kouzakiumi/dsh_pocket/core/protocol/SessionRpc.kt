@@ -178,7 +178,7 @@ internal class SessionControls(
         active[session]?.let { return it }
         return SessionActions(session, this).also {
             active[session] = it
-            it.publishTimeline(timelines[session]?.projection)
+            publishTimelineFor(session)
             refresh(session)
             publishContinuedFor(session)
         }
@@ -278,9 +278,22 @@ internal class SessionControls(
             val previous = followProjections[session]
             if (previous == null || projections.asOfSeq >= previous.asOfSeq) {
                 followProjections[session] = projections
+                if (previous !== projections && session in timelines) publishTimelineFor(session)
                 publishContinuedFor(session)
             }
         }
+    }
+
+    private fun publishTimelineFor(session: String) {
+        val action = active[session] ?: return
+        val cut = timelines[session]
+        val follow = followProjections[session]
+        action.publishTimeline(when {
+            cut == null && controlHasBaseline -> NativeTimelineProjection(-1, null, needsSeed = true)
+            cut == null -> null
+            follow != null && follow.has("timeline") && follow.asOfSeq > cut.seq -> null
+            else -> cut.projection
+        })
     }
 
     /**
@@ -316,12 +329,13 @@ internal class SessionControls(
                                 controlCut.putAll(next)
                                 timelines.clear()
                                 for ((id, block) in next) {
-                                    val cut = TimelineCut(block.asOfSeq, block.values.opt("timeline"))
-                                    timelines[id] = cut
-                                    active[id]?.publishTimeline(cut.projection)
+                                    timelines[id] = TimelineCut(block.asOfSeq, block.values.opt("timeline"))
                                 }
                                 controlHasBaseline = true
-                                active.keys.toList().forEach { publishContinuedFor(it) }
+                                active.keys.toList().forEach {
+                                    publishTimelineFor(it)
+                                    publishContinuedFor(it)
+                                }
                             }
                             else -> {
                                 // Deltas before the fresh baseline cannot seed or block a cut.
@@ -343,7 +357,7 @@ internal class SessionControls(
                                 if (timeline != null && seq > (timelines[sessionId]?.seq ?: -1)) {
                                     val cut = TimelineCut(seq, timeline.second)
                                     timelines[sessionId] = cut
-                                    active[sessionId]?.publishTimeline(cut.projection)
+                                    publishTimelineFor(sessionId)
                                 }
                                 var next = controlCut[sessionId] ?: WireProjections(-1, JSONObject(), null)
                                 for ((name, value) in entries) next = next.withValue(name, value, seq)

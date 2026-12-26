@@ -43,6 +43,16 @@ class NativeChatProgressTest {
                 withTimeout(5000) { chat.state.first { it.running } }
                 assertEquals(8, actions.timeline.value?.asOfSeq)
                 assertNull(actions.timeline.value?.value)
+                // Follow has the newer seed (4). A fresh but older control cut must yield to it.
+                peer.item(id, JSONObject("""{"type":"baseline","value":{"projections":{"s":{"asOfSeq":2,
+                    "values":{"timeline":{"activeTreeId":"old"}}}}}}"""))
+                withTimeout(5000) { actions.timeline.first { it == null } }
+                peer.item(id, set("s", 9, "new"))
+                withTimeout(5000) { actions.timeline.first { it?.asOfSeq == 9 } }
+                // A non-resident session retires that value and asks for a new cold read.
+                peer.item(id, JSONObject("""{"type":"baseline","value":{"projections":{}}}"""))
+                val cold = withTimeout(5000) { actions.timeline.first { it?.needsSeed == true } }
+                assertNull(cold?.value)
                 assertEquals(1, peer.receivedFrames.count { it.optString("endpoint") == "session/control" })
                 assertEquals(1, peer.receivedFrames.count { it.optString("endpoint") == "session/follow" })
                 chat.foreground(false)
