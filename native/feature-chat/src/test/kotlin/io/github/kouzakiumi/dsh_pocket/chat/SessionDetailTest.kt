@@ -1,0 +1,107 @@
+package io.github.kouzakiumi.dsh_pocket.chat
+
+import io.github.kouzakiumi.dsh_pocket.nativeclient.*
+import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionTraceEvent.Kind
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class SessionDetailTest {
+    @Test fun tracesUseActualStartTimesAndCachedInputEvenForRepliesWithNoVisibleText() {
+        val transcript = ChatTranscript()
+        fun append(seq: Int, time: Int, type: String, data: String = "{}") {
+            transcript.apply(SessionLogEvent.fromJson(JSONObject().put("seq", seq).put("time", time)
+                .put("type", type).put("data", JSONObject(data).put("turn", 2).put("step", 1))))
+        }
+        append(5, 100, "turn/end") // a prior page has the start marker
+        append(6, 200, "turn/start")
+        append(7, 250, "step/start")
+        append(8, 450, "assistant/attempt", """{"stream":[{"type":"reasoning-chunks","time0":400}]}""")
+        append(9, 460, "llm/retry")
+        append(10, 1400, "assistant/message", """{"message":{"role":"assistant","parts":[]},
+            "stream":[{"type":"chunk","time":600,"chunk":{"type":"text-delta"}}],
+            "usage":{"inputTokens":3,"cacheWriteTokens":2,"cacheReadTokens":5,
+                "outputTokens":12,"totalTokens":999,"reasoningTokens":4}}""")
+        append(11, 1500, "turn/end", """{"reason":{"kind":"completed"}}""")
+        val turns = sessionTurnsOf(transcript.events.mapNotNull { it.traceInput() })
+        val turn = turns.single()
+        assertEquals(2, turn.turn)
+        assertEquals(6, turn.startSeq)
+        assertEquals(1300L, turn.durationMs)
+        assertEquals("completed", turn.reason)
+        assertEquals(1, turn.steps)
+        assertEquals(250L, turn.spans.single().start)
+        assertEquals(400L, turn.spans.single().firstToken)
+        assertEquals(1, turn.spans.single().retries)
+        assertEquals(10L, turn.usage.input)
+        assertEquals(22L, turn.usage.total)
+        assertEquals(4L, turn.usage.reasoning)
+        assertEquals(0.5, turn.usage.cacheHitRate!!, 0.001)
+        assertEquals(12.0, sessionSpeed(turns)!!, 0.001)
+        assertEquals("1M", sessionTokenLabel(999_900))
+        assertEquals("1:02:05", sessionClock(3_725_999))
+    }
+
+    @Test fun approvalAndQuestionWaitSeparateFromExecutionAndOpenStepsAreNotBilled() {
+        val turns = sessionTurnsOf(listOf(
+            SessionTraceEvent(Kind.Start, 1, 100, turn = 3),
+            SessionTraceEvent(Kind.Call, 2, 150, step = 1, callId = "x", name = "read"),
+            SessionTraceEvent(Kind.Ask, 3, 160, callId = "x", approvalId = "approval"),
+            SessionTraceEvent(Kind.Answer, 4, 300, approvalId = "approval", outcome = ApprovalOutcome.ALLOWED_ONCE),
+            SessionTraceEvent(Kind.Result, 5, 400, callId = "x", callSeq = 2),
+            SessionTraceEvent(Kind.Call, 6, 400, step = 2, callId = "q", name = "ask_user_question"),
+            SessionTraceEvent(Kind.Result, 7, 500, callId = "q"),
+            SessionTraceEvent(Kind.Step, 8, 500, step = 3),
+            SessionTraceEvent(Kind.Start, 9, 600, turn = 4),
+        ))
+        val previous = turns.first()
+        assertEquals("interrupted", previous.reason)
+        assertEquals(240L, previous.waitMs)
+        assertEquals(300L, previous.spans.single { it.kind == SpanKind.Tool }.start)
+        assertTrue(previous.spans.last().cutShort)
+        assertEquals(0, previous.steps)
+        assertTrue(turns.last().usage.isEmpty)
+        assertNull(turns.last().end)
+        assertNull(turns.last().spans.single().end)
+        assertNull(sessionSpeed(turns))
+    }
+
+    @Test fun partialHistoryCannotBorrowANewerPromptAndNotesDoNotLeak() {
+        val turns = sessionTurnsOf(listOf(
+            SessionTraceEvent(Kind.Start, 5, 10), SessionTraceEvent(Kind.Start, 9, 20),
+        ))
+        val prompt = UserChatItem(10, 21, "<dsh-note>hidden\nvoice</dsh-note>\n test   this ", emptyList(), emptyList())
+        val rows = SessionRows(listOf(prompt))
+        assertNull(rows.prompt(turns.first(), turns.last().startSeq))
+        assertSame(prompt, rows.prompt(turns.last(), null))
+        assertEquals("test this", sessionPrompt(prompt.text))
+    }
+
+    @Test fun callsAreGroupedByStepAndDisambiguatedByDispatchAcrossTurns() {
+        fun tool(seq: Int, path: String, status: ToolStatus = ToolStatus.SUCCEEDED) = ToolChatItem(
+            "reused", "edit", """{"path":"$path","old_string":"before","new_string":"after"}""",
+            status, callSeq = seq,
+        )
+        val turns = sessionTurnsOf(listOf(
+            SessionTraceEvent(Kind.Start, 1, 1, 1),
+            SessionTraceEvent(Kind.Call, 2, 2, 1, 1, name = "edit", callId = "reused"),
+            SessionTraceEvent(Kind.End, 3, 3, 1),
+            SessionTraceEvent(Kind.Start, 4, 4, 2),
+            SessionTraceEvent(Kind.Call, 5, 5, 2, 1, name = "edit", callId = "reused"),
+            SessionTraceEvent(Kind.End, 6, 6, 2),
+        ))
+        val tools = listOf(tool(2, "/root/workspace/lib/test.kt"), tool(5, "./lib/test.kt"),
+            tool(9, "./other", ToolStatus.FAILED))
+        val row = sessionChanges(tools, turns).single()
+        assertEquals(setOf("lib/test.kt"), sessionChangedPaths(tools))
+        assertEquals(2, row.edits)
+        assertEquals(2, row.lastTurn)
+        assertEquals(2, row.change.added)
+        assertEquals(2, row.change.removed)
+        assertEquals(2, row.change.hunks.size)
+        assertSame(tools.first(), SessionRows(tools).tool(turns.first().spans.single()))
+        val span = turns.first().spans.single()
+        val groups = sessionSpanGroups(listOf(span, span, span, span.copy(step = 2), span.copy(end = null)))
+        assertEquals(listOf(3, 1, 1), groups.map { it.size })
+    }
+}

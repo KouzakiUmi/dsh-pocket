@@ -1,0 +1,101 @@
+package io.github.kouzakiumi.dsh_pocket.chat
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
+import io.github.kouzakiumi.dsh_pocket.core.design.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.nativeclient.*
+
+@Composable
+internal fun SessionStepDetail(
+    turn: SessionTurn, span: SessionSpan, rows: SessionRows, s: L10n, close: () -> Unit,
+) {
+    val tool = rows.tool(span)
+    val reply = rows.reply(span)
+    val labels = remember(s) { buildChatTimelineLabels(s) }
+    val sections = remember(tool, reply, s) {
+        buildList<Pair<String, String>> {
+            fun section(label: String, body: String?) {
+                if (!body.isNullOrBlank()) add(label to body)
+            }
+            section(s.activityStepThinking, reply?.reasoning)
+            section(s.commonReply, reply?.text)
+            section(s.activityStepArguments, tool?.arguments)
+            section(s.activityStepResult, tool?.resultText)
+            section(s.activityStepError, tool?.failure?.reason)
+        }
+    }
+    val changes = remember(tool) { tool?.let { chatFileChanges(it) }.orEmpty() }
+    var selected by remember { mutableStateOf<ChatFileChange?>(null) }
+    val elapsed = sessionElapsed(span.start, span.end)
+    Dialog(onDismissRequest = { if (selected == null) close() else selected = null },
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
+            securePolicy = SecureFlagPolicy.SecureOn)) {
+        val change = selected
+        if (change != null) ChatFileDiff(change, s) { selected = null }
+        else DshSettingsScaffold(s.activityStepTitle, modifier = Modifier.testTag("session-step-detail"),
+            onNavigateBack = close, backContentDescription = s.commonBack) {
+            item {
+                DshSettingsSection(title = s.activityStepPosition(turn.turn.toLong(), span.step)) {
+                    val status = when {
+                        span.end == null -> s.commonInProgress
+                        span.cutShort -> s.activityStepIncomplete
+                        span.failed -> s.activityStepError
+                        span.outcome == ApprovalOutcome.REJECTED -> s.activityStepDeclined
+                        span.kind == SpanKind.Approval && span.outcome == ApprovalOutcome.ALLOWED_ONCE -> s.activityApprovalAllowed
+                        span.kind == SpanKind.Approval -> s.activityApprovalUnanswered
+                        else -> s.activityStepSuccess
+                    }
+                    DshSettingsRow(span.label(s), subtitle = span.name, value = status)
+                    DshSettingsRow(s.activityStepStart, value = sessionWhen(span.start, s))
+                    DshSettingsRow(s.hubSessionElapsed,
+                        value = if (span.end == null) sessionClock(elapsed) else sessionSpanLabel(elapsed, s))
+                    span.firstToken?.takeIf { it >= span.start }?.let {
+                        DshSettingsRow(s.activityFirstToken, value = sessionSpanLabel(it - span.start, s))
+                    }
+                    span.decodingMs?.let { duration ->
+                        DshSettingsRow(s.activityStepGeneration, value = sessionSpanLabel(duration, s))
+                        val output = span.usage?.outputTokens ?: 0
+                        if (duration >= 200 && output > 0) sessionSpeedLabel(output * 1000.0 / duration)?.let {
+                            DshSettingsRow(s.activityStepSpeed, value = s.activityStepTokenSpeed(it))
+                        }
+                    }
+                }
+            }
+            span.usage?.asSessionUsage()?.let { usage ->
+                item {
+                    DshSettingsSection {
+                        DshSettingsRow(s.activityInput, value = sessionTokenLabel(usage.input))
+                        DshSettingsRow(s.activityStepCacheHit, value = sessionTokenLabel(usage.cacheRead))
+                        DshSettingsRow(s.activityStepCacheMiss, value = sessionTokenLabel(usage.uncachedInput))
+                        if (usage.cacheWrite > 0) DshSettingsRow(s.activityStepCacheWrite, value = sessionTokenLabel(usage.cacheWrite))
+                        DshSettingsRow(s.activityOutput, value = sessionTokenLabel(usage.output))
+                        if (usage.reasoning > 0) DshSettingsRow(s.activityStepReasoning, value = sessionTokenLabel(usage.reasoning))
+                    }
+                }
+            }
+            if (changes.isNotEmpty()) item {
+                DshSettingsSection(title = s.activityStepChanges) {
+                    changes.forEach { file -> DshSettingsRow(file.path, onClick = { selected = file }) }
+                }
+            }
+            for ((heading, body) in sections) item {
+                DshSettingsSection(title = heading) {
+                    Column(Modifier.padding(16.dp)) {
+                        BoundedMessage(body, labels, maskPreview = true) {
+                            SelectionContainer { Text(chatMaskedText(body), style = MaterialTheme.typography.bodyMedium) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

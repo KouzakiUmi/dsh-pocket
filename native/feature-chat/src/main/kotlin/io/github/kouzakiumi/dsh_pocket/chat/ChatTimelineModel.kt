@@ -230,7 +230,7 @@ internal fun chatWorkspaceFiles(items: List<ChatItem>, cwd: String?, presented: 
 /** One shared budget per tool result, including repeated edits of the same file. */
 fun chatFileChanges(tool: ToolChatItem): List<ChatFileChange> = chatFileChanges(tool, includeDiff = true)
 
-private fun chatFileChanges(tool: ToolChatItem, includeDiff: Boolean): List<ChatFileChange> {
+internal fun chatFileChanges(tool: ToolChatItem, includeDiff: Boolean): List<ChatFileChange> {
     if (tool.status != ToolStatus.SUCCEEDED || tool.name !in FILE_TOOLS) return emptyList()
     val args = tool.arguments.toJsonObjectOrNull()
     val recorded = if (includeDiff) null else when (val meta = tool.meta) {

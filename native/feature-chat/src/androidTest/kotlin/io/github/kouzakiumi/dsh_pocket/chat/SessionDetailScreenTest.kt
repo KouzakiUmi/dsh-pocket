@@ -1,0 +1,95 @@
+package io.github.kouzakiumi.dsh_pocket.chat
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.*
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.nativeclient.*
+import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionTraceEvent.Kind
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+class SessionDetailScreenTest {
+    @get:Rule val rule = createComposeRule()
+    private val s = L10n.forTag("zh")
+    private val start = System.currentTimeMillis() - 3000
+    private val events = listOf(
+        SessionTraceEvent(Kind.Start, 1, start, 4),
+        SessionTraceEvent(Kind.Step, 3, start + 50, 4, 1),
+        SessionTraceEvent(Kind.Reply, 4, start + 500, 4, 1, usage = TokenUsage(12, 5), hasText = true),
+    )
+    private val end = SessionTraceEvent(Kind.End, 5, start + 2000, 4, reason = "completed")
+    private val items = listOf(
+        UserChatItem(2, start + 10, "<dsh-note>private</dsh-note>\nRun tests", emptyList(), emptyList()),
+        AssistantChatItem("4", "The result", "", seq = 4, turn = 4, step = 1),
+    )
+
+    @Test fun summaryRevealsThePromptAndTheRightEdgeOpensStepsWithoutNavigating() {
+        var opened: Int? = null
+        var loads = 0
+        val turns = sessionTurnsOf(events + end)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                SessionTrajectory(turns, items, s, hasMore = true, loadingOlder = false,
+                    onLoadOlder = { loads++ }, onOpen = { opened = it })
+            }
+        }
+        rule.onNodeWithText("Run tests").assertExists()
+        rule.onNodeWithText("private", substring = true).assertDoesNotExist()
+        rule.onNodeWithTag("session-span-4").assertDoesNotExist()
+        rule.onNodeWithTag("session-steps-1").performClick()
+        rule.onNodeWithTag("session-span-4").performClick()
+        rule.onNodeWithTag("session-step-detail").assertExists()
+        rule.onNodeWithContentDescription(s.commonBack).performClick()
+        rule.runOnIdle { assertNull(opened) }
+        rule.onNodeWithTag("session-turn-1").performClick()
+        rule.onNodeWithTag("session-trajectory").performScrollToIndex(1)
+        rule.onNodeWithText(s.hubSessionLoadEarlier).performClick()
+        rule.runOnIdle {
+            assertEquals(2, opened)
+            assertEquals(1, loads)
+        }
+    }
+
+    @Test fun liveTurnOpensByDefaultAndRetainsItsExpansionAfterCompletion() {
+        var completed by mutableStateOf(false)
+        val running = sessionTurnsOf(events)
+        val finished = sessionTurnsOf(events + end)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                val turns = if (completed) finished else running
+                Column {
+                    SessionStats(turns, s, null, files = 2, agents = 0, jobs = 1)
+                    SessionTrajectory(turns, emptyList(), s, hasMore = false, loadingOlder = false,
+                        onLoadOlder = {}, onOpen = { error("no prompt") })
+                }
+            }
+        }
+        rule.onNodeWithText(s.hubSessionTurnsRunning(1)).assertExists()
+        rule.onNodeWithText(s.hubSessionJobs).assertExists()
+        rule.onNodeWithText(s.hubTabSubagents).assertDoesNotExist()
+        rule.onNodeWithTag("session-span-4").assertExists()
+        rule.runOnIdle { completed = true }
+        rule.onNodeWithText(s.hubSessionTurns(1)).assertExists()
+        rule.onNodeWithTag("session-span-4").assertExists()
+        rule.onNodeWithTag("session-turn-1").performClick()
+        rule.onNodeWithTag("session-span-4").assertDoesNotExist()
+    }
+
+    @Test fun changesKeepEditCountAndOpenTheSharedDiffWithoutReadingFiles() {
+        val edit = ToolChatItem("edit", "edit", """{"path":"lib/test.kt","old_string":"old","new_string":"new"}""",
+            ToolStatus.SUCCEEDED)
+        val files = sessionChanges(listOf(edit, edit), emptyList())
+        rule.setContent { DshTheme(darkTheme = false) { SessionChangesList(files, s) } }
+        rule.onNodeWithText(s.hubSessionFileCount(1)).assertExists()
+        rule.onNodeWithText(s.hubSessionEditCount(2), substring = true).assertExists()
+        rule.onNodeWithText("test.kt").performClick()
+        rule.onNodeWithTag("chat-file-diff").assertExists()
+        rule.onNodeWithText("lib/test.kt").assertExists()
+        rule.onNodeWithContentDescription(s.commonClose).performClick()
+        rule.onNodeWithTag("chat-file-diff").assertDoesNotExist()
+    }
+}
