@@ -890,7 +890,7 @@ private fun decodeDataImageBytes(dataUrl: String): ByteArray? {
     }
 }
 
-private object MarkdownIcons {
+internal object MarkdownIcons {
     val Copy: ImageVector by lazy {
         vectorIcon("MdCopy") {
             moveTo(9f, 9f); lineTo(20f, 9f); lineTo(20f, 20f); lineTo(9f, 20f); close()
