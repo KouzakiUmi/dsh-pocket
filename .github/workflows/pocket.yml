@@ -229,8 +229,10 @@ jobs:
             test/remote/devices_page_test.dart
             test/phone/phone_always_allow_test.dart
           )
-          # The share panel and message menu suites also include untracked golden images.
+          # Team, share and message-menu screenshots are local fixtures ignored by Git.
+          # Keep every team interaction check in this suite.
           run_suite sessions flutter test --no-pub --concurrency=2 -r expanded "${session_tests[@]}" "${single_mode_tests[@]}" \
+            --name '^(?!.*team_(members|tasks|messages|off) \((dark|light)\)$)' \
             test/terminal/terminal_login_link_test.dart test/agents/dsh_credential_picker_test.dart \
             test/agents/agent_uninstall_test.dart test/remote/pi_reasoning_test.dart \
             test/chat/agent_item_filter_test.dart \

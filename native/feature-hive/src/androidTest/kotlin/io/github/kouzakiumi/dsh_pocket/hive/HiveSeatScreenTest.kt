@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
@@ -129,7 +130,12 @@ class HiveSeatScreenTest {
         click("hive-mode-full-access")
         node("hive-risk-confirm").performClick()
         node("hive-work-cwd").performScrollTo().performTextInput("/work")
-        click("hive-work-submit")
+        // The keyboard can still be moving the sheet. Wait for the asynchronous submit to dismiss it.
+        node("hive-work-submit").performScrollTo().assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithTag("hive-work-submit").fetchSemanticsNodes().isEmpty()
+        }
         rule.runOnIdle {
             val sent = host.calls.single { it.first == "room-open" }
             assertEquals(Json.parseToJsonElement("""
