@@ -11,6 +11,7 @@ import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/ui/chat/chat_header.dart';
 import 'package:dsh_app/ui/chat/header_schedule.dart';
 import 'package:dsh_app/ui/chat/model_sheet.dart';
+import 'package:dsh_app/ui/common/app_sheet.dart' show SheetDragHandle;
 import 'package:dsh_app/ui/common/status_dot.dart';
 import 'package:dsh_app/ui/features/schedule_editor/time_zones.dart';
 import 'package:dsh_app/ui/features/schedules_page.dart';
