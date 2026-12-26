@@ -1,10 +1,12 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import android.app.Application
 import androidx.compose.runtime.*
-import androidx.lifecycle.ViewModel
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.kouzakiumi.dsh_pocket.chat.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
 import java.io.Closeable
@@ -15,7 +17,8 @@ import kotlinx.coroutines.flow.first
 /** Only the standalone application owns writes. The Flutter application's debug preview does not. */
 interface StandaloneChatHost
 
-internal class ChatHostModel : ViewModel() {
+internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
+    private val prefs = FlutterSharedPrefsStore(app)
     private val bindings = SessionBindings()
     private val notifications = ShellNotificationAdapter()
     private var sessionAlerts: ShellSessionAlerts? = null
@@ -48,24 +51,34 @@ internal class ChatHostModel : ViewModel() {
         emitNotifications(notifications.onViewedSessionChanged(target))
     }
 
-    private inner class Host(val url: String, val cookie: String, val identity: Any = Any()) {
-        val carrier = HttpWsCarrier(url, cookie)
+    private inner class Host(
+        val url: String,
+        val cookie: String,
+        val carrier: DshCarrier,
+        val view: ChatViewPersistence,
+    ) {
         val directory = SessionDirectory.from(carrier)
         val key = UUID.randomUUID().toString()
-        val binding: Int = bindings.of(identity, cookie)
+        val binding: Int = bindings.of(Any(), cookie)
         val drafts = SessionDrafts()
         val approvalAttempts = ApprovalAttempts()
+        val drawer = ChatHomeShellState()
     }
 
     private var host by mutableStateOf<Host?>(null)
     private var login: Job? = null
     private var directoryTask: Job? = null
     private var workspaceTask: Job? = null
+    private var workspaceDeadline: Job? = null
     private var visible = false
     val carrier: DshCarrier? get() = host?.carrier
+    val drawer get() = host?.drawer
+    val chatView get() = host?.view
     private var requestedSession: String? = null
 
-    fun requestSession(id: String) {
+    fun requestSession(previous: DshCarrier, id: String) {
+        if (carrier !== previous) return
+        host?.view?.state?.cancelRestore()
         requestedSession = id
     }
 
@@ -96,7 +109,16 @@ internal class ChatHostModel : ViewModel() {
             try {
                 val cookie = withContext(Dispatchers.IO) { loginLocalEngine(port, token) }
                 ensureActive()
-                val connectedHost = Host("http://127.0.0.1:$port/", cookie)
+                val url = "http://127.0.0.1:$port/"
+                val carrier = HttpWsCarrier(url, cookie)
+                val connectedHost = try {
+                    val view = ChatViewPersistence.load(prefs, carrier, viewModelScope)
+                    ensureActive()
+                    Host(url, cookie, carrier, view)
+                } catch (failure: Exception) {
+                    withContext(NonCancellable + Dispatchers.IO) { runCatching { carrier.close() } }
+                    throw failure
+                }
                 // Publishing the host replaces the login route. The chat list starts both
                 // readers in foreground(true) once the login lifecycle has been disposed.
                 host = connectedHost
@@ -140,7 +162,10 @@ internal class ChatHostModel : ViewModel() {
         }
     }
 
-    fun disconnect() {
+    fun disconnect() = closeHost(signOut = true)
+
+    private fun closeHost(signOut: Boolean) {
+        if (signOut) host?.view?.state?.signOut()
         sessionAlerts?.stop()
         schedules(false)
         login?.cancel()
@@ -150,6 +175,7 @@ internal class ChatHostModel : ViewModel() {
         emitNotifications(notifications.onHostChanged(null))
         val previous = host
         host = null
+        bindings.clear()
         requestedSession = null
         status = ChatHomeStatus.Loading
         workspace = null
@@ -163,7 +189,7 @@ internal class ChatHostModel : ViewModel() {
         }
     }
 
-    override fun onCleared() = disconnect()
+    override fun onCleared() = closeHost(signOut = false)
 
     // A rejected login stays paused across Activity stops. Only an explicit sign-in starts
     // a new directory. An already selected chat owns its own authentication and draft.
@@ -177,8 +203,80 @@ internal class ChatHostModel : ViewModel() {
     }
 
     private fun retireWorkspace() {
+        workspaceDeadline?.cancel()
+        workspaceDeadline = null
         workspaceActions?.retire()
         workspaceActions = null
+        host?.drawer?.workspaceId = null
+    }
+
+    private fun awaitWorkspace(source: Host) {
+        retireWorkspace()
+        workspaceFailed = false
+        // The feed can keep reconnecting without a baseline. Offer a read-only retry while
+        // leaving the subscription alive so a late baseline still unlocks the drawer.
+        workspaceDeadline = viewModelScope.launch {
+            delay(10_000)
+            if (source === directoryHost && workspaceActions == null) workspaceFailed = true
+        }
+    }
+
+    private fun syncFilter(source: Host) {
+        val id = source.view.state.prefs.selected
+        source.drawer.workspaceId = id?.takeIf {
+            workspaceActions != null && workspace?.workspaces?.any { row -> row.workspaceId == id } == true
+        }
+    }
+
+    private fun restoreIfReady(source: Host) {
+        if (source !== directoryHost || selection != null || requestedSession != null ||
+            status != ChatHomeStatus.Ready || workspaceActions == null
+        ) return
+        source.view.state.takeRestore(sessions, workspace)?.let { select(it, restoring = true) }
+    }
+
+    fun filterWorkspace(actions: WorkspaceActions, id: String?) {
+        val source = directoryHost ?: return
+        if (actions !== workspaceActions) return
+        if (id != null && workspace?.workspaces?.any { it.workspaceId == id } != true) return
+        source.view.state.filter(id)
+        syncFilter(source)
+    }
+
+    fun pinWorkspace(actions: WorkspaceActions, row: Workspace, pinned: Boolean) {
+        val source = directoryHost ?: return
+        if (actions !== workspaceActions || row !in workspace?.workspaces.orEmpty()) return
+        source.view.state.pin(row.workspaceId, pinned)
+    }
+
+    fun groupWorkspace(actions: WorkspaceActions, row: Workspace, name: String?) {
+        val source = directoryHost ?: return
+        if (actions !== workspaceActions || row !in workspace?.workspaces.orEmpty()) return
+        source.view.state.group(row.workspaceId, name)
+    }
+
+    suspend fun editWorkspace(
+        actions: WorkspaceActions,
+        snapshot: WorkspaceSnapshot,
+        edit: WorkspaceEdit,
+        strings: L10n,
+    ): String? {
+        val source = directoryHost ?: throw RetiredSessionOperation()
+        if (workspaceActions !== actions) throw RetiredSessionOperation()
+        val previous = source.drawer.workspaceId
+        val failure = actions.edit(snapshot, edit, strings) { id ->
+            if (edit is WorkspaceEdit.Add && source === directoryHost && workspaceActions === actions &&
+                source.drawer.workspaceId == previous
+            ) {
+                source.view.state.added(id, edit.path)
+                syncFilter(source)
+            }
+        }
+        if (failure == null && edit is WorkspaceEdit.Remove && source === directoryHost && workspaceActions === actions) {
+            source.view.state.forget(edit.workspace.workspaceId)
+            syncFilter(source)
+        }
+        return failure
     }
 
     private fun requireDirectorySignIn() {
@@ -216,30 +314,35 @@ internal class ChatHostModel : ViewModel() {
 
     fun followWorkspace() {
         val source = directoryHost ?: return
-        retireWorkspace()
         workspaceTask?.cancel()
-        workspaceFailed = false
+        awaitWorkspace(source)
         workspaceTask = launchDirectoryTask(source, onFailure = { workspaceFailed = true }) {
             workspaceFeed(source.carrier, onReset = {
-                if (isActive && source === directoryHost) retireWorkspace()
+                if (isActive && source === directoryHost) awaitWorkspace(source)
             }).collect {
                 ensureActive()
                 if (source !== directoryHost) return@collect
                 workspace = it
                 val actions = workspaceActions
                 if (actions == null) {
+                    workspaceDeadline?.cancel()
+                    workspaceDeadline = null
+                    workspaceFailed = false
                     workspaceActions = WorkspaceActions(
                         source.directory, it,
                         onAuthRequired = { if (source === directoryHost) requireDirectorySignIn() },
                         onRefreshNeeded = { if (source === directoryHost) workspaceFailed = true },
                     )
                 } else actions.update(it)
+                syncFilter(source)
                 val current = selection
                 if (current != null && current.id in it.archivedIds) {
                     current.close()
                     selection = null
+                    source.view.state.select(null)
                     syncViewedNotificationTarget()
                 }
+                restoreIfReady(source)
             }
             ensureActive()
             if (source === directoryHost) workspaceFailed = true
@@ -248,9 +351,14 @@ internal class ChatHostModel : ViewModel() {
 
     fun refresh() = directory { null }
 
-    fun create(workspaceId: String?, stillSelected: () -> Boolean = { true }, onMissing: (String) -> Unit) = directory {
+    fun create(workspaceId: String?) = directory {
+        val source = checkNotNull(host)
+        source.view.state.cancelRestore()
         val original = selection
-        createInWorkspace(workspaceId, onMissing, stillSelected) { id, cwd ->
+        createInWorkspace(workspaceId, onMissing = { missing ->
+            source.view.state.forget(missing)
+            syncFilter(source)
+        }, stillSelected = { source.drawer.workspaceId == workspaceId }) { id, cwd ->
             check(visible && host?.directory === this && original === selection)
             createSession(workspaceId = id, cwd = cwd)
         }.sessionId
@@ -269,6 +377,7 @@ internal class ChatHostModel : ViewModel() {
                 chat.close()
             }
             selection = null
+            host?.view?.state?.select(null)
             syncViewedNotificationTarget()
         }
         null
@@ -293,6 +402,7 @@ internal class ChatHostModel : ViewModel() {
                 // A library restore may precede the next workspace baseline.
                 if (target != selection?.id) select(target)
             }
+            restoreIfReady(source)
         }
     }
 
@@ -315,7 +425,7 @@ internal class ChatHostModel : ViewModel() {
         }
     }
 
-    private fun select(id: String, draft: String? = null) {
+    private fun select(id: String, draft: String? = null, restoring: Boolean = false) {
         val source = host ?: return
         if (!visible || id.isBlank()) return
         selection?.let { chat ->
@@ -328,6 +438,7 @@ internal class ChatHostModel : ViewModel() {
         val next = Conversation(id, source.url, source.cookie, source.key,
             draft ?: saved?.text.orEmpty(), if (draft == null) saved?.retry else null, binding = source.binding)
         selection = next
+        if (!restoring) source.view.state.select(id)
         syncViewedNotificationTarget()
     }
 
@@ -696,6 +807,13 @@ internal class SessionBindings {
     private var nextId = 0
     private var identity: Any? = null
     private var cookie: String? = null
+
+    @Synchronized
+    fun clear() {
+        // Release the credential but never reuse a generation after signing out.
+        identity = null
+        cookie = null
+    }
 
     @Synchronized
     fun of(hostIdentity: Any, hostCookie: String?): Int {

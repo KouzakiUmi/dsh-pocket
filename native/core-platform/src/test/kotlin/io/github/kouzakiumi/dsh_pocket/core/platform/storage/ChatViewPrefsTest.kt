@@ -14,6 +14,18 @@ class ChatViewPrefsTest {
     private val engine = ChatViewPrefs(store, "local", "engine-a")
     private val remote = ChatViewPrefs(store, "relay", "mac")
 
+    @Test fun staleDisconnectCannotReplaceAnotherWindowOrHostsSelection() {
+        assertTrue(engine.saveSelection("first"))
+        assertTrue(engine.saveSelection("second"))
+        assertTrue(engine.clearSelectionIfCurrent("first"))
+        assertEquals("second", engine.loadSelection())
+        assertTrue(remote.saveSelection("second"))
+        assertTrue(engine.clearSelectionIfCurrent("second"))
+        assertEquals("second", remote.loadSelection())
+        assertTrue(remote.clearSelectionIfCurrent("second"))
+        assertNull(remote.loadSelection())
+    }
+
     @Test fun pinnedGroupsAndRecentFoldersFollowThePhoneViewAcrossRestarts() {
         val original = WorkspacePrefs(selected = "ws-1")
         var view = original.setPinned("ws-2", true).setGroup("ws-1", " 工作 ")
@@ -52,9 +64,11 @@ class ChatViewPrefsTest {
         }
     }
 
-    @Test fun legacyIdNeedsAnExactOriginalHostAndNeverMatchesAManualLogin() {
+    @Test fun legacyIdDefaultsOnlyToTheOriginalLocalRuntimeAndNeverMatchesAManualLogin() {
         store.values["last_session_id"] = "old"
-        assertNull(local.loadSelection())
+        assertEquals("old", local.loadSelection())
+        assertNull(engine.loadSelection())
+        assertNull(remote.loadSelection())
         store.values["active_host"] = "not JSON"
         assertNull(local.loadSelection())
         store.values["active_host"] = """{"kind":"local","id":"local"}"""

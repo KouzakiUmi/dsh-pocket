@@ -235,7 +235,12 @@ internal fun NativeConversations(
             else HiveRoute(carrier, strings, back, disabledLocally = hidden)
         }
         composable<LibraryRoute> {
-            SessionLibrary(carrier, strings, back, { id -> model.requestSession(id); back() })
+            SessionLibrary(carrier, strings, back, { id ->
+                if (model.carrier === carrier) {
+                    model.requestSession(carrier, id)
+                    back()
+                }
+            })
         }
     }
 }
@@ -315,20 +320,22 @@ private fun ChatListContent(model: ChatHostModel, strings: L10n, onSettings: () 
             }
             return@Surface
         }
-        val workspace = model.workspace
         val workspaceActions = model.workspaceActions
+        val workspace = model.workspace.takeIf { workspaceActions != null }
         val chat = model.selection
-        val shell = rememberChatHomeShellState()
-        // Keep the filter while disconnected. Only a live registry can retire a missing folder.
-        val filter = shell.workspaceId
-        LaunchedEffect(workspaceActions, workspace?.workspaces, filter) {
-            if (workspaceActions != null && workspace != null && filter != null &&
-                model.workspaceActions === workspaceActions && shell.workspaceId == filter &&
-                model.workspace?.workspaces?.none { it.workspaceId == filter } == true
-            ) shell.workspaceId = null
+        // The login owns the drawer. Saved navigation state must never select a different host's folder.
+        val shell = model.drawer ?: return@Surface
+        val view = model.chatView ?: return@Surface
+        val drawerStatus = when {
+            model.status == ChatHomeStatus.Failed -> ChatHomeStatus.Failed
+            workspaceActions != null -> model.status
+            model.workspaceFailed -> ChatHomeStatus.Failed
+            else -> ChatHomeStatus.Loading
         }
-        fun createChat(workspaceId: String?) = model.create(workspaceId, { shell.workspaceId == workspaceId }) { missing ->
-            if (shell.workspaceId == missing) shell.workspaceId = null
+        fun createChat(workspaceId: String?) {
+            if (model.drawer === shell && shell.workspaceId == workspaceId && workspaceActions != null &&
+                model.workspaceActions === workspaceActions && model.status == ChatHomeStatus.Ready
+            ) model.create(workspaceId)
         }
         var editing by remember(workspaceActions) { mutableStateOf<SessionSummary?>(null) }
         var managing by remember(workspaceActions) { mutableStateOf(false) }
@@ -337,25 +344,36 @@ private fun ChatListContent(model: ChatHostModel, strings: L10n, onSettings: () 
         }
         val labels = remember(strings) { ChatHomeLabels.from(strings) }
         ChatHomeShell(
-            sessions = model.sessions,
+            sessions = if (workspaceActions == null) emptyList() else model.sessions,
             labels = labels,
             state = shell,
-            onOpenSession = model::open,
+            onOpenSession = { id ->
+                if (workspaceActions != null && model.workspaceActions === workspaceActions) model.open(id)
+            },
             onNewSession = ::createChat,
             onOpenSettings = onSettings,
             currentSessionId = chat?.id,
             workspaces = workspace?.workspaces.orEmpty(),
             pinnedIds = workspace?.pinnedIds.orEmpty(),
             archivedIds = workspace?.archivedIds.orEmpty(),
-            status = model.status,
-            onRetry = model::refresh,
+            status = drawerStatus,
+            onRetry = {
+                if (model.drawer === shell) {
+                    if (model.status == ChatHomeStatus.Failed) model.refresh()
+                    if (model.workspaceFailed) model.followWorkspace()
+                }
+            },
             onSessionLongPress = { editing = it },
             onManageWorkspaces = manage,
+            prefs = view.state.prefs,
+            onWorkspaceSelected = { id ->
+                if (workspaceActions != null) model.filterWorkspace(workspaceActions, id)
+            },
             modifier = Modifier.safeDrawingPadding(),
         ) { drawer ->
             Column(Modifier.fillMaxSize()) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(onClick = model::disconnect, modifier = Modifier.testTag("disconnect")) {
+                    TextButton(onClick = { if (model.drawer === shell) model.disconnect() }, modifier = Modifier.testTag("disconnect")) {
                         Text(strings.commonClose)
                     }
                     Box {
@@ -392,20 +410,30 @@ private fun ChatListContent(model: ChatHostModel, strings: L10n, onSettings: () 
                         }
                     }
                     if (model.status == ChatHomeStatus.Failed) {
-                        TextButton(onClick = model::refresh, modifier = Modifier.testTag("directory-retry")) {
+                        TextButton(onClick = { if (model.drawer === shell) model.refresh() },
+                            modifier = Modifier.testTag("directory-retry")) {
                             Text(strings.shellChatsLoadFailed + " · " + strings.commonRetry)
                         }
                     } else if (model.workspaceFailed) {
-                        TextButton(onClick = model::followWorkspace, modifier = Modifier.testTag("workspace-retry")) {
+                        TextButton(onClick = {
+                            if (model.drawer === shell && model.workspaceFailed) model.followWorkspace()
+                        }, modifier = Modifier.testTag("workspace-retry")) {
                             Text(strings.remoteWorkspaceErrLoad + " · " + strings.commonRetry)
                         }
                     } else if (model.status == ChatHomeStatus.Loading) {
                         CircularProgressIndicator(Modifier.padding(12.dp).size(22.dp))
                     } else {
-                        TextButton(onClick = model::refresh, modifier = Modifier.testTag("directory-refresh")) {
+                        TextButton(onClick = { if (model.drawer === shell) model.refresh() },
+                            modifier = Modifier.testTag("directory-refresh")) {
                             Text(strings.webRefresh)
                         }
                     }
+                }
+                if (view.failed) {
+                    BackgroundNoticeRow(
+                        strings.commonSaveFailed, "view-save-failed", strings.commonClose, "view-save-dismiss",
+                        error = true, onClick = view::dismissFailure,
+                    )
                 }
                 ChatBackgroundNotice(model, strings)
                 if (chat == null) {
@@ -417,18 +445,20 @@ private fun ChatListContent(model: ChatHostModel, strings: L10n, onSettings: () 
                             }
                         }
                         TextButton(onClick = { createChat(shell.workspaceId) },
-                            enabled = model.status == ChatHomeStatus.Ready) { Text(labels.newChat) }
+                            enabled = drawerStatus == ChatHomeStatus.Ready) { Text(labels.newChat) }
                     }
                 } else {
-                    ActiveChat(model, chat, strings, if (shell.sidebarPersistent) null else drawer) {
-                        createChat(shell.workspaceId)
-                    }
+                    ActiveChat(model, chat, strings, if (shell.sidebarPersistent) null else drawer,
+                        create = if (drawerStatus == ChatHomeStatus.Ready) {
+                            { if (model.selection === chat) createChat(shell.workspaceId) }
+                        } else null,
+                    )
                 }
             }
         }
         if (managing && workspace != null && workspaceActions != null) {
             key(workspaceActions) {
-                WorkspaceDialogs(model, workspaceActions, workspace, shell, strings) { managing = false }
+                WorkspaceDialogs(model, workspaceActions, workspace, strings) { managing = false }
             }
         }
         editing?.let { row ->
@@ -444,29 +474,28 @@ private fun WorkspaceDialogs(
     model: ChatHostModel,
     actions: WorkspaceActions,
     snapshot: WorkspaceSnapshot,
-    shell: ChatHomeShellState,
     strings: L10n,
     dismiss: () -> Unit,
 ) {
     val carrier = model.carrier ?: return
+    val prefs = model.chatView?.state?.prefs ?: return
     var browsing by remember(actions) { mutableStateOf(false) }
-    suspend fun submit(edit: WorkspaceEdit): String? {
-        val selected = shell.workspaceId
-        return actions.edit(snapshot, edit, strings) { id ->
-            if (shell.workspaceId == selected && model.workspaceActions === actions) shell.workspaceId = id
-        }
-    }
+    suspend fun submit(edit: WorkspaceEdit) = model.editWorkspace(actions, snapshot, edit, strings)
     if (browsing) {
         WorkspaceFolderPicker(
             carrier, strings,
             onDismiss = { browsing = false },
             onPick = { submit(WorkspaceEdit.Add(it)) },
             onAuthRequired = actions::authenticationFailed,
+            recent = prefs.recent,
         )
     } else {
         WorkspaceManager(
             snapshot.workspaces, strings, enabled = true,
             onDismiss = dismiss, onBrowse = { browsing = true }, onEdit = ::submit,
+            prefs = prefs,
+            onPinWorkspace = { row, pinned -> model.pinWorkspace(actions, row, pinned) },
+            onGroupWorkspace = { row, group -> model.groupWorkspace(actions, row, group) },
         )
     }
 }
@@ -580,7 +609,7 @@ private fun LocalSignIn(model: ChatHostModel, strings: L10n) {
 
 @Composable
 private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
-                       drawer: (() -> Unit)?, create: () -> Unit) {
+                       drawer: (() -> Unit)?, create: (() -> Unit)?) {
     val frame by key(chat) { chat.session.state.collectAsStateWithLifecycle() }
     val actions = frame.actions
     val requests = if (actions == null) emptyList() else key(actions) {
@@ -726,7 +755,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                     when (line) {
                         "/" -> Unit
                         "/model" -> { chat.accept(draft.text); chooseModel = true }
-                        "/new" -> create()
+                        "/new" -> if (create != null) create() else model.error = strings.chatCommandFailed
                         else -> model.command(chat, actions, draft, strings.chatCommandFailed)
                     }
                 } else model.send(chat, actions, draft, images.images, strings.stateSendFailed) {

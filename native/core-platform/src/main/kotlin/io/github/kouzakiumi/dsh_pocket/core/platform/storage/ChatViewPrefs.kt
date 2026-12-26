@@ -98,6 +98,10 @@ class ChatViewPrefs(private val store: PrefsStore, private val kind: String, pri
         session?.takeIf { it.validEntry() }
     }
 
+    /** Call under the same write lock as saveSelection. Another window can own a newer choice. */
+    fun clearSelectionIfCurrent(expected: String?): Boolean =
+        expected == null || loadSelection() != expected || saveSelection(null)
+
     fun saveSelection(sessionId: String?): Boolean = safely(false) {
         val record = JSONObject().put("host", owner)
             .put("sessionId", sessionId?.takeIf { it.validEntry() } ?: JSONObject.NULL)
@@ -111,6 +115,8 @@ class ChatViewPrefs(private val store: PrefsStore, private val kind: String, pri
         // An authenticated loopback engine is never the old app-owned local host.
         if (kind == "local" && id != "local") return false
         if (kind !in setOf("local", "ssh", "relay", "computer")) return false
+        // Before the host switcher existed, a local installation stored just last_session_id.
+        if (!store.contains("active_host")) return kind == "local" && id == "local"
         val saved = readObject("active_host") ?: return false
         return saved.opt("kind") == kind && saved.opt("id") == id
     }

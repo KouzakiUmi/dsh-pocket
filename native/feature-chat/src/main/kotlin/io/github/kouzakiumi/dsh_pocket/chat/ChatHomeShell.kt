@@ -308,7 +308,7 @@ private fun Sidebar(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            TextButton(onNewSession, Modifier.testTag(ChatHomeTags.NewChat)) {
+            TextButton(onNewSession, Modifier.testTag(ChatHomeTags.NewChat), enabled = status == ChatHomeStatus.Ready) {
                 Icon(ChatComposerIcons.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Text(labels.newChat, Modifier.padding(start = 4.dp), maxLines = 1)
             }

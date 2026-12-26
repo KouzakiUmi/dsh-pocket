@@ -1,0 +1,150 @@
+package io.github.kouzakiumi.dsh_pocket.shell
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.ChatViewPrefs
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
+import io.github.kouzakiumi.dsh_pocket.core.protocol.WorkspaceSnapshot
+import io.github.kouzakiumi.dsh_pocket.core.protocol.isAbsoluteHostDirectory
+import io.github.kouzakiumi.dsh_pocket.core.protocol.preferenceHostId
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/** One phone view per authenticated login. Only identifiers and drawer preferences survive it. */
+internal class ChatViewState(
+    initial: WorkspacePrefs,
+    private var selected: String?,
+    private val saveWorkspace: (WorkspacePrefs) -> Unit,
+    private val saveSelection: (previous: String?, next: String?) -> Unit,
+) {
+    var prefs by mutableStateOf(initial)
+        private set
+    private var resumeAllowed = true
+
+    private fun update(edit: (WorkspacePrefs) -> WorkspacePrefs) {
+        val next = edit(prefs)
+        if (prefs == next) return
+        prefs = next
+        saveWorkspace(next)
+    }
+
+    fun filter(id: String?) {
+        cancelRestore()
+        update { it.copy(selected = id) }
+    }
+
+    fun pin(id: String, pinned: Boolean) = update { it.setPinned(id, pinned) }
+    fun group(id: String, name: String?) = update { it.setGroup(id, name) }
+    fun forget(id: String) = update { it.forget(id) }
+
+    fun added(id: String, path: String) {
+        cancelRestore()
+        val parent = parentFolder(path)
+        update { current ->
+            val next = current.copy(selected = id)
+            if (parent == null) next else next.remember(parent)
+        }
+    }
+
+    fun cancelRestore() {
+        resumeAllowed = false
+    }
+
+    fun select(id: String?) {
+        cancelRestore()
+        val previous = selected
+        selected = id
+        if (id != null || previous != null) saveSelection(previous, id)
+    }
+
+    fun signOut() {
+        // An unrelated login with no selection must not clear another host's record.
+        if (selected != null) select(null)
+    }
+
+    /** Null input means still waiting for this foreground visit, distinct from an empty list. */
+    fun takeRestore(rows: List<SessionSummary>?, registry: WorkspaceSnapshot?): String? {
+        if (!resumeAllowed || rows == null || registry == null) return null
+        resumeAllowed = false
+        val id = selected ?: return null
+        val row = rows.singleOrNull { it.sessionId == id }
+        if (row == null || row.isSubagent || row.blank || id in registry.archivedIds) {
+            select(null)
+            return null
+        }
+        return id
+    }
+}
+
+/** Remember the containing folder, not the workspace itself. Never combine it with a phone path. */
+internal fun parentFolder(path: String): String? {
+    if (!isAbsoluteHostDirectory(path)) return null
+    val windows = !path.startsWith('/')
+    val separator = if (windows) path[2] else '/'
+    val rootLength = if (windows) 3 else 1
+    val trimmed = path.trimEnd(separator)
+    if (trimmed.length <= rootLength) return null
+    val cut = trimmed.lastIndexOf(separator)
+    return path.take(maxOf(rootLength, cut))
+}
+
+// Queue in user-action order before dispatching IO. A new login reads behind any already
+// accepted sign-out, even if the previous Navigation entry has since been destroyed.
+private val viewPrefsLock = Mutex()
+
+internal class ChatViewPersistence private constructor(
+    private val owner: ChatViewPrefs?,
+    private val scope: CoroutineScope,
+    workspace: WorkspacePrefs,
+    sessionId: String?,
+) {
+    val state = ChatViewState(
+        workspace, sessionId,
+        saveWorkspace = { value -> save { saveWorkspace(value) } },
+        saveSelection = { previous, next ->
+            save { if (next == null) clearSelectionIfCurrent(previous) else saveSelection(next) }
+        },
+    )
+    var failed by mutableStateOf(false)
+        private set
+
+    companion object {
+        /** Resolve the optional profile before exposing its drawer or accepting any user choice. */
+        suspend fun load(store: PrefsStore, carrier: DshCarrier, scope: CoroutineScope): ChatViewPersistence {
+            val id = try {
+                carrier.preferenceHostId()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            currentCoroutineContext().ensureActive()
+            if (id == null) return ChatViewPersistence(null, scope, WorkspacePrefs(), null)
+            // Manual loopback login is not proof of ownership of the app's local runtime.
+            val target = ChatViewPrefs(store, "local", "engine-$id")
+            val (workspace, selection) = viewPrefsLock.withLock {
+                withContext(Dispatchers.IO) { target.loadWorkspace() to target.loadSelection() }
+            }
+            return ChatViewPersistence(target, scope, workspace, selection)
+        }
+    }
+
+    private fun save(write: ChatViewPrefs.() -> Boolean) {
+        val target = owner ?: return
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val committed = withContext(NonCancellable) {
+                viewPrefsLock.withLock { withContext(Dispatchers.IO) { target.write() } }
+            }
+            if (!committed) failed = true
+        }
+    }
+
+    fun dismissFailure() {
+        failed = false
+    }
+}

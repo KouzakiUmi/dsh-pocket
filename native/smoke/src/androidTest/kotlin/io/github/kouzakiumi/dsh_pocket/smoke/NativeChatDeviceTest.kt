@@ -334,6 +334,7 @@ class NativeChatDeviceTest {
         saved: String? = "main",
         host: String = "local:engine-fixtureA",
         retryList: Boolean = false,
+        retryWorkspace: Boolean = false,
         changeFilterBeforeRetry: Boolean = false,
         exercise: (SharedPreferences) -> Unit,
     ) {
@@ -365,9 +366,21 @@ class NativeChatDeviceTest {
                 val publish = workspacePublisher()
                 // No archive information has arrived yet, even if session/list already succeeded.
                 node(if (retryList) "directory-retry" else "directory-refresh").assertExists()
+                node("open-session-list").performClick()
+                node("home-new-chat").assertIsNotEnabled()
+                compose.onNodeWithTag("home-session-main").assertDoesNotExist()
+                compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                compose.waitUntil(10_000) { gone("home-sidebar") }
                 assertEquals(0, follows.get())
                 assertEquals(0, events.get())
-                publish(restoreBaseline())
+                if (retryWorkspace) {
+                    publish(JSONObject().put("type", "baseline").put("value", JSONObject().put("items", false)))
+                    node("workspace-retry").assertIsEnabled().performClick()
+                    val next = workspacePublisher()
+                    assertEquals(0, follows.get())
+                    assertEquals(0, events.get())
+                    next(restoreBaseline())
+                } else publish(restoreBaseline())
                 if (retryList) {
                     // Wait until the baseline and saved filter are both visible before retrying the list.
                     node("open-session-list").performClick()
@@ -437,6 +450,9 @@ class NativeChatDeviceTest {
     @Test fun directoryRetryRestoresTheMainChatEvenWhenTheSavedFilterExcludesIt() = withSavedView(retryList = true) {
         node("chat-auto-approve").assertIsOff()
     }
+
+    @Test fun aRejectedWorkspaceBaselinePreservesTheSelectionUntilReadOnlyRetry() =
+        withSavedView(retryWorkspace = true) { node("chat-auto-approve").assertIsOff() }
 
     private fun chooseMainAfterRejectedRestore() {
         node("open-session-list").performClick()
