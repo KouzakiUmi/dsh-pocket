@@ -420,7 +420,7 @@ private fun QuestionRequestCardBody(
                         style = MaterialTheme.typography.labelMedium,
                         color = scheme.onSurfaceVariant,
                         maxLines = 1,
-                        modifier = Modifier.testTag("chat_request_question_wait_countdown"),
+                        modifier = Modifier.testTag("chat_request_question_countdown"),
                     )
                 }
             }

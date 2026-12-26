@@ -279,7 +279,7 @@ class ChatScreenTest {
         assertSame(timed, claimedRequest)
         listener!!.onRemaining(10_000L)
         rule.waitForIdle()
-        rule.onNodeWithTag("chat_request_question_wait_countdown").assertIsDisplayed().assertTextContains("second", substring = true)
+        rule.onNodeWithTag("chat_request_question_countdown").assertIsDisplayed().assertTextContains("second", substring = true)
         rule.onNodeWithTag("chat_request_question_pause").assertDoesNotExist()
 
         screenState = screenState.copy(pendingRequests = emptyList())

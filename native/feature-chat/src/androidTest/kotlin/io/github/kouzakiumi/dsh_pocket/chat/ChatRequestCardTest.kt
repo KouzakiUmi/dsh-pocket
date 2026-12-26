@@ -391,12 +391,12 @@ class ChatRequestCardTest {
         assertEquals(0, watchCalls)
         assertEquals(0, closeCalls)
         // Countdown stays hidden until a remainingMs frame arrives; never shows Pause.
-        rule.onNodeWithTag("chat_request_question_wait_countdown").assertDoesNotExist()
+        rule.onNodeWithTag("chat_request_question_countdown").assertDoesNotExist()
         rule.onNodeWithTag("chat_request_question_pause").assertDoesNotExist()
 
         listeners.single().onRemaining(15_000L)
         rule.waitForIdle()
-        rule.onNodeWithTag("chat_request_question_wait_countdown").assertIsDisplayed().assertTextContains("second", substring = true)
+        rule.onNodeWithTag("chat_request_question_countdown").assertIsDisplayed().assertTextContains("second", substring = true)
         rule.onNodeWithTag("chat_request_question_pause").assertDoesNotExist()
 
         // Recomposition with new callback wrappers must neither re-claim nor close the wait stream.
@@ -404,7 +404,7 @@ class ChatRequestCardTest {
         rule.waitForIdle()
         assertEquals(1, claimCalls)
         assertEquals(0, closeCalls)
-        rule.onNodeWithTag("chat_request_question_wait_countdown").assertIsDisplayed().assertTextContains("second", substring = true)
+        rule.onNodeWithTag("chat_request_question_countdown").assertIsDisplayed().assertTextContains("second", substring = true)
 
         // Editing a timed wait never calls onHold or onQuestionEdit.
         rule.onNodeWithTag("chat_question_0_option_0").performClick()
@@ -418,7 +418,7 @@ class ChatRequestCardTest {
         // Zero remaining time does not emit a rejection or disable answering.
         listeners.single().onRemaining(0L)
         rule.waitForIdle()
-        rule.onNodeWithTag("chat_request_question_wait_countdown").assertIsDisplayed().assertTextContains("0 seconds")
+        rule.onNodeWithTag("chat_request_question_countdown").assertIsDisplayed().assertTextContains("0 seconds")
         rule.onNodeWithTag("chat_request_question_submit").assertIsEnabled()
         rule.onNodeWithTag("chat_request_question_decline").assertIsEnabled()
         assertTrue(outcomes.isEmpty())
@@ -426,10 +426,10 @@ class ChatRequestCardTest {
         // Stream end removes wait countdown and ignores late frames, leaving answering intact.
         listeners.single().onEnd()
         rule.waitForIdle()
-        rule.onNodeWithTag("chat_request_question_wait_countdown").assertDoesNotExist()
+        rule.onNodeWithTag("chat_request_question_countdown").assertDoesNotExist()
         listeners.single().onRemaining(9_000L)
         rule.waitForIdle()
-        rule.onNodeWithTag("chat_request_question_wait_countdown").assertDoesNotExist()
+        rule.onNodeWithTag("chat_request_question_countdown").assertDoesNotExist()
         assertTrue(outcomes.isEmpty())
 
         rule.onNodeWithTag("chat_request_question_submit").assertIsEnabled().performClick()
@@ -471,14 +471,14 @@ class ChatRequestCardTest {
         rule.waitUntil(5_000) { listeners.isNotEmpty() }
         listeners.single().onRemaining(12_000L)
         rule.waitForIdle()
-        rule.onNodeWithTag("chat_request_question_wait_countdown").assertIsDisplayed().assertTextContains("second", substring = true)
+        rule.onNodeWithTag("chat_request_question_countdown").assertIsDisplayed().assertTextContains("second", substring = true)
 
         listeners.single().onError()
         rule.waitForIdle()
-        rule.onNodeWithTag("chat_request_question_wait_countdown").assertDoesNotExist()
+        rule.onNodeWithTag("chat_request_question_countdown").assertDoesNotExist()
         listeners.single().onRemaining(8_000L)
         rule.waitForIdle()
-        rule.onNodeWithTag("chat_request_question_wait_countdown").assertDoesNotExist()
+        rule.onNodeWithTag("chat_request_question_countdown").assertDoesNotExist()
         assertTrue(outcomes.isEmpty())
         assertEquals(0, closeCalls)
 
@@ -525,23 +525,23 @@ class ChatRequestCardTest {
         rule.waitUntil(5_000) { listeners.size == 1 }
         listeners[0].onRemaining(25_000L)
         rule.waitForIdle()
-        rule.onNodeWithTag("chat_request_question_wait_countdown").assertIsDisplayed().assertTextContains("second", substring = true)
+        rule.onNodeWithTag("chat_request_question_countdown").assertIsDisplayed().assertTextContains("second", substring = true)
 
         // New PendingHostRequest object with identical eventId & waitCallId closes old handle and starts fresh.
         current = timedTicket()
         rule.waitUntil(5_000) { listeners.size == 2 }
         rule.waitForIdle()
         assertEquals(listOf(0), closed)
-        rule.onNodeWithTag("chat_request_question_wait_countdown").assertDoesNotExist()
+        rule.onNodeWithTag("chat_request_question_countdown").assertDoesNotExist()
 
         // Late frame for the retired ticket cannot pollute the replacement card.
         listeners[0].onRemaining(99_000L)
         rule.waitForIdle()
-        rule.onNodeWithTag("chat_request_question_wait_countdown").assertDoesNotExist()
+        rule.onNodeWithTag("chat_request_question_countdown").assertDoesNotExist()
 
         listeners[1].onRemaining(7_000L)
         rule.waitForIdle()
-        rule.onNodeWithTag("chat_request_question_wait_countdown").assertIsDisplayed().assertTextContains("second", substring = true)
+        rule.onNodeWithTag("chat_request_question_countdown").assertIsDisplayed().assertTextContains("second", substring = true)
     }
 
     @Test
@@ -633,6 +633,7 @@ class ChatRequestCardTest {
         watchListeners.single().onRemaining(20_000L)
         rule.waitForIdle()
         rule.onNodeWithTag("chat_request_question_pause").assertIsEnabled()
-        rule.onNodeWithTag("chat_request_question_wait_countdown").assertDoesNotExist()
+        rule.onNodeWithTag("chat_request_question_countdown", useUnmergedTree = true)
+            .assertIsDisplayed().assertTextContains("Pause", substring = true)
     }
 }
