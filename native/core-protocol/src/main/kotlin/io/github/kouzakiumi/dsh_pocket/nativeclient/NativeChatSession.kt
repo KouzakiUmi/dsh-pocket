@@ -26,12 +26,14 @@ class NativeChatFrame internal constructor(
     /** Loaded file references survive the route pause that opens the workspace. */
     val cwd: String? = null,
     val presentedFiles: List<String> = emptyList(),
+    val artifactLog: SessionArtifactLog? = null,
 ) {
     enum class Phase { LOADING, READY, RECONNECTING, SIGN_IN_REQUIRED, REFUSED, CHILD, PAUSED, CLOSED }
 
     internal fun unavailable(next: Phase) =
         NativeChatFrame(session, title, items, false, oldestSeq, hasMore, null, next, turnEnd, transportRetry,
-            cwd = cwd, presentedFiles = presentedFiles)
+            cwd = cwd, presentedFiles = presentedFiles,
+            artifactLog = artifactLog.takeIf { next == Phase.PAUSED && (phase == Phase.READY || phase == Phase.PAUSED) })
 }
 
 /**

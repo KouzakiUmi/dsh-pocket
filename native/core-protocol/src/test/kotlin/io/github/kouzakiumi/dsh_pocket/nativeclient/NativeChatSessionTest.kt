@@ -20,6 +20,31 @@ import org.junit.Test
 import java.util.concurrent.TimeUnit
 
 class NativeChatSessionTest {
+    @Test fun artifactHistoryRetainsTurnStartsAndRebuildsOnReplacementWithoutChangingEarlierFrames() {
+        val transcript = ChatTranscript()
+        fun append(seq: Int, type: String, data: String) {
+            transcript.apply(SessionLogEvent.fromJson(JSONObject()
+                .put("seq", seq).put("time", 1).put("type", type).put("data", JSONObject(data).put("turn", 1))))
+        }
+        assertNull(transcript.artifactLog)
+        append(1, "turn/start", "{}")
+        val start = checkNotNull(transcript.artifactLog)
+        append(2, "tool/call", """{"name":"write","callId":"id","arguments":"{}"}""")
+        append(3, "tool/result", """{"message":{"role":"tool","toolCallId":"id","isError":true}}""")
+        append(4, "turn/end", """{"reason":{"kind":"completed"}}""")
+        val failed = checkNotNull(transcript.artifactLog)
+        assertEquals(listOf(SessionArtifactInput.Start(1)), start.inputs())
+        assertEquals(3, failed.inputs().size)
+        assertEquals(SessionArtifactInput.End(1, 4), failed.inputs().last())
+        append(3, "tool/result", """{"message":{"role":"tool","toolCallId":"id","isError":false},
+            "meta":{"operation":"create","path":"/work/report.pdf"}}""")
+        val updated = checkNotNull(transcript.artifactLog).inputs()
+        assertEquals(4, updated.size)
+        assertEquals("write", (updated[1] as SessionArtifactInput.Call).name)
+        assertEquals("/work/report.pdf", (updated[2] as SessionArtifactInput.Result).path)
+        assertEquals(3, failed.inputs().size)
+    }
+
     private fun message(seq: Int, text: String) = JSONObject().put("event", JSONObject()
         .put("type", "user/message").put("seq", seq).put("time", 5L)
         .put("data", JSONObject().put("role", "user").put("source", JSONObject().put("kind", "user"))
@@ -67,6 +92,12 @@ class NativeChatSessionTest {
                 assertTrue(chat.state.value.inbox.isEmpty())
                 assertEquals("/work", chat.state.value.cwd)
                 assertEquals(listOf("/work/result.pdf"), chat.state.value.presentedFiles)
+                val paused = chat.state.value
+                val declaration = checkNotNull(paused.artifactLog).inputs().single() as SessionArtifactInput.Presented
+                assertEquals(1, declaration.turn)
+                assertEquals("/work/result.pdf", declaration.files.single().path)
+                assertNull(paused.unavailable(NativeChatFrame.Phase.REFUSED).artifactLog)
+                assertNull(paused.unavailable(NativeChatFrame.Phase.CLOSED).artifactLog)
                 assertTrue(runCatching { actions.commands.cancel() }.exceptionOrNull() is RetiredSessionOperation)
                 assertEquals(2, server.requestCount)
             }
