@@ -37,13 +37,12 @@ class NotifyPlugin :
     private lateinit var methods: MethodChannel
     private lateinit var events: EventChannel
     private lateinit var actions: EventChannel
-    private var actionSink: EventChannel.EventSink? = null
+    @Volatile private var actionSink: EventChannel.EventSink? = null
     private var activity: ActivityPluginBinding? = null
     private var sink: EventChannel.EventSink? = null
     private var pendingTap: Map<String, Any?>? = null
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
-        instance = this
         appContext = binding.applicationContext
         methods = MethodChannel(binding.binaryMessenger, "dsh/notify").also { it.setMethodCallHandler(this) }
         events = EventChannel(binding.binaryMessenger, "dsh/notify/taps").also { it.setStreamHandler(this) }
@@ -53,8 +52,9 @@ class NotifyPlugin :
                 override fun onCancel(arguments: Any?) { actionSink = null }
             })
         }
+        NotificationActions.attach(buttons)
         // Defer stale live-activity cleanup past synchronous DshFlutterEngine.getOrCreate().
-        main.post { if (instance === this) LiveActivity.refresh(appContext) }
+        main.post { if (NotificationActions.active(buttons)) LiveActivity.refresh(appContext) }
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
@@ -62,7 +62,7 @@ class NotifyPlugin :
         events.setStreamHandler(null)
         actions.setStreamHandler(null)
         actionSink = null
-        if (instance === this) instance = null
+        NotificationActions.detach(buttons)
         sink = null
     }
 
@@ -179,7 +179,17 @@ class NotifyPlugin :
                 result.success(null)
             }
             "scheduleTimer" -> {
-                runCatching { TimerAlarm.schedule(appContext, call) }
+                runCatching {
+                    TimerAlarm.schedule(
+                        appContext,
+                        id = requireNotNull(call.argument<String>("id")) { "id is required" },
+                        at = requireNotNull(call.argument<Number>("atMs")) { "atMs is required" }.toLong(),
+                        channelName = call.argument("channelName"),
+                        title = call.argument("title"), text = call.argument("text"),
+                        publicText = call.argument("publicText"),
+                        sessionId = call.argument("sessionId"), host = call.argument("host"),
+                    )
+                }
                     .onSuccess { result.success(null) }
                     .onFailure { result.error("timer_alarm", it.message, null) }
             }
@@ -230,33 +240,22 @@ class NotifyPlugin :
         sink = null
     }
 
-    companion object {
-        @Volatile private var instance: NotifyPlugin? = null
-
-        /** Sends a tapped approval button to Flutter; false when nothing listens (no engine yet). */
-        fun dispatchAction(action: Map<String, Any?>): Boolean {
-            val plugin = instance ?: return false
-            val target = plugin.actionSink ?: return false
-            return if (Looper.myLooper() == Looper.getMainLooper()) {
-                runCatching { target.success(action) }.isSuccess
-            } else {
-                plugin.main.post {
-                    if (instance === plugin) runCatching { plugin.actionSink?.success(action) }
-                }
-                true
+    private val buttons = object : NotificationActions.Listener {
+        override fun dispatch(action: Map<String, Any?>): Boolean {
+            val target = actionSink ?: return false
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                return NotificationActions.active(this) && runCatching { target.success(action) }.isSuccess
+            }
+            return main.post {
+                if (NotificationActions.active(this) && actionSink === target) runCatching { target.success(action) }
             }
         }
 
-        /** Sends a tapped Stop button on the running live activity to Dart's `liveStop` handler on main thread. */
-        fun emitLiveStop(host: String, sessionId: String): Boolean {
-            val plugin = instance ?: return false
+        override fun stop(host: String, sessionId: String): Boolean {
             val args = mapOf("host" to host, "sessionId" to sessionId)
-            plugin.main.post {
-                if (instance === plugin) {
-                    runCatching { plugin.methods.invokeMethod("liveStop", args) }
-                }
+            return main.post {
+                if (NotificationActions.active(this)) runCatching { methods.invokeMethod("liveStop", args) }
             }
-            return true
         }
     }
 }

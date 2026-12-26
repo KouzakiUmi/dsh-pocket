@@ -470,7 +470,7 @@ jobs:
             --tests '*RuntimeServiceRecoveryTest' --tests '*RuntimeLaunchRouteTest' \
             --tests '*AutoRestartPolicyTest' --tests '*RuntimeNetworkRestartTest' \
             --tests '*DemandWakeLockTest' --tests '*RemoteWakeLockPolicyTest' --tests '*NetworkAccessTest' \
-            --tests '*ChatNotifierPolicyTest' --tests '*LiveActivityPolicyTest' \
+            --tests '*ChatNotifierPolicyTest' --tests '*LiveActivityPolicyTest' --tests '*NotificationActionsTest' \
             --tests '*PersonalRootPlanTest' --tests '*RootRestartHandoffTest' --tests '*PocketGithubBridgeTest'
 
   build:
