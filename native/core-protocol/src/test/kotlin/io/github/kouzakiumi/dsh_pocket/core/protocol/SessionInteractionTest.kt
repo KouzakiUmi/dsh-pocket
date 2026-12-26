@@ -668,4 +668,260 @@ class SessionInteractionTest {
             assertEquals(1, host.peerOpenFrames("session/follow").size)
         }
     }
+
+    private fun timedWait(callId: String?, timed: Boolean? = true): JSONObject = JSONObject()
+        .put("questions", timedQuestions(listOf("q1" to "Wait?")))
+        .put("wait", JSONObject().apply {
+            if (callId != null) put("callId", callId)
+            if (timed != null) put("timed", timed)
+        })
+
+    /** Consumes the next client frame, which must open a claim for exactly [callId]. Returns its streamId. */
+    private suspend fun claimOpen(host: Host, callId: String): String {
+        val frame = host.nextWs()
+        assertEquals("open", frame.getString("type"))
+        assertEquals("userQuestions/attachWait", frame.getString("endpoint"))
+        val args = frame.getJSONObject("payload").getJSONObject("args")
+        assertEquals(2, args.length())
+        assertEquals("s", args.getString("agentId"))
+        assertEquals(callId, args.getString("callId"))
+        return frame.getString("streamId")
+    }
+
+    private suspend fun assertCancelled(host: Host, streamId: String) {
+        val frame = host.nextWs()
+        assertEquals("cancel", frame.getString("type"))
+        assertEquals(streamId, frame.getString("streamId"))
+    }
+
+    private fun remaining(ms: Any): JSONObject = JSONObject().put("remainingMs", ms)
+
+    @Test(timeout = 30_000) fun claimQuestionWaitHoldsOneStreamPerTicketAndCanBeReclaimedAfterRelease() = runBlocking {
+        Host().use { host ->
+            host.connect("client")
+            host.snapshot()
+            val actions = checkNotNull(host.actions())
+            assertEquals("session/control", host.nextWs().getString("endpoint"))
+            val connections = host.owner.stats()["connections"]
+
+            host.pushQuestion("wait-q", timedWait("call-1"))
+            val ticket = pending(actions, "wait-q")
+            val first = TimeoutEvents()
+            val firstClaim = checkNotNull(actions.claimQuestionWait(ticket, first.listener))
+            val firstId = claimOpen(host, "call-1")
+            assertNull(actions.claimQuestionWait(ticket, TimeoutEvents().listener))
+
+            host.sendWs(firstId, remaining(5_000))
+            assertEquals("ms:5000", first.take())
+            // An exhausted countdown is only reported: the Host ends the wait, the client never rejects.
+            host.sendWs(firstId, remaining(0))
+            assertEquals("ms:0", first.take())
+            assertSame(ticket, actions.pending.value.single())
+
+            // The next frame is the cancel, so the refused duplicate above sent nothing.
+            firstClaim.close()
+            assertCancelled(host, firstId)
+            val second = TimeoutEvents()
+            checkNotNull(actions.claimQuestionWait(ticket, second.listener))
+            val secondId = claimOpen(host, "call-1")
+            assertNotEquals(firstId, secondId)
+
+            // Closing the released handle again must not release its successor.
+            firstClaim.close()
+            assertNull(actions.claimQuestionWait(ticket, TimeoutEvents().listener))
+            host.sendWs(firstId, remaining(4_000))
+            host.endWs(firstId)
+            host.errorWs(firstId)
+            host.sendWs(secondId, remaining(3_000))
+            // Frames are ordered, so the late ones have been processed once this one arrives.
+            assertEquals("ms:3000", second.take())
+            assertNull(first.pollBriefly())
+
+            // A timed tool wait is never held or observed as a blocking deadline.
+            assertFalse(actions.holdQuestionTimeout(ticket))
+            assertNull(actions.watchQuestionTimeout(ticket, TimeoutEvents().listener))
+
+            host.endWs(secondId)
+            assertEquals("end", second.take())
+            host.sendWs(secondId, remaining(100))
+            assertNull(second.pollBriefly())
+            assertSame(ticket, actions.pending.value.single())
+            assertTrue(host.peerOpenFrames("userQuestions/watchTimeout").isEmpty())
+            assertEquals(2, host.peerOpenFrames("userQuestions/attachWait").size)
+            assertEquals(connections, host.owner.stats()["connections"])
+            assertEquals(1, host.server.requestCount) // no hold, answer or local rejection over HTTP
+        }
+    }
+
+    @Test(timeout = 30_000) fun claimQuestionWaitAcceptsOnlyTheCurrentTicketOfAValidTimedWait() = runBlocking {
+        Host().use { host ->
+            host.connect("client")
+            host.snapshot()
+            val actions = checkNotNull(host.actions())
+            assertEquals("session/control", host.nextWs().getString("endpoint"))
+
+            val invalid = mapOf(
+                "blocking" to JSONObject().put("questions", timedQuestions(listOf("q1" to "Block?")))
+                    .put("timeout", JSONObject().put("id", "to-1")),
+                "plain" to JSONObject().put("questions", timedQuestions(listOf("q1" to "Plain?"))),
+                "untimed" to timedWait("call-untimed", timed = false),
+                "unmarked" to timedWait("call-unmarked", timed = null),
+                "no-call" to timedWait(null),
+                "empty-call" to timedWait(""),
+            )
+            for ((id, body) in invalid) {
+                host.pushQuestion(id, body)
+                assertNull(id, actions.claimQuestionWait(pending(actions, id), TimeoutEvents().listener))
+            }
+            host.request("approval")
+            assertNull(actions.claimQuestionWait(pending(actions, "approval"), TimeoutEvents().listener))
+
+            host.pushQuestion("gone", timedWait("call-gone"))
+            val gone = pending(actions, "gone")
+            host.cancel("gone")
+            withTimeout(5_000) { actions.pending.first { list -> list.none { it.eventId == "gone" } } }
+            assertNull(actions.claimQuestionWait(gone, TimeoutEvents().listener))
+
+            host.pushQuestion("valid", timedWait("call-valid"))
+            val valid = pending(actions, "valid")
+            // Same ids are not enough: only the published ticket object may claim.
+            val forged = PendingHostRequest(valid.sessionId, valid.eventId, valid.event)
+            assertNull(actions.claimQuestionWait(forged, TimeoutEvents().listener))
+
+            // The first stream opened after control is the valid claim, so none of the above sent one.
+            checkNotNull(actions.claimQuestionWait(valid, TimeoutEvents().listener))
+            claimOpen(host, "call-valid")
+            assertEquals(1, host.peerOpenFrames("userQuestions/attachWait").size)
+            assertEquals(1, host.server.requestCount)
+        }
+    }
+
+    @Test(timeout = 30_000) fun claimQuestionWaitFailuresStayOnTheirStreamAndPermitAnotherClaim() = runBlocking {
+        Host().use { host ->
+            host.connect("client")
+            host.snapshot()
+            val actions = checkNotNull(host.actions())
+            assertEquals("session/control", host.nextWs().getString("endpoint"))
+            host.pushQuestion("wait-q", timedWait("call-1"))
+            val ticket = pending(actions, "wait-q")
+
+            suspend fun claim(events: TimeoutEvents): String {
+                checkNotNull(actions.claimQuestionWait(ticket, events.listener))
+                return claimOpen(host, "call-1")
+            }
+
+            // `held` belongs to watchTimeout; on a claim it is as malformed as a bad duration.
+            val malformed = listOf(
+                remaining(-1), remaining("5"), remaining(1.5), JSONObject(), JSONObject().put("held", true),
+            )
+            for (frame in malformed) {
+                val events = TimeoutEvents()
+                val streamId = claim(events)
+                host.sendWs(streamId, frame)
+                assertEquals(frame.toString(), "error", events.take())
+                assertCancelled(host, streamId)
+                host.sendWs(streamId, remaining(4_000))
+                assertNull(events.pollBriefly())
+            }
+
+            for (fail in listOf(host::errorWs, host::refuseWs)) {
+                val events = TimeoutEvents()
+                val streamId = claim(events)
+                fail(streamId)
+                assertEquals("error", events.take())
+                host.sendWs(streamId, remaining(4_000))
+                assertNull(events.pollBriefly())
+            }
+
+            val last = TimeoutEvents()
+            host.sendWs(claim(last), remaining(2_000))
+            assertEquals("ms:2000", last.take())
+            assertSame(ticket, actions.pending.value.single())
+            assertSame(actions, host.actions())
+            assertEquals(1, host.peerOpenFrames("session/control").size)
+            assertEquals(1, host.peerOpenFrames("session/follow").size)
+            assertEquals(1, host.server.requestCount)
+        }
+    }
+
+    @Test(timeout = 30_000) fun answeringOrCancellingATimedQuestionReleasesItsClaim() = runBlocking {
+        Host().use { host ->
+            host.connect("client")
+            host.snapshot()
+            val actions = checkNotNull(host.actions())
+            assertEquals("session/control", host.nextWs().getString("endpoint"))
+
+            fun answers(ticket: PendingHostRequest) = HostOutcome.Answers.of(
+                (ticket.event as UserQuestionRequestedEvent).request, listOf(QuestionAnswer("q1", listOf("A"))),
+            )
+
+            host.pushQuestion("wait-q", timedWait("call-1"))
+            val ticket = pending(actions, "wait-q")
+            val answered = TimeoutEvents()
+            checkNotNull(actions.claimQuestionWait(ticket, answered.listener))
+            val answeredId = claimOpen(host, "call-1")
+            val refused = async(start = CoroutineStart.UNDISPATCHED) {
+                runCatching { actions.respond(ticket, answers(ticket)) }
+            }
+            // Released at dispatch, before the Host replies.
+            assertCancelled(host, answeredId)
+            val posted = host.take("\$events/result")
+            assertNull(actions.claimQuestionWait(ticket, TimeoutEvents().listener))
+            host.sendWs(answeredId, remaining(4_000))
+            host.server.enqueue(MockResponse().setBody(JSONObject().put("type", "server-response")
+                .put("rpcId", posted.getString("rpcId"))
+                .put("result", JSONObject().put("ok", false)
+                    .put("error", JSONObject().put("code", "refused"))).toString()))
+            assertTrue(refused.await().exceptionOrNull() is DshRemoteException)
+            assertNull(answered.pollBriefly())
+
+            // An explicit refusal publishes a new ticket, which may claim again; the old one may not.
+            val replacement = pending(actions, "wait-q")
+            assertNull(actions.claimQuestionWait(ticket, TimeoutEvents().listener))
+            val cancelled = TimeoutEvents()
+            checkNotNull(actions.claimQuestionWait(replacement, cancelled.listener))
+            val cancelledId = claimOpen(host, "call-1")
+            host.cancel("wait-q")
+            assertCancelled(host, cancelledId)
+            host.sendWs(cancelledId, remaining(3_000))
+            assertNull(cancelled.pollBriefly())
+            assertNull(actions.claimQuestionWait(replacement, TimeoutEvents().listener))
+            assertEquals(2, host.server.requestCount)
+        }
+    }
+
+    @Test(timeout = 30_000) fun retiringTheRegistrationReleasesClaimsAndMutesLateFrames() = runBlocking {
+        Host().use { host ->
+            host.connect("client")
+            host.snapshot()
+            val old = checkNotNull(host.actions())
+            assertEquals("session/control", host.nextWs().getString("endpoint"))
+            host.pushQuestion("wait-q", timedWait("call-1"))
+            val ticket = pending(old, "wait-q")
+            val before = TimeoutEvents()
+            val oldClaim = checkNotNull(old.claimQuestionWait(ticket, before.listener))
+            val oldId = claimOpen(host, "call-1")
+
+            // Re-registration on the same socket keeps the ticket but retires the old card.
+            host.open()
+            assertCancelled(host, oldId)
+            val current = checkNotNull(host.actions())
+            assertTrue(runCatching { old.claimQuestionWait(ticket, before.listener) }
+                .exceptionOrNull() is RetiredSessionOperation)
+            val after = TimeoutEvents()
+            checkNotNull(current.claimQuestionWait(pending(current, "wait-q"), after.listener))
+            val currentId = claimOpen(host, "call-1")
+            oldClaim.close()
+            host.sendWs(oldId, remaining(4_000))
+            host.sendWs(currentId, remaining(3_000))
+            assertEquals("ms:3000", after.take())
+            assertNull(before.pollBriefly())
+
+            host.owner.background(host.life)
+            assertTrue(runCatching { current.claimQuestionWait(ticket, after.listener) }
+                .exceptionOrNull() is RetiredSessionOperation)
+            assertNull(after.pollBriefly())
+            assertEquals(1, host.server.requestCount)
+        }
+    }
 }
