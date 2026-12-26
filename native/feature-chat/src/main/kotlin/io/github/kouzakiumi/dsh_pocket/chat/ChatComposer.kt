@@ -89,11 +89,19 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeSendButtonShape
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeSendButtonStyle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatQueue
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatQueueHint
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSendMode
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSteer
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSteerHint
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** A pending attachment chip. [preview] is any Coil model, or null for a name only. */
@@ -352,6 +360,17 @@ fun ChatComposer(
                 )
             },
         )
+    }
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun ChatSendModeSheet(strings: L10n, onDismiss: () -> Unit, onSelect: (steer: Boolean) -> Unit) {
+    DshBottomSheet(onDismissRequest = onDismiss, title = strings.chatSendMode) {
+        DshSettingsRow(strings.chatQueue, subtitle = strings.chatQueueHint, showChevron = false,
+            onClick = { onSelect(false) })
+        DshSettingsRow(strings.chatSteer, subtitle = strings.chatSteerHint, showChevron = false,
+            onClick = { onSelect(true) })
     }
 }
 
