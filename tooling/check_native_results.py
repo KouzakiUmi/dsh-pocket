@@ -32,12 +32,12 @@ SUITES = {
         "feature-chat": ("ChatMarkdownParserTest", "VisualReplyTest", "ChatComposerModelTest", "ChatRequestStateTest", "SessionDetailTest", "ChatTimelineModelTest", "ChatScreenStateTest", "ChatHomeShellModelTest", "ChatModelSheetLogicTest", "ChatImageRulesTest"),
         "feature-hive": ("HiveCanvasLayoutTest", "HiveRoomModelTest", "HiveWatchClientTest", "HiveSeatControlsTest", "HiveSeatClientTest"),
         "feature-shell": (
-            "ChatHostModelTest", "ChatViewStateTest", "WorkspaceActionsTest", "EngineReportTest", "NativeOnboardingTest", "NativeShellBackgroundTest",
+            "BotInteractionsTest", "ChatHostModelTest", "ChatViewStateTest", "WorkspaceActionsTest", "EngineReportTest", "NativeOnboardingTest", "NativeShellBackgroundTest",
             "ShellNotificationAdapterTest", "ShellNotificationPublisherTest", "ShellNotificationAccessTest",
             "ShellInboxTest", "NativeSettingsSearchIndexTest", "ShellShortcutPolicyTest", "ShellShortcutsTest", "ManagedEngineTest", "ChatConnectionTest", "PocketReleaseTest",
         ),
-        "feature-settings": ("SessionTimelineLogicTest", "ConversationPluginsLogicTest", "SessionProgressDockLogicTest", "SessionArtifactsLogicTest", "CordisTest", "SessionProgressLogicTest", "JobsLogicTest", "QuickPanelPreferencesTest", "SessionLibraryLogicTest", "PluginSettingsLogicTest", "McpSettingsLogicTest", "ScheduleSettingsLogicTest", "SkillSettingsLogicTest", "AgentSettingsLogicTest", "ModelRoutesTest", "WorkspaceReaderTest", "ProviderSettingsLogicTest", "EngineSettingsLogicTest", "VoiceSettingsTest", "ForumSettingsLogicTest", "WallpaperMediaTest", "ShareCodecTest", "AccountSettingsLogicTest", "PermissionSettingsLogicTest", "PresetSettingsLogicTest"),
-        "feature-agent": ("AgentTimelineTest", "AgentControllerTest", "AgentControlsTest", "AgentActivityTest", "AgentInitialSessionTest"),
+        "feature-settings": ("SessionTimelineActionsTest", "SessionTimelineLogicTest", "ConversationPluginsLogicTest", "SessionProgressDockLogicTest", "SessionArtifactsLogicTest", "CordisTest", "SessionProgressLogicTest", "JobsLogicTest", "QuickPanelPreferencesTest", "SessionLibraryLogicTest", "PluginSettingsLogicTest", "McpSettingsLogicTest", "ScheduleSettingsLogicTest", "SkillSettingsLogicTest", "AgentSettingsLogicTest", "ModelRoutesTest", "WorkspaceReaderTest", "ProviderSettingsLogicTest", "EngineSettingsLogicTest", "VoiceSettingsTest", "ForumSettingsLogicTest", "WallpaperMediaTest", "ShareCodecTest", "AccountSettingsLogicTest", "PermissionSettingsLogicTest", "PresetSettingsLogicTest"),
+        "feature-agent": ("ChildPromptTest", "AgentTimelineTest", "AgentControllerTest", "AgentControlsTest", "AgentActivityTest", "AgentInitialSessionTest"),
         "feature-terminal": ("AnsiScreenTest", "TerminalAttachmentTest", "TerminalControllerTest", "TerminalKeysTest"),
         "smoke": ("NativeMainActivityTest",),
     }),
@@ -57,7 +57,8 @@ SUITES = {
         ),
         "feature-hive": ("HiveCanvasTest", "HiveRoomScreenTest", "HiveRouteTest", "HiveSeatScreenTest"),
         "feature-settings": ("SessionTimelineTest", "ConversationPluginsTest", "SessionProgressDockTest", "SessionArtifactsTest", "CordisScreenTest", "SessionProgressPageTest", "JobsPageTest", "SessionLibraryTest", "PluginSettingsTest", "McpSettingsTest", "ScheduleSettingsTest", "SkillSettingsTest", "AgentSettingsTest", "ChannelSettingsTest", "WorkspaceBrowserTest", "ProviderSettingsTest", "EngineSettingsTest", "ForumSettingsTest", "AccountSettingsTest", "PermissionSettingsTest", "PresetSettingsTest"),
-        "feature-agent": ("AgentScreenTest", "AgentActivityScreenTest"),
+        "feature-shell": ("BotCardsTest",),
+        "feature-agent": ("ChildPromptScreenTest", "AgentScreenTest", "AgentActivityScreenTest"),
         "feature-terminal": ("TerminalScreenTest", "TerminalInteractionTest"),
         "smoke": ("NativeShellDeviceTest", "NativeChatDeviceTest", "NativeNotificationStartupTest"),
     }),
@@ -69,7 +70,7 @@ def suite_modules(suite, group=None):
     if group is None:
         return modules
     if suite == "device" and group == "conversations":
-        return {name: modules[name] for name in ("core-platform", "feature-chat", "feature-agent", "feature-settings")}
+        return {name: modules[name] for name in ("core-platform", "feature-chat", "feature-agent", "feature-settings", "feature-shell")}
     if suite != "device" or group not in ("smoke", "compose"):
         sys.exit("Unknown test group")
     return {name: cases for name, cases in modules.items() if (name == "smoke") == (group == "smoke")}

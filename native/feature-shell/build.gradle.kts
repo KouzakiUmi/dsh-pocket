@@ -19,7 +19,10 @@ val generateSystemLabels by tasks.registering(Exec::class) {
 android {
     namespace = "io.github.kouzakiumi.dsh_pocket.shell"
     compileSdk = 36
-    defaultConfig { minSdk = 26 }
+    defaultConfig {
+        minSdk = 26
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
     buildFeatures { compose = true }
     sourceSets.getByName("main").res.srcDir(systemLabels)
     sourceSets.getByName("main").assets.srcDir("../../app/assets/community")
@@ -56,6 +59,12 @@ dependencies {
     implementation(libs.coil.gif)
     implementation(libs.okhttp)
     implementation("com.google.zxing:core:3.5.3")
+    androidTestImplementation(platform(libs.compose.bom))
+    androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.runner)
+    androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation(libs.compose.test)
+    debugImplementation(libs.compose.testManifest)
     testImplementation(libs.junit)
     testImplementation(libs.json)
     testImplementation(libs.mockwebserver)
