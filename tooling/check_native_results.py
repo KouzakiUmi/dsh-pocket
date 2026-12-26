@@ -13,6 +13,7 @@ SUITES = {
             "SessionTransportTest", "SessionTransportAuthTest",
             "SessionTransportHistoryTest", "SessionTransportPingTest", "CarrierSessionTest",
             "HttpWsCarrierTest", "LegacyDartCarrierBridgeTest", "DirectoryPickerTest", "DeviceHubTest",
+            "WorkspaceFileHttpTest", "WorkspaceFileClientTest", "WorkspaceFileUploadTest",
             "SessionInteractionTest", "SessionCommandsTest", "HostOutcomeTest", "SessionDirectoryTest", "NativeChatSessionTest", "LocalEngineLoginTest", "AgentOperationsTest", "AgentSocketChannelTest", "WorkspaceFeedTest",
         ),
         "core-platform": (

@@ -265,7 +265,9 @@ internal fun NativeConversations(
         composable<AgentSettingsPage> { AgentSettings(carrier, strings, back, availability = availability) }
         composable<WorkspaceBrowserPage> {
             val selected = model.selection
-            if (selected != null) WorkspaceBrowser(carrier, selected.id, strings, back)
+            if (selected != null) WorkspaceBrowser(carrier, selected.id, strings, back, renderMarkdown = { text ->
+                ChatMarkdown(text, labels = ChatMarkdownLabels.fromL10n(strings))
+            })
             else LaunchedEffect(Unit) { back() }
         }
         composable<RoomsRoute> { source ->
