@@ -1,0 +1,261 @@
+package io.github.kouzakiumi.dsh_pocket.settings
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import io.github.kouzakiumi.dsh_pocket.core.design.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+
+@Composable
+fun SessionProgressPage(
+    carrier: DshCarrier,
+    sessionId: String,
+    strings: L10n,
+    onBack: () -> Unit,
+    running: Boolean,
+    current: () -> Boolean,
+) {
+    key(PresetOwnerKey(carrier), sessionId) {
+        val owner by rememberUpdatedState(current)
+        val host = remember { PresetHost(carrier) { owner() } }
+        val client = remember { SessionProgressClient(host, sessionId) }
+        DisposableEffect(host) { onDispose { host.retire() } }
+        // The shell also invalidates current when this route is already leaving.
+        if (host.live()) ProgressContent(client, strings, onBack, running)
+    }
+}
+
+private enum class GoalDialog { Actions, Edit, Clear }
+
+@Composable
+private fun ProgressContent(client: SessionProgressClient, s: L10n, back: () -> Unit, running: Boolean) {
+    val scope = rememberCoroutineScope()
+    val reads = remember { Channel<Unit>(Channel.CONFLATED) }
+    var state by remember { mutableStateOf<SessionProgress?>(null) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    var watchFailed by remember { mutableStateOf(false) }
+    var attempt by remember { mutableIntStateOf(0) }
+    var busy by remember { mutableStateOf(false) }
+    var actionFailure by remember { mutableStateOf<String?>(null) }
+    var dialog by remember { mutableStateOf<GoalDialog?>(null) }
+    var opened by remember { mutableStateOf<ProgressGoal?>(null) }
+
+    LaunchedEffect(running, attempt) { reads.trySend(Unit) }
+    LaunchedEffect(attempt) {
+        try {
+            client.watch { reads.trySend(Unit) }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            watchFailed = true
+        }
+    }
+    LaunchedEffect(client) {
+        for (ignored in reads) {
+            try {
+                val refreshed = client.read()
+                if (dialog != null && refreshed.goal?.ref != opened?.ref) {
+                    dialog = null
+                    actionFailure = s.stateGoalStale
+                }
+                state = refreshed
+                failure = null
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                dialog = null
+                failure = error.progressMessage(s)
+            }
+        }
+    }
+
+    fun apply(shown: ProgressGoal, action: GoalAction, input: String = "") {
+        if (busy || failure != null || shown.ref == null || shown.ref != state?.goal?.ref || !client.writable) return
+        busy = true
+        dialog = null
+        actionFailure = null
+        scope.launch {
+            try {
+                state = client.change(shown, action, input)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                actionFailure = error.progressMessage(s, action)
+                // Refresh a stale revision or an uncertain result. Never replay the mutation.
+                reads.trySend(Unit)
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    val value = state
+    val goal = value?.goal
+    DshSettingsScaffold(
+        s.catalogPlanGoal, Modifier.testTag("session-progress"),
+        onNavigateBack = back, backContentDescription = s.commonBack,
+    ) {
+        if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        if (failure != null || watchFailed) item {
+            DshSettingsSection {
+                DshSettingsRow(
+                    s.commonRetry, Modifier.testTag("progress-retry"),
+                    subtitle = failure ?: s.commonFailedTryAgain,
+                    enabled = !busy, onClick = {
+                        watchFailed = false
+                        failure = null
+                        attempt++
+                    },
+                )
+            }
+        }
+        actionFailure?.let { notice ->
+            item { Text(notice, Modifier.padding(horizontal = 16.dp), color = DshThemeTokens.colors.danger) }
+        }
+        if (value == null) {
+            if (failure == null) item { DshSettingsSection { DshSettingsRow(s.stateLoading) } }
+            return@DshSettingsScaffold
+        }
+        if (value.empty) item {
+            DshSettingsSection { DshSettingsRow(s.hubSessionNoGoal, subtitle = s.hubSessionGoalHint) }
+        }
+        if (goal != null) item {
+            DshSettingsSection(title = s.hubSessionGoal) {
+                val phase = goal.blockedReason?.let { s.hubSessionBlockedReason(it) } ?: goal.status(s)
+                val rounds = goal.maxRounds?.let { s.hubSessionTurnOf(goal.rounds, it) } ?: s.hubSessionTurn(goal.rounds)
+                DshSettingsRow(
+                    goal.objective.ifBlank { s.hubSessionGoal }, Modifier.testTag("progress-goal"),
+                    subtitle = "$phase · $rounds",
+                    enabled = !busy && failure == null,
+                    onClick = if (!goal.editable) null else ({
+                        opened = goal
+                        dialog = GoalDialog.Actions
+                    }),
+                )
+            }
+        }
+        if (value.planActive || value.planPending) item {
+            DshSettingsSection {
+                DshSettingsRow(
+                    if (value.planActive) s.hubSessionPlanMode else s.hubSessionPlanSwitching,
+                    subtitle = if (value.planActive) s.hubSessionPlanHint else null,
+                )
+            }
+        }
+        if (value.todos.isNotEmpty()) item {
+            DshSettingsSection {
+                DshSettingsRow(s.hubSessionTodos + " · " + value.done + "/" + value.todos.size)
+                LinearProgressIndicator(
+                    progress = { value.done.toFloat() / value.todos.size },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+                value.todos.forEach { todo ->
+                    DshSettingsDivider()
+                    DshSettingsRow(todo.content.ifBlank { "—" }, subtitle = when (todo.status) {
+                        "completed" -> s.commonCompleted
+                        "in_progress" -> s.commonInProgress
+                        else -> s.hubSessionNotStarted
+                    })
+                }
+            }
+        }
+    }
+
+    if (goal == null || goal.ref != opened?.ref || !goal.editable) return
+    when (dialog) {
+        GoalDialog.Actions -> GoalSheet(s, goal, !busy && client.writable, close = { dialog = null }) { action ->
+            when (action) {
+                GoalAction.Edit -> dialog = GoalDialog.Edit
+                GoalAction.Clear -> dialog = GoalDialog.Clear
+                else -> apply(goal, action)
+            }
+        }
+        GoalDialog.Edit -> GoalEditor(s, goal.objective, close = { dialog = null }) { apply(goal, GoalAction.Edit, it) }
+        GoalDialog.Clear -> DshConfirmDialog(
+            s.chatClearGoalTitle, goal.objective, s.commonClear, s.commonCancel,
+            onConfirm = { apply(goal, GoalAction.Clear) }, onDismiss = { dialog = null }, destructive = true,
+        )
+        null -> Unit
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GoalSheet(
+    s: L10n,
+    goal: ProgressGoal,
+    enabled: Boolean,
+    close: () -> Unit,
+    choose: (GoalAction) -> Unit,
+) {
+    DshBottomSheet(close, title = s.chatGoal) {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            Column(Modifier.padding(horizontal = DshSheetGutter).padding(bottom = 16.dp)) {
+                Text(goal.objective, fontSize = 15.sp, lineHeight = 24.sp)
+                Spacer(Modifier.height(8.dp))
+                val rounds = when {
+                    goal.rounds <= 0 -> ""
+                    goal.maxRounds != null && goal.maxRounds > 0 -> " · " + s.chatGoalRoundLimit(goal.rounds, goal.maxRounds)
+                    else -> " · " + s.chatGoalRound(goal.rounds)
+                }
+                Text(goal.status(s) + rounds, style = MaterialTheme.typography.bodySmall)
+                goal.blockedReason?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            }
+            DshSheetGroup {
+                DshSettingsRow(s.chatEditGoal, enabled = enabled, showChevron = false,
+                    onClick = { choose(GoalAction.Edit) })
+                if (goal.allows(GoalAction.Pause)) {
+                    DshSettingsDivider()
+                    DshSettingsRow(s.chatPauseGoal, subtitle = s.chatPauseGoalHint, enabled = enabled,
+                        showChevron = false, onClick = { choose(GoalAction.Pause) })
+                }
+                if (goal.allows(GoalAction.Resume)) {
+                    DshSettingsDivider()
+                    DshSettingsRow(s.chatResumeGoal, subtitle = s.chatResumeGoalHint, enabled = enabled,
+                        showChevron = false, onClick = { choose(GoalAction.Resume) })
+                }
+                DshSettingsDivider()
+                DshSettingsRow(s.chatClearGoal, danger = true, enabled = enabled, showChevron = false,
+                    onClick = { choose(GoalAction.Clear) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun GoalEditor(s: L10n, initial: String, close: () -> Unit, save: (String) -> Unit) {
+    var value by remember(initial) { mutableStateOf(TextFieldValue(initial, TextRange(initial.length))) }
+    val text = value.text.trim()
+    val focus = remember { FocusRequester() }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(s.chatEditGoal, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        text = {
+            OutlinedTextField(
+                value, { value = it },
+                Modifier.fillMaxWidth().focusRequester(focus).testTag("progress-objective"),
+                minLines = 2, maxLines = 6, placeholder = { Text(s.chatGoalHint) },
+            )
+            LaunchedEffect(focus) { focus.requestFocus() }
+        },
+        dismissButton = { TextButton(onClick = close) { Text(s.commonCancel) } },
+        confirmButton = {
+            Button(onClick = { save(text) }, enabled = text.isNotEmpty() && text != initial.trim()) { Text(s.commonSave) }
+        },
+    )
+}
