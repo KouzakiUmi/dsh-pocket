@@ -355,6 +355,15 @@ jobs:
             python3 -I ../tooling/check_native_results.py device smoke
             exit 0
           fi
+          # The integration branch checks the app, storage, conversations and file browser.
+          # Main and the other Android branches retain the full device matrix.
+          if [[ "$GITHUB_REF" == refs/heads/ci/pocket-native-verify ]]; then
+            ./gradlew --continue --max-workers=2 :core-platform:connectedDebugAndroidTest \
+              :feature-chat:connectedDebugAndroidTest :feature-agent:connectedDebugAndroidTest \
+              :feature-settings:connectedDebugAndroidTest
+            python3 -I ../tooling/check_native_results.py device conversations
+            exit 0
+          fi
           ./gradlew --continue --max-workers=2 :core-design:connectedDebugAndroidTest \
             :core-platform:connectedDebugAndroidTest :feature-chat:connectedDebugAndroidTest \
             :feature-ssh:connectedDebugAndroidTest :feature-computer:connectedDebugAndroidTest :feature-relay:connectedDebugAndroidTest \

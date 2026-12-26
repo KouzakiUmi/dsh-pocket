@@ -68,6 +68,8 @@ def suite_modules(suite, group=None):
     modules = SUITES[suite][1]
     if group is None:
         return modules
+    if suite == "device" and group == "conversations":
+        return {name: modules[name] for name in ("core-platform", "feature-chat", "feature-agent", "feature-settings")}
     if suite != "device" or group not in ("smoke", "compose"):
         sys.exit("Unknown test group")
     return {name: cases for name, cases in modules.items() if (name == "smoke") == (group == "smoke")}

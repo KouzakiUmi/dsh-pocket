@@ -16,6 +16,8 @@ class NativeResultsTest(TestCase):
         self.assertIn("feature-chat", compose)
         self.assertTrue(smoke.keys().isdisjoint(compose))
         self.assertEqual(smoke | compose, results.SUITES["device"][1])
+        self.assertEqual(set(results.suite_modules("device", "conversations")),
+                         {"core-platform", "feature-chat", "feature-agent", "feature-settings"})
         with self.assertRaises(SystemExit):
             results.suite_modules("device", "other")
         with self.assertRaises(SystemExit):
