@@ -1,0 +1,220 @@
+package io.github.kouzakiumi.dsh_pocket.settings
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.webkit.*
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import java.net.Proxy
+import java.security.MessageDigest
+import java.util.Base64
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import okhttp3.OkHttpClient
+import okhttp3.Request
+
+/** Implemented by the host's existing IslandWebViews. A preview without this binding has no web entry. */
+interface PluginWebViews {
+    fun setDark(webView: WebView, dark: Boolean)
+    fun setTextZoom(webView: WebView, percent: Int)
+    fun guard(webView: WebView, onGone: (Boolean) -> Unit)
+    fun destroy(webView: WebView)
+}
+
+internal class PluginPage(val html: ByteArray, val opener: String) {
+    // DSH embeds its boot state and the bridge's compatibility scripts in the authenticated
+    // document. Hash just those scripts instead of allowing arbitrary inline code or eval.
+    val bootHashes = Regex("(?is)<script(?:\\s[^>]*)?>(.*?)</script\\s*>")
+        .findAll(html.toString(Charsets.UTF_8).replace("\r\n", "\n")).take(64)
+        .map { it.groupValues[1] }.filter { it.isNotBlank() }.joinToString(" ") {
+            val hash = MessageDigest.getInstance("SHA-256").digest(it.toByteArray())
+            "'sha256-${Base64.getEncoder().encodeToString(hash)}'"
+        }
+}
+
+/** The shell supplies a live local or SSH login, never a URL coming from the market. */
+class PluginWebHost(
+    private val port: Int, private val cookie: String, private val remotePort: Int? = null,
+) {
+    companion object {
+        var views: PluginWebViews? = null
+    }
+
+    private val root = "http://127.0.0.1:$port/"
+
+    internal fun sameHost(url: String): Boolean = url.startsWith(root)
+
+    internal suspend fun prepare(context: Context, local: Boolean, current: () -> Boolean): PluginPage =
+        withContext(Dispatchers.IO) {
+            check(port in 1..65535 && if (local) remotePort == null else remotePort != null && remotePort in 1..65535)
+            check(cookie.matches(Regex("""dsh-auth-[a-zA-Z0-9_-]+=[^\s;,]+""")))
+            val http = OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false)
+                .callTimeout(10, TimeUnit.SECONDS).build()
+            fun read(path: String, signed: Boolean) = http.newCall(
+                Request.Builder().url(root + path).apply {
+                    remotePort?.let { header("Host", "127.0.0.1:$it") }
+                    if (signed) header("Cookie", cookie)
+                }.build(),
+            ).also { check(current()) }.execute()
+            if (local) {
+                // A bridge self-report alone does not prove other apps on this phone are fenced out.
+                val path = "dsh-go/v1/inventory"
+                read(path, false).use { check(it.code == 401 || it.code == 403) }
+                read(path, true).use {
+                    check(it.code == 200)
+                    val source = checkNotNull(it.body).source()
+                    check(!source.request(4L * 1024 * 1024 + 1))
+                    check(Json.parseToJsonElement(source.readUtf8()).jsonObject["routeGuard"] == JsonPrimitive(true))
+                }
+            }
+            val html = read("", true).use {
+                check(it.code == 200 && it.header("Content-Type")?.substringBefore(';') == "text/html")
+                val source = checkNotNull(it.body).source()
+                check(!source.request(4L * 1024 * 1024 + 1))
+                source.readByteArray()
+            }
+            PluginPage(html, context.assets.open("dsh_web_open.js").bufferedReader().use { it.readText() })
+        }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    internal fun open(
+        view: WebView, platform: PluginWebViews, cookies: CookieManager, name: String, page: PluginPage,
+        current: () -> Boolean, fail: () -> Unit,
+    ) {
+        check(current() && validPluginName(name))
+        cookies.setAcceptThirdPartyCookies(view, false)
+        view.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(false)
+            setGeolocationEnabled(false)
+            cacheMode = WebSettings.LOAD_NO_CACHE
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        }
+        // The authenticated document is fixed. Also restrict WebSockets, workers and form targets:
+        // WebViewClient does not intercept every kind of request and cookies alone ignore the port.
+        val policy = "default-src 'self'; script-src 'self' ${page.bootHashes}; style-src 'self' 'unsafe-inline'; " +
+            "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws://127.0.0.1:$port; " +
+            "object-src 'none'; frame-src 'none'; base-uri 'self'; worker-src 'none'; form-action 'self'"
+        view.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
+
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                val url = request.url.toString()
+                if (current() && sameHost(url)) {
+                    if (!request.isForMainFrame) return null
+                    if (url == root && request.method == "GET") return WebResourceResponse(
+                        "text/html", "UTF-8", 200, "OK",
+                        mapOf("Content-Security-Policy" to policy, "Referrer-Policy" to "no-referrer", "Cache-Control" to "no-store"),
+                        page.html.inputStream(),
+                    )
+                }
+                return WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(), null)
+            }
+
+            override fun onPageFinished(view: WebView, url: String) {
+                if (!current() || url != root) return fail()
+                val open = "window.__dshAppOpen({pluginItem:[${JsonPrimitive(name)}]});"
+                view.evaluateJavascript(page.opener + "\n" + open, null)
+            }
+
+            override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                if (request.isForMainFrame) fail()
+            }
+
+            override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                if (request.isForMainFrame || response.statusCode == 401) fail()
+            }
+        }
+        platform.guard(view) { fail() }
+        cookies.setCookie(root, "$cookie; Path=/; HttpOnly; SameSite=Strict") { ok ->
+            if (ok && current()) view.loadUrl(root) else fail()
+        }
+    }
+}
+
+@Composable
+internal fun PluginWeb(
+    host: PluginWebHost, views: PluginWebViews, name: String, local: Boolean, strings: L10n,
+    current: () -> Boolean, onClose: () -> Unit,
+) {
+    BackHandler(onBack = onClose)
+    val context = LocalContext.current
+    var retry by remember { mutableIntStateOf(0) }
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val zoom = (LocalDensity.current.fontScale * 100).toInt()
+    Column(Modifier.fillMaxSize().systemBarsPadding()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onClose) { Text(strings.commonBack) }
+            Text(name, maxLines = 1)
+        }
+        key(host, name, retry) {
+            var failed by remember { mutableStateOf(false) }
+            var ready by remember { mutableStateOf<WebView?>(null) }
+            LaunchedEffect(failed) {
+                if (failed) return@LaunchedEffect
+                val profile = "pocket-plugin-" + UUID.randomUUID()
+                val live = java.util.concurrent.atomic.AtomicBoolean(true)
+                var cookies: CookieManager? = null
+                try {
+                    check(WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
+                    val page = host.prepare(context, local, current)
+                    val view = WebView(context)
+                    ready = view
+                    WebViewCompat.setProfile(view, profile)
+                    val isolated = WebViewCompat.getProfile(view).cookieManager
+                    cookies = isolated
+                    host.open(view, views, isolated, name, page, { live.get() && current() }) { failed = true }
+                    awaitCancellation()
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    failed = true
+                } finally {
+                    live.set(false)
+                    // Never clear the default profile if isolation was unavailable or setup failed.
+                    runCatching { cookies?.removeAllCookies(null) }
+                    ready?.let { view ->
+                        runCatching { views.destroy(view) }
+                        runCatching { ProfileStore.getInstance().deleteProfile(profile) }
+                        ready = null
+                    }
+                }
+            }
+            val view = ready
+            when {
+                failed -> {
+                    Text(strings.pluginsIslandFailed)
+                    Button(onClick = { retry++ }) { Text(strings.commonRetry) }
+                }
+                view == null -> Text(strings.pluginsIslandOpening)
+                else -> AndroidView(factory = { view }, modifier = Modifier.fillMaxSize()) {
+                    views.setDark(it, dark)
+                    views.setTextZoom(it, zoom)
+                }
+            }
+        }
+    }
+}

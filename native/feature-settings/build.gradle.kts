@@ -12,6 +12,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true }
+    sourceSets.getByName("main").assets.srcDir("../../app/assets/web")
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -25,6 +26,8 @@ dependencies {
     api(project(":core-platform"))
     api(project(":core-protocol"))
     implementation(libs.activity)
+    implementation(libs.okhttp)
+    implementation("androidx.webkit:webkit:1.15.0") // Apache-2.0, same as app/android
     implementation(libs.lifecycle.runtime)
     implementation(libs.lifecycle.viewmodel)
     implementation(libs.coil.compose)
