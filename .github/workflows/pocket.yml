@@ -124,10 +124,10 @@ jobs:
           # Keep setup fail-fast, but report all independent Flutter failures in one run.
           source ../tooling/pocket-ci-suites.sh
           run_suite release-settings flutter test --no-pub --concurrency=2 -r expanded --dart-define=DSH_ROOT_RELEASE=true test/update/public_apk_release_test.dart test/update/rate_limit_ui_test.dart \
-            test/settings/native_privacy_page_test.dart test/settings/native_diagnostics_page_test.dart \
-            test/settings/native_settings_page_test.dart test/settings/native_settings_hub_test.dart test/settings/native_notifications_test.dart test/modes/native_slim_mode_test.dart test/settings/native_table_tint_test.dart
+            test/settings/privacy_page_platform_test.dart \
+            test/settings/settings_page_platform_test.dart test/settings/notifications_platform_test.dart test/modes/native_slim_mode_test.dart test/settings/table_tint_platform_test.dart
           run_suite release-modes flutter test --no-pub --concurrency=2 -r expanded --dart-define=DSH_ROOT_RELEASE=true \
-            test/settings/native_ui_mode_test.dart test/drawer/root_web_switch_test.dart test/state/ui_mode_state_test.dart test/modes/native_startup_mode_test.dart \
+            test/settings/ui_mode_platform_test.dart test/drawer/root_web_switch_test.dart test/state/ui_mode_state_test.dart test/modes/native_startup_mode_test.dart \
             test/chat/personal_model_footer_test.dart test/chat/personal_router_window_test.dart
           run_suite release-surfaces flutter test --no-pub --concurrency=2 -r expanded --dart-define=DSH_ROOT_RELEASE=true test/modes/slim_mode_test.dart test/personal_work_test.dart \
             test/settings/quick_panel_settings_test.dart test/settings/search/settings_search_test.dart test/web/web_mode_test.dart \
@@ -144,15 +144,15 @@ jobs:
             test/search/session_search_supplementary_case_test.dart test/search/session_search_checkpoint_io_test.dart
             test/chat/native_session_replay_test.dart test/chat/assistant_turn_test.dart test/chat/chat_prepend_anchor_test.dart
             test/chat/chat_top_boundary_test.dart test/chat/chat_completion_anchor_test.dart test/chat/turn_landing_test.dart
-            test/chat/native_chat_projection_test.dart test/chat/native_chat_reader_test.dart
-            test/chat/native_diff_test.dart test/chat/native_reply_actions_test.dart
+            test/chat/native_chat_projection_test.dart
+            test/chat/native_diff_test.dart
             test/chat/native_image_placeholder_test.dart test/chat/chat_scroll_notification_phase_test.dart
             test/chat/native_message_body_test.dart test/chat/native_message_links_test.dart test/hive/hive_foreground_test.dart
             test/hive/hive_session_model_test.dart
             test/hive/hive_page_test.dart test/shell/quick_panel_test.dart test/shell/home_shell_perf_test.dart
             test/chat/agent_stream_rebuild_test.dart
-            test/chat/native_process_row_test.dart test/chat/disclosure_column_test.dart test/chat/native_dsh_model_sheet_test.dart
-            test/chat/native_trajectory_test.dart test/chat/native_step_detail_test.dart test/chat/run_info_test.dart test/chat/trajectory_header_geometry_test.dart
+            test/chat/disclosure_column_test.dart test/chat/native_dsh_model_sheet_test.dart
+            test/chat/run_info_test.dart test/chat/trajectory_header_geometry_test.dart
             test/chat/message_actions_test.dart test/chat/fork_guard_test.dart test/chat/stream_geometry_test.dart test/chat/chat_semantics_test.dart
             test/share/share_content_test.dart
             test/state/run_pulse_test.dart test/state/run_pulse_background_test.dart test/state/run_pulse_sampling_test.dart
@@ -165,7 +165,7 @@ jobs:
             test/remote/ssh_attach_form_test.dart test/remote/ssh_start_completion_test.dart
             test/desktop/computer_link_test.dart test/desktop/paired_computer_test.dart
             test/state/native_session_stats_test.dart test/state/native_session_provider_test.dart
-            test/settings/native_session_section_test.dart test/settings/native_diagnostics_page_test.dart test/chat/native_activity_strip_test.dart
+            test/chat/native_activity_strip_test.dart
             test/chat/activation_discovery_test.dart test/chat/chat_host_approval_test.dart
             test/chat/session_sync_draft_test.dart test/chat/session_sync_network_test.dart
             test/chat/session_sync_screen_test.dart test/chat/stream_rebuild_guard_test.dart
@@ -176,17 +176,16 @@ jobs:
             test/system_entry/launcher_entries_test.dart test/links/page_links_markdown_test.dart
             test/chat/attachment_file_budget_test.dart test/chat/attachments_test.dart
             test/chat/voice_reconnect_owner_test.dart test/session/session_artifacts_test.dart
-            test/chat/native_composer_key_test.dart test/chat/native_composer_strip_test.dart
+            test/chat/native_composer_key_test.dart
             test/chat/native_composer_editor_test.dart
-            test/chat/native_subagent_grant_test.dart test/chat/subagent_send_opt_in_test.dart
+            test/chat/subagent_send_opt_in_test.dart
             test/chat/native_chat_header_test.dart test/chat/agent_call_test.dart
             test/chat/header_schedule_test.dart test/chat/header_schedule_geometry_test.dart test/state/header_schedule_state_test.dart
-            test/drawer/native_drawer_filters_test.dart test/drawer/native_drawer_list_test.dart
-            test/common/native_panel_placeholder_test.dart
+            test/drawer/drawer_filters_test.dart test/drawer/drawer_list_lazy_test.dart test/drawer/native_drawer_list_test.dart
             test/chat/send_menu_owner_test.dart test/chat/send_modes_test.dart
-            test/shell/quick_panel_native_test.dart test/terminal/terminal_actions_native_test.dart test/shell/folder_sheets_native_test.dart
-            test/chat/native_plus_grid_test.dart test/chat/plus_panel_semantics_action_test.dart test/chat/attachment_owner_test.dart
-            test/chat/native_composer_palette_test.dart test/agents/native_agent_palette_test.dart
+            test/terminal/terminal_page_test.dart test/terminal/terminal_input_configuration_test.dart test/drawer/drawer_folder_owner_test.dart
+            test/chat/plus_panel_semantics_action_test.dart test/chat/attachment_owner_test.dart
+            test/agents/agent_palette_test.dart
             test/chat/slash_palette_dismiss_test.dart test/chat/slash_pick_intent_test.dart test/chat/slash_hint_visibility_test.dart
             test/chat/mention_selection_generation_test.dart test/chat/mention_result_owner_test.dart
             test/chat/phone_skill_composer_test.dart test/remote/local_connection_test.dart
@@ -201,9 +200,9 @@ jobs:
             test/chat/fork_operation_owner_test.dart test/chat/command_completion_owner_test.dart
             test/agents/agent_setup_test.dart test/agents/agent_stop_button_test.dart
             test/agents/agent_permissions_ui_test.dart
-            test/agents/native_agent_usage_test.dart test/agents/agent_channel_header_test.dart
-            test/agents/native_agent_panes_test.dart test/agents/agent_lane_owner_test.dart test/agents/native_agent_tasks_test.dart
-            test/session/native_progress_test.dart test/session/conversation_panel_test.dart
+            test/agents/agent_usage_test.dart test/agents/agent_channel_header_test.dart
+            test/agents/agent_panes_test.dart test/agents/agent_lane_owner_test.dart test/agents/agent_tasks_test.dart
+            test/session/progress_test.dart test/session/conversation_panel_test.dart
             test/chat/personal_model_footer_test.dart test/chat/personal_router_window_test.dart
             test/chat/model_selection_scope_test.dart test/chat/session_creation_scope_test.dart
             test/features/permission_default_owner_test.dart test/features/issue26_permission_defaults_test.dart test/features/auto_default_repair_test.dart
@@ -213,13 +212,13 @@ jobs:
           single_mode_tests=(
             test/remote/ssh_link_test.dart test/remote/ssh_forward_deadline_test.dart test/remote/ssh_cancellation_test.dart test/remote/gateway_road_test.dart
             test/remote/session_backup_store_test.dart test/remote/session_backup_page_test.dart
-            test/settings/voice_settings_test.dart test/settings/native_voice_settings_test.dart test/settings/about_page_test.dart
+            test/settings/voice_settings_test.dart test/settings/voice_settings_platform_test.dart test/settings/about_page_test.dart
             test/settings/third_party_licenses_test.dart
-            test/features/native_feature_pages_test.dart test/features/native_schedule_detail_test.dart test/features/native_schedule_list_test.dart
-            test/features/native_schedule_choice_test.dart test/features/native_schedule_zone_test.dart test/chat/header_schedule_format_test.dart
-            test/agents/agent_disable_test.dart test/agents/agent_known_state_test.dart test/agents/native_team_test.dart test/agents/team_page_test.dart test/agents/agent_permissions_state_test.dart
+            test/features/schedule_detail_platform_test.dart test/features/schedule_list_platform_test.dart
+            test/chat/header_schedule_format_test.dart
+            test/agents/agent_disable_test.dart test/agents/agent_known_state_test.dart test/agents/team_page_test.dart test/agents/agent_permissions_state_test.dart
             test/agents/pi_channel_models_test.dart test/agents/pi_new_chat_models_test.dart test/agents/agent_model_reopen_test.dart
-            test/agents/native_agent_history_sheet_test.dart test/agents/native_agent_handoff_test.dart
+            test/agents/agent_history_sheet_test.dart test/agents/agent_handoff_test.dart
             test/agents/agent_effort_layout_test.dart
             test/remote/agent_settings_default_model_test.dart test/remote/channel_models_refresh_test.dart
             test/remote/agent_inventory_page_test.dart test/remote/agent_instruction_owner_test.dart
@@ -233,27 +232,26 @@ jobs:
             test/agents/agent_uninstall_test.dart test/remote/pi_reasoning_test.dart \
             test/chat/agent_item_filter_test.dart \
             test/chat/native_reply_parser_test.dart \
-            test/chat/native_panel_payload_test.dart \
             test/chat/horizontal_drag_region_test.dart \
             test/chat/chat_rows_cache_test.dart test/chat/turn_settle_test.dart test/chat/process_geometry_test.dart \
             test/chat/native_draft_replay_test.dart test/chat/native_draft_bridge_test.dart test/chat/native_live_draft_test.dart test/chat/live_draft_probe_test.dart \
             test/performance/performance_state_test.dart \
             test/performance/performance_ui_test.dart test/performance/refresh_rate_test.dart \
-            test/settings/direct_engine_settings_test.dart test/settings/native_engine_panel_test.dart \
-            test/settings/chat_text_size_test.dart test/settings/native_chat_text_size_test.dart test/settings/font_priority_test.dart \
-            test/settings/font_settings_test.dart test/settings/native_font_picker_test.dart test/state/settings_write_order_test.dart \
-            test/state/ui_mode_state_test.dart test/settings/native_ui_mode_test.dart test/drawer/root_web_switch_test.dart \
-            test/state/table_tint_test.dart test/settings/native_table_tint_test.dart \
-            test/settings/quick_panel_settings_test.dart test/settings/native_quick_panel_items_test.dart \
-            test/modes/mode_switch_test.dart test/modes/native_startup_mode_test.dart test/settings/native_settings_page_test.dart test/settings/native_settings_hub_test.dart \
+            test/settings/direct_engine_settings_test.dart test/settings/engine_panel_platform_test.dart \
+            test/settings/chat_text_size_test.dart test/settings/font_priority_test.dart \
+            test/settings/font_settings_test.dart test/state/settings_write_order_test.dart \
+            test/state/ui_mode_state_test.dart test/settings/ui_mode_platform_test.dart test/drawer/root_web_switch_test.dart \
+            test/state/table_tint_test.dart test/settings/table_tint_platform_test.dart \
+            test/settings/quick_panel_settings_test.dart \
+            test/modes/mode_switch_test.dart test/modes/native_startup_mode_test.dart test/settings/settings_page_platform_test.dart \
             test/modes/slim_mode_test.dart test/modes/native_slim_mode_test.dart test/settings/search/settings_search_test.dart test/state/android_features_test.dart \
-            test/settings/native_privacy_page_test.dart test/settings/native_background_guide_test.dart \
-            test/settings/native_media_settings_test.dart test/settings/native_media_service_test.dart \
+            test/settings/privacy_page_platform_test.dart test/settings/background_guide_platform_test.dart \
+            test/settings/media_settings_platform_test.dart test/settings/media_service_platform_test.dart \
             test/engine_settings/engine_settings_pages_test.dart \
-            test/settings/native_notifications_test.dart test/settings/notification_settings_harmony_test.dart test/notify/live_resume_test.dart \
+            test/settings/notifications_platform_test.dart test/settings/notification_settings_harmony_test.dart test/notify/live_resume_test.dart \
             test/settings/settings_hub_geometry_test.dart test/plugin_config/plugin_config_page_test.dart \
             test/l10n/language_switch_test.dart \
-            test/settings/native_card_theme_test.dart test/agents/agent_effort_picker_test.dart test/agents/session_model_picker_test.dart \
+            test/agents/agent_effort_picker_test.dart test/agents/session_model_picker_test.dart \
             test/agents/probe_session_server_test.dart \
             test/engine_settings/new_chat_defaults_test.dart \
             test/themes/controls_theme_test.dart test/common/search_capsule_geometry_test.dart test/drawer/drawer_geometry_test.dart \
@@ -263,7 +261,7 @@ jobs:
             test/hive/hive_theme_test.dart test/hive/room_theme_test.dart test/hive/hive_recipient_test.dart \
             test/chat/dock/dock_stack_test.dart test/chat/dock/dock_geometry_test.dart \
             test/hive/hive_model_entry_test.dart \
-            test/engine/native_log_view_test.dart \
+            test/engine/log_selection_test.dart \
             test/phone/phone_state_test.dart test/phone/phone_channel_test.dart \
             test/chat/native_output_page_test.dart test/chat/long_output_test.dart \
             test/chat/agent_lock_resume_test.dart test/agents/codex_context_test.dart \
