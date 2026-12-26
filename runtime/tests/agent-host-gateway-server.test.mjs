@@ -162,6 +162,9 @@ test('Same-protocol Fast Path passthrough preserves headers, maps modelSlots, an
         'content-type': 'application/json',
         'x-api-key': ep.token,
         cookie: 'session=do-not-forward',
+        'x-auth-token': 'local-only',
+        'x-forwarded-for': '127.0.0.1',
+        'x-stainless-lang': 'js',
         'user-agent': 'claude-code/1.2.3',
         originator: 'claude-code',
         'x-client-request-id': 'req-123',
@@ -185,6 +188,9 @@ test('Same-protocol Fast Path passthrough preserves headers, maps modelSlots, an
     assert.equal(seen[0].headers.authorization, 'Bearer sk-ant-upstream-key');
     assert.equal(seen[0].headers['x-api-key'], undefined);
     assert.equal(seen[0].headers.cookie, undefined);
+    assert.equal(seen[0].headers['x-auth-token'], undefined);
+    assert.equal(seen[0].headers['x-forwarded-for'], undefined);
+    assert.equal(seen[0].headers['x-stainless-lang'], 'js');
     assert.equal(seen[0].headers['user-agent'], 'claude-code/1.2.3');
     assert.equal(seen[0].headers.originator, 'claude-code');
     assert.equal(seen[0].headers['x-client-request-id'], 'req-123');

@@ -51,9 +51,14 @@ const HOP_BY_HOP_HEADERS = new Set([
   'te', 'trailer', 'transfer-encoding', 'upgrade', 'host', 'content-length',
   'accept-encoding',
 ]);
-const INBOUND_EXCLUDED_HEADERS = new Set([
-  ...HOP_BY_HOP_HEADERS,
-  'authorization', 'cookie', 'x-api-key', 'x-goog-api-key',
+// Upstreams receive CLI identity and SDK metadata, never arbitrary loopback headers.
+// In particular, custom authorization, proxy and browser headers belong to the local hop.
+const CLI_METADATA_HEADERS = new Set([
+  'user-agent', 'originator', 'x-client-request-id', 'x-request-id',
+  'x-codex-beta-features', 'openai-beta', 'anthropic-version', 'anthropic-beta',
+  'x-goog-api-client', 'x-stainless-lang', 'x-stainless-package-version',
+  'x-stainless-os', 'x-stainless-arch', 'x-stainless-runtime',
+  'x-stainless-runtime-version', 'x-stainless-retry-count', 'x-stainless-timeout',
 ]);
 
 const RETRYABLE_STATUSES = new Set([401, 403, 408, 429, 500, 502, 503, 504, 529]);
@@ -292,7 +297,7 @@ function buildUpstreamHeaders(protocol, token, channel, inboundHeaders, translat
   for (const [key, value] of Object.entries(inboundHeaders ?? {})) {
     if (typeof value !== 'string') continue;
     const lower = key.toLowerCase();
-    if (INBOUND_EXCLUDED_HEADERS.has(lower)) continue;
+    if (!CLI_METADATA_HEADERS.has(lower)) continue;
     if (translated && protocol !== 'anthropic' && (lower === 'anthropic-beta' || lower === 'anthropic-version')) continue;
     headers[lower] = value;
   }
