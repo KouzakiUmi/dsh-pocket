@@ -35,6 +35,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/agent_settings_state.dart';
 import '../../state/hosts_state.dart';
@@ -56,6 +57,8 @@ import '../theme/theme.dart';
 import 'agent_api_keys_page.dart';
 import 'agent_sign_in_page.dart' show AgentCodePill, AgentRowSpinner;
 import 'model_channels_page.dart';
+import 'native_agent_providers_page.dart';
+import 'native_agent_provider_login_page.dart';
 
 /// An agent whose sign-in is a list of services rather than one account.
 bool agentSignsInPerService(String backend) => backend == 'acp:pi';
@@ -83,7 +86,8 @@ String agentProviderHow(L10n l10n, AgentAuthProvider provider) => switch ((provi
   _ => l10n.agentProvidersViaHost,
 };
 
-class AgentProvidersPage extends ConsumerStatefulWidget {
+/// Android mirrors the page natively; other platforms keep the Flutter page.
+class AgentProvidersPage extends ConsumerWidget {
   const AgentProvidersPage({super.key, required this.backendId, this.choose = false});
 
   final String backendId;
@@ -93,10 +97,25 @@ class AgentProvidersPage extends ConsumerStatefulWidget {
   final bool choose;
 
   @override
-  ConsumerState<AgentProvidersPage> createState() => _AgentProvidersPageState();
+  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
+      ? NativeAgentProvidersPage(backendId: backendId, choose: choose)
+      : _FlutterAgentProvidersPage(backendId: backendId, choose: choose);
 }
 
-class _AgentProvidersPageState extends ConsumerState<AgentProvidersPage> {
+class _FlutterAgentProvidersPage extends ConsumerStatefulWidget {
+  const _FlutterAgentProvidersPage({super.key, required this.backendId, this.choose = false});
+
+  final String backendId;
+
+  /// Opened to start using the agent: once a service is connected it becomes
+  /// the chat's agent and the page closes.
+  final bool choose;
+
+  @override
+  ConsumerState<_FlutterAgentProvidersPage> createState() => _FlutterAgentProvidersPageState();
+}
+
+class _FlutterAgentProvidersPageState extends ConsumerState<_FlutterAgentProvidersPage> {
   AgentChannel? _channel;
   late final AgentHostDefaultsController _defaults;
   DshClient? _client;
@@ -352,12 +371,18 @@ class _AgentProvidersPageState extends ConsumerState<AgentProvidersPage> {
   }
 }
 
+/// One service's sign-in: a native settings page on Android, the complete
+/// Flutter flow on every other platform. The route keeps its `bool` result.
 Route<bool> agentProviderLoginRoute({
   required String backendId,
   required AgentAuthProvider provider,
   required String type,
 }) => MaterialPageRoute<bool>(
-  builder: (_) => _ProviderLoginPage(backendId: backendId, provider: provider, type: type),
+  builder: (_) => Consumer(
+    builder: (_, ref, _) => ref.watch(operatingSystemProvider) == 'android'
+        ? NativeAgentProviderLoginPage(backendId: backendId, provider: provider, type: type)
+        : _ProviderLoginPage(backendId: backendId, provider: provider, type: type),
+  ),
 );
 
 /// One service's sign-in, as the Host runs it: its page to open, the code to

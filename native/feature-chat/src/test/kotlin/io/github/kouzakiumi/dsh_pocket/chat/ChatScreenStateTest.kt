@@ -6,7 +6,6 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatConnecting
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatReconnecting
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonWaitingApproval
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatSynchronizing
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateEngineAuthFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateEngineDisconnected
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateQuestionPending
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PendingHostRequest
@@ -129,7 +128,8 @@ class ChatScreenStateTest {
         )
         assertEquals(en.stateEngineDisconnected, disconnected?.message)
         assertEquals(ChatBannerTone.Warning, disconnected?.tone)
-        assertEquals(ChatBannerAction.Reconnect, disconnected?.action)
+        assertTrue(disconnected?.showRetry == true)
+        assertTrue(disconnected?.useReconnect == true)
 
         val failed = chatScreenBanner(
             ChatScreenState(connection = ChatConnectionState.Disconnected, statusError = "Send failed"),
@@ -137,23 +137,9 @@ class ChatScreenStateTest {
         )
         assertEquals("Send failed", failed?.message)
         assertEquals(ChatBannerTone.Error, failed?.tone)
-        assertEquals(ChatBannerAction.Retry, failed?.action)
+        assertTrue(failed?.showRetry == true)
+        assertFalse(failed?.useReconnect == true)
         assertTrue(failed?.dismissible == true)
-    }
-
-    @Test
-    fun signInRequiredOverridesAnOldFailureAndDisablesWrites() {
-        val state = ChatScreenState(
-            connection = ChatConnectionState.SignInRequired,
-            statusError = "Old send failed",
-        )
-        val banner = checkNotNull(chatScreenBanner(state, en))
-        assertEquals(en.stateEngineAuthFailed, banner.message)
-        assertEquals(ChatBannerTone.Error, banner.tone)
-        assertEquals(ChatBannerAction.SignIn, banner.action)
-        assertFalse(banner.dismissible)
-        assertFalse(state.canRespondRequests)
-        assertNull(chatDraftSubmission(state, "draft", null))
     }
 
     @Test

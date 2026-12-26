@@ -5,7 +5,6 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshProtocolException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
-import kotlin.time.Duration
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -146,7 +145,6 @@ data class PluginBundle(
     val readOnlyReason: String? = null,
     val error: PluginManagerError? = null,
     val rows: List<PluginBundleRow> = emptyList(),
-    val installTargetSpec: String? = null,
 ) {
     fun title(locale: String = "en"): String = meta?.title?.resolve(locale) ?: name
     fun summary(locale: String = "en"): String? = meta?.description?.resolve(locale) ?: description
@@ -168,7 +166,6 @@ data class PluginBundle(
                 removable = map.bool("removable") == true,
                 readOnlyReason = map.str("readOnlyReason"),
                 error = PluginManagerError.fromJson(map["error"]),
-                installTargetSpec = map.obj("installTarget")?.str("spec"),
                 rows = map.arr("rows")?.map(PluginBundleRow::fromJson) ?: emptyList(),
             )
         }
@@ -224,7 +221,6 @@ data class PluginOperationResult(
     val target: String = "",
     val enabled: Boolean? = null,
     val error: PluginManagerError? = null,
-    val pendingBuilds: List<String> = emptyList(),
 ) {
     val succeeded: Boolean
         get() = application == PluginApplication.Applied ||
@@ -241,7 +237,6 @@ data class PluginOperationResult(
                 changed = map.bool("changed") == true,
                 application = PluginApplication.parse(map.str("application")),
                 restartReason = map.str("restartReason"),
-                pendingBuilds = map.strList("pendingBuilds"),
                 target = map.str("target") ?: "",
                 enabled = map.bool("enabled"),
                 error = PluginManagerError.fromJson(map["error"]),
@@ -521,7 +516,6 @@ internal interface PluginSettingsGateway {
  */
 internal class CarrierPluginSettingsGateway(
     private val carrier: DshCarrier,
-    private val current: () -> Boolean = { true },
 ) : PluginSettingsGateway {
     override fun capabilities(): PluginHostCapabilities = PluginHostCapabilities(
         canListBundles = carrier.allowsEndpoint(EP_LIST_BUNDLES),
@@ -535,12 +529,7 @@ internal class CarrierPluginSettingsGateway(
 
     override suspend fun listBundles(): List<PluginBundle> {
         val result = call(EP_LIST_BUNDLES, JsonObject(emptyMap()))
-        val rows = result as? JsonArray ?: throw DshProtocolException("Invalid plugin inventory")
-        return rows.map(PluginBundle::fromJson).also { bundles ->
-            if (bundles.any { it.name.isBlank() } || bundles.distinctBy { it.name }.size != bundles.size) {
-                throw DshProtocolException("Invalid plugin inventory")
-            }
-        }
+        return (result as? JsonArray)?.map(PluginBundle::fromJson) ?: emptyList()
     }
 
     override suspend fun listPlugins(): List<PluginEntry> {
@@ -612,22 +601,13 @@ internal class CarrierPluginSettingsGateway(
             ?: throw DshProtocolException("$EP_CONFIG_WRITE returned an invalid entry")
     }
 
-    fun canInstall() = current() && carrier.allowsEndpoint(EP_LIST_BUNDLES) &&
-        carrier.allowsEndpoint(EP_INSTALL) && carrier.allowsEndpoint(EP_REMOVE)
-
-    fun canCancel() = carrier.allowsEndpoint("pluginManager/cancelInstall")
-
-    suspend fun call(endpoint: String, args: JsonObject, timeout: Duration? = null): JsonElement? {
-        check(current() && carrier.allowsEndpoint(endpoint))
-        return when (val res = carrier.call(endpoint, args, timeout)) {
-            is DshRpcResult.Ok -> res.value.also { check(current()) }
+    private suspend fun call(endpoint: String, args: JsonObject): JsonElement? =
+        when (val res = carrier.call(endpoint, args)) {
+            is DshRpcResult.Ok -> res.value
             is DshRpcResult.Error -> throw res.error
         }
-    }
 
     companion object {
-        const val EP_INSTALL = "pluginManager/installBundle"
-        const val EP_REMOVE = "pluginManager/removeBundle"
         const val EP_LIST_BUNDLES = "pluginManager/listBundles"
         const val EP_LIST_PLUGINS = "pluginManager/listPlugins"
         const val EP_SET_BUNDLE_ENABLED = "pluginManager/setBundleEnabled"

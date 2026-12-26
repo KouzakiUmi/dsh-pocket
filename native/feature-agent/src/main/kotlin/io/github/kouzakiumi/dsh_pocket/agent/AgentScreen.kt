@@ -31,10 +31,8 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -52,11 +50,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.github.kouzakiumi.dsh_pocket.chat.ChatAttachmentSheet
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposer
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerLabels
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerStatus
-import io.github.kouzakiumi.dsh_pocket.chat.ChatSendModeSheet
 import io.github.kouzakiumi.dsh_pocket.chat.ChatTimeline
 import io.github.kouzakiumi.dsh_pocket.chat.buildChatTimelineLabels
 import io.github.kouzakiumi.dsh_pocket.chat.rememberChatImageInput
@@ -68,7 +64,6 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPermissionDecision
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentQuestionAnswer
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PromptImage
-import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
 
 /** Switches of the open session's model, effort and permission mode. */
 @Immutable
@@ -84,7 +79,6 @@ data class AgentControlActions(
 data class AgentScreenActions(
     /** No default: a route that forgets to wire it must not compile. */
     val controls: AgentControlActions,
-    val activity: AgentActivityController,
     val onBack: () -> Unit = {},
     val onRefresh: () -> Unit = {},
     val onNew: (backendId: String) -> Unit = {},
@@ -95,12 +89,10 @@ data class AgentScreenActions(
     val onLeaveChat: () -> Unit = {},
     val onReconnect: () -> Unit = {},
     val onSend: (String, List<PromptImage>) -> Unit = { _, _ -> },
-    val onSendMode: ((AgentWorkId, Boolean, String, List<PromptImage>) -> Unit)? = null,
     val onStop: () -> Unit = {},
     val onRespond: (String, AgentPermissionDecision, String?) -> Unit = { _, _, _ -> },
     val onAnswer: (String, List<AgentQuestionAnswer>?) -> Unit = { _, _ -> },
     val onDismissNotice: () -> Unit = {},
-    val loadImage: (suspend (ImageAttachment) -> ByteArray)? = null,
 )
 
 object AgentTags {
@@ -147,7 +139,7 @@ fun AgentScreen(state: AgentUiState, strings: L10n, actions: AgentScreenActions,
         }
         NoticeBar(state.notice, strings, actions.onDismissNotice)
         when {
-            chat != null -> key(chat.draftKey) { ChatPage(chat, strings, actions) }
+            chat != null -> key(chat.id) { ChatPage(chat, strings, actions) }
             history != null -> HistoryPage(history, strings, actions)
             else -> ListPage(state, strings, actions)
         }
@@ -190,7 +182,6 @@ private fun NoticeBar(notice: AgentNotice?, strings: L10n, onDismiss: () -> Unit
         AgentNotice.SubmitUnsure -> strings.agentSubmitUnsure
         AgentNotice.Busy -> strings.agentBackendBusy
         AgentNotice.ImagesTooLarge -> strings.agentImagesTooLarge
-        AgentNotice.SessionChanged -> strings.chatCommandHistoryChanged
         AgentNotice.ModelRefused -> strings.stateChatModelSwitchFailed
         is AgentNotice.ConfigUnconfirmed -> when {
             notice.backendId == "acp:pi" -> strings.piConfigUnconfirmed
@@ -333,48 +324,14 @@ private fun HistoryPage(history: AgentHistory, strings: L10n, actions: AgentScre
     }
 }
 
-private class AgentSendMenu(val turn: AgentWorkId, val text: String, val images: List<String>)
-
 @Composable
 private fun ChatPage(chat: AgentChat, strings: L10n, actions: AgentScreenActions) {
     val draft = rememberTextFieldState()
     var attachFailed by remember { mutableStateOf(false) }
-    val images = rememberChatImageInput("agent:${chat.draftKey}") { attachFailed = true }
+    val images = rememberChatImageInput("agent:${chat.id}") { attachFailed = true }
     var submitted by remember { mutableStateOf<String?>(null) }
     var submittedImages by remember { mutableStateOf(emptyList<String>()) }
     var accepted by remember { mutableIntStateOf(chat.acceptedCount) }
-
-    var menu by remember { mutableStateOf<AgentSendMenu?>(null) }
-    val turn = chat.sendModeOwner
-
-    fun send(choice: AgentSendMenu? = null, steer: Boolean = false) {
-        val text = draft.text.toString()
-        submitted = text
-        submittedImages = images.attachments.map { it.id }
-        if (choice == null) actions.onSend(text, images.images)
-        else actions.onSendMode?.invoke(choice.turn, steer, text, images.images)
-    }
-
-    menu?.let { choice ->
-        fun current() = choice.turn === turn && !images.busy && draft.text.toString() == choice.text &&
-            images.attachments.map { it.id } == choice.images
-        fun dismiss() { if (menu === choice) menu = null }
-        if (!current()) {
-            SideEffect { dismiss() }
-        } else {
-            DisposableEffect(choice) { onDispose { dismiss() } }
-            ChatSendModeSheet(
-                strings = strings,
-                onDismiss = ::dismiss,
-                onSelect = { steer ->
-                    if (menu === choice) {
-                        menu = null
-                        if (current()) send(choice, steer)
-                    }
-                },
-            )
-        }
-    }
 
     // Only what the Host accepted leaves the editor; edits made meanwhile stay.
     LaunchedEffect(chat.acceptedCount) {
@@ -391,14 +348,9 @@ private fun ChatPage(chat: AgentChat, strings: L10n, actions: AgentScreenActions
 
     Column(Modifier.fillMaxSize()) {
         ConnectionBanner(chat.connection, strings, actions.onReconnect)
-        AgentActivityBar(chat, strings, actions.activity, actions.loadImage)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             val labels = remember(strings) { buildChatTimelineLabels(strings) }
-            ChatTimeline(
-                chat.timeline.items, labels, Modifier.fillMaxSize(),
-                onTool = { openAgentTool(chat, it, actions.activity) },
-                loadImage = actions.loadImage,
-            )
+            ChatTimeline(chat.timeline.items, labels, Modifier.fillMaxSize())
         }
         Requests(chat, strings, actions)
         if (attachFailed) {
@@ -409,16 +361,14 @@ private fun ChatPage(chat: AgentChat, strings: L10n, actions: AgentScreenActions
         }
         AgentControlsBar(chat, strings, actions.controls)
         val takesImages = chat.capabilities.imageLimits != null
-        var picking by remember(takesImages) { mutableStateOf(false) }
-        if (picking) ChatAttachmentSheet(strings, images, includeFiles = false, onDismiss = { picking = false },
-            current = { picking && takesImages && !chat.sending && !chat.configuring })
         ChatComposer(
             draft = draft,
             labels = remember(strings) { ChatComposerLabels.from(strings) },
-            onSend = { send() },
-            onSendOptions = if (turn != null && actions.onSendMode != null && !images.busy) {
-                { menu = AgentSendMenu(turn, draft.text.toString(), images.attachments.map { it.id }) }
-            } else null,
+            onSend = {
+                submitted = draft.text.toString()
+                submittedImages = images.attachments.map { it.id }
+                actions.onSend(draft.text.toString(), images.images)
+            },
             onStop = actions.onStop,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
             status = ChatComposerStatus(
@@ -432,7 +382,7 @@ private fun ChatPage(chat: AgentChat, strings: L10n, actions: AgentScreenActions
             ),
             attachments = images.attachments,
             onRemoveAttachment = images::remove,
-            onPlus = if (takesImages) ({ picking = true }) else null,
+            onPlus = if (takesImages) images::pick else null,
             onReceiveImages = if (takesImages) images::receive else null,
         )
     }

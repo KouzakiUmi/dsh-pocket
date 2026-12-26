@@ -427,7 +427,7 @@ object LiveActivity {
         attach(context)
         val host = intent.getStringExtra("host")?.takeIf { it.isNotEmpty() } ?: return
         val sessionId = intent.getStringExtra("sessionId")?.takeIf { it.isNotEmpty() } ?: return
-        NotificationActions.emitLiveStop(host, sessionId)
+        NotifyPlugin.emitLiveStop(host, sessionId)
     }
 
     /** Handles an Approve / Decline button tap from the waiting live activity (BroadcastReceiver on main thread). */
@@ -450,7 +450,7 @@ object LiveActivity {
             if (pendingApprovalId == requestId) return
             pendingApprovalId = requestId
         }
-        val sent = NotificationActions.dispatchAction(
+        val sent = NotifyPlugin.dispatchAction(
             buildApprovalActionPayload(host, group, sessionId, requestId, decision),
         )
         if (!sent) {

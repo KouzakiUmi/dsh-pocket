@@ -21,7 +21,6 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.riskFullAccessAction
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOption
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionCapabilities
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -30,8 +29,6 @@ class AgentScreenTest {
     @get:Rule val compose = createComposeRule()
 
     private val strings = L10n.of(L10nLocale.Zh)
-    private val host = AgentTestHost()
-    @After fun closeHost() = host.close()
     private val events = mutableListOf<String>()
     private var state by mutableStateOf(AgentUiState())
 
@@ -43,7 +40,6 @@ class AgentScreenTest {
                     state,
                     strings,
                     AgentScreenActions(
-                        activity = host.controller.activity,
                         controls = AgentControlActions(
                             onRefresh = { events += "refresh" },
                             onModel = { events += "model:$it" },

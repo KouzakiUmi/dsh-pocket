@@ -18,6 +18,7 @@ import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'feature_kit.dart';
 import 'feature_widgets.dart';
+import 'native_feature_page.dart';
 import 'skill_use.dart';
 
 class SkillsPage extends ConsumerWidget {
@@ -32,6 +33,40 @@ class SkillsPage extends ConsumerWidget {
     final connected = ref.watch(activeConnectionProvider).value != null;
     final skills = ref.watch(skillsProvider(sessionId));
     final list = skills.value;
+    if (ref.watch(nativeActionsProvider)) {
+      return nativeFeatureList<SkillInfo>(
+        ref,
+        title: l10n.featuresSkills,
+        subtitle: l10n.featuresSkillsCallHint,
+        source: skills,
+        sessionId: sessionId,
+        failure: l10n.featuresSkillsReadFailed,
+        retry: () => ref.invalidate(skillsProvider(sessionId)),
+        groups: (data, skills) => [
+          data.group('skills', '', [
+            if (skills.isEmpty) data.info('empty', l10n.featuresSkillsEmpty, l10n.featuresSkillsEmptyHint),
+            for (final (i, skill) in skills.indexed)
+              data.entry(
+                'skill-$i',
+                '/${skill.name}',
+                AppIcons.skill,
+                () {
+                  final owner = ref.read(activeConnectionProvider).value?.client;
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => NativeSkillDetails(skill: skill, sessionId: sessionId, owner: owner),
+                    ),
+                  );
+                },
+                detail: [
+                  if (!skill.modelInvocable) l10n.featuresSkillManual,
+                  if (skill.description.isNotEmpty) skill.description,
+                ].join(' · '),
+              ),
+          ], footer: skills.isEmpty ? null : l10n.featuresSkillsSourceHint),
+        ],
+      );
+    }
     return AppPage.list(
       title: l10n.featuresSkills,
       subtitle: Text(l10n.featuresSkillsCallHint),

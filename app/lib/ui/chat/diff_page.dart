@@ -9,9 +9,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart' show operatingSystemProvider;
 import '../common/side_insets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
@@ -21,6 +23,8 @@ import 'turn_summary.dart';
 import 'widgets/change_card.dart';
 import '../common/brief_notice.dart';
 
+part 'native_diff.dart';
+
 /// 换行开关在一次运行内记住(上次怎么看,下次还怎么看)。默认换行:
 /// 手机上横向滚动的代码会吃掉"左右滑切文件"的手势,不换行时切文件靠
 /// 顶上的胶囊。
@@ -28,7 +32,7 @@ bool _wrapPreference = true;
 
 /// 一组文件的改动:顶上一排文件胶囊,左右滑切换文件;每个文件是带行号的
 /// 统一 diff。右上角:换行开关、复制补丁。
-class ChangeDiffPage extends StatefulWidget {
+class ChangeDiffPage extends ConsumerStatefulWidget {
   const ChangeDiffPage({super.key, required this.files, this.initialIndex = 0, this.title});
 
   final List<FileChange> files;
@@ -40,16 +44,36 @@ class ChangeDiffPage extends StatefulWidget {
   );
 
   @override
-  State<ChangeDiffPage> createState() => _ChangeDiffPageState();
+  ConsumerState<ChangeDiffPage> createState() => _ChangeDiffPageState();
 }
 
-class _ChangeDiffPageState extends State<ChangeDiffPage> {
+class _ChangeDiffPageState extends ConsumerState<ChangeDiffPage> {
   PageController? _controller;
   PageController get _pages => _controller ??= PageController(initialPage: _index);
   late int _index = widget.initialIndex.clamp(0, widget.files.length - 1);
   bool _wrap = _wrapPreference;
   final _chipKeys = <int, GlobalKey>{};
   bool _selecting = false;
+
+  Future<void> _nativeAction(String action, int index, bool wrap) async {
+    if (!mounted) return;
+    if (index < 0 || index >= widget.files.length) return;
+    if (action == 'state') {
+      if (index != _index) Feel.tick();
+      _index = index;
+      _wrap = _wrapPreference = wrap;
+      return;
+    }
+    if (index != _index || ModalRoute.of(context)?.isCurrent == false) return;
+    switch (action) {
+      case 'back':
+        await Navigator.of(context).maybePop();
+      case 'copyPatch':
+        if (widget.files[index].hasCompletePatch) await _copyPatch();
+      case 'copyPath':
+        await copyPath(context, widget.files[index].path);
+    }
+  }
 
   @override
   void dispose() {
@@ -110,6 +134,30 @@ class _ChangeDiffPageState extends State<ChangeDiffPage> {
       return Scaffold(
         appBar: AppBar(),
         body: Center(child: Text(l10n.activityDiffEmpty)),
+      );
+    }
+    if (!kIsWeb && ref.watch(operatingSystemProvider) == 'android') {
+      return AnnotatedRegion<SystemUiOverlayStyle>(
+        value: dshSystemOverlay(theme.brightness),
+        child: Scaffold(
+          backgroundColor: theme.colorScheme.surface,
+          body: SideSafeArea(
+            child: SafeArea(
+              child: _NativeDiff(
+                key: ValueKey((files, widget.title, theme.colorScheme, l10n.localeName)),
+                files: files,
+                index: _index,
+                wrap: _wrap,
+                title: widget.title ?? l10n.activityDiffTitle,
+                summary: [
+                  l10n.activityDiffFileCount(files.length),
+                  if (files.every((f) => f.hasCompletePatch)) _counts(added, removed),
+                ].join(' · '),
+                onAction: _nativeAction,
+              ),
+            ),
+          ),
+        ),
       );
     }
 
@@ -313,43 +361,6 @@ class _FileChip extends StatelessWidget {
             ),
     );
   }
-}
-
-List<String> _fileFacts(FileChange file, L10n l10n) => [
-  if (file.operationWithoutHunks case final op? when file.hunks.isEmpty)
-    op.label
-  else if (file.created)
-    l10n.activityDiffNewFile
-  else if (file.edits > 1)
-    l10n.activityDiffEditCount(file.edits),
-  if (!file.created && file.hunks.isNotEmpty && !file.hunks.any((h) => h.numbered)) l10n.activityDiffUnknownLines,
-];
-
-// Historical codec replay uses the same row numbers and text as the Flutter pane.
-@visibleForTesting
-Iterable<List<List<Object?>>> diffRowBatches(FileChange file) sync* {
-  var batch = <List<Object?>>[];
-  var chars = 0;
-  for (final row in _rowsOf(file)) {
-    final (kind, text, oldNo, newNo) = switch (row) {
-      _HunkRow(:final text) => ('hunk', text, null, null),
-      _LineRow(:final kind, :final text, :final oldNo, :final newNo) => (kind.name, text, oldNo, newNo),
-    };
-    var start = 0;
-    do {
-      var end = math.min(start + 16000, text.length);
-      if (end < text.length && (text.codeUnitAt(end - 1) & 0xfc00) == 0xd800) end--;
-      if (batch.length == 512 || chars + end - start > 64000) {
-        yield batch;
-        batch = [];
-        chars = 0;
-      }
-      batch.add([kind, text.substring(start, end), start == 0 ? oldNo : null, start == 0 ? newNo : null]);
-      chars += end - start;
-      start = end;
-    } while (start < text.length);
-  }
-  if (batch.isNotEmpty) yield batch;
 }
 
 /// 一行要画的东西:hunk 标题,或一行 diff(带旧 / 新行号)。

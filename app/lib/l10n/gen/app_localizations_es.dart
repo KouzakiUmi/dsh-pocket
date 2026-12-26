@@ -25680,14 +25680,6 @@ class L10nEs extends L10n {
   String get shellChatsLoadFailed => 'No se pudieron cargar los chats';
 
   @override
-  String get shellBackgroundStartFailed =>
-      'No se pudo iniciar el servicio en segundo plano. Mantén la app abierta para conservar la conexión.';
-
-  @override
-  String get shellBackgroundTransportRetry =>
-      'Con la app en segundo plano, se reintentó una solicitud al modelo por un error de red.';
-
-  @override
   String shellSearchHostChats(String name) {
     return 'Buscar chats en \"$name\"';
   }

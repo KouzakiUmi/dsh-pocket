@@ -107,8 +107,6 @@ data class AgentLiveSession(
     val clients: Int? = null,
     val viaGateway: Boolean? = null,
     val activeChannel: JsonObject? = null,
-    /** Distinguishes successive processes even while idle, with no active turn. */
-    val instanceId: String? = null,
 ) {
     companion object {
         fun fromJson(json: JsonElement?): AgentLiveSession {
@@ -130,7 +128,6 @@ data class AgentLiveSession(
                 clients = map.agentInt("clients"),
                 viaGateway = map.agentBoolean("viaGateway"),
                 activeChannel = map["activeChannel"].agentObject(),
-                instanceId = instance,
             )
         }
     }
@@ -356,8 +353,7 @@ data class AgentContextUsage(
                 AgentTokenItem(it.agentString(nameKey).orEmpty(), it.agentLong("tokens") ?: 0, it.agentString("server"))
             }
             return AgentContextUsage(
-                used = map.agentLong("used")?.takeIf { it >= 0 }
-                    ?: throw DshProtocolException("agent-backends: invalid context usage"),
+                used = map.agentLong("used") ?: 0,
                 max = map.agentLong("max"),
                 categories = items("categories"),
                 sections = items("sections"),
@@ -413,7 +409,6 @@ data class AgentSubagentPage(
     companion object {
         fun fromJson(json: JsonElement?): AgentSubagentPage {
             val map = json.agentObjectOrEmpty()
-            if (map["events"] !is JsonArray) throw DshProtocolException("agent-backends: history without events")
             return AgentSubagentPage(
                 events = map.agentObjects("events"),
                 parentAgentId = map.agentString("parentAgentId"),

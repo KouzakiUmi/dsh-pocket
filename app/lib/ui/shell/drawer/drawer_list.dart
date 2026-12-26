@@ -15,12 +15,16 @@ import '../../../state/session_created_state.dart';
 import '../../../state/sessions_state.dart';
 import '../../common/empty_view.dart';
 import '../../common/fluid_bits.dart';
+import '../../common/native_action_panel.dart' show nativeActionsProvider;
 import '../../theme/app_icons.dart';
 import '../../theme/motion.dart';
 import '../sessions_drawer.dart' show sessionTitle;
 import 'drawer_actions.dart';
 import 'folder_header.dart';
+import 'native_drawer_list.dart';
 import 'session_tile.dart';
+
+export 'native_drawer_list.dart' show DrawerLeadingModel, NativeDrawerList;
 
 class DrawerConversationList extends ConsumerWidget {
   const DrawerConversationList({
@@ -29,6 +33,8 @@ class DrawerConversationList extends ConsumerWidget {
     required this.onLongPress,
     this.onNewChat,
     this.leading,
+    this.nativeLeading,
+    this.onLeadingTap,
     this.now,
     this.readOnly = false,
   });
@@ -44,6 +50,13 @@ class DrawerConversationList extends ConsumerWidget {
 
   /// Above everything when nothing is filtered or chosen (DS Bot's row).
   final Widget? leading;
+
+  /// Android display model for [leading] when it is one of the native rows
+  /// (DS Bot). Keeps a single native vertical list instead of nesting a widget.
+  final DrawerLeadingModel? nativeLeading;
+
+  /// Handles taps on the native leading row.
+  final VoidCallback? onLeadingTap;
 
   /// Clock override for the day groups (tests).
   final DateTime? now;
@@ -76,6 +89,27 @@ class DrawerConversationList extends ConsumerWidget {
       });
     }
     final selectionNotifier = ref.read(drawerSelectionProvider.notifier);
+
+    if (ref.watch(nativeActionsProvider)) {
+      final selection = ref.watch(drawerSelectionProvider);
+      return NativeDrawerList(
+        blocks: blocks,
+        filter: filter,
+        selecting: selecting,
+        selectedIds: selection ?? const {},
+        currentId: current,
+        currentGroup: currentGroup,
+        pending: readOnly ? const {} : pending,
+        unread: readOnly ? const {} : unread,
+        readOnly: readOnly,
+        rowGroupId: rowId,
+        onOpen: onOpen,
+        onLongPress: onLongPress,
+        onNewChat: onNewChat,
+        nativeLeading: nativeLeading,
+        onLeadingTap: onLeadingTap,
+      );
+    }
 
     Widget tile(SessionSummary s, {bool inFolder = false, bool pinned = false}) {
       final id = s.sessionId;

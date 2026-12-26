@@ -29,7 +29,8 @@ List<Override> phoneOverrides(PhoneTestRuntime runtime, {HostRef host = HostRef.
   hostsProvider.overrideWith(FixedHosts.new),
 ];
 
-/// Keep platform-dependent options stable across test runners.
+/// Pins a page whose Android build is native to its Flutter implementation
+/// (e.g. 不打扰模式; Android is covered by native_phone_dnd_test.dart).
 final flutterPhoneOs = <Override>[operatingSystemProvider.overrideWithValue('linux')];
 
 /// Tall surface by default so every section is on screen without scrolling.

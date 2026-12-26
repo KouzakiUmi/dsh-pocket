@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ArrayBlockingQueue
@@ -21,11 +22,11 @@ object DiagnosticsEvidence {
         Thread(it, "dsh-evidence").apply { isDaemon = true }
     }.apply { allowCoreThreadTimeOut(true) }
 
-    fun record(context: Context, kind: String, raw: Any?, complete: (String?, String?) -> Unit) {
+    fun record(context: Context, kind: String, raw: Any?, result: MethodChannel.Result) {
         val at = System.currentTimeMillis()
         val fields = (raw as? Map<*, *>)?.let { EvidenceStore.sanitize(kind, it, at) }
         if (fields == null) {
-            complete("invalid_evidence", "Invalid diagnostic fields")
+            result.error("invalid_evidence", "Invalid diagnostic fields", null)
             return
         }
         try {
@@ -38,13 +39,13 @@ object DiagnosticsEvidence {
                 }
                 if (outcome.isFailure) failed.add(kind)
                 main.post {
-                    if (outcome.isSuccess) complete(null, null)
-                    else complete("evidence_unavailable", "Evidence storage unavailable")
+                    if (outcome.isSuccess) result.success(null)
+                    else result.error("evidence_unavailable", "Evidence storage unavailable", null)
                 }
             }
         } catch (_: RejectedExecutionException) {
             failed.add(kind)
-            complete("evidence_unavailable", "Evidence queue full")
+            result.error("evidence_unavailable", "Evidence queue full", null)
         }
     }
 

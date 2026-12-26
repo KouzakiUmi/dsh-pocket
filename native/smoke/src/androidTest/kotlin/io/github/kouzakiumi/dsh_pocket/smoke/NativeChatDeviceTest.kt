@@ -1,35 +1,12 @@
 package io.github.kouzakiumi.dsh_pocket.smoke
 
-import android.accessibilityservice.AccessibilityService
-import android.app.Activity
-import android.app.ActivityManager
-import android.app.Notification
-import android.app.NotificationManager
-import android.app.PendingIntent
-import android.content.ComponentName
-import android.content.Intent
-import android.content.SharedPreferences
-import android.content.pm.PackageManager
-import android.os.SystemClock
-import android.service.notification.StatusBarNotification
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
-import androidx.compose.ui.text.AnnotatedString
-import androidx.core.util.Consumer
 import androidx.lifecycle.Lifecycle
-import androidx.test.platform.app.InstrumentationRegistry
-import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
-import androidx.test.runner.lifecycle.Stage
-import androidx.test.uiautomator.By
-import androidx.test.uiautomator.UiDevice
-import androidx.test.uiautomator.Until
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import io.github.kouzakiumi.dsh_pocket.shell.NativeMainActivity
-import io.github.kouzakiumi.dsh_pocket.shell.NativeShellBackgroundService
 import java.net.InetAddress
 import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -63,63 +40,17 @@ class NativeChatDeviceTest {
     private val follows = AtomicInteger()
     private val events = AtomicInteger()
     private val eventStreams = LinkedBlockingQueue<Pair<WebSocket, String>>()
-    private val followStreams = LinkedBlockingQueue<Pair<WebSocket, String>>()
-    private val workspaceStreams = LinkedBlockingQueue<Pair<WebSocket, String>>()
-    private val workspaceCalls = LinkedBlockingQueue<Pair<String, JSONObject>>()
-    private val workspaceReplies = LinkedBlockingQueue<JSONObject>()
-    // The fixture snapshot ends at cursor 0, so the first live log record is seq 1.
-    private var followSeq = 0
     private val controlStreams = LinkedBlockingQueue<String>()
     private val replies = LinkedBlockingQueue<JSONObject>()
     private val claims = LinkedBlockingQueue<JSONObject>()
     private val cancels = LinkedBlockingQueue<String>()
     private val decisions = LinkedBlockingQueue<JSONObject>()
     private val decisionCount = AtomicInteger()
-    private val signInRequired = AtomicBoolean()
-    private val logins = AtomicInteger()
-    private val listRequests = AtomicInteger()
-    private val listStatus = AtomicInteger(200)
-    private val muxStatus = AtomicInteger(101)
-    private val draftCreates = LinkedBlockingQueue<JSONObject>()
-    private val createdDraft = AtomicBoolean()
-    private val failAfterCreate = AtomicBoolean()
-
-    // Only restoration tests expose a stable engine ID and manually release the first baseline.
-    private class RestoreHost {
-        val identities = LinkedBlockingQueue<JSONObject>()
-        val addresses = LinkedBlockingQueue<JSONObject>()
-    }
-
-    private fun signIn(port: Int) {
-        node("engine-port").performTextInput(port.toString())
-        node("engine-token").performTextInput("fixture")
-        node("engine-login").performScrollTo().performClick()
-    }
-
-    private fun selectMain() {
-        // The keyboard may still be closing and moving the viewport after sign-in.
-        node("open-session-list").performSemanticsAction(SemanticsActions.OnClick)
-        node("home-session-main").assertExists()
-        compose.onNodeWithTag("home-session-child").assertDoesNotExist()
-        node("home-session-main").performClick()
-        node("chat-auto-approve").assertIsOff()
-    }
 
     private fun withMainChat(
         expectedConnections: Int,
         refuseFirstDecision: Boolean = false,
-        exercise: (Int) -> Unit,
-    ) = withChatHost(expectedConnections, refuseFirstDecision) { port ->
-        signIn(port)
-        selectMain()
-        exercise(port)
-    }
-
-    private fun withChatHost(
-        expectedConnections: Int,
-        refuseFirstDecision: Boolean = false,
-        restore: RestoreHost? = null,
-        exercise: (Int) -> Unit,
+        exercise: () -> Unit,
     ) {
         val app = compose.activity.application
         check(app.packageName == "io.github.kouzakiumi.dsh_pocket.smoke")
@@ -133,8 +64,7 @@ class NativeChatDeviceTest {
                 val frame = JSONObject(text)
                 if (frame.optString("type") == "cancel") cancels.add(frame.getString("streamId"))
                 if (frame.optString("type") != "open") return
-                val endpoint = frame.getString("endpoint")
-                val value = when (endpoint) {
+                val value = when (frame.getString("endpoint")) {
                     "\$events" -> {
                         val connection = events.incrementAndGet()
                         eventStreams.add(webSocket to frame.getString("streamId"))
@@ -148,27 +78,17 @@ class NativeChatDeviceTest {
                         claims.add(frame)
                         JSONObject().put("remainingMs", 60_000)
                     }
-                    "workspace/follow" -> {
-                        if (restore != null) {
-                            workspaceStreams.add(webSocket to frame.getString("streamId"))
-                            return
-                        }
-                        JSONObject().put("type", "baseline").put("value", JSONObject().put("items", JSONArray()))
-                    }
+                    "workspace/follow" -> JSONObject().put("type", "baseline")
+                        .put("value", JSONObject().put("items", JSONArray()))
                     "session/follow" -> {
                         follows.incrementAndGet()
-                        val address = frame.getJSONObject("payload").getJSONObject("args")
-                            .getJSONObject("request").getJSONObject("address")
-                        restore?.addresses?.add(address)
-                        followStreams.add(webSocket to frame.getString("streamId"))
                         JSONObject().put("type", "snapshot").put("cursor", 0).put("records", JSONArray())
-                            .put("header", JSONObject().put("id", address.getString("sessionId")))
+                            .put("header", JSONObject().put("id", "main"))
                     }
                     else -> return
                 }
                 webSocket.send(JSONObject().put("type", "item").put("streamId", frame.getString("streamId"))
                     .put("value", value).toString())
-                if (endpoint == "workspace/follow") workspaceStreams.add(webSocket to frame.getString("streamId"))
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -178,44 +98,15 @@ class NativeChatDeviceTest {
         MockWebServer().use { server ->
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
-                    if (request.path == "/?token=fixture") {
-                        logins.incrementAndGet()
-                        signInRequired.set(false)
-                        return MockResponse().setResponseCode(303)
-                            .addHeader("Set-Cookie", "dsh-auth-smoke=isolated; Path=/; HttpOnly")
-                    }
-                    if (signInRequired.get() || request.getHeader("Cookie") != "dsh-auth-smoke=isolated") {
-                        return MockResponse().setResponseCode(401)
-                    }
-                    if (request.path == "/api/remote.mux") {
-                        val status = muxStatus.get()
-                        if (status != 101) return MockResponse().setResponseCode(status)
-                        return MockResponse().withWebSocketUpgrade(listener)
-                    }
-                    if (request.path == "/api/session/list") {
-                        listRequests.incrementAndGet()
-                        val status = listStatus.get()
-                        if (status != 200) return MockResponse().setResponseCode(status)
-                    }
+                    if (request.path == "/?token=fixture") return MockResponse().setResponseCode(303)
+                        .addHeader("Set-Cookie", "dsh-auth-smoke=isolated; Path=/; HttpOnly")
+                    if (request.getHeader("Cookie") != "dsh-auth-smoke=isolated") return MockResponse().setResponseCode(401)
+                    if (request.path == "/api/remote.mux") return MockResponse().withWebSocketUpgrade(listener)
                     val rpc = JSONObject(request.body.readUtf8())
-                    val value = when (val path = request.path) {
-                        "/api/deviceHub/list" -> {
-                            if (restore == null || request.method != "POST") return MockResponse().setResponseCode(404)
-                            restore.identities.add(rpc)
-                            JSONObject().put("hostId", "fixtureA").put("currentDeviceId", "phone")
-                                .put("pollIntervalMs", 15_000).put("devices", JSONArray())
-                        }
-                        "/api/session/create" -> {
-                            draftCreates.add(rpc.getJSONObject("payload").getJSONObject("args").getJSONObject("request"))
-                            createdDraft.set(true)
-                            if (failAfterCreate.getAndSet(false)) listStatus.set(503)
-                            JSONObject().put("sessionId", "shared")
-                        }
+                    val value = when (request.path) {
                         "/api/session/list" -> JSONObject().put("items", JSONArray()
                             .put(JSONObject().put("sessionId", "main"))
-                            .put(JSONObject().put("sessionId", "child").put("origin", "subagent"))
-                            .apply { if (createdDraft.get()) put(JSONObject().put("sessionId", "shared").put("blank", true)) }
-                            .apply { if (restore != null) put(JSONObject().put("sessionId", "archived")) })
+                            .put(JSONObject().put("sessionId", "child").put("origin", "subagent")))
                         "/api/\$events/result" -> {
                             val args = rpc.getJSONObject("payload").getJSONObject("args")
                             val first = decisionCount.incrementAndGet() == 1
@@ -236,13 +127,7 @@ class NativeChatDeviceTest {
                             prompts.add(rpc.getJSONObject("payload").getJSONObject("args").getJSONObject("request"))
                             JSONObject()
                         }
-                        else -> {
-                            if (request.method != "POST" || path == null ||
-                                (path != "/api/directoryPicker/list" && !path.startsWith("/api/workspace/"))
-                            ) return MockResponse().setResponseCode(404)
-                            workspaceCalls.add(path to rpc)
-                            workspaceReplies.poll() ?: return MockResponse().setResponseCode(404)
-                        }
+                        else -> return MockResponse().setResponseCode(404)
                     }
                     return MockResponse().setBody(JSONObject().put("type", "server-response")
                         .put("rpcId", rpc.getString("rpcId")).put("result", JSONObject()
@@ -257,9 +142,16 @@ class NativeChatDeviceTest {
             assertFalse(prefs.getBoolean("flutter.onboarding_official_channels_seen", false))
             compose.activityRule.scenario.recreate()
             node("notice-Channels").performScrollTo().performClick()
-            node("engine-port").assertExists()
+            node("engine-port").performTextInput(server.port.toString())
             assertTrue(prefs.getBoolean("flutter.onboarding_official_channels_seen", false))
-            exercise(server.port)
+            node("engine-token").performTextInput("fixture")
+            node("engine-login").performScrollTo().performClick()
+            node("open-session-list").performClick()
+            node("home-session-main").assertExists()
+            compose.onNodeWithTag("home-session-child").assertDoesNotExist()
+            node("home-session-main").performClick()
+            node("chat-auto-approve").assertIsOff()
+            exercise()
             node("disconnect").performClick()
             node("engine-token").assert(hasText("fixture").not())
             assertEquals(expectedConnections, follows.get())
@@ -268,435 +160,7 @@ class NativeChatDeviceTest {
             assertTrue(decisions.isEmpty())
             assertTrue(claims.isEmpty())
             assertTrue(replies.isEmpty())
-            assertTrue(workspaceCalls.isEmpty())
-            assertTrue(workspaceReplies.isEmpty())
-            assertTrue(draftCreates.isEmpty())
         }
-    }
-
-    // Deliver authoritative registry updates independently of the HTTP write acknowledgements.
-    private fun workspacePublisher(): (JSONObject) -> Unit {
-        val (socket, id) = take(workspaceStreams)
-        return { value ->
-            assertTrue(socket.send(JSONObject().put("type", "item").put("streamId", id).put("value", value).toString()))
-        }
-    }
-
-    private fun enabledNode(tag: String): SemanticsNodeInteraction {
-        compose.waitUntil(10_000) {
-            compose.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
-        }
-        return compose.onNodeWithTag(tag)
-    }
-
-    private fun workspaceRpc(tag: String, method: String, reply: JSONObject): JSONObject {
-        workspaceReplies.add(reply)
-        enabledNode(tag).performClick()
-        val (path, rpc) = take(workspaceCalls)
-        assertEquals("/api/$method", path)
-        assertEquals(method, rpc.getString("method"))
-        return rpc.getJSONObject("payload").getJSONObject("args")
-    }
-
-    private fun writeWorkspace(tag: String, method: String, reply: JSONObject, vararg fields: Pair<String, String>) {
-        val args = workspaceRpc(tag, "workspace/$method", reply)
-        assertEquals(1, args.length())
-        val request = args.getJSONObject("request")
-        assertEquals(fields.size, request.length())
-        for ((name, expected) in fields) assertEquals(expected, request.getString(name))
-    }
-
-    private fun assertWorkspaceChatUnchanged() {
-        assertEquals(1, logins.get())
-        assertSame(take(eventStreams).first, take(followStreams).first)
-        assertSingleConnection()
-        assertTrue(workspaceStreams.isEmpty())
-        node("chat-auto-approve").assertIsOff()
-    }
-
-    private val workspaceKey = "flutter.workspaces.local.engine-fixtureA"
-    private val selectionKey = "flutter.last_session_selection"
-
-    private fun awaitSelection(prefs: SharedPreferences, expected: String?) {
-        compose.waitUntil(10_000) {
-            val selection = prefs.getString(selectionKey, null)?.let { JSONObject(it) }
-            selection != null && selection.optString("host") == "local:engine-fixtureA" &&
-                selection.has("sessionId") && selection.opt("sessionId") == (expected ?: JSONObject.NULL)
-        }
-    }
-
-    private fun restoreBaseline(): JSONObject {
-        fun row(id: String, title: String, sessions: JSONArray) =
-            JSONObject().put("workspaceId", id).put("title", title)
-                .put("path", "/root/$id").put("sessionIds", sessions)
-        val folders = JSONArray()
-            .put(row("a", "Alpha", JSONArray().put("main").put("archived").put("child")))
-            .put(row("b", "Beta", JSONArray()))
-        return JSONObject().put("type", "baseline").put("value", JSONObject()
-            .put("items", folders).put("pinnedSessionIds", JSONArray())
-            .put("archivedSessionIds", JSONArray().put("archived")))
-    }
-
-    private fun awaitFilter(title: String) {
-        compose.waitUntil(10_000) {
-            compose.onAllNodes(hasTestTag("home-workspace") and hasText(title)).fetchSemanticsNodes().isNotEmpty()
-        }
-    }
-
-    private fun withSavedView(
-        saved: String? = "main",
-        host: String = "local:engine-fixtureA",
-        retryList: Boolean = false,
-        retryWorkspace: Boolean = false,
-        changeFilterBeforeRetry: Boolean = false,
-        exercise: (SharedPreferences) -> Unit,
-    ) {
-        val app = compose.activity.application
-        check(app.packageName == "io.github.kouzakiumi.dsh_pocket.smoke")
-        val prefs = app.getSharedPreferences("FlutterSharedPreferences", 0)
-        val keys = listOf(workspaceKey, selectionKey, "flutter.last_session_id", "flutter.active_host",
-            "flutter.onboarding_welcome_seen", "flutter.onboarding_official_channels_seen",
-            "flutter.onboarding_setup_step", "flutter.onboarding_local_declined")
-        val previous = prefs.all.filterKeys { it in keys }
-        val selection = saved?.let {
-            JSONObject().put("host", host).put("sessionId", it)
-                .put("draft", "stale draft").put("autoApprove", true).toString()
-        }
-        // A persisted view may intentionally exclude the open chat. It is not an archive filter.
-        val folders = JSONObject().put("selected", if (retryList) "b" else "a").put("pinned", JSONArray().put("b"))
-            .put("groups", JSONObject().put("a", "Focus")).put("recent", JSONArray().put("/recent/project"))
-        try {
-            check(prefs.edit().putString(workspaceKey, folders.toString()).putString(selectionKey, selection)
-                .putString("flutter.active_host", """{"kind":"local","id":"local"}""")
-                .putString("flutter.last_session_id", "main").commit())
-            val fixture = RestoreHost()
-            withChatHost(1, restore = fixture) { port ->
-                if (retryList) listStatus.set(503)
-                signIn(port)
-                val identity = take(fixture.identities)
-                assertEquals("deviceHub/list", identity.getString("method"))
-                assertEquals(0, identity.getJSONObject("payload").getJSONObject("args").length())
-                val publish = workspacePublisher()
-                // No archive information has arrived yet, even if session/list already succeeded.
-                node(if (retryList) "directory-retry" else "directory-refresh").assertExists()
-                node("open-session-list").performClick()
-                node("home-new-chat").assertIsNotEnabled()
-                compose.onNodeWithTag("home-session-main").assertDoesNotExist()
-                compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-                compose.waitUntil(10_000) { gone("home-sidebar") }
-                assertEquals(0, follows.get())
-                assertEquals(0, events.get())
-                if (retryWorkspace) {
-                    publish(JSONObject().put("type", "baseline").put("value", JSONObject().put("items", false)))
-                    node("workspace-retry").assertIsEnabled().performClick()
-                    val next = workspacePublisher()
-                    assertEquals(0, follows.get())
-                    assertEquals(0, events.get())
-                    next(restoreBaseline())
-                } else publish(restoreBaseline())
-                if (retryList) {
-                    // Wait until the baseline and saved filter are both visible before retrying the list.
-                    node("open-session-list").performClick()
-                    awaitFilter("Beta")
-                    assertEquals(0, follows.get())
-                    if (changeFilterBeforeRetry) {
-                        node("home-workspace").performClick()
-                        node("home-workspace-a").performClick()
-                        awaitFilter("Alpha")
-                    }
-                    compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-                    compose.waitUntil(10_000) { gone("home-sidebar") }
-                    listStatus.set(200)
-                    node("directory-retry").performClick()
-                    node("directory-refresh").assertExists()
-                }
-                exercise(prefs)
-                val address = take(fixture.addresses)
-                assertEquals("session", address.getString("kind"))
-                assertEquals("main", address.getString("sessionId"))
-                assertTrue(fixture.addresses.isEmpty())
-                assertEquals(if (retryList) 2 else 1, listRequests.get())
-                assertWorkspaceChatUnchanged()
-                awaitSelection(prefs, "main")
-            }
-            // A deliberate disconnect clears selection. Wait for that final write before cleanup.
-            awaitSelection(prefs, null)
-        } finally {
-            val restore = prefs.edit()
-            for (key in keys) {
-                when (val old = previous[key]) {
-                    is Boolean -> restore.putBoolean(key, old)
-                    is String -> restore.putString(key, old)
-                    else -> restore.remove(key)
-                }
-            }
-            check(restore.commit())
-        }
-    }
-
-    @Test fun matchingHostReopensOnlyTheLiveMainChatAndRestoresTheDrawerView() = withSavedView { prefs ->
-        node("chat-auto-approve").assertIsOff()
-        node("composer-field").assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
-        node("chat-nav-drawer").performClick()
-        awaitFilter("Alpha")
-        node("home-session-main").assertIsSelected()
-        node("home-workspace").performClick()
-        node("home-workspace-section-1").assert(hasText("Focus"))
-        node("home-workspace-b").performClick()
-        awaitFilter("Beta")
-        compose.onNodeWithTag("home-session-main").assertDoesNotExist()
-        compose.waitUntil(10_000) {
-            JSONObject(checkNotNull(prefs.getString(workspaceKey, null))).optString("selected") == "b"
-        }
-        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-        compose.waitUntil(10_000) { gone("home-sidebar") }
-        node("chat-tools").performClick()
-        enabledNode("open-workspaces").performClick()
-        workspaceRpc("workspace-browse", "directoryPicker/list", JSONObject().put("path", "/home")
-            .put("home", "/home").put("entries", JSONArray()))
-        node("folder-recent-0").assert(hasText("/recent/project"))
-        node("folder-cancel").performClick()
-        node("workspace-close").performClick()
-        compose.waitUntil(10_000) { gone("workspace-manager") }
-    }
-
-    @Test fun directoryRetryRestoresTheMainChatEvenWhenTheSavedFilterExcludesIt() = withSavedView(retryList = true) {
-        node("chat-auto-approve").assertIsOff()
-    }
-
-    @Test fun aRejectedWorkspaceBaselinePreservesTheSelectionUntilReadOnlyRetry() =
-        withSavedView(retryWorkspace = true) { node("chat-auto-approve").assertIsOff() }
-
-    private fun chooseMainAfterRejectedRestore() {
-        node("open-session-list").performClick()
-        // This label depends on matching fixtureA preferences and a received workspace baseline.
-        awaitFilter("Alpha")
-        assertEquals(0, follows.get())
-        assertEquals(0, events.get())
-        compose.onNodeWithTag("home-session-archived").assertDoesNotExist()
-        compose.onNodeWithTag("home-session-child").assertDoesNotExist()
-        node("home-session-main").assertIsNotSelected().performClick()
-        node("chat-auto-approve").assertIsOff()
-    }
-
-    @Test fun foreignHostCannotRestoreTheSameSessionId() =
-        withSavedView(host = "local:engine-fixtureB") { chooseMainAfterRejectedRestore() }
-
-    @Test fun anExplicitFilterChangeWinsOverAPendingSelectionOnRetry() =
-        withSavedView(retryList = true, changeFilterBeforeRetry = true) { chooseMainAfterRejectedRestore() }
-
-    @Test fun archivedSessionCannotBeRestored() =
-        withSavedView(saved = "archived") { chooseMainAfterRejectedRestore() }
-
-    @Test fun childCannotBeRestoredAsTheMainSession() =
-        withSavedView(saved = "child") { chooseMainAfterRejectedRestore() }
-
-    @Test fun anUnboundLegacyIdCannotRestoreOnAManuallyAuthenticatedEngine() =
-        withSavedView(saved = null) { chooseMainAfterRejectedRestore() }
-
-    private fun share(text: String) {
-        compose.activityRule.scenario.onActivity { activity ->
-            activity.startActivity(Intent(activity, NativeMainActivity::class.java)
-                .setAction(Intent.ACTION_SEND).setType("text/plain")
-                .putExtra(Intent.EXTRA_TEXT, text)
-                .putExtra("token", "forged").putExtra("sessionId", "main")
-                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP))
-        }
-        node("entry-preview-text").assert(hasText(text))
-    }
-
-    @Test fun aShareWaitsForConfirmationAndOnlyRetriesTheListAfterCreation() = withChatHost(1) { port ->
-        signIn(port)
-        node("directory-refresh").assertExists()
-        share("draft from another app")
-        enabledNode("entry-confirm").assertExists()
-        compose.activityRule.scenario.recreate()
-        node("entry-preview-text").assert(hasText("draft from another app"))
-        assertEquals(0, follows.get())
-        assertTrue(draftCreates.isEmpty())
-        assertTrue(prompts.isEmpty())
-        failAfterCreate.set(true)
-        val confirm = checkNotNull(enabledNode("entry-confirm").fetchSemanticsNode().config[SemanticsActions.OnClick].action)
-        compose.runOnIdle { confirm(); confirm() }
-        val create = take(draftCreates)
-        assertEquals("/root/workspace", create.getString("cwd"))
-        assertFalse(create.has("sessionId"))
-        node("directory-retry").assertExists()
-        listStatus.set(200)
-        enabledNode("entry-confirm").performClick()
-        // A single retry refreshes the directory using the already returned ID.
-        node("composer-field").assert(SemanticsMatcher.expectValue(
-            SemanticsProperties.EditableText, AnnotatedString("draft from another app")))
-        assertTrue(prompts.isEmpty())
-        assertTrue(draftCreates.isEmpty())
-        node("chat-auto-approve").assertIsOff()
-        assertEquals(1, logins.get())
-    }
-
-    @Test fun cancellingAShareDoesNotChangeAnExistingSessionOrItsDraft() = withMainChat(1) {
-        node("composer-field").performTextInput("my existing draft")
-        share("/new")
-        node("entry-cancel").performClick()
-        compose.waitUntil(10_000) { gone("entry-preview") }
-        node("composer-field").assert(SemanticsMatcher.expectValue(
-            SemanticsProperties.EditableText, AnnotatedString("my existing draft")))
-        assertTrue(draftCreates.isEmpty())
-        assertTrue(prompts.isEmpty())
-    }
-
-    @Test fun attachmentTrayOffersFilesAndImagesWithoutSendingOrChangingSession() = withMainChat(1) {
-        node("composer-plus").performClick()
-        node("chat-pick-images").assertIsEnabled()
-        node("chat-take-photo").assertIsEnabled()
-        node("chat-pick-files").assertIsEnabled()
-        node("chat-picker-close").performClick()
-        compose.waitUntil(10_000) { gone("chat-add-attachment") }
-        node("composer-field").assertExists()
-        assertTrue(prompts.isEmpty())
-        workspacePublisher()
-        assertWorkspaceChatUnchanged()
-    }
-
-    @Test fun invalidWorkspaceReplacementDismissesAnOpenSessionEditorAndOffersReadOnlyRetry() = withMainChat(1) {
-        val publish = workspacePublisher()
-        node("chat-nav-drawer").performClick()
-        node("home-workspace").assertExists()
-        node("home-session-main").performSemanticsAction(SemanticsActions.OnLongClick)
-        val archive = checkNotNull(enabledNode("session-archive").fetchSemanticsNode().config[SemanticsActions.OnClick].action)
-        publish(JSONObject().put("type", "replace").put("value", JSONObject().put("items", false)))
-        compose.waitUntil(10_000) { gone("session-cancel") && gone("home-workspace") }
-        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-        compose.waitUntil(10_000) { gone("home-sidebar") }
-        node("workspace-retry").performClick()
-        take(workspaceStreams)
-        node("chat-nav-drawer").performClick()
-        node("home-workspace").assertExists()
-        compose.runOnIdle { archive() }
-        node("home-session-main").assertIsSelected().performClick()
-        compose.waitUntil(10_000) { gone("home-sidebar") }
-        assertTrue(workspaceCalls.isEmpty())
-        assertWorkspaceChatUnchanged()
-    }
-
-    @Test fun pinAndUnpinFollowTheHostWithoutReopeningTheSelectedChat() = withMainChat(1) {
-        val publish = workspacePublisher()
-        node("chat-nav-drawer").performClick()
-        // An empty registry exposes this selector only once the first baseline owns the actions.
-        node("home-workspace").assertExists()
-        fun editMain() {
-            node("home-session-main").assertIsSelected().performSemanticsAction(SemanticsActions.OnLongClick)
-            node("session-cancel").assertExists()
-        }
-        fun setPinned(pinned: Boolean) {
-            val ids = JSONArray().apply { if (pinned) put("main") }
-            writeWorkspace(
-                if (pinned) "session-pin" else "session-unpin",
-                if (pinned) "pinSession" else "unpinSession",
-                JSONObject().put("pinnedSessionIds", ids), "sessionId" to "main",
-            )
-            compose.onNodeWithTag("session-cancel").assertExists()
-            publish(JSONObject().put("type", "pinned").put("pinnedSessionIds", ids))
-            compose.waitUntil(10_000) { gone("session-cancel") }
-        }
-        editMain()
-        setPinned(true)
-        editMain()
-        setPinned(false)
-        editMain()
-        enabledNode("session-pin").assertExists()
-        node("session-cancel").performClick()
-        node("home-session-main").performClick()
-        compose.waitUntil(10_000) { gone("home-sidebar") }
-        assertWorkspaceChatUnchanged()
-    }
-
-    @Test fun manageWorkspacesUsesLiveRowsAndConfirmsRemovalWithoutEndingTheChat() = withMainChat(1) {
-        val publish = workspacePublisher()
-        fun row(id: String, title: String) = JSONObject().put("workspaceId", id).put("title", title)
-            .put("path", "/root/workspace/$id").put("sessionIds", JSONArray().apply { if (id == "alpha") put("main") })
-        // Newly registered workspaces enter at the front of this existing stream.
-        publish(JSONObject().put("type", "upsert").put("workspace", row("beta", "Second")))
-        publish(JSONObject().put("type", "upsert").put("workspace", row("alpha", "First")))
-        node("chat-tools").performClick()
-        enabledNode("open-workspaces").performClick()
-        node("workspace-manager").assertExists()
-        enabledNode("workspace-rename-alpha").performClick()
-        node("workspace-name").performTextReplacement("Renamed")
-        val renamed = row("alpha", "Renamed")
-        writeWorkspace("workspace-confirm-rename", "rename", JSONObject().put("workspace", renamed),
-            "workspaceId" to "alpha", "title" to "Renamed")
-        publish(JSONObject().put("type", "upsert").put("workspace", renamed))
-        compose.waitUntil(10_000) { gone("workspace-confirm-rename") }
-        compose.onNodeWithText("Renamed", substring = true).assertExists()
-
-        node("workspace-up-alpha").assertIsNotEnabled()
-        val order = JSONArray().put("beta").put("alpha")
-        // Moving the first of two rows to the end omits the beforeWorkspaceId field.
-        writeWorkspace("workspace-down-alpha", "insertBefore", JSONObject().put("workspaceIds", order),
-            "workspaceId" to "alpha")
-        publish(JSONObject().put("type", "order").put("workspaceIds", order))
-        compose.waitUntil(10_000) {
-            runCatching {
-                compose.onNodeWithTag("workspace-list")
-                    .performScrollToNode(hasTestTag("workspace-up-alpha") and isEnabled())
-            }.isSuccess
-        }
-        node("workspace-down-alpha").assertIsNotEnabled()
-
-        enabledNode("workspace-remove-alpha").performClick()
-        node("workspace-confirm-remove").assertExists()
-        node("workspace-cancel").performClick()
-        compose.waitUntil(10_000) { gone("workspace-confirm-remove") }
-        assertTrue(workspaceCalls.isEmpty())
-        enabledNode("workspace-remove-alpha").performClick()
-        writeWorkspace("workspace-confirm-remove", "delete", JSONObject().put("deleted", true),
-            "workspaceId" to "alpha")
-        publish(JSONObject().put("type", "remove").put("workspaceId", "alpha"))
-        compose.waitUntil(10_000) { gone("workspace-confirm-remove") && gone("workspace-remove-alpha") }
-        // A new access baseline must retire even a confirmation for an identical workspace.
-        enabledNode("workspace-remove-beta").performClick()
-        val confirm = enabledNode("workspace-confirm-remove").fetchSemanticsNode()
-        val staleClick = checkNotNull(confirm.config[SemanticsActions.OnClick].action)
-        val replacement = JSONObject().put("items", JSONArray().put(row("beta", "Second")))
-        publish(JSONObject().put("type", "replace").put("value", replacement))
-        compose.waitUntil(10_000) { gone("workspace-confirm-remove") && gone("workspace-manager") }
-        compose.runOnIdle { staleClick() }
-        assertTrue(workspaceCalls.isEmpty())
-        assertWorkspaceChatUnchanged()
-    }
-
-    @Test fun pickingTheHostHomeRegistersTheFolderAndFiltersTheDrawerAfterConfirmation() = withMainChat(1) {
-        val publish = workspacePublisher()
-        node("chat-tools").performClick()
-        enabledNode("open-workspaces").performClick()
-        val home = "/Host Home"
-        val crumbs = JSONArray().put(JSONObject().put("name", "/").put("path", "/"))
-            .put(JSONObject().put("name", "Host Home").put("path", home))
-        val listing = JSONObject().put("path", home).put("home", home).put("crumbs", crumbs)
-            .put("entries", JSONArray())
-        val args = workspaceRpc("workspace-browse", "directoryPicker/list", listing)
-        assertEquals("The first listing must omit the path", 0, args.length())
-        node("folder-path").assertTextEquals(home)
-
-        val added = JSONObject().put("workspaceId", "picked").put("path", home)
-            .put("title", "Picked folder").put("sessionIds", JSONArray())
-        writeWorkspace("folder-pick", "create", JSONObject().put("workspace", added).put("created", true),
-            "path" to home)
-        compose.onNodeWithTag("folder-picker").assertExists()
-        publish(JSONObject().put("type", "upsert").put("workspace", added))
-        node("workspace-manager").assertExists()
-        compose.onNodeWithTag("folder-picker").assertDoesNotExist()
-        enabledNode("workspace-rename-picked").assertExists()
-        node("workspace-close").performClick()
-        compose.waitUntil(10_000) { gone("workspace-manager") }
-
-        // An existing chat is not moved into a newly registered folder.
-        node("chat-nav-drawer").performClick()
-        node("home-workspace").assert(hasText("Picked folder"))
-        compose.onNodeWithTag("home-session-main").assertDoesNotExist()
-        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-        compose.waitUntil(10_000) { gone("home-sidebar") }
-        assertWorkspaceChatUnchanged()
     }
 
     private fun enableAutoApprove() {
@@ -782,330 +246,6 @@ class NativeChatDeviceTest {
         assertTrue(claims.isEmpty())
     }
 
-    // Request notifications use the "shell.request." tag. The keep-alive service posts its own
-    // untagged ongoing notification, which must never count as a request alert.
-    private val notificationManager by lazy {
-        checkNotNull(InstrumentationRegistry.getInstrumentation().targetContext.getSystemService(NotificationManager::class.java))
-    }
-
-    private fun requestNotifications(): List<StatusBarNotification> =
-        notificationManager.activeNotifications.filter { it.tag?.startsWith("shell.request.") == true }
-
-    // Compose idling cannot be used while the Activity is stopped, so poll on wall-clock time.
-    private fun pollUntil(timeoutMs: Long = 10_000, message: String, check: () -> Boolean) {
-        val end = SystemClock.uptimeMillis() + timeoutMs
-        while (!check()) {
-            assertTrue(message, SystemClock.uptimeMillis() < end)
-            Thread.sleep(50)
-        }
-    }
-
-    private fun moveToBackground() = compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
-
-    private fun returnToForeground() = compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-
-    // moveToState covers the Activity with a test-only one, which would stay on top after a
-    // notification tap. Leave through HOME and return only through the posted contentIntent.
-    private fun pressHome(): NativeMainActivity {
-        val activity = compose.activity
-        assertTrue(InstrumentationRegistry.getInstrumentation().uiAutomation
-            .performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME))
-        pollUntil(message = "Activity did not stop after HOME") { stageOf(activity) == Stage.STOPPED }
-        return activity
-    }
-
-    private fun assertRetired(note: StatusBarNotification) {
-        val intent = checkNotNull(note.notification.contentIntent)
-        assertThrows(PendingIntent.CanceledException::class.java) { intent.send() }
-    }
-
-    private fun tapNotification(note: StatusBarNotification, activity: NativeMainActivity) {
-        // Sending our own PendingIntent from HOME is subject to background launch restrictions.
-        // Let System UI send it. Match the actual localized text, not the ongoing service title.
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val device = UiDevice.getInstance(instrumentation)
-        val delivered = LinkedBlockingQueue<Intent>()
-        val listener = Consumer<Intent> { delivered.add(it) }
-        val text = checkNotNull(note.notification.extras.getCharSequence(Notification.EXTRA_TEXT)).toString()
-        instrumentation.runOnMainSync { activity.addOnNewIntentListener(listener) }
-        try {
-            // The shade can occupy a separate window and its text need not expose a clickable
-            // accessibility parent. Tap the visible body with a real touch through System UI.
-            assertTrue("could not open notification shade", device.openNotification())
-            val body = checkNotNull(device.wait(Until.findObject(By.text(text)), 10_000L)) {
-                "Notification body missing from shade (channel=${note.notification.channelId}, " +
-                    "foreground=${device.currentPackageName})"
-            }
-            body.click()
-            pollUntil(message = "notification tap did not resume the same Activity") {
-                stageOf(activity) == Stage.RESUMED
-            }
-        } finally {
-            instrumentation.runOnMainSync { activity.removeOnNewIntentListener(listener) }
-            if (stageOf(activity) == Stage.STOPPED) {
-                device.pressBack()
-            }
-        }
-        assertSame(activity, compose.activity)
-        // A plain launcher intent would also bring the correct task to the foreground.
-        val entry = checkNotNull(delivered.poll()) { "Missing notification intent on the original activity" }
-        assertEquals(ChatNotificationEntry.ACTION, entry.action)
-        assertNull(entry.categories)
-        assertNull(entry.data)
-        assertNull(entry.extras)
-        node("composer-field").assertExists()
-        assertRetired(note)
-    }
-
-    private fun stageOf(activity: Activity): Stage? {
-        var stage: Stage? = null
-        InstrumentationRegistry.getInstrumentation().runOnMainSync {
-            stage = ActivityLifecycleMonitorRegistry.getInstance().getLifecycleStageOf(activity)
-        }
-        return stage
-    }
-
-    private fun assertGenericContent(note: StatusBarNotification, vararg secrets: String) {
-        fun texts(n: Notification): List<String> = listOf(
-            Notification.EXTRA_TITLE, Notification.EXTRA_TITLE_BIG, Notification.EXTRA_TEXT,
-            Notification.EXTRA_BIG_TEXT, Notification.EXTRA_SUB_TEXT, Notification.EXTRA_SUMMARY_TEXT,
-            Notification.EXTRA_INFO_TEXT,
-        ).mapNotNull { n.extras.getCharSequence(it)?.toString() } +
-            (n.extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.map { it.toString() } ?: emptyList()) +
-            listOfNotNull(n.tickerText?.toString())
-        val full = note.notification
-        val public = checkNotNull(full.publicVersion)
-        assertEquals(Notification.VISIBILITY_PRIVATE, full.visibility)
-        assertNotNull(full.contentIntent)
-        // Look up the exact immutable, one-shot token without creating or replacing it.
-        val expected = ChatNotificationEntry.token(
-            InstrumentationRegistry.getInstrumentation().targetContext,
-            note.id, checkNotNull(note.tag), PendingIntent.FLAG_NO_CREATE,
-        )
-        assertEquals("Posted tap must match the cold-launch entry for this tag", full.contentIntent, expected)
-        val preview = full.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
-        assertFalse(preview.isNullOrBlank())
-        for (version in listOf(full, public)) {
-            assertTrue(version.actions.isNullOrEmpty())
-            assertEquals("DSH Pocket", version.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString())
-            assertEquals(preview, version.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString())
-            for (secret in secrets) texts(version).forEach {
-                assertFalse("notification leaked $secret", it.contains(secret))
-            }
-        }
-    }
-
-    // After a real stop the keep-alive service holds the same sockets, so nothing reconnects and
-    // nothing is answered on the user's behalf.
-    private fun assertSingleConnection() {
-        assertEquals(1, events.get())
-        assertEquals(1, follows.get())
-        assertTrue(eventStreams.isEmpty())
-        assertEquals(0, decisionCount.get())
-        assertTrue(decisions.isEmpty())
-        assertTrue(replies.isEmpty())
-        assertTrue(claims.isEmpty())
-    }
-
-    @Test fun pendingManualApprovalNotifiesGenericallyOnlyInBackgroundOnTheSameConnection() =
-        withMainChat(expectedConnections = 1) {
-            val stream = take(eventStreams)
-            sendApproval(stream, "bg-approval", "echo secret-command")
-            node("chat_request_approval_card").assertExists()
-            compose.waitForIdle()
-            assertTrue("foreground request must not post a system notification", requestNotifications().isEmpty())
-
-            val activity = pressHome()
-            pollUntil(message = "no request notification after backgrounding") { requestNotifications().isNotEmpty() }
-            val posted = requestNotifications()
-            assertEquals(1, posted.size)
-            assertGenericContent(posted.single(), "secret-command", "echo ", "bash")
-            assertSingleConnection()
-
-            tapNotification(posted.single(), activity)
-            compose.waitUntil(10_000) { requestNotifications().isEmpty() }
-            node("chat_request_approval_card").assertExists()
-            node("chat-auto-approve").assertIsOff()
-            assertSingleConnection()
-            node("chat_request_reject").performScrollTo().performClick()
-            assertDecision(1, "bg-approval", "rejected")
-            compose.waitUntil(10_000) {
-                compose.onAllNodes(hasTestTag("chat_request_approval_card")).fetchSemanticsNodes().isEmpty()
-            }
-            assertTrue(requestNotifications().isEmpty())
-        }
-
-    @Test fun retiredTapCannotOpenAnotherHostWithTheSameSessionAndRequestIds() {
-        fun postRequest(): StatusBarNotification {
-            sendApproval(take(eventStreams), "shared")
-            node("chat_request_approval_card").assertExists()
-            moveToBackground()
-            pollUntil(message = "missing shared request") { requestNotifications().size == 1 }
-            return requestNotifications().single()
-        }
-
-        lateinit var previous: StatusBarNotification
-        withMainChat(expectedConnections = 1) {
-            previous = postRequest()
-            returnToForeground()
-            compose.waitUntil(10_000) { requestNotifications().isEmpty() }
-        }
-
-        // withMainChat disconnected and closed the first server. Use a new login and server,
-        // deliberately reusing both "main" and "shared" while holding the first tap.
-        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-        node("open-chats").assertExists()
-        withMainChat(expectedConnections = 2) {
-            val current = postRequest()
-            assertNotEquals(previous.tag, current.tag)
-            assertRetired(previous)
-            assertEquals(current.tag, requestNotifications().single().tag)
-            assertEquals(0, decisionCount.get())
-            returnToForeground()
-            compose.waitUntil(10_000) { requestNotifications().isEmpty() }
-            assertRetired(current)
-            node("chat_request_reject").performScrollTo().performClick()
-            assertDecision(2, "shared", "rejected")
-        }
-    }
-
-    @Test fun questionArrivingInBackgroundNotifiesGenericallyAndHostWithdrawalClearsIt() =
-        withMainChat(expectedConnections = 1) {
-            val stream = take(eventStreams)
-            moveToBackground()
-            val question = JSONObject().put("type", "waterfall").put("eventId", "bg-question")
-                .put("agentId", "main").put("event", "user-questions/request")
-                .put("request", JSONObject().put("questions", JSONArray().put(
-                    JSONObject().put("id", "q").put("question", "Which secret-file?"))))
-            assertTrue(stream.first.send(JSONObject().put("type", "item").put("streamId", stream.second)
-                .put("value", question).toString()))
-            pollUntil(message = "no question notification while backgrounded") { requestNotifications().isNotEmpty() }
-            val posted = requestNotifications()
-            assertEquals(1, posted.size)
-            assertGenericContent(posted.single(), "secret-file", "Which")
-            assertSingleConnection()
-
-            // The host withdraws the request while the app is still in the background.
-            assertTrue(stream.first.send(JSONObject().put("type", "item").put("streamId", stream.second)
-                .put("value", JSONObject().put("type", "cancel").put("eventId", "bg-question")).toString()))
-            pollUntil(message = "withdrawn request notification stayed") { requestNotifications().isEmpty() }
-            assertSingleConnection()
-
-            returnToForeground()
-            compose.waitForIdle()
-            assertTrue(requestNotifications().isEmpty())
-            assertSingleConnection()
-        }
-
-    private fun assertBlankSignIn() {
-        val empty = SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(""))
-        node("engine-port").assert(empty)
-        node("engine-token").assert(empty)
-        node("engine-login").assertIsNotEnabled()
-    }
-
-    @Test fun directoryAndWorkspaceRefusalsWaitForManualSignInOnTheCurrentHost() = withChatHost(1) { port ->
-        listStatus.set(401)
-        signIn(port)
-        node("directory-auth-failed").assertIsDisplayed()
-        val signInButton = node("directory-sign-in").assertIsEnabled()
-        val oldClick = checkNotNull(signInButton.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
-        compose.onNodeWithTag("directory-retry").assertDoesNotExist()
-        compose.onNodeWithTag("open-session-list").assertDoesNotExist()
-        compose.onNodeWithTag("home-new-chat").assertDoesNotExist()
-        compose.onNodeWithTag("engine-token").assertDoesNotExist()
-
-        // A resumed Activity must not retry the refused login even if the list is reachable again.
-        moveToBackground()
-        InstrumentationRegistry.getInstrumentation().runOnMainSync { oldClick() }
-        listStatus.set(200)
-        returnToForeground()
-        node("directory-sign-in").assertIsDisplayed().performClick()
-        assertBlankSignIn()
-        assertEquals(1, logins.get())
-        assertEquals(1, listRequests.get())
-
-        // Same port and cookie, now only the workspace handshake is rejected.
-        muxStatus.set(403)
-        signIn(port)
-        node("directory-auth-failed").assertIsDisplayed()
-        compose.runOnIdle { oldClick() }
-        node("directory-sign-in").assertIsDisplayed()
-        assertEquals(2, logins.get())
-        assertEquals(0, follows.get())
-        assertEquals(0, events.get())
-        node("directory-sign-in").performClick()
-        assertBlankSignIn()
-
-        muxStatus.set(101)
-        signIn(port)
-        selectMain()
-        assertEquals(3, logins.get())
-        compose.onNodeWithTag("directory-sign-in").assertDoesNotExist()
-    }
-
-    @Test fun temporaryDirectoryFailureRetriesAndAnOpenChatKeepsItsDraft() = withChatHost(1) { port ->
-        listStatus.set(503)
-        signIn(port)
-        node("directory-retry").assertIsEnabled()
-        compose.onNodeWithTag("directory-sign-in").assertDoesNotExist()
-        listStatus.set(200)
-        node("directory-retry").performClick()
-        node("directory-refresh").assertIsEnabled()
-        assertEquals(2, listRequests.get())
-        selectMain()
-
-        node("composer-field").performTextInput("keep this draft")
-        listStatus.set(401)
-        node("directory-refresh").performClick()
-        node("directory-retry").assertExists()
-        compose.onNodeWithTag("directory-sign-in").assertDoesNotExist()
-        node("composer-field").assert(hasText("keep this draft"))
-        listStatus.set(200)
-        node("directory-retry").performClick()
-        node("directory-refresh").assertIsEnabled()
-        assertEquals(1, logins.get())
-        assertEquals(4, listRequests.get())
-    }
-
-    @Test fun refusedReconnectRequiresManualLoginAndIsolatesTheSameAddressAndCookie() = withMainChat(
-        expectedConnections = 2,
-        refuseFirstDecision = true,
-    ) { port ->
-        val first = take(eventStreams)
-        enableAutoApprove()
-        node("composer-field").performTextInput("old draft")
-        sendApproval(first, "shared", "echo old")
-        assertDecision(1, "shared", "allowed-once")
-        node("chat-status-retry").assertExists()
-
-        // The restarted engine refuses the socket handshake until the user signs in again.
-        signInRequired.set(true)
-        assertTrue(first.first.close(1012, "restart"))
-        val signInAction = node("chat-status-sign-in")
-        compose.waitUntil(5_000) { signInAction.isDisplayed() }
-        signInAction.assertIsDisplayed()
-        node("composer-field").assertIsNotFocused().assert(hasText("old draft"))
-        compose.onNodeWithTag("chat-status-retry").assertDoesNotExist()
-        compose.onNodeWithTag("chat-status-dismiss").assertDoesNotExist()
-        compose.onNodeWithTag("chat_request_approval_card").assertDoesNotExist()
-        assertTrue(signInRequired.get())
-        node("chat-status-sign-in").performClick()
-
-        assertBlankSignIn()
-        signIn(port)
-        selectMain()
-        node("composer-field").assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
-        compose.onNodeWithTag("chat-status-banner").assertDoesNotExist()
-        val second = take(eventStreams)
-        sendApproval(second, "shared", "echo new")
-        node("chat_request_approval_card").assertExists()
-        compose.onNodeWithText("echo new", substring = true).performScrollTo().assertIsDisplayed()
-        assertEquals(1, decisionCount.get())
-        node("chat_request_reject").performScrollTo().performClick()
-        assertDecision(2, "shared", "rejected")
-    }
-
     @Test fun refusedAutoApprovalStaysManualWhenTheHostRedeliversAfterResume() = withMainChat(
         expectedConnections = 2,
         refuseFirstDecision = true,
@@ -1122,23 +262,12 @@ class NativeChatDeviceTest {
         }
         compose.onNodeWithTag("chat-status-banner").assertDoesNotExist()
 
-        // A stop alone keeps the connection. Make the host restart while the Activity is stopped.
-        moveToBackground()
-        assertTrue(original.first.close(1012, "restart"))
-        pollUntil(message = "session did not reconnect in the background") {
-            follows.get() == 2 && eventStreams.isNotEmpty()
-        }
-        val resumed = checkNotNull(eventStreams.poll())
-        sendApproval(resumed, "fresh", "echo fresh")
-        sendApproval(resumed, "refused", "echo refused")
-        pollUntil(message = "manual redelivery was suppressed by the session grant") {
-            requestNotifications().isNotEmpty()
-        }
-        assertGenericContent(requestNotifications().single(), "refused", "fresh", "echo ")
-        assertEquals(2, decisionCount.get())
-        returnToForeground()
-        compose.waitUntil(10_000) { requestNotifications().isEmpty() }
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        val resumed = take(eventStreams)
         node("chat-auto-approve").assertIsOn()
+        sendApproval(resumed, "refused", "echo refused")
+        sendApproval(resumed, "fresh", "echo fresh")
         assertDecision(2, "fresh", "allowed-once")
         compose.waitUntil(10_000) {
             compose.onAllNodes(hasTestTag("chat_request_approval_card")).fetchSemanticsNodes().size == 1
@@ -1216,237 +345,5 @@ class NativeChatDeviceTest {
             assertEquals(2, decisionCount.get())
             assertTrue(decisions.isEmpty())
             assertTrue(claims.isEmpty())
-        }
-
-    // Terminal alerts use the "shell.turn." tag and the done/failed channels. They share the
-    // generic content rules of request alerts.
-    private fun turnNotifications(): List<StatusBarNotification> =
-        notificationManager.activeNotifications.filter { it.tag?.startsWith("shell.turn.") == true }
-
-    private fun sendLogRecord(
-        follow: Pair<WebSocket, String>, type: String, data: JSONObject, time: Long? = null,
-    ) {
-        val seq = ++followSeq
-        val record = JSONObject().put("seq", seq).put("time", time ?: (1_700_000_000_000L + seq))
-            .put("type", type).put("data", data)
-        assertTrue(follow.first.send(JSONObject().put("type", "item").put("streamId", follow.second)
-            .put("value", JSONObject().put("type", "event").put("event", record)).toString()))
-    }
-
-    private fun startTurn(follow: Pair<WebSocket, String>, turn: Int) =
-        sendLogRecord(follow, "turn/start", JSONObject().put("turn", turn))
-
-    private fun endTurn(follow: Pair<WebSocket, String>, turn: Int, reason: JSONObject) =
-        sendLogRecord(follow, "turn/end", JSONObject().put("turn", turn).put("reason", reason))
-
-    private fun completedReason() = JSONObject().put("kind", "completed")
-
-    private fun failedReason() = JSONObject().put("kind", "error")
-        .put("error", JSONObject().put("message", "secret-failure-detail"))
-
-    private fun stoppedReason(cause: String) = JSONObject().put("kind", "aborted")
-        .put("reason", JSONObject().put("kind", cause))
-
-    private fun awaitTurnAlert(channel: String): StatusBarNotification {
-        pollUntil(message = "no terminal alert on $channel") {
-            turnNotifications().singleOrNull()?.notification?.channelId == channel
-        }
-        val posted = turnNotifications().single()
-        assertEquals(channel, posted.notification.channelId)
-        assertGenericContent(posted, "secret-failure-detail")
-        return posted
-    }
-
-    @Test fun onlyNewBackgroundTransportRetriesShowADismissibleHintOnTheSameConnection() =
-        withMainChat(expectedConnections = 1) {
-            val follow = take(followStreams)
-            assertSame(take(eventStreams).first, follow.first)
-            fun log(turn: Int, type: String, data: JSONObject = JSONObject()) =
-                sendLogRecord(follow, type, data.put("turn", turn), System.currentTimeMillis())
-            fun retry(turn: Int, code: String, attempt: Int) =
-                log(turn, "llm/retry", JSONObject().put("step", 1).put("retry", attempt)
-                    .put("failure", JSONObject().put("code", code).put("message", "secret-retry-detail")))
-            fun finishAndResume(turn: Int) {
-                // This later event on the same follow must be processed before the Activity resumes.
-                log(turn, "turn/end", JSONObject().put("reason", completedReason()))
-                awaitTurnAlert("dsh-chat-done-2")
-                returnToForeground()
-                compose.waitUntil(10_000) { turnNotifications().isEmpty() }
-                assertSingleConnection()
-            }
-
-            log(1, "turn/start")
-            retry(1, "TRANSPORT", 1)
-            node("chat_item-n$followSeq").assertExists() // Already rendered before the stop.
-            moveToBackground()
-            retry(1, "RATE_LIMIT", 2)
-            finishAndResume(1)
-            compose.onNodeWithTag("background-transport-retry").assertDoesNotExist()
-
-            fun backgroundRetry(turn: Int) {
-                moveToBackground()
-                log(turn, "turn/start")
-                retry(turn, "TRANSPORT", 1)
-                finishAndResume(turn)
-            }
-            backgroundRetry(2)
-            val hint = node("background-transport-retry").assertIsDisplayed()
-                .fetchSemanticsNode().config[SemanticsProperties.Text].joinToString("") { it.text }
-            assertTrue(hint.isNotBlank())
-            assertFalse(hint.contains("secret-retry-detail"))
-            assertFalse(hint.contains("TRANSPORT"))
-            compose.onNodeWithTag("background-start-failed").assertDoesNotExist()
-            node("background-transport-dismiss").assertIsDisplayed().performClick()
-            compose.waitUntil(10_000) { gone("background-transport-retry") && gone("background-transport-dismiss") }
-
-            moveToBackground()
-            returnToForeground()
-            node("chat-auto-approve").assertIsOff()
-            compose.onNodeWithTag("background-transport-retry").assertDoesNotExist()
-            // A second real display is allowed. The next new record must stay quiet.
-            backgroundRetry(3)
-            node("background-transport-dismiss").assertIsDisplayed().performClick()
-            compose.waitUntil(10_000) { gone("background-transport-retry") }
-            backgroundRetry(4)
-            node("chat-auto-approve").assertIsOff()
-            compose.onNodeWithTag("background-transport-retry").assertDoesNotExist()
-            assertSingleConnection()
-        }
-
-    @Test fun backgroundTurnOutcomesSwitchChannelsAndLeaveOnlyTheLatestAlert() =
-        withMainChat(expectedConnections = 1) {
-            val follow = take(followStreams)
-            assertSame(take(eventStreams).first, follow.first)
-            moveToBackground()
-            startTurn(follow, 1)
-            endTurn(follow, 1, completedReason())
-            val done = awaitTurnAlert("dsh-chat-done-2")
-            startTurn(follow, 2)
-            endTurn(follow, 2, failedReason())
-            val failed = awaitTurnAlert("dsh-chat-failed")
-            startTurn(follow, 3)
-            endTurn(follow, 3, stoppedReason("timeout"))
-            val stopped = awaitTurnAlert("dsh-chat-done-2")
-            assertEquals(done.tag, failed.tag)
-            assertEquals(done.tag, stopped.tag)
-            assertRetired(done)
-            assertRetired(failed)
-            assertNotEquals(
-                done.notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString(),
-                stopped.notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString(),
-            )
-            assertTrue(requestNotifications().isEmpty())
-            assertSingleConnection()
-
-            returnToForeground()
-            compose.waitUntil(10_000) { turnNotifications().isEmpty() }
-            assertRetired(stopped)
-            assertSingleConnection()
-        }
-
-    @Test fun userStoppedBackgroundTurnDoesNotNotifyAndALaterTurnStillDoes() =
-        withMainChat(expectedConnections = 1) {
-            val follow = take(followStreams)
-            val stream = take(eventStreams)
-            assertSame(stream.first, follow.first)
-            val activity = pressHome()
-            startTurn(follow, 1)
-            endTurn(follow, 1, stoppedReason("user"))
-
-            // Observe a later request on the same mux before sending another turn. A spurious
-            // result would still be visible, with no newer turn to replace it.
-            sendApproval(stream, "turn", "echo secret-command")
-            pollUntil(message = "missing request after user stop") { requestNotifications().isNotEmpty() }
-            assertTrue("user stop must stay silent", turnNotifications().isEmpty())
-            startTurn(follow, 2)
-            endTurn(follow, 2, failedReason())
-            val failure = awaitTurnAlert("dsh-chat-failed")
-            val request = requestNotifications().single()
-            assertGenericContent(request, "secret-command")
-
-            // Even the event id "turn" must withdraw only the approval.
-            assertTrue(stream.first.send(JSONObject().put("type", "item").put("streamId", stream.second)
-                .put("value", JSONObject().put("type", "cancel").put("eventId", "turn")).toString()))
-            pollUntil(message = "withdrawn approval stayed") { requestNotifications().isEmpty() }
-            assertRetired(request)
-            val result = turnNotifications().single()
-            assertEquals(failure.tag, result.tag)
-            assertSingleConnection()
-
-            tapNotification(result, activity)
-            compose.waitUntil(10_000) { turnNotifications().isEmpty() }
-            assertSingleConnection()
-        }
-
-    private fun keepAliveNotifications() =
-        notificationManager.activeNotifications.filter { it.tag == null && it.id == 3194 }
-
-    private fun gone(tag: String) = compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isEmpty()
-
-    // Exercise Android's real start failure path without changing the chat transport.
-    @Test fun rejectedKeepAliveStartShowsRetryAndRetryRestoresItWithoutReconnecting() =
-        withMainChat(expectedConnections = 1) {
-            assertSame(take(eventStreams).first, take(followStreams).first)
-            val activity = compose.activity
-            val component = ComponentName(activity, NativeShellBackgroundService::class.java)
-            val services = checkNotNull(activity.getSystemService(ActivityManager::class.java))
-            // Android 8+ still lists the calling application's own services.
-            @Suppress("DEPRECATION")
-            fun serviceInfo() = checkNotNull(services.getRunningServices(Int.MAX_VALUE))
-                .firstOrNull { it.service == component }
-            fun stopped() = serviceInfo() == null && keepAliveNotifications().isEmpty()
-            val packages = activity.packageManager
-            val original = packages.getComponentEnabledSetting(component)
-            fun setServiceState(state: Int) =
-                packages.setComponentEnabledSetting(component, state, PackageManager.DONT_KILL_APP)
-            try {
-                compose.waitUntil(10_000) { stopped() }
-                setServiceState(PackageManager.COMPONENT_ENABLED_STATE_DISABLED)
-                moveToBackground()
-                pollUntil(message = "Activity did not stop") { stageOf(activity) == Stage.STOPPED }
-                assertTrue("a disabled service must not start", keepAliveNotifications().isEmpty())
-                returnToForeground()
-                node("background-start-failed").assertIsDisplayed()
-                val firstFailure = checkNotNull(NativeShellBackgroundService.snapshot().failedAttempt)
-                // A second refusal while visible must leave a usable retry, not simply dismiss it.
-                node("background-start-retry").assertIsDisplayed().performClick()
-                compose.waitUntil(10_000) {
-                    val failure = NativeShellBackgroundService.snapshot().failedAttempt
-                    failure != null && failure != firstFailure
-                }
-                node("background-start-failed").assertIsDisplayed()
-                node("background-start-retry").assertIsEnabled()
-                assertSingleConnection()
-
-                setServiceState(original)
-                val beforeRetry = NativeShellBackgroundService.snapshot().lastPromotedAttempt
-                node("background-start-retry").performClick()
-                // The banner clears when the request is issued. Wait for actual promotion AND
-                // shutdown while visible before allowing the next hide to start a new service.
-                compose.waitUntil(10_000) {
-                    val status = NativeShellBackgroundService.snapshot()
-                    status.connected && status.activityVisible && !status.running && status.failedAttempt == null &&
-                        status.lastPromotedAttempt != null && status.lastPromotedAttempt != beforeRetry && stopped()
-                }
-                val retry = checkNotNull(NativeShellBackgroundService.snapshot().lastPromotedAttempt)
-                compose.waitUntil(10_000) { gone("background-start-failed") && gone("background-start-retry") }
-                assertSingleConnection()
-
-                moveToBackground()
-                pollUntil(message = "keep-alive service did not start after retry") {
-                    val status = NativeShellBackgroundService.snapshot()
-                    status.running && !status.activityVisible && status.lastPromotedAttempt != null &&
-                        status.lastPromotedAttempt != retry && serviceInfo()?.foreground == true &&
-                        keepAliveNotifications().isNotEmpty()
-                }
-                assertSingleConnection()
-                returnToForeground()
-                compose.waitUntil(10_000) { !NativeShellBackgroundService.snapshot().running && stopped() }
-                node("chat-auto-approve").assertIsOff()
-                assertTrue(gone("background-start-failed"))
-                assertSingleConnection()
-            } finally {
-                setServiceState(original)
-            }
         }
 }

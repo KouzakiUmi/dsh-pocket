@@ -8,11 +8,10 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSocketChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshClosedException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshProtocolException
-import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
-import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionCommands
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,7 +39,6 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import kotlinx.serialization.json.putJsonObject
 
 /**
  * Narrow seam over [AgentSocketChannel] so feed wiring, reconnect, cancellation,
@@ -49,14 +47,12 @@ import kotlinx.serialization.json.putJsonObject
 internal interface HiveTransport : AgentChannel {
     val pushes: Flow<AgentPush>
     suspend fun link(node: String, onFrame: (JsonElement) -> Unit): AgentFeedLink?
-    suspend fun stopDsh(sessionId: String)
     suspend fun close()
 }
 
 internal class AgentSocketHiveTransport(
-    private val carrier: DshCarrier,
+    private val channel: AgentSocketChannel,
 ) : HiveTransport {
-    private val channel = AgentSocketChannel(carrier)
     override val pushes: Flow<AgentPush> get() = channel.pushes
 
     override suspend fun request(
@@ -70,20 +66,8 @@ internal class AgentSocketHiveTransport(
         onFrame: (JsonElement) -> Unit,
     ): AgentFeedLink? = channel.link(node, onFrame)
 
-    // dsh-peer.js binds dsh/<id> to a DSH session, outside AgentHub's live turns.
-    override suspend fun stopDsh(sessionId: String) {
-        require(sessionId.isNotBlank() && carrier.allowsEndpoint(SessionCommands.ENDPOINT_CANCEL))
-        val result = carrier.call(SessionCommands.ENDPOINT_CANCEL, buildJsonObject {
-            putJsonObject("request") { put("sessionId", sessionId) }
-        })
-        if (result is DshRpcResult.Error) throw result.error
-    }
-
     override suspend fun close() = channel.close()
 }
-
-/** Referenced by identity. A reconnected Host can advertise the same rooms, seats and keys. */
-internal class HiveConnection(val hostId: String)
 
 /** One entry inside a Hive feed `data` frame: `[pos, body, notes?]`. */
 data class HiveFeedEntry(
@@ -152,15 +136,14 @@ class HiveWatchClient internal constructor(
     private val reconnectDelayMs: Long = 2_000L,
 ) {
     constructor(carrier: DshCarrier) : this(
-        transport = AgentSocketHiveTransport(carrier),
+        transport = AgentSocketHiveTransport(AgentSocketChannel(carrier)),
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     )
 
     private val lock = Any()
     private val linkMutex = Mutex()
     private val channelSeq = AtomicInteger(0)
-    private val _connection = MutableStateFlow<HiveConnection?>(null)
-    internal val connection = _connection.asStateFlow()
+    private val agentOps = AgentOperations(transport)
 
     private val _view = MutableStateFlow(HiveHostView.empty)
     val view: StateFlow<HiveHostView> = _view.asStateFlow()
@@ -330,44 +313,11 @@ class HiveWatchClient internal constructor(
         transport.request("room-stop", buildJsonObject { put("room", room) })
     }
 
-    internal fun current(owner: HiveConnection): HiveHostView = synchronized(lock) {
-        if (closed || _connection.value !== owner || _view.value.id != owner.hostId) {
-            throw DshClosedException("Hive connection changed")
-        }
-        _view.value
-    }
-
-    internal fun member(owner: HiveConnection, target: HiveSeatTarget, isLocalHost: Boolean = false) =
-        HiveSeatClient(transport, target, isLocalHost) { current(owner) }
-
-    /** A session-only cancel is refused for working Agents. Resolve and pin the actual live turn. */
+    /** Cancels one member session's active turn via the shared [AgentOperations.cancel]. */
     suspend fun stopMember(sessionKey: String) {
-        val owner = connection.value ?: throw DshClosedException()
-        val host = current(owner)
-        val session = host.sessions.single { it.key == sessionKey }
-        val target = checkNotNull(host.seatTarget(checkNotNull(session.room), checkNotNull(session.seat)))
-        check(target.key == sessionKey)
-        member(owner, target).stop()
-    }
-
-    internal suspend fun createRoom(
-        owner: HiveConnection,
-        text: String,
-        setup: HiveRoomSetup,
-        disabled: Set<String>,
-        isLocalHost: Boolean,
-    ): String {
-        val host = current(owner)
-        require(setup.validFor(host, disabled, isLocalHost))
-        return sendOpenRoom(
-            owner = owner,
-            text = text,
-            agents = setup.seats.map { it.candidate.address(host.id) },
-            title = setup.title.trim(), cwd = setup.cwd.trim(), each = setup.separate,
-            first = setup.starters.map { it.address(host.id) },
-            modes = setup.seats.associate { it.candidate.address(host.id) to it.mode },
-            folders = setup.folders.mapValues { it.value.trim() }.filterValues { it.isNotEmpty() },
-        ).also { current(owner) }
+        ensureOpen()
+        require(sessionKey.isNotBlank()) { "sessionKey is required" }
+        agentOps.cancel(sessionKey)
     }
 
     /** Opens a new room and immediately follows its feed. */
@@ -380,33 +330,12 @@ class HiveWatchClient internal constructor(
         first: List<String> = emptyList(),
         modes: Map<String, String> = emptyMap(),
         folders: Map<String, String> = emptyMap(),
-    ): String = sendOpenRoom(
-        connection.value ?: throw DshClosedException(), text, agents, title, cwd, each, first, modes, folders,
-    )
-
-    private suspend fun sendOpenRoom(
-        owner: HiveConnection,
-        text: String,
-        agents: List<String>,
-        title: String?,
-        cwd: String?,
-        each: Boolean,
-        first: List<String>,
-        modes: Map<String, String>,
-        folders: Map<String, String>,
     ): String {
         ensureOpen()
-        require(text.isNotBlank() && text.length <= 100_000)
-        require(agents.size in 1..MAX_ROOM_AGENTS && agents.all { it.isNotBlank() && it.length <= 128 } &&
-            agents.distinct().size == agents.size)
+        require(text.isNotBlank()) { "text is required" }
+        require(agents.isNotEmpty() && agents.all { it.isNotBlank() } && agents.distinct().size == agents.size)
         require(first.all { it in agents } && (!each || first.isEmpty()))
-        require(modes.all { (agent, mode) -> agent in agents && mode.isNotBlank() && mode.length <= 128 })
-        require((title?.length ?: 0) <= 200 && (cwd?.length ?: 0) <= 4096)
-        require(folders.all { (id, dir) -> id.isNotBlank() && id.length <= 64 && dir.isNotBlank() && dir.length <= 4096 })
-        val link = synchronized(lock) {
-            current(owner)
-            activeLink ?: throw DshClosedException()
-        }
+        require(modes.all { (agent, mode) -> agent in agents && mode.isNotBlank() })
         val reply = transport.request(
             "room-open",
             buildJsonObject {
@@ -424,12 +353,15 @@ class HiveWatchClient internal constructor(
         ) as? JsonObject
         val roomId = reply?.str("room")?.takeIf { it.isNotBlank() }
             ?: throw DshProtocolException("room-open returned no room id")
+        val link: AgentFeedLink?
+        val host: String?
         synchronized(lock) {
-            if (closed || activeLink !== link || owner !== _connection.value) {
-                throw DshClosedException("Room opened on a retired connection")
-            }
+            link = activeLink
+            host = hostId
         }
-        followRoomLocked(link, link.host, roomId)
+        if (link != null && host != null) {
+            followRoomLocked(link, host, roomId)
+        }
         return roomId
     }
 
@@ -439,7 +371,6 @@ class HiveWatchClient internal constructor(
         synchronized(lock) {
             if (closed) return
             closed = true
-            _connection.value = null
             generation += 1
             oldLink = activeLink
             activeLink = null
@@ -461,22 +392,9 @@ class HiveWatchClient internal constructor(
 
     /** Non-suspending teardown helper for Compose `DisposableEffect`. */
     fun closeAsync() {
-        synchronized(lock) {
-            if (closed) return
-            _connected.value = false
-            _connection.value = null
-        }
+        val alreadyClosed = synchronized(lock) { closed }
+        if (alreadyClosed) return
         scope.launch { close() }
-    }
-
-    private fun clearHost() {
-        rooms.clear()
-        nodeCards.clear()
-        talk = emptyList()
-        here = JsonObject(emptyMap())
-        neighbours.clear()
-        feedsByName.clear()
-        feedsByChannel.clear()
     }
 
     private suspend fun connectInternal() = linkMutex.withLock {
@@ -506,7 +424,13 @@ class HiveWatchClient internal constructor(
                     val sameHost = hostId == link.host
                     if (!sameHost) {
                         hostId = link.host
-                        clearHost()
+                        rooms.clear()
+                        nodeCards.clear()
+                        talk = emptyList()
+                        here = JsonObject(emptyMap())
+                        neighbours.clear()
+                        feedsByName.clear()
+                        feedsByChannel.clear()
                     }
                     shouldAnnounce = true
                 }
@@ -532,10 +456,7 @@ class HiveWatchClient internal constructor(
             )
             subscribeHostFeeds(link, link.host)
             synchronized(lock) {
-                if (!closed && gen == generation) {
-                    _connected.value = true
-                    updateConnection()
-                }
+                if (!closed && gen == generation) _connected.value = true
             }
         } catch (c: CancellationException) {
             throw c
@@ -552,25 +473,13 @@ class HiveWatchClient internal constructor(
         openOrReopenFeed(
             link = link,
             feed = "$host/hive",
-            onEntries = hostEntries@ { liveLink, entries, _ ->
+            onEntries = { liveLink, entries, _ ->
                 var newRooms: List<String> = emptyList()
                 synchronized(lock) {
                     val found = ArrayList<String>()
                     for (entry in entries) {
                         val body = entry.body as? JsonObject ?: continue
-                        (body["here"] as? JsonObject)?.let { next ->
-                            val previous = here.str("id")
-                            if (!previous.isNullOrBlank() && next.str("id") != previous) {
-                                // The node can outlive its Host. Its old cursors and seat bindings cannot.
-                                clearHost()
-                                hostId = null
-                                _supported.value = null
-                                onLinkDown()
-                                publishView()
-                                return@hostEntries
-                            }
-                            here = next
-                        }
+                        (body["here"] as? JsonObject)?.let { here = it }
                         body.str("room")?.let { found.add(it) }
                     }
                     newRooms = found
@@ -586,10 +495,7 @@ class HiveWatchClient internal constructor(
                 }
             },
             onGone = {
-                synchronized(lock) {
-                    _supported.value = false
-                    updateConnection()
-                }
+                synchronized(lock) { _supported.value = false }
             },
         )
         openOrReopenFeed(
@@ -893,9 +799,8 @@ class HiveWatchClient internal constructor(
             oldLink = activeLink
             activeLink = null
             feedsByChannel.clear()
-            _connection.value = null
-            _connected.value = false
         }
+        _connected.value = false
         if (oldLink != null) {
             scope.launch { runCatching { oldLink.close() } }
         }
@@ -915,7 +820,7 @@ class HiveWatchClient internal constructor(
     }
 
     private fun publishView() {
-        synchronized(lock) {
+        val snapshot = synchronized(lock) {
             val ownId = here.str("id").orEmpty()
             val seenHosts = HashSet<String>().apply { if (ownId.isNotEmpty()) add(ownId) }
             val peerViews = ArrayList<HiveHostView>()
@@ -925,18 +830,9 @@ class HiveWatchClient internal constructor(
                 if (pid.isEmpty() || !seenHosts.add(pid)) continue
                 peerViews.add(HiveHostView.fromJson(peer.here, peer.rooms, peer.talk))
             }
-            _view.value = HiveHostView.fromJson(here, rooms, talk, peerViews)
-            updateConnection()
+            HiveHostView.fromJson(here, rooms, talk, peerViews)
         }
-    }
-
-    private fun updateConnection() {
-        val id = _view.value.id
-        if (closed || !_connected.value || _supported.value != true || id.isBlank() || activeLink == null) {
-            _connection.value = null
-        } else if (_connection.value?.hostId != id) {
-            _connection.value = HiveConnection(id)
-        }
+        _view.value = snapshot
     }
 
     private fun ensureOpen() {

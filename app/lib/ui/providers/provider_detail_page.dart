@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../state/providers_state.dart';
 import '../common/app_dialog.dart';
 import '../common/expand_reveal.dart';
@@ -17,6 +18,7 @@ import '../features/feature_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'native_provider_detail_page.dart';
 import 'provider_form_page.dart';
 import 'provider_model_page.dart';
 import 'provider_widgets.dart';
@@ -29,14 +31,16 @@ String _protocolShort(ProviderApi? api) => switch (api) {
   null => '—',
 };
 
-class ProviderDetailPage extends ConsumerStatefulWidget {
+class ProviderDetailPage extends ConsumerWidget {
   const ProviderDetailPage({super.key, required this.providerId});
 
   /// Looked up in the live read-back, so edits made elsewhere show up.
   final String providerId;
 
   @override
-  ConsumerState<ProviderDetailPage> createState() => _ProviderDetailPageState();
+  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
+      ? NativeProviderDetailPage(providerId: providerId)
+      : _FlutterProviderDetailPage(providerId: providerId);
 }
 
 /// Outcome of 「测试连接」.
@@ -58,7 +62,17 @@ class _Failed extends _Probe {
   final String message;
 }
 
-class _ProviderDetailPageState extends ConsumerState<ProviderDetailPage> {
+/// The original Flutter presentation, kept intact on every non-Android host.
+class _FlutterProviderDetailPage extends ConsumerStatefulWidget {
+  const _FlutterProviderDetailPage({required this.providerId});
+
+  final String providerId;
+
+  @override
+  ConsumerState<_FlutterProviderDetailPage> createState() => _FlutterProviderDetailPageState();
+}
+
+class _FlutterProviderDetailPageState extends ConsumerState<_FlutterProviderDetailPage> {
   _Probe? _probe;
   bool _deleting = false;
 

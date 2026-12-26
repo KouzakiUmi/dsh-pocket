@@ -1,192 +1,40 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
-import android.app.Application
 import androidx.compose.runtime.*
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.kouzakiumi.dsh_pocket.chat.*
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatCommandCompactionPrevious
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatTurnEnded
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonUntitledChat
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAttachmentUploadFailed
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateSendFailed
-import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
-import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSecureSecretStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
-import io.github.kouzakiumi.dsh_pocket.phoneui.PhoneSettingsHost
-import io.github.kouzakiumi.dsh_pocket.core.platform.phone.LocalSkillGateway
-import io.github.kouzakiumi.dsh_pocket.settings.PermissionLocalHost
-import io.github.kouzakiumi.dsh_pocket.settings.MediaGeneration
 import java.io.Closeable
 import java.util.UUID
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 
 /** Only the standalone application owns writes. The Flutter application's debug preview does not. */
-interface StandaloneChatHost {
-    val managedEngine: ManagedEngineHost? get() = null
-    val deviceSettings: DeviceSettingsHost? get() = null
-    val launcherIcons: LauncherIconHost? get() = null
-    fun phoneSettings(): PhoneSettingsHost? = null
-    val phoneSkills: LocalSkillGateway? get() = null
-    val localPermissions: PermissionLocalHost? get() = null
-    fun personalization(): io.github.kouzakiumi.dsh_pocket.settings.PersonalizationHost? = null
-    val workOnly: Boolean get() = false
-    val launcher: Class<out NativeMainActivity> get() = NativeMainActivity::class.java
-}
+interface StandaloneChatHost
 
-internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
-    val engine = (app as? StandaloneChatHost)?.managedEngine
-    val workOnly = (app as? StandaloneChatHost)?.workOnly == true
-    private var stopObserving: (() -> Unit)? = null
-    private val prefs = FlutterSharedPrefsStore(app)
+internal class ChatHostModel : ViewModel() {
     private val bindings = SessionBindings()
-    private val notifications = ShellNotificationAdapter()
-    private var sessionAlerts: ShellSessionAlerts? = null
-    private var onNotificationEffects: ((List<ShellNotificationEffect>) -> Unit)? = null
 
-    fun attachNotifications(strings: L10n, publish: (List<ShellNotificationEffect>) -> Unit): Closeable {
-        shortcutStrings = strings
-        sessionAlerts?.stop()
-        val alerts = ShellSessionAlerts(notifications, strings, publish)
-        sessionAlerts = alerts
-        onNotificationEffects = publish
-        return Closeable {
-            if (sessionAlerts === alerts) {
-                alerts.stop()
-                sessionAlerts = null
-                onNotificationEffects = null
-            }
-        }
-    }
-
-    fun refreshNotificationRequests() {
-        sessionAlerts?.refreshPending()
-    }
-
-    fun setNotificationPrefs(value: ShellNotificationPrefs) {
-        emitNotifications(notifications.onPrefsChanged(value))
-    }
-
-    private fun emitNotifications(effects: List<ShellNotificationEffect>) {
-        if (effects.isNotEmpty()) onNotificationEffects?.invoke(effects)
-    }
-
-    private fun syncViewedNotificationTarget() {
-        val target = selection?.let { ShellSessionTarget(it.hostKey, it.id) }
-        emitNotifications(notifications.onViewedSessionChanged(target))
-    }
-
-    private inner class Host(
-        val connection: ChatConnection,
-        val view: ChatViewPersistence,
-    ) {
-        val carrier get() = connection.carrier
-        val run get() = connection.run
-        fun current(): Boolean = connection.current()
-        val directory by lazy {
-            check(connection.hasDsh)
-            SessionDirectory.from(carrier)
-        }
+    private inner class Host(val url: String, val cookie: String, val identity: Any = Any()) {
+        val carrier = HttpWsCarrier(url, cookie)
+        val directory = SessionDirectory.from(carrier)
         val key = UUID.randomUUID().toString()
-        val binding: Int = connection.binding(bindings)
+        val binding: Int = bindings.of(identity, cookie)
+        val drafts = SessionDrafts()
         val approvalAttempts = ApprovalAttempts()
-        val drawer = ChatHomeShellState()
-        // Private to this login. Never serialize a member key as a route or an Intent.
-        var memberChat: String? = null
-        var pairing: ShellEntry.Pairing? = null
     }
 
     private var host by mutableStateOf<Host?>(null)
     private var login: Job? = null
-    private var monitor: Job? = null
     private var directoryTask: Job? = null
     private var workspaceTask: Job? = null
-    private var workspaceDeadline: Job? = null
     private var visible = false
-    var firstLogin = true
-        private set
-    fun stayOnLogin() { firstLogin = false }
     val carrier: DshCarrier? get() = host?.carrier
-    val loginIdentity get() = host?.key
-    fun owns(source: DshCarrier) = host?.let { it.carrier === source && it.current() } == true
-    val agentCarrier get() = host?.connection?.agentCarrier
-    val agentOnly get() = host?.connection?.hasDsh == false
-    val managedLocal get() = host?.run?.current() == true
-    val safeMode get() = host?.run?.safeMode == true
-    fun pluginWeb(source: DshCarrier) = host?.takeIf { it.carrier === source }?.connection?.pluginWeb()
-    fun voiceAccount(source: DshCarrier) = host?.takeIf { it.carrier === source }?.connection?.voiceAccount()
-    var modelRevision by mutableIntStateOf(0)
-        private set
-    fun credentialsChanged(source: DshCarrier) {
-        if (owns(source) && managedLocal) modelRevision++
-    }
-    val defaultCwd get() = host?.connection?.defaultCwd
-    val localOrigin get() = host?.run?.takeIf { it.current() }?.let { "http://127.0.0.1:${it.port}" }
-    val remoteHost get() = host?.connection?.remote != null
-    val relayHost get() = host?.connection?.remote?.kind == "relay"
-    fun reopenRelay(source: DshCarrier) {
-        if (carrier !== source || !relayHost || connecting) return
-        // A second control socket for the same phone can revoke the previous login.
-        // Retire it first, only after the user accepts the host-switch warning.
-        closeHost(signOut = false)
-        inbox?.offer(ShellEntry.RelaySwitch)?.routed = true
-    }
-    fun stagePairing(source: DshCarrier, offer: ShellEntry.Pairing?) {
-        host?.takeIf { it.carrier === source }?.pairing = offer
-    }
-    fun pairing(source: DshCarrier) = host?.takeIf { it.carrier === source }?.pairing
-    fun providerStore(source: DshCarrier): ManagedProviderStore? {
-        val owner = host?.takeIf { it.carrier === source && it.run?.current() == true } ?: return null
-        return ManagedProviderStore(FlutterSecureSecretStore(getApplication<Application>())) {
-            host === owner && owner.current()
-        }
-    }
-    val drawer get() = host?.drawer
-    val chatView get() = host?.view
-    fun setMemberChat(source: DshCarrier, key: String?): Boolean {
-        val owner = host?.takeIf { it.carrier === source } ?: return false
-        if (key != null && key.isBlank()) return false
-        owner.memberChat = key
-        return true
-    }
-
-    fun memberChat(source: DshCarrier): String? = host?.takeIf { it.carrier === source }?.memberChat
-
     private var requestedSession: String? = null
-    private var inbox: ShellInbox? = null
-    private var shortcutStrings: L10n? = null
 
-    suspend fun publishRecents(strings: L10n, rows: List<SessionSummary>, archived: Set<String>) {
-        val source = directoryHost ?: return
-        shortcutStrings = strings
-        val owner = source.view.hostId
-        val recent = if (owner == null) emptyList() else rows.asSequence()
-            .filterNot { it.blank || it.isSubagent || it.sessionId in archived }
-            .distinctBy { it.sessionId }
-            .take(3)
-            .map { ShellRecent(owner, it.sessionId, chatHomeTitle(it, strings.commonUntitledChat)) }
-            .toList()
-        ShellShortcuts.publish(getApplication<Application>(), strings, recent)
-    }
-
-    fun bindInbox(value: ShellInbox) {
-        inbox = value
-    }
-
-    fun resumeAfterEntry() {
-        host?.let(::restoreIfReady)
-    }
-
-    fun finishEntry(delivery: ShellDelivery) {
-        if (inbox?.finish(delivery) == true) host?.let(::restoreIfReady)
-    }
-
-    fun requestSession(previous: DshCarrier, id: String) {
-        if (carrier !== previous) return
-        host?.view?.state?.cancelRestore()
+    fun requestSession(id: String) {
         requestedSession = id
     }
 
@@ -201,113 +49,23 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         private set
     var workspace by mutableStateOf<WorkspaceSnapshot?>(null)
         private set
-    var workspaceActions by mutableStateOf<WorkspaceActions?>(null)
-        private set
     var workspaceFailed by mutableStateOf(false)
         private set
     var selection by mutableStateOf<Conversation?>(null)
         private set
     var error by mutableStateOf<String?>(null)
 
-    fun connect(port: Int, token: String) = signIn(port, token, null)
-
-    /** Called on the install worker only after the user confirms a local runtime. */
-    fun beginSetup(firstInstall: Boolean) {
-        val setup = OnboardingPrefs(prefs)
-        check(setup.declineLocal(false))
-        if (firstInstall && setup.read().step == null) {
-            check(setup.saveStep(if (workOnly) SetupStep.Appearance else SetupStep.Slim))
-        }
-    }
-
-    fun connectManaged(configure: Boolean = false) = signIn(0, "", checkNotNull(engine), configure)
-
-    private fun signIn(manualPort: Int, token: String, owner: ManagedEngineHost?, configure: Boolean = false) {
-        beginLogin(owner, configure = configure) {
-            val run = if (owner == null) null else withContext(Dispatchers.IO) { checkNotNull(owner.currentRun()) }
-            val port = run?.port ?: manualPort
-            val cookie = withContext(Dispatchers.IO) { run?.signIn() ?: loginLocalEngine(port, token) }
-            currentCoroutineContext().ensureActive()
-            ChatConnection.local(port, cookie, run)
-        }
-    }
-
-    /** Invoked on main. A rejected transfer leaves the remote login with the initiating screen. */
-    fun connectRemote(source: DshCarrier?, acquire: () -> ChatConnection): Boolean {
-        val previous = host
-        if (source !== previous?.carrier || previous?.current() == false) return false
-        if ((previous == null && !visible) || connecting || !viewModelScope.isActive) return false
-        val ready = try { acquire() } catch (_: Exception) {
-            loginFailed = true
-            return false
-        }
-        if (ready.remote == null) {
-            viewModelScope.launch(NonCancellable + Dispatchers.IO) { runCatching { ready.close() } }
-            return false
-        }
-        return beginLogin(null, previous) { ready }
-    }
-
-    fun cancelSwitch(source: DshCarrier) {
-        if (carrier === source && connecting) login?.cancel()
-    }
-
-    private fun beginLogin(
-        owner: ManagedEngineHost?, previous: Host? = null, configure: Boolean = false,
-        acquire: suspend () -> ChatConnection,
-    ): Boolean {
-        if (host !== previous || (previous == null && !visible) || connecting || !viewModelScope.isActive) return false
-        firstLogin = false
+    fun connect(port: Int, token: String) {
+        if (!visible || connecting || connected) return
         connecting = true
         loginFailed = false
-        login = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+        login = viewModelScope.launch {
             try {
-                val connection = acquire()
-                val connectedHost = try {
-                    val view = connection.loadView(prefs, viewModelScope)
-                    ensureActive()
-                    check(host === previous && previous?.current() != false && connection.current())
-                    val result = Host(connection, view)
-                    if (owner != null) {
-                        stopObserving = owner.observe {
-                            if (host === result && !result.current()) closeHost(signOut = false)
-                        }
-                    }
-                    check(result.current())
-                    result
-                } catch (failure: Exception) {
-                    if (owner != null) {
-                        stopObserving?.invoke()
-                        stopObserving = null
-                    }
-                    withContext(NonCancellable + Dispatchers.IO) { runCatching { connection.close() } }
-                    throw failure
-                }
-                // No suspension between retiring the old login and publishing its replacement.
-                // The old host and its drafts stay alive on a failed or cancelled acquisition.
-                if (previous != null) closeHost(signOut = false, switching = true)
-                // Publishing the host replaces the login route. The chat list starts both
-                // readers in foreground(true) once the login lifecycle has been disposed.
-                host = connectedHost
-                if (engine != null && (owner != null || connection.remote != null)) {
-                    viewModelScope.launch(Dispatchers.IO) {
-                        if (host === connectedHost && connectedHost.current()) runCatching {
-                            OnboardingPrefs(prefs).rememberLogin(connection.remote)
-                        }
-                    }
-                }
-                if (configure && owner != null && inbox?.current == null)
-                    inbox?.offer(ShellEntry.Page(ShellPage.Providers))
-                emitNotifications(notifications.onHostChanged(connectedHost.key))
-                connection.lost?.let { lost ->
-                    monitor = viewModelScope.launch {
-                        lost.first { it }
-                        if (host === connectedHost) {
-                            closeHost(signOut = false)
-                            loginFailed = true
-                        }
-                    }
-                }
+                val cookie = withContext(Dispatchers.IO) { loginLocalEngine(port, token) }
+                ensureActive()
+                host = Host("http://127.0.0.1:$port/", cookie)
+                refresh()
+                followWorkspace()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -316,78 +74,33 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 connecting = false
             }
         }
-        return true
     }
 
-    /**
-     * Updates the UI lifecycle. A connected native shell keeps its selected session subscribed
-     * while the activity is backgrounded so the foreground service can receive a completed turn
-     * or a host request. Directory and workspace feeds still stop when the UI is hidden.
-     */
-    fun foreground(started: Boolean, keepSession: Boolean = false) {
+    fun foreground(started: Boolean) {
         if (started) schedules(false)
         if (visible == started) return
         visible = started
-        val chat = selection
-        val run = host?.run?.takeIf { it.current() }
-        chat?.foreground(started, keepSession, run)
-        if (started && chat != null && run != null) {
-            chat.transportNotice.checking?.let { window ->
-                viewModelScope.launch {
-                    val blockedAt = withContext(Dispatchers.IO) { run.networkBlockedAt() }
-                    if (current(chat) && host?.run === run && run.current()) {
-                        val ready = chat.session.state.value.phase == NativeChatFrame.Phase.READY
-                        chat.transportNotice.checked(window, blockedAt.takeIf { ready })
-                    }
-                }
-            }
-        }
-        emitNotifications(notifications.onForegroundChanged(started))
-        if (!started && keepSession && chat != null) {
-            // A refused or redelivered decision stays manual even if this session has a grant.
-            val preset = sessions.firstOrNull { it.sessionId == chat.id }?.projections?.agentPreset
-            sessionAlerts?.watch(viewModelScope, chat, preset) { pending -> manualRequests(chat, pending) }
-        } else {
-            sessionAlerts?.stop()
-        }
+        selection?.foreground(started)
         if (started) {
-            syncViewedNotificationTarget()
             refresh()
             followWorkspace()
         } else {
             login?.cancel()
-            stopDirectory()
+            directoryTask?.cancel()
+            workspaceTask?.cancel()
         }
     }
 
-    fun disconnect() = closeHost(signOut = true)
-
-    private fun closeHost(signOut: Boolean, switching: Boolean = false) {
-        monitor?.cancel()
-        monitor = null
-        stopObserving?.invoke()
-        stopObserving = null
-        inbox?.clear()
-        // An agent-only desktop has no session directory to replace the previous shortcuts.
-        if (signOut || switching || (remoteHost && viewModelScope.isActive)) shortcutStrings?.let { strings ->
-            viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                ShellShortcuts.publish(getApplication<Application>(), strings, emptyList())
-            }
-        }
-        shortcutStrings = null
-        if (signOut) host?.view?.state?.signOut()
-        sessionAlerts?.stop()
+    fun disconnect() {
         schedules(false)
-        if (!switching) login?.cancel()
-        stopDirectory()
+        login?.cancel()
+        directoryTask?.cancel()
+        workspaceTask?.cancel()
         selection?.close()
         selection = null
-        emitNotifications(notifications.onHostChanged(null))
         val previous = host
         host = null
-        if (!switching) bindings.clear()
         requestedSession = null
-        status = ChatHomeStatus.Loading
         workspace = null
         workspaceFailed = false
         sessions = emptyList()
@@ -395,207 +108,44 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         loginFailed = false
         // onCleared also calls here after the ViewModel scope has been cancelled.
         if (previous != null) viewModelScope.launch(NonCancellable + Dispatchers.IO) {
-            runCatching { previous.connection.close() }
+            runCatching { previous.carrier.close() }
         }
     }
 
-    override fun onCleared() = closeHost(signOut = false)
-
-    // A rejected login stays paused across Activity stops. Only an explicit sign-in starts
-    // a new directory. An already selected chat owns its own authentication and draft.
-    private val directoryHost: Host?
-        get() = host?.takeIf { visible && it.current() && it.connection.hasDsh && status != ChatHomeStatus.SignInRequired }
-
-    private fun stopDirectory() {
-        retireWorkspace()
-        directoryTask?.cancel()
-        workspaceTask?.cancel()
-    }
-
-    private fun retireWorkspace() {
-        workspaceDeadline?.cancel()
-        workspaceDeadline = null
-        workspaceActions?.retire()
-        workspaceActions = null
-        host?.drawer?.workspaceId = null
-    }
-
-    private fun awaitWorkspace(source: Host) {
-        retireWorkspace()
-        workspaceFailed = false
-        // The feed can keep reconnecting without a baseline. Offer a read-only retry while
-        // leaving the subscription alive so a late baseline still unlocks the drawer.
-        workspaceDeadline = viewModelScope.launch {
-            delay(10_000)
-            if (source === directoryHost && workspaceActions == null) workspaceFailed = true
-        }
-    }
-
-    private fun syncFilter(source: Host) {
-        val id = source.view.state.prefs.selected
-        source.drawer.workspaceId = id?.takeIf {
-            workspaceActions != null && workspace?.workspaces?.any { row -> row.workspaceId == id } == true
-        }
-    }
-
-    private fun restoreIfReady(source: Host) {
-        if (source !== directoryHost || selection != null || requestedSession != null || inbox?.awaitingSelection == true ||
-            status != ChatHomeStatus.Ready || workspaceActions == null
-        ) return
-        source.view.state.takeRestore(sessions, workspace)?.let { select(it, restoring = true) }
-    }
-
-    fun filterWorkspace(actions: WorkspaceActions, id: String?) {
-        val source = directoryHost ?: return
-        if (actions !== workspaceActions) return
-        if (id != null && workspace?.workspaces?.any { it.workspaceId == id } != true) return
-        source.view.state.filter(id)
-        syncFilter(source)
-    }
-
-    fun pinWorkspace(actions: WorkspaceActions, row: Workspace, pinned: Boolean) {
-        val source = directoryHost ?: return
-        if (actions !== workspaceActions || row !in workspace?.workspaces.orEmpty()) return
-        source.view.state.pin(row.workspaceId, pinned)
-    }
-
-    fun groupWorkspace(actions: WorkspaceActions, row: Workspace, name: String?) {
-        val source = directoryHost ?: return
-        if (actions !== workspaceActions || row !in workspace?.workspaces.orEmpty()) return
-        source.view.state.group(row.workspaceId, name)
-    }
-
-    suspend fun editWorkspace(
-        actions: WorkspaceActions,
-        snapshot: WorkspaceSnapshot,
-        edit: WorkspaceEdit,
-        strings: L10n,
-    ): String? {
-        val source = directoryHost ?: throw RetiredSessionOperation()
-        if (workspaceActions !== actions) throw RetiredSessionOperation()
-        val previous = source.drawer.workspaceId
-        val failure = actions.edit(snapshot, edit, strings) { id ->
-            if (edit is WorkspaceEdit.Add && source === directoryHost && workspaceActions === actions &&
-                source.drawer.workspaceId == previous
-            ) {
-                source.view.state.added(id, edit.path)
-                syncFilter(source)
-            }
-        }
-        if (failure == null && edit is WorkspaceEdit.Remove && source === directoryHost && workspaceActions === actions) {
-            source.view.state.forget(edit.workspace.workspaceId)
-            syncFilter(source)
-        }
-        return failure
-    }
-
-    private fun requireDirectorySignIn() {
-        if (selection != null) return
-        status = ChatHomeStatus.SignInRequired
-        stopDirectory()
-    }
-
-    private fun launchDirectoryTask(
-        source: Host,
-        onFailure: () -> Unit,
-        work: suspend CoroutineScope.() -> Unit,
-    ): Job = viewModelScope.launch {
-        try {
-            work()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (failure: Exception) {
-            ensureActive()
-            if (source !== directoryHost) return@launch
-            if (selection == null && failure is DshHttpException && failure.requiresSignIn) {
-                // The other reader must not publish a late baseline or select a requested chat.
-                requireDirectorySignIn()
-            } else {
-                onFailure()
-            }
-        }
-    }
-
-    fun signInToDirectoryAgain(previous: DshCarrier) {
-        if (visible && carrier === previous && selection == null && status == ChatHomeStatus.SignInRequired) {
-            disconnect()
-        }
-    }
+    override fun onCleared() = disconnect()
 
     fun followWorkspace() {
-        val source = directoryHost ?: return
+        val source = host ?: return
         workspaceTask?.cancel()
-        awaitWorkspace(source)
-        workspaceTask = launchDirectoryTask(source, onFailure = { workspaceFailed = true }) {
-            workspaceFeed(source.carrier, onReset = {
-                if (isActive && source === directoryHost) awaitWorkspace(source)
-            }).collect {
-                ensureActive()
-                if (source !== directoryHost) return@collect
-                workspace = it
-                val actions = workspaceActions
-                if (actions == null) {
-                    workspaceDeadline?.cancel()
-                    workspaceDeadline = null
-                    workspaceFailed = false
-                    workspaceActions = WorkspaceActions(
-                        source.directory, it,
-                        onAuthRequired = { if (source === directoryHost) requireDirectorySignIn() },
-                        onRefreshNeeded = { if (source === directoryHost) workspaceFailed = true },
-                    )
-                } else actions.update(it)
-                syncFilter(source)
-                val current = selection
-                if (current != null && current.id in it.archivedIds) {
-                    current.close()
-                    selection = null
-                    source.view.state.select(null)
-                    syncViewedNotificationTarget()
+        workspaceFailed = false
+        workspaceTask = viewModelScope.launch {
+            try {
+                workspaceFeed(source.carrier).collect {
+                    ensureActive()
+                    if (source === host && visible) {
+                        workspace = it
+                        val current = selection
+                        if (current != null && current.id in it.archivedIds) {
+                            current.close()
+                            selection = null
+                        }
+                    }
                 }
-                restoreIfReady(source)
+                workspaceFailed = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (source === host && visible) workspaceFailed = true
             }
-            ensureActive()
-            if (source === directoryHost) workspaceFailed = true
         }
     }
 
     fun refresh() = directory { null }
 
-    fun openRecent(delivery: ShellDelivery, missing: String) {
-        val source = directoryHost ?: return
-        val registry = workspace ?: return
-        val recent = delivery.entry as? ShellEntry.Recent ?: return
-        if (inbox?.current !== delivery || status != ChatHomeStatus.Ready || workspaceActions == null) return
-        source.view.state.cancelRestore()
-        if (recent.host == source.view.hostId && canOpenSavedChat(recent.sessionId, sessions, registry)) {
-            this.open(recent.sessionId)
-        } else error = missing
-        finishEntry(delivery)
-    }
-
-    /** A trusted shortcut or shared content can prepare an editor, never send a prompt. */
-    fun composeEntry(delivery: ShellDelivery, actions: WorkspaceActions) {
-        val source = directoryHost ?: return
-        val retryList = status == ChatHomeStatus.Failed && delivery.createdId != null
-        if (inbox?.current !== delivery || delivery.entry !is ShellEntry.Compose ||
-            actions !== workspaceActions || (status != ChatHomeStatus.Ready && !retryList) || delivery.creating ||
-            (delivery.owner != null && delivery.owner != source.key)
-        ) return
-        delivery.owner = source.key
-        create(source.drawer.workspaceId, delivery)
-    }
-
-    fun create(workspaceId: String?, delivery: ShellDelivery? = null) = directory(delivery) {
-        val source = checkNotNull(host)
-        source.view.state.cancelRestore()
-        // A list failure after a successful create can only retry the read.
-        delivery?.createdId?.let { return@directory it }
+    fun create(workspaceId: String?, stillSelected: () -> Boolean = { true }, onMissing: (String) -> Unit) = directory {
         val original = selection
-        createInWorkspace(workspaceId, onMissing = { missing ->
-            source.view.state.forget(missing)
-            syncFilter(source)
-        }, stillSelected = { source.drawer.workspaceId == workspaceId }, defaultCwd = source.connection.defaultCwd) { id, cwd ->
-            check(visible && source.current() && host?.directory === this && original === selection)
+        createInWorkspace(workspaceId, onMissing, stillSelected) { id, cwd ->
+            check(visible && host?.directory === this && original === selection)
             createSession(workspaceId = id, cwd = cwd)
         }.sessionId
     }
@@ -608,102 +158,65 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     fun archive(id: String, restore: Boolean) = directory {
         if (restore) unarchiveSession(id) else archiveSession(id, stopActivity = false)
         if (currentCoroutineContext().isActive && !restore && selection?.id == id) {
-            selection?.close()
+            selection?.let { chat ->
+                host?.drafts?.save(chat.id, chat.draft, chat.retry)
+                chat.close()
+            }
             selection = null
-            host?.view?.state?.select(null)
-            syncViewedNotificationTarget()
         }
         null
     }
 
-    private fun directory(delivery: ShellDelivery? = null, operation: suspend SessionDirectory.() -> String?) {
-        val source = directoryHost ?: return
-        if (directoryTask?.isActive == true) return
-        delivery?.creating = true
-        delivery?.failure = false
+    private fun directory(operation: suspend SessionDirectory.() -> String?) {
+        val source = host ?: return
+        if (!visible || directoryTask?.isActive == true) return
         status = ChatHomeStatus.Loading
         val original = selection
-        directoryTask = launchDirectoryTask(source, onFailure = { status = ChatHomeStatus.Failed }) {
-            val created = source.directory.operation()
-            ensureActive()
-            if (delivery != null) {
-                if (source !== directoryHost || inbox?.current !== delivery) return@launchDirectoryTask
-                delivery.createdId = checkNotNull(created)
-            }
-            val rows = source.directory.listSessions().filterNot { it.isSubagent }
-            ensureActive()
-            if (source !== directoryHost) return@launchDirectoryTask
-            sessions = rows
-            status = ChatHomeStatus.Ready
-            if (delivery != null) {
-                val entry = delivery.entry as? ShellEntry.Compose ?: return@launchDirectoryTask
-                if (inbox?.current === delivery && original === selection && workspaceActions != null &&
-                    created != null && rows.singleOrNull { it.sessionId == created } != null &&
-                    created !in workspace?.archivedIds.orEmpty()
-                ) {
-                    select(created, entry.share?.text.orEmpty())
-                    selection?.importedText = entry.share?.text
-                    selection?.pendingEntry = entry
-                    finishEntry(delivery)
+        directoryTask = viewModelScope.launch {
+            try {
+                val created = source.directory.operation()
+                ensureActive()
+                val rows = source.directory.listSessions().filterNot { it.isSubagent }
+                ensureActive()
+                if (source !== host || !visible) return@launch
+                sessions = rows
+                status = ChatHomeStatus.Ready
+                val target = created ?: requestedSession
+                requestedSession = null
+                if (target != null && original === selection && rows.any { it.sessionId == target }) {
+                    // A library restore may precede the next workspace baseline.
+                    if (target != selection?.id) select(target)
                 }
-                return@launchDirectoryTask
-            }
-            val target = created ?: requestedSession
-            requestedSession = null
-            if (target != null && original === selection && rows.any { it.sessionId == target }) {
-                // A library restore may precede the next workspace baseline.
-                if (target != selection?.id) select(target)
-            }
-            restoreIfReady(source)
-        }
-        if (delivery != null) directoryTask?.invokeOnCompletion {
-            viewModelScope.launch {
-                delivery.creating = false
-                if (inbox?.current === delivery) delivery.failure = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (source === host) status = ChatHomeStatus.Failed
             }
         }
     }
 
     fun open(id: String) {
-        if (directoryHost == null) return
         if (sessions.none { it.sessionId == id } || id in workspace?.archivedIds.orEmpty()) return
         if (selection?.id != id) select(id)
     }
 
     fun retry(previous: Conversation) {
-        if (current(previous) && previous.session.state.value.phase != NativeChatFrame.Phase.SIGN_IN_REQUIRED) {
-            select(previous.id)
-        }
+        if (previous === selection) select(previous.id)
     }
 
-    fun signInAgain(previous: Conversation) {
-        // Only the expired chat may end its host. A delayed click must not log out a new login.
-        if (current(previous) && previous.session.state.value.phase == NativeChatFrame.Phase.SIGN_IN_REQUIRED) {
-            disconnect()
-        }
-    }
-
-    private fun select(id: String, draft: String? = null, restoring: Boolean = false) {
+    private fun select(id: String, draft: String? = null) {
         val source = host ?: return
-        if (!visible || id.isBlank() || !source.current()) return
-        selection?.close()
+        if (!visible || id.isBlank()) return
+        selection?.let { chat ->
+            source.drafts.save(chat.id, chat.draft, chat.retry)
+            chat.close()
+        }
         selection = null
         error = null
-        val saved = source.view.drafts.take(id)
-        val next = try {
-            Conversation(id, source.connection, source.key,
-                draft ?: saved?.text.orEmpty(), if (draft == null) saved?.retry else null, binding = source.binding,
-                currentRun = source::current, drafts = source.view.drafts)
-        } catch (failure: IllegalArgumentException) {
-            // The service can retire the owner between selecting the row and starting the reader.
-            if (source.current()) throw failure
-            if (host === source) closeHost(signOut = false)
-            return
-        }
-        if (draft == null && saved?.imported == true) next.importedText = saved.text
+        val saved = source.drafts.take(id)
+        val next = Conversation(id, source.url, source.cookie, source.key,
+            draft ?: saved?.text.orEmpty(), if (draft == null) saved?.retry else null, binding = source.binding)
         selection = next
-        if (!restoring) source.view.state.select(id)
-        syncViewedNotificationTarget()
     }
 
     private var scheduledOwner: NativeChatSession? = null
@@ -722,8 +235,8 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         val source = checkNotNull(host)
         check(scheduleVisible && !visible && scheduledOwner == null)
         check(sessions.any { it.sessionId == id && !it.isSubagent } && id !in workspace?.archivedIds.orEmpty())
-        val reader = source.connection.reader(id, source.binding) {
-            it == id && scheduleVisible && host === source && source.current()
+        val reader = NativeChatSession(id, source.url, source.cookie, binding = source.binding) {
+            it == id && scheduleVisible && host === source
         }
         scheduledOwner = reader
         try {
@@ -750,8 +263,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 // Paths and skills are ordinary prompts. Preserve the original send guard.
                 val attempt = chat.retry.forSubmission(line, emptyList())
                 chat.retry = attempt
-                actions.commands.prompt(line, requestId = attempt.requestId, mode = checkNotNull(attempt.modeForDispatch(null)),
-                    timeZone = java.util.TimeZone.getDefault().id)
+                actions.commands.prompt(line, requestId = attempt.requestId, timeZone = java.util.TimeZone.getDefault().id)
                 checkCurrent(chat, actions)
                 chat.retry = null
                 chat.accept(draft.text)
@@ -766,55 +278,17 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun send(chat: Conversation, actions: SessionActions, submission: ChatDraftSubmission,
-             images: List<PromptImage>, files: List<ChatFileDraft>, strings: L10n,
-             choice: PromptMode? = null, generation: MediaGeneration? = null, accepted: () -> Unit) {
-        if (!current(chat, actions) || chat.busy || images.size + files.size != submission.attachments.size) return
-        if (choice != null && (chat.stopping || !chat.session.state.value.running || chat.draft != submission.text)) return
-        val prompt = withQuote(submission.quote, submission.text)
-        val text = if (generation == null) prompt else {
-            generation.problem(prompt, images.size, strings)?.let { error = it; return }
-            generation.header + "\n" + prompt
-        }
+             images: List<PromptImage>, failure: String, accepted: () -> Unit) {
+        if (!current(chat, actions) || chat.busy || images.size != submission.attachments.size) return
+        val text = withQuote(submission.quote, submission.text)
         val ids = submission.attachments.map { it.id }
-        if (files.map { it.id }.distinct().size != files.size || files.any { it.id !in ids }) return
         val attempt = chat.retry.forSubmission(text, ids)
         chat.retry = attempt
         chat.busy = true
-        chat.runOperation(actions, strings.stateSendFailed, { chat.busy = false }) {
-            val receipts = try {
-                attempt.stage(files) { file ->
-                    checkCurrent(chat, actions)
-                    val receipt = withContext(Dispatchers.Default) {
-                        actions.commands.stageFile(file.name, file.bytes)
-                    }
-                    checkCurrent(chat, actions)
-                    receipt
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                if (current(chat, actions)) error = strings.stateAttachmentUploadFailed
-                return@runOperation
-            }
-            checkCurrent(chat, actions)
-            if (choice != null) check(!chat.stopping && chat.session.state.value.running)
-            val retrying = attempt.dispatched != null
-            val mode = attempt.modeForDispatch(choice) ?: run {
-                error = strings.chatCommandCompactionPrevious
-                return@runOperation
-            }
-            try {
-                withContext(Dispatchers.Default) {
-                    actions.commands.prompt(text, images = images, fileReceiptIds = receipts, requestId = attempt.requestId,
-                        mode = mode, timeZone = java.util.TimeZone.getDefault().id)
-                }
-            } catch (e: DshRemoteException) {
-                if (e.code != "session/steer-unavailable") throw e
-                checkCurrent(chat, actions)
-                // A rejection now cannot settle an earlier lost response.
-                if (!retrying) chat.retry = null
-                error = if (retrying) strings.chatCommandCompactionPrevious else strings.stateChatTurnEnded
-                return@runOperation
+        chat.runOperation(actions, failure, { chat.busy = false }) {
+            withContext(Dispatchers.Default) {
+                actions.commands.prompt(text, images = images, requestId = attempt.requestId,
+                    timeZone = java.util.TimeZone.getDefault().id)
             }
             checkCurrent(chat, actions)
             chat.retry = null
@@ -830,16 +304,9 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         chat.runOperation(actions, failure, { chat.stopping = false }) { actions.commands.cancel() }
     }
 
-    fun updateQueue(chat: Conversation, actions: SessionActions, failure: String, work: suspend () -> Unit) {
-        if (chat.busy || chat.stopping || !current(chat, actions)) return
-        chat.busy = true
-        chat.runOperation(actions, failure, { chat.busy = false }, work)
-    }
-
     fun reply(chat: Conversation, actions: SessionActions, request: PendingHostRequest,
               outcome: HostOutcome, failure: String): Boolean {
         if (!current(chat, actions) || request !in actions.pending.value || !chat.replying.add(request)) return false
-        emitNotifications(notifications.onWithdraw(ShellSessionTarget(chat.hostKey, chat.id).group, request.eventId))
         // A restored or redelivered decision must always remain manual, including a previous
         // Reject or Pass. A lost response does not prove that the Host missed the decision.
         (request.event as? ApprovalRequestedEvent)?.let { host?.approvalAttempts?.record(it.request) }
@@ -892,7 +359,11 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
 
     fun manualRequests(chat: Conversation, pending: List<PendingHostRequest>): List<PendingHostRequest> {
         val source = host ?: return pending
-        return source.approvalAttempts.manualRequests(chat.id, chat.grant, source.key, pending)
+        val grant = chat.grant ?: return pending
+        return pending.filterNot { ticket ->
+            val request = (ticket.event as? ApprovalRequestedEvent)?.request ?: return@filterNot false
+            source.approvalAttempts.outcome(chat.id, grant, source.key, request) != null
+        }
     }
 
     fun approveGranted(chat: Conversation, actions: SessionActions, pending: List<PendingHostRequest>, failure: String) {
@@ -935,10 +406,8 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun current(chat: Conversation) =
-        visible && selection === chat && host?.key == chat.hostKey
-
-    private fun current(chat: Conversation, actions: SessionActions) = current(chat) && chat.owns(actions)
+    private fun current(chat: Conversation, actions: SessionActions) =
+        visible && selection === chat && host?.key == chat.hostKey && chat.owns(actions)
 
     private fun checkCurrent(chat: Conversation, actions: SessionActions) {
         if (!current(chat, actions)) throw RetiredSessionOperation()
@@ -963,18 +432,17 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
 }
 
 // Android guest path shared with LocalPaths.workspace in the production app.
-internal const val LOCAL_WORKSPACE = "/root/workspace"
+private const val LOCAL_WORKSPACE = "/root/workspace"
 
-/** Only an explicit missing workspace permits another create in the current host's default folder. */
+/** Only an explicit missing workspace permits another create in the local default folder. */
 internal suspend fun createInWorkspace(
     workspaceId: String?,
     onMissing: (String) -> Unit,
     stillSelected: () -> Boolean = { true },
-    defaultCwd: String? = LOCAL_WORKSPACE,
     create: suspend (workspaceId: String?, cwd: String?) -> SessionCreated,
 ): SessionCreated {
     currentCoroutineContext().ensureActive()
-    if (workspaceId == null) return create(null, defaultCwd)
+    if (workspaceId == null) return create(null, LOCAL_WORKSPACE)
     try {
         return create(workspaceId, null)
     } catch (failure: DshRemoteException) {
@@ -982,54 +450,26 @@ internal suspend fun createInWorkspace(
         currentCoroutineContext().ensureActive()
         // The user picked another workspace while this create was in flight: do not open a default chat.
         if (!stillSelected()) throw failure
-        val created = create(null, defaultCwd)
+        val created = create(null, LOCAL_WORKSPACE)
         currentCoroutineContext().ensureActive()
         if (stillSelected()) onMissing(workspaceId)
         return created
     }
 }
 
-internal class Attempt(val text: String, val attachments: List<String>, val requestId: String = UUID.randomUUID().toString()) {
-    private val confirmed = mutableMapOf<String, String>()
-    var dispatched: PromptMode? = null
-        private set
-
-    // Bind only when the prompt can actually leave. A failed upload has no prompt outcome.
-    fun modeForDispatch(choice: PromptMode?): PromptMode? {
-        val previous = dispatched
-        if (choice != null && previous != null && choice != previous) return null
-        return (previous ?: choice ?: PromptMode.QUEUE).also { dispatched = it }
-    }
-
-    // Manual retries of the same submission keep its request ID and already staged receipts.
-    // Never retain the actual draft bytes in a previous session's retry state.
-    suspend fun stage(files: List<ChatFileDraft>, upload: suspend (ChatFileDraft) -> String): List<String> =
-        files.map { file ->
-            require(file.id in attachments)
-            confirmed[file.id] ?: upload(file).also { receipt ->
-                require(receipt.isNotBlank())
-                confirmed[file.id] = receipt
-            }
-        }
-}
+internal class Attempt(val text: String, val attachments: List<String>, val requestId: String = UUID.randomUUID().toString())
 internal fun Attempt?.forSubmission(text: String, ids: List<String>): Attempt =
     this?.takeIf { it.text == text && it.attachments == ids } ?: Attempt(text, ids)
 
-/** Retry identity and unedited share text stay in this login. Only ordinary draft text can survive a restart. */
-internal class SessionDrafts(
-    initial: Map<String, String> = emptyMap(),
-    private val write: (String, String) -> Unit = { _, _ -> },
-) {
-    class Saved(val text: String, val retry: Attempt?, val imported: Boolean = false)
-    private val bySession = initial.mapValuesTo(mutableMapOf()) { Saved(it.value, null) }
-    private val persisted = initial.toMutableMap()
+/** Owned by one authenticated host. Only text and retry identity survive a session switch.
+ * Never save image bytes, approval grants, cookies or pending request objects. */
+internal class SessionDrafts {
+    class Saved(val text: String, val retry: Attempt?)
+    private val bySession = mutableMapOf<String, Saved>()
 
-    fun save(id: String, text: String, retry: Attempt?, imported: Boolean = false) {
+    fun save(id: String, text: String, retry: Attempt?) {
         if (text.isEmpty() && retry == null) bySession.remove(id)
-        else bySession[id] = Saved(text, retry, imported)
-        if (imported || persisted[id].orEmpty() == text) return
-        if (text.isEmpty()) persisted.remove(id) else persisted[id] = text
-        write(id, text)
+        else bySession[id] = Saved(text, retry)
     }
 
     fun take(id: String): Saved? = bySession.remove(id)
@@ -1047,16 +487,6 @@ internal class ApprovalAttempts {
     fun outcome(sessionId: String, grant: AutoAllowGrant?, hostKey: String, request: ApprovalRequest): HostOutcome? {
         if (request.sessionId != sessionId) return null
         return autoAllowOutcome(grant, hostKey, request, bySession[sessionId].orEmpty())
-    }
-
-    fun manualRequests(
-        sessionId: String, grant: AutoAllowGrant?, hostKey: String, pending: List<PendingHostRequest>,
-    ): List<PendingHostRequest> {
-        if (grant == null) return pending
-        return pending.filterNot { ticket ->
-            val request = (ticket.event as? ApprovalRequestedEvent)?.request ?: return@filterNot false
-            outcome(sessionId, grant, hostKey, request) != null
-        }
     }
 
     fun record(request: ApprovalRequest) {
@@ -1085,31 +515,17 @@ internal class ApprovalAttempts {
     }
 }
 
-internal class Conversation private constructor(
-    val id: String, val hostKey: String, var draft: String, var retry: Attempt?, val binding: Int,
-    private val currentRun: () -> Boolean,
-    private val drafts: SessionDrafts?,
-    reader: ((String) -> Boolean) -> NativeChatSession,
+internal class Conversation(
+    val id: String, url: String, cookie: String, val hostKey: String,
+    var draft: String = "", var retry: Attempt? = null,
+    val binding: Int = 1,
 ) {
-    constructor(
-        id: String, connection: ChatConnection, hostKey: String, draft: String, retry: Attempt?, binding: Int,
-        currentRun: () -> Boolean, drafts: SessionDrafts,
-    ) : this(id, hostKey, draft, retry, binding, currentRun, drafts, { connection.reader(id, binding, it) })
-
-    constructor(
-        id: String, url: String, cookie: String, hostKey: String, draft: String = "",
-        retry: Attempt? = null, binding: Int = 1,
-    ) : this(id, hostKey, draft, retry, binding, { true }, null, { NativeChatSession(id, url, cookie, binding = binding, eligible = it) })
-
     @Volatile private var active = true
-    val session = reader { active && it == id && currentRun() }
-    val transportNotice = BackgroundTransportNotice()
+    val session = NativeChatSession(id, url, cookie, binding = binding) { active && it == id }
     val key = "$hostKey/$id"
     val questionDrafts = QuestionDraftStore()
     val replyingContinued = mutableSetOf<Pair<SessionActions, String>>()
     var commandResult by mutableStateOf<String?>(null)
-    var pendingEntry by mutableStateOf<ShellEntry.Compose?>(null)
-    var importedText: String? = null
     var draftVersion by mutableIntStateOf(0)
     var clearToken by mutableIntStateOf(0)
     var busy by mutableStateOf(false)
@@ -1119,41 +535,22 @@ internal class Conversation private constructor(
     val replying = mutableSetOf<PendingHostRequest>()
 
     fun accept(submitted: String) {
-        if (draft == submitted) {
-            draft = ""
-            saveDraft()
-        }
+        if (draft == submitted) draft = ""
         clearToken++
     }
 
-    private fun saveDraft() {
-        if (active) drafts?.save(id, draft, retry, imported = draft.isNotEmpty() && draft == importedText)
-    }
+    fun owns(actions: SessionActions): Boolean = active && session.state.value.actions === actions
 
-    fun owns(actions: SessionActions): Boolean = active && currentRun() && session.state.value.actions === actions
-
-    fun foreground(visible: Boolean, keepSession: Boolean = false, run: ManagedEngineRun? = null) {
-        if (!visible) saveDraft()
-        val frame = session.state.value
-        val now = System.currentTimeMillis()
-        val ready = frame.phase == NativeChatFrame.Phase.READY
-        if (visible) {
-            transportNotice.resume(frame.transportRetry.takeIf { ready }, now, run.takeIf { ready })
-        } else {
-            transportNotice.hide(keepSession, frame.transportRetry, now, run.takeIf { ready })
-        }
-        session.foreground(visible || keepSession)
-        if (!visible && !keepSession) {
+    fun foreground(visible: Boolean) {
+        session.foreground(visible)
+        if (!visible) {
             // The next snapshot issues fresh tickets. Keep the text draft and the user's grant.
             questionDrafts.clearAll()
         }
     }
 
     fun close() {
-        saveDraft()
         active = false
-        pendingEntry = null
-        importedText = null
         grant = null
         questionDrafts.clearAll()
         replyingContinued.clear()
@@ -1170,13 +567,6 @@ internal class SessionBindings {
     private var nextId = 0
     private var identity: Any? = null
     private var cookie: String? = null
-
-    @Synchronized
-    fun clear() {
-        // Release the credential but never reuse a generation after signing out.
-        identity = null
-        cookie = null
-    }
 
     @Synchronized
     fun of(hostIdentity: Any, hostCookie: String?): Int {

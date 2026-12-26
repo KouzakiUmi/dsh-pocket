@@ -11,6 +11,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
 import '../../state/chat_state.dart';
+import '../../state/hosts_state.dart' show activeHostProvider;
+import '../common/native_action_panel.dart' show nativeActionsProvider;
+import '../common/native_panel_host.dart';
+import '../theme/native_card_theme.dart';
+import 'secret_mask.dart' show maskSecrets;
 import '../common/app_sheet.dart';
 import '../common/expand_reveal.dart';
 import '../common/scroll_edge_fade.dart';
@@ -24,6 +29,8 @@ import 'step_detail_page.dart';
 import 'usage_sheet.dart' show formatPercent, formatTokens;
 import 'widgets/live_clock.dart';
 import 'widgets/turn_failure_text.dart';
+
+part 'native_trajectory.dart';
 
 /// 半屏弹层:一轮里每一段的用时,按真实时间排成瀑布。
 Future<void> showTrajectorySheet(BuildContext context, {required String sessionId, required int turn}) {
@@ -47,6 +54,37 @@ class TrajectorySheet extends ConsumerWidget {
     final items = ref.watch(chatProvider(sessionId).select((s) => s.items));
     final skew = ref.watch(chatProvider(sessionId).select((s) => s.clockSkew));
     final maxHeight = MediaQuery.sizeOf(context).height * 0.86;
+    if (ref.watch(nativeActionsProvider)) {
+      final host = ref.watch(activeHostProvider);
+      final tools = TurnTools(items).forTurn(trace);
+      Widget panel(Duration? elapsed) => _NativeTrajectory(
+        key: ValueKey((host, sessionId, turn, trace?.startSeq)),
+        trace: trace,
+        total: trace?.duration ?? elapsed ?? Duration.zero,
+        tools: tools,
+        embedded: false,
+        onOpen: (span) {
+          if (host != ref.read(activeHostProvider)) return;
+          final current = ref.read(chatProvider(sessionId)).turns.where((t) => t.turn == turn).lastOrNull;
+          if (current?.startSeq != trace?.startSeq ||
+              current?.spans.any((s) => s.seq == span.seq && s.kind == span.kind) != true) {
+            return;
+          }
+          Navigator.of(context).push(StepDetailPage.route(sessionId: sessionId, turn: turn, span: span));
+        },
+      );
+      return SafeArea(
+        top: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: LiveElapsed(
+            since: trace != null && trace.running ? trace.start : null,
+            skew: skew,
+            builder: (_, elapsed) => panel(elapsed),
+          ),
+        ),
+      );
+    }
     if (trace == null) {
       return SafeArea(
         top: false,
@@ -364,7 +402,7 @@ Color toolBarColor(BuildContext context, ToolTone tone) {
 }
 
 /// 轨迹行列表(弹层与会话详情共用)。[total] 是时间轴的长度。
-class TrajectoryList extends StatefulWidget {
+class TrajectoryList extends ConsumerStatefulWidget {
   const TrajectoryList({
     super.key,
     required this.trace,
@@ -383,10 +421,10 @@ class TrajectoryList extends StatefulWidget {
   final double inset;
 
   @override
-  State<TrajectoryList> createState() => _TrajectoryListState();
+  ConsumerState<TrajectoryList> createState() => _TrajectoryListState();
 }
 
-class _TrajectoryListState extends State<TrajectoryList> {
+class _TrajectoryListState extends ConsumerState<TrajectoryList> {
   /// 展开的组(按组里第一段的 seq)。
   final _expanded = <int>{};
 
@@ -394,6 +432,16 @@ class _TrajectoryListState extends State<TrajectoryList> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final trace = widget.trace;
+    if (ref.watch(nativeActionsProvider)) {
+      return _NativeTrajectory(
+        key: ValueKey((trace.turn, trace.startSeq, trace.start)),
+        trace: trace,
+        total: widget.total,
+        tools: widget.tools,
+        onOpen: widget.onOpen,
+        embedded: true,
+      );
+    }
     final rows = trajectoryRows(trace);
     if (rows.isEmpty) {
       return Padding(

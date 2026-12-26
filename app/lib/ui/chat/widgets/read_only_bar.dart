@@ -4,6 +4,9 @@
 import 'package:flutter/material.dart';
 
 import '../../../l10n/l10n.dart';
+import '../native_composer_key.dart' show usesNativeComposer;
+import '../../common/native_panel_host.dart';
+import '../../theme/native_card_theme.dart';
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 
@@ -29,30 +32,53 @@ class ReadOnlyBar extends StatelessWidget {
       child: GlassSurface(
         tier: GlassTier.chrome,
         borderRadius: AppShape.radiusXl,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: height),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-            child: Center(
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(AppIcons.lock, size: 16, color: tertiary),
-                  const SizedBox(width: 8),
-                  Flexible(
-                    child: Text(
-                      text,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.bodyMedium?.copyWith(color: tertiary),
+        child: usesNativeComposer(context)
+            ? SizedBox(
+                height: height,
+                child: NativePanelHost(
+                  viewType: 'dsh/native/composer_strip',
+                  inlineRetry: true,
+                  retryKey: const ValueKey('native-read-only-retry'),
+                  model: {
+                    'revision': 1,
+                    'mode': 'readonly',
+                    'fg': theme.colorScheme.onSurface.toARGB32(),
+                    'muted': tertiary.toARGB32(),
+                    'surface': theme.colorScheme.surface.toARGB32(),
+                    'fill': Colors.transparent.toARGB32(),
+                    'size': MediaQuery.textScalerOf(context).scale(14),
+                    ...nativeSettingsFont(context),
+                    'items': [
+                      {'label': text, 'icon': AppIcons.lock.codePoint},
+                    ],
+                  },
+                  onAction: (_) async {},
+                ),
+              )
+            : ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: height),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+                  child: Center(
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(AppIcons.lock, size: 16, color: tertiary),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            text,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.bodyMedium?.copyWith(color: tertiary),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ],
+                ),
               ),
-            ),
-          ),
-        ),
       ),
     );
   }

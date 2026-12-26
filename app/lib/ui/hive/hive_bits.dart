@@ -10,6 +10,7 @@ import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/hive_state.dart';
 import '../chat/agent/agent_mark.dart';
+import '../chat/native_composer_key.dart';
 import '../chat/empty_actions.dart' show quietCardRim;
 import '../common/pressable.dart';
 import '../theme/app_icons.dart';
@@ -403,6 +404,22 @@ class _HiveInputState extends State<HiveInput> {
               final sendSide = ready
                   ? (outlinedKey ? BorderSide(color: scheme.primary, width: 1.5) : BorderSide.none)
                   : rim;
+              if (usesNativeComposer(context)) {
+                return NativeComposerKey(
+                  mode: 'send',
+                  scope: _text,
+                  enabled: ready,
+                  busy: _sending,
+                  size: widget.height,
+                  icon: AppIcons.send,
+                  iconSize: widget.height * 0.44,
+                  label: context.l10n.hiveSend,
+                  fill: sendBg,
+                  foreground: sendFg,
+                  outline: sendSide,
+                  onPressed: _send,
+                );
+              }
               final keyShape = hasPack ? style.keyShape : null;
               final ShapeBorder sendShape = keyShape == null
                   ? CircleBorder(side: sendSide)

@@ -14,17 +14,19 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/android_features.dart';
 import '../../state/providers_state.dart';
 import '../../state/subscriptions_state.dart';
 import '../common/smooth_size.dart';
 import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/theme.dart';
+import 'native_model_context_page.dart';
 import 'provider_model_page.dart' show CapsuleGrid, ChoiceCapsule, contextPresets;
 import 'provider_widgets.dart';
 
 /// 订阅渠道里一个模型的「上下文长度」：空着用渠道目录的值，填了就覆盖。
-class ModelContextPage extends ConsumerStatefulWidget {
+class ModelContextPage extends ConsumerWidget {
   const ModelContextPage({
     super.key,
     required this.subscription,
@@ -45,10 +47,45 @@ class ModelContextPage extends ConsumerStatefulWidget {
   final ModelOverride? current;
 
   @override
-  ConsumerState<ModelContextPage> createState() => _ModelContextPageState();
+  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
+      ? NativeModelContextPage(
+          subscription: subscription,
+          route: route,
+          modelId: modelId,
+          modelName: modelName,
+          current: current,
+        )
+      : _FlutterModelContextPage(
+          subscription: subscription,
+          route: route,
+          modelId: modelId,
+          modelName: modelName,
+          current: current,
+        );
 }
 
-class _ModelContextPageState extends ConsumerState<ModelContextPage> {
+/// The original Flutter presentation, kept intact on every non-Android host.
+class _FlutterModelContextPage extends ConsumerStatefulWidget {
+  const _FlutterModelContextPage({
+    super.key,
+    required this.subscription,
+    required this.route,
+    required this.modelId,
+    required this.modelName,
+    this.current,
+  });
+
+  final Subscription subscription;
+  final String route;
+  final String modelId;
+  final String modelName;
+  final ModelOverride? current;
+
+  @override
+  ConsumerState<_FlutterModelContextPage> createState() => _FlutterModelContextPageState();
+}
+
+class _FlutterModelContextPageState extends ConsumerState<_FlutterModelContextPage> {
   late int? _context = widget.current?.contextWindow;
   late final _text = TextEditingController(text: _context == null ? '' : formatTokens(_context!));
   String? _error;

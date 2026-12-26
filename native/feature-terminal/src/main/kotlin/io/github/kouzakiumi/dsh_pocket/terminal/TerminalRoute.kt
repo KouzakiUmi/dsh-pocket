@@ -1,10 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.terminal
 
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.key
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -46,8 +43,7 @@ internal class TerminalRouteModel : ViewModel() {
         }.controller
     }
 
-    fun release(controller: TerminalController? = null) {
-        if (controller != null && binding?.controller !== controller) return
+    fun release() {
         binding?.close()
         binding = null
     }
@@ -63,38 +59,27 @@ internal class TerminalRouteModel : ViewModel() {
 fun TerminalRoute(carrier: DshCarrier, sessionId: String, strings: L10n, onBack: () -> Unit) {
     val model: TerminalRouteModel = viewModel { TerminalRouteModel() }
     val controller = remember(model, carrier, sessionId) { model.bind(carrier, sessionId) }
-    val activity = LocalActivity.current
-    DisposableEffect(controller, activity) {
-        onDispose {
-            if (activity?.isChangingConfigurations != true) model.release(controller)
-        }
+    val state by controller.state.collectAsState()
+    val leave = {
+        model.release()
+        onBack()
     }
-    key(controller) {
-        val state by controller.state.collectAsState()
-        val generation = state.generation
-        val leave = {
-            model.release(controller)
-            onBack()
-        }
-        BackHandler(onBack = leave)
-        TerminalScreen(
-            state,
-            strings,
-            TerminalScreenActions(
-                onBack = leave,
-                onReload = controller::load,
-                onSelect = controller::select,
-                onCreate = controller::create,
-                onLoadShells = controller::loadShells,
-                onClose = controller::closeTerminal,
-                onReconnect = controller::reconnect,
-                onInput = { controller.accepts(generation) && controller.input(it) },
-                onPaste = { controller.accepts(generation) && controller.paste(it) },
-                onKey = { if (controller.accepts(generation)) controller.key(it) },
-                onResize = { columns, rows ->
-                    if (controller.state.value.generation == generation) controller.resize(columns, rows)
-                },
-            ),
-        )
-    }
+    BackHandler(onBack = leave)
+    TerminalScreen(
+        state,
+        strings,
+        TerminalScreenActions(
+            onBack = leave,
+            onReload = controller::load,
+            onSelect = controller::select,
+            onCreate = controller::create,
+            onLoadShells = controller::loadShells,
+            onClose = controller::closeTerminal,
+            onReconnect = controller::reconnect,
+            onInput = controller::input,
+            onPaste = controller::paste,
+            onKey = { controller.key(it) },
+            onResize = controller::resize,
+        ),
+    )
 }

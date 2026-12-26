@@ -41,7 +41,7 @@ class WavRecorder(
     val sessionId: Int get() = record?.audioSessionId ?: 0
 
     /** Opens the microphone and starts capturing; false when it cannot be opened. */
-    @SuppressLint("MissingPermission") // The caller checks RECORD_AUDIO before capture.
+    @SuppressLint("MissingPermission") // VoicePlugin checks RECORD_AUDIO first.
     fun start(): Boolean {
         // Some devices refuse the recognition source; the plain mic then.
         val sources = intArrayOf(MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC)

@@ -338,7 +338,7 @@ mixin _Following<T extends ConsumerStatefulWidget> on ConsumerState<T>, TickerPr
         );
         return Stack(
           children: [
-            wrap?.call(list) ?? list,
+            ProcessRowCache(child: wrap?.call(list) ?? list),
             Positioned(
               right: math.max(0.0, (constraints.maxWidth - AppSpace.readingWidth) / 2) + AppSpace.floatInset,
               bottom: _bottomInset + 12,
@@ -350,34 +350,52 @@ mixin _Following<T extends ConsumerStatefulWidget> on ConsumerState<T>, TickerPr
     );
   }
 
-  Widget _watchList(Widget child) => NotificationListener<ScrollMetricsNotification>(
-    onNotification: _onMetrics,
-    child: NotificationListener<ScrollNotification>(onNotification: _onScroll, child: child),
+  Widget _watchList(Widget child) => NotificationListener<NativePanelResizeNotification>(
+    onNotification: _onPanelResize,
+    child: NotificationListener<ScrollMetricsNotification>(
+      onNotification: _onMetrics,
+      child: NotificationListener<ScrollNotification>(onNotification: _onScroll, child: child),
+    ),
   );
 
-  // Retain the visible row across a history prepend until the next layout.
-  final _readingAnchors = <String, ({double top, double bottom})>{};
+  // Only the visible rows, and only until the next layout. A large native
+  // image can push the first row beyond the sliver cache in the first pass.
+  final _readingAnchors = <String, ({double top, double bottom, _ReplyBlockAnchor? block})>{};
+
+  bool _onPanelResize(NativePanelResizeNotification notification) {
+    // Several panels can report heights before the same layout. Save only
+    // the old frame, and let an actual history prepend remap its keys.
+    if (!_pinned && _readingAnchors.isEmpty && _scroll.hasClients) {
+      _rememberAnchor(_rows, _split);
+      // A constrained panel might not cause the viewport to lay out.
+      if (_readingAnchors.isNotEmpty) _afterFrame(_readingAnchors.clear);
+    }
+    return true;
+  }
 
   void _rememberAnchor(
     List<ChatRow> rows,
     int split, {
-    required Map<String, int> nextIndex,
+    Map<String, int>? nextIndex,
     Map<String, String> moved = const {},
   }) {
     _readingAnchors.clear();
     if (!_scroll.hasClients || !_scroll.position.hasViewportDimension) return;
     final bottom = _scroll.position.viewportDimension - _bottomInset;
     final center = _anchorPixels - _scroll.position.pixels;
-    for (final row in _layout.bodies(rows, split)) {
+    for (final row in _layout.bodies(rows, split, historyFirst: nextIndex == null)) {
       final key = moved[row.key] ?? row.key;
-      if (!nextIndex.containsKey(key)) continue;
+      if (nextIndex != null && !nextIndex.containsKey(key)) continue;
       final height = row.body.size.height;
       final start = row.forward ? row.offset : row.offset - height;
       if (center + start + height <= _topInset || center + start >= bottom) continue;
       // The split can move when a restored turn folds. Compare like edges
       // on either side without reading child sizes during viewport layout.
-      _readingAnchors[key] = (top: start, bottom: start + height);
-      break;
+      final edge = _topInset - center - start;
+      final body = row.body;
+      final block = body is _RenderReplyBody && edge > 0 ? body.readingBlock(edge, bottom - center - start) : null;
+      _readingAnchors[key] = (top: start, bottom: start + height, block: block);
+      if (nextIndex != null) break;
     }
   }
 
@@ -391,7 +409,7 @@ mixin _Following<T extends ConsumerStatefulWidget> on ConsumerState<T>, TickerPr
         final body = row.body;
         if (body is _RenderReplyBody) {
           final start = row.forward ? row.offset : row.offset - body.measuredHeight;
-          return start - anchor.top;
+          return start - anchor.top + (anchor.block?.shiftWithin(body) ?? 0);
         }
         return row.offset - (row.forward ? anchor.top : anchor.bottom);
       }

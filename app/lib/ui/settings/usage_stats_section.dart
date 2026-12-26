@@ -22,6 +22,7 @@ class _UsageStatsSectionState extends ConsumerState<UsageStatsSection> {
   @override
   void initState() {
     super.initState();
+    // Android records the notice from the native page's visibility callback.
     unawaited(ref.read(usageStatsProvider.notifier).markNoticed());
   }
 

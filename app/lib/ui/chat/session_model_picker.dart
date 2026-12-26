@@ -1,12 +1,15 @@
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
 import '../common/sheet_title_bar.dart';
-import 'model_sheet.dart' show ModelCardGrid, ModelCardLayout, ModelSearchField;
+import 'model_sheet.dart' show ModelCardGrid, ModelSearchField;
 import 'model_search_index.dart';
+import 'native_model_list.dart';
 
-/// Keep dismissal outside the scrollable catalog, even with the keyboard up.
+/// Keep dismissal outside the scrollable catalog, even with the search
+/// keyboard up or an Android list handling its own vertical gestures.
 class SessionModelSheet extends StatelessWidget {
   const SessionModelSheet({super.key, required this.children});
 
@@ -47,8 +50,9 @@ class SessionModelSheet extends StatelessWidget {
   );
 }
 
-/// Room and Agent conversations keep each picker scoped to the open sheet.
-class SessionModelPicker extends StatefulWidget {
+/// Shared by room and Agent conversations. Keys stay scoped to the open
+/// sheet. Only display options cross the platform boundary.
+class SessionModelPicker extends ConsumerStatefulWidget {
   const SessionModelPicker({
     super.key,
     required this.models,
@@ -67,10 +71,10 @@ class SessionModelPicker extends StatefulWidget {
   final bool agentCards;
 
   @override
-  State<SessionModelPicker> createState() => _SessionModelPickerState();
+  ConsumerState<SessionModelPicker> createState() => _SessionModelPickerState();
 }
 
-class _SessionModelPickerState extends State<SessionModelPicker> {
+class _SessionModelPickerState extends ConsumerState<SessionModelPicker> {
   String _filter = '';
   final _controller = TextEditingController();
 
@@ -104,6 +108,7 @@ class _SessionModelPickerState extends State<SessionModelPicker> {
     final models = _catalog.models;
     final searchable = models.length > 8 || widget.channel != null;
     final visible = _catalog.search.visible(searchable ? _filter : '');
+    final useNative = usesAndroidModelPicker(ref);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -135,6 +140,14 @@ class _SessionModelPickerState extends State<SessionModelPicker> {
           ),
         if (visible.isEmpty)
           Text(context.l10n.engineProviderNoMatchingModels)
+        else if (useNative)
+          NativeModelList(
+            layout: widget.agentCards ? ModelCardLayout.agent : ModelCardLayout.room,
+            models: models,
+            visible: visible,
+            current: widget.current,
+            onPick: widget.onPick,
+          )
         else
           ModelCardGrid<String>(
             layout: widget.agentCards ? ModelCardLayout.agent : ModelCardLayout.room,
@@ -156,7 +169,8 @@ class _SessionModelPickerState extends State<SessionModelPicker> {
 }
 
 /// An equal RPC response may contain entirely new AgentOption instances.
-/// Reuse the search index until a row changes. The first entry wins for duplicate IDs.
+/// Preserve the native catalog and the search index until a row changes.
+/// Duplicate IDs keep their first entry to match NativeModelPicker and callers.
 class _ModelCatalog {
   _ModelCatalog(List<AgentOption> options) : models = _normalize(options);
 

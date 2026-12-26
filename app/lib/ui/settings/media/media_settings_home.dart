@@ -28,6 +28,7 @@ import '../../features/feature_widgets.dart';
 import '../settings_widgets.dart';
 import 'media_service_detail_page.dart';
 import 'media_shared.dart';
+import 'native_media_settings_page.dart' show nativeMediaGroups;
 
 class MediaSettingsHomePage extends ConsumerWidget {
   const MediaSettingsHomePage({super.key, required this.ns});
@@ -40,6 +41,7 @@ class MediaSettingsHomePage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) => EngineFormScaffold(
     key: ValueKey(ns),
     title: context.l10n.mediaSettingsTitle,
+    nativeGroups: (context, ref, data, engine, editor) => nativeMediaGroups(context, ref, data, engine, editor, ns),
     namespaces: [ns],
     builder: (context, settings) => [MediaSettingsHome(ns: ns, settings: settings)],
   );

@@ -15,6 +15,7 @@ import '../common/brief_notice.dart';
 import '../shell/page_frame.dart';
 import '../theme/theme.dart';
 import 'settings_widgets.dart';
+import 'native_background_guide.dart';
 import '../common/row_marks.dart';
 import '../common/smooth_size.dart';
 
@@ -24,6 +25,8 @@ class BackgroundGuidePage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final os = ref.watch(operatingSystemProvider);
+    if (os == 'android') return const NativeBackgroundGuidePage();
     return ref.watch(androidSystemFeaturesProvider) ? const _KeepRunningGuide() : const _SuspendedPage();
   }
 }
@@ -77,7 +80,7 @@ List<(Set<String>, String, List<String>)> backgroundVendorList(L10n l10n) => [
   ({'samsung'}, l10n.brandSamsungOs, [l10n.pluginsSamsungBatteryPath('{app}'), l10n.pluginsSamsungBatteryStep]),
 ];
 
-/// Current audio and location protection, including any reported issue.
+/// Status text shared by the Android native and Flutter background protection sections.
 String formatAudioAndLocationStatus(L10n l10n, BackgroundProtection protection, String? issue) {
   final active = switch ((protection.audioActive, protection.locationActive)) {
     (true, true) => l10n.backgroundProtectionBothActive,

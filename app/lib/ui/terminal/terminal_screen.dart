@@ -506,6 +506,7 @@ class TerminalScreenState extends ConsumerState<TerminalScreen> with FieldPaste<
     final tab = _tab;
     final canType = _canType;
     final blocked = _blocked();
+    final android = ref.watch(operatingSystemProvider) == 'android';
     final bottom = _bottom();
     final themeStyle = DshThemeStyle.of(context);
     final family = themeStyle.resolvedMonoFamily;
@@ -550,6 +551,7 @@ class TerminalScreenState extends ConsumerState<TerminalScreen> with FieldPaste<
       key: _keyboard,
       focusNode: widget.focusNode,
       enabled: canType,
+      deferAfterAndroidInsetLoss: android,
       onText: _onText,
       onBackspace: _onBackspace,
       onEnter: _onEnter,

@@ -30,7 +30,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -49,6 +48,8 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -64,14 +65,12 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import coil3.compose.AsyncImage
 import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeSyntaxColors
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatImage
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCopied
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCopy
 import kotlinx.coroutines.Dispatchers
@@ -99,7 +98,7 @@ data class ChatMarkdownLabels(
             wrap: String = "",
             unwrap: String = "",
             formula: String = "",
-            imageFallback: String = l10n.chatImage,
+            imageFallback: String = "",
             alertTitles: Map<MarkdownAlertKind, String> = emptyMap(),
         ): ChatMarkdownLabels = ChatMarkdownLabels(
             copy = l10n.commonCopy,
@@ -134,8 +133,6 @@ fun ChatMarkdown(
     selectable: Boolean = true,
     secondary: Boolean = false,
     useReadingFont: Boolean = false,
-    visualStrings: L10n? = null,
-    onVisualDraft: ((String) -> Unit)? = null,
 ) {
     if (text.isEmpty()) return
 
@@ -161,13 +158,10 @@ fun ChatMarkdown(
                 truncated = text.length > ChatMarkdownParser.MAX_INPUT_CHARS,
             )
         }
-        // A changed answer must not retain the previous card while its parse is pending.
-        key(text) {
-            val state by produceState(initialValue = initial) {
-                value = withContext(Dispatchers.Default) { ChatMarkdownParser.parse(text) }
-            }
-            state
+        val state by produceState(initialValue = initial, key1 = text) {
+            value = withContext(Dispatchers.Default) { ChatMarkdownParser.parse(text) }
         }
+        state
     }
 
     val tableScrollStates = remember {
@@ -183,8 +177,6 @@ fun ChatMarkdown(
             labels = labels,
             secondary = secondary,
             useReadingFont = useReadingFont,
-            visualStrings = visualStrings,
-            onVisualDraft = onVisualDraft,
             tableScrollStateFor = { groupId ->
                 tableScrollStates.getOrPut(groupId) { ScrollState(0) }
             },
@@ -208,8 +200,6 @@ private fun MarkdownBlockList(
     secondary: Boolean,
     useReadingFont: Boolean,
     tableScrollStateFor: (Int) -> ScrollState,
-    visualStrings: L10n? = null,
-    onVisualDraft: ((String) -> Unit)? = null,
 ) {
     val style = DshThemeTokens.style
     val colors = DshThemeTokens.colors
@@ -225,7 +215,6 @@ private fun MarkdownBlockList(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(DshSpace.sm),
     ) {
-        var cardCount = 0
         for (block in blocks) {
             when (block) {
                 is MarkdownBlock.Heading -> {
@@ -261,14 +250,10 @@ private fun MarkdownBlockList(
                 }
 
                 is MarkdownBlock.CodeBlock -> {
-                    val card = if (visualStrings != null && block.language == "dsh-ui" && cardCount++ < 2) {
-                        remember(block) { parseVisualReply(block) }
-                    } else null
-                    if (card != null && visualStrings != null) {
-                        key(block.code) {
-                            VisualReplyCard(card, visualStrings, onVisualDraft) { MarkdownCodeBlock(block, labels) }
-                        }
-                    } else MarkdownCodeBlock(block, labels)
+                    MarkdownCodeBlock(
+                        block = block,
+                        labels = labels,
+                    )
                 }
 
                 is MarkdownBlock.BlockQuote -> {
@@ -368,7 +353,6 @@ private fun MarkdownBlockList(
                         url = block.url,
                         safe = block.safe,
                         fallbackLabel = labels.imageFallback,
-                        onLink = onLink,
                         onImage = onImage,
                     )
                 }
@@ -815,66 +799,67 @@ private fun MarkdownImageBlock(
     url: String,
     safe: Boolean,
     fallbackLabel: String,
-    onLink: (String) -> Unit,
     onImage: (String) -> Unit,
 ) {
     val style = DshThemeTokens.style
     val colors = DshThemeTokens.colors
-    val description = alt.ifBlank { fallbackLabel }
-    val link = safe && !url.startsWith("data:", ignoreCase = true)
-    if (!safe || link) {
+    val description = alt.ifBlank { fallbackLabel }.ifEmpty { null }
+    if (!safe) {
         Surface(
-            modifier = Modifier.fillMaxWidth().then(
-                if (link) Modifier.testTag("markdown_image_link").clickable { onLink(url) }
-                else Modifier.testTag("markdown_image_blocked"),
-            ),
+            modifier = Modifier.fillMaxWidth().testTag("markdown_image_blocked"),
             shape = DshShapeTokens.radiusMd,
             color = colors.codeWellBg,
             border = BorderStroke(style.borderWidth, colors.codeWellBorder),
             tonalElevation = 0.dp,
         ) {
             Text(
-                text = if (link) alt.ifBlank { url } else description,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (link) style.link ?: MaterialTheme.colorScheme.primary else colors.textTertiary,
-                textDecoration = if (link) TextDecoration.Underline else null,
+                text = description.orEmpty(),
+                style = MaterialTheme.typography.bodySmall.copy(color = colors.textTertiary),
                 modifier = Modifier.padding(DshSpace.md),
             )
         }
         return
     }
 
-    // A streaming replacement must not inherit the previous image or its open preview.
-    key(url) {
-        val bytes by produceState<ByteArray?>(null) {
-            value = withContext(Dispatchers.Default) { decodeDataImageBytes(url) }
-        }
-        val image = bytes
-        if (image == null) {
-            Text(description, color = colors.textTertiary, modifier = Modifier.padding(DshSpace.md))
+    val model by produceState<Any?>(initialValue = if (url.startsWith("data:", ignoreCase = true)) null else url, url) {
+        value = if (url.startsWith("data:", ignoreCase = true)) {
+            withContext(Dispatchers.Default) { decodeDataImageBytes(url) }
         } else {
-            var preview by remember { mutableStateOf(false) }
+            url
+        }
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("markdown_image")
+            .clickable { onImage(url) }
+            .semantics {
+                if (description != null) contentDescription = description
+            },
+        shape = DshShapeTokens.radiusMd,
+        color = colors.codeWellBg,
+        border = BorderStroke(style.borderWidth, colors.codeWellBorder),
+        tonalElevation = 0.dp,
+    ) {
+        if (model != null) {
             AsyncImage(
-                model = image,
+                model = model,
                 contentDescription = description,
                 contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp, max = 360.dp)
-                    .clip(DshShapeTokens.radiusMd)
-                    .testTag("markdown_image")
-                    .clickable {
-                        preview = true
-                        onImage(url)
-                    },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 64.dp, max = 360.dp),
             )
-            if (preview) {
-                Dialog(onDismissRequest = { preview = false }) {
-                    AsyncImage(
-                        model = image,
-                        contentDescription = description,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxWidth().clickable { preview = false },
-                    )
-                }
+        } else {
+            Box(
+                modifier = Modifier.fillMaxWidth().height(96.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = description.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall.copy(color = colors.textTertiary),
+                )
             }
         }
     }
@@ -890,7 +875,7 @@ private fun decodeDataImageBytes(dataUrl: String): ByteArray? {
     }
 }
 
-internal object MarkdownIcons {
+private object MarkdownIcons {
     val Copy: ImageVector by lazy {
         vectorIcon("MdCopy") {
             moveTo(9f, 9f); lineTo(20f, 9f); lineTo(20f, 20f); lineTo(9f, 20f); close()

@@ -9,9 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PromptImage
-import io.github.kouzakiumi.dsh_pocket.core.platform.entry.IncomingShareFile
 import java.io.ByteArrayOutputStream
-import java.io.File
 import java.util.Base64
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -90,35 +88,6 @@ class ChatImageInputTest {
         assertEquals(1, compose.runOnUiThread { failures })
     }
 
-    @Test fun filesAndImagesShareOneOrderedBudgetAndSeparatePayloads() {
-        val limits = mutableListOf<Int>()
-        val input = compose.runOnUiThread {
-            ChatImageInput("session", ChatImageLoader { loaded("photo", MaxChatImageBytes) },
-                readFile = { uri, budget ->
-                    limits.add(budget)
-                    IncomingShareFile(checkNotNull(uri.lastPathSegment), "text/plain", "notes".toByteArray())
-                }).also { it.onFailure = { failures++ } }
-        }
-        ui {
-            input.receive(listOf(uri("photo")))
-            input.receiveFiles(listOf(Uri.parse("file:///secret"), uri("notes.txt")))
-        }
-        settle(input)
-        ui {
-            assertEquals(listOf(MaxChatImagesTotalBytes - MaxChatImageBytes), limits)
-            assertEquals(listOf("photo", "notes.txt"), input.attachments.map { it.name })
-            assertEquals("photo", input.images.single().name)
-            val document = input.files.single()
-            assertEquals("notes", document.bytes.decodeToString())
-            assertEquals(input.attachments.last().id, document.id)
-            input.remove(document.id)
-            assertTrue(input.files.isEmpty())
-            assertEquals("photo", input.images.single().name)
-            assertEquals(1, failures)
-            input.close()
-        }
-    }
-
     @Test fun aFailingReadIsReportedOnce() {
         val input = input { if (it.lastPathSegment == "ok") loaded("ok") else error("unreadable") }
         ui { input.receive(listOf(uri("a"), uri("ok"), uri("b"))) }
@@ -158,20 +127,13 @@ class ChatImageInputTest {
             loaded("late")
         }
         val first = compose.runOnUiThread { holder.forSession("a") { ChatImageInput("a", slow) } }
-        val photo = File.createTempFile("capture-", ".jpg", compose.activity.cacheDir)
-        ui {
-            first.cameraFile = photo
-            first.receive(listOf(uri("a")))
-        }
+        ui { first.receive(listOf(uri("a"))) }
         assertTrue(started.await(5, TimeUnit.SECONDS))
         val second = compose.runOnUiThread { holder.forSession("b") { ChatImageInput("b", slow) } }
         release.countDown()
         compose.waitForIdle()
         assertNotSame(first, second)
-        assertTrue(!photo.exists())
         ui {
-            second.finishPhoto(photo, uri("old-photo"))
-            assertTrue(!second.busy)
             assertSame(second, holder.forSession("b") { error("must be kept") })
             first.receive(listOf(uri("again")))
             assertTrue(first.attachments.isEmpty() && second.attachments.isEmpty())

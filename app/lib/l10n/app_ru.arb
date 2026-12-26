@@ -7327,8 +7327,6 @@
   "shellHostNotConnected": "Нет подключения к «{name}»",
   "shellSearchAfterConnecting": "Поиск доступен после подключения",
   "shellChatsLoadFailed": "Не удалось загрузить чаты",
-  "shellBackgroundStartFailed": "Не удалось запустить фоновую службу. Оставьте приложение открытым, чтобы сохранить соединение.",
-  "shellBackgroundTransportRetry": "Пока приложение работало в фоновом режиме, запрос к модели автоматически повторился из-за ошибки сети.",
   "shellSearchHostChats": "Поиск чатов на «{name}»",
   "shellSearchTitlesHint": "Поиск по названиям, включая архив",
   "shellSearchContentHint": "Поиск по названиям и тексту, включая архив",

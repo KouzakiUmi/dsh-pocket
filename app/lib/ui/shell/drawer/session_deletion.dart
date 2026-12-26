@@ -11,6 +11,7 @@ import '../../../state/drawer_view_state.dart';
 import '../../../state/session_deletion_state.dart';
 import '../../../state/sessions_state.dart';
 import '../../common/app_dialog.dart';
+import '../../common/native_action_panel.dart';
 import '../../theme/theme.dart';
 import '../sessions_drawer.dart' show sessionTitle;
 
@@ -47,6 +48,14 @@ String? sessionDeletionDisabledReason(
   if (ids.any((id) => rows[id]!.running)) return l10n.shellDeleteRunning;
   return null;
 }
+
+Widget _actionDialog(Key key, NativeActionPanel panel) => Dialog(
+  key: key,
+  child: ConstrainedBox(
+    constraints: const BoxConstraints(maxWidth: 440),
+    child: Padding(padding: const EdgeInsets.only(top: 12), child: panel),
+  ),
+);
 
 Future<void> deleteSelectionFlow(BuildContext context, WidgetRef ref) async {
   final chosen = ref.read(drawerSelectionProvider);
@@ -92,6 +101,7 @@ Future<void> deleteSessionsFlow(
       ? ref.read(sessionsProvider.notifier).archivedSessions
       : ref.read(drawerScopeProvider)!.sessions;
   final titles = {for (final row in rows) row.sessionId: sessionTitle(row)};
+  final native = ref.read(nativeActionsProvider);
   final confirmed = await showAppDialog<bool>(
     context: context,
     builder: (dialog) => Consumer(
@@ -123,6 +133,21 @@ Future<void> deleteSessionsFlow(
         void confirm() => Navigator.pop(dialog, canConfirm(ref));
         void cancel() => Navigator.pop(dialog, false);
         const key = ValueKey('session-delete-confirmation');
+        if (native) {
+          return _actionDialog(
+            key,
+            NativeActionPanel(
+              title: title,
+              detail: warning,
+              groups: [
+                PanelActionGroup([
+                  PanelAction(context.l10n.commonCancel, cancel),
+                  PanelAction(context.l10n.shellDeletePermanently, enabled ? confirm : null, danger: true),
+                ]),
+              ],
+            ),
+          );
+        }
         return AlertDialog(
           key: key,
           title: Text(title),
@@ -149,16 +174,21 @@ Future<void> deleteSessionsFlow(
     barrierDismissible: false,
     builder: (context) => PopScope(
       canPop: false,
-      child: AlertDialog(
-        key: const ValueKey('session-delete-progress'),
-        content: Row(
-          children: [
-            const SizedBox.square(dimension: 24, child: CircularProgressIndicator(strokeWidth: 2)),
-            const SizedBox(width: 16),
-            Expanded(child: Text(context.l10n.shellDeletingChats)),
-          ],
-        ),
-      ),
+      child: native
+          ? _actionDialog(
+              const ValueKey('session-delete-progress'),
+              NativeActionPanel(busy: true, detail: context.l10n.shellDeletingChats),
+            )
+          : AlertDialog(
+              key: const ValueKey('session-delete-progress'),
+              content: Row(
+                children: [
+                  const SizedBox.square(dimension: 24, child: CircularProgressIndicator(strokeWidth: 2)),
+                  const SizedBox(width: 16),
+                  Expanded(child: Text(context.l10n.shellDeletingChats)),
+                ],
+              ),
+            ),
     ),
   );
   unawaited(navigator.push(progress));
@@ -201,26 +231,40 @@ Future<void> deleteSessionsFlow(
   }
   await showAppDialog<void>(
     context: context,
-    builder: (dialog) => AlertDialog(
-      key: const ValueKey('session-delete-failures'),
-      title: Text(context.l10n.shellDeletePartial(deleted.length, failures.length)),
-      content: SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final entry in failures.entries)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
-                child: Text(
-                  '${titles[entry.key] ?? entry.key}\n${entry.key}\n${sessionDeletionFailureText(context, entry.value)} (${entry.value})',
-                ),
+    builder: (dialog) => native
+        ? _actionDialog(
+            const ValueKey('session-delete-failures'),
+            NativeActionPanel(
+              title: context.l10n.shellDeletePartial(deleted.length, failures.length),
+              detail: [
+                for (final entry in failures.entries)
+                  '${titles[entry.key]}\n${sessionDeletionFailureText(context, entry.value)} (${entry.value})',
+              ].join('\n\n'),
+              groups: [
+                PanelActionGroup([PanelAction(context.l10n.commonDone, () => Navigator.pop(dialog))]),
+              ],
+            ),
+          )
+        : AlertDialog(
+            key: const ValueKey('session-delete-failures'),
+            title: Text(context.l10n.shellDeletePartial(deleted.length, failures.length)),
+            content: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final entry in failures.entries)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Text(
+                        '${titles[entry.key] ?? entry.key}\n${entry.key}\n${sessionDeletionFailureText(context, entry.value)} (${entry.value})',
+                      ),
+                    ),
+                ],
               ),
-          ],
-        ),
-      ),
-      actions: [TextButton(onPressed: () => Navigator.pop(dialog), child: Text(context.l10n.commonDone))],
-    ),
+            ),
+            actions: [TextButton(onPressed: () => Navigator.pop(dialog), child: Text(context.l10n.commonDone))],
+          ),
   );
 }
 

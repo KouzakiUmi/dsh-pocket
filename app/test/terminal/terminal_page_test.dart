@@ -121,14 +121,14 @@ void main() {
       expect(backend.created, hasLength(1));
     });
 
-    testWidgets('iOS opens its terminal without a HarmonyOS PTY probe', (tester) async {
+    testWidgets('on Android the engine is not asked: it opens as ever', (tester) async {
       final backend = FakeTerminalBackend();
-      await pumpTerminalPage(tester, backend, overrides: on('ios', RuntimeSupport.unsupported));
+      await pumpTerminalPage(tester, backend, overrides: on('android', RuntimeSupport.unsupported));
       expect(find.text(zh.harmonyTerminalNoPty), findsNothing);
       expect(backend.created, hasLength(1));
     });
 
-    for (final (os, hint) in [('ohos', zh.harmonyTerminalSupportedHosts), ('ios', zh.botsTerminalSupportedHosts)]) {
+    for (final (os, hint) in [('ohos', zh.harmonyTerminalSupportedHosts), ('android', zh.botsTerminalSupportedHosts)]) {
       testWidgets('on $os a connection without terminals says where they are', (tester) async {
         await pumpTerminalPage(
           tester,
@@ -306,7 +306,6 @@ void main() {
     await pumpTerminalPage(tester, backend);
     await tester.tap(find.byKey(const ValueKey('terminal-more')));
     await settleTerminal(tester);
-    expect(find.byType(AndroidView), findsNothing);
     await tester.tap(find.text('关闭终端'));
     await settleTerminal(tester);
     expect(find.text('关闭「server」？'), findsOneWidget);

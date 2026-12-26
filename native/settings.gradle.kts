@@ -17,18 +17,9 @@ pluginManagement {
 dependencyResolutionManagement {
     repositories {
         google()
-        exclusiveContent {
-            forRepository { maven { url = uri("https://jitpack.io") } }
-            filter {
-                includeModule("com.github.MuntashirAkon", "libadb-android")
-                includeModule("com.github.MuntashirAkon.spake2-java", "spake2-android")
-            }
-        }
         mavenCentral()
     }
 }
 rootProject.name = "dsh-pocket-native"
-include(":core-qr", ":core-noise")
-include(":feature-ssh", ":feature-computer", ":feature-relay", ":feature-phone")
 
 include(":core-protocol", ":core-platform", ":core-design", ":feature-chat", ":feature-hive", ":feature-settings", ":feature-terminal", ":feature-agent", ":feature-shell", ":smoke")

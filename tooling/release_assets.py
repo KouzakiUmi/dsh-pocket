@@ -40,7 +40,6 @@ from build_number import MAX_VERSION_CODE, decode
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FLAVORS = ("arm64", "x64")
-DEFAULT_APK = "app/build/app/outputs/apk/arm64/release/app-arm64-release.apk"
 FLAVOR_ABI = {"arm64": "arm64-v8a", "x64": "x86_64"}
 CHANNEL_PACKAGES = {"release": "io.github.kouzakiumi.dsh_pocket", "run": "io.github.kouzakiumi.dsh_pocket.run"}
 CHANNEL_PREFIX = {"release": "dsh-go", "run": "dsh-run"}
@@ -314,7 +313,7 @@ def main() -> None:
         "apks",
         nargs="*",
         metavar="FLAVOR=PATH",
-        help=f"default: arm64 only, {DEFAULT_APK}",
+        help="default: arm64 only, app/build/app/outputs/flutter-apk/app-arm64-release.apk",
     )
     args = parser.parse_args()
 
@@ -336,7 +335,7 @@ def main() -> None:
             sys.exit(f"expected FLAVOR=PATH with FLAVOR in {FLAVORS}: {item}")
         sources[flavor] = pathlib.Path(path)
     if not sources:
-        sources["arm64"] = ROOT / DEFAULT_APK
+        sources["arm64"] = ROOT / "app" / "build" / "app" / "outputs" / "flutter-apk" / "app-arm64-release.apk"
     for flavor, path in sources.items():
         if not path.is_file():
             sys.exit(f"{flavor}: {path} not found (build that flavor with tooling/build-apk.sh first)")

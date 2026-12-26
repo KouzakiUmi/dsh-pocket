@@ -6,6 +6,7 @@ import android.app.Application
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import io.flutter.plugin.common.MethodChannel
 import io.github.kouzakiumi.dsh_pocket.R
 import io.github.kouzakiumi.dsh_pocket.i18n.AppStrings
 import io.github.kouzakiumi.dsh_pocket.phone.background.BackgroundControl
@@ -18,7 +19,7 @@ internal class SystemImePrompt : Application.ActivityLifecycleCallbacks {
     private var host: Activity? = null
     private var resumed = false
     private val running = AtomicBoolean(false)
-    private class Pending(val result: (Map<String, Any?>) -> Unit) {
+    private class Pending(val result: MethodChannel.Result) {
         val consent = SystemImeConsent()
         var dialog: AlertDialog? = null
         var timeout: Runnable? = null
@@ -41,13 +42,13 @@ internal class SystemImePrompt : Application.ActivityLifecycleCallbacks {
 
     fun cancel() { pending?.let { finish(it, SystemImeEvidence.result("cancelled")) } }
 
-    fun collect(result: (Map<String, Any?>) -> Unit) {
-        if (pending != null || running.get()) { result(SystemImeEvidence.result("busy")); return }
+    fun collect(result: MethodChannel.Result) {
+        if (pending != null || running.get()) { result.success(SystemImeEvidence.result("busy")); return }
         val activity = host
         // Consent is a main-screen user action, never a virtual-display automation target.
         if (activity == null || !resumed || activity.isFinishing || activity.isDestroyed ||
             activity.window.decorView.display?.displayId != android.view.Display.DEFAULT_DISPLAY) {
-            result(SystemImeEvidence.result("cancelled")); return
+            result.success(SystemImeEvidence.result("cancelled")); return
         }
         val call = Pending(result)
         pending = call
@@ -103,7 +104,7 @@ internal class SystemImePrompt : Application.ActivityLifecycleCallbacks {
         // Never interrupt a shared ADB/root exchange: that would retire the phone-control link.
         // In-flight reads finish under the privileged logcat deadline; their result is discarded.
         call.dialog?.dismiss()
-        call.result(value)
+        call.result.success(value)
     }
 
     override fun onActivityResumed(activity: Activity) { if (activity === host) resumed = true }

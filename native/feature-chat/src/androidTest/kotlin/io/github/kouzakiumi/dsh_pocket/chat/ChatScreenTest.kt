@@ -11,7 +11,6 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -21,13 +20,6 @@ import androidx.compose.ui.text.AnnotatedString
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityDiffCopy
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityDiffNoWrap
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityDiffWrap
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.alpha4NoPatchHunks
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClose
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.remoteSignInAgain
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateEngineAuthFailed
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HostOutcome
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PendingHostRequest
 import io.github.kouzakiumi.dsh_pocket.core.protocol.QuestionTimeoutListener
@@ -36,8 +28,6 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequestedEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.HostEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.QuestionOption
-import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
-import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestion
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestionRequest
@@ -70,38 +60,6 @@ class ChatScreenTest {
         rule.onNodeWithTag(ChatComposerTags.Field).assert(
             SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(expected)),
         )
-    }
-
-    @Test(timeout = 90_000)
-    fun fileChangeOpensInThisConversationAndMissingTextCannotBeCopiedAsAPatch() {
-        fun state(key: String, before: String?) = ChatScreenState(sessionKey = key, items = listOf(
-            ToolChatItem(callId = "edit", name = "edit", arguments = "{}",
-                status = ToolStatus.SUCCEEDED, meta = mapOf("diffs" to listOf(
-                    buildMap {
-                        put("path", "main.kt")
-                        if (before != null) put("oldText", before)
-                        put("newText", "after")
-                    },
-                ))),
-        ))
-        var chat by mutableStateOf(state("one", "before"))
-        rule.setContent {
-            DshTheme(darkTheme = false) { ChatScreen(chat, en, ChatScreenCallbacks(onSend = {})) }
-        }
-        val card = "$TIMELINE_ITEM_TAG-tedit-file-0-${"main.kt".hashCode()}"
-        rule.onNodeWithTag(card).performClick()
-        rule.onNodeWithText("-before").assertIsDisplayed()
-        rule.onNodeWithText("+after").assertIsDisplayed()
-        rule.onNodeWithContentDescription(en.activityDiffCopy).assertIsDisplayed()
-        rule.onNodeWithContentDescription(en.activityDiffNoWrap).performClick()
-        rule.onNodeWithContentDescription(en.activityDiffWrap).assertIsDisplayed()
-        rule.runOnIdle { chat = state("two", null) }
-        rule.onNodeWithTag("chat-file-diff").assertDoesNotExist()
-        rule.onNodeWithTag(card).performClick()
-        rule.onNodeWithText(en.alpha4NoPatchHunks).assertIsDisplayed()
-        rule.onNodeWithContentDescription(en.activityDiffCopy).assertDoesNotExist()
-        rule.onNodeWithContentDescription(en.commonClose).performClick()
-        rule.onNodeWithTag(card).assertIsDisplayed()
     }
 
     @Test
@@ -198,34 +156,6 @@ class ChatScreenTest {
         rule.waitForIdle()
         assertEditableText("First edited")
         assertEquals(1, submissions.size)
-    }
-
-    @Test
-    fun expiredLoginDoesNotFallBackToRetryOrDismiss() {
-        var signIns = 0
-        var signIn by mutableStateOf<(() -> Unit)?>(null)
-        rule.setContent {
-            DshTheme(darkTheme = false) {
-                ChatScreen(
-                    state = ChatScreenState(connection = ChatConnectionState.SignInRequired),
-                    strings = en,
-                    callbacks = ChatScreenCallbacks(
-                        onSend = {},
-                        onRetry = { error("unexpected retry") },
-                        onReconnect = { error("unexpected reconnect") },
-                        onDismissError = { error("cannot dismiss an expired login") },
-                        onSignInAgain = signIn,
-                    ),
-                )
-            }
-        }
-        rule.onNodeWithText(en.stateEngineAuthFailed).assertIsDisplayed()
-        rule.onNodeWithTag(ChatScreenTags.StatusRetry).assertDoesNotExist()
-        rule.onNodeWithTag(ChatScreenTags.StatusDismiss).assertDoesNotExist()
-        rule.onNodeWithTag(ChatScreenTags.StatusSignIn).assertDoesNotExist()
-        signIn = { signIns++ }
-        rule.onNodeWithTag(ChatScreenTags.StatusSignIn).assertTextContains(en.remoteSignInAgain).performClick()
-        assertEquals(1, signIns)
     }
 
     @Test

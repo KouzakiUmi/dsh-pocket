@@ -37,6 +37,7 @@ import '../../state/workspaces_state.dart';
 import '../bots/bots_page.dart' show BotsPage, UnreadBadge;
 import '../chat/media/media_format.dart' show chatTitleShown;
 import '../common/app_sheet.dart';
+import '../common/native_action_panel.dart';
 import '../common/empty_view.dart';
 import '../common/pressable.dart';
 import '../common/scroll_edge_fade.dart';
@@ -562,6 +563,7 @@ class DrawerSessionList extends ConsumerWidget {
     // fold into one row that opens the Bot pages.
     final botReady = ref.watch(dsBotProvider.select((s) => s.ready));
     final showBots = scope.bots.isNotEmpty || (workspace == null && botReady);
+    final botUnread = showBots ? ref.watch(dsBotInboxProvider.select((i) => i.total)) : 0;
     void openBots() {
       Navigator.of(context).push(BotsPage.route());
       // Close once the page covers us, so "back" lands on the chat.
@@ -576,6 +578,20 @@ class DrawerSessionList extends ConsumerWidget {
       now: now,
       onNewChat: onClose,
       readOnly: scope.readOnly,
+      nativeLeading: showBots
+          ? DrawerLeadingModel(
+              title: 'DS Bot',
+              semanticsLabel: [
+                'DS Bot',
+                if (scope.bots.any((s) => s.running)) l10n.shellCurrentlyRunning,
+                if (botUnread > 0) l10n.shellUnreadCount(botUnread),
+              ].join(l10n.shellSemanticsSeparator),
+              icon: AppIcons.bot,
+              running: scope.bots.any((s) => s.running),
+              unreadCount: botUnread,
+            )
+          : null,
+      onLeadingTap: openBots,
       leading: showBots ? DsBotDrawerRow(running: scope.bots.any((s) => s.running), onTap: openBots) : null,
       onOpen: (id) {
         if (ref.read(readListIdentityProvider) != identity ||
@@ -630,28 +646,20 @@ class DrawerSessionList extends ConsumerWidget {
             owner: deletionOwner,
             rows: [
               if (workspaces.ready)
-                sessionActionTile(
-                  context,
+                PanelAction(
                   pinned ? l.shellUnpin : l.commonPin,
                   () => pick(pinned ? 'unpin' : 'pin'),
                   icon: pinned ? AppIcons.pinActive : AppIcons.pin,
                 ),
-              sessionActionTile(context, l.commonRename, () => pick('rename'), icon: AppIcons.rename),
-              sessionActionTile(
-                context,
+              PanelAction(l.commonRename, () => pick('rename'), icon: AppIcons.rename),
+              PanelAction(
                 inFolder ? l.shellMoveToOtherFolder : l.shellMoveToFolder,
                 () => pick('folder'),
                 icon: AppIcons.moveToFolder,
               ),
-              sessionActionTile(context, l.commonShare, () => pick('share'), icon: AppIcons.share),
-              sessionActionTile(context, l.shellMultiSelect, () => pick('select'), icon: AppIcons.multiSelect),
-              sessionActionTile(
-                context,
-                l.shellArchive,
-                () => pick('archive'),
-                icon: AppIcons.archive,
-                hint: l.shellArchiveStopsTurn,
-              ),
+              PanelAction(l.commonShare, () => pick('share'), icon: AppIcons.share),
+              PanelAction(l.shellMultiSelect, () => pick('select'), icon: AppIcons.multiSelect),
+              PanelAction(l.shellArchive, () => pick('archive'), icon: AppIcons.archive, hint: l.shellArchiveStopsTurn),
             ],
             onDelete: () => pick('delete'),
             extra: _sessionPluginGroups(context, menuRef, s.sessionId, deletionOwner, pick),
@@ -735,14 +743,14 @@ class DrawerSessionList extends ConsumerWidget {
 
 /// Plugin `session.actions` inside a conversation's long-press/context sheet,
 /// grouped by plugin under its display title after the built-in actions.
-List<SheetGroup> _sessionPluginGroups(
+List<PanelActionGroup> _sessionPluginGroups(
   BuildContext context,
   WidgetRef ref,
   String sessionId,
   SessionDeletionOwner? owner,
   ValueChanged<NativeAction> onPick,
 ) {
-  final grouped = <String, List<Widget>>{};
+  final grouped = <String, List<PanelAction>>{};
   for (final action in ref.watch(nativeSessionActionsProvider)) {
     final work = action.effects.isEmpty
         ? ref.watch(
@@ -750,8 +758,7 @@ List<SheetGroup> _sessionPluginGroups(
           )
         : null;
     (grouped[action.package] ??= []).add(
-      sessionActionTile(
-        context,
+      PanelAction(
         action.label,
         work == null && owner?.isCurrent(ref) != false ? () => onPick(action) : null,
         key: ValueKey('drawer-session-action|${action.package}|${action.id}'),
@@ -763,7 +770,7 @@ List<SheetGroup> _sessionPluginGroups(
   }
   return [
     for (final entry in grouped.entries)
-      SheetGroup(title: ref.watch(nativePluginTitleProvider(entry.key)), children: entry.value),
+      PanelActionGroup(entry.value, title: ref.watch(nativePluginTitleProvider(entry.key))),
   ];
 }
 

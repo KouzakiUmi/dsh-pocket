@@ -1,6 +1,5 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -28,9 +27,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -42,7 +38,6 @@ import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsDivider
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsScaffold
-import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
 import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
@@ -75,13 +70,6 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsReadingPlugins
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsRefresh
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsSettingsReadOnly
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsSource
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonInstall
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonOpenInWeb
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsHostInstallBlocked
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsListReadFailed
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsMarketTitle
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsSafeModeInstallBlocked
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsUninstall
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsTitle
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsWriteFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateLoading
@@ -129,18 +117,11 @@ fun PluginSettings(
     strings: L10n,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
-    current: () -> Boolean = { true },
-    local: Boolean = false,
-    web: PluginWebHost? = null,
-    safeMode: Boolean = false,
-    linked: String? = null,
-) = key(carrier, safeMode, linked) {
+) {
     val scope = rememberCoroutineScope()
-    val gateway = remember { CarrierPluginSettingsGateway(carrier, current) }
-    val controller = remember { PluginSettingsController(gateway, scope) }
-    var market by remember { mutableStateOf(false) }
-    var change by remember { mutableStateOf<PluginChange?>(null) }
-    var island by remember { mutableStateOf<String?>(null) }
+    val controller = remember(carrier, scope) {
+        PluginSettingsController(CarrierPluginSettingsGateway(carrier), scope)
+    }
     val state by controller.state.collectAsState()
 
     LaunchedEffect(controller) {
@@ -150,51 +131,25 @@ fun PluginSettings(
         onDispose { controller.cancel() }
     }
 
-    val blocked = when {
-        safeMode -> strings.pluginsSafeModeInstallBlocked
-        !gateway.canInstall() -> strings.pluginsHostInstallBlocked
-        state.error != null -> strings.pluginsListReadFailed
-        state.loading || state.busyKeys.isNotEmpty() -> strings.stateLoading
-        else -> null
-    }
-    val views = PluginWebHost.views
-    val page = island
-    change?.let { selection ->
-        PluginChangeDialog(selection, strings, local, blocked, gateway, controller::load) {
-            if (selection.entry == null && state.bundles.none { it.name == selection.name }) controller.navigateBack()
-            change = null
-        }
-    }
-    if (web != null && views != null && page != null) {
-        PluginWeb(web, views, page, local, strings, current) { island = null; controller.load() }
-    } else if (market || linked != null) {
-        PluginMarket(strings, state, onBack = { if (linked == null) market = false else onBack() },
-            reload = controller::load, linked = linked) { change = it }
-    } else {
-        BackHandler(enabled = state.page != PluginScreenPage.List) { controller.navigateBack() }
-        PluginSettingsContent(
-            state = state,
-            onMarket = { market = true },
-            onChange = if (blocked == null) { next -> change = next } else null,
-            onWeb = if (web != null && views != null && !safeMode) { name -> island = name } else null,
-            strings = strings,
-            onBack = {
-                if (!controller.navigateBack()) onBack()
-            },
-            onRefresh = controller::load,
-            onQueryChange = controller::updateQuery,
-            onOpenDetail = controller::openDetail,
-            onOpenConfig = controller::openConfig,
-            onToggleBundle = controller::toggleBundle,
-            onTogglePlugin = controller::togglePlugin,
-            onDraftChange = controller::setDraftValue,
-            onDraftUnset = controller::unsetDraftValue,
-            onDiscardDraft = controller::discardDraft,
-            onSaveConfig = controller::saveConfig,
-            onDismissNotice = controller::dismissNotice,
-            modifier = modifier,
-        )
-    }
+    PluginSettingsContent(
+        state = state,
+        strings = strings,
+        onBack = {
+            if (!controller.navigateBack()) onBack()
+        },
+        onRefresh = controller::load,
+        onQueryChange = controller::updateQuery,
+        onOpenDetail = controller::openDetail,
+        onOpenConfig = controller::openConfig,
+        onToggleBundle = controller::toggleBundle,
+        onTogglePlugin = controller::togglePlugin,
+        onDraftChange = controller::setDraftValue,
+        onDraftUnset = controller::unsetDraftValue,
+        onDiscardDraft = controller::discardDraft,
+        onSaveConfig = controller::saveConfig,
+        onDismissNotice = controller::dismissNotice,
+        modifier = modifier,
+    )
 }
 
 @Composable
@@ -214,9 +169,6 @@ internal fun PluginSettingsContent(
     onSaveConfig: () -> Unit,
     onDismissNotice: () -> Unit,
     modifier: Modifier = Modifier,
-    onMarket: (() -> Unit)? = null,
-    onChange: ((PluginChange) -> Unit)? = null,
-    onWeb: ((String) -> Unit)? = null,
 ) {
     val locale = strings.locale.tag
     val pageTitle = when (val page = state.page) {
@@ -257,9 +209,6 @@ internal fun PluginSettingsContent(
 
         when (val page = state.page) {
             PluginScreenPage.List -> {
-                if (onMarket != null) item(key = "market") {
-                    DshSettingsRow(strings.pluginsMarketTitle, onClick = onMarket, enabled = state.busyKeys.isEmpty())
-                }
                 if (!state.capabilities.canManagePlugins) {
                     item(key = "unsupported") {
                         PluginStatusBox(
@@ -360,8 +309,7 @@ internal fun PluginSettingsContent(
                                                 BundleListRow(
                                                     bundle = bundle,
                                                     locale = locale,
-                                                    canToggle = state.capabilities.canToggleBundles &&
-                                                        bundle.readOnlyReason == null && bundle.availability != "missing",
+                                                    canToggle = state.capabilities.canToggleBundles && bundle.readOnlyReason == null,
                                                     busy = "bundle:${bundle.name}" in state.busyKeys,
                                                     onClick = { onOpenDetail(bundle.name) },
                                                     onToggle = { enabled -> onToggleBundle(bundle.name, enabled) },
@@ -398,9 +346,6 @@ internal fun PluginSettingsContent(
 
             is PluginScreenPage.Detail -> {
                 val bundle = state.bundles.firstOrNull { it.name == page.bundleName }
-                if (state.error != null) item(key = "read-error") {
-                    DshSettingsRow(strings.pluginsListReadFailed, value = strings.commonRetry, onClick = onRefresh)
-                }
                 if (bundle == null) {
                     item(key = "missing") {
                         PluginStatusBox(text = strings.pluginsNoPlugins, tag = PluginSettingsTags.Empty)
@@ -419,25 +364,6 @@ internal fun PluginSettingsContent(
                                 DshSettingsDivider()
                                 DetailRow(err.code, err.diagnostic ?: err.code)
                             }
-                        }
-                    }
-                    if (onWeb != null && bundle.enabled && (bundle.installed || bundle.optional) &&
-                        validPluginName(bundle.name) && state.error == null && !state.loading && state.busyKeys.isEmpty()) {
-                        item(key = "web") {
-                            DshSettingsRow(strings.commonOpenInWeb, onClick = { onWeb(bundle.name) })
-                        }
-                    }
-                    if (onChange != null) {
-                        val target = bundle.onDemand()
-                        if (target != null && target.allowsInstall(bundle)) item(key = "install") {
-                            DshSettingsRow(strings.commonInstall, value = target.version, onClick = {
-                                onChange(PluginChange(bundle, target))
-                            })
-                        }
-                        if (bundle.canRemove && validPluginName(bundle.name)) item(key = "uninstall") {
-                            DshSettingsRow(strings.pluginsUninstall, danger = true, onClick = {
-                                onChange(PluginChange(bundle, null))
-                            })
                         }
                     }
                     if (bundle.rows.isNotEmpty()) {

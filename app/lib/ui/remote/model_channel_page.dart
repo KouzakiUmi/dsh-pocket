@@ -12,11 +12,14 @@ import 'dart:async';
 
 import 'package:dsh_client/dsh_client.dart' hide SettingsSection;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart';
+import '../../state/android_features.dart' show operatingSystemProvider;
+import '../../state/connection_state.dart' show activeConnectionProvider, HostConnection;
 import '../../state/agent_channel_switch.dart';
 import '../../state/model_channels_state.dart';
 import '../../state/providers_state.dart' show normalizeProviderKey;
@@ -29,15 +32,18 @@ import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'channels/channel_draft.dart';
+import 'channels/dsh_credential_picker.dart';
 import 'channels/channel_form_advanced.dart';
 import 'channels/channel_form_basics.dart';
 import 'channels/channel_form_models.dart';
 import 'channels/channel_form_users.dart';
 import 'channels/channel_ops.dart' show removeChannelWithConfirm;
 import 'channels/channel_switch_flow.dart';
+import 'native_model_channel_page.dart';
 
-/// Add or edit a model channel.
-class ModelChannelPage extends ConsumerStatefulWidget {
+/// Add or edit a model channel. Android uses the native settings mirror;
+/// every other platform keeps the original Flutter form below.
+class ModelChannelPage extends ConsumerWidget {
   const ModelChannelPage({super.key, this.existing, required this.all, this.forBackend, this.focusPiModel});
 
   /// The channel being edited; its key is typed again only to change it.
@@ -53,10 +59,25 @@ class ModelChannelPage extends ConsumerStatefulWidget {
   final String? focusPiModel;
 
   @override
-  ConsumerState<ModelChannelPage> createState() => _ModelChannelPageState();
+  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
+      ? NativeModelChannelPage(existing: existing, all: all, forBackend: forBackend, focusPiModel: focusPiModel)
+      : _FlutterModelChannelPage(existing: existing, all: all, forBackend: forBackend, focusPiModel: focusPiModel);
 }
 
-class _ModelChannelPageState extends ConsumerState<ModelChannelPage> with FieldPaste<ModelChannelPage> {
+class _FlutterModelChannelPage extends ConsumerStatefulWidget {
+  const _FlutterModelChannelPage({super.key, this.existing, required this.all, this.forBackend, this.focusPiModel});
+
+  final ModelChannel? existing;
+  final ModelChannels all;
+  final String? forBackend;
+  final String? focusPiModel;
+
+  @override
+  ConsumerState<_FlutterModelChannelPage> createState() => _FlutterModelChannelPageState();
+}
+
+class _FlutterModelChannelPageState extends ConsumerState<_FlutterModelChannelPage>
+    with FieldPaste<_FlutterModelChannelPage> {
   late ModelChannel? _channel = widget.existing;
   late final _draft = ChannelDraft(widget.existing);
   late String _clean;
@@ -65,6 +86,10 @@ class _ModelChannelPageState extends ConsumerState<ModelChannelPage> with FieldP
   final _staged = <String>{};
 
   /// An existing one: the switch that is being flipped.
+  static const _credentials = MethodChannel('dsh/native/credential_import');
+  String? _credential;
+  HostConnection? _importHost;
+  bool _selecting = false;
   String? _busy;
   var _saving = false;
   String? _badProtocol;
@@ -117,9 +142,45 @@ class _ModelChannelPageState extends ConsumerState<ModelChannelPage> with FieldP
 
   void _say(String text) => ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(text)));
 
+  bool _sameHost(HostConnection? owner) =>
+      mounted && owner?.isLocal == true && identical(ref.read(activeConnectionProvider).value, owner);
+
+  Future<void> _pickCredential() async {
+    final host = ref.read(activeConnectionProvider).value;
+    if (_selecting || _saving || !_new || !_sameHost(host)) return;
+    setState(() => _selecting = true);
+    try {
+      final names = await _credentials.invokeListMethod<String>('names');
+      if (!_sameHost(host) || !mounted) return;
+      final selected = await pickDshCredential(context, names ?? const []);
+      if (selected == null || !_sameHost(host)) return;
+      _draft.key.clear();
+      _draft.fill(selected.preset);
+      setState(() {
+        _credential = selected.ref;
+        _importHost = host;
+        _staged.clear();
+        _keyError = _error = _endpointError = _modelError = null;
+      });
+    } on PlatformException {
+      if (mounted) _say(context.l10n.dshCredentialFailed);
+    } on MissingPluginException {
+      if (mounted) _say(context.l10n.dshCredentialFailed);
+    } finally {
+      if (mounted) setState(() => _selecting = false);
+    }
+  }
+
+  void _clearCredential() => setState(() {
+    _credential = null;
+    _importHost = null;
+    _staged.clear();
+    _error = null;
+  });
+
   Future<void> _paste() async {
     final text = normalizeProviderKey(await readClipboard(say: (message) => setState(() => _keyError = message)) ?? '');
-    if (text.isEmpty || !mounted) return;
+    if (text.isEmpty || !mounted || _credential != null || _selecting) return;
     _draft.key.value = TextEditingValue(
       text: text,
       selection: TextSelection.collapsed(offset: text.length),
@@ -132,11 +193,12 @@ class _ModelChannelPageState extends ConsumerState<ModelChannelPage> with FieldP
 
   Future<void> _save() async {
     final l10n = context.l10n;
-    final key = _draft.typedKey;
+    final credential = _credential;
+    final key = credential == null ? _draft.typedKey : '';
     final endpoints = _draft.endpointMap;
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
-      _keyError = _needsKey && key.isEmpty ? l10n.agentApiKeyMissing : null;
+      _keyError = credential == null && _needsKey && key.isEmpty ? l10n.agentApiKeyMissing : null;
       _badProtocol = _draft.badEndpoint;
       _endpointError = _badProtocol == null ? null : l10n.agentApiKeyUrlInvalid;
       // A known service's agents know its models; an address of one's own has to name them.
@@ -148,6 +210,74 @@ class _ModelChannelPageState extends ConsumerState<ModelChannelPage> with FieldP
     final actions = ref.read(modelChannelActionsProvider);
     final staged = {..._staged};
     try {
+      String? ticket;
+      if (credential != null) {
+        if (!_new || !_sameHost(_importHost)) {
+          setState(() {
+            _saving = false;
+            _error = l10n.dshCredentialFailed;
+          });
+          return;
+        }
+        staged.retainAll(_targets.where((t) => t.installed && _couldServe(t)).map((t) => t.backend));
+        if (staged.isEmpty) {
+          setState(() {
+            _saving = false;
+            _error = l10n.dshCredentialChooseAgents;
+          });
+          return;
+        }
+        if (endpoints.entries.any((e) {
+          if (e.key == 'gemini' && e.value.isEmpty) return false;
+          final uri = Uri.tryParse(e.value);
+          return uri == null ||
+              uri.scheme != 'https' ||
+              uri.host.isEmpty ||
+              uri.userInfo.isNotEmpty ||
+              uri.hasQuery ||
+              uri.hasFragment;
+        })) {
+          setState(() {
+            _saving = false;
+            _error = l10n.agentApiKeyUrlInvalid;
+          });
+          return;
+        }
+        final signature = _draft.signature();
+        final approved = await confirmDshCredential(
+          context,
+          ref: credential,
+          endpoints: endpoints,
+          agents: staged.map(_labelOf).toList(),
+        );
+        if (!mounted) return;
+        if (!approved) {
+          setState(() => _saving = false);
+          return;
+        }
+        try {
+          if (!_sameHost(_importHost) || signature != _draft.signature()) throw StateError('changed');
+          ticket = await _credentials.invokeMethod<String>('approve', {
+            'ref': credential,
+            'name': _draft.resolvedName,
+            'endpoints': endpoints,
+          });
+          if (!_sameHost(_importHost) ||
+              signature != _draft.signature() ||
+              ticket == null ||
+              !RegExp(r'^[a-f0-9]{32}$').hasMatch(ticket)) {
+            throw StateError('changed');
+          }
+        } catch (_) {
+          if (mounted) {
+            setState(() {
+              _saving = false;
+              _error = l10n.dshCredentialFailed;
+            });
+          }
+          return;
+        }
+      }
       var saved = await actions.save(
         id: _channel?.id,
         name: _draft.resolvedName,
@@ -155,6 +285,7 @@ class _ModelChannelPageState extends ConsumerState<ModelChannelPage> with FieldP
         models: _draft.models,
         piReasoningModels: _draft.piReasoningModelList,
         key: key.isEmpty ? null : key,
+        dshImport: ticket,
         piProvider: _draft.piProvider,
         note: _draft.note.text.trim(),
         modelSlots: _draft.slotMap,
@@ -167,6 +298,10 @@ class _ModelChannelPageState extends ConsumerState<ModelChannelPage> with FieldP
       final failed = <String>[];
       var restart = false;
       for (final target in _targets.where((t) => staged.contains(t.backend))) {
+        if (credential != null && !_sameHost(_importHost)) {
+          failed.add(target.label);
+          continue;
+        }
         // Offered here, refused by the Host: said, not skipped silently.
         if (!saved.fits.contains(target.backend)) {
           if (_couldServe(target)) failed.add(target.label);
@@ -282,7 +417,11 @@ class _ModelChannelPageState extends ConsumerState<ModelChannelPage> with FieldP
     final scheme = theme.colorScheme;
     final colors = DshColors.of(context);
     final channel = _channel;
-    final enabled = !_saving;
+    final enabled = !_saving && !_selecting;
+    final canImport =
+        _new &&
+        ref.watch(operatingSystemProvider) == 'android' &&
+        ref.watch(activeConnectionProvider).value?.isLocal == true;
 
     final page = AppPage.list(
       title: _new ? l10n.modelChannelsAdd : channel!.name,
@@ -299,8 +438,29 @@ class _ModelChannelPageState extends ConsumerState<ModelChannelPage> with FieldP
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (canImport || _credential != null)
+              ListPageCard(
+                children: [
+                  ListPageRow(
+                    key: const ValueKey('channel-import-dsh'),
+                    icon: AppIcons.apiKey,
+                    title: l10n.dshCredentialImport,
+                    subtitle: _credential,
+                    onTap: enabled && canImport ? _pickCredential : null,
+                    trailing: _credential == null
+                        ? null
+                        : IconButton(
+                            tooltip: l10n.commonClear,
+                            onPressed: enabled ? _clearCredential : null,
+                            icon: const Icon(Icons.close),
+                          ),
+                    chevron: _credential == null,
+                  ),
+                ],
+              ),
             ChannelBasicsSection(
               draft: _draft,
+              importing: _credential != null,
               enabled: enabled,
               isNew: _new,
               keyLost: !_new && !channel!.hasKey,
@@ -334,6 +494,7 @@ class _ModelChannelPageState extends ConsumerState<ModelChannelPage> with FieldP
                   (channel.modelSlots.isNotEmpty || channel.headers.isNotEmpty || channel.piReasoningModels.isNotEmpty),
             ),
             ChannelUsersSection(
+              allowDsh: _credential == null,
               draft: _draft,
               targets: _targets,
               channel: channel,
@@ -379,7 +540,7 @@ class _ModelChannelPageState extends ConsumerState<ModelChannelPage> with FieldP
 
     return DiscardGuard(
       listenable: _draft,
-      isDirty: () => !_saving && _draft.signature() != _clean,
+      isDirty: () => !_saving && (_credential != null || _draft.signature() != _clean),
       child: Stack(
         children: [
           page,

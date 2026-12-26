@@ -16,7 +16,7 @@ import 'package:dsh_app/state/features_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/onboarding_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
-import 'package:dsh_app/ui/common/list_page_row.dart' show ListPageRow;
+import 'package:dsh_app/ui/common/native_panel_host.dart';
 import 'package:dsh_app/ui/engine/engine_screen.dart';
 import 'package:dsh_app/ui/features/all_features_page.dart';
 import 'package:dsh_app/ui/features/feature_catalog.dart';
@@ -49,6 +49,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:flutter/services.dart' show MethodCall;
 
 import '../chat/support/harness.dart' show fakeConnection;
 import '../onboarding/parallel_setup_support.dart';
@@ -167,13 +169,19 @@ void main() {
   group('settings hub', () {
     const both = ['page:background', 'page:systemAccess'];
 
+    Iterable<Map> hubRows(WidgetTester tester) {
+      final panel = tester.widget<NativePanelHost>(find.byType(NativePanelHost));
+      expect(panel.viewType, 'dsh/native/settings_page');
+      expect(panel.model['hub'], isTrue);
+      return (panel.model['groups'] as List).expand((g) => (g['rows'] as List).cast<Map>());
+    }
+
     testWidgets('on Android: phone control, background and system access', (tester) async {
       await _pump(tester, const SettingsScreen(), android: true);
-      for (final id in ['page:phone', ...both]) {
-        expect(find.byKey(SpotKey(id)), findsOneWidget, reason: id);
-      }
-      expect(find.byKey(const SpotKey('page:systemActions')), findsNothing);
-      expect(find.text(_zh.systemActionsTitle), findsNothing);
+      final rows = hubRows(tester);
+      expect(rows.map((r) => r['spot']), containsAll(['page:phone', ...both]));
+      expect(rows.map((r) => r['spot']), isNot(contains('page:systemActions')));
+      expect(rows.map((r) => r['title']), isNot(contains(_zh.systemActionsTitle)));
     });
 
     testWidgets('on HarmonyOS: 系统操作 instead of phone control, every group still there', (tester) async {
@@ -197,23 +205,25 @@ void main() {
           android: android,
           overrides: [runtimeBridgeProvider.overrideWithValue(_NotExempt())],
         );
-        expect(
-          find.descendant(
-            of: find.byKey(const SpotKey('page:background')),
-            matching: find.text(_zh.hubValueNeedsSetup),
-          ),
-          android ? findsOneWidget : findsNothing,
-        );
-        expect(find.text(_zh.hubValueAllowed), findsNothing);
+        if (android) {
+          final background = hubRows(tester).singleWhere((r) => r['spot'] == 'page:background');
+          expect(background['detail'], _zh.hubValueNeedsSetup);
+        } else {
+          expect(find.text(_zh.hubValueNeedsSetup), findsNothing);
+          expect(find.text(_zh.hubValueAllowed), findsNothing);
+        }
       });
     }
   });
 
   group('全部功能', () {
-    testWidgets('on Android: 手机操控 is a card', (tester) async {
+    testWidgets('on Android: 手机操控 is a native feature entry', (tester) async {
       await _pump(tester, const AllFeaturesPage(), android: true);
-      expect(find.text('手机操控'), findsOneWidget);
-      expect(find.text(_zh.catalogSystemActions), findsNothing);
+      final panel = tester.widget<NativePanelHost>(find.byType(NativePanelHost));
+      expect(panel.viewType, 'dsh/native/settings_page');
+      final rows = (panel.model['groups'] as List).expand((g) => (g['rows'] as List).cast<Map>());
+      expect(rows.singleWhere((r) => r['title'] == '手机操控')['enabled'], isTrue);
+      expect(rows.map((r) => r['title']), isNot(contains(_zh.catalogSystemActions)));
     });
 
     testWidgets('on HarmonyOS: 系统操作 in its place, the rest of its group stays', (tester) async {
@@ -320,11 +330,12 @@ void main() {
 
     testWidgets('on Android: the page offers 后台运行 and lists the page', (tester) async {
       await _pump(tester, const SettingsSearchPage(), android: true);
-      expect(find.text(_zh.searchSuggestBackground), findsOneWidget);
-      await tester.enterText(find.byType(TextField), '手机操控');
-      await tester.pumpAndSettle();
-      expect(find.text('手机操控'), findsWidgets);
-      expect(find.text(_zh.searchNoResults), findsNothing);
+      final panel = tester.widget<NativePanelHost>(find.byType(NativePanelHost));
+      expect(panel.viewType, 'dsh/native/settings_search');
+      expect(panel.model['suggestions'], contains(_zh.searchSuggestBackground));
+      final phone = (panel.model['entries'] as List).singleWhere((e) => e['id'] == 'spot:page:phone');
+      expect(phone['title'], '手机操控');
+      expect((phone['words'] as List).map((w) => w['title']), contains('手机操控'));
     });
 
     testWidgets('on HarmonyOS: 后台运行 is there, 手机操控 finds 系统操作, and 无障碍 says it isn\'t', (tester) async {
@@ -510,8 +521,11 @@ void main() {
 
     testWidgets('on Android: the refresh rate choice', (tester) async {
       await _pump(tester, const PerformancePage(), android: true);
-      expect(refreshRate(), findsOneWidget);
-      expect(find.byKey(const ValueKey('performance-frame-cache')), findsNothing);
+      final panel = tester.widget<NativePanelHost>(find.byType(NativePanelHost));
+      expect(panel.viewType, 'dsh/native/performance');
+      expect(panel.model['refreshTitle'], _zh.performanceRefresh);
+      expect(panel.model['rate_max'], _zh.performanceRefreshMax);
+      expect(panel.model, isNot(contains('frameCache')));
     });
 
     testWidgets('on HarmonyOS: the refresh rate choice too, and what max costs', (tester) async {
@@ -542,9 +556,14 @@ void main() {
 
     testWidgets('on Android: the phone group', (tester) async {
       await _pump(tester, const PermissionPage(), android: true, overrides: permission());
-      expect(find.text(_zh.hubPermissionPhone), findsOneWidget);
-      expect(find.text(_zh.hubPermissionPhoneConfirm), findsOneWidget);
-      expect(find.text(_zh.hubSettingsPhoneFiles), findsOneWidget);
+      final panel = tester.widget<NativePanelHost>(find.byType(NativePanelHost));
+      expect(panel.viewType, 'dsh/native/settings_page');
+      final phone = (panel.model['groups'] as List).singleWhere((g) => g['id'] == 'phone');
+      expect(phone['title'], _zh.hubPermissionPhone);
+      expect(
+        (phone['rows'] as List).map((r) => r['title']),
+        containsAll([_zh.hubSettingsPhoneFiles, _zh.hubPermissionPhoneConfirm]),
+      );
     });
 
     testWidgets('Android shows the two preset groups separately and waits for consent', (tester) async {
@@ -568,23 +587,25 @@ void main() {
           ),
         ],
       );
-      Finder rows(SettingSpot spot) =>
-          find.descendant(of: find.byKey(SpotKey(spot.id)), matching: find.byType(ListPageRow));
-      final current = rows(Spots.permissionCurrent);
-      final defaults = rows(Spots.permissionDefault);
-      expect(current, findsNWidgets(3));
-      expect(defaults, findsNWidgets(2));
-      Finder selected(Finder row) => find.descendant(of: row, matching: find.byKey(const ValueKey(true)));
-      expect(selected(current.at(1)), findsOneWidget);
-      expect(selected(defaults.first), findsOneWidget);
-      await tester.tap(defaults.last);
+      NativePanelHost panel() => tester.widget<NativePanelHost>(find.byType(NativePanelHost));
+      List rows(SettingSpot spot) =>
+          (panel().model['groups'] as List).singleWhere((g) => g['spot'] == spot.id)['rows'] as List;
+      expect(rows(Spots.permissionCurrent), hasLength(3));
+      expect(rows(Spots.permissionDefault), hasLength(2));
+      expect(rows(Spots.permissionCurrent)[1]['value'], isTrue);
+      expect(rows(Spots.permissionDefault).first['value'], isTrue);
+      final full = rows(Spots.permissionDefault).last;
+      expect(full['kind'], 'radio');
+      final request = panel().onAction(
+        MethodCall('row', {'viewEpoch': panel().model['viewEpoch'], 'id': full['id'], 'value': true}),
+      );
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('risk-confirm')), findsOneWidget);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('risk-confirm')), findsNothing);
-      expect(selected(defaults.first), findsOneWidget);
-      expect(selected(defaults.last), findsNothing);
+      await request;
+      expect(rows(Spots.permissionDefault).last['value'], isFalse);
     });
 
     testWidgets('on HarmonyOS: no phone group', (tester) async {
