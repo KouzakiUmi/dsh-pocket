@@ -13,6 +13,9 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsS
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSecureSecretStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
+import io.github.kouzakiumi.dsh_pocket.phoneui.PhoneSettingsHost
+import io.github.kouzakiumi.dsh_pocket.core.platform.phone.LocalSkillGateway
+import io.github.kouzakiumi.dsh_pocket.settings.PermissionLocalHost
 import java.io.Closeable
 import java.util.UUID
 import kotlinx.coroutines.*
@@ -21,6 +24,10 @@ import kotlinx.coroutines.flow.first
 /** Only the standalone application owns writes. The Flutter application's debug preview does not. */
 interface StandaloneChatHost {
     val managedEngine: ManagedEngineHost? get() = null
+    val deviceSettings: DeviceSettingsHost? get() = null
+    fun phoneSettings(): PhoneSettingsHost? = null
+    val phoneSkills: LocalSkillGateway? get() = null
+    val localPermissions: PermissionLocalHost? get() = null
     val workOnly: Boolean get() = false
     val launcher: Class<out NativeMainActivity> get() = NativeMainActivity::class.java
 }
@@ -52,6 +59,10 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
 
     fun refreshNotificationRequests() {
         sessionAlerts?.refreshPending()
+    }
+
+    fun setNotificationPrefs(value: ShellNotificationPrefs) {
+        emitNotifications(notifications.onPrefsChanged(value))
     }
 
     private fun emitNotifications(effects: List<ShellNotificationEffect>) {
@@ -93,9 +104,11 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     private var visible = false
     val carrier: DshCarrier? get() = host?.carrier
     val loginIdentity get() = host?.key
+    fun owns(source: DshCarrier) = host?.let { it.carrier === source && it.current() } == true
     val agentCarrier get() = host?.connection?.agentCarrier
     val agentOnly get() = host?.connection?.hasDsh == false
     val managedLocal get() = host?.run?.current() == true
+    val defaultCwd get() = host?.connection?.defaultCwd
     val localOrigin get() = host?.run?.takeIf { it.current() }?.let { "http://127.0.0.1:${it.port}" }
     val remoteHost get() = host?.connection?.remote != null
     val relayHost get() = host?.connection?.remote?.kind == "relay"

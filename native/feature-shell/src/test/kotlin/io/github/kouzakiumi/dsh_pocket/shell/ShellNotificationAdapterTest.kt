@@ -112,6 +112,52 @@ class ShellNotificationAdapterTest {
         assertEquals(1, notificationIdOf(""))
     }
 
+    @Test fun mutingApprovalsCancelsOnlyTheirPostsAndSuppressesDeferredRevealsAndPendingRetries() {
+        val adapter = ShellNotificationAdapter()
+        adapter.onHostChanged("h1")
+        adapter.onLockedChanged(true)
+        val grant = alert(kind = ShellAlertKind.APPROVAL, key = "approve", requestToken = 1L)
+        val question = alert(kind = ShellAlertKind.QUESTION, key = "reply", requestToken = 2L)
+        adapter.onAlert(grant)
+        adapter.onAlert(question)
+        val changes = adapter.onPrefsChanged(ShellNotificationPrefs(approval = false))
+        val removed = changes.single() as ShellNotificationEffect.CancelSystem
+        assertEquals("approve", removed.key)
+        assertTrue(removed.attention)
+        assertTrue(adapter.onAlert(grant).isEmpty())
+        val reveals = adapter.onLockedChanged(false).filterIsInstance<ShellNotificationEffect.PostSystem>()
+        assertTrue(reveals.none { it.key == "approve" })
+        assertTrue(adapter.onPrefsChanged(ShellNotificationPrefs()).isEmpty())
+        adapter.onForegroundChanged(true)
+        assertTrue(adapter.onForegroundChanged(false).isEmpty())
+        assertEquals("reply", (adapter.onWithdraw("h1|s1", "reply").single() as ShellNotificationEffect.CancelSystem).key)
+        assertTrue(adapter.onWithdraw("h1|s1", "approve").isEmpty())
+    }
+
+    @Test fun errorAndStopShareOneSettingAndMutingClearsQueuedAndInactiveNotifications() {
+        val adapter = ShellNotificationAdapter()
+        val reduced = ShellNotificationPrefs(failed = false, question = false)
+        assertFalse(reduced.allows(ShellAlertKind.STOPPED))
+        assertFalse(reduced.allows(ShellAlertKind.FAILED))
+        assertTrue(reduced.allows(ShellAlertKind.DONE))
+        assertTrue(reduced.allows(ShellAlertKind.APPROVAL))
+        adapter.onHostChanged("h1")
+        adapter.onForegroundChanged(true)
+        adapter.onAlert(alert(kind = ShellAlertKind.QUESTION))
+        adapter.onAlert(alert(kind = ShellAlertKind.FAILED, endSeq = 3))
+        adapter.onViewedSessionChanged(ShellSessionTarget("h1", "s2"))
+        adapter.onInactiveChanged(true)
+        adapter.onAlert(alert(sessionId = "s2", kind = ShellAlertKind.STOPPED, endSeq = 4))
+        adapter.onPrefsChanged(reduced)
+        adapter.onPrefsChanged(ShellNotificationPrefs())
+        assertTrue(adapter.onForegroundChanged(false).isEmpty())
+        val done = alert(endSeq = 8)
+        assertTrue(adapter.onAlert(done).isNotEmpty())
+        adapter.onPrefsChanged(ShellNotificationPrefs(enabled = false))
+        adapter.onPrefsChanged(ShellNotificationPrefs())
+        assertTrue(adapter.onAlert(done).isEmpty())
+    }
+
     @Test fun pendingRequestConvertsApprovalsAndQuestionsAndIgnoresOtherEvents() {
         val approval = ApprovalRequest(
             eventId = "ap-1",

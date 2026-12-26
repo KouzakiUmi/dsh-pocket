@@ -33,16 +33,16 @@ internal data class ShellNotificationPrefs(
     val enabled: Boolean = true,
     val done: Boolean = true,
     val failed: Boolean = true,
-    val stopped: Boolean = true,
-    val attention: Boolean = true,
+    val approval: Boolean = true,
+    val question: Boolean = true,
 ) {
     fun allows(kind: ShellAlertKind): Boolean {
         if (!enabled) return false
         return when (kind) {
             ShellAlertKind.DONE -> done
-            ShellAlertKind.FAILED -> failed
-            ShellAlertKind.STOPPED -> stopped
-            ShellAlertKind.APPROVAL, ShellAlertKind.QUESTION -> attention
+            ShellAlertKind.FAILED, ShellAlertKind.STOPPED -> failed
+            ShellAlertKind.APPROVAL -> approval
+            ShellAlertKind.QUESTION -> question
         }
     }
 }
@@ -294,13 +294,25 @@ internal class ShellNotificationAdapter(
     }
 
     fun onPrefsChanged(next: ShellNotificationPrefs): List<ShellNotificationEffect> {
+        if (next == prefs) return emptyList()
         val wasEnabled = prefs.enabled
         prefs = next
         if (wasEnabled && !next.enabled) {
-            clearAllState()
+            // Re-enabling notifications is not a request for already delivered turns.
+            clearAllState(forgetTurns = false)
             return listOf(ShellNotificationEffect.CancelAll)
         }
-        return emptyList()
+        fun muted(alert: ShellAlert) = !next.allows(alert.kind)
+        deferredReveals.entries.removeAll { muted(it.value.alert) }
+        pendingAttention.entries.removeAll { muted(it.value) }
+        bannerQueue.removeAll(::muted)
+        inactiveTerminal.removeAll { muted(it.alert) }
+        val ids = activeSystem.filterValues { muted(it.alert) }.keys +
+            actions.filterValues { muted(it.alert) }.keys
+        return buildList {
+            ids.forEach { addAll(cancelSystemEntry(it)) }
+            if (activeBanner?.let(::muted) == true) addAll(onBannerDismissed())
+        }
     }
 
     fun onForegroundChanged(isForeground: Boolean): List<ShellNotificationEffect> {
@@ -759,13 +771,13 @@ internal class ShellNotificationAdapter(
         inactiveTerminal.removeAll { !keep(it.alert.group) }
     }
 
-    private fun clearAllState() {
+    private fun clearAllState(forgetTurns: Boolean = true) {
         actions.clear()
         activeSystem.clear()
         deferredReveals.clear()
         pendingAttention.clear()
         summaryLinesByGroup.clear()
-        seenTurns.clear()
+        if (forgetTurns) seenTurns.clear()
         activeBanner = null
         bannerQueue.clear()
         inactiveTerminal.clear()

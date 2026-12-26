@@ -13,6 +13,10 @@ val sharedServices by tasks.registering(Sync::class) {
             include("$sharedPackage/$folder/**/*.kt")
         }
         include("$sharedPackage/theme/ThemeAccent.kt", "$sharedPackage/links/LinkTrampolineActivity.kt")
+        include("$sharedPackage/voice/*.kt", "$sharedPackage/speech/CallCapture.kt")
+        for (name in listOf("MicArbiter", "SpeechGate", "TurnGate", "TurnPause")) {
+            include("$sharedPackage/nativemedia/$name.kt")
+        }
         include("$sharedPackage/diagnostics/SystemImeEvidence.kt", "$sharedPackage/diagnostics/SystemImeLogcat.kt")
         exclude("**/*Plugin.kt", "**/PhoneTraceChannel.kt")
     }
@@ -23,7 +27,7 @@ val sharedServices by tasks.registering(Sync::class) {
 val guestAssets = layout.buildDirectory.dir("generated/guest/assets").get().asFile
 val prepareGuestAssets by tasks.registering(Sync::class) {
     from("../../app/assets") {
-        include("engine/auth/**", "guardian/dsh-pocket-guardian.zip", "skills/**", "licenses/**")
+        include("engine/auth/**", "guardian/dsh-pocket-guardian.zip", "skills/**", "licenses/**", "web/dsh_web_open.js")
     }
     from(listOf("../../THIRD_PARTY_NOTICES.md", "../../packages/dsh_remote/LICENSE-ds-harness-remote")) {
         into("licenses")

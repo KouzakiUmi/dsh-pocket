@@ -44,6 +44,7 @@ dependencies {
     implementation(project(":feature-ssh"))
     implementation(project(":feature-computer"))
     implementation(project(":feature-relay"))
+    api(project(":feature-phone"))
     api(libs.activity)
     implementation(libs.lifecycle.runtime)
     implementation(libs.lifecycle.viewmodel)

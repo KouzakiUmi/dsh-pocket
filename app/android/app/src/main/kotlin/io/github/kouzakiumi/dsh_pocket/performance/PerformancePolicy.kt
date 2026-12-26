@@ -10,6 +10,9 @@ object PerformancePolicy {
     private const val MODE = "flutter.performance.mode"
     private const val AUTO_START = "flutter.auto_start_local"
 
+    fun lightweight(context: Context, profile: DeviceProfile, mode: String): Boolean =
+        PerformanceRules.lightweight(profile.tier, mode, hot(context))
+
     /** Facts were read on a worker. Re-read preferences at the decision, never store a derived default. */
     fun autoStart(context: Context, profile: DeviceProfile): Boolean {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

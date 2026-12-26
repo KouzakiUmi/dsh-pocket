@@ -12,6 +12,10 @@ class ShellInboxTest {
         assertEquals(ShellPage.Channels, ShellPage.parse("dshgo://open/agent-channels"))
         assertEquals(ShellPage.Providers, ShellPage.parse("dshgo://open/models"))
         assertEquals(ShellPage.Remote, ShellPage.parse("dshgo://open/remote"))
+        assertEquals(ShellPage.Notifications, ShellPage.parse("dshgo://open/notifications"))
+        assertEquals(ShellPage.PhoneSkills, ShellPage.parse("dshgo://open/phone-skills"))
+        assertEquals(ShellPage.EngineSettings, ShellPage.parse("dshgo://open/engine-settings"))
+        assertNull(ShellPage.parse("dshgo://open/phone-unlocks?grant=all"))
         assertNull(ShellPage.parse("dshgo://open/models?key=external"))
         for (uri in listOf(
             "https://open/appearance", "dshgo://share/appearance", "dshgo://open",

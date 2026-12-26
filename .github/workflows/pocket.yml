@@ -85,7 +85,7 @@ jobs:
           dart pub get --enforce-lockfile
           dart test test/hive_watch_test.dart test/hive_test.dart test/room_test.dart test/agent_feeds_test.dart test/agent_transcript_test.dart test/agent_backend_ops_test.dart \
             test/session_watch_prepare_stream_test.dart test/watch_history_ownership_test.dart test/watch_generation_recovery_test.dart \
-            test/host_request_forwarder_test.dart test/transcript_incremental_test.dart test/prompt_echo_test.dart test/messages_api_test.dart test/message_display_parts_test.dart
+            test/host_request_forwarder_test.dart test/transcript_incremental_test.dart test/prompt_echo_test.dart test/preset_host_order_test.dart test/messages_api_test.dart test/message_display_parts_test.dart
       - name: Compare shared remote fixtures and session contracts
         working-directory: packages/dsh_remote
         run: |
@@ -195,6 +195,7 @@ jobs:
             test/session/native_progress_test.dart test/session/conversation_panel_test.dart
             test/chat/personal_model_footer_test.dart test/chat/personal_router_window_test.dart
             test/chat/model_selection_scope_test.dart test/chat/session_creation_scope_test.dart
+            test/features/permission_default_owner_test.dart test/features/issue26_permission_defaults_test.dart test/features/auto_default_repair_test.dart
             test/features/preset_creation_owner_test.dart test/features/preset_internal_creation_owner_test.dart
           )
           # Independent UI, Agent state and transport tests don't read the main chat flag.
@@ -366,7 +367,7 @@ jobs:
             ./gradlew --continue --max-workers=2 :core-design:connectedDebugAndroidTest \
               :core-platform:connectedDebugAndroidTest :feature-chat:connectedDebugAndroidTest \
               :feature-ssh:connectedDebugAndroidTest :feature-computer:connectedDebugAndroidTest :feature-relay:connectedDebugAndroidTest \
-              :feature-hive:connectedDebugAndroidTest :feature-settings:connectedDebugAndroidTest \
+              :feature-hive:connectedDebugAndroidTest :feature-settings:connectedDebugAndroidTest :feature-phone:connectedDebugAndroidTest \
               :feature-terminal:connectedDebugAndroidTest :feature-agent:connectedDebugAndroidTest
             python3 -I ../tooling/check_native_results.py device compose
             exit 0

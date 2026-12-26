@@ -41,9 +41,15 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
 import kotlinx.serialization.Serializable
 import io.github.kouzakiumi.dsh_pocket.settings.WorkspaceBrowser
 import io.github.kouzakiumi.dsh_pocket.settings.AgentSettings
+import io.github.kouzakiumi.dsh_pocket.settings.EngineSettings
+import io.github.kouzakiumi.dsh_pocket.settings.PermissionSettings
+import io.github.kouzakiumi.dsh_pocket.settings.PresetSettings
+import io.github.kouzakiumi.dsh_pocket.settings.UnavailableLocalSkillGateway
+import io.github.kouzakiumi.dsh_pocket.phoneui.PhoneSettings
 import io.github.kouzakiumi.dsh_pocket.settings.ChannelSettings
 import io.github.kouzakiumi.dsh_pocket.settings.ProviderSettings
 import io.github.kouzakiumi.dsh_pocket.settings.SkillSettings
@@ -76,6 +82,8 @@ import kotlinx.coroutines.flow.first
 @Serializable private object RoomsRoute
 @Serializable private object WorkspaceBrowserPage
 @Serializable private object AgentSettingsPage
+@Serializable private data class EngineSettingsPage(val section: String? = null)
+@Serializable private data class HostSettingsPage(val destination: ShellPage)
 @Serializable private object ChannelSettingsPage
 @Serializable private object ProviderSettingsPage
 @Serializable private object SkillSettingsPage
@@ -86,7 +94,7 @@ import kotlinx.coroutines.flow.first
 @Serializable private object AgentRoutePage
 @Serializable private object LibraryRoute
 
-private tailrec fun Context.findComponentActivity(): ComponentActivity? = when (this) {
+internal tailrec fun Context.findComponentActivity(): ComponentActivity? = when (this) {
     is ComponentActivity -> this
     is ContextWrapper -> baseContext?.findComponentActivity()
     else -> null
@@ -101,10 +109,15 @@ internal fun NativeConversations(
     strings: L10n,
     publisher: ShellNotificationPublisher,
     inbox: ShellInbox,
+    notificationPrefs: ShellNotificationPrefs,
+    onEngine: () -> Unit,
     onSettings: () -> Unit,
     model: ChatHostModel = viewModel(),
 ) {
-    SideEffect { model.bindInbox(inbox) }
+    SideEffect {
+        model.bindInbox(inbox)
+        model.setNotificationPrefs(notificationPrefs)
+    }
     LaunchedEffect(inbox.current) { if (inbox.current == null) model.resumeAfterEntry() }
     val carrier = model.carrier
     val localContext = LocalContext.current
@@ -121,8 +134,15 @@ internal fun NativeConversations(
             BeforeLocalLogin(strings) {
                 val engine = model.engine
                 var remote by remember(model) { mutableStateOf(false) }
-                val incoming = inbox.current?.takeIf { it.routed && it.entry.opensRemote() }
-                if (remote || incoming != null) {
+                val request = inbox.current?.takeIf { it.routed }
+                val incoming = request?.takeIf { it.entry.opensRemote() }
+                val phone = (request?.entry as? ShellEntry.Page)?.page?.phone
+                if (phone != null && request != null) {
+                    val service = remember(request) { (context as? StandaloneChatHost)?.phoneSettings() }
+                    if (service == null) EntryProblem(strings.stateLinkOpenFailed, strings) { model.finishEntry(request) }
+                    else PhoneSettings(strings, service, initialPage = phone.link,
+                        onOpenEngine = onEngine, onBack = { model.finishEntry(request) })
+                } else if (remote || incoming != null) {
                     key(incoming) {
                         RemoteHostPicker(
                             strings, model, source = null, offer = incoming?.entry as? ShellEntry.Pairing,
@@ -183,28 +203,36 @@ internal fun NativeConversations(
     val selected = model.selection
     // Collect directly in a Composition-scoped effect (not collectAsStateWithLifecycle) so
     // background turn starts and completions keep updating the wake-lock gate while STOPPED.
-    LaunchedEffect(selected) {
-        if (selected == null) {
-            NativeShellBackgroundService.setWorkActive(false)
-        } else {
-            selected.session.state.collect { frame ->
-                NativeShellBackgroundService.setWorkActive(frame.running)
+    val device = (context as? StandaloneChatHost)?.deviceSettings?.takeIf { model.managedLocal }
+    LaunchedEffect(selected, device, login) {
+        var active = false
+        try {
+            selected?.session?.state?.collect { frame ->
+                if (frame.running != active) {
+                    active = frame.running
+                    NativeShellBackgroundService.setWorkActive(active)
+                    device?.localTurn(active)
+                }
             }
+        } finally {
+            NativeShellBackgroundService.setWorkActive(false)
+            if (active) device?.localTurn(false)
         }
     }
     // A complete navigation graph belongs to exactly one login. In particular, a replaced
     // client's open editor must not be restored with a new host or a different service set.
     key(login) {
-        HostDestinations(strings, model, carrier, activityLifecycle, inbox, onSettings)
+        HostDestinations(strings, model, carrier, activityLifecycle, inbox, onEngine, onSettings)
     }
 }
 
 @Composable
 private fun HostDestinations(
     strings: L10n, model: ChatHostModel, carrier: DshCarrier, activityLifecycle: Lifecycle,
-    inbox: ShellInbox, onSettings: () -> Unit,
+    inbox: ShellInbox, onEngine: () -> Unit, onSettings: () -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
+    val application = context as? StandaloneChatHost
     val agentHost = model.agentCarrier ?: return
     val profile = model.chatView?.hostId
     val availability = remember(carrier, profile) {
@@ -239,10 +267,13 @@ private fun HostDestinations(
                 nav.navigate(route) { launchSingleTop = true }
             }
             val request = inbox.current?.takeIf { it.routed }
-            if (request != null && request.entry.opensRemote()) LaunchedEffect(request) {
+            val page = (request?.entry as? ShellEntry.Page)?.page
+            if (request != null && (request.entry.opensRemote() || page?.phone != null)) LaunchedEffect(request) {
                 if (inbox.current === request && model.carrier === carrier) {
-                    model.stagePairing(carrier, request.entry as? ShellEntry.Pairing)
-                    openDestination(RemoteHostsPage)
+                    if (page?.phone != null) openDestination(HostSettingsPage(page)) else {
+                        model.stagePairing(carrier, request.entry as? ShellEntry.Pairing)
+                        openDestination(RemoteHostsPage)
+                    }
                     model.finishEntry(request)
                 }
             }
@@ -294,7 +325,54 @@ private fun HostDestinations(
             }
         }
         composable<PluginSettingsPage> { PluginSettings(carrier, strings, back) }
+        composable<EngineSettingsPage> { entry ->
+            fun show(route: Any) {
+                if (nav.currentBackStackEntry === entry && model.owns(carrier)) nav.navigate(route)
+            }
+            EngineSettings(
+                carrier, strings, back,
+                onProviders = { show(ProviderSettingsPage) }, onMcp = { show(McpSettingsPage) },
+                onPlugins = { show(PluginSettingsPage) },
+                initialNamespace = entry.toRoute<EngineSettingsPage>().section,
+                current = { model.owns(carrier) }, local = model.managedLocal,
+            )
+        }
         composable<McpSettingsPage> { McpSettings(carrier, strings, back) }
+        composable<HostSettingsPage> { entry ->
+            val destination = entry.toRoute<HostSettingsPage>().destination
+            val selected = model.selection
+            val local = model.managedLocal
+            fun current() = model.owns(carrier) && selected === model.selection
+            fun openSession(id: String) {
+                if (current() && nav.currentBackStackEntry === entry) {
+                    model.requestSession(carrier, id)
+                    nav.popBackStack<ChatListRoute>(inclusive = false)
+                }
+            }
+            when (destination) {
+                ShellPage.Permissions -> PermissionSettings(
+                    carrier, selected?.id, strings, if (local) application?.localPermissions else null, ::current,
+                    onPhoneControl = { if (current()) nav.navigate(HostSettingsPage(ShellPage.PhoneConfirm)) },
+                    onEngine = onEngine, onBack = back,
+                )
+                ShellPage.Presets -> PresetSettings(
+                    carrier, strings, model.sessions.firstOrNull { it.sessionId == selected?.id }?.cwd ?: model.defaultCwd,
+                    isCurrent = ::current, onSession = ::openSession, onBack = back,
+                )
+                else -> {
+                    val service = remember(entry) { application?.phoneSettings() }
+                    if (service == null || destination.phone == null) EntryProblem(strings.stateLinkOpenFailed, strings, back)
+                    else PhoneSettings(strings, service, initialPage = destination.phone.link, isLocalHost = local,
+                        onOpenEngine = onEngine,
+                        onUsePhoneSkill = if (!local || selected == null) null else { name ->
+                            if (current() && nav.currentBackStackEntry === entry && model.managedLocal && selected.insertSkill(name)) {
+                                nav.popBackStack<ChatListRoute>(inclusive = false)
+                            }
+                        },
+                        onOpenPhoneSession = if (local) ::openSession else null, onBack = back)
+                }
+            }
+        }
         composable<ScheduleSettingsPage> {
             LifecycleStartEffect(model) {
                 model.schedules(true)
@@ -310,14 +388,12 @@ private fun HostDestinations(
         composable<SkillSettingsPage> {
             val selected = model.selection
             SkillSettings(carrier, strings, back, initialSessionId = selected?.id,
+                localGateway = if (model.managedLocal) application?.phoneSkills ?: UnavailableLocalSkillGateway
+                    else UnavailableLocalSkillGateway,
                 onUseHostSkill = { sessionId, skill ->
                     if (selected != null && selected === model.selection && sessionId == selected.id &&
-                        skill.isNotBlank() && skill.none { it.isWhitespace() || it.isISOControl() }
-                    ) {
-                        selected.draft = "/$skill " + selected.draft
-                        selected.draftVersion++
-                        back()
-                    }
+                        model.owns(carrier) && selected.insertSkill(skill)
+                    ) back()
                 })
         }
         composable<ChannelSettingsPage> { ChannelSettings(agentHost, strings, back) }
@@ -359,13 +435,20 @@ private fun HostDestinations(
     }
 }
 
+private fun Conversation.insertSkill(name: String): Boolean {
+    if (name.isBlank() || name.any { it.isWhitespace() || it.isISOControl() }) return false
+    draft = "/$name " + draft
+    draftVersion++
+    return true
+}
+
 /** A desktop can supply Agent Host without a running DSH. Nothing here starts a DSH feed. */
 @Composable
 private fun AgentOnlyHome(
     strings: L10n, model: ChatHostModel, carrier: DshCarrier, request: ShellDelivery?,
     onSettings: () -> Unit, openDestination: (Any) -> Unit,
 ) {
-    if (request != null && !request.entry.opensRemote()) {
+    if (request != null && !request.entry.opensRemote() && (request.entry as? ShellEntry.Page)?.page?.phone == null) {
         if ((request.entry as? ShellEntry.Page)?.page == ShellPage.Channels) {
             LaunchedEffect(request) {
                 if (model.carrier === carrier) {
@@ -495,7 +578,9 @@ private fun ChatListContent(
             { if (model.workspaceActions === actions) managing = true }
         }
         val labels = remember(strings) { ChatHomeLabels.from(strings) }
-        val delivery = inbox.current?.takeIf { it.routed && !it.entry.opensRemote() }
+        val delivery = inbox.current?.takeIf {
+            it.routed && !it.entry.opensRemote() && (it.entry as? ShellEntry.Page)?.page?.phone == null
+        }
         if (delivery != null) key(delivery) {
             val entry = delivery.entry
             if (entry is ShellEntry.Compose) {
@@ -516,6 +601,9 @@ private fun ChatListContent(
                             ShellPage.Channels -> navigate(ChannelSettingsPage)
                             ShellPage.Providers -> navigate(ProviderSettingsPage)
                             ShellPage.Schedules -> navigate(ScheduleSettingsPage)
+                            ShellPage.Permissions, ShellPage.Presets -> navigate(HostSettingsPage(entry.page))
+                            ShellPage.EngineSettings, ShellPage.WebSearch, ShellPage.Subagent,
+                            ShellPage.AgentLoop, ShellPage.Shell -> navigate(EngineSettingsPage(entry.page.engineNamespace))
                             else -> Unit
                         }
                         model.finishEntry(delivery)
@@ -592,6 +680,14 @@ private fun ChatListContent(
                                 onClick = { expanded = false; navigate(RoomsRoute) }, modifier = Modifier.testTag("open-hive"))
                             DropdownMenuItem(text = { Text(strings.hubSettingsProviders) },
                                 onClick = { expanded = false; navigate(ProviderSettingsPage) }, modifier = Modifier.testTag("open-providers"))
+                            DropdownMenuItem(text = { Text(strings.engineSettingsTitle) },
+                                onClick = { expanded = false; navigate(EngineSettingsPage()) }, modifier = Modifier.testTag("open-engine-settings"))
+                            DropdownMenuItem(text = { Text(strings.featuresPermissions) },
+                                onClick = { expanded = false; navigate(HostSettingsPage(ShellPage.Permissions)) })
+                            DropdownMenuItem(text = { Text(strings.featuresAgentPresets) },
+                                onClick = { expanded = false; navigate(HostSettingsPage(ShellPage.Presets)) })
+                            if (model.managedLocal) DropdownMenuItem(text = { Text(strings.phoneControlTitle) },
+                                onClick = { expanded = false; navigate(HostSettingsPage(ShellPage.Phone)) })
                         }
                     }
                     if (model.status == ChatHomeStatus.Failed) {

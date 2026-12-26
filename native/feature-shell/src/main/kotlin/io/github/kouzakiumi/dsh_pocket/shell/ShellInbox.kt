@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.kouzakiumi.dsh_pocket.computer.isComputerPairOffer
+import io.github.kouzakiumi.dsh_pocket.phoneui.PhonePage
 import io.github.kouzakiumi.dsh_pocket.core.platform.entry.IncomingShare
 import io.github.kouzakiumi.dsh_pocket.core.platform.entry.NativeShareIntake
 import java.net.URI
@@ -16,8 +17,19 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /** Public page links only identify a page. They never carry credentials, chat IDs or actions. */
-internal enum class ShellPage {
-    Settings, Appearance, Theme, Engine, Workspaces, Schedules, Plugins, Channels, Providers, Remote;
+@kotlinx.serialization.Serializable
+internal enum class ShellPage(val engineNamespace: String? = null, val phone: PhonePage? = null) {
+    Settings, Appearance, Theme, Engine, Workspaces, Schedules, Plugins, Channels, Providers, Remote, EngineSettings,
+    WebSearch("web"), Subagent("subagent"), AgentLoop("agent-loop"), Shell("shell"),
+    Permissions, Presets, Phone(phone = PhonePage.Home), SystemActions(phone = PhonePage.System),
+    Rules(phone = PhonePage.Rules), PhoneConfirm(phone = PhonePage.Confirmation),
+    PhoneAccess(phone = PhonePage.AlwaysAllow), PhoneDnd(phone = PhonePage.Dnd),
+    AndroidShell(phone = PhonePage.Shell), PhoneSkills(phone = PhonePage.Skills),
+    PhoneUnlocks(phone = PhonePage.Restrictions), PhoneAdvanced(phone = PhonePage.Advanced),
+    PhoneRecords(phone = PhonePage.History), PhoneChecks(phone = PhonePage.SelfCheck),
+    PhoneRestore(phone = PhonePage.Restore), PhoneBackground(phone = PhonePage.Guide),
+    PhoneAccessibility(phone = PhonePage.AccessibilityGuide),
+    Search, Interface, Notifications, Performance, Background, SystemAccess, Privacy, About, Licenses;
 
     companion object {
         fun parse(link: String): ShellPage? {
@@ -38,7 +50,23 @@ internal enum class ShellPage {
                 "agent-channels" -> Channels
                 "models" -> Providers
                 "remote" -> Remote
-                else -> null
+                "engine-settings" -> EngineSettings
+                "permission" -> Permissions
+                "agent-presets" -> Presets
+                "phone-auto-collapse", "phone-edge-glow", "phone-system-island", "phone-return" -> PhoneAdvanced
+                "web-search" -> WebSearch
+                "subagent-settings" -> Subagent
+                "agent-loop" -> AgentLoop
+                "shell-settings" -> Shell
+                "interface" -> Interface
+                "notifications" -> Notifications
+                "performance" -> Performance
+                "background" -> Background
+                "system-permissions" -> SystemAccess
+                "privacy" -> Privacy
+                "about" -> About
+                "licenses" -> Licenses
+                else -> entries.firstOrNull { it.phone?.link == page }
             }
         }
     }

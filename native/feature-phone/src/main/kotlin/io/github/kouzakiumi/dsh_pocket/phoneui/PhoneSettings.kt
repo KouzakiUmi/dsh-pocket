@@ -288,7 +288,7 @@ private fun PhoneScope.Dialogs() {
     }
 }
 
-internal fun L10n.title(page: PhonePage) = when (page) {
+fun L10n.title(page: PhonePage) = when (page) {
     PhonePage.Home -> phoneControlTitle
     PhonePage.Rules -> phoneAppRulesTitle
     PhonePage.Confirmation -> phoneConfirmTitle

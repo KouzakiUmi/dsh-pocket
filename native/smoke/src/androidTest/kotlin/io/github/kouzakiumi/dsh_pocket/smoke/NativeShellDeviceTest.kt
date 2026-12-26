@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kouzakiumi.dsh_pocket.shell.NativeMainActivity
 import org.junit.Assert.assertEquals
@@ -72,5 +73,10 @@ class NativeShellDeviceTest {
         compose.waitUntil(5_000) { prefs.getString("flutter.theme_mode", null) == "dark" }
         compose.activityRule.scenario.recreate()
         compose.onNodeWithTag("mode-dark").assertIsSelected()
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithTag("settings-search").performClick()
+        compose.onNodeWithTag("settings-query").performTextInput("notifications")
+        compose.onNodeWithTag("result-Notifications").performClick()
+        compose.onNodeWithTag("switch-Question").assertExists()
     }
 }

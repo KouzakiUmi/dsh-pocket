@@ -210,7 +210,9 @@ fun ChatComposer(
     }
     val lines = maxLines?.coerceAtLeast(1) ?: autoLines
 
-    val keys = remember(draft, status) { ComposerKeyHandler() }
+    val enterSends = LocalChatPreferences.current.hardwareEnterSends
+    val keyStatus = if (enterSends && !status.hardwareEnterSends) status.copy(hardwareEnterSends = true) else status
+    val keys = remember(draft, keyStatus) { ComposerKeyHandler() }
     val contentResolver = LocalContext.current.contentResolver
     val receiveImages by rememberUpdatedState(onReceiveImages)
     val slashListener by rememberUpdatedState(onSlashQuery)
@@ -251,7 +253,7 @@ fun ChatComposer(
                 alt = event.isAltPressed,
                 softKeyboard = native.flags and AndroidKeyEvent.FLAG_SOFT_KEYBOARD != 0,
             ),
-            status,
+            keyStatus,
             draftBlank = draft.text.isBlank(),
             hasAttachments = attachments.isNotEmpty(),
             voice = voiceState,

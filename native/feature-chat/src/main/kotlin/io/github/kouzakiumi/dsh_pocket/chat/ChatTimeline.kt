@@ -117,50 +117,52 @@ fun ChatTimeline(
         }
     }
 
-    LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .testTag(TIMELINE_TAG)
-            .pointerInput(state) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    var dragged = false
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!dragged && (change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
-                            dragged = true
-                            state.onUserScroll()
+    ChatTextScale {
+        LazyColumn(
+            modifier = modifier
+                .fillMaxSize()
+                .testTag(TIMELINE_TAG)
+                .pointerInput(state) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        var dragged = false
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!dragged && (change.position - down.position).getDistance() > viewConfiguration.touchSlop) {
+                                dragged = true
+                                state.onUserScroll()
+                            }
+                            if (!change.pressed) break
                         }
-                        if (!change.pressed) break
+                        state.refreshPinned()
                     }
-                    state.refreshPinned()
-                }
-            },
-        state = state.listState,
-        contentPadding = contentPadding,
-    ) {
-        itemsIndexed(
-            items = items,
-            key = { index, _ -> keys[index] },
-            contentType = { _, item -> item.contentType() },
-        ) { index, item ->
-            ChatTimelineItem(
-                item = item,
-                itemKey = keys[index],
-                labels = labels,
-                onFork = onFork,
-                onEdit = onEdit,
-                onQuote = onQuote,
-                onLink = onLink,
-                onImage = onImage,
-                onTool = onTool,
-                onNotice = onNotice,
-                onFileChange = onFileChange,
-                onImageAttachment = onImageAttachment,
-                onFileAttachment = onFileAttachment,
-                imageModel = imageModel,
-            )
+                },
+            state = state.listState,
+            contentPadding = contentPadding,
+        ) {
+            itemsIndexed(
+                items = items,
+                key = { index, _ -> keys[index] },
+                contentType = { _, item -> item.contentType() },
+            ) { index, item ->
+                ChatTimelineItem(
+                    item = item,
+                    itemKey = keys[index],
+                    labels = labels,
+                    onFork = onFork,
+                    onEdit = onEdit,
+                    onQuote = onQuote,
+                    onLink = onLink,
+                    onImage = onImage,
+                    onTool = onTool,
+                    onNotice = onNotice,
+                    onFileChange = onFileChange,
+                    onImageAttachment = onImageAttachment,
+                    onFileAttachment = onFileAttachment,
+                    imageModel = imageModel,
+                )
+            }
         }
     }
 }
