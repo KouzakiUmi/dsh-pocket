@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.shell
 
 import io.github.kouzakiumi.dsh_pocket.chat.ChatPreferences
 import io.github.kouzakiumi.dsh_pocket.core.design.DshAccent
+import io.github.kouzakiumi.dsh_pocket.core.design.ThemePack
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.AppearanceSnapshot
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
 
@@ -49,7 +50,12 @@ internal data class ShellOptions(
     val overrides: Set<SwitchKey>,
 )
 
-internal data class ShellConfiguration(val appearance: AppearanceSnapshot, val options: ShellOptions, val accent: DshAccent)
+internal data class ShellConfiguration(
+    val appearance: AppearanceSnapshot,
+    val options: ShellOptions,
+    val accent: DshAccent,
+    val pack: ThemePack? = null,
+)
 
 /** Read each optional key separately. A corrupt preference cannot block sign-in or change other keys. */
 internal class ShellPreferences(private val store: PrefsStore, private val device: DeviceSettingsHost?) {
