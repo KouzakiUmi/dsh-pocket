@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.smoke
 
 import android.app.Notification
+import android.app.Activity
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -18,8 +19,14 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.AnnotatedString
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleCallback
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
 import io.github.kouzakiumi.dsh_pocket.shell.NativeMainActivity
 import java.net.InetAddress
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -110,6 +117,58 @@ class NativeNotificationStartupTest {
         compose.waitForIdle()
     }
 
+    // ActivityScenario compares action, MIME type and data on every lifecycle event.
+    // A cold VIEW or SEND deliberately erases them before onCreate. Observe the actual
+    // Activity instead, including a real Android recreation after consuming the link.
+    private class ExternalLaunch : ActivityLifecycleCallback {
+        private val instrumentation = InstrumentationRegistry.getInstrumentation()
+        private val resumed = LinkedBlockingQueue<NativeMainActivity>()
+        private val destroyed = LinkedBlockingQueue<NativeMainActivity>()
+        private val current = AtomicReference<NativeMainActivity?>()
+
+        override fun onActivityLifecycleChanged(activity: Activity, stage: Stage) {
+            if (activity !is NativeMainActivity) return
+            when (stage) {
+                Stage.RESUMED -> { current.set(activity); resumed.offer(activity) }
+                Stage.DESTROYED -> { current.compareAndSet(activity, null); destroyed.offer(activity) }
+                else -> Unit
+            }
+        }
+
+        fun onActivity(block: (NativeMainActivity) -> Unit) {
+            var result: Result<Unit>? = null
+            instrumentation.runOnMainSync { result = runCatching { block(checkNotNull(current.get())) } }
+            checkNotNull(result).getOrThrow()
+        }
+
+        fun recreate() {
+            val before = checkNotNull(current.get())
+            resumed.clear()
+            onActivity { it.recreate() }
+            check(checkNotNull(resumed.poll(15, TimeUnit.SECONDS)) !== before)
+        }
+
+        fun launch(intent: Intent, block: (ExternalLaunch) -> Unit) {
+            val monitor = ActivityLifecycleMonitorRegistry.getInstance()
+            monitor.addLifecycleCallback(this)
+            try {
+                instrumentation.targetContext.startActivity(intent)
+                checkNotNull(resumed.poll(15, TimeUnit.SECONDS))
+                block(this)
+            } finally {
+                try {
+                    current.get()?.let { last ->
+                        destroyed.clear()
+                        instrumentation.runOnMainSync { last.finish() }
+                        check(destroyed.poll(15, TimeUnit.SECONDS) === last)
+                    }
+                } finally {
+                    monitor.removeLifecycleCallback(this)
+                }
+            }
+        }
+    }
+
     @Test fun launchClearsPreviousRequestsAndTurnsBeforeLoginAndKeepsUnrelatedNotifications() {
         val app = targetApp()
         val manager = checkNotNull(app.getSystemService(NotificationManager::class.java))
@@ -163,7 +222,7 @@ class NativeNotificationStartupTest {
                 .putExtra(Intent.EXTRA_TEXT, "private draft")
                 .putExtra("token", FORGED_TOKEN).putExtra("port", 10001)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            ActivityScenario.launch<NativeMainActivity>(intent).use { scenario ->
+            ExternalLaunch().launch(intent) { scenario ->
                 awaitTag("engine-token")
                 scenario.onActivity { activity ->
                     assertNull(activity.intent.extras)
@@ -187,7 +246,7 @@ class NativeNotificationStartupTest {
             .setAction(Intent.ACTION_VIEW).setData(android.net.Uri.parse(link))
             .putExtra("preview", "dark").putExtra("sessionId", "s")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        ActivityScenario.launch<NativeMainActivity>(page("dshgo://open/dark-mode")).use { scenario ->
+        ExternalLaunch().launch(page("dshgo://open/dark-mode")) { scenario ->
             awaitTag("mode-system")
             scenario.onActivity { assertNull(it.intent.data); assertNull(it.intent.extras) }
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
@@ -196,7 +255,7 @@ class NativeNotificationStartupTest {
             awaitTag("open-chats")
             compose.onNodeWithTag("mode-system").assertDoesNotExist()
         }
-        ActivityScenario.launch<NativeMainActivity>(page("dshgo://open/voice-input?sessionId=s")).use {
+        ExternalLaunch().launch(page("dshgo://open/voice-input?sessionId=s")) {
             awaitTag("entry-problem")
             compose.onNodeWithTag("engine-port").assertDoesNotExist()
             compose.onNodeWithTag("entry-close").performClick()

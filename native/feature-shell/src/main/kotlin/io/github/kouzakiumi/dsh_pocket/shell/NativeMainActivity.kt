@@ -61,8 +61,12 @@ open class NativeMainActivity : ComponentActivity() {
     // Clear extras before ComponentActivity constructs default ViewModel arguments. Even an
     // explicit launch cannot supply navigation state, credentials, a session ID or a draft.
     private fun sanitized(source: Intent?): Intent = Intent(this, javaClass).apply {
-        if (source?.action == ShellNotificationPublisherPolicy.RESUME_ACTION) {
-            action = ShellNotificationPublisherPolicy.RESUME_ACTION
+        when (source?.action) {
+            Intent.ACTION_MAIN -> {
+                action = Intent.ACTION_MAIN
+                if (source.hasCategory(Intent.CATEGORY_LAUNCHER)) addCategory(Intent.CATEGORY_LAUNCHER)
+            }
+            ShellNotificationPublisherPolicy.RESUME_ACTION -> action = ShellNotificationPublisherPolicy.RESUME_ACTION
         }
         flags = (source?.flags ?: 0) and ShellNotificationPublisherPolicy.RESUME_INTENT_FLAGS
     }
@@ -77,9 +81,9 @@ open class NativeMainActivity : ComponentActivity() {
     }
 
     override fun onNewIntent(intent: Intent) {
-        val clean = sanitized(intent)
-        setIntent(clean)
-        super.onNewIntent(clean)
+        // This is a one-time delivery. Keep the task's original, sanitized launch identity
+        // so returning from a notification or a share never changes its recreation request.
+        super.onNewIntent(sanitized(intent))
         shell.receive(intent)
     }
 }
