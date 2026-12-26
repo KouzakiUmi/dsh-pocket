@@ -13,14 +13,6 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-internal data class HiveWorkTarget(val hostId: String, val room: String? = null, val task: String? = null)
-
-internal fun HiveHostView.roomCandidates(disabledLocally: Set<String>): List<HiveHostAgent> =
-    agents.distinctBy { it.id }.filter {
-        it.id.isNotBlank() && '@' !in it.id && (it.id in setOf("dsh", "acp:dsh") ||
-            (it.id !in disabled && (hasAvailability || it.id !in disabledLocally)))
-    }
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun HiveWorkSheet(
