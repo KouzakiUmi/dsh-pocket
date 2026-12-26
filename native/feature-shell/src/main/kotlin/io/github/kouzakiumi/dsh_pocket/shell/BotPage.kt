@@ -2,6 +2,8 @@ package io.github.kouzakiumi.dsh_pocket.shell
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -33,7 +35,8 @@ private class BotDraft {
     var quote by mutableStateOf<String?>(null)
 }
 
-private enum class BotSheet { Bot, Room, Memory }
+private enum class BotSheet { Bot, Room }
+private enum class BotScreen { Chat, Details, Record }
 
 private class BotLogin(val carrier: DshCarrier) {
     override fun equals(other: Any?) = other is BotLogin && other.carrier === carrier
@@ -47,6 +50,14 @@ internal fun BotPage(
     directory: SessionDirectory? = null, web: PluginWebHost? = null, local: Boolean = false,
     relay: Boolean = false, plugin: () -> Unit,
 ): Unit = key(BotLogin(carrier)) {
+    BotSession(carrier, s, back, current, directory, web, local, relay, plugin)
+}
+
+@Composable
+private fun BotSession(
+    carrier: DshCarrier, s: L10n, back: () -> Unit, current: () -> Boolean, directory: SessionDirectory?,
+    web: PluginWebHost?, local: Boolean, relay: Boolean, plugin: () -> Unit,
+) {
     val active by rememberUpdatedState(current)
     var present by remember { mutableStateOf(true) }
     DisposableEffect(Unit) { onDispose { present = false } }
@@ -69,6 +80,27 @@ internal fun BotPage(
     val scope = rememberCoroutineScope()
     fun refresh() { updates.trySend(Unit) }
     val target = selected
+    val catalog = remember(directory, carrier) { directory ?: SessionDirectory.from(carrier) }
+    var screen by remember(client, info?.textValue("boot")) { mutableStateOf(BotScreen.Chat) }
+    val stack = remember(client, info?.textValue("boot")) { mutableListOf<Pair<BotAddress, BotScreen>>() }
+    val photos = remember(client, info?.textValue("boot")) { BotPhotos() }
+    fun open(next: BotAddress) {
+        if (target != null) stack.add(target to screen)
+        selected = next
+        screen = BotScreen.Chat
+        actionError = null
+    }
+    suspend fun created(id: String, room: Boolean) {
+        try {
+            val fresh = client.state(locale)
+            if (client.current() && selected === target && handshake) {
+                team = fresh
+                val next = fresh.addressFor(id, room)
+                if (next != null) open(next) else actionError = s.botsDuplicateCreated
+            }
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { if (client.current()) actionError = s.botsDuplicateCreated }
+    }
     val feed = remember(client, target, info?.textValue("boot")) { target?.let(::BotFeed) }
     val activeFeed by rememberUpdatedState(feed)
     val data = team
@@ -77,7 +109,19 @@ internal fun BotPage(
     fun leave() {
         if (webOpen) webOpen = false
         else if (sheet != null) sheet = null
-        else if (target != null) { selected = null; actionError = null }
+        else if (target != null) {
+            actionError = null
+            when {
+                screen == BotScreen.Record -> screen = BotScreen.Details
+                screen == BotScreen.Details -> screen = BotScreen.Chat
+                stack.isNotEmpty() -> {
+                    val previous = stack.removeAt(stack.lastIndex)
+                    selected = previous.first
+                    screen = previous.second
+                }
+                else -> selected = null
+            }
+        }
         else back()
     }
     BackHandler(onBack = ::leave)
@@ -159,7 +203,7 @@ internal fun BotPage(
             if (!handshake) continue
             try {
                 val prior = team
-                if (info?.get("api") != JsonPrimitive(1) || sheet == BotSheet.Memory ||
+                if (info?.get("api") != JsonPrimitive(1) || screen == BotScreen.Details ||
                     (prior != null && selected?.pending(prior) != null)) {
                     val next = client.hello()
                     acceptHello(next)
@@ -170,6 +214,11 @@ internal fun BotPage(
                 }
                 val fresh = client.state(locale)
                 if (!handshake) continue
+                val now = selected
+                if (now != null && now.room) {
+                    val next = fresh.addressFor(now.id, true)
+                    if (next != null && next != now) selected = next
+                }
                 team = fresh
                 revision++
                 problem = null
@@ -208,9 +257,10 @@ internal fun BotPage(
     if (webOpen) {
         SessionWeb(web, null, local, relay, s, current = { webOpen && client.current() },
             onClose = { webOpen = false; attempt++ })
-        return@key
+        return
     }
-    SettingsFrame(title, s, ::leave, "ds-bot") {
+    CompositionLocalProvider(LocalBotPhotos provides if (handshake) photos else null) {
+        BotContent(client, s, title, target, team, screen, ::leave, { screen = BotScreen.Details }) {
         val failure = problem
         if (failure == s.botsInstallDescription || failure == s.botsUpdateRequired) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -224,7 +274,7 @@ internal fun BotPage(
                 if (!outdated) TextButton(plugin) { Text(s.commonInstall) }
                 TextButton({ attempt++ }, Modifier.testTag("dsbot-recheck-mobile")) { Text(s.commonRetry) }
             }
-            return@SettingsFrame
+            return@BotContent
         }
         if (failure != null || actionError != null) {
             Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -234,7 +284,7 @@ internal fun BotPage(
         }
         if (data == null) {
             if (failure == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-            return@SettingsFrame
+            return@BotContent
         }
         if (readOnly != null) Text(readOnly, Modifier.padding(horizontal = 16.dp))
         if (target == null) {
@@ -257,45 +307,48 @@ internal fun BotPage(
                         val id = row.textValue("id") ?: return@items
                         val address = data.addressFor(id, room) ?: return@items
                         DshSettingsRow(row.textValue("name")?.ifBlank { null } ?: id,
+                            leading = { if (room) RoomFace(client, row, data) else BotFace(client, row, working = data.botWork(id) != null) },
                             subtitle = when {
                                 room -> row.textValue("preview") ?: s.botsMemberCount(address.members.size.toLong())
                                 id in main -> s.botsMainBot
                                 else -> row.textValue("role")
-                            }, enabled = !busy, onClick = { selected = address; actionError = null })
+                            }, enabled = !busy, onClick = { open(address) })
                     }
                 }
             }
         } else if (data.addressFor(target.id, target.room) != target) {
             Text(if (target.room) s.botsRoomGone else s.botsFullTextChanged, Modifier.padding(16.dp))
         } else key(target, info?.textValue("boot")) {
-            BotThread(client, s, data, revision, target, title, drafts.getOrPut(target) { BotDraft() }, writable, busy, ::perform,
-                feed = checkNotNull(feed), connected = connected,
-                openWeb = { if (client.current() && selected === target) webOpen = true },
-                onRefresh = ::refresh, memory = if (info?.memoryEnabled() == true) ({ sheet = BotSheet.Memory }) else null)
+            val hello = checkNotNull(info)
+            fun onTarget() = selected === target && client.current() && team?.addressFor(target.id, target.room) == target &&
+                info?.sameBotBoot(hello) == true && handshake
+            val profile = BotProfile(target, data)
+            when (screen) {
+                BotScreen.Record -> BotRecord(client, checkNotNull(target.part), s) { onTarget() && screen == BotScreen.Record }
+                BotScreen.Details -> BotDetails(
+                    client, catalog, s, profile, hello, revision, writable, problem == null && handshake, ::perform,
+                    current = { onTarget() && screen == BotScreen.Details }, refresh = ::refresh, open = ::open,
+                    created = { created(it, false) }, deleted = { selected = null; stack.clear(); screen = BotScreen.Chat },
+                    record = { if (onTarget()) screen = BotScreen.Record },
+                )
+                BotScreen.Chat -> BotThread(client, s, data, revision, target, title,
+                    drafts.getOrPut(target) { BotDraft() }, writable, busy, ::perform,
+                    feed = checkNotNull(feed), connected = connected,
+                    openWeb = { if (onTarget()) webOpen = true }, onRefresh = ::refresh)
+            }
+        }
         }
     }
     val modal = sheet
     if (data != null && modal != null) {
-        if (modal == BotSheet.Memory && target != null && data.addressFor(target.id, target.room) == target &&
-            data.memoryEnabled() && info?.memoryEnabled() == true
-        ) {
-            val hello = checkNotNull(info)
-            key(target, hello.textValue("boot")) {
-                BotMemory(client, target, s, hello, revision, readOnly != null, problem == null && handshake,
-                    current = { selected === target && sheet == modal && team?.addressFor(target.id, target.room) == target &&
-                        info?.sameBotBoot(hello) == true && client.current() },
-                    refresh = ::refresh, close = { sheet = null })
-            }
-        } else if (modal == BotSheet.Memory) {
-            LaunchedEffect(modal) { sheet = null }
-        } else if (modal != BotSheet.Memory) BotCreation(modal == BotSheet.Room, data, s, writable, { sheet = null }) { payload ->
+        BotCreation(modal == BotSheet.Room, data, s, writable, { sheet = null }) { payload ->
             perform { fresh ->
                 check(sheet == modal)
                 val room = modal == BotSheet.Room
                 if (room) check(payload.ids("members").all { fresh.addressFor(it, false) != null })
                 val result = client.call(if (room) "create-room" else "create-bot", payload) as JsonObject
                 check(!result.textValue("id").isNullOrBlank())
-                if (sheet == modal) sheet = null
+                if (sheet == modal) { sheet = null; created(checkNotNull(result.textValue("id")), room) }
             }
         }
     }
@@ -305,7 +358,7 @@ internal fun BotPage(
 private fun BotThread(
     client: BotClient, s: L10n, state: JsonObject, revision: Int, address: BotAddress, title: String, draft: BotDraft,
     writable: Boolean, busy: Boolean, perform: (suspend (JsonObject) -> Unit) -> Unit, onRefresh: () -> Unit,
-    memory: (() -> Unit)?, feed: BotFeed, connected: Boolean, openWeb: () -> Unit,
+    feed: BotFeed, connected: Boolean, openWeb: () -> Unit,
 ) {
     var more by remember { mutableStateOf(false) }
     var pages by remember { mutableIntStateOf(1) }
@@ -343,7 +396,6 @@ private fun BotThread(
             if (failed) item { TextButton({ refresh++ }) { Text(s.botsMessagesReadFailed + " · " + s.commonRetry) } }
             else if (more) item { TextButton({ pages++ }) { Text(s.hubSessionLoadEarlier) } }
             item { TextButton({ refresh++; onRefresh() }) { Text(s.webRefresh) } }
-            if (memory != null && state.memoryEnabled()) item { TextButton(memory) { Text(s.botsMemory) } }
             if (address.room) items(state.rows("bots").filter { it.textValue("id") in address.members }) { row ->
                 val name = row.textValue("name") ?: return@items
                 TextButton({ draft.field.setTextAndPlaceCursorAtEnd(draft.field.text.toString() + "@$name ") },
@@ -363,20 +415,8 @@ private fun BotThread(
                 }
             },
             onQuote = if (canWrite) ({ draft.quote = it }) else null)
-        approvals.firstOrNull()?.let { ticket ->
-            Column(Modifier.fillMaxWidth().heightIn(max = 176.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
-                Text(listOfNotNull(ticket.textValue("tool"), ticket.textValue("reason")).joinToString("\n"))
-                Row {
-                    for (allow in listOf(false, true)) TextButton(onClick = {
-                        perform { live ->
-                            check(ticket in address.approvals(live))
-                            client.call("approval-answer", buildJsonObject {
-                                put("id", ticket.textValue("id")); put("choice", if (allow) "allow" else "reject")
-                            })
-                        }
-                    }, enabled = canWrite) { Text(if (allow) s.botsAllowOnce else s.botsDecline) }
-                }
-            }
+        if (approvals.isNotEmpty()) Column(Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
+            BotApprovals(client, address, state, s, canWrite, perform)
         }
         if (pending != null) key(pending) {
             var shown by remember { mutableStateOf(true) }
@@ -486,4 +526,30 @@ private fun BotCreation(room: Boolean, data: JsonObject, s: L10n, enabled: Boole
             }
         }) }, enabled = enabled && if (room) members.size >= 2 else name.isNotBlank()) { Text(s.commonCreate) }
     }, dismissButton = { TextButton(close) { Text(s.commonCancel) } })
+}
+
+@Composable
+private fun BotContent(
+    client: BotClient, s: L10n, title: String, target: BotAddress?, team: JsonObject?, screen: BotScreen,
+    back: () -> Unit, details: () -> Unit, body: @Composable ColumnScope.() -> Unit,
+) {
+    val row = if (target == null) null else team?.row(target)
+    if (target == null || row == null || team == null || screen != BotScreen.Chat) {
+        SettingsFrame(if (screen == BotScreen.Record) s.botsNamedRecord(title) else title, s, back, "ds-bot", body)
+        return
+    }
+    Column(Modifier.fillMaxSize().testTag("ds-bot").background(MaterialTheme.colorScheme.surface).safeDrawingPadding().imePadding()) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(back) { ChatGlyph(0xe000, s.commonBack) }
+            Row(Modifier.weight(1f).testTag("bot-details").clickable(onClick = details), verticalAlignment = Alignment.CenterVertically) {
+                if (target.room) RoomFace(client, row, team, 36) else BotFace(client, row, 36)
+                Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                    Text(title, maxLines = 1, style = MaterialTheme.typography.titleMedium)
+                    Text(team.botStatus(target, s), maxLines = 1, style = MaterialTheme.typography.bodySmall)
+                }
+                ChatGlyph(0xe004, s.commonMore)
+            }
+        }
+        body()
+    }
 }

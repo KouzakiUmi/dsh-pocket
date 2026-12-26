@@ -1,0 +1,43 @@
+package io.github.kouzakiumi.dsh_pocket.shell
+
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class BotDetailsTest {
+    private fun obj(raw: String) = Json.parseToJsonElement(raw).jsonObject
+    private val state = obj("""{"bots":[{"id":"a","name":"Ada","sessionId":"p","effort":"high"},{"id":"b"},{"id":"c"}],
+        "rooms":[{"id":"r","admin":"b","members":["a","b"],"relayLimitDefault":12}]}""")
+    private val room = BotProfile(state.addressFor("r", true)!!, state)
+    private val bot = BotProfile(state.addressFor("a", false)!!, state)
+
+    @Test fun stalePartAndRenamedBotInvalidateOldEditorAndEffortClearsExplicitly() {
+        val model = ModelSelection("host", "writer")
+        assertEquals(obj("""{"id":"a","model":"host/writer","effort":""}"""), bot.model(state, model))
+        val stale = obj("""{"bots":[{"id":"a","sessionId":"next","name":"Ada"}]}""")
+        assertTrue(runCatching { bot.model(stale, model) }.isFailure)
+        val renamed = obj("""{"bots":[{"id":"a","sessionId":"p","name":"Updated"}]}""")
+        assertFalse(bot.matches(renamed, "name"))
+    }
+
+    @Test fun relayResetUsesExplicitNullAndMembershipDoesNotDropBelowTwo() {
+        assertEquals("update-room" to obj("""{"id":"r","relayLimit":null}"""),
+            room.update(state, "relayLimit", relayValue("")))
+        assertEquals(JsonPrimitive(200), relayValue("200"))
+        for (bad in listOf("0", "+2", "201", "1.5")) assertTrue(runCatching { relayValue(bad) }.isFailure)
+        assertTrue(runCatching { room.update(state, "remove", JsonArray(listOf(JsonPrimitive("a")))) }.isFailure)
+        assertEquals(listOf("b", "a"), room.item.orderedMembers(state).map { it.textValue("id") })
+        assertEquals("update-room" to obj("""{"id":"r","add":["c"]}"""),
+            room.update(state, "add", JsonArray(listOf(JsonPrimitive("c")))))
+    }
+
+    @Test fun photosRejectExternalInputsAndFoldersDeduplicateByExactHostPath() {
+        assertNull(decodeBotPhoto("https://server/photo.png"))
+        assertNull(decodeBotPhoto("data:image/png;base64,!!"))
+        assertArrayEquals(byteArrayOf(1, 2), decodeBotPhoto("data:image/png;base64,AQI="))
+        val folders = obj("""{"folders":[{"path":"/repo"},{"path":"/repo"},{"path":""}]}""")
+        assertEquals(1, folders.folders().size)
+        assertEquals(31L, obj("""{"input":2,"cacheRead":3,"cacheWrite":6,"output":20,"calls":45}""").totals())
+    }
+}
