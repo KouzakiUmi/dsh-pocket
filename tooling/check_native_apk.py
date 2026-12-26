@@ -81,13 +81,28 @@ def verify_assets(apk):
 def verify_manifest(badging):
     version, number = re.search(r"^version: ([0-9.]+)\+(\d+)$",
                                 (ROOT / "app/pubspec.yaml").read_text(), re.M).groups()
-    required = (f"package: name='{PACKAGE}.nativecheck' versionCode='{number}' versionName='{version}'",
-                "sdkVersion:'26'", "targetSdkVersion:'28'", f"launchable-activity: name='{PACKAGE}.MainActivity'")
-    for line in required:
-        if not any(value.startswith(line) for value in badging.splitlines()):
-            raise ValueError("Unexpected package manifest, expected " + line)
-    if f"native-code: '{ABI}'" not in map(str.strip, badging.splitlines()):
-        raise ValueError("Unexpected native library ABI")
+    lines = [line.strip() for line in badging.splitlines()]
+
+    def field(*names):
+        matches = [line.partition(":")[2].strip() for line in lines if line.partition(":")[0] in names]
+        if len(matches) != 1:
+            raise ValueError(f"Expected one {names[0]} field, found {len(matches)}")
+        return matches[0]
+
+    # Older aapt printed sdkVersion, while the build-tools aapt2 uses minSdkVersion.
+    expected = {
+        "package": f"name='{PACKAGE}.nativecheck' versionCode='{number}' versionName='{version}'",
+        "launchable-activity": f"name='{PACKAGE}.MainActivity'",
+    }
+    for key, prefix in expected.items():
+        actual = field(key)
+        if not (actual + " ").startswith(prefix + " "):
+            raise ValueError(f"Unexpected {key}: {actual}")
+    for names, value in ((("minSdkVersion", "sdkVersion"), "26"), (("targetSdkVersion",), "28"),
+                         (("native-code",), ABI)):
+        actual = field(*names)
+        if actual != f"'{value}'":
+            raise ValueError(f"Unexpected {names[0]}: {actual}")
 
 
 if __name__ == "__main__":

@@ -1,13 +1,32 @@
 """Regression fixtures for the native build guard."""
 import io
+import re
 import unittest
 import zipfile
 
-from check_native_apk import APP, NATIVE, REQUIRED_CLASSES, verify_code, verify_record
+from check_native_apk import APP, NATIVE, PACKAGE, REQUIRED_CLASSES, ROOT, verify_code, verify_manifest, verify_record
 from test_check_apk_jni import dex_fixture
 
 
 class NativeApkTest(unittest.TestCase):
+    def test_manifest_requires_exact_identity_sdk_levels_launcher_and_abi(self):
+        version, code = re.search(r"^version: ([0-9.]+)\+(\d+)$",
+                                  (ROOT / "app/pubspec.yaml").read_text(), re.M).groups()
+        badge = (f"package: name='{PACKAGE}.nativecheck' versionCode='{code}' versionName='{version}' "
+                 "platformBuildVersionName='16'\nminSdkVersion:'26'\ntargetSdkVersion:'28'\n"
+                 f"launchable-activity: name='{PACKAGE}.MainActivity' label='Pocket'\n"
+                 "native-code: 'arm64-v8a'\n")
+        verify_manifest(badge)
+        verify_manifest(badge.replace("minSdkVersion", "sdkVersion"))
+        for changed in (
+            badge.replace("minSdkVersion:'26'", ""), badge.replace("'26'", "'27'"),
+            badge.replace("'28'", "'36'"), badge + "sdkVersion:'25'\n",
+            badge.replace(".nativecheck", ""), badge.replace("MainActivity", "Legacy"),
+            badge.replace("'arm64-v8a'", "'arm64-v8a' 'x86_64'"),
+        ):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                verify_manifest(changed)
+
     def check(self, classes, extras=None):
         with zipfile.ZipFile(io.BytesIO(), "w") as apk:
             apk.writestr("classes.dex", dex_fixture(REQUIRED_CLASSES))
