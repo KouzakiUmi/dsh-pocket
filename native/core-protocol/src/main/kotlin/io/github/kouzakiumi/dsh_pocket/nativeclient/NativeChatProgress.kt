@@ -29,9 +29,11 @@ data class NativeChatProgress(
     val timeline: NativeTimelineProjection? = null,
 )
 
-/** Null projection means no seed yet. A projection with a null value explicitly cleared the tree.
- * The immutable JSON is restricted to the Timeline plugin, never the entire session projection. */
-class NativeTimelineProjection(val asOfSeq: Int, val value: JsonObject?) {
+/** Null means no control cut yet. A missing resident session asks for a fresh seed, while
+ * a resident session with a null value explicitly cleared the tree. Never retain other keys. */
+class NativeTimelineProjection(
+    val asOfSeq: Int, val value: JsonObject?, val needsSeed: Boolean = false,
+) {
     internal companion object {
         fun fromWire(seq: Int, raw: Any?): NativeTimelineProjection {
             val view = (raw as? JSONObject)?.let {
