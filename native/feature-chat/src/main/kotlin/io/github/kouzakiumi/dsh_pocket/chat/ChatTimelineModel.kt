@@ -73,131 +73,156 @@ fun chatToolSummary(tool: ToolChatItem): ChatToolSummary {
         ?: args?.nonBlankString("description")
         ?: args?.nonBlankString("query")
         ?: args?.nonBlankString("url")
-        ?: tool.arguments.takeIf { it.isNotBlank() }?.replace('\n', ' ')?.take(SUMMARY_LIMIT)
-    return ChatToolSummary(tool.name, detail)
+        ?: tool.arguments.takeIf { it.isNotBlank() }?.take(SUMMARY_LIMIT)?.replace('\n', ' ')
+    return ChatToolSummary(tool.name, detail?.take(SUMMARY_LIMIT))
 }
 
-/** One file row in a change card. Counts are absent when a diff is too large. */
+/** Rows start with the unified diff marker. A preview never becomes a patch. */
+data class ChatFileHunk(
+    val rows: List<String>,
+    val limited: Boolean = false,
+    val preview: String? = null,
+) {
+    override fun toString() = "ChatFileHunk(${rows.size} rows, limited=$limited)"
+}
+
 data class ChatFileChange(
     val path: String,
     val added: Int?,
     val removed: Int?,
     val created: Boolean,
     val deleted: Boolean,
+    val hunks: List<ChatFileHunk> = emptyList(),
 )
 
-/** Extracts bounded file-change rows from edit/write/apply_patch results. */
+/** One shared budget per tool result, including repeated edits of the same file. */
 fun chatFileChanges(tool: ToolChatItem): List<ChatFileChange> {
-    if (tool.status != ToolStatus.SUCCEEDED) return emptyList()
-    if (tool.name !in FILE_TOOLS) return emptyList()
+    if (tool.status != ToolStatus.SUCCEEDED || tool.name !in FILE_TOOLS) return emptyList()
     val args = tool.arguments.toJsonObjectOrNull()
     val argumentPath = args?.nonBlankString("file_path") ?: args?.nonBlankString("path")
     val patchFiles = if (tool.name == "apply_patch") {
         args?.string("input")?.let(::parsePatchFiles).orEmpty()
-    } else {
-        emptyList()
-    }
-    val patchOperations = patchFiles.associate { it.path to it.operation }
-    val operation = tool.meta.operation()
-    val editorCommand = args?.nonBlankString("command")
+    } else emptyList()
+    val patchOperations = patchFiles.associateBy { it.path.patchName() }
+    val command = args?.nonBlankString("command")
+    val operation = tool.meta.operation() ?: command
     val diffs = tool.meta.diffEntries()
-    if (diffs.isEmpty()) {
-        if (tool.name == "apply_patch") {
-            return patchFiles.take(MAX_FILE_ROWS).map { file ->
-                ChatFileChange(
-                    path = file.path,
-                    added = null,
-                    removed = null,
-                    created = file.operation == "Add File",
-                    deleted = file.operation == "Delete File",
-                )
+    val grouped = linkedMapOf<String, ChatFileChange>()
+    var remainingText = MAX_DIFF_CHARS
+    var remainingLines = MAX_DIFF_LINES * 2
+
+    fun add(path: String, before: String?, after: String?) {
+        if (path.length > 4096) return
+        val key = path.patchName()
+        if (key !in grouped && grouped.size >= MAX_FILE_ROWS) return
+        val action = patchOperations[key]?.operation ?: operation
+        val created = action == "create" || action == "Add File"
+        val deleted = action == "delete" || action == "Delete File"
+        val old = before ?: if (created || action == "insert") "" else null
+        val new = after ?: if (deleted) "" else null
+        val known = old != null && new != null
+        val rows = if (old != null && new != null && old.length <= remainingText && new.length <= remainingText - old.length) {
+            remainingText -= old.length + new.length
+            diffRows(old, new, remainingLines)
+        } else null
+        if (rows != null) remainingLines -= rows.size + rows.count { it.startsWith(' ') }
+        val hunk = if (rows != null) ChatFileHunk(rows, limited = diffs.size > MAX_DIFF_HUNKS) else {
+            // Keep at most one Unicode-safe chunk from each supplied side.
+            val preview = buildString {
+                if (!old.isNullOrEmpty()) append("---\n").append(MessageChunks(old)[0])
+                if (!new.isNullOrEmpty()) append(if (isEmpty()) "+++\n" else "\n+++\n").append(MessageChunks(new)[0])
             }
+            ChatFileHunk(emptyList(), limited = known || (old?.length ?: 0) > MAX_DIFF_LINE_CHARS || (new?.length ?: 0) > MAX_DIFF_LINE_CHARS,
+                preview = preview.takeIf { it.isNotEmpty() })
         }
-        val oldText = args?.string("old_string") ?: args?.string("old_str")
-        val newText = args?.string("new_string")
-            ?: args?.string("new_str")
-            ?: args?.string("content")
-            ?: args?.string("file_text")
-            ?: return emptyList()
-        val path = argumentPath ?: return emptyList()
-        val fileOperation = operation ?: editorCommand
-        return listOf(
-            path.toFileChange(
-                oldText = oldText,
-                newText = newText,
-                created = fileOperation == "create",
-                deleted = fileOperation == "delete",
-            ),
+        val previous = grouped[key]
+        val complete = rows?.takeIf { diffs.size <= MAX_DIFF_HUNKS && (previous == null || previous.added != null) }
+        grouped[key] = ChatFileChange(
+            path = previous?.path ?: path,
+            added = complete?.let { lines -> (previous?.added ?: 0) + lines.count { it.startsWith('+') } },
+            removed = complete?.let { lines -> (previous?.removed ?: 0) + lines.count { it.startsWith('-') } },
+            created = previous?.created == true || created,
+            deleted = previous?.deleted != false && deleted,
+            hunks = previous?.hunks.orEmpty() + hunk,
         )
     }
-    val grouped = LinkedHashMap<String, ChatFileChange>()
-    for (diff in diffs) {
-        val newText = diff.string("newText") ?: continue
-        val path = diff.nonBlankString("path")
-            ?: if (patchFiles.size == 1) patchFiles.single().path else argumentPath
-            ?: continue
-        val fileOperation = patchOperations[path] ?: operation ?: editorCommand
-        val change = path.toFileChange(
-            oldText = diff.string("oldText"),
-            newText = newText,
-            created = fileOperation == "create" || fileOperation == "Add File",
-            deleted = fileOperation == "delete" || fileOperation == "Delete File",
-        )
-        val previous = grouped[path]
-        grouped[path] = if (previous == null) change else previous.copy(
-            added = sumCounts(previous.added, change.added),
-            removed = sumCounts(previous.removed, change.removed),
-            created = previous.created || change.created,
-            deleted = previous.deleted && change.deleted,
-        )
+
+    for (diff in diffs.take(MAX_DIFF_HUNKS)) {
+        val path = diff.nonBlankString("path") ?: patchFiles.singleOrNull()?.path ?: argumentPath ?: continue
+        // DSH explicitly sends oldText = null for a pure insertion. An omitted field carries no such proof.
+        val old = if (diff.has("oldText") && diff.isNull("oldText")) "" else diff.string("oldText")
+        add(path, old, diff.string("newText"))
     }
-    return grouped.values.take(MAX_FILE_ROWS)
+    if (tool.name == "apply_patch") {
+        for ((key, file) in patchOperations) if (key !in grouped) add(file.path, null, null)
+    } else if (grouped.isEmpty() && args != null && argumentPath != null && command != "view") {
+        add(argumentPath, args.string("old_string") ?: args.string("old_str") ?: args.string("oldText"),
+            args.string("new_string") ?: args.string("new_str") ?: args.string("newText")
+                ?: args.string("content") ?: args.string("file_text"))
+    }
+    return grouped.values.toList()
 }
 
-private fun sumCounts(left: Int?, right: Int?): Int? =
-    if (left == null || right == null) null else left + right
+/** Match the previous clipboard format. Host snippets do not identify their line offsets. */
+internal fun ChatFileChange.unifiedPatch(): String? {
+    if (added == null || removed == null || hunks.any { it.limited || it.preview != null } ||
+        hunks.none { it.rows.isNotEmpty() }) return null
+    val file = path.patchName().trimStart('/')
+    if (file.isBlank() || file.any(Char::isISOControl) || ".." in file.split('/')) return null
+    return buildString {
+        appendLine(if (created) "--- /dev/null" else "--- a/$file")
+        appendLine(if (deleted) "+++ /dev/null" else "+++ b/$file")
+        for (hunk in hunks) {
+            if (hunk.rows.isEmpty()) continue
+            val old = hunk.rows.count { !it.startsWith('+') }
+            val new = hunk.rows.count { !it.startsWith('-') }
+            appendLine("@@ -${minOf(old, 1)},$old +${minOf(new, 1)},$new @@")
+            for (row in hunk.rows) appendLine(row)
+        }
+    }
+}
 
-/** Added/removed line counts, or null above the bounded LCS budget. */
 fun chatDiffCounts(oldText: String?, newText: String): Pair<Int, Int>? {
-    val oldLines = oldText.diffLines()
-    val newLines = newText.diffLines()
-    if (oldLines.size > MAX_DIFF_LINES || newLines.size > MAX_DIFF_LINES) return null
-    if (oldText == null) return newLines.size to 0
-    if (oldLines == newLines) return 0 to 0
-    val lcs = Array(oldLines.size + 1) { IntArray(newLines.size + 1) }
-    for (i in oldLines.indices.reversed()) {
-        for (j in newLines.indices.reversed()) {
-            lcs[i][j] = if (oldLines[i] == newLines[j]) {
-                lcs[i + 1][j + 1] + 1
-            } else {
-                maxOf(lcs[i + 1][j], lcs[i][j + 1])
+    val rows = diffRows(oldText.orEmpty(), newText, 2 * MAX_DIFF_LINES) ?: return null
+    return rows.count { it.startsWith('+') } to rows.count { it.startsWith('-') }
+}
+
+/** Derive counts, display and clipboard rows from the same bounded LCS. */
+private fun diffRows(old: String, new: String, remainingLines: Int): List<String>? {
+    if (old.length > MAX_DIFF_CHARS || new.length > MAX_DIFF_CHARS - old.length) return null
+    val a = old.diffLines()
+    val b = new.diffLines()
+    if (a.size > MAX_DIFF_LINES || b.size > MAX_DIFF_LINES || a.size + b.size > remainingLines ||
+        a.any { it.length > MAX_DIFF_LINE_CHARS } || b.any { it.length > MAX_DIFF_LINE_CHARS }) return null
+    if (a == b) return emptyList()
+    val lcs = Array(a.size + 1) { IntArray(b.size + 1) }
+    for (i in a.indices.reversed()) {
+        for (j in b.indices.reversed()) {
+            lcs[i][j] = if (a[i] == b[j]) lcs[i + 1][j + 1] + 1 else maxOf(lcs[i + 1][j], lcs[i][j + 1])
+        }
+    }
+    return buildList {
+        var i = 0
+        var j = 0
+        while (i < a.size || j < b.size) {
+            when {
+                i == a.size -> add("+" + b[j++])
+                j == b.size -> add("-" + a[i++])
+                a[i] == b[j] -> {
+                    add(" " + a[i++])
+                    j++
+                }
+                lcs[i + 1][j] >= lcs[i][j + 1] -> add("-" + a[i++])
+                else -> add("+" + b[j++])
             }
         }
     }
-    val common = lcs[0][0]
-    return (newLines.size - common) to (oldLines.size - common)
 }
 
-private fun String.toFileChange(
-    oldText: String?,
-    newText: String,
-    created: Boolean = false,
-    deleted: Boolean = false,
-): ChatFileChange {
-    val counts = chatDiffCounts(oldText, newText)
-    return ChatFileChange(
-        path = this,
-        added = counts?.first,
-        removed = counts?.second,
-        created = created,
-        deleted = deleted,
-    )
-}
-
-private fun String?.diffLines(): List<String> {
-    if (this.isNullOrEmpty()) return emptyList()
-    val lines = split('\n').map { it.removeSuffix("\r") }
-    return if (lines.lastOrNull() == "") lines.dropLast(1) else lines
+private fun String.diffLines(): List<String> {
+    if (isEmpty()) return emptyList()
+    val lines = split('\n', limit = MAX_DIFF_LINES + 2).map { it.removeSuffix("\r") }
+    return if (lines.last() == "") lines.dropLast(1) else lines
 }
 
 private fun Any?.diffEntries(): List<JSONObject> {
@@ -206,30 +231,28 @@ private fun Any?.diffEntries(): List<JSONObject> {
         is Map<*, *> -> get("diffs")
         else -> null
     }
-    val array = when (raw) {
-        is JSONArray -> raw
-        is List<*> -> JSONArray().apply {
-            raw.forEach { entry ->
-                when (entry) {
-                    is JSONObject -> put(entry)
-                    is Map<*, *> -> put(JSONObject(entry.entries.associate { (key, value) ->
-                        require(key is String)
-                        key to value
-                    }))
-                }
-            }
-        }
+    val limit = MAX_DIFF_HUNKS + 1
+    val entries = when (raw) {
+        is JSONArray -> List(minOf(limit, raw.length())) { raw.opt(it) }
+        is List<*> -> raw.take(limit)
         else -> return emptyList()
     }
-    val out = ArrayList<JSONObject>()
-    for (index in 0 until array.length()) {
-        val entry = array.opt(index) as? JSONObject ?: continue
-        if (entry.has("newText")) out.add(entry)
+    return entries.mapNotNull { entry ->
+        when (entry) {
+            is JSONObject -> entry
+            is Map<*, *> -> JSONObject().apply {
+                for (key in listOf("path", "oldText", "newText")) (entry[key] as? String)?.let { put(key, it) }
+                if ("oldText" in entry && (entry["oldText"] == null || entry["oldText"] === JSONObject.NULL)) {
+                    put("oldText", JSONObject.NULL)
+                }
+            }
+            else -> null
+        }
     }
-    return out
 }
 
-private fun String.toJsonObjectOrNull(): JSONObject? = runCatching { JSONObject(this) }.getOrNull()
+private fun String.toJsonObjectOrNull(): JSONObject? =
+    if (length > 1_048_576) null else runCatching { JSONObject(this) }.getOrNull()
 
 private fun JSONObject.string(key: String): String? =
     opt(key) as? String
@@ -237,11 +260,14 @@ private fun JSONObject.string(key: String): String? =
 private fun JSONObject.nonBlankString(key: String): String? =
     string(key)?.takeIf { it.isNotBlank() }
 
+private fun String.patchName() = removePrefix("/root/workspace/").removePrefix("./")
+
 private data class PatchFile(val operation: String, val path: String)
 
 private fun parsePatchFiles(input: String): List<PatchFile> = REGEX_PATCH_PATH.findAll(input)
     .map { PatchFile(it.groupValues[1], it.groupValues[2].trim()) }
     .filter { it.path.isNotEmpty() }
+    .take(MAX_FILE_ROWS)
     .toList()
 
 private fun Any?.operation(): String? = when (this) {
@@ -252,6 +278,9 @@ private fun Any?.operation(): String? = when (this) {
 
 private const val SUMMARY_LIMIT = 180
 private const val MAX_DIFF_LINES = 400
+private const val MAX_DIFF_CHARS = 65_536
+private const val MAX_DIFF_LINE_CHARS = 1024
+private const val MAX_DIFF_HUNKS = 64
 private const val MAX_FILE_ROWS = 20
 private val FILE_TOOLS = setOf("edit", "write", "apply_patch", "str_replace_editor")
 private val REGEX_PATCH_PATH = Regex("(?m)^\\*\\*\\* (Add File|Update File|Delete File|Move to): (.+)$")

@@ -188,6 +188,11 @@ fun ChatScreen(
                 keyboard?.hide()
             }
         }
+        val signedOut = state.connection == ChatConnectionState.SignInRequired
+        var selectedChange by remember(signedOut) { mutableStateOf<ChatFileChange?>(null) }
+        selectedChange?.let { change ->
+            ChatFileDiff(change, strings, onClose = { selectedChange = null })
+        }
         // The conversation owns rotation recovery. Keep large drafts and shared content out of Bundles.
         val draftState = remember { TextFieldState(initialText = state.initialDraft) }
         // Dictation and slash completion replace only the field. The timeline, quote,
@@ -314,7 +319,9 @@ fun ChatScreen(
                         onImage = callbacks.onImage,
                         onTool = callbacks.onTool,
                         onNotice = callbacks.onNotice,
-                        onFileChange = callbacks.onFileChange,
+                        onFileChange = callbacks.onFileChange ?: if (signedOut) null else { change: ChatFileChange ->
+                            if (state.sessionKey == currentState.sessionKey) selectedChange = change
+                        },
                         onImageAttachment = callbacks.onImageAttachment,
                         onFileAttachment = callbacks.onFileAttachment,
                         imageModel = callbacks.imageModel,
