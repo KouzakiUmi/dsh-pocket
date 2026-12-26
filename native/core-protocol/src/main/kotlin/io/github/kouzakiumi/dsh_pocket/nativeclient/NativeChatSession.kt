@@ -18,11 +18,13 @@ class NativeChatFrame internal constructor(
     val phase: Phase,
     /** Latest durable outcome after the initial snapshot, until a newer turn starts. */
     val turnEnd: NativeTurnEnd? = null,
+    /** Most recent model transport retry after the initial snapshot, across turns. */
+    val transportRetry: NativeTransportRetry? = null,
 ) {
     enum class Phase { LOADING, READY, RECONNECTING, SIGN_IN_REQUIRED, REFUSED, CHILD, PAUSED, CLOSED }
 
     internal fun unavailable(next: Phase) =
-        NativeChatFrame(session, title, items, false, oldestSeq, hasMore, null, next, turnEnd)
+        NativeChatFrame(session, title, items, false, oldestSeq, hasMore, null, next, turnEnd, transportRetry)
 }
 
 /**

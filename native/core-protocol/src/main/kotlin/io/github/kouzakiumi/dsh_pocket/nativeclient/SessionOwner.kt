@@ -571,9 +571,10 @@ class SessionOwner(
             actions == null -> NativeChatFrame.Phase.REFUSED
             else -> NativeChatFrame.Phase.READY
         }
-        val turnEnd = if (phase == NativeChatFrame.Phase.READY) holder.turns.advance(log) else null
+        val turns = holder.turns.takeIf { phase == NativeChatFrame.Phase.READY }
+        val turnEnd = turns?.advance(log)
         emit(NativeChatFrame(session, log.title, log.items, log.running, log.oldestSeq,
-            log.hasMoreHistory, actions, phase, turnEnd))
+            log.hasMoreHistory, actions, phase, turnEnd, turns?.transportRetry))
     }
 
     @Synchronized
