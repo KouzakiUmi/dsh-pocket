@@ -3,19 +3,21 @@
 ## 2026-12-26 收尾状态
 
 - 远端 `origin/main = c41218e7` 已发布 `v2.3.22+12260103`；发布链 CI [51818467768](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/51818467768) 的 `verify`、`build`、`settings-ui`、`sign`、`release`、`delta`、`metadata` 全部成功。
-- 本地 `main` 的代码落点为 `dab3b179`，本轮接入了前台定时提问认领。此前在 `c41218e7` 之上完成 CLI 身份修复（`08f333f9`）、设置行禁用语义与自动审批重试（`8df1e1e6`）、原生 binding 与提问续答闭环（`24ed4928`、`0467c316`）以及永久拒绝/绑定边界补修（`544f8839`）。尚未推送，相关验证**待 CI**；本次收尾不授权推送、发布或安装。
+- 本地 `main` 的代码落点为 `05479331`，本轮接入了前台定时提问认领。此前在 `c41218e7` 之上完成 CLI 身份修复（`08f333f9`）、设置行禁用语义与自动审批重试（`8df1e1e6`）、原生 binding 与提问续答闭环（`24ed4928`、`0467c316`）以及永久拒绝/绑定边界补修（`544f8839`）。尚未推送，相关验证**待 CI**；本次收尾不授权推送、发布或安装。
 - 主聊天原生读取、历史超大消息分片、`workspace/not-found` 时一次默认目录回退、Kiro 取消下载清理均已落地；分别见根目录[发布说明](../../RELEASE_NOTES.md)中的已发布条目，以及 `cc4eac04`、`f4e7d0a9`、`0a90f9fc`、`da835b0f`。
 - 下方续接记录及“上一轮交接快照”保留当时的调查、授权范围和行踪证据；其中 CI 进行中、渠道增量未集成、workspace 回退尚缺等描述均为历史状态，不能当作当前待办。当前仍未完成的生产门禁以[审批与后台核对表](android-native-approval-audit.md)和文末接续清单为准。
 
 ## 2026-12-26 前台定时提问 · room/q9g3o
 
-已刷新全部远端分支并核对工作树。基线 `3448872a` 已包含 `24ed4928` 的阻塞计时和续答。独立壳沿用 [Dart 协议](../../packages/dsh_client/lib/src/session_api.dart#L782-L786) 和现有会话连接，补齐前台等待认领。三方提交均已合入本地 `main`，代码落点为 `dab3b179`。
+已刷新全部远端分支并核对工作树。基线 `3448872a` 已包含 `24ed4928` 的阻塞计时和续答。独立壳沿用 [Dart 协议](../../packages/dsh_client/lib/src/session_api.dart#L782-L786) 和现有会话连接，补齐前台等待认领。三方提交均已合入本地 `main`，初次集成为 `dab3b179`，整体验收补修为 `05479331`。
 
 | 负责人和来源 | 主线落点与范围 |
 | --- | --- |
 | 瑰夏 `88c8cfa4`、`496af8c3` | `NativeConversations` → `ChatHostModel` → `SessionActions.claimQuestionWait` → `userQuestions/attachWait`。同一请求同时只能有一个有效认领，释放后可再次认领。卡片离开、答复发出、主机取消或会话退役时释放，关闭后的迟到帧无效 |
 | 短笛 `68109cdb`、`7ee21a96` | 经 `ce7f3eb2`、`dab3b179` 接入 `ChatScreen` 和 `ChatRequestCard`。只为 `timed` 且有非空白 `callId` 的等待认领。收到主机剩余时间后才显示秒数，编辑不暂停，归零不代用户拒答，流结束或出错即撤下计时 |
 | 蓝山 `3835ec01` | 经 `2909a219` 合入 `SessionInteractionTest`，覆盖同连接认领、无效请求、关闭再认领、异常帧、答复、取消和重新注册。瑰夏补充空白标识、极大时长和独立壳设备接线检查 |
+
+整体验收时，瑰夏在 `05479331` 补齐等待转续答的交接。主机先发 `continued` 时，客户端立即释放同一会话、同一调用的等待，迟到的原答复拒绝不会恢复旧卡片。续答发送前再次核对题目和选项，防止同一调用换题后误发旧答案。主机返回 `false` 时，界面显示提交失败并保留当前卡片的选择。`SessionInteractionTest` 覆盖事件顺序与换题，`NativeChatDeviceTest` 覆盖等待、续答和失败提示。
 
 手机只做轻量检查，重型验证交给 CI。`git diff --check`、回调与测试标签、[CI 报告清单](../../tooling/check_native_results.py) 已核对。`SessionInteractionTest`、`ChatRequestStateTest` 和设备用例 `ChatRequestCardTest`、`ChatScreenTest`、`NativeChatDeviceTest` **待 CI 验证**。已清理本轮三个临时工作树和分支，保留旧 `ukffv` 工作树、参考基线及原有未跟踪文件。
 
