@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:dsh_app/state/app_mode_state.dart';
 import 'package:dsh_app/state/slim_mode_state.dart';
 import 'package:dsh_app/ui/modes/mode_switch.dart';
+import 'package:dsh_app/ui/settings/settings_widgets.dart' show SettingsSwitchTile;
 import 'package:dsh_app/ui/settings/slim_mode_section.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:flutter/material.dart';
@@ -143,20 +144,23 @@ void main() {
 
   testWidgets('设置 › 界面: the community switch puts it away and brings it back', (tester) async {
     await tester.pumpWidget(_app(const Scaffold(body: SingleChildScrollView(child: SlimModeSection()))));
+    final community = find.byKey(const ValueKey('slim-community'));
+    expect(tester.widget<SettingsSwitchTile>(community).onChanged, isNull);
     await tester.pumpAndSettle();
     final container = ProviderScope.containerOf(tester.element(find.byType(SlimModeSection)));
     expect(find.text('精简模式'), findsOneWidget);
-    expect(find.byKey(const ValueKey('slim-community')), findsOneWidget);
+    expect(tester.widget<SettingsSwitchTile>(community).onChanged, isNotNull);
     expect(find.byKey(const ValueKey('slim-tavern')), findsNothing);
     expect(find.byKey(const ValueKey('slim-pets')), findsNothing);
 
-    await tester.tap(find.byKey(const ValueKey('slim-community')));
+    await tester.tap(community);
     await tester.pumpAndSettle();
     expect(container.read(slimModeProvider).hidden, {SlimFeature.community});
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getStringList(SlimModeController.key), ['community']);
+    expect(prefs.getBool(SlimModeController.optInKey(SlimFeature.community)), isNull);
 
-    await tester.tap(find.byKey(const ValueKey('slim-community')));
+    await tester.tap(community);
     await tester.pumpAndSettle();
     expect(container.read(slimModeProvider).on, isFalse);
   });
