@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.shell.NativeSettingsSearchIndex.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,6 +9,62 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NativeSettingsSearchIndexTest {
+    private val full = SettingsAvailability(engine = true, device = true, launcher = true, simple = false)
+
+    @Test fun androidHubKeepsItsOriginalGroupOrderAndNestedDestinations() {
+        assertEquals(listOf(0, 4, 1, 5, 6, 7), SettingsGroup.entries.map { it.hue })
+        assertEquals(
+            listOf(
+                "Providers Agents Permissions Personalization",
+                "Phone WebSearch Media Plugins",
+                "Appearance ChatTextSize",
+                "Interface Language Notifications Voice Performance Background SystemAccess Privacy",
+                "Engine Remote EngineSettings",
+                "Forum Diagnostics About",
+            ),
+            SettingsGroup.entries.map { group -> full.visibleLinks(group).joinToString(" ") { it.first.name } },
+        )
+        assertTrue(ShellPage.Appearance in devicePages)
+        assertFalse(ShellPage.Agents in devicePages)
+        val preview = SettingsAvailability(engine = false, device = false, launcher = false, simple = true)
+        for (page in listOf(ShellPage.Account, ShellPage.Diagnostics, ShellPage.Engine, ShellPage.Launcher,
+            ShellPage.Phone, ShellPage.Background, ShellPage.PhoneSkills)) assertFalse(preview.supported(page))
+        assertFalse(preview.visibleLinks(SettingsGroup.Help).any { it.first == ShellPage.Forum })
+    }
+
+    @Test fun suggestionsReachAnActualSettingInEveryLanguage() {
+        val targets = listOf(ShellPage.Theme, ShellPage.Background, ShellPage.Permissions, ShellPage.ChatTextSize)
+        for (locale in L10nLocale.entries) {
+            val labels = L10n.of(locale)
+            val index = settingsSearchIndex(labels, full)
+            settingsSuggestions(labels).zip(targets).forEach { (word, target) ->
+                assertTrue("$locale $word → $target", index.search(word).any { it.id == target.name })
+            }
+        }
+    }
+
+    @Test fun searchShowsLocalizedBreadcrumbsAndKeepsTheHiddenCommunityExplanation() {
+        val labels = L10n.forTag("zh")
+        val simple = full.copy(simple = true)
+        val index = settingsSearchIndex(labels, simple)
+        val notice = index.search("notifications").first()
+        assertEquals(ShellPage.Notifications.name, notice.id)
+        assertEquals(listOf(labels.commonSettings, labels.hubGroupGeneral, labels.pluginsNotifications).joinToString(" › "),
+            notice.detail)
+        assertEquals(ShellPage.Agents.name, index.search(labels.agentsTitle).first().id)
+        val toggle = index.search(labels.pluginsAllowNotifications).first()
+        assertEquals("switch-Alerts", toggle.id)
+        assertEquals(notice.detail, toggle.detail)
+        assertEquals(ShellPage.Notifications, SwitchKey.Alerts.settingsPage)
+        assertEquals(ShellPage.Performance, SwitchKey.Blur.settingsPage)
+        assertEquals(ShellPage.Interface, SwitchKey.HardwareEnter.settingsPage)
+        assertEquals(labels.searchNeedsSlimShown,
+            index.search(labels.hubSettingsCommunity).first { it.id == ShellPage.Forum.name }.detail)
+        assertEquals(ShellPage.Interface, simple.destination(ShellPage.Forum))
+        assertEquals(ShellPage.Forum, full.destination(ShellPage.Forum))
+        assertTrue(index.search(labels.viewScheduleTitle).first { it.id == ShellPage.Schedules.name }.feature)
+    }
+
     private fun synonym(text: String, normalized: String) = Synonym(text, normalized)
 
     private fun words(title: String, path: String = "", synonyms: List<Synonym> = emptyList()) =

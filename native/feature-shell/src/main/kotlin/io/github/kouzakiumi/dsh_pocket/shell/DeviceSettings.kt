@@ -7,8 +7,11 @@ import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -21,8 +24,8 @@ import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.phoneui.title as phoneTitle
 import io.github.kouzakiumi.dsh_pocket.settings.ForumSettings
+import io.github.kouzakiumi.dsh_pocket.settings.QuickPanelSettings
 import io.github.kouzakiumi.dsh_pocket.settings.WallpaperSettings
-import io.github.kouzakiumi.dsh_pocket.shell.NativeSettingsSearchIndex.Companion.normalizeQuery
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -31,21 +34,24 @@ import kotlin.math.roundToInt
 internal val devicePages = setOf(
     ShellPage.Interface, ShellPage.Notifications, ShellPage.Performance, ShellPage.Background,
     ShellPage.SystemAccess, ShellPage.Privacy, ShellPage.Diagnostics, ShellPage.About, ShellPage.Licenses, ShellPage.Search,
-    ShellPage.Forum, ShellPage.Wallpaper, ShellPage.LaunchScreen, ShellPage.Launcher,
+    ShellPage.Forum, ShellPage.Appearance, ShellPage.Wallpaper, ShellPage.LaunchScreen, ShellPage.Launcher,
 )
 
-private fun ShellPage.title(s: L10n): String = when (this) {
+internal fun ShellPage.title(s: L10n): String = when (this) {
     ShellPage.Settings -> s.commonSettings
-    ShellPage.Appearance -> s.hubSettingsAppearance
-    ShellPage.Theme -> s.shellThemeMode
-    ShellPage.Engine -> s.phoneEngineTitle
+    ShellPage.Appearance -> s.pluginsTheme
+    ShellPage.Theme -> s.hubThemeLightDark
+    ShellPage.ChatTextSize -> s.hubSettingsChatTextSize
+    ShellPage.Language -> s.localeTitle
+    ShellPage.Engine -> s.hubSettingsEngine
     ShellPage.Workspaces -> s.remoteWorkspaceManage
     ShellPage.Schedules -> s.viewScheduleTitle
-    ShellPage.Plugins -> s.catalogPlugins
+    ShellPage.Plugins -> s.hubPlugins
     ShellPage.Media -> s.mediaSettingsTitle
     ShellPage.Channels -> s.modelChannelsTitle
+    ShellPage.Agents -> s.agentsTitle
     ShellPage.Providers -> s.hubSettingsProviders
-    ShellPage.Remote -> s.remoteManageHosts
+    ShellPage.Remote -> s.commonRemoteHost
     ShellPage.EngineSettings -> s.engineSettingsTitle
     ShellPage.Permissions -> s.featuresPermissions
     ShellPage.Presets -> s.featuresAgentPresets
@@ -66,7 +72,7 @@ private fun ShellPage.title(s: L10n): String = when (this) {
     ShellPage.SystemAccess -> s.accessPageTitle
     ShellPage.Privacy -> s.hubPrivacy
     ShellPage.Diagnostics -> s.phoneEngineDiagnostics
-    ShellPage.Forum -> s.catalogForum
+    ShellPage.Forum -> s.hubSettingsCommunity
     ShellPage.SharedLinks -> s.remoteHostedMyLinks
     ShellPage.Wallpaper -> s.wallpaperTitle
     ShellPage.LaunchScreen -> s.launchScreenTitle
@@ -76,23 +82,40 @@ private fun ShellPage.title(s: L10n): String = when (this) {
     else -> s.phoneTitle(checkNotNull(phone))
 }
 
-private fun ShellPage.keywords(s: L10n): String = when (this) {
-    ShellPage.Interface -> "${s.searchKwInterface} ${s.hubHardwareEnterSends} ${s.hubSettingsChatTextSize} ${s.hubSettingsVisualReplies}"
-    ShellPage.Appearance -> "${s.engineLanguageTitle} ${s.hubSettingsUiFont} ${s.hubSettingsMonoFont} ${s.shellAccentColor}"
-    ShellPage.Performance -> "${s.searchKwPerformance} ${s.performanceRefresh} ${s.performanceBlur} ${s.phoneEngineAutoStart}"
-    ShellPage.Notifications -> "${s.searchKwNotifications} ${s.pluginsQuestions} ${s.commonWaitingApproval}"
+internal fun ShellPage.keywords(s: L10n): String = when (this) {
+    ShellPage.Interface -> "${s.searchKwInterface},${s.hubHardwareEnterSends},${s.hubSettingsVisualReplies},${s.slimTitle},${s.searchKwSlimMode}"
+    ShellPage.Appearance -> "${s.searchKwTheme},${s.hubSettingsUiFont},${s.hubSettingsMonoFont},${s.shellAccentColor}"
+    ShellPage.ChatTextSize -> "${s.searchKwTextSize},${s.searchSuggestTextSize}"
+    ShellPage.Language -> "${s.searchKwLanguage},${s.engineLanguageTitle}"
+    ShellPage.Theme -> "${s.searchKwDarkMode},${s.shellThemeMode},${s.searchSuggestDark}"
+    ShellPage.Agents -> s.searchKwAgents
+    ShellPage.Channels -> s.searchKwAgentChannels
+    ShellPage.Providers -> s.searchKwModels
+    ShellPage.Permissions -> "${s.searchKwPermission},${s.searchSuggestPermission}"
+    ShellPage.Presets -> s.searchKwAgentPresets
+    ShellPage.Phone -> s.searchKwPhone
+    ShellPage.WebSearch -> s.searchKwWebSearch
+    ShellPage.Media -> s.searchKwMediaGeneration
+    ShellPage.Plugins -> "${s.searchKwPlugins},${s.catalogPlugins}"
+    ShellPage.Engine -> "${s.searchKwEngine},${s.phoneEngineTitle}"
+    ShellPage.EngineSettings -> s.searchKwEngineParams
+    ShellPage.Subagent -> s.searchKwSubagent
+    ShellPage.AgentLoop -> s.searchKwAgentLoop
+    ShellPage.Shell -> s.searchKwShell
+    ShellPage.Performance -> "${s.searchKwPerformance},${s.performanceRefresh},${s.performanceBlur},${s.phoneEngineAutoStart}"
+    ShellPage.Notifications -> "${s.searchKwNotifications},${s.pluginsQuestions},${s.commonWaitingApproval}"
     ShellPage.SystemAccess -> s.searchKwSystemAccess
     ShellPage.Privacy -> s.searchKwPrivacy
-    ShellPage.Diagnostics -> "${s.phoneEngineLogs} ${s.systemImeTitle} ${s.phoneDiagnosticsExport}"
-    ShellPage.Forum -> s.catalogForumSummary
-    ShellPage.SharedLinks -> "${s.searchKwSharedLinks} ${s.stateShareCode}"
+    ShellPage.Diagnostics -> "${s.searchKwDiagnostics},${s.phoneEngineLogs},${s.systemImeTitle},${s.phoneDiagnosticsExport}"
+    ShellPage.Forum -> "${s.searchKwCommunity},${s.catalogForum},${s.catalogForumSummary}"
+    ShellPage.SharedLinks -> "${s.searchKwSharedLinks},${s.stateShareCode}"
     ShellPage.Wallpaper -> s.searchKwWallpaper
     ShellPage.LaunchScreen -> s.searchKwLaunchScreen
     ShellPage.Launcher -> s.searchKwAppIcon
     ShellPage.About -> s.searchKwAbout
     ShellPage.Licenses -> s.searchKwLicenses
-    ShellPage.Background -> s.searchKwBackground
-    ShellPage.Remote -> "${s.remoteSshHosts} ${s.computerSectionTitle} ${s.remotePathRelay}"
+    ShellPage.Background -> "${s.searchKwBackground},${s.searchSuggestBackground}"
+    ShellPage.Remote -> "${s.searchKwRemote},${s.remoteSshHosts},${s.computerSectionTitle},${s.remotePathRelay},${s.remoteManageHosts}"
     ShellPage.Account -> s.searchKwAccount
     ShellPage.Personalization -> s.searchKwPersonalization
     ShellPage.ReplyPrefs -> s.searchKwReplyPrefs
@@ -107,7 +130,7 @@ internal fun DeviceSettingsLinks(strings: L10n, device: DeviceSettingsHost?, sim
         DshSettingsRow(strings.voiceSettingsTitle, onClick = { navigate(ShellPage.Voice) })
         for (page in devicePages) {
             if (page in setOf(ShellPage.Search, ShellPage.Licenses, ShellPage.Forum,
-                ShellPage.Wallpaper, ShellPage.LaunchScreen, ShellPage.Launcher)) continue
+                ShellPage.Appearance, ShellPage.Wallpaper, ShellPage.LaunchScreen, ShellPage.Launcher)) continue
             if ((page == ShellPage.Background || page == ShellPage.Diagnostics) && device == null) continue
             DshSettingsRow(page.title(strings), Modifier.testTag("settings-${page.name}"), onClick = { navigate(page) })
         }
@@ -136,7 +159,6 @@ internal fun DeviceSettingsPage(
     val saving by model.saving.collectAsState()
     val failed by model.saveFailed.collectAsState()
     val context = LocalContext.current
-    var search by remember { mutableStateOf("") }
     var license by remember { mutableStateOf<String?>(null) }
     var problem by remember { mutableStateOf(false) }
     val device = model.device
@@ -166,34 +188,6 @@ internal fun DeviceSettingsPage(
         if (license == null) back() else license = null
     }
     BackHandler(enabled = license != null, onBack = ::leave)
-    val matches = if (page != ShellPage.Search) emptyList() else {
-        val pages = remember(hasEngine, device, options.simple, model.launcherIcons) {
-            ShellPage.entries.filter { entry ->
-                entry != ShellPage.Search && entry != ShellPage.Settings && (hasEngine || entry != ShellPage.Engine) &&
-                    (!options.simple || entry != ShellPage.Forum) &&
-                    (model.launcherIcons != null || entry != ShellPage.Launcher) &&
-                    (device != null || (entry != ShellPage.Background && entry != ShellPage.Diagnostics &&
-                        entry != ShellPage.Account && entry.phone == null))
-            }
-        }
-        if (search.isBlank()) pages else {
-            val index = remember(pages, strings) {
-                NativeSettingsSearchIndex(pages.map { target ->
-                    val words = L10nLocale.entries.map { locale ->
-                        val labels = L10n.of(locale)
-                        NativeSettingsSearchIndex.Words(
-                            normalizeQuery(target.title(labels)), normalizeQuery(target.name),
-                            target.keywords(labels).split(',', '，', '、').mapNotNull { keyword ->
-                                keyword.trim().takeIf(String::isNotEmpty)?.let { NativeSettingsSearchIndex.Synonym(it) }
-                            },
-                        )
-                    }
-                    NativeSettingsSearchIndex.Entry(target.name, target.title(strings), words)
-                })
-            }
-            index.search(search).map { ShellPage.valueOf(it.id) }
-        }
-    }
     DshSettingsScaffold(
         title = license ?: page.title(strings), onNavigateBack = ::leave, backContentDescription = strings.commonBack,
         modifier = Modifier.testTag("page-${page.name}"),
@@ -203,30 +197,13 @@ internal fun DeviceSettingsPage(
                 color = MaterialTheme.colorScheme.error)
         }
         when (page) {
-            ShellPage.Search -> {
-                item {
-                    OutlinedTextField(search, { search = it.take(160) }, Modifier.fillMaxWidth().padding(16.dp).testTag("settings-query"),
-                        singleLine = true, label = { Text(strings.searchSettingsHint) })
-                }
-                if (search.isBlank()) items(options.recentSearches) { recent ->
-                    DshSettingsRow(recent, showChevron = false, onClick = { search = recent })
-                }
-                if (matches.isEmpty()) item { Text(strings.searchNoResults, Modifier.padding(16.dp)) }
-                items(matches, key = { it.name }) { result ->
-                    DshSettingsRow(result.title(strings), Modifier.testTag("result-${result.name}"), onClick = {
-                        val query = search
-                        if (query.isNotBlank()) model.change { rememberSearch(query) }
-                        navigate(result)
-                    })
-                }
-            }
             ShellPage.Interface -> item {
                 DshSettingsSection(title = strings.hubSettingsChat) {
                     DshSettingsSwitchRow(strings.slimTitle, options.simple,
                         { value -> model.change { simple(value) } }, subtitle = strings.slimStepMessage, enabled = !saving)
                     val value = options.chat
                     var size by remember(value.textScale) { mutableFloatStateOf(value.textScale * 16) }
-                    DshSettingsValueRow(strings.hubSettingsChatTextSize, size.roundToInt().toString())
+                    DshSettingsValueRow(strings.hubSettingsChatTextSize, chatSizeLabel(size / 16f))
                     Slider(size, { size = it }, Modifier.padding(horizontal = 20.dp).testTag("chat-text-size"),
                         enabled = !saving, valueRange = 8f..32f, steps = 23,
                         onValueChangeFinished = { val chosen = size.roundToInt(); model.change { textSize(chosen) } })
@@ -235,6 +212,7 @@ internal fun DeviceSettingsPage(
                     if (hasEngine) Toggle(strings.hubSettingsVisualReplies, SwitchKey.VisualReplies, options.visualReplies,
                         model, "${strings.hubSettingsVisualRepliesHint} · ${strings.hubSettingsRestartRequired}")
                 }
+                QuickPanelSettings(model.quickPanel, strings)
             }
             ShellPage.Notifications -> item {
                 val a = options.alerts
@@ -289,6 +267,8 @@ internal fun DeviceSettingsPage(
             }
             ShellPage.Privacy -> item {
                 DshSettingsSection(title = strings.shellUsagePrivacyTitle, footer = strings.shellUsagePrivacyBody) {
+                    DshSettingsRow(strings.remoteHostedMyLinks, Modifier.testTag("settings-SharedLinks"),
+                        onClick = { navigate(ShellPage.SharedLinks) })
                     DshSettingsRow(strings.accessPageTitle, onClick = { navigate(ShellPage.SystemAccess) })
                     DshSettingsRow(strings.pluginsNotifications, onClick = { navigate(ShellPage.Notifications) })
                 }
@@ -315,13 +295,30 @@ internal fun DeviceSettingsPage(
     }
 }
 
+internal val LocalSettingFocus = staticCompositionLocalOf<String?> { null }
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun Toggle(
     title: String, key: SwitchKey, value: Boolean, model: ShellModel, hint: String? = null, enabled: Boolean = true,
 ) {
     val busy by model.saving.collectAsState()
+    val target = LocalSettingFocus.current == key.name
+    val focus = if (target) {
+        val requester = remember { BringIntoViewRequester() }
+        var highlighted by remember { mutableStateOf(true) }
+        LaunchedEffect(requester) {
+            withFrameNanos { }
+            requester.bringIntoView()
+            kotlinx.coroutines.delay(1500)
+            highlighted = false
+        }
+        Modifier.bringIntoViewRequester(requester).then(
+            if (highlighted) Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)) else Modifier,
+        )
+    } else Modifier
     DshSettingsSwitchRow(title, value, { model.change { set(key, it) } },
-        Modifier.testTag("switch-${key.name}"), subtitle = hint, enabled = enabled && !busy)
+        focus.testTag("switch-${key.name}"), subtitle = hint, enabled = enabled && !busy)
 }
 
 @Composable

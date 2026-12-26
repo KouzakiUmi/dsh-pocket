@@ -24,6 +24,7 @@ import kotlinx.coroutines.launch
 @kotlinx.serialization.Serializable
 internal enum class ShellPage(val engineNamespace: String? = null, val phone: PhonePage? = null) {
     Settings, Appearance, Theme, Engine, Workspaces, Schedules, Plugins, Media, Channels, Providers, Remote, EngineSettings,
+    Agents, Language, ChatTextSize,
     WebSearch("web"), Subagent("subagent"), AgentLoop("agent-loop"), Shell("shell"),
     Permissions, Presets, Account, Phone(phone = PhonePage.Home), SystemActions(phone = PhonePage.System),
     Rules(phone = PhonePage.Rules), PhoneConfirm(phone = PhonePage.Confirmation),
@@ -61,6 +62,7 @@ internal enum class ShellPage(val engineNamespace: String? = null, val phone: Ph
                 "plugins", "plugin-inventory" -> Plugins
                 "media" -> Media
                 "agent-channels" -> Channels
+                "agents" -> Agents
                 "models" -> Providers
                 "remote" -> Remote
                 "engine-settings" -> EngineSettings

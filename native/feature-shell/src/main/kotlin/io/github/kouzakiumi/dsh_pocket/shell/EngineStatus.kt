@@ -30,6 +30,16 @@ data class EngineReport(
         else -> listOf(EngineAction.START, EngineAction.SAFE)
     }
 
+    internal fun statusLabel(strings: L10n): String = when (phase) {
+        "notInstalled" -> strings.phoneEngineNotInstalled
+        "installing" -> strings.phoneEngineInstalling
+        "installed" -> if (safe) strings.phoneEngineStoppedSafe else strings.commonStopped
+        "starting" -> if (safe) strings.phoneEngineStartingSafe else strings.phoneEngineStarting
+        "running" -> if (safe) strings.phoneSafeMode else strings.shellCurrentlyRunning
+        "stopping" -> strings.commonStopping
+        else -> strings.phoneEngineError
+    }
+
     companion object {
         fun from(status: Map<String, Any?>): EngineReport = EngineReport(
             phase = status["phase"] as? String ?: error("Missing runtime phase"),
@@ -185,16 +195,7 @@ internal fun EngineStatus(
         val current = report ?: return@DshSettingsScaffold
         item {
             DshSettingsSection(title = strings.phoneEngineRuntime) {
-                val state = when (current.phase) {
-                    "notInstalled" -> strings.phoneEngineNotInstalled
-                    "installing" -> strings.phoneEngineInstalling
-                    "installed" -> if (current.safe) strings.phoneEngineStoppedSafe else strings.commonStopped
-                    "starting" -> if (current.safe) strings.phoneEngineStartingSafe else strings.phoneEngineStarting
-                    "running" -> if (current.safe) strings.phoneSafeMode else strings.shellCurrentlyRunning
-                    "stopping" -> strings.commonStopping
-                    else -> strings.phoneEngineError
-                }
-                DshSettingsValueRow(strings.webEngineStatus, state, Modifier.testTag("engine-phase"))
+                DshSettingsValueRow(strings.webEngineStatus, current.statusLabel(strings), Modifier.testTag("engine-phase"))
                 current.abi?.let { DshSettingsValueRow(strings.phoneEngineArchitecture, it) }
                 current.installed?.let { DshSettingsValueRow(strings.hubPluginInstalledVersion, it) }
                 current.bundled?.let { DshSettingsValueRow(strings.commonVersion, it) }

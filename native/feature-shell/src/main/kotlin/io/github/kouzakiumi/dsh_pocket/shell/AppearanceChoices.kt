@@ -21,7 +21,6 @@ import androidx.compose.ui.platform.testTag
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.*
-import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -47,17 +46,24 @@ internal fun shellAccent(context: Context, snapshot: AppearanceSnapshot, pack: T
     return DshAccent.preset(snapshot.accentPresetId)
 }
 
+internal fun AppLanguagePreference.displayName(strings: L10n): String = when (this) {
+    AppLanguagePreference.SYSTEM -> strings.localeSystem
+    AppLanguagePreference.ZH -> strings.localeZh
+    AppLanguagePreference.EN -> strings.localeEn
+    AppLanguagePreference.JA -> strings.localeJa
+    AppLanguagePreference.RU -> strings.localeRu
+    AppLanguagePreference.ES -> strings.localeEs
+    AppLanguagePreference.KO -> strings.localeKo
+}
+
 @Composable
-internal fun AppearanceChoices(model: ShellModel, snapshot: AppearanceSnapshot, pack: ThemePack?, strings: L10n) {
+internal fun AppearanceChoices(
+    model: ShellModel, snapshot: AppearanceSnapshot, pack: ThemePack?, strings: L10n, showLanguage: Boolean = true,
+) {
     val saving by model.saving.collectAsState()
     val failed by model.saveFailed.collectAsState()
-    ChoiceRow("language", strings.engineLanguageTitle, strings, snapshot.language,
-        AppLanguagePreference.entries, saving, {
-            if (it == AppLanguagePreference.SYSTEM) strings.commonFollowSystem else {
-                val locale = Locale.forLanguageTag(it.wireValue)
-                locale.getDisplayLanguage(locale)
-            }
-        }) { model.save { setLanguage(it) } }
+    if (showLanguage) ChoiceRow("language", strings.engineLanguageTitle, strings, snapshot.language,
+        AppLanguagePreference.entries, saving, { it.displayName(strings) }) { model.save { setLanguage(it) } }
     val installed by produceState<List<ThemePack>>(emptyList(), model, pack?.id) {
         value = withContext(Dispatchers.IO) { model.installedThemes() }
     }

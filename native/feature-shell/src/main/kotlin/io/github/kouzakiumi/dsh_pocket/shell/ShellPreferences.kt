@@ -107,8 +107,10 @@ internal class ShellPreferences(private val store: PrefsStore, private val devic
         return store.putBoolean(key.pref, value) && store.boolean(key.pref) == value
     }
 
-    fun textSize(points: Int): Boolean {
-        require(points in 8..32)
+    fun textSize(points: Int): Boolean = textSize(points.toDouble())
+
+    fun textSize(points: Double): Boolean {
+        require(points in 8.0..32.0)
         val ratio = points / 16.0
         return store.putDouble(SCALE, ratio) && store.double(SCALE) == ratio
     }

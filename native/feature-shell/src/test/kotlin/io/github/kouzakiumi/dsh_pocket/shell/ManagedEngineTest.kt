@@ -36,6 +36,25 @@ class ManagedEngineTest {
     private val app get() = RuntimeEnvironment.getApplication()
     private val url = "http://127.0.0.1:2323"
 
+    @Test fun settingsEditorsPreserveFlutterTextScaleAndRecentSearchStorage() {
+        val store = FlutterSharedPrefsStore(app)
+        assertTrue(store.putDouble("chat_text_scale", 17.5 / 16))
+        assertTrue(store.putStringList("settings_search.recent", listOf("phone", "voice", "dark", "ssh", "size")))
+        val prefs = ShellPreferences(store, null)
+        assertEquals("17.5", chatSizeLabel(prefs.read().chat.textScale))
+        assertTrue(prefs.textSize(checkNotNull(parseChatSize(" 18.25 "))))
+        assertEquals(18.25 / 16, checkNotNull(store.double("chat_text_scale")), 0.0)
+        assertEquals("18.25", chatSizeLabel(prefs.read().chat.textScale))
+        for (text in listOf("7.9", "32.0001", "1e1", "NaN", "8.", "", "8px")) assertNull(text, parseChatSize(text))
+        assertEquals(8.0, checkNotNull(parseChatSize("8")), 0.0)
+        assertEquals(32.0, checkNotNull(parseChatSize("32.0")), 0.0)
+        assertTrue(prefs.textSize(16))
+        assertEquals("16", chatSizeLabel(prefs.read().chat.textScale))
+        assertTrue(prefs.rememberSearch(" voice "))
+        assertTrue(prefs.rememberSearch("language"))
+        assertEquals(listOf("language", "voice", "phone", "dark", "ssh"), prefs.read().recentSearches)
+    }
+
     @Test fun localThemeSelectionSurvivesUpgradeAndRejectsDuplicateImports() {
         val files = Files.createTempDirectory("themes").toFile()
         try {

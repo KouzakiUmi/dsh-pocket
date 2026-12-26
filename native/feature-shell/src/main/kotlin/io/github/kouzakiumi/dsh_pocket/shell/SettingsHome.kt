@@ -1,0 +1,231 @@
+package io.github.kouzakiumi.dsh_pocket.shell
+
+import android.app.NotificationManager
+import android.os.PowerManager
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LifecycleStartEffect
+import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
+import io.github.kouzakiumi.dsh_pocket.core.design.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** The Android hub and search share a 56dp navigation bar. Only the body below it scrolls. */
+@Composable
+internal fun SettingsFrame(
+    title: String, strings: L10n, back: () -> Unit, tag: String,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Box(
+        Modifier.fillMaxSize().testTag(tag).background(MaterialTheme.colorScheme.surface)
+            .safeDrawingPadding().imePadding(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Column(Modifier.widthIn(max = DshSpace.readingWidth).fillMaxSize()) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 8.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = back) { ChatGlyph(0xe000, strings.commonBack) }
+                Text(title, Modifier.padding(horizontal = 4.dp, vertical = 6.dp).semantics { heading() },
+                    style = MaterialTheme.typography.titleLarge, fontSize = 20.sp)
+            }
+            content()
+        }
+    }
+}
+
+@Composable
+private fun engineOverview(host: EngineSettingsHost): EngineReport? {
+    var revision by remember(host) { mutableIntStateOf(0) }
+    LifecycleStartEffect(host) {
+        val unsubscribe = host.observe { revision++ }
+        revision++
+        onStopOrDispose { unsubscribe() }
+    }
+    val report by produceState<EngineReport?>(null, host, revision) {
+        value = withContext(Dispatchers.IO) { runCatching { host.read() }.getOrNull() }
+    }
+    return report
+}
+
+@Composable
+internal fun SettingsHome(
+    strings: L10n, model: ShellModel, config: ShellConfiguration, mode: String, engine: EngineSettingsHost,
+    remote: Boolean, navigate: (ShellPage) -> Unit, back: () -> Unit,
+) {
+    val context = LocalContext.current
+    val options = config.options
+    val availability = SettingsAvailability(true, model.device != null, model.launcherIcons != null, options.simple)
+    val report = engineOverview(engine)
+    val phase = report?.statusLabel(strings)
+    val update by model.updates.state.collectAsState()
+    val failed by model.saveFailed.collectAsState()
+    val saving by model.saving.collectAsState()
+    val version by produceState<String?>(null, context) {
+        value = withContext(Dispatchers.IO) {
+            @Suppress("DEPRECATION")
+            runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull()
+        }
+    }
+    var notifications by remember { mutableStateOf<Boolean?>(null) }
+    var battery by remember { mutableStateOf<Boolean?>(null) }
+    LifecycleResumeEffect(context) {
+        notifications = context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled()
+        battery = context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName)
+        onPauseOrDispose {}
+    }
+    val hostName = if (remote) strings.commonRemoteHost else strings.commonThisPhone
+    fun detail(page: ShellPage): String? = when (page) {
+        ShellPage.Appearance -> listOfNotNull(config.pack?.displayName(strings.locale.tag), mode).joinToString(" · ")
+        ShellPage.ChatTextSize -> chatSizeLabel(options.chat.textScale)
+        ShellPage.Language -> config.appearance.language.displayName(strings)
+        ShellPage.Interface -> if (options.simple) strings.slimInterfaceValue(strings.stateUiNative) else strings.stateUiNative
+        ShellPage.Notifications -> when {
+            !options.alerts.enabled -> strings.pluginsTurnedOff
+            notifications == false -> strings.pluginsNotificationsBlocked
+            else -> strings.pluginsTurnedOn
+        }
+        ShellPage.Performance -> when (options.performance) {
+            PerformanceMode.Auto -> strings.performanceAuto
+            PerformanceMode.Light -> strings.performanceLight
+            PerformanceMode.Full -> strings.performanceFull
+        }
+        ShellPage.Background -> battery?.let { if (it) strings.hubValueAllowed else strings.hubValueNeedsSetup }
+        ShellPage.Engine -> phase
+        ShellPage.EngineSettings -> hostName
+        ShellPage.About -> if (update.offer != null) strings.hubAboutNewVersion else version
+        else -> null
+    }
+
+    SettingsFrame(strings.commonSettings, strings, back, "settings-home") {
+        LazyColumn(
+            Modifier.fillMaxWidth(), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            item(key = "search") {
+                Surface(
+                    onClick = { navigate(ShellPage.Search) },
+                    modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth().testTag("settings-search"),
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Row(
+                        Modifier.heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val muted = MaterialTheme.colorScheme.onSurfaceVariant
+                        ChatGlyph(0xe03a, size = 20, color = muted)
+                        Text(strings.searchSettingsHint, fontSize = 15.sp, color = muted)
+                    }
+                }
+            }
+            item(key = "overview") {
+                DshSettingsSection {
+                    val account = if (remote || !availability.device) ShellPage.Remote else ShellPage.Account
+                    DshSettingsRow(
+                        if (account == ShellPage.Remote) strings.commonRemoteHost else strings.hubSettingsAccount,
+                        Modifier.testTag("settings-overview").heightIn(min = 72.dp),
+                        leading = {
+                            DshSettingsIconBadge(tintIndex = 0) {
+                                ChatGlyph(if (account == ShellPage.Remote) 0xe07b else 0xe0b9, color = LocalContentColor.current)
+                            }
+                        },
+                        onClick = { navigate(account) },
+                    )
+                    DshSettingsDivider(indented = true)
+                    HomeRow(ShellPage.Engine, strings, 0xe077, SettingsGroup.Hosts.hue,
+                        listOfNotNull(phase, report?.installed).joinToString(" · "),
+                        tag = "open-engine", navigate = navigate)
+                }
+            }
+            if (failed) item { Text(strings.commonSaveFailedRetry, Modifier.padding(horizontal = 16.dp),
+                color = MaterialTheme.colorScheme.error) }
+            for (group in SettingsGroup.entries) {
+                val links = availability.visibleLinks(group)
+                if (links.isEmpty()) continue
+                item(key = group.name) {
+                    DshSettingsSection(title = group.title(strings), modifier = Modifier.testTag("settings-group-${group.name}")) {
+                        links.forEachIndexed { index, (page, icon) ->
+                            if (index > 0) DshSettingsDivider(indented = true)
+                            HomeRow(
+                                page, strings, icon, group.hue, detail(page),
+                                enabled = !saving || (page != ShellPage.Language && page != ShellPage.ChatTextSize),
+                                warning = (page == ShellPage.Background && battery == false) ||
+                                    (page == ShellPage.Notifications && options.alerts.enabled && notifications == false),
+                                navigate = navigate,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeRow(
+    page: ShellPage, strings: L10n, icon: Int, hue: Int, detail: String?,
+    enabled: Boolean = true, warning: Boolean = false, tag: String = "settings-${page.name}",
+    navigate: (ShellPage) -> Unit,
+) {
+    val below = LocalDensity.current.fontScale > 1.2f
+    val tint = if (page == ShellPage.Appearance) MaterialTheme.colorScheme.primary else DshThemeTokens.colors.onIdentity[hue]
+    DshSettingsRow(
+        title = page.title(strings), modifier = Modifier.testTag(tag), enabled = enabled,
+        leading = { DshSettingsIconBadge(tintIndex = hue) { ChatGlyph(icon, size = 20, color = tint) } },
+        subtitle = detail?.takeIf { below },
+        trailing = if (below || detail.isNullOrBlank()) null else ({
+            Text(detail, Modifier.widthIn(max = 120.dp), style = MaterialTheme.typography.bodyMedium,
+                color = if (warning) DshThemeTokens.colors.warning else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }),
+        showChevron = true, onClick = { navigate(page) },
+    )
+}
+
+@Composable
+internal fun SettingsAppearance(
+    strings: L10n, model: ShellModel, config: ShellConfiguration, mode: String,
+    navigate: (ShellPage) -> Unit, back: () -> Unit,
+) {
+    DshSettingsScaffold(
+        title = strings.pluginsTheme, modifier = Modifier.testTag("page-Appearance"),
+        onNavigateBack = back, backContentDescription = strings.commonBack,
+    ) {
+        item {
+            DshSettingsSection {
+                DshSettingsValueRow(strings.hubThemeLightDark, mode, Modifier.testTag("theme-mode"),
+                    onClick = { navigate(ShellPage.Theme) })
+                AppearanceChoices(model, config.appearance, config.pack, strings, showLanguage = false)
+            }
+        }
+        item {
+            DshSettingsSection {
+                DshSettingsRow(strings.wallpaperTitle, onClick = { navigate(ShellPage.Wallpaper) })
+                DshSettingsRow(strings.launchScreenTitle, onClick = { navigate(ShellPage.LaunchScreen) })
+                if (model.launcherIcons != null) DshSettingsRow(strings.pluginsAppIcon,
+                    onClick = { navigate(ShellPage.Launcher) })
+            }
+        }
+    }
+}
