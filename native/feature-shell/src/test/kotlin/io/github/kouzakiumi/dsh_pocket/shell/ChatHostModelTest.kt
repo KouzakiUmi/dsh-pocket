@@ -377,6 +377,13 @@ class ChatHostModelTest {
                 alerts.stop()
                 assertTrue(adapter.onForegroundChanged(false).isEmpty())
                 assertTrue(effects.tryReceive().isFailure)
+                // Locking the screen again restores a still-live request without ringing again.
+                alerts.watch(this, chat) { attempts.manualRequests(chat.id, chat.grant, chat.hostKey, it) }
+                val restoredPost = next() as ShellNotificationEffect.PostSystem
+                assertEquals(approval.key, restoredPost.key)
+                assertTrue(restoredPost.plan.onlyAlertOnce)
+                alerts.stop()
+                assertEquals(approval.key, (next() as ShellNotificationEffect.CancelSystem).key)
             } finally {
                 alerts.stop()
                 chat.close()

@@ -23,7 +23,9 @@ internal class ShellRequestAlerts(
 
     private var observer: Job? = null
     private var posted = emptyMap<String, PendingHostRequest>()
-    private var group: String? = null
+    private var target: ShellSessionTarget? = null
+    // Remember only identifiers across screen unlocks. Never retain an old ticket on resume.
+    private val seen = linkedSetOf<String>()
     private var token = 0L
 
     fun watch(
@@ -33,25 +35,25 @@ internal class ShellRequestAlerts(
     ) {
         stop()
         val target = ShellSessionTarget(chat.hostKey, chat.id)
-        group = target.group
-        val seen = linkedSetOf<String>()
+        if (target != this.target) seen.clear()
+        this.target = target
         observer = scope.launch {
             // Retire the old pending collector at every registration change, including reconnects.
             chat.session.state.map { it.actions }.distinctUntilChanged().collectLatest { actions ->
                 if (actions == null) {
-                    replace(target, emptyList(), seen)
+                    replace(target, emptyList())
                 } else {
                     actions.pending.collect { tickets ->
                         if (!chat.owns(actions) || tickets !== actions.pending.value) return@collect
                         val pending = manual(tickets).filter { it.sessionId == chat.id && it !in chat.replying }
-                        replace(target, pending, seen)
+                        replace(target, pending)
                     }
                 }
             }
         }
     }
 
-    private fun replace(target: ShellSessionTarget, tickets: List<PendingHostRequest>, seen: MutableSet<String>) {
+    private fun replace(target: ShellSessionTarget, tickets: List<PendingHostRequest>) {
         val current = tickets.associateBy { it.eventId }
         val effects = buildList {
             for ((id, ticket) in posted) {
@@ -81,10 +83,6 @@ internal class ShellRequestAlerts(
     fun stop() {
         observer?.cancel()
         observer = null
-        val previous = group ?: return
-        group = null
-        val effects = posted.keys.flatMap { adapter.onWithdraw(previous, it) }
-        posted = emptyMap()
-        if (effects.isNotEmpty()) publish(effects)
+        target?.let { replace(it, emptyList()) }
     }
 }
