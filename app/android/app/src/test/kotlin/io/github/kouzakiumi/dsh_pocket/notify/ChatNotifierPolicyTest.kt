@@ -1,6 +1,11 @@
 package io.github.kouzakiumi.dsh_pocket.notify
 
 import android.app.Notification
+import io.github.kouzakiumi.dsh_pocket.core.platform.notifications.FinishActionMode
+import io.github.kouzakiumi.dsh_pocket.core.platform.notifications.computeAlertDelivery
+import io.github.kouzakiumi.dsh_pocket.core.platform.notifications.decideFinishAction
+import io.github.kouzakiumi.dsh_pocket.core.platform.notifications.selectSummaryInboxLines
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -185,5 +190,19 @@ class ChatNotifierPolicyTest {
 
         // Failed on another surface -> keep shade notification intact so user can retry.
         assertEquals(FinishActionMode.IGNORE, decideFinishAction(hasOwnDecision = false, result = "failed"))
+    }
+
+    @Test fun productionNotifierUsesTheSharedPolicyAndNeverBypassesDoNotDisturb() {
+        val source = File("src/main/kotlin/io/github/kouzakiumi/dsh_pocket/notify/ChatNotifier.kt").readText()
+        for (call in listOf(
+            "computeAlertDelivery(", "alertContent(", "selectSummaryInboxLines(", "isActionProcessing(",
+            "decideActionTap(", "keepsOnWithdraw(", "decideFinishAction(", "actionStatusFor(", "selectReveals(",
+        )) {
+            assertTrue(call, source.contains(call))
+            assertFalse(call, source.contains("fun $call"))
+        }
+        for (bypass in listOf("setBypassDnd", "setFullScreenIntent", "CATEGORY_ALARM", "CATEGORY_CALL")) {
+            assertFalse(bypass, source.contains(bypass))
+        }
     }
 }
