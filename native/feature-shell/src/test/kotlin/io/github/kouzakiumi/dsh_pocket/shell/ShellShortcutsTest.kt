@@ -1,0 +1,113 @@
+package io.github.kouzakiumi.dsh_pocket.shell
+
+import android.app.Application
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.ShortcutManager
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonNewChat
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+class ShellShortcutTestApplication : Application(), StandaloneChatHost
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33], application = ShellShortcutTestApplication::class)
+class ShellShortcutsTest {
+    private val app = RuntimeEnvironment.getApplication()
+    private val strings = L10n.forTag("en")
+    private val launcher = ComponentName(app, NativeMainActivity::class.java)
+    private val privateEntry = ComponentName(app, ShellShortcutActivity::class.java)
+
+    @Test fun theLauncherOnlyPublishesPrivateIntentsAndColdStartKeepsRecentsUntilExplicitLogout() = runBlocking {
+        val manager = checkNotNull(app.getSystemService(ShortcutManager::class.java))
+        val first = ShellRecent("local.local", "chat", "One")
+        assertTrue(ShellShortcuts.publish(app, strings, listOf(first, first.copy(host = "remote.office"))))
+        val initial = manager.dynamicShortcuts.sortedBy { it.rank }
+        assertEquals(4, initial.size)
+        assertNotEquals(initial[2].id, initial[3].id)
+        assertEquals(
+            listOf(
+                ShellShortcut.NewChat, ShellShortcut.Voice, ShellShortcut.Recent(first.host, first.sessionId),
+                ShellShortcut.Recent("remote.office", first.sessionId),
+            ),
+            initial.map { info ->
+                assertEquals(launcher, info.activity)
+                val launch = checkNotNull(info.intent)
+                assertEquals(privateEntry, launch.component)
+                assertNull(ShellShortcuts.take(launch))
+                ShellShortcuts.take(checkNotNull(ShellShortcuts.handoff(app, launch)))
+            },
+        )
+        val updated = L10n.forTag("ja")
+        assertTrue(ShellShortcuts.prepare(app, updated))
+        assertEquals(initial.map { it.id }.toSet(), manager.dynamicShortcuts.map { it.id }.toSet())
+        assertEquals(updated.commonNewChat, manager.dynamicShortcuts.single { it.rank == 0 }.shortLabel)
+        assertTrue(ShellShortcuts.publish(app, updated, emptyList()))
+        assertEquals(initial.take(2).map { it.id }.toSet(), manager.dynamicShortcuts.map { it.id }.toSet())
+    }
+
+    @Test
+    @Config(application = Application::class)
+    fun aPreviewCannotReplaceTheProductionApplicationsShortcuts() = runBlocking {
+        assertFalse(ShellShortcuts.prepare(app, strings))
+        assertFalse(ShellShortcuts.publish(app, strings, emptyList()))
+    }
+
+    @Test fun externalActionsMissingKeysAndHistoryCannotCreateOrReplayARequest() {
+        val route = ShellShortcuts.entry(app, ShellShortcut.Voice)
+        assertNull(ShellShortcuts.handoff(app, Intent(route).setComponent(launcher)))
+        assertNull(ShellShortcuts.handoff(app, Intent(route).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)))
+        assertNull(ShellShortcuts.handoff(app, ShellShortcuts.entry(app, ShellShortcut.Recent("", "chat"))))
+        val forward = checkNotNull(ShellShortcuts.handoff(app, route))
+        val key = checkNotNull(forward.extras).keySet().single()
+        assertNull(ShellShortcuts.take(Intent(forward).putExtra(key, "made-up-ticket")))
+        assertNull(ShellShortcuts.take(Intent(forward).putExtra(key, 123)))
+        val copy = Intent(forward)
+        assertNull(ShellShortcuts.take(forward.addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)))
+        assertNull(ShellShortcuts.take(copy))
+    }
+
+    @Test fun aForwardContainsOnlyTheTokenAndCallerFieldsCannotChangeItsDestination() {
+        val target = ShellShortcut.Recent("remote.office", "session-1")
+        val launch = ShellShortcuts.entry(app, target)
+        val forward = checkNotNull(ShellShortcuts.handoff(app, launch))
+        assertEquals(launcher, forward.component)
+        assertEquals(1, checkNotNull(forward.extras).size())
+        val replay = Intent(forward)
+        forward.putExtras(checkNotNull(ShellShortcuts.entry(app, ShellShortcut.Recent("fake", "session-2")).extras))
+        assertEquals(target, ShellShortcuts.take(forward))
+        assertNull(ShellShortcuts.take(replay))
+        assertNull(ShellShortcuts.take(launch.setComponent(launcher)))
+    }
+
+    @Test
+    @Config(sdk = [27])
+    fun quickSettingsUnlocksAndForwardsOnlyNewChatThroughThePrivateActivityOnAndroidO() {
+        val controller = Robolectric.buildService(ShellShortcutTileService::class.java).create()
+        val service = controller.get()
+        shadowOf(service).setLocked(true)
+        service.onClick()
+        assertFalse(service.isLocked)
+        val launch = checkNotNull(shadowOf(app).nextStartedActivity)
+        assertEquals(privateEntry, launch.component)
+        val entry = Robolectric.buildActivity(ShellShortcutActivity::class.java, launch).create()
+        assertTrue(entry.get().isFinishing)
+        val forward = checkNotNull(shadowOf(app).nextStartedActivity)
+        assertEquals(launcher, forward.component)
+        assertEquals(ShellShortcut.NewChat, ShellShortcuts.take(forward))
+        entry.destroy()
+        controller.destroy()
+    }
+}
