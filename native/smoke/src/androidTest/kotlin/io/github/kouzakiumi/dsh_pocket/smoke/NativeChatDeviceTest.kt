@@ -547,6 +547,7 @@ class NativeChatDeviceTest {
     @Test fun attachmentTrayOffersFilesAndImagesWithoutSendingOrChangingSession() = withMainChat(1) {
         node("composer-plus").performClick()
         node("chat-pick-images").assertIsEnabled()
+        node("chat-take-photo").assertIsEnabled()
         node("chat-pick-files").assertIsEnabled()
         node("chat-picker-close").performClick()
         compose.waitUntil(10_000) { gone("chat-add-attachment") }

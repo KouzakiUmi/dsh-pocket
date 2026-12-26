@@ -52,6 +52,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.chat.ChatAttachmentSheet
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposer
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerLabels
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerStatus
@@ -405,6 +406,9 @@ private fun ChatPage(chat: AgentChat, strings: L10n, actions: AgentScreenActions
         }
         AgentControlsBar(chat, strings, actions.controls)
         val takesImages = chat.capabilities.imageLimits != null
+        var picking by remember(takesImages) { mutableStateOf(false) }
+        if (picking) ChatAttachmentSheet(strings, images, includeFiles = false, onDismiss = { picking = false },
+            current = { picking && takesImages && !chat.sending && !chat.configuring })
         ChatComposer(
             draft = draft,
             labels = remember(strings) { ChatComposerLabels.from(strings) },
@@ -425,7 +429,7 @@ private fun ChatPage(chat: AgentChat, strings: L10n, actions: AgentScreenActions
             ),
             attachments = images.attachments,
             onRemoveAttachment = images::remove,
-            onPlus = if (takesImages) images::pick else null,
+            onPlus = if (takesImages) ({ picking = true }) else null,
             onReceiveImages = if (takesImages) images::receive else null,
         )
     }

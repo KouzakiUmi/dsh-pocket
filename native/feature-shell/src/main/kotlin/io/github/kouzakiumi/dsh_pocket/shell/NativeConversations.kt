@@ -474,10 +474,14 @@ private fun HostDestinations(
         composable<AgentSettingsPage> { AgentSettings(agentHost, strings, back, availability = availability) }
         composable<WorkspaceBrowserPage> {
             val selected = model.selection
-            if (selected != null) WorkspaceBrowser(carrier, selected.id, strings, back, renderMarkdown = { text ->
-                ChatMarkdown(text, onLink = chatLinkHandler(model, selected, inbox, strings),
-                    labels = ChatMarkdownLabels.fromL10n(strings))
-            })
+            if (selected != null) WorkspaceBrowser(
+                carrier, selected.id, strings, back,
+                sessionFiles = { chatWorkspaceFiles(selected.session.state.value) },
+                renderMarkdown = { text ->
+                    ChatMarkdown(text, onLink = chatLinkHandler(model, selected, inbox, strings),
+                        labels = ChatMarkdownLabels.fromL10n(strings))
+                },
+            )
             else LaunchedEffect(Unit) { back() }
         }
         composable<RoomsRoute> { source ->
@@ -1032,21 +1036,8 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         ComposerVoiceState.valueOf(voice.phase.name), voice::start, voice::release, voice::stop, voice::cancel,
     )
     var picking by remember(chat) { mutableStateOf(false) }
-    if (picking) {
-        DshBottomSheet(onDismissRequest = { picking = false }, modifier = Modifier.testTag("chat-add-attachment")) {
-            fun pick(action: () -> Unit) {
-                if (!picking || model.selection !== chat) return
-                picking = false
-                action()
-            }
-            DshSettingsRow(title = strings.chatGallery, modifier = Modifier.testTag("chat-pick-images"),
-                showChevron = false, onClick = { pick(images::pick) })
-            DshSettingsRow(title = strings.chatFile, modifier = Modifier.testTag("chat-pick-files"),
-                showChevron = false, onClick = { pick(images::pickFiles) })
-            DshSettingsRow(title = strings.commonCancel, modifier = Modifier.testTag("chat-picker-close"),
-                showChevron = false, onClick = { picking = false })
-        }
-    }
+    if (picking) ChatAttachmentSheet(strings, images, includeFiles = true, onDismiss = { picking = false },
+        current = { picking && model.selection === chat && !chat.busy })
     var chooseModel by remember(actions) { mutableStateOf(false) }
     var confirmGrant by remember(actions) { mutableStateOf(false) }
     var currentModel by remember(chat, model.modelRevision) { mutableStateOf<String?>(null) }
