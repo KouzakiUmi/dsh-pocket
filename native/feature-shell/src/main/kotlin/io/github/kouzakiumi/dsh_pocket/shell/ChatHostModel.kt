@@ -328,7 +328,19 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         if (visible == started) return
         visible = started
         val chat = selection
-        chat?.foreground(started, keepSession)
+        val run = host?.run?.takeIf { it.current() }
+        chat?.foreground(started, keepSession, run)
+        if (started && chat != null && run != null) {
+            chat.transportNotice.checking?.let { window ->
+                viewModelScope.launch {
+                    val blockedAt = withContext(Dispatchers.IO) { run.networkBlockedAt() }
+                    if (current(chat) && host?.run === run && run.current()) {
+                        val ready = chat.session.state.value.phase == NativeChatFrame.Phase.READY
+                        chat.transportNotice.checked(window, blockedAt.takeIf { ready })
+                    }
+                }
+            }
+        }
         emitNotifications(notifications.onForegroundChanged(started))
         if (!started && keepSession && chat != null) {
             // A refused or redelivered decision stays manual even if this session has a grant.
@@ -1115,14 +1127,15 @@ internal class Conversation private constructor(
 
     fun owns(actions: SessionActions): Boolean = active && currentRun() && session.state.value.actions === actions
 
-    fun foreground(visible: Boolean, keepSession: Boolean = false) {
+    fun foreground(visible: Boolean, keepSession: Boolean = false, run: ManagedEngineRun? = null) {
         if (!visible) saveDraft()
         val frame = session.state.value
         val now = System.currentTimeMillis()
+        val ready = frame.phase == NativeChatFrame.Phase.READY
         if (visible) {
-            transportNotice.resume(frame.takeIf { it.phase == NativeChatFrame.Phase.READY }?.transportRetry, now)
+            transportNotice.resume(frame.transportRetry.takeIf { ready }, now, run.takeIf { ready })
         } else {
-            transportNotice.hide(keepSession, frame.transportRetry, now)
+            transportNotice.hide(keepSession, frame.transportRetry, now, run.takeIf { ready })
         }
         session.foreground(visible || keepSession)
         if (!visible && !keepSession) {

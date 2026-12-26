@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket
 
+import android.os.PowerManager
 import io.github.kouzakiumi.dsh_pocket.runtime.LaunchStart
 import io.github.kouzakiumi.dsh_pocket.runtime.RuntimeController
 import io.github.kouzakiumi.dsh_pocket.shell.EngineAction
@@ -17,7 +18,16 @@ internal class PocketEngineSettings(context: android.content.Context) : ManagedE
         val controller = runtime
         controller.awaitInitialProbe()
         return controller.withRunningEngine { url, token, current ->
-            ManagedEngineRun(url, token, controller.statusSnapshot()["mode"] != "normal", current)
+            val status = controller.statusSnapshot()
+            val runId = (status["networkRunId"] as? Int)?.takeIf { it > 0 }
+            ManagedEngineRun(url, token, status["mode"] != "normal", readNetworkBlock = {
+                val exempt = applicationContext.getSystemService(PowerManager::class.java)
+                    ?.isIgnoringBatteryOptimizations(applicationContext.packageName)
+                if (runId == null || exempt != false) null else {
+                    val live = controller.statusSnapshot()
+                    (live["networkBlockedAt"] as? Long)?.takeIf { live["networkRunId"] == runId }
+                }
+            }, ownsProcess = current)
         }
     }
 

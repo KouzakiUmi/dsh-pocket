@@ -31,6 +31,33 @@ class NativeShellBackgroundTest {
         assertSame(retry, notice.pending)
     }
 
+    @Test fun networkRestrictionRequiresTheSameRunAndCurrentKeptWindow() {
+        val notice = BackgroundTransportNotice()
+        fun engine() = ManagedEngineRun("http://127.0.0.1:2323", "fixture") { true }
+        val local = engine()
+        val retry = NativeTransportRetry(1, 101)
+        notice.hide(true, null, 100, local)
+        notice.resume(retry, 110, engine()) // Even a reused endpoint belongs to a new process.
+        assertNull(notice.checking)
+        assertSame(retry, notice.pending)
+        notice.hide(true, null, 100, local)
+        notice.resume(retry, 110, local)
+        val first = checkNotNull(notice.checking)
+        notice.hide(true, null, 100, local)
+        notice.resume(retry, 110, local)
+        notice.checked(first, 101)
+        notice.checked(checkNotNull(notice.checking), 99)
+        assertNull(notice.restrictedAt)
+        assertSame(retry, notice.pending)
+        notice.hide(true, null, 200, local)
+        notice.resume(null, 210, local)
+        notice.checked(checkNotNull(notice.checking), 204)
+        assertEquals(204L, notice.restrictedAt)
+        notice.presented(204L)
+        notice.dismiss(204L)
+        assertNull(notice.restrictedAt)
+    }
+
     @Test fun retriesHiddenByServiceFailuresDoNotConsumeTheDisplayLimit() {
         val notice = BackgroundTransportNotice()
         val first = NativeTransportRetry(1, 100)

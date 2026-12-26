@@ -7,7 +7,7 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeTransportRetry
 
 /**
  * Owned by one selected conversation. A loopback login does not establish that the
- * engine runs under this app's UID. Report the retry without inferring an Android block.
+ * engine runs under this app's UID. Only a kept, managed chat may check system evidence.
  */
 internal class BackgroundTransportNotice {
     private companion object {
@@ -19,21 +19,53 @@ internal class BackgroundTransportNotice {
     private var through = -1
     private var shown = 0
     private var lastShownSeq = -1
+    private var lastShownBlock = 0L
+    private var runAtHide: ManagedEngineRun? = null
+    var checking by mutableStateOf<LongRange?>(null)
+        private set
+    var restrictedAt by mutableStateOf<Long?>(null)
+        private set
     var pending by mutableStateOf<NativeTransportRetry?>(null)
         private set
 
-    fun hide(keepSession: Boolean, latest: NativeTransportRetry?, now: Long) {
+    fun hide(keepSession: Boolean, latest: NativeTransportRetry?, now: Long, run: ManagedEngineRun? = null) {
         pending = null
+        checking = null
+        restrictedAt = null
+        runAtHide = run.takeIf { keepSession }
         since = if (keepSession) now else null
         through = maxOf(lastShownSeq, latest?.seq ?: -1)
     }
 
-    fun resume(latest: NativeTransportRetry?, now: Long) {
+    fun resume(latest: NativeTransportRetry?, now: Long, run: ManagedEngineRun? = null) {
         val start = since ?: return
         since = null
+        val previous = runAtHide
+        runAtHide = null
+        if (shown >= MAX_SHOWS || start > now) return
+        if (run != null && previous === run) checking = start..now
         // Sequence also excludes retries already visible in the same millisecond as STOP.
-        if (latest == null || latest.seq <= through || latest.time !in start..now || shown >= MAX_SHOWS) return
+        if (latest == null || latest.seq <= through || latest.time !in start..now) return
         pending = latest
+    }
+
+    fun checked(window: LongRange, blockedAt: Long?) {
+        if (checking !== window) return
+        checking = null
+        if (blockedAt != null && blockedAt > lastShownBlock && blockedAt in window) {
+            restrictedAt = blockedAt
+            pending = null
+        }
+    }
+
+    fun presented(at: Long) {
+        if (restrictedAt != at || at <= lastShownBlock) return
+        lastShownBlock = at
+        shown++
+    }
+
+    fun dismiss(at: Long) {
+        if (restrictedAt == at) restrictedAt = null
     }
 
     // A service error can occupy the row for the entire foreground visit.
