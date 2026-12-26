@@ -109,6 +109,7 @@
   "shellSearchAfterConnecting": "接続後に検索できます",
   "shellChatsLoadFailed": "チャット一覧を読み込めませんでした",
   "shellBackgroundStartFailed": "バックグラウンドサービスを開始できませんでした。接続を保つにはアプリを開いたままにしてください。",
+  "shellBackgroundTransportRetry": "アプリがバックグラウンドにある間にネットワークエラーが発生し、モデルへのリクエストを自動で再試行しました。",
   "shellSearchHostChats": "「{name}」のチャットを検索",
   "shellSearchTitlesHint": "タイトルで検索（アーカイブ済みを含む）",
   "shellSearchContentHint": "タイトルと本文で検索（アーカイブ済みを含む）",

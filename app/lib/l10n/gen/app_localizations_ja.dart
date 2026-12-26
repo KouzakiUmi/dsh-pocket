@@ -24223,6 +24223,10 @@ class L10nJa extends L10n {
       'バックグラウンドサービスを開始できませんでした。接続を保つにはアプリを開いたままにしてください。';
 
   @override
+  String get shellBackgroundTransportRetry =>
+      'アプリがバックグラウンドにある間にネットワークエラーが発生し、モデルへのリクエストを自動で再試行しました。';
+
+  @override
   String shellSearchHostChats(String name) {
     return '「$name」のチャットを検索';
   }
