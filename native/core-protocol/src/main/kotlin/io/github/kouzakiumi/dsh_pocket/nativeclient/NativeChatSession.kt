@@ -23,11 +23,15 @@ class NativeChatFrame internal constructor(
     val transportRetry: NativeTransportRetry? = null,
     /** Human prompts in delivery order. Invalidated with the host registration. */
     val inbox: List<QueuedPrompt> = emptyList(),
+    /** Loaded file references survive the route pause that opens the workspace. */
+    val cwd: String? = null,
+    val presentedFiles: List<String> = emptyList(),
 ) {
     enum class Phase { LOADING, READY, RECONNECTING, SIGN_IN_REQUIRED, REFUSED, CHILD, PAUSED, CLOSED }
 
     internal fun unavailable(next: Phase) =
-        NativeChatFrame(session, title, items, false, oldestSeq, hasMore, null, next, turnEnd, transportRetry)
+        NativeChatFrame(session, title, items, false, oldestSeq, hasMore, null, next, turnEnd, transportRetry,
+            cwd = cwd, presentedFiles = presentedFiles)
 }
 
 /**

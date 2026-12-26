@@ -596,7 +596,8 @@ class SessionOwner(
             it.id.isNotBlank() && it.message.role == MessageRole.USER && it.message.source.isHuman
         } else emptyList()
         emit(NativeChatFrame(session, log.title, log.items, log.running, log.oldestSeq,
-            log.hasMoreHistory, actions, phase, turnEnd, turns?.transportRetry, inbox))
+            log.hasMoreHistory, actions, phase, turnEnd, turns?.transportRetry, inbox,
+            cwd = log.header?.cwd, presentedFiles = log.presentedFiles))
     }
 
     @Synchronized

@@ -1,6 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import io.github.kouzakiumi.dsh_pocket.core.protocol.validWorkspaceFilePath
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatFrame
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
 import org.json.JSONArray
@@ -95,11 +97,54 @@ data class ChatFileChange(
     val hunks: List<ChatFileHunk> = emptyList(),
 )
 
+/** Extract only declared files and successful structured tool changes on demand. */
+fun chatWorkspaceFiles(frame: NativeChatFrame): List<String> {
+    if (frame.phase != NativeChatFrame.Phase.READY && frame.phase != NativeChatFrame.Phase.PAUSED) return emptyList()
+    return chatWorkspaceFiles(frame.items, frame.cwd, frame.presentedFiles)
+}
+
+internal fun chatWorkspaceFiles(items: List<ChatItem>, cwd: String?, presented: List<String>): List<String> {
+    val root = cwd?.trimEnd('/')?.takeIf { it.startsWith('/') && validWorkspaceFilePath(it.drop(1)) }
+    fun relative(path: String): String? {
+        if (path.length > 4096) return null
+        val name = if (path.startsWith('/')) {
+            if (root == null || !path.startsWith("$root/")) return null
+            path.substring(root.length + 1)
+        } else path.removePrefix("./")
+        return name.takeIf { validWorkspaceFilePath(it) && ':' !in it.substringBefore('/') && !it.startsWith("~/") }
+    }
+
+    val latest = linkedMapOf<String, Boolean>()
+    val tools = items.asReversed().asSequence().filterIsInstance<ToolChatItem>()
+        .filter { it.status == ToolStatus.SUCCEEDED && (it.name == "present" || it.name in FILE_TOOLS) }
+    for (tool in tools.take(64)) {
+        if (latest.size >= 64) break
+        if (tool.name == "present") {
+            val files = tool.arguments.toJsonObjectOrNull()?.optJSONArray("files") ?: continue
+            for (index in 0 until minOf(files.length(), 64)) {
+                val path = files.optJSONObject(index)?.string("path") ?: continue
+                relative(path)?.let { latest.putIfAbsent(it, true) }
+            }
+        } else for (change in chatFileChanges(tool, includeDiff = false)) {
+            relative(change.path)?.let { latest.putIfAbsent(it, !change.deleted) }
+        }
+    }
+    return (presented.mapNotNull(::relative) + latest.keys).asSequence()
+        .filter { latest[it] != false }.distinct().take(64).toList()
+}
+
 /** One shared budget per tool result, including repeated edits of the same file. */
-fun chatFileChanges(tool: ToolChatItem): List<ChatFileChange> {
+fun chatFileChanges(tool: ToolChatItem): List<ChatFileChange> = chatFileChanges(tool, includeDiff = true)
+
+private fun chatFileChanges(tool: ToolChatItem, includeDiff: Boolean): List<ChatFileChange> {
     if (tool.status != ToolStatus.SUCCEEDED || tool.name !in FILE_TOOLS) return emptyList()
     val args = tool.arguments.toJsonObjectOrNull()
-    val argumentPath = args?.nonBlankString("file_path") ?: args?.nonBlankString("path")
+    val recorded = if (includeDiff) null else when (val meta = tool.meta) {
+        is JSONObject -> meta.nonBlankString("path")
+        is Map<*, *> -> meta["path"] as? String
+        else -> null
+    }
+    val argumentPath = recorded ?: args?.nonBlankString("file_path") ?: args?.nonBlankString("path")
     val patchFiles = if (tool.name == "apply_patch") {
         args?.string("input")?.let(::parsePatchFiles).orEmpty()
     } else emptyList()
@@ -118,6 +163,10 @@ fun chatFileChanges(tool: ToolChatItem): List<ChatFileChange> {
         val action = patchOperations[key]?.operation ?: operation
         val created = action == "create" || action == "Add File"
         val deleted = action == "delete" || action == "Delete File"
+        if (!includeDiff) {
+            grouped[key] = ChatFileChange(path, null, null, created, deleted)
+            return
+        }
         val old = before ?: if (created || action == "insert") "" else null
         val new = after ?: if (deleted) "" else null
         val known = old != null && new != null
@@ -155,6 +204,8 @@ fun chatFileChanges(tool: ToolChatItem): List<ChatFileChange> {
     }
     if (tool.name == "apply_patch") {
         for ((key, file) in patchOperations) if (key !in grouped) add(file.path, null, null)
+    } else if (grouped.isEmpty() && recorded != null && command != "view") {
+        add(recorded, null, null)
     } else if (grouped.isEmpty() && args != null && argumentPath != null && command != "view") {
         add(argumentPath, args.string("old_string") ?: args.string("old_str") ?: args.string("oldText"),
             args.string("new_string") ?: args.string("new_str") ?: args.string("newText")

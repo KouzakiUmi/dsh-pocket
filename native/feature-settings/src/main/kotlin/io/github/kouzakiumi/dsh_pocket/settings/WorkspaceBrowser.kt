@@ -38,8 +38,9 @@ fun WorkspaceBrowser(
     strings: L10n,
     onBack: () -> Unit,
     renderMarkdown: (@Composable (String) -> Unit)?,
+    sessionFiles: (() -> List<String>)? = null,
 ) {
-    BrowserForLogin(WorkspaceFileOwner(carrier, sessionId), strings, onBack, renderMarkdown)
+    BrowserForLogin(WorkspaceFileOwner(carrier, sessionId), strings, onBack, renderMarkdown, sessionFiles)
 }
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -49,6 +50,7 @@ private fun BrowserForLogin(
     strings: L10n,
     onBack: () -> Unit,
     renderMarkdown: (@Composable (String) -> Unit)?,
+    sessionFiles: (() -> List<String>)?,
 ) {
     key(owner) {
         val carrier = owner.carrier
@@ -95,6 +97,7 @@ private fun BrowserForLogin(
                 if (current()) state.refresh(request)
             }
         }
+        var showSessionFiles by remember(request) { mutableStateOf(false) }
         var menu by remember(request) { mutableStateOf<WorkspaceFileEntry?>(null) }
         var source by remember(target.path) { mutableStateOf(false) }
         var filter by remember(request) { mutableStateOf("") }
@@ -178,6 +181,12 @@ private fun BrowserForLogin(
                             focus.clearFocus()
                             state.folder(request, path)
                         }, copy = { actions.copy(stat?.absolutePath ?: target.path) })
+                    }
+                }
+                if (target.path.isEmpty() && target.query.isBlank() && sessionFiles != null) {
+                    item(key = "session-files", contentType = "action") {
+                        DshSettingsRow(strings.viewShareChatFile, enabled = !actions.busy,
+                            onClick = { if (current()) showSessionFiles = true })
                     }
                 }
                 if (target.path.isEmpty() && target.query.isBlank() && actions.pickUpload != null) {
@@ -288,6 +297,30 @@ private fun BrowserForLogin(
             }
         }
 
+        if (showSessionFiles && sessionFiles != null) {
+            val paths by produceState<List<String>?>(null) {
+                val files = withContext(Dispatchers.Default) { sessionFiles() }
+                if (current()) value = files
+            }
+            DshBottomSheet(onDismissRequest = { showSessionFiles = false }, title = strings.viewShareChatFile) {
+                val files = paths
+                when {
+                    files == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                    files.isEmpty() -> Text(strings.featuresArtifactsEmpty, Modifier.padding(16.dp))
+                    else -> LazyColumn {
+                        items(files) { path ->
+                            DshSettingsRow(path.substringAfterLast('/'), subtitle = path.substringBeforeLast('/', ""),
+                                onClick = {
+                                    if (showSessionFiles && current() && !actions.busy) {
+                                        showSessionFiles = false
+                                        openEntry(WorkspaceFileEntry(path, directory = false, bytes = null))
+                                    }
+                                })
+                        }
+                    }
+                }
+            }
+        }
         menu?.let { entry ->
             ModalBottomSheet(onDismissRequest = { menu = null }) {
                 SelectionContainer { Text(entry.path, Modifier.padding(horizontal = 16.dp)) }
