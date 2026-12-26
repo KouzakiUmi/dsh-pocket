@@ -272,6 +272,17 @@ internal class ShellNotificationAdapter(
     /** Terminal alerts already delivered (or buffered for the current turn), keyed by turn identity. */
     private val seenTurns = linkedSetOf<String>()
 
+    // The Activity can replace the observer while this login and its pending requests survive.
+    // Retain only scoped IDs, never tickets or request contents.
+    private val seenRequests = linkedSetOf<Identity>()
+    private var requestToken = 0L
+
+    fun requestDelivery(target: ShellSessionTarget, key: String): Pair<Long, Boolean> {
+        val first = seenRequests.add(Identity(target.group, key))
+        if (seenRequests.size > MAX_RECENT_IDS) seenRequests.remove(seenRequests.first())
+        return ++requestToken to first
+    }
+
     private var activeBanner: ShellAlert? = null
     private val bannerQueue = ArrayDeque<ShellAlert>()
     private val inactiveTerminal = ArrayList<BufferedTerminal>()
@@ -299,7 +310,7 @@ internal class ShellNotificationAdapter(
         prefs = next
         if (wasEnabled && !next.enabled) {
             // Re-enabling notifications is not a request for already delivered turns.
-            clearAllState(forgetTurns = false)
+            clearAllState(forgetHistory = false)
             return listOf(ShellNotificationEffect.CancelAll)
         }
         fun muted(alert: ShellAlert) = !next.allows(alert.kind)
@@ -765,19 +776,23 @@ internal class ShellNotificationAdapter(
         pendingAttention.keys.removeAll { !keep(it.group) }
         summaryLinesByGroup.keys.removeAll { !keep(it) }
         seenTurns.removeAll { entry -> !keep(entry.substringBefore('#')) }
+        seenRequests.removeAll { !keep(it.group) }
         if (activeBanner?.let { !keep(it.group) } == true) activeBanner = null
         bannerQueue.removeAll { !keep(it.group) }
         if (activeBanner == null) activeBanner = bannerQueue.removeFirstOrNull()
         inactiveTerminal.removeAll { !keep(it.alert.group) }
     }
 
-    private fun clearAllState(forgetTurns: Boolean = true) {
+    private fun clearAllState(forgetHistory: Boolean = true) {
         actions.clear()
         activeSystem.clear()
         deferredReveals.clear()
         pendingAttention.clear()
         summaryLinesByGroup.clear()
-        if (forgetTurns) seenTurns.clear()
+        if (forgetHistory) {
+            seenTurns.clear()
+            seenRequests.clear()
+        }
         activeBanner = null
         bannerQueue.clear()
         inactiveTerminal.clear()
@@ -785,7 +800,7 @@ internal class ShellNotificationAdapter(
 
     private fun rememberTurn(alert: ShellAlert) {
         terminalDedupKey(alert)?.let(seenTurns::add)
-        if (seenTurns.size > MAX_RECENT_TURNS) seenTurns.remove(seenTurns.first())
+        if (seenTurns.size > MAX_RECENT_IDS) seenTurns.remove(seenTurns.first())
     }
 
     private fun terminalDedupKey(alert: ShellAlert): String? = when {
@@ -795,7 +810,7 @@ internal class ShellNotificationAdapter(
     }
 
     companion object {
-        private const val MAX_RECENT_TURNS = 256
+        private const val MAX_RECENT_IDS = 256
         const val DEFAULT_ACCENT_COLOR = 0xFF3B82F6.toInt()
         const val DEFAULT_INACTIVE_BUFFER_TTL_MS = 10_000L
     }
