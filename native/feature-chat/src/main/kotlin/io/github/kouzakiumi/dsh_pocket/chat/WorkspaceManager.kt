@@ -91,6 +91,7 @@ fun WorkspaceManager(
     val scope = rememberCoroutineScope()
     val currentRows by rememberUpdatedState(workspaces)
     val currentPrefs by rememberUpdatedState(prefs)
+    val order = remember(workspaces) { workspaces.map { it.workspaceId } }
     val pin by rememberUpdatedState(onPinWorkspace)
     val assign by rememberUpdatedState(onGroupWorkspace)
     val available by rememberUpdatedState(enabled)
@@ -171,8 +172,16 @@ fun WorkspaceManager(
                 Text(strings.remoteWorkspaceEmpty, Modifier.padding(top = DshSpace.lg), style = MaterialTheme.typography.titleMedium)
                 Text(strings.remoteWorkspaceEmptyHint, style = MaterialTheme.typography.bodyMedium)
             }
-            itemsIndexed(workspaces, key = { _, row -> row.workspaceId }) { index, row ->
-                WorkspaceRow(row, strings, canEdit, index > 0, index < workspaces.lastIndex, ::begin)
+            // A LazyColumn may reuse a clickable semantics node for a different folder.
+            // A retained action must stay bound to its original row and ordering.
+            itemsIndexed(workspaces, key = { _, row -> row.workspaceId },
+                contentType = { _, row -> row.workspaceId }) { index, row ->
+                key(row, order) {
+                    val owner = rememberCoroutineScope()
+                    WorkspaceRow(row, strings, canEdit, index > 0, index < workspaces.lastIndex) { edit ->
+                        if (owner.isActive && active(row) && grouping == null) begin(edit)
+                    }
+                }
                 if (onPinWorkspace != null || onGroupWorkspace != null) key(row) {
                     val id = row.workspaceId
                     val rowScope = rememberCoroutineScope()

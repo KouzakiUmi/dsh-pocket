@@ -116,7 +116,7 @@ class NativeShellBackgroundTest {
         assertFalse(shouldKeepSessionOnStop(activityStarted = true, routeLeaving = true))
     }
 
-    @Test fun serviceStateDeduplicatesPendingStartAndStopsPendingRequest() {
+    @Test fun serviceStateDeduplicatesAndRetiresRequestsWithoutStoppingBeforePromotion() {
         val state = NativeShellServiceState()
         assertEquals(NativeShellServiceAction.NONE, state.onStart())
         assertEquals(NativeShellServiceAction.START_FOREGROUND, state.onActivityVisible(false))
@@ -127,8 +127,8 @@ class NativeShellBackgroundTest {
         assertEquals(NativeShellServiceAction.NONE, state.onStart())
         assertEquals(firstAttempt, state.pendingStart)
 
-        // Returning to foreground cancels the pending start and clears startRequested.
-        assertEquals(NativeShellServiceAction.STOP_SERVICE, state.onActivityVisible(true))
+        // Android still expects the pending command to promote before it can stop.
+        assertEquals(NativeShellServiceAction.NONE, state.onActivityVisible(true))
         assertNull(state.pendingStart)
         assertFalse(state.startRequested)
         assertFalse(state.running)
@@ -137,7 +137,7 @@ class NativeShellBackgroundTest {
         assertFalse(state.onServiceStarted(firstAttempt))
         assertFalse(state.running)
 
-        // Rapid hide again is not wedged after stopService cleared startRequested.
+        // A second hide can request its own command without waiting on the first.
         assertEquals(NativeShellServiceAction.START_FOREGROUND, state.onActivityVisible(false))
         val secondAttempt = checkNotNull(state.pendingStart)
         assertNotEquals(firstAttempt, secondAttempt)
@@ -161,6 +161,22 @@ class NativeShellBackgroundTest {
         assertFalse(state.running)
     }
 
+    @Test fun immediateLogoutAndLoginRetireOnlyTheOldStartWhileAndroidDeliversBothCommands() {
+        val state = NativeShellServiceState()
+        state.onStart()
+        state.onActivityVisible(false)
+        val old = checkNotNull(state.pendingStart)
+        assertEquals(NativeShellServiceAction.NONE, state.onStop())
+        assertEquals(NativeShellServiceAction.START_FOREGROUND, state.onStart())
+        val next = checkNotNull(state.pendingStart)
+        assertFalse(state.onServiceStarted(old))
+        assertEquals(next, state.pendingStart)
+        assertTrue(state.onServiceStarted(next))
+        assertEquals(next, state.lastPromotedAttempt)
+        assertEquals(NativeShellServiceAction.STOP_SELF, state.onStop())
+        assertEquals(NativeShellServiceAction.NONE, state.onServiceDestroyed())
+    }
+
     @Test fun disconnectClearsWorkAndStopsRunningOrPendingService() {
         val state = NativeShellServiceState()
         state.onStart()
@@ -170,7 +186,7 @@ class NativeShellBackgroundTest {
         assertTrue(state.wakeLockNeeded())
 
         // Disconnect while start is still pending.
-        assertEquals(NativeShellServiceAction.STOP_SERVICE, state.onStop())
+        assertEquals(NativeShellServiceAction.NONE, state.onStop())
         assertFalse(state.connected)
         assertFalse(state.workActive)
         assertFalse(state.wakeLockNeeded())
@@ -351,7 +367,7 @@ class NativeShellBackgroundTest {
         assertEquals(NativeShellServiceAction.NONE, state.onActivityVisible(true))
         assertEquals(NativeShellServiceAction.START_FOREGROUND, state.onRetry(secondAttempt))
         val retryAttempt = checkNotNull(state.pendingStart)
-        assertEquals(NativeShellServiceAction.STOP_SERVICE, state.onStop())
+        assertEquals(NativeShellServiceAction.NONE, state.onStop())
         assertNull(state.pendingStart)
         assertNull(state.failure.value)
         assertFalse(state.onServiceStarted(retryAttempt))
@@ -374,7 +390,7 @@ class NativeShellBackgroundTest {
         val firstAttempt = checkNotNull(state.pendingStart)
 
         // Returning to foreground cancels firstAttempt; late failure from it must not record failure.
-        assertEquals(NativeShellServiceAction.STOP_SERVICE, state.onActivityVisible(true))
+        assertEquals(NativeShellServiceAction.NONE, state.onActivityVisible(true))
         state.onStartFailed(firstAttempt)
         assertNull(state.failure.value)
 

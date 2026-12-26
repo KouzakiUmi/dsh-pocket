@@ -40,7 +40,6 @@ internal enum class NativeShellServiceAction {
     NONE,
     START_FOREGROUND,
     STOP_SELF,
-    STOP_SERVICE,
 }
 
 /**
@@ -142,16 +141,11 @@ internal class NativeShellServiceState {
         return NativeShellServiceAction.START_FOREGROUND
     }
 
-    private fun stop(): NativeShellServiceAction = when {
-        running -> NativeShellServiceAction.STOP_SELF
-        startRequested -> {
-            // Clear pendingStart because stopService may drop the queued start without invoking
-            // onStartCommand/onDestroy; if the old start still arrives, onStartCommand promotes
-            // first and stops cleanly when serviceNeeded() is false.
-            pendingStart = null
-            NativeShellServiceAction.STOP_SERVICE
-        }
-        else -> NativeShellServiceAction.NONE
+    private fun stop(): NativeShellServiceAction {
+        // Android 11 can kill the process if stopService races ahead of startForeground.
+        // Retire the request locally and let onStartCommand promote, then stop its own ID.
+        pendingStart = null
+        return if (running) NativeShellServiceAction.STOP_SELF else NativeShellServiceAction.NONE
     }
 }
 
@@ -380,13 +374,6 @@ class NativeShellBackgroundService : Service() {
                     }
                 }
                 NativeShellServiceAction.STOP_SELF -> running?.stopSelf()
-                NativeShellServiceAction.STOP_SERVICE -> {
-                    runCatching {
-                        context.stopService(Intent(context, NativeShellBackgroundService::class.java))
-                    }.onFailure { failure ->
-                        Log.w(TAG, "Could not stop native shell service", failure)
-                    }
-                }
             }
         }
 
