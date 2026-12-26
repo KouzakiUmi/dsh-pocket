@@ -88,6 +88,7 @@ class ChatHomeShellTest {
         unread: Set<String>? = null,
         current: String? = "a",
         add: (() -> Unit)? = null,
+        leading: (@Composable (() -> Unit) -> Unit)? = null,
     ) {
         DeviceConfigurationOverride(
             DeviceConfigurationOverride.ForcedSize(DpSize(width.dp, height.dp)),
@@ -122,6 +123,7 @@ class ChatHomeShellTest {
                     onRetry = { events += "retry" },
                     now = now,
                     zone = ZoneOffset.UTC,
+                    leading = leading,
                 ) { openDrawer ->
                     Column(Modifier.fillMaxSize().testTag("body")) {
                         Button(openDrawer, Modifier.testTag("menu")) { Text("menu") }
@@ -153,6 +155,23 @@ class ChatHomeShellTest {
         row("b").performClick()
         row("b").assertIsNotDisplayed()
         assertEquals(listOf("open:b"), recorded())
+    }
+
+    @Test fun leadingRowReplacesEmptyListAndClosesOnlyOnTap() {
+        compose.setContent {
+            Shell(rows = emptyList(), leading = { close ->
+                Button({ close(); events += "leading" }, Modifier.testTag("leading")) { Text("DS Bot") }
+            })
+        }
+        openDrawer()
+        tag("leading").assertIsDisplayed()
+        compose.onNodeWithText(labels.noChats).assertDoesNotExist()
+        compose.runOnIdle { state.filter = ChatHomeFilter.Running }
+        tag("leading").assertDoesNotExist()
+        compose.runOnIdle { state.filter = ChatHomeFilter.All }
+        tag("leading").performClick()
+        tag("leading").assertIsNotDisplayed()
+        assertEquals(listOf("leading"), recorded())
     }
 
     @Test fun backClosesTheDrawer() {

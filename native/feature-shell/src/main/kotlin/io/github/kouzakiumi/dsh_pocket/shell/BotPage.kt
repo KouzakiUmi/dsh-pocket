@@ -101,6 +101,9 @@ private fun BotSession(
     val feed = remember(client, target, info?.textValue("boot")) { target?.let(::BotFeed) }
     val activeFeed by rememberUpdatedState(feed)
     val data = team
+    LaunchedEffect(alerts, data, info, handshake) {
+        if (handshake && data != null) alerts?.sessions?.observe(info?.textValue("boot"), data)
+    }
     val inbox = alerts?.inbox ?: remember(client) { BotInbox() }
     DisposableEffect(alerts, target, webOpen) {
         val viewing = target?.id?.takeUnless { webOpen }

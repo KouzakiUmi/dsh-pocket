@@ -199,6 +199,7 @@ fun ChatHomeShell(
     onOpenFeatures: (() -> Unit)? = null,
     onAddWorkspace: (() -> Unit)? = null,
     detailOpen: Boolean = false,
+    leading: (@Composable (closeDrawer: () -> Unit) -> Unit)? = null,
     content: @Composable (openDrawer: () -> Unit) -> Unit,
 ) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
@@ -289,6 +290,8 @@ fun ChatHomeShell(
             onSettingsSearch = leave(onSettingsSearch),
             onOpenFeatures = leave(onOpenFeatures),
             onAddWorkspace = onAddWorkspace,
+            leading = leading.takeIf { state.filter == ChatHomeFilter.All && query.isBlank() },
+            closeDrawer = closeDrawer,
         )
     }
 
@@ -382,6 +385,8 @@ private fun Sidebar(
     onSettingsSearch: (() -> Unit)?,
     onOpenFeatures: (() -> Unit)?,
     onAddWorkspace: (() -> Unit)?,
+    leading: (@Composable (closeDrawer: () -> Unit) -> Unit)?,
+    closeDrawer: () -> Unit,
 ) {
     var pickingWorkspace by remember(state) { mutableStateOf(false) }
     if (pickingWorkspace) {
@@ -478,6 +483,7 @@ private fun Sidebar(
             if (!compact) header()
             LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag(ChatHomeTags.SessionList), state = list) {
                 if (compact) item(key = "home-controls") { Column { header() } }
+                if (leading != null) item(key = "home-leading") { leading(closeDrawer) }
                 for (group in groups) {
                     sectionTitle(group.section, labels)?.let { title ->
                         item(key = "section-${group.section.name}") { SectionTitle(title) }
@@ -494,7 +500,7 @@ private fun Sidebar(
                         )
                     }
                 }
-                if (groups.isEmpty()) item(key = "home-empty") {
+                if (groups.isEmpty() && leading == null) item(key = "home-empty") {
                     val area = if (compact) Modifier.fillMaxWidth() else Modifier.fillParentMaxSize()
                     Box(area, contentAlignment = Alignment.Center) {
                         when (status) {
