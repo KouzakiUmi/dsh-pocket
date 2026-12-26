@@ -109,6 +109,8 @@ internal class OnboardingPrefs(private val store: PrefsStore) {
         val id = remote?.id ?: "local"
         val prior = runCatching { JSONObject(store.string("active_host").orEmpty()) }.getOrNull()
         if (prior == null || prior.optString("kind") != kind || prior.optString("id") != id) {
+            // Until the old session is bound, active_host is still its only proof of ownership.
+            check(!store.contains("last_session_id") || store.contains("last_session_selection"))
             check(store.putString("active_host", JSONObject().put("kind", kind).put("id", id).toString()))
         }
         if (remote == null || store.string("onboarding_setup_step") != null ||

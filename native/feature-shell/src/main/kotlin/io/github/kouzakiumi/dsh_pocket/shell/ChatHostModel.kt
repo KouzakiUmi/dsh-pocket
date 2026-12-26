@@ -89,7 +89,6 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         }
         val key = UUID.randomUUID().toString()
         val binding: Int = connection.binding(bindings)
-        val drafts = SessionDrafts()
         val approvalAttempts = ApprovalAttempts()
         val drawer = ChatHomeShellState()
         // Private to this login. Never serialize a member key as a route or an Intent.
@@ -594,10 +593,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     fun archive(id: String, restore: Boolean) = directory {
         if (restore) unarchiveSession(id) else archiveSession(id, stopActivity = false)
         if (currentCoroutineContext().isActive && !restore && selection?.id == id) {
-            selection?.let { chat ->
-                host?.drafts?.save(chat.id, chat.draft, chat.retry)
-                chat.close()
-            }
+            selection?.close()
             selection = null
             host?.view?.state?.select(null)
             syncViewedNotificationTarget()
@@ -675,23 +671,21 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     private fun select(id: String, draft: String? = null, restoring: Boolean = false) {
         val source = host ?: return
         if (!visible || id.isBlank() || !source.current()) return
-        selection?.let { chat ->
-            source.drafts.save(chat.id, chat.draft, chat.retry)
-            chat.close()
-        }
+        selection?.close()
         selection = null
         error = null
-        val saved = source.drafts.take(id)
+        val saved = source.view.drafts.take(id)
         val next = try {
             Conversation(id, source.connection, source.key,
                 draft ?: saved?.text.orEmpty(), if (draft == null) saved?.retry else null, binding = source.binding,
-                currentRun = source::current)
+                currentRun = source::current, drafts = source.view.drafts)
         } catch (failure: IllegalArgumentException) {
             // The service can retire the owner between selecting the row and starting the reader.
             if (source.current()) throw failure
             if (host === source) closeHost(signOut = false)
             return
         }
+        if (draft == null && saved?.imported == true) next.importedText = saved.text
         selection = next
         if (!restoring) source.view.state.select(id)
         syncViewedNotificationTarget()
@@ -797,6 +791,12 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         if (!current(chat, actions) || chat.stopping || !frame.running || chat.session.state.value !== frame) return
         chat.stopping = true
         chat.runOperation(actions, failure, { chat.stopping = false }) { actions.commands.cancel() }
+    }
+
+    fun updateQueue(chat: Conversation, actions: SessionActions, failure: String, work: suspend () -> Unit) {
+        if (chat.busy || chat.stopping || !current(chat, actions)) return
+        chat.busy = true
+        chat.runOperation(actions, failure, { chat.busy = false }, work)
     }
 
     fun reply(chat: Conversation, actions: SessionActions, request: PendingHostRequest,
@@ -969,15 +969,21 @@ internal class Attempt(val text: String, val attachments: List<String>, val requ
 internal fun Attempt?.forSubmission(text: String, ids: List<String>): Attempt =
     this?.takeIf { it.text == text && it.attachments == ids } ?: Attempt(text, ids)
 
-/** Owned by one authenticated host. Only text and retry identity survive a session switch.
- * Never save image bytes, approval grants, cookies or pending request objects. */
-internal class SessionDrafts {
-    class Saved(val text: String, val retry: Attempt?)
-    private val bySession = mutableMapOf<String, Saved>()
+/** Retry identity and unedited share text stay in this login. Only ordinary draft text can survive a restart. */
+internal class SessionDrafts(
+    initial: Map<String, String> = emptyMap(),
+    private val write: (String, String) -> Unit = { _, _ -> },
+) {
+    class Saved(val text: String, val retry: Attempt?, val imported: Boolean = false)
+    private val bySession = initial.mapValuesTo(mutableMapOf()) { Saved(it.value, null) }
+    private val persisted = initial.toMutableMap()
 
-    fun save(id: String, text: String, retry: Attempt?) {
+    fun save(id: String, text: String, retry: Attempt?, imported: Boolean = false) {
         if (text.isEmpty() && retry == null) bySession.remove(id)
-        else bySession[id] = Saved(text, retry)
+        else bySession[id] = Saved(text, retry, imported)
+        if (imported || persisted[id].orEmpty() == text) return
+        if (text.isEmpty()) persisted.remove(id) else persisted[id] = text
+        write(id, text)
     }
 
     fun take(id: String): Saved? = bySession.remove(id)
@@ -1036,17 +1042,18 @@ internal class ApprovalAttempts {
 internal class Conversation private constructor(
     val id: String, val hostKey: String, var draft: String, var retry: Attempt?, val binding: Int,
     private val currentRun: () -> Boolean,
+    private val drafts: SessionDrafts?,
     reader: ((String) -> Boolean) -> NativeChatSession,
 ) {
     constructor(
         id: String, connection: ChatConnection, hostKey: String, draft: String, retry: Attempt?, binding: Int,
-        currentRun: () -> Boolean,
-    ) : this(id, hostKey, draft, retry, binding, currentRun, { connection.reader(id, binding, it) })
+        currentRun: () -> Boolean, drafts: SessionDrafts,
+    ) : this(id, hostKey, draft, retry, binding, currentRun, drafts, { connection.reader(id, binding, it) })
 
     constructor(
         id: String, url: String, cookie: String, hostKey: String, draft: String = "",
         retry: Attempt? = null, binding: Int = 1,
-    ) : this(id, hostKey, draft, retry, binding, { true }, { NativeChatSession(id, url, cookie, binding = binding, eligible = it) })
+    ) : this(id, hostKey, draft, retry, binding, { true }, null, { NativeChatSession(id, url, cookie, binding = binding, eligible = it) })
 
     @Volatile private var active = true
     val session = reader { active && it == id && currentRun() }
@@ -1066,13 +1073,21 @@ internal class Conversation private constructor(
     val replying = mutableSetOf<PendingHostRequest>()
 
     fun accept(submitted: String) {
-        if (draft == submitted) draft = ""
+        if (draft == submitted) {
+            draft = ""
+            saveDraft()
+        }
         clearToken++
+    }
+
+    private fun saveDraft() {
+        if (active) drafts?.save(id, draft, retry, imported = draft.isNotEmpty() && draft == importedText)
     }
 
     fun owns(actions: SessionActions): Boolean = active && currentRun() && session.state.value.actions === actions
 
     fun foreground(visible: Boolean, keepSession: Boolean = false) {
+        if (!visible) saveDraft()
         val frame = session.state.value
         val now = System.currentTimeMillis()
         if (visible) {
@@ -1088,6 +1103,7 @@ internal class Conversation private constructor(
     }
 
     fun close() {
+        saveDraft()
         active = false
         pendingEntry = null
         importedText = null

@@ -107,7 +107,9 @@ internal class ChatViewPersistence private constructor(
     workspace: WorkspacePrefs,
     sessionId: String?,
     val hostId: String? = null,
+    draftTexts: Map<String, String> = emptyMap(),
 ) {
+    val drafts = SessionDrafts(draftTexts) { id, text -> save { saveDraft(id, text) } }
     val state = ChatViewState(
         workspace, sessionId,
         saveWorkspace = { value -> save { saveWorkspace(value) } },
@@ -147,10 +149,12 @@ internal class ChatViewPersistence private constructor(
             store: PrefsStore, scope: CoroutineScope, profile: String, kind: String = "local",
         ): ChatViewPersistence {
             val target = ChatViewPrefs(store, kind, profile)
-            val (workspace, selection) = viewPrefsLock.withLock {
-                withContext(Dispatchers.IO) { target.loadWorkspace() to target.loadSelection() }
+            val (drafts, workspace, selection) = viewPrefsLock.withLock {
+                withContext(Dispatchers.IO) {
+                    Triple(target.loadDrafts(), target.loadWorkspace(), target.loadSelection())
+                }
             }
-            return ChatViewPersistence(target, scope, workspace, selection, "$kind:$profile")
+            return ChatViewPersistence(target, scope, workspace, selection, "$kind:$profile", drafts)
         }
     }
 

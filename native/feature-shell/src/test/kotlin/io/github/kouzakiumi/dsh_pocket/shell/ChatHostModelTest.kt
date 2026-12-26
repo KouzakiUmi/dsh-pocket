@@ -149,7 +149,12 @@ class ChatHostModelTest {
     }
 
     @Test fun sessionSwitchRestoresDraftAndRetryOnlyOnTheOriginalHost() {
-        val firstHost = SessionDrafts()
+        val writes = mutableListOf<Pair<String, String>>()
+        val firstHost = SessionDrafts(mapOf("older" to "saved")) { id, text -> writes.add(id to text) }
+        assertEquals("saved", firstHost.take("older")?.text)
+        firstHost.save("share", "external text", null, imported = true)
+        assertTrue(firstHost.take("share")!!.imported)
+        assertTrue(writes.isEmpty())
         val secondHost = SessionDrafts()
         val retry = Attempt("draft", emptyList())
         firstHost.save("same-id", "draft", retry)
@@ -163,6 +168,7 @@ class ChatHostModelTest {
         firstHost.save("same-id", "stale", null)
         firstHost.save("same-id", "", null)
         assertEquals(null, firstHost.take("same-id"))
+        assertEquals("same-id" to "", writes.last())
     }
 
     @Test fun unsentAutoAllowReleasesClaimSoRetrySendsOnlyOnce() {
