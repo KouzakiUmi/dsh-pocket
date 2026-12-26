@@ -1080,8 +1080,10 @@ class NativeChatDeviceTest {
         // The restarted engine refuses the socket handshake until the user signs in again.
         signInRequired.set(true)
         assertTrue(first.first.close(1012, "restart"))
-        node("chat-status-sign-in").assertIsDisplayed()
-        node("composer-field").assert(hasText("old draft"))
+        val signInAction = node("chat-status-sign-in")
+        compose.waitUntil(5_000) { signInAction.isDisplayed() }
+        signInAction.assertIsDisplayed()
+        node("composer-field").assertIsNotFocused().assert(hasText("old draft"))
         compose.onNodeWithTag("chat-status-retry").assertDoesNotExist()
         compose.onNodeWithTag("chat-status-dismiss").assertDoesNotExist()
         compose.onNodeWithTag("chat_request_approval_card").assertDoesNotExist()

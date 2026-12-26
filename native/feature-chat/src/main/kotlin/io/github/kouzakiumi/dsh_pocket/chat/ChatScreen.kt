@@ -53,6 +53,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -174,6 +176,16 @@ fun ChatScreen(
     val scope = rememberCoroutineScope()
 
     key(state.sessionKey) {
+        // A refused handshake needs manual sign-in. Leave the text intact, but release
+        // the focused editor so the IME cannot pan the only recovery action off screen.
+        val focus = LocalFocusManager.current
+        val keyboard = LocalSoftwareKeyboardController.current
+        LaunchedEffect(state.connection) {
+            if (state.connection == ChatConnectionState.SignInRequired) {
+                focus.clearFocus(force = true)
+                keyboard?.hide()
+            }
+        }
         // The conversation owns rotation recovery. Keep large drafts and shared content out of Bundles.
         val draftState = remember { TextFieldState(initialText = state.initialDraft) }
         // Dictation and slash completion replace only the field. The timeline, quote,
