@@ -72,7 +72,7 @@ class ChatScreenTest {
         )
     }
 
-    @Test
+    @Test(timeout = 90_000)
     fun fileChangeOpensInThisConversationAndMissingTextCannotBeCopiedAsAPatch() {
         fun state(key: String, before: String?) = ChatScreenState(sessionKey = key, items = listOf(
             ToolChatItem(callId = "edit", name = "edit", arguments = "{}",
