@@ -1,0 +1,203 @@
+package io.github.kouzakiumi.dsh_pocket.chat
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DirectoryLevel
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DirectoryPicker
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHttpException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+// A retry for the same path is a new request. No listing or failed request survives a new login.
+private class FolderRequest(val path: String?)
+
+/** Browse Host directories without a session. Only an explicit pick can register a workspace. */
+@Composable
+fun WorkspaceFolderPicker(
+    carrier: DshCarrier,
+    strings: L10n,
+    onDismiss: () -> Unit,
+    onPick: suspend (String) -> String?,
+    onAuthRequired: () -> Unit,
+) {
+    key(carrier) {
+        val picker = remember { DirectoryPicker(carrier) }
+        val scope = rememberCoroutineScope()
+        val dismiss by rememberUpdatedState(onDismiss)
+        val pick by rememberUpdatedState(onPick)
+        val requireAuth by rememberUpdatedState(onAuthRequired)
+        var request by remember { mutableStateOf(FolderRequest(null)) }
+        val page = request
+        var level by remember(page) { mutableStateOf<DirectoryLevel?>(null) }
+        var error by remember(page) { mutableStateOf<String?>(null) }
+        var expired by remember(page) { mutableStateOf(false) }
+        var saving by remember { mutableStateOf(false) }
+        var closed by remember { mutableStateOf(false) }
+        fun ready() = scope.isActive && request === page && !saving && !closed
+        fun close() {
+            if (!ready()) return
+            closed = true
+            dismiss()
+        }
+        fun browse(path: String?) {
+            if (ready() && !expired) request = FolderRequest(path)
+        }
+        fun report(failure: Exception, fallback: String) {
+            if (failure is DshHttpException && failure.requiresSignIn) {
+                expired = true
+                level = null
+                error = strings.stateEngineAuthFailed
+                requireAuth()
+            } else {
+                error = if ((failure as? DshRemoteException)?.code == "directory-picker/unavailable") {
+                    strings.remoteDirectoryErrUnavailable
+                } else fallback
+            }
+        }
+
+        LaunchedEffect(page) {
+            try {
+                val result = picker.list(page.path)
+                ensureActive()
+                if (ready()) level = result
+            } catch (e: CancellationException) {
+                throw e
+            } catch (failure: Exception) {
+                ensureActive()
+                if (ready()) report(failure, strings.remoteDirectoryErrUnreadable)
+            }
+        }
+
+        val visible = level
+        fun confirm() {
+            if (visible == null || !ready() || visible !== level) return
+            saving = true
+            error = null
+            scope.launch {
+                try {
+                    val message = pick(visible.path)
+                    ensureActive()
+                    if (message == null) {
+                        closed = true
+                        dismiss()
+                    } else error = message
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (failure: Exception) {
+                    ensureActive()
+                    report(failure, strings.remoteWorkspaceErrAdd)
+                } finally {
+                    saving = false
+                }
+            }
+        }
+
+        Dialog(onDismissRequest = ::close) {
+            Surface(
+                Modifier.fillMaxWidth().heightIn(max = 540.dp).testTag("folder-picker"),
+                shape = MaterialTheme.shapes.extraLarge,
+            ) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Text(strings.remoteDirectoryPickerTitle, style = MaterialTheme.typography.titleLarge)
+                    error?.let {
+                        Text(it, Modifier.testTag("folder-error"), color = MaterialTheme.colorScheme.error)
+                    }
+                    if (visible != null) {
+                        key(page) {
+                            FolderList(visible, strings, !saving, ::browse, Modifier.weight(1f))
+                        }
+                    } else if (error == null) {
+                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    } else if (!expired) {
+                        Row {
+                            TextButton(onClick = { browse(page.path) }, modifier = Modifier.testTag("folder-retry")) {
+                                Text(strings.commonRetry)
+                            }
+                            if (page.path != null) {
+                                TextButton(onClick = { browse(null) }) { Text(strings.remoteDirectoryHome) }
+                            }
+                        }
+                    }
+                    if (saving) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = ::close, modifier = Modifier.testTag("folder-cancel"),
+                            enabled = !saving) { Text(strings.commonCancel) }
+                        Button(onClick = ::confirm, enabled = visible != null && !saving,
+                            modifier = Modifier.testTag("folder-pick")) { Text(strings.commonAdd) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FolderList(
+    level: DirectoryLevel,
+    strings: L10n,
+    enabled: Boolean,
+    browse: (String?) -> Unit,
+    modifier: Modifier,
+) {
+    var showHidden by remember { mutableStateOf(false) }
+    val hidden = remember(level) { level.entries.count { it.hidden } }
+    val rows = remember(level, showHidden) {
+        if (showHidden) level.entries else level.entries.filterNot { it.hidden }
+    }
+    LazyColumn(modifier.fillMaxWidth()) {
+        item {
+            Text(level.path, Modifier.padding(vertical = 8.dp).testTag("folder-path"),
+                style = MaterialTheme.typography.bodyMedium)
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                TextButton(onClick = { browse(null) }, enabled = enabled && level.path != level.home,
+                    modifier = Modifier.testTag("folder-home")) { Text(strings.remoteDirectoryHome) }
+                for (crumb in level.crumbs) {
+                    if (crumb.path == level.path || crumb.path == level.home) continue
+                    TextButton(onClick = { browse(crumb.path) }, enabled = enabled,
+                        modifier = Modifier.testTag("folder-ancestor-" + crumb.name)) { Text(crumb.name) }
+                }
+            }
+            if (hidden > 0) {
+                TextButton(onClick = { showHidden = !showHidden }, enabled = enabled,
+                    modifier = Modifier.testTag("folder-hidden")) {
+                    Text(if (showHidden) strings.remoteDirectoryHideHidden
+                        else strings.remoteDirectoryShowHidden(hidden.toLong()))
+                }
+            }
+            if (level.truncated) Text(strings.remoteDirectoryTruncated, style = MaterialTheme.typography.bodySmall)
+            if (rows.isEmpty()) Text(strings.remoteDirectoryNoSubfolders)
+        }
+        items(rows, key = { it.path }) { row ->
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("folder-child-" + row.name)
+                    .clickable(enabled = enabled, role = Role.Button) { browse(row.path) }
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(row.name, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Icon(DshIcons.ChevronRight, contentDescription = null)
+            }
+        }
+    }
+}
