@@ -4,15 +4,15 @@ import java.util.Properties
 
 plugins {
     id("com.android.application")
-    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
-    id("dev.flutter.flutter-gradle-plugin")
+    id("org.jetbrains.kotlin.android")
 }
 
+val nativeCheck = providers.gradleProperty("nativeCheck").orNull == "true"
 val rootRelease = providers.environmentVariable("DSH_ROOT_RELEASE").orNull == "1"
 val rootKeyProperties = if (rootRelease) providers.environmentVariable("DSH_ROOT_KEY_PROPERTIES").orNull else null
 val keyPropsFile = rootProject.file(rootKeyProperties ?: "key.properties")
 val keyProps = Properties().apply {
-    keyPropsFile.takeIf { it.isFile }?.inputStream()?.use { load(it) }
+    keyPropsFile.takeIf { !nativeCheck && it.isFile }?.inputStream()?.use { load(it) }
 }
 // Android key.properties paths are relative to its project's app module.
 val releaseStore = keyProps.getProperty("storeFile")?.let { keyPropsFile.parentFile.resolve("app").resolve(it) }
@@ -32,7 +32,9 @@ val sideBuild = providers.environmentVariable("DSH_SIDE_BUILD").orNull == "1"
 val runBuild = providers.environmentVariable("DSH_RUN_BUILD").orNull == "1"
 check(!(sideBuild && runBuild)) { "DSH_SIDE_BUILD and DSH_RUN_BUILD cannot both be 1" }
 check(!(rootRelease && (sideBuild || runBuild))) { "DSH_ROOT_RELEASE cannot be combined with side/run builds" }
+check(!nativeCheck || !(sideBuild || runBuild || rootRelease)) { "Verification builds must stay isolated and unsigned" }
 val variantSuffix = when {
+    nativeCheck -> ".nativecheck"
     runBuild -> ".run"
     sideBuild -> ".test"
     else -> ""
@@ -42,7 +44,7 @@ val variantSuffix = when {
 // warm amber adaptive-icon background (registered further down).
 abstract class VariantResources : DefaultTask() {
     @get:InputFile abstract val sourceShortcuts: RegularFileProperty
-    @get:Input abstract val suffix: Property<String>
+    @get:Input abstract val packageId: Property<String>
     @get:Input abstract val generateRunIconBackground: Property<Boolean>
     @get:OutputDirectory abstract val outputDir: DirectoryProperty
 
@@ -54,8 +56,8 @@ abstract class VariantResources : DefaultTask() {
         val root = outputDir.get().asFile
         val xmlDir = root.resolve("xml")
         xmlDir.mkdirs()
-        xmlDir.resolve("shortcuts.xml").writeText(
-            text.replace(main, "android:targetPackage=\"io.github.kouzakiumi.dsh_pocket${suffix.get()}\""))
+        xmlDir.resolve("pocket_shortcuts.xml").writeText(
+            text.replace(main, "android:targetPackage=\"${packageId.get()}\""))
         if (generateRunIconBackground.get()) {
             val drawableDir = root.resolve("drawable")
             drawableDir.mkdirs()
@@ -94,11 +96,26 @@ val runtimeOut = rootProject.file("../../runtime/out")
 // libtawcroot.so for the opt-in tawcroot launch method (runtime/tawcroot/build.py; missing = unavailable).
 val tawcrootOut = rootProject.file("../../runtime/out-tawcroot")
 
-// versionCode is the build minute, same encoding as tooling/build_number.py:
-// (year - 2026) * 10^8 + MMDDhhmm at UTC+8. tooling/build-apk.sh passes it as
-// --build-number; this covers builds that skip the script (flutter run, the
-// IDE), where pubspec's `+1` placeholder would be a downgrade and make
-// `flutter run` uninstall the installed app, data included.
+val guestAssets = layout.buildDirectory.dir("generated/guest/assets").get().asFile
+val prepareGuestAssets by tasks.registering(Sync::class) {
+    from("../../assets") {
+        include("engine/auth/**", "guardian/dsh-pocket-guardian.zip", "skills/**", "licenses/**", "web/dsh_web_open.js")
+    }
+    from(listOf("../../../THIRD_PARTY_NOTICES.md", "../../../packages/dsh_remote/LICENSE-ds-harness-remote")) {
+        into("licenses")
+    }
+    from("../../../runtime/agent-host") {
+        include("bin/**", "lib/**", "package.json", "LICENSE")
+        into("agent-host")
+    }
+    from("../../../site/share") { include("viewer.html", "viewer.css", "viewer.js") }
+    into(guestAssets)
+}
+val hostVersion = providers.fileContents(layout.projectDirectory.file("../../pubspec.yaml")).asText
+    .map { text -> text.lineSequence().single { it.startsWith("version: ") }.substringAfter(": ").trim() }
+    .get().split('+')
+
+// UTC+8 build minute keeps locally built updates monotonically above the pubspec placeholder.
 fun buildMinuteVersionCode(): Int {
     val t = OffsetDateTime.now(ZoneOffset.ofHours(8))
     return (t.year - 2026) * 100_000_000 + t.monthValue * 1_000_000 + t.dayOfMonth * 10_000 + t.hour * 100 + t.minute
@@ -106,12 +123,12 @@ fun buildMinuteVersionCode(): Int {
 
 android {
     namespace = "io.github.kouzakiumi.dsh_pocket"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 36
     // The device tests under src/androidTest are AndroidTestCase tests; these platform libraries
     // carry that API (no longer in android.jar). Device-test classpath only.
     useLibrary("android.test.base")
     useLibrary("android.test.runner")
-    ndkVersion = flutter.ndkVersion
+    ndkVersion = "28.2.13676358"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -126,6 +143,7 @@ android {
         applicationId = "io.github.kouzakiumi.dsh_pocket"
         if (variantSuffix.isNotEmpty()) applicationIdSuffix = variantSuffix
         manifestPlaceholders["appLabel"] = when {
+            nativeCheck -> "DSH Pocket Native"
             runBuild -> "DSH Run"
             sideBuild -> "DSH Pocket 测试"
             else -> "DSH Pocket"
@@ -135,10 +153,11 @@ android {
         // Target 28 like Termux, so the API 29+ exec restriction on app-private
         // files does not apply to binaries inside the rootfs.
         targetSdk = 28
-        versionCode = flutter.versionCode.takeIf { it > 1 } ?: buildMinuteVersionCode()
-        versionName = flutter.versionName
-        buildConfigField("boolean", "ROOT_RELEASE", rootRelease.toString())
-        buildConfigField("String", "ENGINE_AUTH_ASSETS", "\"flutter_assets/assets/engine/auth\"")
+        versionCode = providers.gradleProperty("pocketVersionCode").orNull?.toInt()
+            ?: if (nativeCheck) hostVersion.last().toInt() else buildMinuteVersionCode()
+        versionName = providers.gradleProperty("pocketVersionName").orNull ?: hostVersion.first()
+        buildConfigField("boolean", "ROOT_RELEASE", (rootRelease || nativeCheck).toString())
+        buildConfigField("String", "ENGINE_AUTH_ASSETS", "\"engine/auth\"")
     }
 
     flavorDimensions += "abi"
@@ -155,11 +174,13 @@ android {
 
     sourceSets {
         getByName("main") {
+            // Ignore old generated Java registrants left by a previous SDK checkout.
+            java.setSrcDirs(listOf("src/main/kotlin"))
+            assets.srcDir(guestAssets)
             jniLibs.srcDir(File(tawcrootOut, "jniLibs"))
         }
         // Share runtime channel fixtures with Flutter without bundling them in the APK.
         getByName("test").resources.srcDir("../../test/fixtures")
-        getByName("debug").java.srcDir("../../../native/pocket/src/host/kotlin")
         getByName("arm64") {
             assets.srcDir(File(runtimeOut, "arm64-v8a/assets"))
             jniLibs.srcDir(File(runtimeOut, "arm64-v8a/jniLibs"))
@@ -175,11 +196,7 @@ android {
         // nativeLibraryDir so they can be executed.
         jniLibs {
             useLegacyPackaging = true
-            // sherpa_onnx_android_* 1.13.4 and ORT Android 1.27.0 each ship an ORT 1.27.0
-            // (sherpa's own build): either serves both, with the same exports.
             pickFirsts += "**/libonnxruntime.so"
-            // Dart uses the Sherpa C API; the C++ wrapper has no app consumer.
-            excludes += "lib/*/libsherpa-onnx-cxx-api.so"
             // Keep the Termux binaries byte-identical to runtime/out (their hashes are in the manifest).
             keepDebugSymbols += listOf("**/libproot.so", "**/libproot-loader.so", "**/libtalloc.so", "**/libandroid-shmem.so", "**/libtawcroot.so")
         }
@@ -229,10 +246,9 @@ android {
             if (rootRelease && !hasWholeReleaseKey) {
                 throw GradleException("Root release requires a complete release key.properties; debug fallback is forbidden")
             }
-            // Use the release key when configured; local builds without key.properties fall back to debug.
-            signingConfig = signingConfigs.getByName(if (rootRelease || hasWholeReleaseKey) "release" else "debug")
-            // Ours on top of Flutter's: phone control's privileged process and
-            // its TLS libraries are reached by class name (see the file).
+            if (!nativeCheck) {
+                signingConfig = signingConfigs.getByName(if (rootRelease || hasWholeReleaseKey) "release" else "debug")
+            }
             proguardFiles("proguard-rules.pro")
         }
     }
@@ -244,9 +260,7 @@ kotlin {
     }
 }
 
-flutter {
-    source = "../.."
-}
+tasks.named("preBuild") { dependsOn(prepareGuestAssets) }
 
 // bcpkix asks for [1.81,1.82) of these, which takes a version listing from Maven Central on
 // every fresh build and fails the build when that one request does.
@@ -264,7 +278,9 @@ dependencies {
     implementation(project(":core-protocol"))
     implementation(project(":core-platform"))
     // The Compose shell has no launcher in Pocket until the chat migration.
-    debugImplementation(project(":feature-shell"))
+    implementation(project(":core-qr"))
+    implementation(project(":feature-shell"))
+    implementation(project(":feature-settings"))
     // MIT. 1.27.0 exactly: sherpa-onnx 1.13.4 (pubspec.yaml) links ORT 1.27.0's symbols.
     // 1.23.2 crashed on Snapdragon 8 Elite with Android 16 (SME, onnxruntime#27884).
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.27.0")
@@ -286,23 +302,20 @@ dependencies {
     // MIT: self-signed adb client cert. The same jdk15to18 family libadb-android
     // pulls in (bcprov-jdk15to18:1.81); adding jdk18on next to it duplicates every class.
     implementation("org.bouncycastle:bcpkix-jdk15to18:1.81")
-    implementation("androidx.webkit:webkit:1.15.0") // Apache-2.0: web islands' force dark (webview_flutter's own version)
-    // Apache-2.0: the app's clips (launch/LaunchClipPlugin.kt). Its one-item repeat buffers the
+    implementation("androidx.webkit:webkit:1.15.0")
+    // Apache-2.0: the app's video clips. One-item repeat buffers the
     // next round before the seam, so a video wallpaper loops without a pause; MediaPlayer's didn't.
     implementation("androidx.media3:media3-exoplayer:1.8.0")
 }
 
-if (variantSuffix.isNotEmpty()) {
-    val variantResources = tasks.register<VariantResources>("variantResources") {
+androidComponents.onVariants { variant ->
+    val resources = tasks.register<VariantResources>("${variant.name}PocketResources") {
         sourceShortcuts.set(file("src/main/res/xml/shortcuts.xml"))
-        suffix.set(variantSuffix)
         generateRunIconBackground.set(runBuild)
-        outputDir.set(layout.buildDirectory.dir(if (runBuild) "generated/run-res" else "generated/side-res"))
+        packageId.set(variant.applicationId)
+        outputDir.set(layout.buildDirectory.dir("generated/${variant.name}/pocket-res"))
     }
-    // Generated resources sit above main's for every side/run variant.
-    androidComponents.onVariants(androidComponents.selector().all()) { variant ->
-        variant.sources.res?.addGeneratedSourceDirectory(variantResources, VariantResources::outputDir)
-    }
+    variant.sources.res?.addGeneratedSourceDirectory(resources, VariantResources::outputDir)
 }
 
 // Test classes share no files or ports, and each fork is its own JVM. Half the cores:

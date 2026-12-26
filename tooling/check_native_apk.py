@@ -1,4 +1,4 @@
-"""Inspect the unsigned, isolated Android integration APK on CI."""
+"""Inspect a native Android build before it can enter the signing job."""
 import argparse
 import hashlib
 import json
@@ -10,7 +10,7 @@ from zipfile import ZIP_STORED, ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_apk_jni import REQUIRED_CLASSES, dex_classes
-from pocket_release import ABI, AGENT_FILES, PACKAGE, ROOT, runtime
+from pocket_release import ABI, AGENT_FILES, AGENT_HOST, PACKAGE, ROOT, require_native_archive, runtime
 
 APP = "L" + PACKAGE.replace(".", "/") + "/"
 NATIVE = {
@@ -28,15 +28,9 @@ FORBIDDEN = ("Lio/flutter/", "Lio/dart/", APP + "nativeui/", APP + "DshFlutterEn
 
 
 def verify_code(apk):
-    names = apk.namelist()
-    if len(set(names)) != len(names):
-        raise ValueError("Duplicate APK paths")
+    require_native_archive(apk)
     defined = set()
-    for name in names:
-        if ("flutter_assets" in name.split("/") or Path(name).name in {
-                "libflutter.so", "libapp.so", "libdart.so", "kernel_blob.bin", "vm_snapshot_data",
-                "isolate_snapshot_data"}):
-            raise ValueError("Embedded Dart or Flutter asset: " + name)
+    for name in apk.namelist():
         if re.fullmatch(r"classes(?:[2-9]|[1-9][0-9]+)?\.dex", name):
             defined.update(dex_classes(apk.read(name)))
     forbidden = sorted(name for name in defined if name.startswith(FORBIDDEN))
@@ -73,7 +67,7 @@ def verify_assets(apk):
         "assets/licenses/webrtc-150.7871.04.md", f"lib/{ABI}/libjingle_peerconnection_so.so",
         "assets/pocket-github/gh", "assets/dsh-pocket-plugins.zip", "assets/guardian/dsh-pocket-guardian.zip",
         "assets/web/dsh_web_open.js", "assets/viewer.html", "assets/viewer.js", "assets/viewer.css",
-        *("assets/agent-host/" + name for name in AGENT_FILES),
+        *(AGENT_HOST + name for name in AGENT_FILES),
         *("assets/" + path.relative_to(ROOT / "app/assets").as_posix()
           for path in (ROOT / "app/assets/engine/auth").rglob("*.mjs")),
     ):
@@ -84,7 +78,7 @@ def verify_assets(apk):
     verify_record(apk, vendor + "agent-backends.mjs", record)
 
 
-def verify_manifest(badging):
+def verify_manifest(badging, release_number=None):
     version, number = re.search(r"^version: ([0-9.]+)\+(\d+)$",
                                 (ROOT / "app/pubspec.yaml").read_text(), re.M).groups()
     lines = [line.strip() for line in badging.splitlines()]
@@ -96,8 +90,13 @@ def verify_manifest(badging):
         return matches[0]
 
     # Older aapt printed sdkVersion, while the build-tools aapt2 uses minSdkVersion.
+    package = PACKAGE + ".nativecheck"
+    if release_number is not None:
+        if not 1 < release_number <= 2_100_000_000:
+            raise ValueError("Invalid release build number")
+        package, number = PACKAGE, release_number
     expected = {
-        "package": f"name='{PACKAGE}.nativecheck' versionCode='{number}' versionName='{version}'",
+        "package": f"name='{package}' versionCode='{number}' versionName='{version}'",
         "launchable-activity": f"name='{PACKAGE}.LauncherMist'",
     }
     for key, prefix in expected.items():
@@ -115,9 +114,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("apk", type=Path)
     parser.add_argument("--aapt2", type=Path, required=True)
+    parser.add_argument("--release-number", type=int)
     args = parser.parse_args()
     with ZipFile(args.apk) as archive:
         verify_code(archive)
         verify_assets(archive)
-    verify_manifest(subprocess.check_output([args.aapt2, "dump", "badging", args.apk], encoding="utf-8"))
+    verify_manifest(subprocess.check_output([args.aapt2, "dump", "badging", args.apk], encoding="utf-8"),
+                    args.release_number)
     print("Verified native launcher, service classes, guest archives, JNI libraries and absence of Flutter/Dart")

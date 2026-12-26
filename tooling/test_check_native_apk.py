@@ -17,6 +17,10 @@ class NativeApkTest(unittest.TestCase):
                  f"launchable-activity: name='{PACKAGE}.LauncherMist' label='Pocket'\n"
                  "native-code: 'arm64-v8a'\n")
         verify_manifest(badge)
+        production = badge.replace(".nativecheck", "").replace(f"versionCode='{code}'", "versionCode='12261814'")
+        verify_manifest(production, release_number=12261814)
+        with self.assertRaises(ValueError):
+            verify_manifest(badge, release_number=12261814)
         verify_manifest(badge.replace("minSdkVersion", "sdkVersion"))
         for changed in (
             badge.replace("minSdkVersion:'26'", ""), badge.replace("'26'", "'27'"),

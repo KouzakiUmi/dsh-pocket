@@ -80,7 +80,8 @@ jobs:
           test -s RELEASE_NOTES.md
           version=$(sed -n 's/^version: \([0-9.]*\)+.*/\1/p' app/pubspec.yaml)
           test -n "$version" && [[ "$(head -n 1 RELEASE_NOTES.md)" == "# DSH Pocket $version "* ]] || exit 1
-          (cd tooling && python3 -m unittest test_build_number.BuildNumberTest.test_app_version_fallback_matches_pubspec)
+          (cd tooling && python3 -m unittest test_build_number test_build_apk_runtime test_dev_run_devices test_dev_run_cleanup)
+          python3 -I tooling/test_pocket_release.py
           cd packages/dsh_client
           dart pub get --enforce-lockfile
           dart test test/hive_watch_test.dart test/hive_test.dart test/room_test.dart test/agent_feeds_test.dart test/agent_transcript_test.dart test/agent_backend_ops_test.dart \
@@ -92,6 +93,15 @@ jobs:
           dart pub get --enforce-lockfile
           dart test --concurrency=2 test/binary_protocol_test.dart test/noise_test.dart \
             test/device_pairing_test.dart test/gateway_test.dart test/webrtc_transport_test.dart
+      - name: Check shared Dart launch and Android entry contracts
+        if: github.ref == 'refs/heads/ci/pocket-native-verify'
+        working-directory: app
+        run: |
+          python3 -I ../guardian/build.py --ndk "$ANDROID_HOME/ndk/28.2.13676358" --output assets/guardian/dsh-pocket-guardian.zip
+          flutter pub get --enforce-lockfile
+          python3 -I tool/l10n_merge.py
+          flutter test --no-pub --concurrency=2 -r expanded test/launch/launch_root_test.dart \
+            test/system_entry/system_entry_manifest_test.dart test/system_entry/launcher_icon_geometry_test.dart
       - name: Exercise chat, room and settings screens
         if: github.ref != 'refs/heads/ci/pocket-native-verify'
         working-directory: app
@@ -320,7 +330,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(github.ref == 'refs/heads/ci/pocket-native-verify' && '["compose","smoke"]' || '["legacy","compose","smoke"]') }}
+        suite: [compose, smoke]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -364,96 +374,12 @@ jobs:
             python3 -I ../tooling/check_native_results.py device smoke
             exit 0
           fi
-          if [[ "${{ matrix.suite }}" == compose ]]; then
-            ./gradlew --continue --max-workers=2 :core-design:connectedDebugAndroidTest \
-              :core-platform:connectedDebugAndroidTest :feature-chat:connectedDebugAndroidTest \
-              :feature-ssh:connectedDebugAndroidTest :feature-computer:connectedDebugAndroidTest :feature-relay:connectedDebugAndroidTest \
-              :feature-hive:connectedDebugAndroidTest :feature-settings:connectedDebugAndroidTest :feature-phone:connectedDebugAndroidTest \
-              :feature-terminal:connectedDebugAndroidTest :feature-agent:connectedDebugAndroidTest
-            python3 -I ../tooling/check_native_results.py device compose
-            exit 0
-          fi
-          # Scope the old class filter to the platform runner in the root project.
-          ./gradlew --max-workers=2 :connectedDebugAndroidTest \
-            -Pandroid.testInstrumentationRunnerArguments.class=io.github.kouzakiumi.dsh_pocket.nativeui.NativeScheduleWheelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeScheduleDaysTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSchedulePickerTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeChatHeaderTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeComposerKeyTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativePlusGridTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeComposerPaletteTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeCardStyleAndroidTest,io.github.kouzakiumi.dsh_pocket.nativeui.SettingsIndicatorTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeReplyPrefsPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeLanguagePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSlimModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeTableTintPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeUiModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeStartupModePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeQuickPanelItemsTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeBundledFontTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeFontPickerPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeChatTextSizePanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeDiffViewTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativePhoneRecordsTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeStepDetailPageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeMessageBodyTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeMessageCodeTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeMessageImageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeMessageMathTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeMessageAlertTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeMessageTableTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeMessageSelectionTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeTrajectoryPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeTurnFootnoteTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeReplyActionsTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeChangeCardTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeProcessRowTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeActionPanelTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSessionSearchPageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsSearchPageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsPageTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSettingsRowTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeModelPickerViewTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeSessionListTest,io.github.kouzakiumi.dsh_pocket.nativeui.NativeComposerEditorTest
-          # A platform runner that discovers zero tests can still exit successfully.
-          for method in testComposerTrayPreviewScrollRemovalQuoteAndLevels testComposerTrayRejectsMalformedModelsAndStaleRevisions \
-            testGrantSwitchAccessibilityControlledStateStaleClicksAndMalformedModels \
-            testPresetDraftFollowsGeneratedIdUntilFirstEdit \
-            testScheduleDraftSendsOnlyEditsAndSurvivesLateEcho testSchedulePickerEmptyDaysRebindAndSingleCommit testSchedulePickerReplacesGridAndRejectsBadClock \
-            testClockShowsInitialTwentyFourHourValuesWithLabels testDateBoundsStartAtFirstAndEndFiveYearsLater testSwitchingYearAndMonthClampsDaysIncludingLeapYears \
-            testSystemTimeZoneDoesNotMoveCalendarValues testReadyIsFalseWhileDraggingAndTrueOnceSettled testCenterTapNeverOpensTheTextField \
-            testNarrowScreenKeepsEveryColumnUsable testDisposeStopsReportsAndKeepsTheLastSelection \
-            testEmptySelectionToggleAndImmutableInitialInput testMonthGrid31DaysNarrowLayoutAndAscendingSelection testDisposeIgnoresClicksAndRejectsInvalidInputs \
-            testHeaderActionsAndStalePress testHeaderRejectsMalformedModels \
-            testHeaderDisposeSuppressesLateActions testHeaderNarrowRtlLargeFontHorizontalScroll \
-            testDrawerFiltersScrollSelectionAndRetiredClicks \
-            testEffortLevelsScrollHighlightLockAndStaleRevision \
-            testComposerKeyAccessibleTapStalePressBusyAndDispose testPlusGridNarrowRtlLargeLabelsAndHeight testPlusGridGlobalIndexAndRetiredButtons testPlusGridDragWithinTileCancelsOnlyThatGesture \
-            testRenderItemHintHeadingEmptyLoadingAndHeightCap testPickAndDrillEmitRevisionAndOriginalIndexIncludingHeadings testStaleRevisionClickAndDisposeGuard \
-            testLongListReusesViewsCapsHeightAndScrollsToSelected testNoFocusStealingAndEllipsisOnNarrowLargeFont testInvalidPayloadThrowsWithoutEmittingHeightOrActions \
-            testThemeCardStyleFontAndSemanticColorsPreserved \
-            testFactsCallsTextAnsiSpansCardStyleAndCallbacks testLiveTimerFactsUpdatePreservesSelectionScrollAndViewIdentity testMissingStaleRevisionDisposeAndInvalidModels testStepDetailPageRtlLargeFontNarrowScreenAndAccessibility \
-            testImageTouchCancellationAndRefresh testCodeCopyTouchCancellationAndRefresh testLegacyPreviewSamplesUprightAxesAndMirrorsPixels \
-            testMessageImageAspectClippingActionsAndRevision testMessageImageRejectsInvalidPayloadAndReportsDecodeFailure \
-            testPathTextFontCenterScrollAndTap testWideFormulaScrollDoesNotTurnDragIntoTap testMathStaleRevisionAndDispose testMathInvalidModelsAreRejected \
-            testHeaderBodyEventsHeightThemeAndDispose testRtlAndInvalidModels \
-            testRenderGridHeaderAlignmentsScrollAndForwardedCallbacks testCellReusePreservesSelectionWhenAppendingRows \
-            testTableTransparentCellsAndSynchronizedBands testStaleRevisionDisposeRtlLargeFontAndInvalidModels \
-            testHeadingWeightDecorationSwitchRtlAndInvalidModels testHeaderThemeCallbacksMermaidAndCopyWrapStates testHorizontalScrollWrapTogglePreservesSelectionAndHeaderFalse \
-            testCodeStaleRevisionDisposedAndInvalidModels testRtlNarrowScreenLargeFontAndAccessibility \
-            testLinksTapAccessibilityWhitespaceAndStaleInvalidation testInvalidLinksRejected \
-            testRenderMetricsSelectionActionsAndSurrogateGuard testLiveAppendPreservesSelectionAndUpdatesHeight testWidthChangeTapGuardStaleRevisionDisposeAndInvalidModels \
-            testOverlappingSpansCopyAllCloseAndSelectionPreserved testQuoteMenuVisibilityNormalizationAndWithoutQuoteLabel testStaleRevisionDisposeAndInvalidModels testMessageSelectionRtlLargeFontNarrowScreenAndAccessibility \
-            testFullModeHeaderPartsRowsStatsPickAndCardStyle testEmbeddedModeShowsOnlyRowsOrEmptyNonScrolling testRunningStaleRevisionDisposeAndInvalidModels testRtlLargeFontNarrowScreen \
-            testWideNotesNarrowFallbackAndTurn testEndRtlAndDisabledArrow testStaleRevisionAndDispose testInvalidTurnFootnoteModelsAreRejected \
-            testEqualButtonsIconsActiveBusyAndStop testStaleRevisionAndDisposeBlockOldButtons testRtlAccessibilityAndDisabledButton testInvalidModelsAreRejected \
-            testRenderStatsOperationsCardStyleFontsAndCallbacks testZeroDiffShowsPlusZeroAndOptionalHeaderSummaryOmitted \
-            testStaleRevisionDisposedAndInvalidModels testRtlLargeFontNarrowScreenAndAccessibility \
-            testProcessRowVariantsAndInvalidPayloads testProcessRowThemeSelectionAndRevision testOnlySelectedDshCardsRepaint \
-            testUsageMeterIsReadableButNeverAnAction testRenderGroupsPickPayloadIconsCardStyleAndHeight testBusyHidesRowsBlocksStaleAndDisposedClicks testRtlLargeFontAccessibilityAndInvalidModels \
-            testChannelSelectionAndMoreMenuCoordinates \
-            testNormalAutofocusComposingSpansClearAndMaxLength testLateRenderPreservesLocalInputAndBlocksStaleCallbacks \
-            testArchivedOnlyNoAutofocusGroupingHighlightAndOriginalIndex testNoticeLoadingFooterRetryThemeAndInvalidModel testRtlNarrowScreenAndLargeFontStacksFooter \
-            testFilterKeepsCursorAcrossResultsAndRetiresWithPage testUsageNoticeAndToggleRemainAccessibleOnNarrowSettingsPage testObserveRowVisibleCallbackDeduplicationScrollReturnAndMissingRow testInfoRowReadOnlyMonoLongTextAndRebind \
-            testLineageMeasuredLinesSemanticsAndReuse testChannelToggleWaitsForHostAndRejectsBusyPicks \
-            testPermissionRadioWaitsForConfirmedSelection testMultilinePersonaRequiresExplicitSaveAndPreservesNewlines \
-            testDshUsesMeasuredRowsAndThemeShapeAtLargeScale testThemeSwitchUsesPackTrackThumbAndCheck testAgentCardDescriptionAndCheckResetOnPillReuse \
-            testTransparentFillPreservesCenterAndTopRimFadesDownward testBevelUsesFullRadiusWithoutHalvingAndSetsValidOutline \
-            testSquircleHugCornerCloserThanRoundAndEmptyBoundsOutlineSafe testIdleChipsRecentGroupedHitsAskAiClearAndPreservedState testSettingsSearchRtlLargeFontAndInvalidModelThrows \
-            testPanelInjectionRowReuseDynamicRemovalEpochIsolationAndTargetHighlight testRtlLargeFontAndInvalidModelThrows \
-            testHubPageSearchCapsuleOverviewIconTypefaceDividerAndNonHubUnchanged testHubPageRtlLargeFontAndInvalidHubFlag \
-            testHubIconTintDetailColorSemanticLabelSearchOverviewAndRebind testHubRowRtlLargeFontAndInvalidFields \
-            testToggleActionChoiceAndRebindCallbackGuard testNumberAndTextPreserveDraftAcrossRebindAndRejectInvalidInputs \
-            testTransparentPillGridEqualWidthOddSpanAndSelectionCallback testPerformanceModeAndEffectIndicators testPerformanceSearchRevealsRowOnlyOnce testDeveloperSwitchMirrorsInRtlAndRespectsAvailability testDiffActionsAndCodeWidthOnNarrowScreen testActionsModeReadOnlyAndToneColors testTracesModeCopySaveAndBusyPreservesScroll testStaleRevisionAndRecycledCallbacksBlocked \
-            testErrorRetryEmptyAndLoadingStates testRowCapAt200 testLargeFontNarrowScreenStacksTraceButtons testLogicGuardsAndParsing \
-            testTalkBackSemanticsSingleFlightSaveAndRetryButton \
-            testGraphemeFilterAllowsEmojiAndCombiningAndDoesNotTruncatePreexistingLongFile \
-            testInvalidRenderThrowsWithoutMutatingPanel testSevenRadioRowsTalkBackCollectionAndSingleShotSelection \
-            testLoadedGuardRapidToggleStaleRevisionAndEpochIsolation testDynamicFontScaleRtlIconTypefaceInvalidRenderAndDispose \
-            testLoadedGuardSingleFlightSwitchStaleEpochAndDetachedRows testNarrowScreenLargeFontRtlInvalidPayloadAndDispose \
-            testLoadedGuardReselectWorkAndEpochIsolation testSingleSegmentDragDoesNotReselectActiveWork \
-            testNarrowScreenLargeFontRtlInvalidPayloadAndDispose \
-            testFirstTapOnProvisionalDefaultIsForwardedOnce testContinuousSelectionStaleRevisionEpochIsolationAndSemantics \
-            testNarrowScreenLargeFontRtlMeasurementInvalidPayloadAndDispose \
-            testContinuousToggleMoveStaleRevisionAndEpochIsolation testDragHandleReordersWithoutConsumingSeqOnStart \
-            testDragAcrossWrappedLabelUsesMeasuredHeight testNarrowScreenLargeFontRtlScrollAndInvalidRenderDispose \
-            testNotoSansScDefaultIsRegular400AndInkExceedsWeight100 testNotoPreviewUsesCompactBaselines testNotoSettingsBaselinesAndRowReuse \
-            testFontPreviewRadioSemanticsSingleShotAndStaleEpochIsolation testTypefaceFailureIsRetryableAndInvalidPayloadThrows \
-            testRetiredSystemFontRowCannotSelectInAnotherCategory testDynamicFontScaleRtlAndScrollAtNarrowWidth \
-            testInitialSelectAllDecimalKeyboardPreviewDpAndActions testValidationBoundsDecimalsAndInvalidFallbackToInitialSize \
-            testSameEpochRerenderPreservesCursorAndStaleEpochIgnored testNarrowScreenLargeFontScrollableAndRtl \
-            testShortKeyboardViewportScrollsActionsWithoutRecreatingEditor testInvalidRenderAndDisposeEmitNoActions \
-            testDynamicFontScaleAndRtlAt320dp testInvalidRenderThrowsWithoutEmittingActions \
-            testTextWatcherComposingMultilineAndSelectionEmitOrderedSnapshots testEchoRenderPreservesTextCursorSelectionAndComposing testDynamicRenderKeepsLongPressSelectionAvailable \
-            testExternalRenderEpochRevisionGuardsAndProcessRestoreResync testReadOnlyBlocksImeHardwareAndPasteButKeepsSelection \
-            testContentInsertionMimeFilteringBytesPermissionAndInputConnection testContentInsertionGrantFailureEmptyAndReadOnlyRejected \
-            testDynamicFontHintMaxLinesExpandsAndInvalidModels testFocusBridgeAndDisposeStopsAllCallbacks \
-            testGroupsLeadingFoldersMarkersAndAccessibility testRecyclingResetsFlagsAndStableIds \
-            testClickLongPressStaleRevisionPressEpochAndDisposeGuards testTouchTapLongPressVerticalScrollAndHorizontalParentCoexist \
-            testInvalidModelsDoNotMutateRenderedList; do
-            grep -rq --include='*.xml' "$method" build/outputs/androidTest-results/connected
-          done
+          ./gradlew --continue --max-workers=2 :core-design:connectedDebugAndroidTest \
+            :core-platform:connectedDebugAndroidTest :feature-chat:connectedDebugAndroidTest \
+            :feature-ssh:connectedDebugAndroidTest :feature-computer:connectedDebugAndroidTest :feature-relay:connectedDebugAndroidTest \
+            :feature-hive:connectedDebugAndroidTest :feature-settings:connectedDebugAndroidTest :feature-phone:connectedDebugAndroidTest \
+            :feature-terminal:connectedDebugAndroidTest :feature-agent:connectedDebugAndroidTest
+          python3 -I ../tooling/check_native_results.py device compose
 
   native-package:
     # This isolated unsigned package never enters the signing or upload jobs.
@@ -481,10 +407,12 @@ jobs:
           bash tooling/build-pocket.sh prepare
       - name: Build and inspect the native application without a Flutter SDK
         run: |
-          ./native/gradlew -p native -PpocketApplication=true --no-parallel --max-workers=2 \
+          ./native/gradlew -p app/android -PnativeCheck=true --no-parallel --max-workers=2 \
             -Dorg.gradle.jvmargs='-Xmx3584m -Dfile.encoding=UTF-8' -Pkotlin.compiler.execution.strategy=in-process \
-            :pocket:assembleArm64Release
-          apk=native/pocket/build/outputs/apk/arm64/release/pocket-arm64-release-unsigned.apk
+            :app:assembleArm64Release :app:testArm64ReleaseUnitTest \
+            --tests '*LauncherManifestTest' --tests '*DiagnosticsTailTest' --tests '*OpenCopiesTest' \
+            --tests '*RuntimeNetworkRestartTest' --tests '*GuestSetupTest.toolPythonResolvesBundledInterpreterAndPreservesUserInstall'
+          apk=app/build/app/outputs/apk/arm64/release/app-arm64-release-unsigned.apk
           python3 -I tooling/check_native_apk.py "$apk" --aapt2 "$ANDROID_HOME/build-tools/36.0.0/aapt2"
           python3 -I tooling/bundle_plugins.py --source tooling/pocket-plugins --check-apk "$apk"
 
@@ -502,23 +430,14 @@ jobs:
         with:
           java-version: '17'
           distribution: temurin
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
-        with:
-          flutter-version: '3.47.7'
-          channel: stable
-          cache: false
       - name: Check Android settings and runtime integration
         run: |
           install -Dm644 "$GITHUB_WORKSPACE/tooling/pocket-ci-central.gradle" "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/pocket-ci-central.gradle"
           bash tooling/prepare-android-sdk.sh
           sed -i 's|mirrors.cloud.tencent.com/gradle/|services.gradle.org/distributions/|' native/gradle/wrapper/gradle-wrapper.properties
           python3 -I guardian/build.py --ndk "$ANDROID_HOME/ndk/28.2.13676358" --output app/assets/guardian/dsh-pocket-guardian.zip
-          flutter precache --android
-          (cd app && flutter pub get --enforce-lockfile && python3 -I tool/l10n_merge.py)
-          printf 'sdk.dir=%s\nflutter.sdk=%s\n' "$ANDROID_HOME" "$FLUTTER_ROOT" > app/android/local.properties
-          gradle=(./native/gradlew -p app/android -Ptarget-platform=android-arm64 --no-parallel --max-workers=1
+          gradle=(./native/gradlew -p app/android --no-parallel --max-workers=1
             -Pkotlin.compiler.execution.strategy=in-process)
-          # Resolve the included Flutter build before compiling the app.
           "${gradle[@]}" help || (sleep 15 && "${gradle[@]}" --refresh-dependencies help)
           # Compile device tests without installing an APK. Run the host tests on the runner.
           "${gradle[@]}" \
@@ -546,11 +465,6 @@ jobs:
         with:
           java-version: '17'
           distribution: temurin
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
-        with:
-          flutter-version: '3.47.7'
-          channel: stable
-          cache: false
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: '24'
@@ -574,15 +488,13 @@ jobs:
         run: |
           install -Dm644 "$GITHUB_WORKSPACE/tooling/pocket-ci-central.gradle" "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/pocket-ci-central.gradle"
           bash tooling/prepare-android-sdk.sh
-          sed -i 's|mirrors.cloud.tencent.com/gradle/|services.gradle.org/distributions/|;s|-all.zip|-bin.zip|' app/android/gradle/wrapper/gradle-wrapper.properties
+          sed -i 's|mirrors.cloud.tencent.com/gradle/|services.gradle.org/distributions/|;s|-all.zip|-bin.zip|' native/gradle/wrapper/gradle-wrapper.properties
           free -h
           df -h .
-          # Avoid running R8, a second Kotlin JVM
-          # and multiple Gradle workers alongside the Dart AOT compiler.
           sed -i -e 's/^org.gradle.parallel=true$/org.gradle.parallel=false/' \
             -e 's/^org.gradle.caching=true$/org.gradle.caching=false/' \
             -e '/^org.gradle.jvmargs=/s/-Xmx[0-9]*[mg]/-Xmx3584m/' app/android/gradle.properties
-          printf '\norg.gradle.workers.max=1\nkotlin.compiler.execution.strategy=in-process\nshrink=false\n' >> app/android/gradle.properties
+          printf '\norg.gradle.workers.max=1\nkotlin.compiler.execution.strategy=in-process\n' >> app/android/gradle.properties
       - name: Test and build with an ephemeral key
         id: apk
         env:
@@ -590,7 +502,6 @@ jobs:
         run: |
           test -s RELEASE_NOTES.md
           shellcheck tooling/build-pocket.sh
-          python3 -I tooling/test_pocket_release.py
           python3 -I tooling/test_pocket_plugins.py
           python3 tooling/test_apk_delta.py
           bash tooling/build-pocket.sh prepare
@@ -608,7 +519,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: temporary-${{ github.run_id }}
-          path: app/build/app/outputs/flutter-apk/app-arm64-release.apk
+          path: app/build/app/outputs/apk/arm64/release/app-arm64-release.apk
           if-no-files-found: error
           overwrite: true
           compression-level: 0

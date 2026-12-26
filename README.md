@@ -8,7 +8,9 @@ DSH Pocket 是 KouzakiUmi 维护的独立 Android 项目，面向日常工作，
 
 ## 开发主线
 
-从 2.3.0 起，`main` 使用 Android Kotlin 原生组件与 Flutter 协作的架构。原生组件位于 [native/](native/)，负责引擎启动参数、引擎控制、增量日志、长输出和会话阅读。Flutter 仍负责导航、会话连接、发送、审批等功能。已安装的正式版可通过原更新渠道覆盖升级。
+Android 开发入口位于 [app/android](app/android)，由 Kotlin 和 Compose 实现。[native/](native/) 提供主聊天、Agent、蜂巢、设置、远程连接及协议模块。应用 APK 直接打包 Android 服务和运行时，构建不依赖 Flutter SDK。桌面、iOS、OHOS 的共享 Dart 代码及历史协议回放另行验证。
+
+这次入口迁移尚未发布。2.3.23 的已安装版本保持原状。CI 专用验证包使用单独的应用标识，不访问正式包的数据。
 
 [原架构参考分支](https://github.com/KouzakiUmi/dsh-pocket/tree/reference/flutter) 仅保留作历史行为对照，不再同步上游变更。切换前的版本保留在 [2.2.1 固定基线](https://github.com/KouzakiUmi/dsh-pocket/tree/reference/flutter-2.2.1)。只有 `main` 发布正式更新。
 
@@ -48,7 +50,7 @@ Codex 可直接在「管理 Agent」中安装。Pocket 会先通过 npm 安装�
 
 ## 从源码构建
 
-在 Linux x86_64 环境准备 Flutter 3.47.7、JDK 17、Python 3.11 或更高版本、Node.js 和 npm、curl、Android SDK 36、Build Tools 36.0.0 与 NDK 28.2.13676358。设置 `ANDROID_HOME` 并接受 Android SDK 许可。使用下列命令构建。
+在 Linux x86_64 环境准备 JDK 17、Python 3.11 或更高版本、Node.js 和 npm、curl、Android SDK 36、Build Tools 36.0.0 与 NDK 28.2.13676358。设置 `ANDROID_HOME` 并接受 Android SDK 许可。使用下列命令构建。
 
 ```bash
 python3 -I tooling/test_pocket_release.py
@@ -60,7 +62,7 @@ bash tooling/build-pocket.sh
 
 本地构建默认使用[插件基线锁](tooling/pocket-plugins/package-lock.json)。CI 每次构建都从 npm 官方注册表查询三个插件的 `latest`，只选择比基线更新且符合随包 DSH 和 Node.js 要求的稳定版本。预发布、弃用或不兼容版本回退到兼容基线；来源、摘要、依赖范围或许可异常时中止。CI 在构建摘要列出选用版本，将本次精确锁保存为 `plugin-lock-<run_id>`，不回写分支。要在本地采用相同的上游解析流程，把 `POCKET_PLUGIN_SNAPSHOT` 指向一个尚不存在的输出目录。
 
-产物为 `app/build/app/outputs/flutter-apk/app-arm64-release.apk`。本地默认使用一次性签名，仅供测试。要在自己的构建之间覆盖升级，请在仓库外妥善保存自己的密钥和 Android `key.properties`，将 `DSH_ROOT_KEY_PROPERTIES` 指向该配置的绝对路径。自签版和发布版的签名不同，无法互相覆盖。
+产物为 `app/build/app/outputs/apk/arm64/release/app-arm64-release.apk`。本地默认使用一次性签名，仅供测试。要在自己的构建之间覆盖升级，请在仓库外妥善保存自己的密钥和 Android `key.properties`，将 `DSH_ROOT_KEY_PROPERTIES` 指向该配置的绝对路径。自签版和发布版的签名不同，无法互相覆盖。
 
 ## 发布
 

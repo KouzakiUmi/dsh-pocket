@@ -11,8 +11,8 @@ class OpenCopiesTest {
         val firstSource = source(dir, "a/report.pdf", "first")
         val secondSource = source(dir, "b/report.pdf", "second")
         val cache = File(dir, "cache")
-        val first = FilesPlugin.copyForOpen(firstSource, cache, "report.pdf")
-        val second = FilesPlugin.copyForOpen(secondSource, cache, "report.pdf")
+        val first = OpenCopies.copyForOpen(firstSource, cache, "report.pdf")
+        val second = OpenCopies.copyForOpen(secondSource, cache, "report.pdf")
         assertNotEquals(first, second)
         assertEquals("report.pdf", first.name)
         assertEquals("report.pdf", second.name)
@@ -27,9 +27,9 @@ class OpenCopiesTest {
     @Test fun openingTheSameSourceAgainReusesItsPathAndPublishesNewContents() = withDirectory { dir ->
         val source = source(dir, "a/report.pdf", "before")
         val cache = File(dir, "cache")
-        val first = FilesPlugin.copyForOpen(source, cache, "report.pdf")
+        val first = OpenCopies.copyForOpen(source, cache, "report.pdf")
         source.writeText("after")
-        val second = FilesPlugin.copyForOpen(source, cache, "report.pdf")
+        val second = OpenCopies.copyForOpen(source, cache, "report.pdf")
         assertEquals(first, second)
         assertEquals("after", first.readText())
         assertEquals(1, cache.listFiles()!!.size)
@@ -40,8 +40,8 @@ class OpenCopiesTest {
         val source = source(dir, "a/report.pdf", "content")
         val alias = File(dir, "a/../a/report.pdf")
         val cache = File(dir, "cache")
-        val first = FilesPlugin.copyForOpen(source, cache, "../report.pdf")
-        val second = FilesPlugin.copyForOpen(alias, cache, "report.pdf")
+        val first = OpenCopies.copyForOpen(source, cache, "../report.pdf")
+        val second = OpenCopies.copyForOpen(alias, cache, "report.pdf")
         assertEquals(first, second)
         assertEquals("report.pdf", first.name)
         assertEquals(cache.canonicalFile, first.parentFile!!.parentFile!!.canonicalFile)
@@ -52,11 +52,11 @@ class OpenCopiesTest {
     @Test fun failedReplacementKeepsPublishedCopyAndRetryUsesTheSamePath() = withDirectory { dir ->
         val source = source(dir, "a/report.pdf", "before")
         val cache = File(dir, "cache")
-        val published = FilesPlugin.copyForOpen(source, cache, "report.pdf")
+        val published = OpenCopies.copyForOpen(source, cache, "report.pdf")
         source.writeText("after: complete new contents")
         val failure = IOException("injected copy failure after a prefix")
         try {
-            FilesPlugin.copyForOpen(source, cache, "report.pdf") { from, temporary ->
+            OpenCopies.copyForOpen(source, cache, "report.pdf") { from, temporary ->
                 from.inputStream().use { input ->
                     temporary.outputStream().use { output -> output.write(input.read()) }
                 }
@@ -70,7 +70,7 @@ class OpenCopiesTest {
         assertEquals("after: complete new contents", source.readText())
         assertEquals(listOf(published), published.parentFile!!.listFiles()!!.toList())
 
-        val retried = FilesPlugin.copyForOpen(source, cache, "report.pdf")
+        val retried = OpenCopies.copyForOpen(source, cache, "report.pdf")
         assertEquals(published, retried)
         assertEquals("after: complete new contents", published.readText())
         assertEquals(listOf(published), published.parentFile!!.listFiles()!!.toList())

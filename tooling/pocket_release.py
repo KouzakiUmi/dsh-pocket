@@ -24,7 +24,7 @@ MANIFEST = 'assets/runtime/manifest.json'
 # Signing runs from a sparse checkout with this script alone.
 CORE_LOCK = '101460aa08fbd567c7c7712bfee672d0b7a589e37f7d40fe0021df2656d8a0ae'
 DONOR_ENGINE = '01e8482018873d27114807927b6587891611691c916e2f58373220097833102f'
-AGENT_HOST = 'assets/flutter_assets/packages/dsh_agent_host/'
+AGENT_HOST = 'assets/agent-host/'
 AGENT_FILES = ('package.json', 'bin/dsh-go-agents.js', 'lib/server.js', 'lib/agents/hub.js',
                'lib/agents/rooms.js', 'lib/agents/peers-mcp.js', 'lib/agents/gateway.js', 'lib/agents/gateway-translate.js', 'lib/agents/identity.js',
                'lib/hive/feed.js', 'lib/hive/node.js', 'lib/hive/room.js', 'lib/gateway/gateway.js', 'lib/gateway/noise.js',
@@ -35,6 +35,17 @@ AGENT_FILES = ('package.json', 'bin/dsh-go-agents.js', 'lib/server.js', 'lib/age
 def digest(path):
     with path.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def require_native_archive(apk):
+    names = apk.namelist()
+    if len(set(names)) != len(names):
+        raise ValueError('Duplicate APK paths')
+    forbidden = {'libflutter.so', 'libapp.so', 'libdart.so', 'kernel_blob.bin', 'vm_snapshot_data',
+                 'isolate_snapshot_data'}
+    for name in names:
+        if 'flutter_assets' in name.split('/') or Path(name).name in forbidden:
+            raise ValueError('Embedded Dart or Flutter asset: ' + name)
 
 
 def runtime(apk, *, donor=False):
@@ -107,7 +118,8 @@ def verify_apk(path, tools, version, number, signed=True):
 
     with zipfile.ZipFile(path) as z:
         runtime(z)
-        for asset in ('assets/dsh-pocket-plugins.zip', 'assets/flutter_assets/assets/guardian/dsh-pocket-guardian.zip',
+        require_native_archive(z)
+        for asset in ('assets/dsh-pocket-plugins.zip', 'assets/guardian/dsh-pocket-guardian.zip',
                       *(AGENT_HOST + name for name in AGENT_FILES)):
             if z.getinfo(asset).file_size <= 0:
                 raise ValueError('Empty Android asset: ' + asset)
