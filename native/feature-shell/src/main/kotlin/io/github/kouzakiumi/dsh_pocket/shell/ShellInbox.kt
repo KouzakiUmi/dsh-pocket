@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.kouzakiumi.dsh_pocket.computer.isComputerPairOffer
 import io.github.kouzakiumi.dsh_pocket.core.platform.entry.IncomingShare
 import io.github.kouzakiumi.dsh_pocket.core.platform.entry.NativeShareIntake
 import java.net.URI
@@ -16,7 +17,7 @@ import kotlinx.coroutines.launch
 
 /** Public page links only identify a page. They never carry credentials, chat IDs or actions. */
 internal enum class ShellPage {
-    Settings, Appearance, Theme, Engine, Workspaces, Schedules, Plugins, Channels, Providers;
+    Settings, Appearance, Theme, Engine, Workspaces, Schedules, Plugins, Channels, Providers, Remote;
 
     companion object {
         fun parse(link: String): ShellPage? {
@@ -36,6 +37,7 @@ internal enum class ShellPage {
                 "plugins", "plugin-inventory" -> Plugins
                 "agent-channels" -> Channels
                 "models" -> Providers
+                "remote" -> Remote
                 else -> null
             }
         }
@@ -46,7 +48,10 @@ internal sealed interface ShellEntry {
     data object Loading : ShellEntry
     data object Invalid : ShellEntry
     data object Resume : ShellEntry
+    data object RelaySwitch : ShellEntry
     class Page(val page: ShellPage) : ShellEntry
+    // Not a data class. Avoid logging the one-time pairing secret.
+    class Pairing(val link: String) : ShellEntry
     class Compose(val share: IncomingShare? = null, val voice: Boolean = false) : ShellEntry
     class Recent(val host: String, val sessionId: String) : ShellEntry
 }
@@ -77,7 +82,12 @@ internal class ShellInbox {
     }
 
     fun openPage(link: String) {
-        offer(ShellPage.parse(link)?.let { ShellEntry.Page(it) } ?: ShellEntry.Invalid)
+        val page = ShellPage.parse(link)
+        offer(when {
+            page != null -> ShellEntry.Page(page)
+            isComputerPairOffer(link) -> ShellEntry.Pairing(link)
+            else -> ShellEntry.Invalid
+        })
     }
 
     fun receive(app: Context, intent: Intent, scope: CoroutineScope) {

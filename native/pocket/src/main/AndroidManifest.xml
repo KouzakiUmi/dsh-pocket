@@ -49,6 +49,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="dshgo" android:host="open" />
+                <data android:scheme="dshgo" android:host="pair" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

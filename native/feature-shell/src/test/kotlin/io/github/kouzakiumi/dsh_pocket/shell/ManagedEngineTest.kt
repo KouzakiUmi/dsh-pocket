@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
 import android.app.Application
+import android.os.Looper
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.ChatViewPrefs
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.SecretStore
@@ -9,12 +10,15 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.HttpWsCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.WorkspaceSnapshot
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 class ManagedTestActivity : NativeMainActivity()
@@ -27,6 +31,51 @@ class ManagedTestApplication : Application(), StandaloneChatHost {
 class ManagedEngineTest {
     private val app get() = RuntimeEnvironment.getApplication()
     private val url = "http://127.0.0.1:2323"
+
+    @Test fun interruptedTransferDoesNotRetireTheOldLoginOrAcceptItsLateCallback() {
+        val model = ChatHostModel(app)
+        val releases = AtomicInteger()
+        fun login(current: Boolean = true): ChatConnection {
+            val desktop = HttpWsCarrier("http://127.0.0.1:1/")
+            return ChatConnection.forwarded(RemoteProfile("computer", "same"), 0, 0, "",
+                MutableStateFlow(false), { current }, { releases.incrementAndGet() },
+                hasDsh = false, agents = { desktop })
+        }
+        fun settled(count: Int) {
+            val main = shadowOf(Looper.getMainLooper())
+            val limit = System.nanoTime() + 5_000_000_000L
+            while ((model.connecting || releases.get() != count) && System.nanoTime() < limit) {
+                main.idle()
+                Thread.sleep(5)
+            }
+            assertFalse(model.connecting)
+            assertEquals(count, releases.get())
+        }
+        assertFalse(model.connectRemote(null) { error("no active login screen") })
+        model.foreground(true)
+        assertTrue(model.connectRemote(null) { login() })
+        settled(0)
+        val original = checkNotNull(model.carrier)
+        val firstId = model.loginIdentity
+        model.foreground(false)
+        assertTrue(model.agentOnly)
+        assertNull(model.localOrigin)
+        assertFalse(model.connectRemote(null) { error("stale caller") })
+        assertTrue(model.connectRemote(original) { login(current = false) })
+        settled(1)
+        assertTrue(model.loginFailed)
+        assertSame(original, model.carrier)
+        assertEquals(firstId, model.loginIdentity)
+        assertTrue(model.connectRemote(original) { login() })
+        settled(2)
+        assertFalse(model.loginFailed)
+        assertNotSame(original, model.carrier)
+        assertNotEquals(firstId, model.loginIdentity)
+        assertFalse(model.connectRemote(original) { error("late completion") })
+        model.disconnect()
+        settled(3)
+        assertFalse(model.connected)
+    }
 
     @Test fun remoteProfilesWithTheSameDeviceIdAreSeparatedByKind(): Unit = runBlocking {
         val store = FlutterSharedPrefsStore(app)

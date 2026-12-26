@@ -241,7 +241,12 @@ internal fun ComputerPanel(
     offer?.let { proposed ->
         if (enabled) ConfirmComputer(
             strings, proposed.computer,
-            onDismiss = { offer = null },
+            onDismiss = {
+                offer = null
+                // Consume an inbound link when the user declines. Rotation must not
+                // resurrect the same one-time pairing request from the shell.
+                if (initialLink != null) onBack()
+            },
             onConfirm = {
                 offer = null
                 dial(proposed.computer, proposed.secret)
@@ -312,7 +317,11 @@ private fun ConfirmComputer(strings: L10n, computer: PairedComputer, onDismiss: 
                 Text(strings.remotePairConfirm)
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(strings.commonCancel) } },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.testTag("computer.decline")) {
+                Text(strings.commonCancel)
+            }
+        },
     )
 }
 

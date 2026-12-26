@@ -70,7 +70,10 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         val carrier get() = connection.carrier
         val run get() = connection.run
         fun current(): Boolean = connection.current()
-        val directory = SessionDirectory.from(carrier)
+        val directory by lazy {
+            check(connection.hasDsh)
+            SessionDirectory.from(carrier)
+        }
         val key = UUID.randomUUID().toString()
         val binding: Int = connection.binding(bindings)
         val drafts = SessionDrafts()
@@ -78,6 +81,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         val drawer = ChatHomeShellState()
         // Private to this login. Never serialize a member key as a route or an Intent.
         var memberChat: String? = null
+        var pairing: ShellEntry.Pairing? = null
     }
 
     private var host by mutableStateOf<Host?>(null)
@@ -88,9 +92,24 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     private var workspaceDeadline: Job? = null
     private var visible = false
     val carrier: DshCarrier? get() = host?.carrier
+    val loginIdentity get() = host?.key
     val agentCarrier get() = host?.connection?.agentCarrier
     val agentOnly get() = host?.connection?.hasDsh == false
     val managedLocal get() = host?.run?.current() == true
+    val localOrigin get() = host?.run?.takeIf { it.current() }?.let { "http://127.0.0.1:${it.port}" }
+    val remoteHost get() = host?.connection?.remote != null
+    val relayHost get() = host?.connection?.remote?.kind == "relay"
+    fun reopenRelay(source: DshCarrier) {
+        if (carrier !== source || !relayHost || connecting) return
+        // A second control socket for the same phone can revoke the previous login.
+        // Retire it first, only after the user accepts the host-switch warning.
+        closeHost(signOut = false)
+        inbox?.offer(ShellEntry.RelaySwitch)?.routed = true
+    }
+    fun stagePairing(source: DshCarrier, offer: ShellEntry.Pairing?) {
+        host?.takeIf { it.carrier === source }?.pairing = offer
+    }
+    fun pairing(source: DshCarrier) = host?.takeIf { it.carrier === source }?.pairing
     fun providerStore(source: DshCarrier): ManagedProviderStore? {
         val owner = host?.takeIf { it.carrier === source && it.run?.current() == true } ?: return null
         return ManagedProviderStore(FlutterSecureSecretStore(getApplication<Application>())) {
@@ -177,13 +196,25 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Invoked on main. A rejected transfer leaves the remote login with the initiating screen. */
-    fun connectRemote(connection: ChatConnection): Boolean {
-        if (connection.remote == null || !connection.current()) return false
-        return beginLogin(null) { connection }
+    fun connectRemote(source: DshCarrier?, acquire: () -> ChatConnection): Boolean {
+        val previous = host
+        if (source !== previous?.carrier || previous?.current() == false) return false
+        if ((previous == null && !visible) || connecting || !viewModelScope.isActive) return false
+        val ready = try { acquire() } catch (_: Exception) {
+            loginFailed = true
+            return false
+        }
+        return beginLogin(null, previous) { ready }
     }
 
-    private fun beginLogin(owner: ManagedEngineHost?, acquire: suspend () -> ChatConnection): Boolean {
-        if (!visible || connecting || connected || !viewModelScope.isActive) return false
+    fun cancelSwitch(source: DshCarrier) {
+        if (carrier === source && connecting) login?.cancel()
+    }
+
+    private fun beginLogin(
+        owner: ManagedEngineHost?, previous: Host? = null, acquire: suspend () -> ChatConnection,
+    ): Boolean {
+        if (host !== previous || (previous == null && !visible) || connecting || !viewModelScope.isActive) return false
         connecting = true
         loginFailed = false
         login = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -192,18 +223,26 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 val connectedHost = try {
                     val view = connection.loadView(prefs, viewModelScope)
                     ensureActive()
+                    check(host === previous && connection.current())
                     val result = Host(connection, view)
-                    stopObserving = owner?.observe {
-                        if (host === result && !result.current()) closeHost(signOut = false)
+                    if (owner != null) {
+                        stopObserving = owner.observe {
+                            if (host === result && !result.current()) closeHost(signOut = false)
+                        }
                     }
                     check(result.current())
                     result
                 } catch (failure: Exception) {
-                    stopObserving?.invoke()
-                    stopObserving = null
+                    if (owner != null) {
+                        stopObserving?.invoke()
+                        stopObserving = null
+                    }
                     withContext(NonCancellable + Dispatchers.IO) { runCatching { connection.close() } }
                     throw failure
                 }
+                // No suspension between retiring the old login and publishing its replacement.
+                // The old host and its drafts stay alive on a failed or cancelled acquisition.
+                if (previous != null) closeHost(signOut = false, switching = true)
                 // Publishing the host replaces the login route. The chat list starts both
                 // readers in foreground(true) once the login lifecycle has been disposed.
                 host = connectedHost
@@ -259,7 +298,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
 
     fun disconnect() = closeHost(signOut = true)
 
-    private fun closeHost(signOut: Boolean) {
+    private fun closeHost(signOut: Boolean, switching: Boolean = false) {
         monitor?.cancel()
         monitor = null
         stopObserving?.invoke()
@@ -274,14 +313,14 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         if (signOut) host?.view?.state?.signOut()
         sessionAlerts?.stop()
         schedules(false)
-        login?.cancel()
+        if (!switching) login?.cancel()
         stopDirectory()
         selection?.close()
         selection = null
         emitNotifications(notifications.onHostChanged(null))
         val previous = host
         host = null
-        bindings.clear()
+        if (!switching) bindings.clear()
         requestedSession = null
         status = ChatHomeStatus.Loading
         workspace = null

@@ -60,6 +60,8 @@ import io.github.kouzakiumi.dsh_pocket.chat.*
 import io.github.kouzakiumi.dsh_pocket.core.design.DshHoldToConfirmDialog
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsScaffold
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
@@ -70,6 +72,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 
 @Serializable private object ChatListRoute
+@Serializable private object RemoteHostsPage
 @Serializable private object RoomsRoute
 @Serializable private object WorkspaceBrowserPage
 @Serializable private object AgentSettingsPage
@@ -117,8 +120,25 @@ internal fun NativeConversations(
         Surface(Modifier.fillMaxSize()) {
             BeforeLocalLogin(strings) {
                 val engine = model.engine
-                if (engine == null) LocalSignIn(model, strings)
-                else EngineStatus(engine, strings, login = model, back = onSettings)
+                var remote by remember(model) { mutableStateOf(false) }
+                val incoming = inbox.current?.takeIf { it.routed && it.entry.opensRemote() }
+                if (remote || incoming != null) {
+                    key(incoming) {
+                        RemoteHostPicker(
+                            strings, model, source = null, offer = incoming?.entry as? ShellEntry.Pairing,
+                            reopenRelay = incoming?.entry == ShellEntry.RelaySwitch,
+                            onAccepted = {
+                                remote = true
+                                incoming?.let(model::finishEntry)
+                            },
+                            onBack = {
+                                remote = false
+                                incoming?.let(model::finishEntry)
+                            },
+                        )
+                    }
+                } else if (engine == null) LocalSignIn(model, strings) { remote = true }
+                else EngineStatus(engine, strings, login = model, onRemote = { remote = true }, back = onSettings)
             }
         }
         return
@@ -171,21 +191,23 @@ internal fun NativeConversations(
             }
         }
     }
+    // A complete navigation graph belongs to exactly one login. In particular, a replaced
+    // client's open editor must not be restored with a new host or a different service set.
+    key(model.loginIdentity) {
+        HostDestinations(strings, model, carrier, activityLifecycle, inbox, onSettings)
+    }
+}
+
+@Composable
+private fun HostDestinations(
+    strings: L10n, model: ChatHostModel, carrier: DshCarrier, activityLifecycle: Lifecycle,
+    inbox: ShellInbox, onSettings: () -> Unit,
+) {
+    val context = LocalContext.current.applicationContext
     val agentHost = model.agentCarrier ?: return
     val profile = model.chatView?.hostId
     val availability = remember(carrier, profile) {
         profile?.let { AgentAvailability(FlutterSharedPrefsStore(context), it.substringBefore(':'), it.substringAfter(':')) }
-    }
-    if (model.agentOnly) {
-        val disabled by produceState<Set<String>?>(null, availability) {
-            value = withContext(Dispatchers.IO) { availability?.disabledBackends().orEmpty() }
-        }
-        val hidden = disabled
-        if (hidden == null) LinearProgressIndicator()
-        else AgentRoute(agentHost, strings, onBack = {
-            if (model.carrier === carrier) model.disconnect()
-        }, disabled = hidden)
-        return
     }
     val nav = rememberNavController()
     val back: () -> Unit = { nav.popBackStack() }
@@ -208,6 +230,25 @@ internal fun NativeConversations(
         enterTransition = { EnterTransition.None }, exitTransition = { ExitTransition.None }) {
         composable<ChatListRoute> {
             var routeLeaving by remember { mutableStateOf(false) }
+            fun openDestination(route: Any) {
+                if (model.carrier !== carrier || nav.currentDestination?.hasRoute<ChatListRoute>() != true) return
+                if (route == AgentRoutePage) model.setMemberChat(carrier, null)
+                routeLeaving = true
+                model.foreground(false, keepSession = false)
+                nav.navigate(route) { launchSingleTop = true }
+            }
+            val request = inbox.current?.takeIf { it.routed }
+            if (request != null && request.entry.opensRemote()) LaunchedEffect(request) {
+                if (inbox.current === request && model.carrier === carrier) {
+                    model.stagePairing(carrier, request.entry as? ShellEntry.Pairing)
+                    openDestination(RemoteHostsPage)
+                    model.finishEntry(request)
+                }
+            }
+            if (model.agentOnly) {
+                AgentOnlyHome(strings, model, carrier, request, onSettings, ::openDestination)
+                return@composable
+            }
             LifecycleStartEffect(model) {
                 routeLeaving = false
                 model.foreground(true)
@@ -230,11 +271,13 @@ internal fun NativeConversations(
                     model.foreground(false, keepSession = false)
                     onSettings()
                 },
-            ) { route ->
-                if (route == AgentRoutePage) model.setMemberChat(carrier, null)
-                routeLeaving = true
-                model.foreground(false, keepSession = false)
-                nav.navigate(route) { launchSingleTop = true }
+                navigate = ::openDestination,
+            )
+        }
+        composable<RemoteHostsPage> {
+            RemoteHostPicker(strings, model, carrier, model.pairing(carrier)) {
+                model.stagePairing(carrier, null)
+                back()
             }
         }
         composable<AgentRoutePage> {
@@ -311,6 +354,42 @@ internal fun NativeConversations(
                     back()
                 }
             })
+        }
+    }
+}
+
+/** A desktop can supply Agent Host without a running DSH. Nothing here starts a DSH feed. */
+@Composable
+private fun AgentOnlyHome(
+    strings: L10n, model: ChatHostModel, carrier: DshCarrier, request: ShellDelivery?,
+    onSettings: () -> Unit, openDestination: (Any) -> Unit,
+) {
+    if (request != null && !request.entry.opensRemote()) {
+        if ((request.entry as? ShellEntry.Page)?.page == ShellPage.Channels) {
+            LaunchedEffect(request) {
+                if (model.carrier === carrier) {
+                    openDestination(ChannelSettingsPage)
+                    model.finishEntry(request)
+                }
+            }
+        } else {
+            EntryProblem(strings.computerNoDshTitle, strings) { model.finishEntry(request) }
+        }
+    }
+    DshSettingsScaffold(title = strings.computerSectionTitle, modifier = Modifier.testTag("agent-only")) {
+        item {
+            DshSettingsSection {
+                DshSettingsRow(strings.computerNoDshTitle)
+                DshSettingsRow(strings.desktopAgents, Modifier.testTag("open-agents"), onClick = { openDestination(AgentRoutePage) })
+                DshSettingsRow(strings.hiveTitle, Modifier.testTag("open-hive"), onClick = { openDestination(RoomsRoute) })
+                DshSettingsRow(strings.modelChannelsTitle, Modifier.testTag("open-channels"), onClick = { openDestination(ChannelSettingsPage) })
+                DshSettingsRow(strings.agentSettingsTitle, Modifier.testTag("open-agent-settings"), onClick = { openDestination(AgentSettingsPage) })
+                DshSettingsRow(strings.remoteSwitchHost, Modifier.testTag("open-remote"), onClick = { openDestination(RemoteHostsPage) })
+                DshSettingsRow(strings.commonSettings, onClick = onSettings)
+                DshSettingsRow(strings.commonClose, Modifier.testTag("disconnect"), onClick = {
+                    if (model.carrier === carrier) model.disconnect()
+                })
+            }
         }
     }
 }
@@ -415,7 +494,7 @@ private fun ChatListContent(
             { if (model.workspaceActions === actions) managing = true }
         }
         val labels = remember(strings) { ChatHomeLabels.from(strings) }
-        val delivery = inbox.current?.takeIf { it.routed }
+        val delivery = inbox.current?.takeIf { it.routed && !it.entry.opensRemote() }
         if (delivery != null) key(delivery) {
             val entry = delivery.entry
             if (entry is ShellEntry.Compose) {
@@ -485,6 +564,8 @@ private fun ChatListContent(
                         DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
                             DropdownMenuItem(text = { Text(strings.shellSearchChats) },
                                 onClick = { expanded = false; navigate(LibraryRoute) }, modifier = Modifier.testTag("open-library"))
+                            DropdownMenuItem(text = { Text(strings.remoteSwitchHost) },
+                                onClick = { expanded = false; navigate(RemoteHostsPage) }, modifier = Modifier.testTag("open-remote"))
                             DropdownMenuItem(text = { Text(strings.remoteWorkspaceManage) },
                                 enabled = manage != null, modifier = Modifier.testTag("open-workspaces"),
                                 onClick = { expanded = false; manage?.invoke() })
@@ -690,7 +771,7 @@ private fun SessionEditor(
 }
 
 @Composable
-private fun LocalSignIn(model: ChatHostModel, strings: L10n) {
+private fun LocalSignIn(model: ChatHostModel, strings: L10n, onRemote: () -> Unit) {
     // Deliberately not saveable. Neither Intent extras nor saved state may supply credentials.
     var port by remember { mutableStateOf("") }
     var token by remember { mutableStateOf("") }
@@ -712,6 +793,8 @@ private fun LocalSignIn(model: ChatHostModel, strings: L10n) {
             modifier = Modifier.testTag("engine-login")) {
             Text(if (model.connecting) strings.chatConnecting else strings.commonSignIn)
         }
+        OutlinedButton(onClick = onRemote, enabled = !model.connecting,
+            modifier = Modifier.testTag("engine-remote")) { Text(strings.remoteManageHosts) }
     }
 }
 

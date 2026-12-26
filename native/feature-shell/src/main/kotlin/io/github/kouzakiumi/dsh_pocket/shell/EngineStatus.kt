@@ -64,7 +64,10 @@ interface EngineSettingsHost {
 }
 
 @Composable
-internal fun EngineStatus(host: EngineSettingsHost, strings: L10n, login: ChatHostModel? = null, back: () -> Unit) {
+internal fun EngineStatus(
+    host: EngineSettingsHost, strings: L10n, login: ChatHostModel? = null,
+    onRemote: (() -> Unit)? = null, back: () -> Unit,
+) {
     var revision by remember(host) { mutableIntStateOf(0) }
     var requested by remember(host) { mutableStateOf<Boolean?>(null) }
     var confirm by remember(host) { mutableStateOf<EngineAction?>(null) }
@@ -153,6 +156,12 @@ internal fun EngineStatus(host: EngineSettingsHost, strings: L10n, login: ChatHo
         item {
             DshSettingsSection {
                 if (busy) LinearProgressIndicator()
+                if (onRemote != null) DshSettingsRow(
+                    title = strings.remoteManageHosts,
+                    subtitle = strings.catalogRemoteSummary,
+                    enabled = !busy && login?.connecting != true,
+                    modifier = Modifier.testTag("engine-remote"), onClick = onRemote,
+                )
                 DshSettingsRow(if (failed) strings.commonRetry else strings.webRefresh,
                     subtitle = if (failed) strings.phoneEngineError else null, enabled = !busy,
                     showChevron = false, onClick = ::refresh)

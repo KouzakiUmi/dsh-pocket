@@ -46,7 +46,7 @@ internal class ChatConnection private constructor(
         if (!retired.compareAndSet(false, true)) return
         try {
             if (agentCarrier !== carrier) runCatching { agentCarrier.close() }
-            if (http != null) carrier.close()
+            if (http != null || !hasDsh) carrier.close()
         } finally {
             // A relay session owns its carrier, the SSH and desktop owners own the forwarder.
             release()
@@ -74,12 +74,19 @@ internal class ChatConnection private constructor(
         fun forwarded(
             profile: RemoteProfile, localPort: Int, remotePort: Int, cookie: String,
             lost: StateFlow<Boolean>, current: () -> Boolean, close: suspend () -> Unit,
-            hasDsh: Boolean = true, agents: DshCarrier? = null,
+            hasDsh: Boolean = true, agents: ((DshCarrier?) -> DshCarrier)? = null,
         ): ChatConnection {
             require(profile.kind == "ssh" || profile.kind == "computer")
+            if (!hasDsh) {
+                require(profile.kind == "computer" && agents != null)
+                // The agent gateway has its own endpoints and credentials. Never point a DSH
+                // reader at it, even when the desktop advertises only this single service.
+                val agent = agents(null)
+                return ChatConnection(agent, null, null, profile, lost, current, close, agent, false)
+            }
             val login = HttpLogin(localPort, cookie, remotePort)
             val host = login.connect()
-            return ChatConnection(host, login, null, profile, lost, current, close, agents ?: host, hasDsh)
+            return ChatConnection(host, login, null, profile, lost, current, close, agents?.invoke(host) ?: host)
         }
 
         fun relay(

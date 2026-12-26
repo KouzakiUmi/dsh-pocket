@@ -11,6 +11,7 @@ class ShellInboxTest {
         assertEquals(ShellPage.Workspaces, ShellPage.parse("dshgo://open/workspaces"))
         assertEquals(ShellPage.Channels, ShellPage.parse("dshgo://open/agent-channels"))
         assertEquals(ShellPage.Providers, ShellPage.parse("dshgo://open/models"))
+        assertEquals(ShellPage.Remote, ShellPage.parse("dshgo://open/remote"))
         assertNull(ShellPage.parse("dshgo://open/models?key=external"))
         for (uri in listOf(
             "https://open/appearance", "dshgo://share/appearance", "dshgo://open",
@@ -19,6 +20,28 @@ class ShellInboxTest {
             "dshgo://open/voice-input", "dshgo://open/Settings", "dshgo://open/files",
             "dshgo://open/workspaces%2fprivate", "dshgo://open//settings", "dshgo://open/new",
         )) assertNull(uri, ShellPage.parse(uri))
+    }
+
+    @Test fun pairingIsAnOpaqueConsentRequestAndNeverAPageOrChatSelection() {
+        val inbox = ShellInbox()
+        val code = "cGFpci1zZWNyZXQtMTIzNA"
+        val offer = "dshgo://pair?v=1&k=OS0XSjizsb6vrx_oJIcIQcX6UxvG6v22QCwSRmRIjBw" +
+            "&s=$code&n=Desk&a=127.0.0.1:47116"
+        assertNull(ShellPage.parse(offer))
+        inbox.openPage(offer)
+        val delivery = checkNotNull(inbox.current)
+        val entry = delivery.entry as ShellEntry.Pairing
+        assertTrue(entry.opensRemote())
+        assertFalse(entry.toString().contains(code))
+        assertEquals(offer, entry.link)
+        assertFalse(inbox.awaitingSelection)
+        assertTrue(inbox.finish(delivery))
+        for (invalid in listOf(offer + "&s=$code", offer + "#extra", offer.replace("pair?", "pair/path?"),
+            offer.replace("pair?", "user@pair?"), offer.replace("dshgo", "https"), offer + "a".repeat(8192))) {
+            inbox.openPage(invalid)
+            assertSame(ShellEntry.Invalid, inbox.current?.entry)
+            inbox.clear()
+        }
     }
 
     @Test fun lateOrDuplicateAnswersNeverConsumeTheNextShare() {

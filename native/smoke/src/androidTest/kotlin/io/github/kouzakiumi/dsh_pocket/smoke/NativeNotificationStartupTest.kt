@@ -291,6 +291,33 @@ class NativeNotificationStartupTest {
         }
     }
 
+    @Test fun coldDesktopLinkRequiresConsentAndNeverDialsOnRecreationOrCancel() {
+        val app = targetApp()
+        withOnboardingPrefs(app, seen = true) {
+            MockWebServer().use { server ->
+                server.start(InetAddress.getByName("127.0.0.1"), 0)
+                val offer = "dshgo://pair?v=1&k=OS0XSjizsb6vrx_oJIcIQcX6UxvG6v22QCwSRmRIjBw" +
+                    "&s=cGFpci1zZWNyZXQtMTIzNA&n=Desk&a=127.0.0.1:${server.port}"
+                val intent = Intent(app, NativeMainActivity::class.java)
+                    .setAction(Intent.ACTION_VIEW).setData(android.net.Uri.parse(offer))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                ExternalLaunch().launch(intent) { scenario ->
+                    awaitTag("computer.confirm")
+                    scenario.onActivity { assertNull(it.intent.data); assertNull(it.intent.extras) }
+                    scenario.recreate()
+                    awaitTag("computer.confirm")
+                    scenario.onActivity { assertNull(it.intent.data) }
+                    compose.onNodeWithTag("computer.decline").performClick()
+                    awaitTag("engine-login")
+                    scenario.recreate()
+                    awaitTag("engine-login")
+                    compose.onNodeWithTag("computer.confirm").assertDoesNotExist()
+                }
+                assertEquals(0, server.requestCount)
+            }
+        }
+    }
+
     @Test fun coldResumeChatKeepsUnacknowledgedNoticesAndDoesNotConnect() {
         val app = targetApp()
         withOnboardingPrefs(app, seen = false) { prefs ->

@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HttpWsCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionCreated
 import java.util.concurrent.TimeUnit
@@ -43,12 +44,41 @@ class ChatConnectionTest {
         for ((kind, id) in listOf("local" to "local", "computer" to "this", "ssh" to " ", "relay" to "bad\nid")) {
             assertThrows(IllegalArgumentException::class.java) { RemoteProfile(kind, id) }
         }
-        val login = ChatConnection.forwarded(RemoteProfile("computer", "desktop"), 7000, 7001,
-            "agents=only", MutableStateFlow(false), { true }, {}, hasDsh = false)
+        var closed = 0
+        val backing = HttpWsCarrier("http://127.0.0.1:1/")
+        val agent = object : DshCarrier by backing {
+            override suspend fun close() { closed++; backing.close() }
+        }
+        val login = ChatConnection.forwarded(RemoteProfile("computer", "desktop"), 0, 0,
+            "", MutableStateFlow(false), { true }, { assertEquals(1, closed) }, hasDsh = false,
+            agents = { assertNull(it); agent })
+        assertSame(agent, login.carrier)
+        assertSame(agent, login.agentCarrier)
         assertFalse(login.hasDsh)
         assertThrows(IllegalArgumentException::class.java) { login.reader("s", 3) { true } }
         login.close()
+        login.close()
+        assertEquals(1, closed)
         assertFalse(login.current())
+    }
+
+    @Test fun pairedDesktopUsesIndependentServicesAndRetiresBothBeforeTheForwarder(): Unit = runBlocking {
+        val agent = HttpWsCarrier("http://127.0.0.1:2/", "agents=own")
+        var authority: DshCarrier? = null
+        var closed = 0
+        val login = ChatConnection.forwarded(RemoteProfile("computer", "desk"), 1, 3080,
+            "dsh-auth-3080=other", MutableStateFlow(false), { true }, {
+                for (service in listOf(checkNotNull(authority), agent)) {
+                    val failure = runCatching { service.openLink() }.exceptionOrNull()
+                    assertTrue(failure is io.github.kouzakiumi.dsh_pocket.core.protocol.DshClosedException)
+                }
+                closed++
+            }, agents = { authority = it; agent })
+        assertSame(login.carrier, authority)
+        assertSame(agent, login.agentCarrier)
+        assertNotSame(agent, login.carrier)
+        login.close()
+        assertEquals(1, closed)
     }
 
     @Test fun relayHasNoImplicitHttpFallbackAndTheOwningSessionIsReleasedOnce(): Unit = runBlocking {
