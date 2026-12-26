@@ -1,4 +1,4 @@
-> **最新交接**　[会话恢复与工作区偏好](docs/design/android-native-handoff-2026-12-26.md#会话恢复与工作区偏好)已集成到本地 `28951bcf`。下方为历史记录。手机只做轻量检查，重型验证交给 CI。本轮待 CI 验证，未推送。
+> **最新交接**　[Android 原生应用集成](docs/design/android-native-handoff-2026-12-26.md#原生应用集成)。本地实现 `d6fbb920` 已合入 main，2.3.24 的签名包与构建号以 [GitHub Release](https://github.com/KouzakiUmi/dsh-pocket/releases/latest) 为准。升级基线为 2.3.23。手机只做轻量检查，重型验证交给 CI。下方为历史记录。
 
 # 正式 Android 宿主在前台服务存活期间重启引擎
 

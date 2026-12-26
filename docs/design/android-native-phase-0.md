@@ -2,6 +2,8 @@
 
 2026-12-26，房间 `ukffv`。本轮从 `c41218e7` 起步，已核对远端全部分支头。当时 `main`、`origin/main` 与远端标签 `v2.3.22+12260103` 指向同一提交。原方案中“待推送”的状态已过期。本轮没有推送、安装或发布，根目录发布说明仍对应 2.3.22。
 
+> 本文保留底座集成当时的分支、入口和验收状态。Android 应用已在 `3c968588` 切到 Kotlin 主壳，当前入口和实测结果见[原生应用集成](android-native-handoff-2026-12-26.md#原生应用集成)。
+
 ## 范围与入口
 
 - [独立 Android 工程](../../native/settings.gradle.kts) 和 [Pocket Android 工程](../../app/android/settings.gradle.kts) 共用三个核心库、`:feature-shell` 与同一份[版本目录](../../native/gradle/libs.versions.toml)。[独立冒烟应用](../../native/smoke/src/main/AndroidManifest.xml) 只属于前者，使用独立包名和数据目录，目标 SDK 为 28。Pocket 仅在调试变体注册非导出的 [NativeMainActivity](../../native/feature-shell/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/shell/NativeMainActivity.kt)。正式启动、分享、深链、聊天订阅及读写资格保持原样。

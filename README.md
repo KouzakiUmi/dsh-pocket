@@ -10,7 +10,7 @@ DSH Pocket 是 KouzakiUmi 维护的独立 Android 项目，面向日常工作，
 
 Android 开发入口位于 [app/android](app/android)，由 Kotlin 和 Compose 实现。[native/](native/) 提供主聊天、Agent、蜂巢、设置、远程连接及协议模块。应用 APK 直接打包 Android 服务和运行时，构建不依赖 Flutter SDK。桌面、iOS、OHOS 的共享 Dart 代码及历史协议回放另行验证。
 
-这次入口迁移尚未发布。2.3.23 的已安装版本保持原状。CI 专用验证包使用单独的应用标识，不访问正式包的数据。
+2.3.24 起，Android 使用原生入口。由 2.3.x 升级时请使用同签名的正式 APK 直接覆盖安装，保留原应用数据。CI 专用验证包使用单独的应用标识，不访问正式包的数据。
 
 [原架构参考分支](https://github.com/KouzakiUmi/dsh-pocket/tree/reference/flutter) 仅保留作历史行为对照，不再同步上游变更。切换前的版本保留在 [2.2.1 固定基线](https://github.com/KouzakiUmi/dsh-pocket/tree/reference/flutter-2.2.1)。只有 `main` 发布正式更新。
 
