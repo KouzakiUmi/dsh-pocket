@@ -136,6 +136,8 @@ data class ChatScreenCallbacks(
     val onDismissError: (() -> Unit)? = null,
     val replyActions: (@Composable (AssistantChatItem) -> Unit)? = null,
     val queuedPrompts: (@Composable () -> Unit)? = null,
+    val workspaceCwd: String? = null,
+    val onWorkspaceFile: ((String) -> Unit)? = null,
 )
 
 /** Stable test tags for Compose UI regressions. */
@@ -347,6 +349,8 @@ fun ChatScreen(
                         onLink = callbacks.onLink,
                         onImage = callbacks.onImage,
                         onTool = callbacks.onTool,
+                        workspaceCwd = callbacks.workspaceCwd,
+                        onWorkspaceFile = if (signedOut) null else callbacks.onWorkspaceFile,
                         onNotice = callbacks.onNotice,
                         onFileChange = callbacks.onFileChange ?: if (signedOut) null else { change: ChatFileChange ->
                             if (state.sessionKey == currentState.sessionKey &&

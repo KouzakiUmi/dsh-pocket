@@ -147,6 +147,21 @@ class ChatTimelineTest {
         assertEquals(change.path, opened?.path)
     }
 
+    @Test fun mediaPreviewRequiresATapAndUsesTheRelativePath() {
+        var opened: String? = null
+        val media = mapOf("kind" to "video", "status" to "done", "items" to listOf(mapOf("path" to "/work/out/movie.mp4")))
+        val item = ToolChatItem("clip", "get_media_result", "{}", ToolStatus.SUCCEEDED, meta = mapOf("dsh-go/media" to media))
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatTimeline(listOf(item), labels(), workspaceCwd = "/work", onWorkspaceFile = { opened = it })
+            }
+        }
+        val button = rule.onNodeWithText("out/movie.mp4").assertIsDisplayed()
+        assertEquals(null, opened)
+        button.performClick()
+        assertEquals("out/movie.mp4", opened)
+    }
+
     @Test fun streamingUpdateKeepsStableKeyAndFollowsBottom() {
         val items = mutableStateOf(
             (1..30).map { index ->

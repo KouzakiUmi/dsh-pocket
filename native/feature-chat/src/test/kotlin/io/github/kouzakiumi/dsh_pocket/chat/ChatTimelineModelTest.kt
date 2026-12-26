@@ -213,6 +213,22 @@ class ChatTimelineModelTest {
         assertEquals(listOf("result.pdf", "chart.png"), files)
     }
 
+    @Test fun mediaResultsOnlyExposeCompletedWorkspaceImagesAndVideos() {
+        val media = JSONObject("""{"v":1,"kind":"video","items":[
+            {"path":"/work/movie.mp4","poster":"cover.png"},{"path":"./pictures/still.webp"},
+            {"path":"https://example.org/a.jpg"},{"path":"content://device/a.png"},{"path":"file:/a.mp4"},
+            {"path":"/work-other/a.jpg"},{"path":"../outside.png"},{"path":"secret.txt"}]}""")
+        val item = tool("get_media_result", "{}", JSONObject().put("dsh-go/media", media))
+        for (status in listOf("running", "failed")) {
+            media.put("status", status)
+            assertTrue(chatWorkspaceFiles(listOf(item), "/work", emptyList()).isEmpty())
+        }
+        media.put("status", "done")
+        assertEquals(listOf("movie.mp4", "pictures/still.webp"),
+            chatWorkspaceFiles(listOf(item), "/work", listOf("movie.mp4")))
+        assertEquals(listOf("pictures/still.webp"), chatMediaResult(item, null)?.files)
+    }
+
     @Test fun groupedCountsAreUnknownWhenAnyHunkExceedsBudget() {
         val meta = JSONObject().put(
             "diffs",

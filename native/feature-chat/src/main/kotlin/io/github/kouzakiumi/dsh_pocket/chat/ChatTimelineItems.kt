@@ -42,6 +42,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.FileAttachment
@@ -66,6 +67,8 @@ internal fun ChatTimelineItem(
     onTool: ((ToolChatItem) -> Unit)?,
     onNotice: ((NoticeChatItem) -> Unit)?,
     onFileChange: ((ChatFileChange) -> Unit)?,
+    workspaceCwd: String?,
+    onWorkspaceFile: ((String) -> Unit)?,
     onImageAttachment: ((ImageAttachment) -> Unit)?,
     onFileAttachment: ((FileAttachment) -> Unit)?,
     loadImage: (suspend (ImageAttachment) -> ByteArray)?,
@@ -110,6 +113,8 @@ internal fun ChatTimelineItem(
                 onLink = onLink,
                 onImage = onImage,
                 onFileChange = onFileChange,
+                workspaceCwd = workspaceCwd,
+                onWorkspaceFile = onWorkspaceFile,
                 onImageAttachment = onImageAttachment,
                 onFileAttachment = onFileAttachment,
                 loadImage = loadImage,
@@ -330,6 +335,8 @@ private fun ToolMessage(
     onLink: (String) -> Unit,
     onImage: (String) -> Unit,
     onFileChange: ((ChatFileChange) -> Unit)?,
+    workspaceCwd: String?,
+    onWorkspaceFile: ((String) -> Unit)?,
     onImageAttachment: ((ImageAttachment) -> Unit)?,
     onFileAttachment: ((FileAttachment) -> Unit)?,
     loadImage: (suspend (ImageAttachment) -> ByteArray)?,
@@ -337,7 +344,9 @@ private fun ToolMessage(
     val summary = remember(item.callId, item.name, item.arguments) { chatToolSummary(item) }
     val changes = remember(item.callId, item.name, item.arguments, item.status, item.meta) { chatFileChanges(item) }
     var expanded by rememberSaveable(key = itemKey) { mutableStateOf(false) }
-    val statusColor = when (item.status) {
+    val media = remember(item, workspaceCwd) { chatMediaResult(item, workspaceCwd) }
+    val status = media?.status ?: item.status
+    val statusColor = when (status) {
         ToolStatus.FAILED, ToolStatus.DENIED -> DshThemeTokens.colors.danger
         ToolStatus.SUCCEEDED -> DshThemeTokens.colors.success
         ToolStatus.AWAITING_APPROVAL -> DshThemeTokens.colors.warning
@@ -369,7 +378,10 @@ private fun ToolMessage(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    summary.detail?.let { detail ->
+                    val detail = if (media != null && labels.visualStrings != null) {
+                        media.description(labels.visualStrings)
+                    } else summary.detail
+                    detail?.let {
                         Text(
                             text = detail,
                             style = MaterialTheme.typography.bodySmall,
@@ -380,7 +392,7 @@ private fun ToolMessage(
                     }
                 }
                 Text(
-                    text = labels.toolStatus[item.status] ?: labels.tool,
+                    text = labels.toolStatus[status] ?: labels.tool,
                     style = MaterialTheme.typography.labelMedium,
                     color = statusColor,
                 )
@@ -389,6 +401,11 @@ private fun ToolMessage(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+            media?.files?.forEach { path ->
+                TextButton(onClick = { onWorkspaceFile?.invoke(path) }, enabled = onWorkspaceFile != null) {
+                    Text(path, Modifier.fillMaxWidth(), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
             }
             if (changes.isNotEmpty()) {
                 FileChangeCard(itemKey = itemKey, changes = changes, labels = labels, onFileChange = onFileChange)
@@ -438,6 +455,26 @@ private fun ToolMessage(
             }
         }
     }
+}
+
+private fun ChatMediaResult.description(strings: L10n): String = with(strings) {
+    val kind = if (video) mediaKindVideo else mediaKindImage
+    val state = when (status) {
+        ToolStatus.RUNNING -> mediaGenerating
+        ToolStatus.SUCCEEDED -> mediaAiGenerated
+        else -> when (error) {
+            "cancelled" -> mediaCancelled
+            "policy", "policy-input" -> mediaErrorPolicyInput
+            "policy-output" -> mediaErrorPolicyOutput
+            "auth", "unauthorized" -> mediaErrorAuth
+            "balance", "insufficient-balance" -> mediaErrorBalance
+            "quota", "daily-limit" -> mediaErrorQuota
+            "unavailable", "network", "timeout", "server" -> mediaErrorUnavailable
+            "expired" -> mediaErrorExpired
+            else -> mediaErrorGeneric
+        }
+    }
+    "$kind · $state"
 }
 
 @Composable
