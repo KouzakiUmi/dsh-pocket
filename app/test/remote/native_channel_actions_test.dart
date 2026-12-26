@@ -17,7 +17,6 @@ import 'package:dsh_app/state/model_channels_state.dart';
 import 'package:dsh_app/ui/common/native_action_panel.dart';
 import 'package:dsh_app/ui/remote/channels/agent_channel_sheet.dart';
 import 'package:dsh_app/ui/remote/model_channel_page.dart';
-import 'package:dsh_app/ui/remote/native_model_channel_page.dart';
 import 'package:dsh_app/ui/remote/model_channels_page.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
@@ -467,7 +466,6 @@ void main() {
     await views.actionPick(zh.channelEdit);
     await pumpFrames(tester, 12);
     expect(find.byType(ModelChannelPage), findsOneWidget);
-    expect(find.byType(NativeModelChannelPage), findsOneWidget);
     expect(tester.widget<ModelChannelPage>(find.byType(ModelChannelPage)).existing?.id, 'k2');
   });
 

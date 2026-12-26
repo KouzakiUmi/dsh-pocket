@@ -30,11 +30,12 @@ List<Override> _overrides({
   FakeInstalled? installed,
   String session = parentId,
   HostConnection? connection,
+  bool safe = false,
 }) => [
   activeConnectionProvider.overrideWithValue(AsyncData<HostConnection?>(connection ?? fakeConnection)),
   currentSessionProvider.overrideWith(() => FixedSession(session)),
   modelCatalogProvider.overrideWith((ref) async => testCatalog),
-  localSafeModeProvider.overrideWithValue(false),
+  localSafeModeProvider.overrideWithValue(safe),
   ...agentsOverrides(
     sampleAgentSessions(withTeam: team != null),
     team: team,
@@ -49,6 +50,7 @@ Future<ProviderContainer> _pump(
   FakeInstalled? installed,
   Widget? home,
   HostConnection? connection,
+  bool safe = false,
 }) async {
   await tester.runAsync(loadGoldenFonts);
   tester.view.devicePixelRatio = 2;
@@ -58,7 +60,7 @@ Future<ProviderContainer> _pump(
     goldenApp(
       home: home ?? const TeamPage(),
       brightness: Brightness.light,
-      overrides: _overrides(team: team, installed: installed, connection: connection),
+      overrides: _overrides(team: team, installed: installed, connection: connection, safe: safe),
     ),
   );
   await settle(tester);
@@ -231,6 +233,14 @@ void main() {
     await tester.tap(find.text('开启团队'));
     await settle(tester);
     expect(installed.switched, [(agentTeamBundle, true)]);
+  });
+
+  testWidgets('safe mode cannot activate a disabled team plugin', (tester) async {
+    final installed = FakeInstalled([teamBundleOff]);
+    await _pump(tester, installed: installed, safe: true);
+    expect(find.text('智能体团队未开启'), findsOneWidget);
+    expect(find.text('开启团队'), findsNothing);
+    expect(installed.switched, isEmpty);
   });
 
   testWidgets('bundle on but no Team yet: a retry, no switch', (tester) async {

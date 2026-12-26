@@ -365,14 +365,16 @@ void main() {
     expect(find.byKey(const ValueKey('channel-official')), findsOneWidget);
   });
 
-  // DSH credential import is Android-native now; its form regression lives in
-  // native_model_channel_test.dart rather than this legacy Flutter-form suite.
   group('form', () {
     testWidgets('a preset fills everything and locks nothing; several addresses, typed models, a test, saved whole', (
       tester,
     ) async {
       final host = _Host();
       await _pump(tester, ModelChannelPage(all: host.state, forBackend: 'claude'), _overrides(host));
+      expect(find.byKey(const ValueKey('channel-name')), findsOneWidget);
+      expect(find.byKey(const ValueKey('channel-url-anthropic')), findsOneWidget);
+      expect(find.byKey(const ValueKey('channel-key')), findsOneWidget);
+      expect(find.byKey(const ValueKey('channel-save')), findsOneWidget);
       // DeepSeek's addresses, editable.
       final anthropic = find.byKey(const ValueKey('channel-url-anthropic'));
       expect(tester.widget<TextField>(anthropic).enabled, isTrue);

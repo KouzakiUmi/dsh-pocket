@@ -10,7 +10,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
-import '../../state/android_features.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/agent_settings_state.dart';
 import '../common/discard_guard.dart';
@@ -21,12 +20,11 @@ import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
-import 'native_agent_instruction_file_page.dart';
 
 /// `/w/app/CLAUDE.md` → `CLAUDE.md`.
 String instructionFileName(String path) => path.split(RegExp(r'[/\\]')).where((p) => p.isNotEmpty).lastOrNull ?? path;
 
-class AgentInstructionFilePage extends ConsumerWidget {
+class AgentInstructionFilePage extends ConsumerStatefulWidget {
   const AgentInstructionFilePage({
     super.key,
     required this.backendId,
@@ -53,31 +51,10 @@ class AgentInstructionFilePage extends ConsumerWidget {
   final bool exists;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
-      ? NativeAgentInstructionFilePage(backendId: backendId, path: path, exists: exists, owner: owner)
-      : _FlutterAgentInstructionFilePage(backendId: backendId, path: path, exists: exists, owner: owner);
+  ConsumerState<AgentInstructionFilePage> createState() => _AgentInstructionFilePageState();
 }
 
-/// The original Flutter presentation, unchanged on every non-Android host.
-class _FlutterAgentInstructionFilePage extends ConsumerStatefulWidget {
-  const _FlutterAgentInstructionFilePage({
-    super.key,
-    required this.backendId,
-    required this.path,
-    required this.exists,
-    this.owner,
-  });
-
-  final Object? owner;
-  final String backendId;
-  final String path;
-  final bool exists;
-
-  @override
-  ConsumerState<_FlutterAgentInstructionFilePage> createState() => _FlutterAgentInstructionFilePageState();
-}
-
-class _FlutterAgentInstructionFilePageState extends ConsumerState<_FlutterAgentInstructionFilePage> {
+class _AgentInstructionFilePageState extends ConsumerState<AgentInstructionFilePage> {
   final _text = TextEditingController();
   late final AgentChatController _controller;
   late final Object? _owner;

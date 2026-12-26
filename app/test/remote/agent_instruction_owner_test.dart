@@ -120,11 +120,22 @@ void main() {
   setUpAll(loadTestFonts);
   final zh = lookupL10n(AppLocale.zhCN);
 
+  test('instructionFileName keeps the original path extraction contract', () {
+    expect(instructionFileName('/work/AGENTS.md'), 'AGENTS.md');
+    expect(instructionFileName(r'C:\work\CLAUDE.md'), 'CLAUDE.md');
+    expect(instructionFileName('AGENTS.md'), 'AGENTS.md');
+    expect(instructionFileName('/'), '/');
+  });
+
   testWidgets('switching host retires the editor without writing old text to the new host', (tester) async {
     final chat = _Chat();
     final hosts = _Hosts(HostRef.local);
     final connection = StateProvider<AsyncValue<HostConnection?>>((ref) => AsyncData(_connection(1)));
     await _pump(tester, chat: chat, hosts: hosts, connection: connection);
+    expect(find.byType(AndroidView), findsNothing);
+    expect(find.text('AGENTS.md'), findsWidgets);
+    expect(find.byType(TextField), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, zh.commonSave), findsOneWidget);
     expect(chat.loads, ['s1:/work/AGENTS.md']);
     await tester.enterText(find.byType(TextField), 'old session text');
 

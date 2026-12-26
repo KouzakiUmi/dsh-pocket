@@ -28,7 +28,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
-import '../../state/android_features.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/agent_install_state.dart';
 import '../../state/agent_known_state.dart' show acpDshBackendId;
@@ -44,7 +43,6 @@ import '../chat/agent/agent_mark.dart';
 import '../chat/agent/agent_mode_sheet.dart' show agentModeSubtitle;
 import '../chat/agent/agent_model_sheet.dart' show agentShortModel;
 import '../chat/model_sheet.dart' show effortLabel;
-import '../chat/native_model_list.dart' show usesAndroidModelPicker;
 import '../chat/session_model_picker.dart';
 import '../common/app_dialog.dart';
 import '../common/app_sheet.dart';
@@ -69,7 +67,6 @@ import 'agent_sign_in_page.dart';
 import 'channels/channel_bits.dart' show agentRouteLabel, ChannelModelSummary;
 import 'channels/channel_ops.dart' show openChannelForm;
 import 'model_channels_page.dart';
-import 'native_agent_settings_page.dart';
 
 /// The host sheet's dot and word for [backend].
 (StatusTone, String) agentBackendStatus(L10n l10n, AgentBackendInfo backend, {bool installing = false}) => installing
@@ -159,18 +156,6 @@ class AgentSettingsPage extends ConsumerWidget {
 
   static Route<void> route(String backendId) =>
       MaterialPageRoute<void>(builder: (_) => AgentSettingsPage(backendId: backendId));
-
-  final String backendId;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
-      ? NativeAgentSettingsPage(backendId: backendId)
-      : _FlutterAgentSettingsPage(backendId: backendId);
-}
-
-/// The original settings layout, kept intact for non-Android platforms.
-class _FlutterAgentSettingsPage extends ConsumerWidget {
-  const _FlutterAgentSettingsPage({super.key, required this.backendId});
 
   final String backendId;
 
@@ -516,7 +501,6 @@ class _NewChatDefaults extends ConsumerWidget {
     }
 
     // A sheet can outlive the host or connection that supplied its choices.
-    final androidPicker = usesAndroidModelPicker(ref);
     final scope = ref.watch(modelSelectionScopeProvider);
     final catalog = agentModelScopeProvider((host: ref.watch(activeHostProvider), backend: backendId));
     final revision = ref.watch(catalog);
@@ -578,7 +562,7 @@ class _NewChatDefaults extends ConsumerWidget {
         await controller.pick(model: id);
       }
 
-      if (!androidPicker && models.length <= 8) {
+      if (models.length <= 8) {
         await pick(
           title: l10n.agentControlModel,
           options: models,

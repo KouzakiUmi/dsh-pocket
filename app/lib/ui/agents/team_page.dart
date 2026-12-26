@@ -16,9 +16,6 @@ import '../../personal_build.dart';
 import '../../state/agents_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/models_state.dart';
-import '../../state/hosts_state.dart';
-import '../features/native_feature_page.dart';
-import '../settings/native_offline_row.dart';
 import '../../state/plugins_state.dart';
 import '../../state/sessions_state.dart';
 import '../chat/model_sheet.dart' show modelShortName;
@@ -39,8 +36,6 @@ import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'agent_widgets.dart';
-
-part 'native_team_page.dart';
 
 enum _TeamTab { members, tasks, messages }
 
@@ -115,20 +110,6 @@ class _TeamPageState extends ConsumerState<TeamPage> {
     final l10n = context.l10n;
     final sessionId = widget.sessionId ?? ref.watch(currentSessionProvider);
     final connected = ref.watch(activeConnectionProvider).value != null;
-    final native = ref.watch(nativeActionsProvider);
-    if (native && (!connected || sessionId == null)) {
-      final data = NativeSettingsData(l10n);
-      return NativeSettingsPage(
-        title: l10n.botsAgentTeam,
-        scope: (ref.watch(activeHostProvider), sessionId, connected),
-        data: data,
-        groups: [
-          data.group('state', '', [
-            if (!connected) nativeOfflineRow(ref, data) else data.info('chat', l10n.botsOpenChatFirst, ''),
-          ]),
-        ],
-      );
-    }
     if (!connected) {
       return AppPage.list(title: l10n.botsAgentTeam, children: const [FeatureOffline()]);
     }
@@ -144,17 +125,6 @@ class _TeamPageState extends ConsumerState<TeamPage> {
     final async = ref.watch(teamPanelProvider(leadId));
     final team = async.value;
     if (team == null || team.enabled == false) {
-      if (native) {
-        return _nativeTeamState(
-          ref,
-          leadId,
-          async,
-          _switching,
-          _enabling,
-          _enable,
-          () => _teamMode(leadId, enabled: true),
-        );
-      }
       return AppPage.list(
         title: l10n.botsAgentTeam,
         children: [
@@ -300,8 +270,6 @@ class _TeamView extends ConsumerWidget {
     final running = members.where((m) => m.running).length;
     final done = team.tasks.where((t) => t.status == 'completed').length;
     final colors = DshColors.of(context);
-
-    if (ref.watch(nativeActionsProvider)) return _nativeTeam(ref, this, members, leadTitle, running, done);
 
     final content = switch (tab) {
       _TeamTab.members => _MembersTab(members: members, currentId: currentId, onOpen: onOpen),
