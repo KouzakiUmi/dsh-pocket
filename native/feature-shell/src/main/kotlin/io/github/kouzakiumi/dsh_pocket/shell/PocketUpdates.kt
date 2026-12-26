@@ -83,7 +83,7 @@ internal class PocketUpdates(
     private suspend fun <T> fetch(url: String, redirect: Boolean = true, block: suspend (Response) -> T): T {
         val client = if (redirect) http else http.newBuilder().followRedirects(false).build()
         val call = client.newCall(Request.Builder().url(url).header("Cache-Control", "no-cache").build())
-        call.timeout().timeout(if (url.endsWith(".apk") || url.endsWith(".dshdelta")) 900 else 15, TimeUnit.SECONDS)
+        call.timeout().timeout(if (url.endsWith(".apk") || url.endsWith(".dshdelta")) 900L else 15L, TimeUnit.SECONDS)
         requested = call
         return try {
             currentCoroutineContext().ensureActive()

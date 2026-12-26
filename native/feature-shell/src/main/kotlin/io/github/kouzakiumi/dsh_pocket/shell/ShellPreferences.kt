@@ -43,6 +43,7 @@ internal data class ShellOptions(
     val autoStart: Boolean,
     val blur: Boolean,
     val animations: Boolean,
+    val lightweight: Boolean,
     val overrides: Set<SwitchKey>,
 )
 
@@ -75,6 +76,7 @@ internal class ShellPreferences(private val store: PrefsStore, private val devic
             autoStart = flag(SwitchKey.AutoStart, !light),
             blur = flag(SwitchKey.Blur, !light),
             animations = flag(SwitchKey.Animations, !light),
+            lightweight = light,
             overrides = overrides,
         )
     }

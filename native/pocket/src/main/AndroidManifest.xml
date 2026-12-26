@@ -52,6 +52,30 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="dshgo" android:host="open" />
                 <data android:scheme="dshgo" android:host="pair" />
+                <data android:scheme="dshgo" android:host="forum" />
+                <data android:scheme="dshgo" android:host="share" />
+                <data android:scheme="dshgo" android:host="go.chimneys.ai" />
+                <data android:scheme="dshgo" android:host="go.dshtui.com" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="go.chimneys.ai" />
+                <data android:scheme="https" android:host="go.dshtui.com" />
+                <data android:pathPrefix="/share/" />
+                <data android:pathPrefix="/c/" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="ccch1mneyyy.github.io" android:pathPrefix="/dsh-go/share/" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:mimeType="application/vnd.dshgo+json" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

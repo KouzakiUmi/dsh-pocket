@@ -248,7 +248,7 @@ fun ChatScreen(
         Column(
             modifier = modifier
                 .fillMaxSize()
-                .background(colors.background)
+                .background(if (LocalChatPreferences.current.wallpaper) Color.Transparent else colors.background)
                 .testTag(ChatScreenTags.Root),
         ) {
             ChatTopBar(

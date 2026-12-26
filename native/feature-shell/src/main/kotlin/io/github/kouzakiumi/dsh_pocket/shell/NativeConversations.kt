@@ -11,6 +11,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalContext
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
@@ -39,6 +40,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import kotlinx.serialization.Serializable
 import io.github.kouzakiumi.dsh_pocket.settings.WorkspaceBrowser
+import io.github.kouzakiumi.dsh_pocket.settings.WallpaperBackdrop
+import io.github.kouzakiumi.dsh_pocket.settings.share.isShareLink
 import io.github.kouzakiumi.dsh_pocket.settings.AgentSettings
 import io.github.kouzakiumi.dsh_pocket.settings.EngineSettings
 import io.github.kouzakiumi.dsh_pocket.settings.AccountSettings
@@ -108,14 +111,14 @@ internal fun NativeConversations(
     strings: L10n,
     publisher: ShellNotificationPublisher,
     inbox: ShellInbox,
-    notificationPrefs: ShellNotificationPrefs,
+    options: ShellOptions,
     onEngine: () -> Unit,
     onSettings: () -> Unit,
     model: ChatHostModel = viewModel(),
 ) {
     SideEffect {
         model.bindInbox(inbox)
-        model.setNotificationPrefs(notificationPrefs)
+        model.setNotificationPrefs(options.alerts)
     }
     LaunchedEffect(inbox.current) { if (inbox.current == null) model.resumeAfterEntry() }
     val carrier = model.carrier
@@ -225,14 +228,14 @@ internal fun NativeConversations(
     // A complete navigation graph belongs to exactly one login. In particular, a replaced
     // client's open editor must not be restored with a new host or a different service set.
     key(login) {
-        HostDestinations(strings, model, carrier, activityLifecycle, inbox, onEngine, onSettings)
+        HostDestinations(strings, model, carrier, activityLifecycle, inbox, options, onEngine, onSettings)
     }
 }
 
 @Composable
 private fun HostDestinations(
     strings: L10n, model: ChatHostModel, carrier: DshCarrier, activityLifecycle: Lifecycle,
-    inbox: ShellInbox, onEngine: () -> Unit, onSettings: () -> Unit,
+    inbox: ShellInbox, options: ShellOptions, onEngine: () -> Unit, onSettings: () -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
     val application = context as? StandaloneChatHost
@@ -297,17 +300,19 @@ private fun HostDestinations(
                     model.foreground(false, keepSession = keepSession)
                 }
             }
-            ChatListContent(
-                model = model,
-                strings = strings,
-                inbox = inbox,
-                onSettings = {
-                    routeLeaving = true
-                    model.foreground(false, keepSession = false)
-                    onSettings()
-                },
-                navigate = ::openDestination,
-            )
+            WallpaperBackdrop(!options.animations, options.lightweight) { wallpaper ->
+                CompositionLocalProvider(LocalChatPreferences provides options.chat.copy(wallpaper = wallpaper)) {
+                    ChatListContent(
+                        model = model, strings = strings, inbox = inbox,
+                        onSettings = {
+                            routeLeaving = true
+                            model.foreground(false, keepSession = false)
+                            onSettings()
+                        },
+                        navigate = ::openDestination,
+                    )
+                }
+            }
         }
         composable<RemoteHostsPage> {
             RemoteHostPicker(strings, model, carrier, model.pairing(carrier)) {
@@ -553,7 +558,8 @@ private fun BackgroundNoticeRow(
 private fun ChatListContent(
     model: ChatHostModel, strings: L10n, inbox: ShellInbox, onSettings: () -> Unit, navigate: (Any) -> Unit,
 ) {
-    Surface(Modifier.fillMaxSize()) {
+    Surface(Modifier.fillMaxSize(), color = if (LocalChatPreferences.current.wallpaper) Color.Transparent
+        else MaterialTheme.colorScheme.surface) {
         if (model.status == ChatHomeStatus.SignInRequired) {
             // Replace the entire home, including any open drawer, menu or edit dialog.
             val expired = model.carrier ?: return@Surface
@@ -674,6 +680,10 @@ private fun ChatListContent(
                                 onClick = { expanded = false; navigate(LibraryRoute) }, modifier = Modifier.testTag("open-library"))
                             DropdownMenuItem(text = { Text(strings.remoteSwitchHost) },
                                 onClick = { expanded = false; navigate(RemoteHostsPage) }, modifier = Modifier.testTag("open-remote"))
+                            if (chat != null) DropdownMenuItem(text = { Text(strings.commonShare) }, onClick = {
+                                expanded = false
+                                if (model.selection === chat) inbox.offer(ShellEntry.Share(conversation = chat))
+                            })
                             DropdownMenuItem(text = { Text(strings.remoteWorkspaceManage) },
                                 enabled = manage != null, modifier = Modifier.testTag("open-workspaces"),
                                 onClick = { expanded = false; manage?.invoke() })
@@ -1160,7 +1170,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         onLink = { link ->
             runCatching {
                 val uri = URI(link)
-                if (uri.scheme.equals("dshgo", true)) {
+                if (uri.scheme.equals("dshgo", true) || isShareLink(link)) {
                     if (model.selection === chat) inbox.openPage(link)
                 } else {
                     require(uri.scheme in setOf("http", "https") && uri.host != null && uri.userInfo == null)

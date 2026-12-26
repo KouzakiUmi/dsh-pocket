@@ -14,6 +14,8 @@ class ShellInboxTest {
         assertEquals(ShellPage.Remote, ShellPage.parse("dshgo://open/remote"))
         assertEquals(ShellPage.Notifications, ShellPage.parse("dshgo://open/notifications"))
         assertEquals(ShellPage.Diagnostics, ShellPage.parse("dshgo://open/diagnostics"))
+        assertEquals(ShellPage.Wallpaper, ShellPage.parse("dshgo://open/wallpaper"))
+        assertEquals(ShellPage.LaunchScreen, ShellPage.parse("dshgo://open/launch-screen"))
         assertEquals(ShellPage.PhoneSkills, ShellPage.parse("dshgo://open/phone-skills"))
         assertEquals(ShellPage.EngineSettings, ShellPage.parse("dshgo://open/engine-settings"))
         assertNull(ShellPage.parse("dshgo://open/phone-unlocks?grant=all"))
@@ -25,6 +27,22 @@ class ShellInboxTest {
             "dshgo://open/voice-input", "dshgo://open/Settings", "dshgo://open/files",
             "dshgo://open/workspaces%2fprivate", "dshgo://open//settings", "dshgo://open/new",
         )) assertNull(uri, ShellPage.parse(uri))
+    }
+
+    @Test fun browserReturnsAndPrivateSharesOnlyEnterTheInMemoryQueue() {
+        val inbox = ShellInbox()
+        val link = "https://go.chimneys.ai/c/0123456789#k=" + "a".repeat(43)
+        inbox.openPage("dshgo://forum/auth?payload=abc%3D")
+        inbox.openPage(link)
+        inbox.openPage(link.replace("go.chimneys.ai", "go.chimneys.ai.invalid"))
+        val auth = checkNotNull(inbox.current)
+        assertTrue(auth.entry is ShellEntry.Forum)
+        assertTrue(inbox.finish(auth))
+        val request = checkNotNull(inbox.current)
+        assertEquals(link, (request.entry as ShellEntry.Share).link)
+        assertFalse(request.entry.toString().contains("#k="))
+        assertTrue(inbox.finish(request))
+        assertSame(ShellEntry.Invalid, inbox.current?.entry)
     }
 
     @Test fun pairingIsAnOpaqueConsentRequestAndNeverAPageOrChatSelection() {

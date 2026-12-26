@@ -20,6 +20,8 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.phoneui.title as phoneTitle
+import io.github.kouzakiumi.dsh_pocket.settings.ForumSettings
+import io.github.kouzakiumi.dsh_pocket.settings.WallpaperSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -27,6 +29,7 @@ import kotlin.math.roundToInt
 internal val devicePages = setOf(
     ShellPage.Interface, ShellPage.Notifications, ShellPage.Performance, ShellPage.Background,
     ShellPage.SystemAccess, ShellPage.Privacy, ShellPage.Diagnostics, ShellPage.About, ShellPage.Licenses, ShellPage.Search,
+    ShellPage.Forum, ShellPage.Wallpaper, ShellPage.LaunchScreen,
 )
 
 private fun ShellPage.title(s: L10n): String = when (this) {
@@ -58,6 +61,10 @@ private fun ShellPage.title(s: L10n): String = when (this) {
     ShellPage.SystemAccess -> s.accessPageTitle
     ShellPage.Privacy -> s.hubPrivacy
     ShellPage.Diagnostics -> s.phoneEngineDiagnostics
+    ShellPage.Forum -> s.catalogForum
+    ShellPage.SharedLinks -> s.remoteHostedMyLinks
+    ShellPage.Wallpaper -> s.wallpaperTitle
+    ShellPage.LaunchScreen -> s.launchScreenTitle
     ShellPage.About -> s.hubAbout
     ShellPage.Licenses -> s.hubSettingsLicenses
     else -> s.phoneTitle(checkNotNull(phone))
@@ -71,6 +78,10 @@ private fun ShellPage.keywords(s: L10n): String = when (this) {
     ShellPage.SystemAccess -> s.searchKwSystemAccess
     ShellPage.Privacy -> s.searchKwPrivacy
     ShellPage.Diagnostics -> "${s.phoneEngineLogs} ${s.systemImeTitle} ${s.phoneDiagnosticsExport}"
+    ShellPage.Forum -> s.catalogForumSummary
+    ShellPage.SharedLinks -> "${s.searchKwSharedLinks} ${s.stateShareCode}"
+    ShellPage.Wallpaper -> s.searchKwWallpaper
+    ShellPage.LaunchScreen -> s.searchKwLaunchScreen
     ShellPage.About -> s.searchKwAbout
     ShellPage.Licenses -> s.searchKwLicenses
     ShellPage.Background -> s.searchKwBackground
@@ -86,10 +97,16 @@ internal fun DeviceSettingsLinks(strings: L10n, device: DeviceSettingsHost?, nav
     DshSettingsSection(title = strings.commonSettings) {
         DshSettingsRow(strings.voiceSettingsTitle, onClick = { navigate(ShellPage.Voice) })
         for (page in devicePages) {
-            if (page == ShellPage.Search || page == ShellPage.Licenses) continue
+            if (page in setOf(ShellPage.Search, ShellPage.Licenses, ShellPage.Forum,
+                ShellPage.Wallpaper, ShellPage.LaunchScreen)) continue
             if ((page == ShellPage.Background || page == ShellPage.Diagnostics) && device == null) continue
             DshSettingsRow(page.title(strings), Modifier.testTag("settings-${page.name}"), onClick = { navigate(page) })
         }
+    }
+    DshSettingsSection(title = strings.catalogCommunitySharingSection) {
+        DshSettingsRow(strings.catalogForum, subtitle = strings.catalogForumSummary, onClick = { navigate(ShellPage.Forum) })
+        DshSettingsRow(strings.remoteHostedMyLinks, subtitle = strings.stateShareCode,
+            onClick = { navigate(ShellPage.SharedLinks) })
     }
     DshSettingsSection(title = strings.catalogEngine) {
         for (page in listOf(ShellPage.Remote, ShellPage.EngineSettings, ShellPage.Account, ShellPage.Providers, ShellPage.Channels,
@@ -113,6 +130,17 @@ internal fun DeviceSettingsPage(
     var license by remember { mutableStateOf<String?>(null) }
     var problem by remember { mutableStateOf(false) }
     val device = model.device
+    if (page == ShellPage.Wallpaper || page == ShellPage.LaunchScreen) {
+        WallpaperSettings(strings, if (page == ShellPage.Wallpaper) "wallpaper" else "launch-screen",
+            !options.animations, options.lightweight, back)
+        return
+    }
+    if (page == ShellPage.Forum) {
+        val delivery = model.inbox.current?.takeIf { it.entry is ShellEntry.Forum }
+        ForumSettings(strings, back, (delivery?.entry as? ShellEntry.Forum)?.link,
+            onLinkHandled = { if (delivery != null) model.inbox.finish(delivery) }, onShare = model.inbox::openPage)
+        return
+    }
     if (page == ShellPage.Diagnostics && device != null) {
         DiagnosticsPage(device, strings, back)
         return

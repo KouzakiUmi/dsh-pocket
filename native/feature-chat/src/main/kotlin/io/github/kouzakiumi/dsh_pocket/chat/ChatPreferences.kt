@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.Density
 data class ChatPreferences(
     val hardwareEnterSends: Boolean = false,
     val textScale: Float = 1f,
+    val wallpaper: Boolean = false,
 ) {
     init { require(textScale in 0.5f..2f) }
 }
