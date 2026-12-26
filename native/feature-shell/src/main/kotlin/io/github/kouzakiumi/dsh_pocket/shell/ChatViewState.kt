@@ -72,13 +72,17 @@ internal class ChatViewState(
         if (!resumeAllowed || rows == null || registry == null) return null
         resumeAllowed = false
         val id = selected ?: return null
-        val row = rows.singleOrNull { it.sessionId == id }
-        if (row == null || row.isSubagent || row.blank || id in registry.archivedIds) {
+        if (!canOpenSavedChat(id, rows, registry)) {
             select(null)
             return null
         }
         return id
     }
+}
+
+internal fun canOpenSavedChat(id: String, rows: List<SessionSummary>, registry: WorkspaceSnapshot): Boolean {
+    val row = rows.singleOrNull { it.sessionId == id } ?: return false
+    return id.isNotBlank() && !row.isSubagent && !row.blank && id !in registry.archivedIds
 }
 
 /** Remember the containing folder, not the workspace itself. Never combine it with a phone path. */
@@ -102,6 +106,7 @@ internal class ChatViewPersistence private constructor(
     private val scope: CoroutineScope,
     workspace: WorkspacePrefs,
     sessionId: String?,
+    val hostId: String? = null,
 ) {
     val state = ChatViewState(
         workspace, sessionId,
@@ -130,7 +135,7 @@ internal class ChatViewPersistence private constructor(
             val (workspace, selection) = viewPrefsLock.withLock {
                 withContext(Dispatchers.IO) { target.loadWorkspace() to target.loadSelection() }
             }
-            return ChatViewPersistence(target, scope, workspace, selection)
+            return ChatViewPersistence(target, scope, workspace, selection, "local:engine-$id")
         }
     }
 

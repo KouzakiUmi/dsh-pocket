@@ -23,7 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.text.input.clearText
-import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -174,7 +174,8 @@ fun ChatScreen(
     val scope = rememberCoroutineScope()
 
     key(state.sessionKey) {
-        val draftState = rememberTextFieldState(initialText = state.initialDraft)
+        // The conversation owns rotation recovery. Keep large drafts and shared content out of Bundles.
+        val draftState = remember { TextFieldState(initialText = state.initialDraft) }
         // Dictation and slash completion replace only the field. The timeline, quote,
         // IME focus and in-flight request cards keep their session identity.
         var appliedRevision by remember { mutableIntStateOf(state.draftRevision) }

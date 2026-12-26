@@ -147,6 +147,7 @@ jobs:
             test/workspace/session_creation_test.dart test/workspace/workspaces_state_test.dart
             test/system_entry/current_session_restore_test.dart test/system_entry/current_session_host_restore_test.dart
             test/system_entry/compose_inbox_test.dart test/system_entry/share_intake_test.dart
+            test/system_entry/launcher_entries_test.dart test/links/page_links_markdown_test.dart
             test/chat/attachment_file_budget_test.dart test/chat/attachments_test.dart
             test/chat/voice_reconnect_owner_test.dart test/session/native_session_artifacts_test.dart
             test/chat/native_composer_key_test.dart test/chat/native_composer_strip_test.dart

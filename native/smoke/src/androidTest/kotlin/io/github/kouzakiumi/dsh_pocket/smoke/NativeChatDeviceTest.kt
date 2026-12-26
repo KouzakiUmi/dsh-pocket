@@ -80,6 +80,9 @@ class NativeChatDeviceTest {
     private val listRequests = AtomicInteger()
     private val listStatus = AtomicInteger(200)
     private val muxStatus = AtomicInteger(101)
+    private val draftCreates = LinkedBlockingQueue<JSONObject>()
+    private val createdDraft = AtomicBoolean()
+    private val failAfterCreate = AtomicBoolean()
 
     // Only restoration tests expose a stable engine ID and manually release the first baseline.
     private class RestoreHost {
@@ -153,11 +156,12 @@ class NativeChatDeviceTest {
                     }
                     "session/follow" -> {
                         follows.incrementAndGet()
-                        restore?.addresses?.add(frame.getJSONObject("payload").getJSONObject("args")
-                            .getJSONObject("request").getJSONObject("address"))
+                        val address = frame.getJSONObject("payload").getJSONObject("args")
+                            .getJSONObject("request").getJSONObject("address")
+                        restore?.addresses?.add(address)
                         followStreams.add(webSocket to frame.getString("streamId"))
                         JSONObject().put("type", "snapshot").put("cursor", 0).put("records", JSONArray())
-                            .put("header", JSONObject().put("id", "main"))
+                            .put("header", JSONObject().put("id", address.getString("sessionId")))
                     }
                     else -> return
                 }
@@ -200,9 +204,16 @@ class NativeChatDeviceTest {
                             JSONObject().put("hostId", "fixtureA").put("currentDeviceId", "phone")
                                 .put("pollIntervalMs", 15_000).put("devices", JSONArray())
                         }
+                        "/api/session/create" -> {
+                            draftCreates.add(rpc.getJSONObject("payload").getJSONObject("args").getJSONObject("request"))
+                            createdDraft.set(true)
+                            if (failAfterCreate.getAndSet(false)) listStatus.set(503)
+                            JSONObject().put("sessionId", "shared")
+                        }
                         "/api/session/list" -> JSONObject().put("items", JSONArray()
                             .put(JSONObject().put("sessionId", "main"))
                             .put(JSONObject().put("sessionId", "child").put("origin", "subagent"))
+                            .apply { if (createdDraft.get()) put(JSONObject().put("sessionId", "shared").put("blank", true)) }
                             .apply { if (restore != null) put(JSONObject().put("sessionId", "archived")) })
                         "/api/\$events/result" -> {
                             val args = rpc.getJSONObject("payload").getJSONObject("args")
@@ -258,6 +269,7 @@ class NativeChatDeviceTest {
             assertTrue(replies.isEmpty())
             assertTrue(workspaceCalls.isEmpty())
             assertTrue(workspaceReplies.isEmpty())
+            assertTrue(draftCreates.isEmpty())
         }
     }
 
@@ -480,6 +492,56 @@ class NativeChatDeviceTest {
 
     @Test fun anUnboundLegacyIdCannotRestoreOnAManuallyAuthenticatedEngine() =
         withSavedView(saved = null) { chooseMainAfterRejectedRestore() }
+
+    private fun share(text: String) {
+        compose.activityRule.scenario.onActivity { activity ->
+            activity.startActivity(Intent(activity, NativeMainActivity::class.java)
+                .setAction(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, text)
+                .putExtra("token", "forged").putExtra("sessionId", "main")
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        }
+        node("entry-preview-text").assert(hasText(text))
+    }
+
+    @Test fun aShareWaitsForConfirmationAndOnlyRetriesTheListAfterCreation() = withChatHost(1) { port ->
+        signIn(port)
+        node("directory-refresh").assertExists()
+        share("draft from another app")
+        enabledNode("entry-confirm").assertExists()
+        compose.activityRule.scenario.recreate()
+        node("entry-preview-text").assert(hasText("draft from another app"))
+        assertEquals(0, follows.get())
+        assertTrue(draftCreates.isEmpty())
+        assertTrue(prompts.isEmpty())
+        failAfterCreate.set(true)
+        val confirm = checkNotNull(enabledNode("entry-confirm").fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        compose.runOnIdle { confirm(); confirm() }
+        val create = take(draftCreates)
+        assertEquals("/root/workspace", create.getString("cwd"))
+        assertFalse(create.has("sessionId"))
+        node("directory-retry").assertExists()
+        listStatus.set(200)
+        enabledNode("entry-confirm").performClick()
+        // A single retry refreshes the directory using the already returned ID.
+        node("composer-field").assert(SemanticsMatcher.expectValue(
+            SemanticsProperties.EditableText, AnnotatedString("draft from another app")))
+        assertTrue(prompts.isEmpty())
+        assertTrue(draftCreates.isEmpty())
+        node("chat-auto-approve").assertIsOff()
+        assertEquals(1, logins.get())
+    }
+
+    @Test fun cancellingAShareDoesNotChangeAnExistingSessionOrItsDraft() = withMainChat(1) {
+        node("composer-field").performTextInput("my existing draft")
+        share("/new")
+        node("entry-cancel").performClick()
+        compose.waitUntil(10_000) { gone("entry-preview") }
+        node("composer-field").assert(SemanticsMatcher.expectValue(
+            SemanticsProperties.EditableText, AnnotatedString("my existing draft")))
+        assertTrue(draftCreates.isEmpty())
+        assertTrue(prompts.isEmpty())
+    }
 
     @Test fun attachmentTrayOffersFilesAndImagesWithoutSendingOrChangingSession() = withMainChat(1) {
         node("composer-plus").performClick()

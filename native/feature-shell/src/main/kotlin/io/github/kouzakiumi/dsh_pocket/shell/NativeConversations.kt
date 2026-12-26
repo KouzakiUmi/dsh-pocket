@@ -36,8 +36,10 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import kotlinx.serialization.Serializable
 import io.github.kouzakiumi.dsh_pocket.settings.WorkspaceBrowser
@@ -64,6 +66,7 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatFrame.Phase
 import java.net.URI
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 
 @Serializable private object ChatListRoute
 @Serializable private object RoomsRoute
@@ -92,9 +95,12 @@ internal fun shouldKeepSessionOnStop(activityStarted: Boolean, routeLeaving: Boo
 internal fun NativeConversations(
     strings: L10n,
     publisher: ShellNotificationPublisher,
+    inbox: ShellInbox,
     onSettings: () -> Unit,
     model: ChatHostModel = viewModel(),
 ) {
+    SideEffect { model.bindInbox(inbox) }
+    LaunchedEffect(inbox.current) { if (inbox.current == null) model.resumeAfterEntry() }
     val carrier = model.carrier
     val localContext = LocalContext.current
     val context = localContext.applicationContext
@@ -110,6 +116,14 @@ internal fun NativeConversations(
             BeforeLocalLogin(strings) { LocalSignIn(model, strings) }
         }
         return
+    }
+    val shortcutRows = model.sessions
+    val archived = model.workspace?.archivedIds
+    val loaded = model.status == ChatHomeStatus.Ready && model.workspaceActions != null
+    LaunchedEffect(carrier, strings, shortcutRows, archived, loaded) {
+        if (loaded && archived != null && model.carrier === carrier) {
+            model.publishRecents(strings, shortcutRows, archived)
+        }
     }
     DisposableEffect(model, carrier, publisher, strings) {
         publisher.prepare(strings)
@@ -156,6 +170,21 @@ internal fun NativeConversations(
     }
     val nav = rememberNavController()
     val back: () -> Unit = { nav.popBackStack() }
+    val active by nav.currentBackStackEntryAsState()
+    val delivery = inbox.current?.takeIf { it.routed }
+    if (delivery != null && active != null && active?.destination?.hasRoute<ChatListRoute>() == false) {
+        // Do not silently discard an open editor when another app brings the task forward.
+        AlertDialog(
+            onDismissRequest = { model.finishEntry(delivery) },
+            title = { Text(strings.shellChatList) },
+            confirmButton = { TextButton(onClick = {
+                if (inbox.current === delivery && model.carrier === carrier) {
+                    nav.popBackStack<ChatListRoute>(inclusive = false)
+                }
+            }) { Text(strings.commonOpen) } },
+            dismissButton = { TextButton(onClick = { model.finishEntry(delivery) }) { Text(strings.commonCancel) } },
+        )
+    }
     NavHost(nav, startDestination = ChatListRoute,
         enterTransition = { EnterTransition.None }, exitTransition = { ExitTransition.None }) {
         composable<ChatListRoute> {
@@ -176,6 +205,7 @@ internal fun NativeConversations(
             ChatListContent(
                 model = model,
                 strings = strings,
+                inbox = inbox,
                 onSettings = {
                     routeLeaving = true
                     model.foreground(false, keepSession = false)
@@ -300,7 +330,9 @@ private fun BackgroundNoticeRow(
 }
 
 @Composable
-private fun ChatListContent(model: ChatHostModel, strings: L10n, onSettings: () -> Unit, navigate: (Any) -> Unit) {
+private fun ChatListContent(
+    model: ChatHostModel, strings: L10n, inbox: ShellInbox, onSettings: () -> Unit, navigate: (Any) -> Unit,
+) {
     Surface(Modifier.fillMaxSize()) {
         if (model.status == ChatHomeStatus.SignInRequired) {
             // Replace the entire home, including any open drawer, menu or edit dialog.
@@ -345,6 +377,34 @@ private fun ChatListContent(model: ChatHostModel, strings: L10n, onSettings: () 
             { if (model.workspaceActions === actions) managing = true }
         }
         val labels = remember(strings) { ChatHomeLabels.from(strings) }
+        val delivery = inbox.current?.takeIf { it.routed }
+        if (delivery != null) key(delivery) {
+            val entry = delivery.entry
+            if (entry is ShellEntry.Compose) {
+                EntryDraftDialog(model, delivery, entry, strings, drawerStatus, workspaceActions)
+            } else LaunchedEffect(delivery, entry, workspaceActions, drawerStatus) {
+                if (inbox.current !== delivery || model.drawer !== shell) return@LaunchedEffect
+                when (entry) {
+                    is ShellEntry.Recent -> if (drawerStatus == ChatHomeStatus.Ready) {
+                        model.openRecent(delivery, strings.shellChatGone)
+                    }
+                    is ShellEntry.Page -> {
+                        when (entry.page) {
+                            ShellPage.Workspaces -> {
+                                if (workspaceActions == null || model.workspaceActions !== workspaceActions) return@LaunchedEffect
+                                managing = true
+                            }
+                            ShellPage.Plugins -> navigate(PluginSettingsPage)
+                            ShellPage.Channels -> navigate(ChannelSettingsPage)
+                            ShellPage.Schedules -> navigate(ScheduleSettingsPage)
+                            else -> Unit
+                        }
+                        model.finishEntry(delivery)
+                    }
+                    else -> Unit
+                }
+            }
+        }
         ChatHomeShell(
             sessions = if (workspaceActions == null) emptyList() else model.sessions,
             labels = labels,
@@ -439,6 +499,11 @@ private fun ChatListContent(model: ChatHostModel, strings: L10n, onSettings: () 
                 }
                 ChatBackgroundNotice(model, strings)
                 if (chat == null) {
+                    model.error?.let { message ->
+                        BackgroundNoticeRow(message, "entry-failed", strings.commonClose, "entry-dismiss", true) {
+                            model.error = null
+                        }
+                    }
                     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center,
                         horizontalAlignment = Alignment.CenterHorizontally) {
                         if (!shell.sidebarPersistent) {
@@ -450,7 +515,7 @@ private fun ChatListContent(model: ChatHostModel, strings: L10n, onSettings: () 
                             enabled = drawerStatus == ChatHomeStatus.Ready) { Text(labels.newChat) }
                     }
                 } else {
-                    ActiveChat(model, chat, strings, if (shell.sidebarPersistent) null else drawer,
+                    ActiveChat(model, chat, strings, if (shell.sidebarPersistent) null else drawer, inbox,
                         create = if (drawerStatus == ChatHomeStatus.Ready) {
                             { if (model.selection === chat) createChat(shell.workspaceId) }
                         } else null,
@@ -611,7 +676,7 @@ private fun LocalSignIn(model: ChatHostModel, strings: L10n) {
 
 @Composable
 private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
-                       drawer: (() -> Unit)?, create: (() -> Unit)?) {
+                       drawer: (() -> Unit)?, inbox: ShellInbox, create: (() -> Unit)?) {
     val frame by key(chat) { chat.session.state.collectAsStateWithLifecycle() }
     val actions = frame.actions
     val requests = if (actions == null) emptyList() else key(actions) {
@@ -765,13 +830,25 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         },
         onRelease = {}, onStop = {}, onCancel = { listeningFor = null },
     )
+    val entry = chat.pendingEntry
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(chat, entry, lifecycle) {
+        if (entry == null) return@LaunchedEffect
+        lifecycle.currentStateFlow.first { it == Lifecycle.State.RESUMED }
+        if (chat !== model.selection || chat.pendingEntry !== entry) return@LaunchedEffect
+        chat.pendingEntry = null
+        entry.share?.let { share -> images.receiveFiles(share.images + share.files) }
+        if (entry.voice && chat.draft.isBlank()) dictation.onStart(false)
+    }
     ChatScreen(state, strings, ChatScreenCallbacks(
         voice = dictation,
-        onSlashQuery = { slash = it },
+        onSlashQuery = { slash = if (chat.importedText == chat.draft) null else it },
         onSend = { draft ->
             if (actions != null && !images.busy && images.attachments == draft.attachments) {
                 val line = draft.text.trim()
-                if (draft.attachments.isEmpty() && draft.quote == null && line.startsWith("/")) {
+                if (draft.attachments.isEmpty() && draft.quote == null && line.startsWith("/") &&
+                    draft.text != chat.importedText
+                ) {
                     when (line) {
                         "/" -> Unit
                         "/model" -> { chat.accept(draft.text); chooseModel = true }
@@ -783,7 +860,10 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                 }
             }
         },
-        onDraftChanged = { chat.draft = it },
+        onDraftChanged = {
+            if (it != chat.importedText) chat.importedText = null
+            chat.draft = it
+        },
         onStop = { model.stop(chat, frame, strings.stateChatStopFailed) },
         onQuestionEdit = { ticket ->
             if (actions != null) editScope.launch {
@@ -823,8 +903,12 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         onLink = { link ->
             runCatching {
                 val uri = URI(link)
-                require(uri.scheme in setOf("http", "https") && uri.host != null && uri.userInfo == null)
-                uriHandler.openUri(link)
+                if (uri.scheme.equals("dshgo", true)) {
+                    if (model.selection === chat) inbox.openPage(link)
+                } else {
+                    require(uri.scheme in setOf("http", "https") && uri.host != null && uri.userInfo == null)
+                    uriHandler.openUri(link)
+                }
             }.onFailure { model.error = strings.remoteHostedCannotOpen }
         },
     ), Modifier.imePadding())

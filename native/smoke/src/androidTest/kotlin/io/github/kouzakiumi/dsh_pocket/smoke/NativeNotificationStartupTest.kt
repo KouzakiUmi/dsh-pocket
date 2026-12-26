@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.AnnotatedString
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
@@ -151,6 +152,55 @@ class NativeNotificationStartupTest {
             for (tap in taps.values) tap.cancel()
             for (tag in tags) manager.cancel(tag, id)
             manager.deleteNotificationChannel(channelId)
+        }
+    }
+
+    @Test fun aColdShareDoesNotPutCallerDataInTheActivityOrSkipLogin() {
+        val app = targetApp()
+        withOnboardingPrefs(app, seen = true) {
+            val intent = Intent(app, NativeMainActivity::class.java)
+                .setAction(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, "private draft")
+                .putExtra("token", FORGED_TOKEN).putExtra("port", 10001)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ActivityScenario.launch<NativeMainActivity>(intent).use { scenario ->
+                awaitTag("engine-token")
+                scenario.onActivity { activity ->
+                    assertNull(activity.intent.extras)
+                    assertNull(activity.intent.clipData)
+                    assertNull(activity.intent.data)
+                }
+                compose.onNodeWithTag("engine-login").assertIsNotEnabled()
+                compose.onNodeWithTag("entry-preview").assertDoesNotExist()
+                scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                awaitTag("open-chats")
+                scenario.recreate()
+                awaitTag("open-chats")
+                compose.onNodeWithTag("engine-token").assertDoesNotExist()
+            }
+        }
+    }
+
+    @Test fun aPageLinkCannotSelectAHostAndAnUnknownActionIsRejected() {
+        val app = targetApp()
+        fun page(link: String) = Intent(app, NativeMainActivity::class.java)
+            .setAction(Intent.ACTION_VIEW).setData(android.net.Uri.parse(link))
+            .putExtra("preview", "dark").putExtra("sessionId", "s")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ActivityScenario.launch<NativeMainActivity>(page("dshgo://open/dark-mode")).use { scenario ->
+            awaitTag("mode-system")
+            scenario.onActivity { assertNull(it.intent.data); assertNull(it.intent.extras) }
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            awaitTag("open-chats")
+            scenario.recreate()
+            awaitTag("open-chats")
+            compose.onNodeWithTag("mode-system").assertDoesNotExist()
+        }
+        ActivityScenario.launch<NativeMainActivity>(page("dshgo://open/voice-input?sessionId=s")).use {
+            awaitTag("entry-problem")
+            compose.onNodeWithTag("engine-port").assertDoesNotExist()
+            compose.onNodeWithTag("entry-close").performClick()
+            awaitTag("open-chats")
         }
     }
 

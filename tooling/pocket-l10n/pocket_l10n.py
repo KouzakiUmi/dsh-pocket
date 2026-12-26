@@ -28,6 +28,7 @@ import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 PACKAGE = "io.github.kouzakiumi.dsh_pocket.core.platform.l10n"
 TEMPLATE = "zh"
@@ -468,9 +469,30 @@ def diff_files(files, out: Path):
     return problems
 
 
+def android_labels(arb_dir: Path, out: Path):
+    """System UI needs plain Android resources before any app process is running."""
+    labels = {"shell_tile_new_chat": "commonNewChat"}
+    for locale in LOCALES:
+        data = json.loads((arb_dir / f"app_{locale}.arb").read_text(encoding="utf-8"))
+        rows = ["<resources>"]
+        for name, key in labels.items():
+            value = data.get(key)
+            if not isinstance(value, str) or not value.strip() or "{" in value:
+                raise L10nError(f"{locale}: missing or non-literal Android label {key}")
+            literal = escape(value.replace("\\", "\\\\").replace('"', '\\"'))
+            rows.append(f'    <string name="{name}" formatted="false">"{literal}"</string>')
+        rows.append("</resources>")
+        folder = out / ("values" if locale == "en" else f"values-{locale}")
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "shell_labels.xml").write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
+    labels = sub.add_parser("android-labels")
+    labels.add_argument("--arb-dir", required=True, type=Path)
+    labels.add_argument("--out", required=True, type=Path)
     g = sub.add_parser("generate")
     g.add_argument("--arb-dir", required=True, type=Path)
     g.add_argument("--out", required=True, type=Path)
@@ -479,6 +501,9 @@ def main(argv=None) -> int:
     c.add_argument("--out", type=Path)
     a = ap.parse_args(argv)
     try:
+        if a.cmd == "android-labels":
+            android_labels(a.arb_dir, a.out)
+            return 0
         if a.cmd == "check" and a.out is None:
             load_all(a.arb_dir)
             print("l10n consistency OK")

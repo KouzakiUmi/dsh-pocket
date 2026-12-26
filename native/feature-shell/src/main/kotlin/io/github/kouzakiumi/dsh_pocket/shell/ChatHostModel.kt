@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.kouzakiumi.dsh_pocket.chat.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonUntitledChat
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAttachmentUploadFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateSendFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
@@ -27,6 +28,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     private var onNotificationEffects: ((List<ShellNotificationEffect>) -> Unit)? = null
 
     fun attachNotifications(strings: L10n, publish: (List<ShellNotificationEffect>) -> Unit): Closeable {
+        shortcutStrings = strings
         sessionAlerts?.stop()
         val alerts = ShellSessionAlerts(notifications, strings, publish)
         sessionAlerts = alerts
@@ -77,6 +79,33 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     val drawer get() = host?.drawer
     val chatView get() = host?.view
     private var requestedSession: String? = null
+    private var inbox: ShellInbox? = null
+    private var shortcutStrings: L10n? = null
+
+    suspend fun publishRecents(strings: L10n, rows: List<SessionSummary>, archived: Set<String>) {
+        val source = directoryHost ?: return
+        shortcutStrings = strings
+        val owner = source.view.hostId
+        val recent = if (owner == null) emptyList() else rows.asSequence()
+            .filterNot { it.blank || it.isSubagent || it.sessionId in archived }
+            .distinctBy { it.sessionId }
+            .take(3)
+            .map { ShellRecent(owner, it.sessionId, chatHomeTitle(it, strings.commonUntitledChat)) }
+            .toList()
+        ShellShortcuts.publish(getApplication<Application>(), strings, recent)
+    }
+
+    fun bindInbox(value: ShellInbox) {
+        inbox = value
+    }
+
+    fun resumeAfterEntry() {
+        host?.let(::restoreIfReady)
+    }
+
+    fun finishEntry(delivery: ShellDelivery) {
+        if (inbox?.finish(delivery) == true) host?.let(::restoreIfReady)
+    }
 
     fun requestSession(previous: DshCarrier, id: String) {
         if (carrier !== previous) return
@@ -167,6 +196,13 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     fun disconnect() = closeHost(signOut = true)
 
     private fun closeHost(signOut: Boolean) {
+        inbox?.clear()
+        if (signOut) shortcutStrings?.let { strings ->
+            viewModelScope.launch {
+                ShellShortcuts.publish(getApplication<Application>(), strings, emptyList())
+            }
+        }
+        shortcutStrings = null
         if (signOut) host?.view?.state?.signOut()
         sessionAlerts?.stop()
         schedules(false)
@@ -231,7 +267,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun restoreIfReady(source: Host) {
-        if (source !== directoryHost || selection != null || requestedSession != null ||
+        if (source !== directoryHost || selection != null || requestedSession != null || inbox?.awaitingSelection == true ||
             status != ChatHomeStatus.Ready || workspaceActions == null
         ) return
         source.view.state.takeRestore(sessions, workspace)?.let { select(it, restoring = true) }
@@ -353,9 +389,35 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
 
     fun refresh() = directory { null }
 
-    fun create(workspaceId: String?) = directory {
+    fun openRecent(delivery: ShellDelivery, missing: String) {
+        val source = directoryHost ?: return
+        val registry = workspace ?: return
+        val recent = delivery.entry as? ShellEntry.Recent ?: return
+        if (inbox?.current !== delivery || status != ChatHomeStatus.Ready || workspaceActions == null) return
+        source.view.state.cancelRestore()
+        if (recent.host == source.view.hostId && canOpenSavedChat(recent.sessionId, sessions, registry)) {
+            this.open(recent.sessionId)
+        } else error = missing
+        finishEntry(delivery)
+    }
+
+    /** A trusted shortcut or shared content can prepare an editor, never send a prompt. */
+    fun composeEntry(delivery: ShellDelivery, actions: WorkspaceActions) {
+        val source = directoryHost ?: return
+        val retryList = status == ChatHomeStatus.Failed && delivery.createdId != null
+        if (inbox?.current !== delivery || delivery.entry !is ShellEntry.Compose ||
+            actions !== workspaceActions || (status != ChatHomeStatus.Ready && !retryList) || delivery.creating ||
+            (delivery.owner != null && delivery.owner != source.key)
+        ) return
+        delivery.owner = source.key
+        create(source.drawer.workspaceId, delivery)
+    }
+
+    fun create(workspaceId: String?, delivery: ShellDelivery? = null) = directory(delivery) {
         val source = checkNotNull(host)
         source.view.state.cancelRestore()
+        // A list failure after a successful create can only retry the read.
+        delivery?.createdId?.let { return@directory it }
         val original = selection
         createInWorkspace(workspaceId, onMissing = { missing ->
             source.view.state.forget(missing)
@@ -385,19 +447,38 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         null
     }
 
-    private fun directory(operation: suspend SessionDirectory.() -> String?) {
+    private fun directory(delivery: ShellDelivery? = null, operation: suspend SessionDirectory.() -> String?) {
         val source = directoryHost ?: return
         if (directoryTask?.isActive == true) return
+        delivery?.creating = true
+        delivery?.failure = false
         status = ChatHomeStatus.Loading
         val original = selection
         directoryTask = launchDirectoryTask(source, onFailure = { status = ChatHomeStatus.Failed }) {
             val created = source.directory.operation()
             ensureActive()
+            if (delivery != null) {
+                if (source !== directoryHost || inbox?.current !== delivery) return@launchDirectoryTask
+                delivery.createdId = checkNotNull(created)
+            }
             val rows = source.directory.listSessions().filterNot { it.isSubagent }
             ensureActive()
             if (source !== directoryHost) return@launchDirectoryTask
             sessions = rows
             status = ChatHomeStatus.Ready
+            if (delivery != null) {
+                val entry = delivery.entry as? ShellEntry.Compose ?: return@launchDirectoryTask
+                if (inbox?.current === delivery && original === selection && workspaceActions != null &&
+                    created != null && rows.singleOrNull { it.sessionId == created } != null &&
+                    created !in workspace?.archivedIds.orEmpty()
+                ) {
+                    select(created, entry.share?.text.orEmpty())
+                    selection?.importedText = entry.share?.text
+                    selection?.pendingEntry = entry
+                    finishEntry(delivery)
+                }
+                return@launchDirectoryTask
+            }
             val target = created ?: requestedSession
             requestedSession = null
             if (target != null && original === selection && rows.any { it.sessionId == target }) {
@@ -405,6 +486,12 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 if (target != selection?.id) select(target)
             }
             restoreIfReady(source)
+        }
+        if (delivery != null) directoryTask?.invokeOnCompletion {
+            viewModelScope.launch {
+                delivery.creating = false
+                if (inbox?.current === delivery) delivery.failure = true
+            }
         }
     }
 
@@ -791,6 +878,8 @@ internal class Conversation(
     val questionDrafts = QuestionDraftStore()
     val replyingContinued = mutableSetOf<Pair<SessionActions, String>>()
     var commandResult by mutableStateOf<String?>(null)
+    var pendingEntry by mutableStateOf<ShellEntry.Compose?>(null)
+    var importedText: String? = null
     var draftVersion by mutableIntStateOf(0)
     var clearToken by mutableIntStateOf(0)
     var busy by mutableStateOf(false)
@@ -823,6 +912,8 @@ internal class Conversation(
 
     fun close() {
         active = false
+        pendingEntry = null
+        importedText = null
         grant = null
         questionDrafts.clearAll()
         replyingContinued.clear()

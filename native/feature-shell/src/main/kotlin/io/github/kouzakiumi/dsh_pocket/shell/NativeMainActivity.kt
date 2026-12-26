@@ -6,6 +6,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -13,10 +14,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
@@ -25,7 +23,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -54,29 +52,31 @@ import kotlinx.serialization.Serializable
 /** Standalone smoke launcher. Pocket registers this activity privately in debug builds only. */
 open class NativeMainActivity : ComponentActivity() {
     protected open val engineSettings: EngineSettingsHost? = null
+    private val shell by viewModels<ShellModel>()
 
-    // This launcher is exported. Never pass caller extras, URIs or notification identifiers
-    // through to Navigation, SavedStateHandle or new-intent listeners.
-    private fun chatEntry(source: Intent?): Intent? {
-        if (application !is StandaloneChatHost ||
-            source?.action != ShellNotificationPublisherPolicy.RESUME_ACTION
-        ) return null
-        return Intent(this, NativeMainActivity::class.java)
-            .setAction(ShellNotificationPublisherPolicy.RESUME_ACTION)
-            .setFlags(source.flags)
+    // Clear extras before ComponentActivity constructs default ViewModel arguments. Even an
+    // explicit launch cannot supply navigation state, credentials, a session ID or a draft.
+    private fun sanitized(source: Intent?): Intent = Intent(this, javaClass).apply {
+        if (source?.action == ShellNotificationPublisherPolicy.RESUME_ACTION) {
+            action = ShellNotificationPublisherPolicy.RESUME_ACTION
+        }
+        flags = (source?.flags ?: 0) and ShellNotificationPublisherPolicy.RESUME_INTENT_FLAGS
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        val entry = chatEntry(intent)
-        if (entry != null) setIntent(entry)
+        val source = intent
+        setIntent(sanitized(source))
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null && source != null) shell.receive(source)
         enableEdgeToEdge()
-        setContent { NativeShell(engine = engineSettings, resumeChat = entry != null) }
+        setContent { NativeShell(engine = engineSettings, model = shell) }
     }
 
     override fun onNewIntent(intent: Intent) {
-        // SINGLE_TOP brings the live task back. Never select a host or session from a tap.
-        super.onNewIntent(chatEntry(intent) ?: intent)
+        val clean = sanitized(intent)
+        setIntent(clean)
+        super.onNewIntent(clean)
+        shell.receive(intent)
     }
 }
 
@@ -93,6 +93,12 @@ private fun Mode.label(strings: L10n) = when (this) {
 
 // A preview may survive recreation, but must never overwrite Pocket's settings.
 internal class ShellModel(app: Application, private val saved: SavedStateHandle) : AndroidViewModel(app) {
+    val inbox = ShellInbox()
+
+    fun receive(source: Intent) {
+        val app = getApplication<Application>()
+        if (app is StandaloneChatHost) inbox.receive(app, source, viewModelScope)
+    }
     private val prefs = AppearancePrefs(FlutterSharedPrefsStore(app))
     private val load = MutableStateFlow<Result<AppearanceSnapshot>?>(null)
     val appearance = load.asStateFlow()
@@ -139,8 +145,7 @@ internal class ShellModel(app: Application, private val saved: SavedStateHandle)
 }
 
 @Composable
-private fun NativeShell(engine: EngineSettingsHost?, resumeChat: Boolean, model: ShellModel = viewModel()) {
-    var openChat by rememberSaveable { mutableStateOf(resumeChat) }
+private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
     val result by model.appearance.collectAsStateWithLifecycle()
     val overrideMode by model.overrideMode.collectAsStateWithLifecycle()
     val settings = result?.getOrNull()
@@ -184,6 +189,15 @@ private fun NativeShell(engine: EngineSettingsHost?, resumeChat: Boolean, model:
     ) {
         val nav = rememberNavController()
         val standalone = model.getApplication<Application>() is StandaloneChatHost
+        if (standalone) LaunchedEffect(strings) {
+            ShellShortcuts.prepare(model.getApplication<Application>(), strings)
+        }
+        fun showChat() {
+            if (nav.currentDestination?.hasRoute<Conversations>() == true) return
+            if (!nav.popBackStack<Conversations>(inclusive = false)) {
+                nav.navigate(Conversations) { launchSingleTop = true }
+            }
+        }
         NavHost(navController = nav, startDestination = Home) {
             composable<Home> {
                 DshSettingsScaffold(title = strings.commonSettings) {
@@ -202,7 +216,7 @@ private fun NativeShell(engine: EngineSettingsHost?, resumeChat: Boolean, model:
                             if (standalone) DshSettingsRow(
                                 title = strings.shellChatList,
                                 modifier = Modifier.testTag("open-chats"),
-                                onClick = { nav.navigate(Conversations) { launchSingleTop = true } },
+                                onClick = ::showChat,
                             )
                         }
                     }
@@ -218,7 +232,8 @@ private fun NativeShell(engine: EngineSettingsHost?, resumeChat: Boolean, model:
             }
             composable<Conversations> {
                 if (standalone) NativeConversations(
-                    strings, checkNotNull(model.sessionPublisher), onSettings = { nav.navigate(Appearance) },
+                    strings, checkNotNull(model.sessionPublisher), model.inbox,
+                    onSettings = { nav.navigate(Appearance) },
                 )
             }
             composable<Appearance> {
@@ -254,11 +269,31 @@ private fun NativeShell(engine: EngineSettingsHost?, resumeChat: Boolean, model:
                 }
             }
         }
-        // Use the normal entry so onboarding, manual login and Back all behave as on Home.
-        // Consume once, including when the Activity is recreated after the user went Back.
-        if (openChat && standalone) LaunchedEffect(nav) {
-            nav.navigate(Conversations) { launchSingleTop = true }
-            openChat = false
+        val delivery = model.inbox.current
+        val entry = delivery?.entry
+        if (standalone && delivery != null) {
+            if (entry == ShellEntry.Invalid) {
+                EntryProblem(strings.stateLinkOpenFailed, strings) { model.inbox.finish(delivery) }
+            } else LaunchedEffect(nav, delivery, entry) {
+                if (model.inbox.current !== delivery || delivery.routed || entry == ShellEntry.Loading) return@LaunchedEffect
+                when ((entry as? ShellEntry.Page)?.page) {
+                    ShellPage.Settings, ShellPage.Appearance -> nav.navigate(Home) { launchSingleTop = true }
+                    ShellPage.Theme -> nav.navigate(Appearance) { launchSingleTop = true }
+                    ShellPage.Engine -> if (engine != null) nav.navigate(EnginePage) { launchSingleTop = true }
+                        else {
+                            delivery.entry = ShellEntry.Invalid
+                            return@LaunchedEffect
+                        }
+                    else -> {
+                        showChat()
+                        if (entry != ShellEntry.Resume) {
+                            delivery.routed = true
+                            return@LaunchedEffect
+                        }
+                    }
+                }
+                model.inbox.finish(delivery)
+            }
         }
     }
 }

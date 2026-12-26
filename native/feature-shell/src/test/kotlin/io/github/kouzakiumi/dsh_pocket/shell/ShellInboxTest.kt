@@ -1,0 +1,48 @@
+package io.github.kouzakiumi.dsh_pocket.shell
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class ShellInboxTest {
+    @Test fun linksOnlySelectKnownPages() {
+        assertEquals(ShellPage.Settings, ShellPage.parse("dshgo://open/settings"))
+        assertEquals(ShellPage.Theme, ShellPage.parse("DSHGO://OPEN/dark-mode/"))
+        assertEquals(ShellPage.Appearance, ShellPage.parse("dshgo://open/mono-font"))
+        assertEquals(ShellPage.Workspaces, ShellPage.parse("dshgo://open/workspaces"))
+        assertEquals(ShellPage.Channels, ShellPage.parse("dshgo://open/agent-channels"))
+        for (uri in listOf(
+            "https://open/appearance", "dshgo://share/appearance", "dshgo://open",
+            "dshgo://open:80/settings", "dshgo://name@open/settings", "dshgo://open/settings?x=1",
+            "dshgo://open/settings#session", "dshgo://open/plugins/%2e%2e/settings",
+            "dshgo://open/voice-input", "dshgo://open/Settings", "dshgo://open/files",
+            "dshgo://open/workspaces%2fprivate", "dshgo://open//settings", "dshgo://open/new",
+        )) assertNull(uri, ShellPage.parse(uri))
+    }
+
+    @Test fun lateOrDuplicateAnswersNeverConsumeTheNextShare() {
+        val inbox = ShellInbox()
+        val first = checkNotNull(inbox.offer(ShellEntry.Loading))
+        val next = checkNotNull(inbox.offer(ShellEntry.Compose()))
+        assertTrue(inbox.awaitingSelection)
+        assertFalse(inbox.finish(next))
+        assertSame(first, inbox.current)
+        first.entry = ShellEntry.Compose()
+        assertTrue(inbox.finish(first))
+        assertFalse(inbox.finish(first))
+        assertSame(next, inbox.current)
+        inbox.clear()
+        assertFalse(inbox.finish(next))
+        assertFalse(inbox.awaitingSelection)
+    }
+
+    @Test fun aBurstDoesNotReplaceAPendingChoiceOrGrowWithoutBound() {
+        val inbox = ShellInbox()
+        val first = checkNotNull(inbox.offer(ShellEntry.Recent("local:engine-a", "s")))
+        repeat(7) { assertNotNull(inbox.offer(ShellEntry.Resume)) }
+        assertNull(inbox.offer(ShellEntry.Compose()))
+        assertSame(first, inbox.current)
+        assertTrue(inbox.finish(first))
+        assertFalse(inbox.awaitingSelection)
+        assertNotNull(inbox.offer(ShellEntry.Compose()))
+    }
+}
