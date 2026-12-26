@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -48,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -57,6 +59,7 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -193,9 +196,6 @@ fun ChatScreen(
         }
         val signedOut = state.connection == ChatConnectionState.SignInRequired
         var selectedChange by remember(signedOut) { mutableStateOf<ChatFileChange?>(null) }
-        selectedChange?.let { change ->
-            ChatFileDiff(change, strings, onClose = { selectedChange = null })
-        }
         // The conversation owns rotation recovery. Keep large drafts and shared content out of Bundles.
         val draftState = remember { TextFieldState(initialText = state.initialDraft) }
         // Dictation and slash completion replace only the field. The timeline, quote,
@@ -281,11 +281,14 @@ fun ChatScreen(
         val colors = MaterialTheme.colorScheme
         val chrome = DshThemeTokens.surfaces.chrome
 
-        Column(
+        ChatScreenContent(
             modifier = modifier
                 .fillMaxSize()
                 .background(if (LocalChatPreferences.current.wallpaper) Color.Transparent else colors.background)
                 .testTag(ChatScreenTags.Root),
+            change = selectedChange,
+            strings = strings,
+            onClose = { selectedChange = null },
         ) {
             ChatTopBar(
                 state = state,
@@ -346,7 +349,13 @@ fun ChatScreen(
                         onTool = callbacks.onTool,
                         onNotice = callbacks.onNotice,
                         onFileChange = callbacks.onFileChange ?: if (signedOut) null else { change: ChatFileChange ->
-                            if (state.sessionKey == currentState.sessionKey) selectedChange = change
+                            if (state.sessionKey == currentState.sessionKey &&
+                                currentState.connection != ChatConnectionState.SignInRequired
+                            ) {
+                                focus.clearFocus(force = true)
+                                keyboard?.hide()
+                                selectedChange = change
+                            }
                         },
                         onImageAttachment = callbacks.onImageAttachment,
                         onFileAttachment = callbacks.onFileAttachment,
@@ -498,6 +507,24 @@ fun ChatScreen(
                 }
             }
         }
+    }
+}
+
+// Keep the timeline mounted so closing a diff preserves its reading anchor and pending drafts.
+@Composable
+private fun ChatScreenContent(
+    modifier: Modifier,
+    change: ChatFileChange?,
+    strings: L10n,
+    onClose: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Box(modifier) {
+        val covered = if (change == null) Modifier else {
+            Modifier.clearAndSetSemantics { }.focusProperties { canFocus = false }
+        }
+        Column(Modifier.fillMaxSize().then(covered), content = content)
+        if (change != null) ChatFileDiff(change, strings, onClose)
     }
 }
 
