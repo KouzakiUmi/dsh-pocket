@@ -1,6 +1,5 @@
 // Reads the launcher-shortcut and tile icons straight from the Android
-// resources (android/app/src/main/res), so the geometry test and the preview
-// golden check the files that ship, not a copy. Only what those files use:
+// resources of the app and feature-shell. Only what those files use:
 // one group (translate + scale), `M L H V C Z` absolute path commands and
 // `@color/…` fills from values[-night]/entry_colors.xml.
 
@@ -23,8 +22,8 @@ class VectorGlyph {
   });
 
   /// `drawable/<name>.xml`.
-  factory VectorGlyph.load(String name) {
-    final xml = readRes('drawable/$name.xml');
+  factory VectorGlyph.load(String name, {String root = resDir}) {
+    final xml = File('$root/drawable/$name.xml').readAsStringSync();
     double attr(String name, {double or = 0}) {
       final m = RegExp('android:$name="([-0-9.]+)"').firstMatch(xml);
       return m == null ? or : double.parse(m.group(1)!);
