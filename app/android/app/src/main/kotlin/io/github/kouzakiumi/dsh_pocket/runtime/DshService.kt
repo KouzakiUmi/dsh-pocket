@@ -170,11 +170,11 @@ class DshService : Service() {
 
     override fun onDestroy() {
         if (activeService === this) {
+            running = false
             activeService = null
             routeStandalone(this, shared = false)
         }
         protection.detach(this)
-        running = false
         installSink?.let { RuntimeController.get(this).removeSink(it) }
         installSink = null
         unregisterNetworkCallback()

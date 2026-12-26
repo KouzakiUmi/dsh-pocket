@@ -629,6 +629,8 @@ class RuntimeController private constructor(private val app: Context) : DshProce
             cancelRootRestart()
             serviceRecovery.clear()
             retireLocalAccess(runGen)
+            // ACTION_STOP can be delayed or rejected. Withdraw the run ID from existing listeners now.
+            if (phase == Phase.RUNNING) emitStatus()
         }
         managedSkillGate.stop(runGen)
         val intent = Intent(app, DshService::class.java).setAction(DshService.ACTION_STOP)
