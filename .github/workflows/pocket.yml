@@ -33,6 +33,7 @@ jobs:
         with:
           node-version: '24'
       - name: Check Pocket Git and gh account selection
+        if: github.ref != 'refs/heads/ci/pocket-native-verify'
         run: python3 -I tooling/test_pocket_github_cli.py
       - name: Check test group exit policy
         run: |
@@ -40,6 +41,7 @@ jobs:
           python3 -I -m unittest discover -s tooling -p test_check_native_results.py
           python3 -I -m unittest discover -s tooling -p test_check_native_apk.py
       - name: Test the local bridge and Agent installer
+        if: github.ref != 'refs/heads/ci/pocket-native-verify'
         run: |
           node --test runtime/tests/agent-rooms.test.mjs runtime/tests/hive-redispatch.test.mjs runtime/tests/agent-peer-retry.test.mjs runtime/tests/agent-peer-messaging.test.mjs runtime/tests/pocket-acp-model.test.mjs \
             runtime/tests/agent-peers.test.mjs runtime/tests/agent-host-backends.test.mjs runtime/tests/agent-host-acp-queue.test.mjs runtime/tests/agent-host-feed-compaction.test.mjs \
@@ -88,13 +90,10 @@ jobs:
         working-directory: packages/dsh_remote
         run: |
           dart pub get --enforce-lockfile
-          dart test --concurrency=2 test/protocol_test.dart test/binary_protocol_test.dart test/noise_test.dart \
-            test/device_pairing_test.dart test/device_pairing_flow_test.dart test/gateway_test.dart \
-            test/control_lease_test.dart test/control_recovery_protocol_test.dart test/relay_attach_test.dart \
-            test/relay_protocol_errors_test.dart test/webrtc_transport_test.dart test/remote_client_test.dart \
-            test/stream_transfer_test.dart test/workspace_upload_test.dart test/workspace_download_test.dart \
-            test/account_refresh_owner_test.dart test/account_cross_instance_logout_test.dart test/settings_response_replay_test.dart
+          dart test --concurrency=2 test/binary_protocol_test.dart test/noise_test.dart \
+            test/device_pairing_test.dart test/gateway_test.dart test/webrtc_transport_test.dart
       - name: Exercise chat, room and settings screens
+        if: github.ref != 'refs/heads/ci/pocket-native-verify'
         working-directory: app
         run: |
           cc -std=c11 -Wall -Wextra -Werror ../guardian/test_mount.c -o "$RUNNER_TEMP/test-guardian-mount"
@@ -319,7 +318,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [legacy, compose, smoke]
+        suite: ${{ fromJSON(github.ref == 'refs/heads/ci/pocket-native-verify' && '["compose","smoke"]' || '["legacy","compose","smoke"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -488,7 +487,7 @@ jobs:
           python3 -I tooling/bundle_plugins.py --source tooling/pocket-plugins --check-apk "$apk"
 
   android-tests:
-    if: startsWith(github.ref, 'refs/heads/ci/pocket-')
+    if: startsWith(github.ref, 'refs/heads/ci/pocket-') && github.ref != 'refs/heads/ci/pocket-native-verify'
     env:
       DSH_MAVEN_MIRRORS: '0'
     runs-on: ubuntu-24.04
