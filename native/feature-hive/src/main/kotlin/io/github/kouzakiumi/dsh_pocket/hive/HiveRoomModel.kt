@@ -686,10 +686,10 @@ fun HiveHostView.toCanvasState(
         val visibleSessions = if (selectedRoomId == null) {
             host.sessions
         } else {
-            val inRoom = host.sessions.filter { it.room == selectedRoomId }
-            inRoom.ifEmpty { host.sessions }
+            host.sessions.filter { it.room == selectedRoomId }
         }
-        val cellIds = visibleSessions.map { it.key }
+        fun cellId(key: String) = if (index == 0) key else "$key@${host.id}"
+        val cellIds = visibleSessions.map { cellId(it.key) }
         devices.add(
             HiveCanvasDevice(
                 id = host.id.ifBlank { "host-$index" },
@@ -710,7 +710,7 @@ fun HiveHostView.toCanvasState(
             val label = session.label.take(3)
             cells.add(
                 HiveCanvasCell(
-                    id = session.key,
+                    id = cellId(session.key),
                     deviceIndex = index,
                     label = label,
                     status = status,

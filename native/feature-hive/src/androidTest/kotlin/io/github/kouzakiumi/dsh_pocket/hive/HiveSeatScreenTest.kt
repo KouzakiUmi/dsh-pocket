@@ -1,0 +1,235 @@
+package io.github.kouzakiumi.dsh_pocket.hive
+
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentFeedLink
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPush
+import kotlin.time.Duration
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+/** Drive the real route from feed frames, including a room seat that has no live session yet. */
+class HiveSeatScreenTest {
+    @get:Rule val rule = createComposeRule()
+    private val strings = L10n.of(L10nLocale.En)
+    private val host = Host()
+    private val opened = mutableListOf<String>()
+
+    private class Host : HiveTransport {
+        val calls = mutableListOf<Pair<String, JsonObject>>()
+        var model = "first"
+        var effort = "low"
+        override val pushes = emptyFlow<AgentPush>()
+        override suspend fun stopDsh(sessionId: String) = error("wrong session")
+        override suspend fun close() = Unit
+
+        override suspend fun link(node: String, onFrame: (JsonElement) -> Unit): AgentFeedLink =
+            AgentFeedLink("node", { raw ->
+                val frame = raw.jsonArray
+                if (frame.first().jsonPrimitive.content == "open") {
+                    val channel = frame[1]
+                    val entries = when (frame[2].jsonPrimitive.content) {
+                        "node/hive" -> """
+                            [1,{"room":"r","here":{"id":"phone","name":"Device",
+                            "agents":[{"id":"codex","label":"Codex"},{"id":"dsh","label":"DSH"}],
+                            "sessions":[{"key":"codex/one","agent":"codex","room":"r","seat":"s",
+                            "busy":true,"label":"Member","mode":"auto","asks":[
+                            {"id":"a","kind":"permission","title":"Check","options":[
+                                {"id":"yes","kind":"allow-once","label":"Allow"},
+                                {"id":"no","kind":"reject","label":"Deny"}]},
+                            {"id":"b","kind":"permission","title":"Read","options":[
+                                {"id":"ok","kind":"allow-once","label":"Allow"}]},
+                            {"id":"q","kind":"question","title":"Which?","free":true}]}]}}]
+                        """
+                        "node/t/r" -> """
+                            [1,{"id":"o","at":[1],"open":{"title":"Work"}}],
+                            [2,{"id":"s","at":[2],"seat":{"id":"s","agent":"codex","node":"phone","name":"Member","mode":"auto"}}],
+                            [3,{"id":"d","at":[3],"seat":{"id":"d","agent":"dsh","node":"phone","name":"Idle","mode":"default"}}],
+                            [4,{"id":"add","at":[4],"add":{"id":"task","title":"Read"}}],
+                            [5,{"id":"question","at":[5],"on":"add","change":{"state":"need","who":"s","question":"Why?"}}]
+                        """
+                        else -> ""
+                    }
+                    onFrame(Json.parseToJsonElement("""["data",$channel,[$entries]]"""))
+                }
+            }, {})
+
+        override suspend fun request(op: String, args: JsonObject, timeout: Duration): JsonElement {
+            calls.add(op to args)
+            return when (op) {
+                "capabilities" -> Json.parseToJsonElement("""
+                    {"models":{"current":"$model","options":[{"id":"first"},{"id":"next"}]},
+                     "effort":{"current":"$effort","levels":[{"id":"low"},{"id":"high"}]}}
+                """)
+                "model" -> {
+                    model = args.getValue("model").jsonPrimitive.content
+                    Json.parseToJsonElement("""{"kind":"switched"}""")
+                }
+                "effort" -> {
+                    effort = args.getValue("effort").jsonPrimitive.content
+                    buildJsonObject {}
+                }
+                "list" -> Json.parseToJsonElement("""
+                    {"live":[{"key":"codex/one","backendId":"codex","instanceId":"instance","activeTurn":{"turnToken":7}}]}
+                """)
+                "cancel" -> Json.parseToJsonElement("""{"outcome":"confirmed"}""")
+                "room-open" -> Json.parseToJsonElement("""{"room":"new-room"}""")
+                "room-say", "room-seat-mode", "room-stop", "room-add", "room-answer", "ask-answer" -> buildJsonObject {}
+                else -> error(op)
+            }
+        }
+    }
+
+    private fun show() {
+        val client = HiveWatchClient(host, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                HiveConnected(client, strings, {}, onOpenMemberChat = { opened.add(it.key) })
+            }
+        }
+        rule.waitForIdle()
+    }
+
+    private fun node(tag: String) = rule.onNodeWithTag(tag)
+    private fun click(tag: String) { node(tag).performScrollTo().performClick() }
+    private fun sheet(tag: String): SemanticsNodeInteraction {
+        node("hive-member-sheet").performScrollToNode(hasTestTag(tag))
+        return node(tag)
+    }
+
+    @Test
+    fun orderedRoomSetupSendsConfirmedModesAndOnlyTheChosenStarters() {
+        show()
+        node("hive-actions").performClick()
+        node("hive-create-room").performClick()
+        node("hive-work-text").performTextInput("review")
+        node("hive-work-title").performScrollTo().performTextInput("Check")
+        click("hive-pick-dsh")
+        click("hive-pick-codex")
+        click("hive-first-codex")
+        click("hive-first-dsh")
+        click("hive-work-each")
+        node("hive-first-dsh").assertDoesNotExist()
+        click("hive-work-split")
+        click("hive-pick-mode-codex")
+        click("hive-mode-full-access")
+        node("hive-risk-cancel").performClick()
+        node("hive-pick-mode-codex").assertTextContains("Auto", substring = true)
+        click("hive-pick-mode-codex")
+        click("hive-mode-full-access")
+        node("hive-risk-confirm").performClick()
+        node("hive-work-cwd").performScrollTo().performTextInput("/work")
+        click("hive-work-submit")
+        rule.runOnIdle {
+            val sent = host.calls.single { it.first == "room-open" }
+            assertEquals(Json.parseToJsonElement("""
+                {"text":"review","title":"Check","cwd":"/work","agents":["dsh","codex"],
+                "first":["codex"],"modes":{"codex":"full-access","dsh":"default"}}
+            """), sent.second)
+        }
+    }
+
+    @Test
+    fun liveMemberReadsBackModelAndEffortBeforeChangingRoomPermission() {
+        show()
+        click(HiveRoomTags.manage("s"))
+        sheet("hive-model-next").performClick()
+        sheet("hive-model-next").assertIsSelected()
+        sheet("hive-effort-high").performClick()
+        sheet("hive-effort-high").assertIsSelected()
+        sheet("hive-member-mode").performClick()
+        click("hive-mode-full-access")
+        rule.runOnIdle { assertFalse(host.calls.any { it.first == "room-seat-mode" }) }
+        node("hive-risk-confirm").performClick()
+        rule.runOnIdle {
+            val writes = host.calls.filterNot { it.first == "capabilities" }
+            assertEquals(listOf("model", "effort", "room-seat-mode"), writes.map { it.first })
+            assertEquals(JsonPrimitive("codex/one"), writes[0].second["key"])
+            assertEquals(JsonPrimitive("codex/one"), writes[1].second["key"])
+            assertEquals(Json.parseToJsonElement("""{"room":"r","seat":"s","mode":"full-access"}"""), writes[2].second)
+        }
+    }
+
+    @Test
+    fun dormantSeatCanReceiveDirectedWorkWithoutOpeningOrBorrowingAnotherSession() {
+        show()
+        click(HiveRoomTags.manage("d"))
+        rule.onNodeWithText(strings.sessionModelDormant).assertExists()
+        node("hive-member-chat").assertDoesNotExist()
+        sheet("hive-member-mode").performClick()
+        node("hive-mode-danger-full-access").assertDoesNotExist()
+        click("hive-mode-default")
+        sheet("hive-member-say").performClick()
+        node("hive-recipient-clear").assertTextContains("Idle", substring = true)
+        node(HiveRoomTags.ComposerInput).performTextInput("for one")
+        node(HiveRoomTags.ComposerSend).performClick()
+        node("hive-recipient-clear").assertDoesNotExist()
+        click(HiveRoomTags.manage("d"))
+        sheet("hive-member-task").performClick()
+        node("hive-seat-d").assertIsSelected()
+        node("hive-work-text").performTextInput("own task")
+        click("hive-work-submit")
+        rule.runOnIdle {
+            assertEquals(listOf("room-say", "room-add"), host.calls.map { it.first })
+            assertTrue(host.calls.all { it.second["to"] == JsonPrimitive("d") })
+            assertTrue(opened.isEmpty())
+        }
+    }
+
+    @Test
+    fun stopAndPrivateChatUseOnlyTheDirectSeatAndKeepRoomStopSeparate() {
+        show()
+        click(HiveRoomTags.manage("s"))
+        sheet("hive-member-chat").performClick()
+        click(HiveRoomTags.stopMember("codex/one"))
+        node("hive-stop-confirm").performClick()
+        node(HiveRoomTags.StopRoom).performClick()
+        node("hive-stop-confirm").performClick()
+        rule.runOnIdle {
+            assertEquals(listOf("codex/one"), opened)
+            assertEquals(listOf("list", "cancel", "room-stop"), host.calls.map { it.first }.filterNot { it == "capabilities" })
+            assertEquals(Json.parseToJsonElement("""{"key":"codex/one","target":{"instanceId":"instance","turnToken":7}}"""),
+                host.calls.single { it.first == "cancel" }.second)
+            assertEquals(Json.parseToJsonElement("""{"room":"r"}"""), host.calls.last().second)
+        }
+    }
+
+    @Test
+    fun openTaskQuestionAcceptsFreeTextOnlyOnceAtTheDisplayedRevision() {
+        show()
+        node("hive-task-answer-task").performScrollTo().performTextInput("because")
+        click("hive-task-send-task")
+        node("hive-task-send-task").assertIsNotEnabled()
+        rule.runOnIdle {
+            assertEquals("room-answer", host.calls.single().first)
+            assertEquals(Json.parseToJsonElement("""{"room":"r","task":"task","text":"because"}"""),
+                host.calls.single().second)
+        }
+    }
+
+    @Test
+    fun approveOnceSkipsQuestionsAndDisablesAnsweredOptionsUntilTheFeedCatchesUp() {
+        show()
+        click("hive-approve-once")
+        node(HiveRoomTags.askOption("a", "yes")).assertIsNotEnabled()
+        node(HiveRoomTags.askOption("b", "ok")).assertIsNotEnabled()
+        node(HiveRoomTags.askFreeText("q")).performScrollTo().performTextInput("custom")
+        click(HiveRoomTags.askSubmit("q"))
+        node(HiveRoomTags.askSubmit("q")).assertIsNotEnabled()
+        rule.runOnIdle {
+            val answers = host.calls.filter { it.first == "ask-answer" }.map { it.second }
+            assertEquals(listOf("a", "b", "q"), answers.map { it.getValue("ask").jsonPrimitive.content })
+            assertEquals(JsonPrimitive("custom"), answers.last()["text"])
+            assertTrue(answers.all { it["key"] == JsonPrimitive("codex/one") })
+        }
+    }
+}

@@ -1,0 +1,301 @@
+package io.github.kouzakiumi.dsh_pocket.hive
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOption
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+
+internal fun L10n.hiveModeName(mode: String): String = when (mode) {
+    "auto" -> agentModeAuto
+    "default" -> commonDefault
+    "acceptEdits", "accept-edits" -> agentModeAcceptEdits
+    "plan" -> agentModePlan
+    "read-only" -> agentModeReadOnly
+    "full-access", "danger-full-access" -> agentModeFullAccess
+    "bypassPermissions" -> agentModeBypass
+    else -> mode
+}
+
+@Composable
+internal fun HiveRiskDialog(name: String, strings: L10n, dismiss: () -> Unit, confirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text(strings.riskAllowForRoomTitle(name)) },
+        text = { Text(strings.riskAllowForRoomBody(name)) },
+        confirmButton = {
+            TextButton(confirm, Modifier.testTag("hive-risk-confirm")) {
+                Text(strings.riskAllowForRoomAction(name), color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = {
+            TextButton(dismiss, Modifier.testTag("hive-risk-cancel")) { Text(strings.commonCancel) }
+        },
+    )
+}
+
+/** Shared by the ordered roster and the live room. Confirmation belongs to this exact pick. */
+@Composable
+internal fun HiveModeButton(
+    name: String,
+    agent: String,
+    current: String?,
+    localDsh: Boolean,
+    strings: L10n,
+    enabled: Boolean,
+    tag: String,
+    advertised: List<AgentOption> = emptyList(),
+    onPick: (mode: String, riskAccepted: Boolean) -> Unit,
+) {
+    val modes = hiveModes(agent, localDsh, advertised)
+    var showModes by remember(tag, current, enabled) { mutableStateOf(false) }
+    var risk by remember(tag, current, enabled, modes) { mutableStateOf<String?>(null) }
+    fun label(mode: String): String {
+        val localized = strings.hiveModeName(mode)
+        return if (localized != mode) localized else advertised.firstOrNull { it.id == mode }?.label ?: mode
+    }
+    OutlinedButton(onClick = { showModes = true }, enabled = enabled, modifier = Modifier.testTag(tag)) {
+        val summary = current?.let { strings.hiveModeSemantics(name, label(it)) } ?: strings.hiveSeatModeTitle(name)
+        Text(summary, color = if (skipsHiveApproval(current)) MaterialTheme.colorScheme.error else LocalContentColor.current)
+    }
+    if (showModes) AlertDialog(
+        onDismissRequest = { showModes = false },
+        title = { Text(strings.hiveSeatModeTitle(name)) },
+        confirmButton = { TextButton({ showModes = false }) { Text(strings.commonCancel) } },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                for (mode in modes) {
+                    val hint = when {
+                        mode == "danger-full-access" || mode == "full-access" -> strings.agentControlModeFullAccess
+                        skipsHiveApproval(mode) -> strings.agentControlModeBypass
+                        agent == "acp:agy" && mode == "default" -> strings.agentControlModeAgyDefault
+                        agent == "acp:agy" && mode == "auto" -> strings.agentControlModeAgyAuto
+                        mode == "acceptEdits" || mode == "accept-edits" -> strings.agentControlModeAcceptEdits
+                        mode == "plan" -> strings.agentControlModePlan
+                        mode == "read-only" -> strings.agentControlModeReadOnly
+                        else -> advertised.firstOrNull { it.id == mode }?.description
+                    }
+                    HiveChoice(label(mode), hint, mode == current, true, "hive-mode-$mode") {
+                        showModes = false
+                        if (mode != current) {
+                            if (skipsHiveApproval(mode)) risk = mode else onPick(mode, false)
+                        }
+                    }
+                }
+            }
+        },
+    )
+    risk?.let { pending ->
+        HiveRiskDialog(name, strings, dismiss = { risk = null }) {
+            if (risk == pending && enabled && pending in modes) {
+                risk = null
+                onPick(pending, true)
+            }
+        }
+    }
+}
+
+@Composable
+private fun HiveChoice(
+    label: String,
+    description: String?,
+    selected: Boolean,
+    enabled: Boolean,
+    tag: String,
+    onPick: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().testTag(tag)
+            .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onPick)
+            .heightIn(min = 48.dp).padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        RadioButton(selected, onClick = null, enabled = enabled)
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodyLarge)
+            if (!description.isNullOrBlank()) Text(description, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun HiveSeatSheet(
+    member: HiveSeatClient,
+    host: HiveHostView,
+    disabled: Set<String>,
+    strings: L10n,
+    onDismiss: () -> Unit,
+    onSayTo: () -> Unit,
+    onAddTask: () -> Unit,
+    onOpenChat: (() -> Unit)?,
+) {
+    val target = member.target
+    val room = host.rooms[target.room]?.view() ?: return
+    val seat = room.seats[target.seat] ?: return
+    val session = host.directSession(target)
+    val device = host.place(target.node)
+    val canAddress = host.canAddress(seat, disabled)
+    val scope = rememberCoroutineScope()
+    var catalog by remember(member) { mutableStateOf<HiveSeatCatalog?>(null) }
+    var error by remember(member) { mutableStateOf<String?>(null) }
+    var busy by remember(member) { mutableStateOf(false) }
+    var writing by remember(member) { mutableStateOf(false) }
+    val state = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true, confirmValueChange = { !writing || it != SheetValue.Hidden },
+    )
+
+    fun perform(change: Boolean, action: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        writing = change
+        error = null
+        scope.launch {
+            try {
+                action()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                error = when {
+                    failure is DshRemoteException && failure.code == "agent-backends/not-live" -> strings.sessionModelDormant
+                    change -> strings.botsTeamModeFailed
+                    else -> strings.sessionModelUnavailable
+                }
+                catalog = null
+            } finally {
+                busy = false
+                writing = false
+            }
+        }
+    }
+    fun refresh() {
+        perform(false) { catalog = member.read() }
+    }
+    fun pick(from: HiveSeatCatalog, choice: HiveSeatChoice) {
+        if (from !== catalog) return
+        perform(true) {
+            val result = member.change(from, choice)
+            catalog = result.catalog
+            error = when (result.issue) {
+                HiveSeatIssue.Refused -> if (choice is HiveSeatChoice.Model) {
+                    strings.stateChatModelSwitchFailed
+                } else strings.botsTeamModeFailed
+                HiveSeatIssue.ModelUnconfirmed -> strings.sessionModelMismatch
+                HiveSeatIssue.EffortUnconfirmed -> strings.agentEffortUnconfirmed
+                null -> null
+            }
+        }
+    }
+    LaunchedEffect(member) { if (target.key != null) refresh() }
+
+    val live = catalog
+    val caps = live?.caps
+    val currentMode = session?.mode ?: caps?.mode ?: seat.mode
+    val place = device?.let { it.name.ifBlank { it.id } } ?: strings.roomMemberAway
+    DshBottomSheet(
+        onDismissRequest = { if (!writing) onDismiss() },
+        title = seat.displayName,
+        subtitle = "${seat.label} · $place",
+        closeContentDescription = strings.commonClose,
+        showDragHandle = false, sheetState = state,
+    ) {
+        LazyColumn(
+            Modifier.fillMaxWidth().testTag("hive-member-sheet"),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            item {
+                val cwd = session?.cwd?.takeIf { it.isNotBlank() } ?: room.cwd?.takeIf { target.node == host.id }
+                if (!cwd.isNullOrBlank()) Text("${strings.roomSideFolder} · $cwd", style = MaterialTheme.typography.bodySmall)
+                room.held(seat.id)?.let { Text(it.title, style = MaterialTheme.typography.bodyMedium) }
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (onOpenChat != null && session != null) {
+                        TextButton(onOpenChat, Modifier.testTag("hive-member-chat"), enabled = !writing) {
+                            Text(strings.hiveOpenChat)
+                        }
+                    }
+                    TextButton(onSayTo, Modifier.testTag("hive-member-say"), enabled = canAddress && !writing) {
+                        Text(strings.roomSideSayTo(seat.displayName))
+                    }
+                    TextButton(onAddTask, Modifier.testTag("hive-member-task"), enabled = canAddress && !writing) {
+                        Text(strings.roomAddTask)
+                    }
+                }
+                HiveModeButton(
+                    seat.displayName, seat.agent, currentMode, member.localDsh, strings,
+                    enabled = !busy && device != null, tag = "hive-member-mode", advertised = caps?.modes.orEmpty(),
+                ) { mode, confirmed ->
+                    perform(true) {
+                        member.setMode(mode, confirmed, live)
+                        // The room log and its live session remain the authority for the badge.
+                        onDismiss()
+                    }
+                }
+                if (session?.syntheticBypass == true || caps?.syntheticBypass == true) {
+                    Text(strings.agentControlModeSyntheticNote, style = MaterialTheme.typography.bodySmall)
+                }
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                error?.let { Text(it, Modifier.testTag("hive-member-error"), color = MaterialTheme.colorScheme.error) }
+                if (target.key == null) {
+                    Text(if (target.node == host.id) strings.sessionModelDormant else strings.sessionModelUnavailable)
+                } else {
+                    TextButton(::refresh, Modifier.testTag("hive-member-refresh"), enabled = !busy) {
+                        Text(strings.sessionModelRefresh)
+                    }
+                }
+            }
+            if (live != null && caps != null) {
+                item {
+                    val model = caps.models.firstOrNull { it.id == caps.model }?.label ?: caps.model
+                    Text("${strings.agentControlModel} · ${model ?: strings.sessionModelUnknown}",
+                        Modifier.testTag("hive-member-current"), style = MaterialTheme.typography.titleSmall)
+                    live.channelName?.let { Text("${strings.agentSettingsChannels} · $it") }
+                    if (live.restart) Text(strings.channelSavedRestartHint)
+                    if (live.choices.isEmpty() && live.unavailable.isEmpty()) Text(strings.agentModelOwn(seat.displayName))
+                    else Text(strings.sessionModelScope, style = MaterialTheme.typography.bodySmall)
+                }
+                items(live.choices, key = { "model-${it.id}" }) { option ->
+                    HiveChoice(option.label, option.description, option.id == caps.model, !busy, "hive-model-${option.id}") {
+                        if (option.id != caps.model) pick(live, HiveSeatChoice.Model(option.id))
+                    }
+                }
+                if (live.unavailable.isNotEmpty()) {
+                    item { Text(strings.remoteUnavailable, style = MaterialTheme.typography.titleSmall) }
+                    items(live.unavailable, key = { "unavailable-${it.id}" }) { option ->
+                        Text(option.label, Modifier.testTag("hive-unavailable-${option.id}"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                if (!live.restart && caps.efforts.isNotEmpty()) {
+                    item {
+                        Text(strings.viewModelEffort, style = MaterialTheme.typography.titleSmall)
+                        HiveChoice(strings.commonDefault, null, caps.effort == null, !busy, "hive-effort-reset") {
+                            if (caps.effort != null) pick(live, HiveSeatChoice.Effort(null))
+                        }
+                    }
+                    items(caps.efforts, key = { "effort-${it.id}" }) { option ->
+                        HiveChoice(option.label, option.description, option.id == caps.effort, !busy, "hive-effort-${option.id}") {
+                            if (option.id != caps.effort) pick(live, HiveSeatChoice.Effort(option.id))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
