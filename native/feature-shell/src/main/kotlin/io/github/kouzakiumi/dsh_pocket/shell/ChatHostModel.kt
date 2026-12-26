@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.first
 interface StandaloneChatHost {
     val managedEngine: ManagedEngineHost? get() = null
     val deviceSettings: DeviceSettingsHost? get() = null
+    val launcherIcons: LauncherIconHost? get() = null
     fun phoneSettings(): PhoneSettingsHost? = null
     val phoneSkills: LocalSkillGateway? get() = null
     val localPermissions: PermissionLocalHost? get() = null
@@ -103,6 +104,9 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     private var workspaceTask: Job? = null
     private var workspaceDeadline: Job? = null
     private var visible = false
+    var firstLogin = true
+        private set
+    fun stayOnLogin() { firstLogin = false }
     val carrier: DshCarrier? get() = host?.carrier
     val loginIdentity get() = host?.key
     fun owns(source: DshCarrier) = host?.let { it.carrier === source && it.current() } == true
@@ -111,6 +115,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     val managedLocal get() = host?.run?.current() == true
     val safeMode get() = host?.run?.safeMode == true
     fun pluginWeb(source: DshCarrier) = host?.takeIf { it.carrier === source }?.connection?.pluginWeb()
+    fun voiceAccount(source: DshCarrier) = host?.takeIf { it.carrier === source }?.connection?.voiceAccount()
     var modelRevision by mutableIntStateOf(0)
         private set
     fun credentialsChanged(source: DshCarrier) {
@@ -204,10 +209,19 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
 
     fun connect(port: Int, token: String) = signIn(port, token, null)
 
-    fun connectManaged() = signIn(0, "", checkNotNull(engine))
+    /** Called on the install worker only after the user confirms a local runtime. */
+    fun beginSetup(firstInstall: Boolean) {
+        val setup = OnboardingPrefs(prefs)
+        check(setup.declineLocal(false))
+        if (firstInstall && setup.read().step == null) {
+            check(setup.saveStep(if (workOnly) SetupStep.Appearance else SetupStep.Slim))
+        }
+    }
 
-    private fun signIn(manualPort: Int, token: String, owner: ManagedEngineHost?) {
-        beginLogin(owner) {
+    fun connectManaged(configure: Boolean = false) = signIn(0, "", checkNotNull(engine), configure)
+
+    private fun signIn(manualPort: Int, token: String, owner: ManagedEngineHost?, configure: Boolean = false) {
+        beginLogin(owner, configure = configure) {
             val run = if (owner == null) null else withContext(Dispatchers.IO) { checkNotNull(owner.currentRun()) }
             val port = run?.port ?: manualPort
             val cookie = withContext(Dispatchers.IO) { run?.signIn() ?: loginLocalEngine(port, token) }
@@ -237,9 +251,11 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun beginLogin(
-        owner: ManagedEngineHost?, previous: Host? = null, acquire: suspend () -> ChatConnection,
+        owner: ManagedEngineHost?, previous: Host? = null, configure: Boolean = false,
+        acquire: suspend () -> ChatConnection,
     ): Boolean {
         if (host !== previous || (previous == null && !visible) || connecting || !viewModelScope.isActive) return false
+        firstLogin = false
         connecting = true
         loginFailed = false
         login = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -271,6 +287,15 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 // Publishing the host replaces the login route. The chat list starts both
                 // readers in foreground(true) once the login lifecycle has been disposed.
                 host = connectedHost
+                if (engine != null && (owner != null || connection.remote != null)) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        if (host === connectedHost && connectedHost.current()) runCatching {
+                            OnboardingPrefs(prefs).rememberLogin(connection.remote)
+                        }
+                    }
+                }
+                if (configure && owner != null && inbox?.current == null)
+                    inbox?.offer(ShellEntry.Page(ShellPage.Providers))
                 emitNotifications(notifications.onHostChanged(connectedHost.key))
                 connection.lost?.let { lost ->
                     monitor = viewModelScope.launch {

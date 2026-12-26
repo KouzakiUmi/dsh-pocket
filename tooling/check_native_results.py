@@ -27,7 +27,7 @@ SUITES = {
         "core-qr": ("QrInputTest",),
         "feature-ssh": ("SshBookTest", "ManagedDshTest", "SshForwardTest", "SshLocalFixtureTest"),
         "feature-computer": ("GatewayFixtureTest", "ComputerStoreTest", "ComputerConnectionTest", "ComputerAgentCarrierTest"),
-        "feature-phone": ("PhoneStatusTest", "PhoneSkillModelsTest"),
+        "feature-phone": ("PhoneStatusTest", "PhoneSkillModelsTest", "PhoneOperatorModelsTest"),
         "feature-relay": ("RelayAccountTest", "RelayProtocolTest", "RelayTransportTest", "RelayCarrierTest"),
         "feature-chat": ("ChatMarkdownParserTest", "ChatComposerModelTest", "ChatRequestStateTest", "ChatTimelineModelTest", "ChatScreenStateTest", "ChatHomeShellModelTest", "ChatModelSheetLogicTest", "ChatImageRulesTest"),
         "feature-hive": ("HiveCanvasLayoutTest", "HiveRoomModelTest", "HiveWatchClientTest", "HiveSeatControlsTest", "HiveSeatClientTest"),

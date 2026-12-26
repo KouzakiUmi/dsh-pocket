@@ -19,6 +19,8 @@ NATIVE = {
         "shell/ShellShortcutActivity", "shell/ShellShortcutTileService", "shell/NativeShellBackgroundService",
         "runtime/RuntimeController", "runtime/DshService", "runtime/RuntimeInstaller",
         "files/DshDocumentsProvider", "phone/a11y/PhoneA11yService", "notify/TimerAlarm$Receiver",
+        "tile/NewChatTileService", "PocketLauncherIcons", "ssh/SshConnector",
+        "computer/ComputerAgentCarrier", "relay/RelayCarrier",
     )
 }
 FORBIDDEN = ("Lio/flutter/", "Lio/dart/", APP + "nativeui/", APP + "DshFlutterEngine",
@@ -70,6 +72,7 @@ def verify_assets(apk):
         "assets/licenses/jsch/LICENSE.txt", "assets/licenses/jsch/LICENSE.jBCrypt.txt", "assets/licenses/jsch/LICENSE.JZlib.txt",
         "assets/licenses/webrtc-150.7871.04.md", f"lib/{ABI}/libjingle_peerconnection_so.so",
         "assets/pocket-github/gh", "assets/dsh-pocket-plugins.zip", "assets/guardian/dsh-pocket-guardian.zip",
+        "assets/web/dsh_web_open.js", "assets/viewer.html", "assets/viewer.js", "assets/viewer.css",
         *("assets/agent-host/" + name for name in AGENT_FILES),
         *("assets/" + path.relative_to(ROOT / "app/assets").as_posix()
           for path in (ROOT / "app/assets/engine/auth").rglob("*.mjs")),
@@ -95,7 +98,7 @@ def verify_manifest(badging):
     # Older aapt printed sdkVersion, while the build-tools aapt2 uses minSdkVersion.
     expected = {
         "package": f"name='{PACKAGE}.nativecheck' versionCode='{number}' versionName='{version}'",
-        "launchable-activity": f"name='{PACKAGE}.MainActivity'",
+        "launchable-activity": f"name='{PACKAGE}.LauncherMist'",
     }
     for key, prefix in expected.items():
         actual = field(key)

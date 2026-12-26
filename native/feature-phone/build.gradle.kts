@@ -24,6 +24,8 @@ kotlin { compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget
 dependencies {
     api(project(":core-design"))
     api(project(":core-platform"))
+    api(project(":core-protocol"))
+    implementation(libs.okhttp)
     api(libs.serialization)
     implementation(libs.activity)
     implementation(libs.lifecycle.runtime)

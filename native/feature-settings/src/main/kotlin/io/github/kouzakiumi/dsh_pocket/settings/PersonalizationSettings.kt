@@ -57,28 +57,28 @@ fun PersonalizationSettings(
     strings: L10n, local: PersonalizationHost?, current: () -> Boolean, onBack: () -> Unit,
     onPresets: () -> Unit, visualReplies: Boolean, onVisualReplies: (Boolean) -> Unit,
     onRestart: (() -> Unit)? = null, initialReply: Boolean = false,
-) = key(local) {
-    val owner = remember { current }
+) {
+    val owner = remember(local) { current }
     val live = { owner() && current() }
-    var editing by remember { mutableStateOf(initialReply && local != null) }
-    var importing by remember { mutableStateOf(false) }
-    var restartFor by remember { mutableStateOf<Boolean?>(null) }
-    var restart by remember { mutableStateOf(false) }
+    var editing by remember(local) { mutableStateOf(initialReply && local != null) }
+    var importing by remember(local) { mutableStateOf(false) }
+    var restartFor by remember(local) { mutableStateOf<Boolean?>(null) }
+    var restart by remember(local) { mutableStateOf(false) }
     if (!live()) {
         DshSettingsScaffold(strings.hubPersonalization, onNavigateBack = onBack, backContentDescription = strings.commonBack) {
             item { DshSettingsRow(strings.commonNotConnected) }
         }
-        return@key
+        return
     }
     if (local != null && editing) {
         ReplyEditor(strings, local, live, null) { if (initialReply) onBack() else editing = false }
-        return@key
+        return
     }
     if (local != null && importing) {
-        ShareScreen(strings, onBack = { importing = false }, current = live, personalization = local)
-        return@key
+        strings.ShareScreen(onBack = { importing = false }, current = live, personalization = local)
+        return
     }
-    var summary by remember { mutableStateOf(strings.stateLoading) }
+    var summary by remember(local) { mutableStateOf(strings.stateLoading) }
     LaunchedEffect(local) {
         if (local == null || !live()) return@LaunchedEffect
         summary = try {

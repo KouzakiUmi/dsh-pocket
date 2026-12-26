@@ -66,7 +66,9 @@ interface EngineSettingsHost {
 @Composable
 internal fun EngineStatus(
     host: EngineSettingsHost, strings: L10n, login: ChatHostModel? = null,
-    onRemote: (() -> Unit)? = null, onDiagnostics: (() -> Unit)? = null, back: () -> Unit,
+    onRemote: (() -> Unit)? = null, onDiagnostics: (() -> Unit)? = null,
+    setup: LaunchPage? = null, refreshSetup: () -> Unit = {}, skipKey: () -> Unit = {},
+    back: () -> Unit,
 ) {
     var revision by remember(host) { mutableIntStateOf(0) }
     var requested by remember(host) { mutableStateOf<Boolean?>(null) }
@@ -82,6 +84,7 @@ internal fun EngineStatus(
         val expected = report
         try {
             val current = withContext(Dispatchers.IO) {
+                if (action == EngineAction.INSTALL) login?.beginSetup(expected?.installed == null)
                 if (action != null) host.perform(action, checkNotNull(expected))
                 if (write != null) host.automaticSafeMode(write)
                 host.read()
@@ -119,6 +122,15 @@ internal fun EngineStatus(
         }
     }
     val snapshot = report
+    LaunchedEffect(snapshot, setup, busy, failed) {
+        if (login == null || snapshot == null || busy || failed || snapshot.maintenance) return@LaunchedEffect
+        if ((setup == LaunchPage.Runtime || setup == LaunchPage.Finishing) && snapshot.installed != null &&
+            snapshot.bundled == snapshot.installed && snapshot.phase in setOf("installed", "starting", "running")) {
+            refreshSetup()
+        } else if (setup == LaunchPage.Home && login.firstLogin && snapshot.phase == "running" && !snapshot.safe) {
+            login.connectManaged()
+        }
+    }
     val pending = confirm
     if (pending != null && snapshot != null) {
         val label = pending.label(strings, snapshot)
@@ -189,12 +201,18 @@ internal fun EngineStatus(
                 if (current.maintenance) DshSettingsRow(strings.fileSharingEngineLocked)
                 if (login != null && current.phase == "running" && !current.maintenance) {
                     DshSettingsRow(
-                        title = if (login.connecting) strings.chatConnecting else strings.shellChatList,
+                        title = when {
+                            login.connecting -> strings.chatConnecting
+                            setup == LaunchPage.Key -> strings.hubSettingsProviders
+                            else -> strings.shellChatList
+                        },
                         subtitle = if (login.loginFailed) strings.remoteErrSignIn else strings.commonSignIn,
                         enabled = !busy && !failed && !login.connecting,
                         modifier = Modifier.testTag("engine-open-chat"),
-                        onClick = login::connectManaged,
+                        onClick = { login.connectManaged(configure = setup == LaunchPage.Key) },
                     )
+                    if (setup == LaunchPage.Key) DshSettingsRow(strings.commonLater,
+                        enabled = !busy && !login.connecting, onClick = skipKey)
                 }
                 current.actions().forEach { action ->
                     DshSettingsRow(

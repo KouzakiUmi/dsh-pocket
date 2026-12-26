@@ -26,6 +26,8 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.noise.identityFingerprint
 import io.github.kouzakiumi.dsh_pocket.qr.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.plus
 
 @Composable
 fun RelaySettings(
@@ -44,7 +46,7 @@ fun RelaySettings(
         val version = app.packageManager.getPackageInfo(app.packageName, 0).versionName
             ?.substringBefore('+')?.takeIf { it.isNotBlank() } ?: "0.1.0"
         RelayPresenter(
-            scope, FlutterSharedPrefsStore(app), FlutterSecureSecretStore(app), version,
+            scope + Dispatchers.Main.immediate, FlutterSharedPrefsStore(app), FlutterSecureSecretStore(app), version,
             PairingAccount(localCarrier, localOrigin, version, strings.locale.tag),
             openBrowser = { url ->
                 try {

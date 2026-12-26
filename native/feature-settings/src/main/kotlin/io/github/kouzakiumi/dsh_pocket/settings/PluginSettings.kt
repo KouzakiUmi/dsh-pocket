@@ -158,43 +158,41 @@ fun PluginSettings(
     }
     val views = PluginWebHost.views
     val page = island
-    if (web != null && views != null && page != null) {
-        PluginWeb(web, views, page, local, strings, current) { island = null; controller.load() }
-        return@key
-    }
     change?.let { selection ->
         PluginChangeDialog(selection, strings, local, blocked, gateway, controller::load) {
             if (selection.entry == null && state.bundles.none { it.name == selection.name }) controller.navigateBack()
             change = null
         }
     }
-    if (market) {
+    if (web != null && views != null && page != null) {
+        PluginWeb(web, views, page, local, strings, current) { island = null; controller.load() }
+    } else if (market) {
         PluginMarket(strings, state, onBack = { market = false }, reload = controller::load) { change = it }
-        return@key
+    } else {
+        BackHandler(enabled = state.page != PluginScreenPage.List) { controller.navigateBack() }
+        PluginSettingsContent(
+            state = state,
+            onMarket = { market = true },
+            onChange = if (blocked == null) { next -> change = next } else null,
+            onWeb = if (web != null && views != null && !safeMode) { name -> island = name } else null,
+            strings = strings,
+            onBack = {
+                if (!controller.navigateBack()) onBack()
+            },
+            onRefresh = controller::load,
+            onQueryChange = controller::updateQuery,
+            onOpenDetail = controller::openDetail,
+            onOpenConfig = controller::openConfig,
+            onToggleBundle = controller::toggleBundle,
+            onTogglePlugin = controller::togglePlugin,
+            onDraftChange = controller::setDraftValue,
+            onDraftUnset = controller::unsetDraftValue,
+            onDiscardDraft = controller::discardDraft,
+            onSaveConfig = controller::saveConfig,
+            onDismissNotice = controller::dismissNotice,
+            modifier = modifier,
+        )
     }
-    BackHandler(enabled = state.page != PluginScreenPage.List) { controller.navigateBack() }
-    PluginSettingsContent(
-        state = state,
-        onMarket = { market = true },
-        onChange = if (blocked == null) { next -> change = next } else null,
-        onWeb = if (web != null && views != null && !safeMode) { name -> island = name } else null,
-        strings = strings,
-        onBack = {
-            if (!controller.navigateBack()) onBack()
-        },
-        onRefresh = controller::load,
-        onQueryChange = controller::updateQuery,
-        onOpenDetail = controller::openDetail,
-        onOpenConfig = controller::openConfig,
-        onToggleBundle = controller::toggleBundle,
-        onTogglePlugin = controller::togglePlugin,
-        onDraftChange = controller::setDraftValue,
-        onDraftUnset = controller::unsetDraftValue,
-        onDiscardDraft = controller::discardDraft,
-        onSaveConfig = controller::saveConfig,
-        onDismissNotice = controller::dismissNotice,
-        modifier = modifier,
-    )
 }
 
 @Composable

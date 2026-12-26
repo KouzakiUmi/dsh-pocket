@@ -14,14 +14,14 @@ class NativeApkTest(unittest.TestCase):
                                   (ROOT / "app/pubspec.yaml").read_text(), re.M).groups()
         badge = (f"package: name='{PACKAGE}.nativecheck' versionCode='{code}' versionName='{version}' "
                  "platformBuildVersionName='16'\nminSdkVersion:'26'\ntargetSdkVersion:'28'\n"
-                 f"launchable-activity: name='{PACKAGE}.MainActivity' label='Pocket'\n"
+                 f"launchable-activity: name='{PACKAGE}.LauncherMist' label='Pocket'\n"
                  "native-code: 'arm64-v8a'\n")
         verify_manifest(badge)
         verify_manifest(badge.replace("minSdkVersion", "sdkVersion"))
         for changed in (
             badge.replace("minSdkVersion:'26'", ""), badge.replace("'26'", "'27'"),
             badge.replace("'28'", "'36'"), badge + "sdkVersion:'25'\n",
-            badge.replace(".nativecheck", ""), badge.replace("MainActivity", "Legacy"),
+            badge.replace(".nativecheck", ""), badge.replace("LauncherMist", "Legacy"),
             badge.replace("'arm64-v8a'", "'arm64-v8a' 'x86_64'"),
         ):
             with self.subTest(changed=changed), self.assertRaises(ValueError):

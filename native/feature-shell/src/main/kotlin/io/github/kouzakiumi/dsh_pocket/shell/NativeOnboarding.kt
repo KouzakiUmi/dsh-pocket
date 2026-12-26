@@ -14,7 +14,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSecureSecretStore
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
+import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -64,8 +66,7 @@ internal data class FirstRun(
         }
     }
 
-    // The standalone shell connects to a separately managed runtime. It only owns
-    // the two notices and never records a simulated install, key or permission.
+    // The smoke host has no local installer. It owns only the notices.
     fun beforeLogin() = when {
         !welcomeSeen && !localDeclined && step == null -> LaunchPage.Welcome
         !channelsSeen -> LaunchPage.Channels
@@ -92,10 +93,35 @@ internal class OnboardingPrefs(private val store: PrefsStore) {
         else store.putString("onboarding_setup_step", step.wire)
     fun skipKey(value: Boolean) = store.putBoolean("onboarding_key_skipped", value)
     fun declineLocal(value: Boolean) = store.putBoolean("onboarding_local_declined", value)
+
+    fun previousRemote(): String? {
+        if (store.boolean("remote_auto_connect_on_startup") == false) return null
+        val raw = store.string("active_host") ?: return null
+        return runCatching {
+            val ref = JSONObject(raw)
+            if (ref.getString("id").isBlank()) null
+            else ref.getString("kind").takeIf { it in setOf("ssh", "computer", "relay") }
+        }.getOrNull()
+    }
+
+    fun rememberLogin(remote: RemoteProfile?) {
+        val kind = remote?.kind ?: "local"
+        val id = remote?.id ?: "local"
+        val prior = runCatching { JSONObject(store.string("active_host").orEmpty()) }.getOrNull()
+        if (prior == null || prior.optString("kind") != kind || prior.optString("id") != id) {
+            check(store.putString("active_host", JSONObject().put("kind", kind).put("id", id).toString()))
+        }
+        if (remote == null || store.string("onboarding_setup_step") != null ||
+            !store.contains("onboarding_local_declined")) check(declineLocal(remote != null))
+        if (store.contains("onboarding_setup_step")) check(saveStep(null))
+    }
 }
 
 @Composable
-internal fun BeforeLocalLogin(strings: L10n, login: @Composable () -> Unit) {
+internal fun BeforeLocalLogin(
+    strings: L10n, model: ChatHostModel, onSimple: (Boolean) -> Unit, onOpen: (ShellPage) -> Unit,
+    login: @Composable (page: LaunchPage, remote: String?, refresh: () -> Unit, skipKey: () -> Unit) -> Unit,
+) {
     val context = LocalContext.current.applicationContext
     val prefs = remember(context) { OnboardingPrefs(FlutterSharedPrefsStore(context)) }
     val scope = rememberCoroutineScope()
@@ -103,16 +129,33 @@ internal fun BeforeLocalLogin(strings: L10n, login: @Composable () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var linkFailed by remember { mutableStateOf(false) }
-    fun advance(current: LaunchPage?) {
+    var remote by remember { mutableStateOf<String?>(null) }
+    fun advance(current: LaunchPage?, skipKey: Boolean = false) {
         if (busy || page != current) return
         busy = true
         failed = false
         scope.launch {
             try {
-                page = withContext(Dispatchers.IO) {
-                    if (current != null) check(prefs.acknowledge(current))
-                    prefs.read().beforeLogin()
+                val (next, previous) = withContext(Dispatchers.IO) {
+                    when (current) {
+                        LaunchPage.Welcome, LaunchPage.Channels -> check(prefs.acknowledge(current))
+                        LaunchPage.Slim -> check(prefs.saveStep(SetupStep.Appearance))
+                        LaunchPage.Appearance -> check(prefs.saveStep(SetupStep.Access))
+                        LaunchPage.Access -> check(prefs.saveStep(SetupStep.Connect))
+                        LaunchPage.Key -> if (skipKey) check(prefs.skipKey(true))
+                        else -> Unit
+                    }
+                    val state = prefs.read()
+                    val engine = model.engine ?: return@withContext (state.beforeLogin() to null)
+                    val report = engine.read()
+                    val stored = if (model.firstLogin) prefs.previousRemote() else null
+                    val access = state.keySkipped || FlutterSecureSecretStore(context).hasModelCredential()
+                    val target = state.initialPage(report, access, model.workOnly)
+                    if (target == LaunchPage.Home && state.step != null) check(prefs.saveStep(null))
+                    target to stored
                 }
+                remote = previous
+                page = next
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -124,8 +167,10 @@ internal fun BeforeLocalLogin(strings: L10n, login: @Composable () -> Unit) {
     }
     LaunchedEffect(prefs) { advance(null) }
     val current = page
-    if (current == LaunchPage.Home) {
-        login()
+    if (!failed && current != null && current in listOf(
+        LaunchPage.Home, LaunchPage.Runtime, LaunchPage.Finishing, LaunchPage.Key,
+    )) {
+        login(current, remote, { advance(current) }, { advance(current, skipKey = true) })
         return
     }
     val uri = LocalUriHandler.current
@@ -134,7 +179,18 @@ internal fun BeforeLocalLogin(strings: L10n, login: @Composable () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
     ) {
-        if (current == LaunchPage.Welcome) {
+        if (current == LaunchPage.Slim) {
+            Text(strings.slimStepTitle, style = MaterialTheme.typography.headlineMedium)
+            Text(strings.slimStepMessage)
+            Button(onClick = { onSimple(true); advance(current) }, enabled = !busy) { Text(strings.slimTitle) }
+        } else if (current == LaunchPage.Appearance || current == LaunchPage.Access) {
+            val appearance = current == LaunchPage.Appearance
+            Text(if (appearance) strings.setupAppearanceTitle else strings.accessPageTitle,
+                style = MaterialTheme.typography.headlineMedium)
+            if (appearance) Text(strings.setupAppearanceMessage)
+            OutlinedButton(onClick = { onOpen(if (appearance) ShellPage.Appearance else ShellPage.SystemAccess) },
+                enabled = !busy) { Text(if (appearance) strings.hubSettingsAppearance else strings.accessPageTitle) }
+        } else if (current == LaunchPage.Welcome) {
             Text("DSH Pocket", style = MaterialTheme.typography.titleLarge)
             Text(strings.shellWelcomeMessage, style = MaterialTheme.typography.headlineMedium,
                 textAlign = TextAlign.Center)
@@ -165,13 +221,18 @@ internal fun BeforeLocalLogin(strings: L10n, login: @Composable () -> Unit) {
         if (busy) LinearProgressIndicator()
         if (failed) Text(strings.commonFailed, color = MaterialTheme.colorScheme.error)
         if (current != null || failed) Button(
-            enabled = !busy, onClick = { advance(current) },
+            enabled = !busy, onClick = {
+                if (current == LaunchPage.Slim) onSimple(false)
+                advance(current)
+            },
             modifier = Modifier.fillMaxWidth().testTag("notice-" + (current?.name ?: "retry")),
         ) {
             Text(when {
                 failed -> strings.commonRetry
                 current == LaunchPage.Welcome -> strings.shellGetStarted
-                else -> strings.shellOfficialChannelsContinue
+                current == LaunchPage.Channels -> strings.shellOfficialChannelsContinue
+                current == LaunchPage.Slim -> strings.slimStepFull
+                else -> strings.commonContinue
             })
         }
     }

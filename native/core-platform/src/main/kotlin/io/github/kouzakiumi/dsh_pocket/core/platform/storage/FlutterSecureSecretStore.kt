@@ -82,6 +82,13 @@ class FlutterSecureSecretStore internal constructor(
         dataPrefs.contains(storageKey(validSecretKey(key)))
     }
 
+    /** First-run routing needs only the existence of a saved provider, never decrypted values. */
+    suspend fun hasModelCredential(): Boolean = withContext(dispatcher) {
+        val provider = storageKey("provider_key_")
+        dataPrefs.contains(storageKey("deepseek_api_key")) ||
+            dataPrefs.all.keys.any { it.startsWith(provider) && it.length > provider.length }
+    }
+
     override suspend fun read(key: String): String? = withContext(dispatcher) {
         val storedKey = storageKey(validSecretKey(key))
         if (!dataPrefs.contains(storedKey)) return@withContext null

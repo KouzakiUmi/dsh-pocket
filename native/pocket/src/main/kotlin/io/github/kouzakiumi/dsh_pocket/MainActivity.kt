@@ -21,6 +21,7 @@ import io.github.kouzakiumi.dsh_pocket.qr.QrRuntime
 import io.github.kouzakiumi.dsh_pocket.runtime.AndroidBackgroundProtection
 import io.github.kouzakiumi.dsh_pocket.runtime.LaunchStart
 import io.github.kouzakiumi.dsh_pocket.shell.ManagedEngineHost
+import io.github.kouzakiumi.dsh_pocket.shell.LauncherIconHost
 import io.github.kouzakiumi.dsh_pocket.shell.DeviceSettingsHost
 import io.github.kouzakiumi.dsh_pocket.shell.NativeMainActivity
 import io.github.kouzakiumi.dsh_pocket.shell.StandaloneChatHost
@@ -29,7 +30,9 @@ class PocketApplication : Application(), StandaloneChatHost, VoicePlatform by Po
     override val workOnly = BuildConfig.ROOT_RELEASE
     override val managedEngine: ManagedEngineHost by lazy { PocketEngineSettings(this) }
     override val deviceSettings: DeviceSettingsHost by lazy { PocketDeviceSettings(this) }
-    override fun phoneSettings() = PocketPhoneSettingsHost(this)
+    override val launcherIcons: LauncherIconHost by lazy { PocketLauncherIcons(this) }
+    private val phone by lazy { PocketPhoneSettingsHost(this) }
+    override fun phoneSettings() = phone
     override val phoneSkills by lazy { PocketPhoneSkills(this) }
     override val localPermissions: PermissionLocalHost get() = PocketPermissionLocalHost(this)
     override fun personalization(): io.github.kouzakiumi.dsh_pocket.settings.PersonalizationHost =
@@ -40,6 +43,7 @@ class PocketApplication : Application(), StandaloneChatHost, VoicePlatform by Po
         super.onCreate()
         CrashEvidence.install(this)
         AppVisibility.register(this)
+        if (android.os.Build.VERSION.SDK_INT < 28 || Application.getProcessName() == packageName) launcherIcons.install()
         QrRuntime.install(MlKitRuntime::initialize)
         PluginWebHost.views = object : PluginWebViews {
             override fun setDark(webView: WebView, dark: Boolean) = IslandWebViews.setDark(webView, dark)

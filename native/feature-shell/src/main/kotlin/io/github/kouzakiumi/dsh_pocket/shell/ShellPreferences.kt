@@ -44,6 +44,7 @@ internal data class ShellOptions(
     val blur: Boolean,
     val animations: Boolean,
     val lightweight: Boolean,
+    val simple: Boolean,
     val overrides: Set<SwitchKey>,
 )
 
@@ -77,6 +78,7 @@ internal class ShellPreferences(private val store: PrefsStore, private val devic
             blur = flag(SwitchKey.Blur, !light),
             animations = flag(SwitchKey.Animations, !light),
             lightweight = light,
+            simple = optional { "community" in store.stringList(SIMPLE).orEmpty() } == true,
             overrides = overrides,
         )
     }
@@ -95,6 +97,12 @@ internal class ShellPreferences(private val store: PrefsStore, private val devic
         return store.putDouble(SCALE, ratio) && store.double(SCALE) == ratio
     }
 
+    fun simple(enabled: Boolean): Boolean {
+        val hidden = store.stringList(SIMPLE).orEmpty().toMutableSet()
+        if (enabled) hidden += "community" else hidden -= "community"
+        return store.putStringList(SIMPLE, hidden.toList()) && store.stringList(SIMPLE)?.toSet() == hidden
+    }
+
     fun performance(mode: PerformanceMode) = store.putString(MODE, mode.pref) && store.string(MODE) == mode.pref
     fun refresh(mode: RefreshMode) = store.putString(REFRESH, mode.pref) && store.string(REFRESH) == mode.pref
 
@@ -104,5 +112,6 @@ internal class ShellPreferences(private val store: PrefsStore, private val devic
         const val SCALE = "chat_text_scale"
         const val MODE = "performance.mode"
         const val REFRESH = "performance.refresh_rate"
+        const val SIMPLE = "slim_mode.hidden"
     }
 }

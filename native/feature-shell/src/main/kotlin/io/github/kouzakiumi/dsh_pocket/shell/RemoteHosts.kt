@@ -29,6 +29,7 @@ internal fun RemoteHostPicker(
     source: DshCarrier?,
     offer: ShellEntry.Pairing?,
     reopenRelay: Boolean = false,
+    previous: String? = null,
     onAccepted: () -> Unit = {},
     onBack: () -> Unit,
 ) {
@@ -36,6 +37,9 @@ internal fun RemoteHostPicker(
     val initial = when {
         offer != null -> Destination.COMPUTER
         reopenRelay -> Destination.RELAY
+        previous == "ssh" -> Destination.SSH
+        previous == "computer" -> Destination.COMPUTER
+        previous == "relay" -> Destination.RELAY
         else -> null
     }
     var page by remember(source, offer) { mutableStateOf(if (source == null) initial else null) }

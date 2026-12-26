@@ -64,7 +64,8 @@ internal class SshPage(
         if (busy) return
         clearResult()
         retry = repeat
-        val next = scope.launch(start = CoroutineStart.LAZY) {
+        // The shell adopts the tunnel and updates navigation in one main-thread callback.
+        val next = scope.launch(Dispatchers.Main.immediate, start = CoroutineStart.LAZY) {
             try {
                 block()
             } catch (error: CancellationException) {

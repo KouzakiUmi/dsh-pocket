@@ -103,7 +103,7 @@ open class NativeMainActivity : ComponentActivity() {
 @Serializable internal object Appearance
 @Serializable internal object Conversations
 @Serializable internal object EnginePage
-@Serializable private object SharePreview
+@Serializable internal object SharePreview
 @Serializable internal data class PreferencesPage(val destination: ShellPage)
 
 private fun Mode.label(strings: L10n) = when (this) {
@@ -121,6 +121,7 @@ internal class ShellModel(app: Application, private val saved: SavedStateHandle)
         if (app is StandaloneChatHost) inbox.receive(app, source, viewModelScope)
     }
     val device = (app as? StandaloneChatHost)?.deviceSettings
+    val launcherIcons = (app as? StandaloneChatHost)?.launcherIcons
     private val store = FlutterSharedPrefsStore(app)
     val updates = PocketUpdates(app, store, viewModelScope)
     private val prefs = AppearancePrefs(store)
@@ -194,7 +195,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
     val locales = LocalConfiguration.current.locales
     val strings = L10n.of(L10nLocale.resolve(settings?.language?.wireValue, List(locales.size()) { locales[it].language }))
     val systemDark = isSystemInDarkTheme()
-    if (settings == null || config == null) {
+    if (settings == null) {
         DshTheme(darkTheme = systemDark) {
             DshSettingsScaffold(title = strings.commonSettings) {
                 item {
@@ -287,9 +288,11 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                                 AppearanceChoices(model, settings, strings)
                                 DshSettingsRow(strings.wallpaperTitle, onClick = { openPage(ShellPage.Wallpaper) })
                                 DshSettingsRow(strings.launchScreenTitle, onClick = { openPage(ShellPage.LaunchScreen) })
+                            if (model.launcherIcons != null) DshSettingsRow(strings.pluginsAppIcon,
+                                onClick = { openPage(ShellPage.Launcher) })
                             }
                         }
-                        if (standalone) item { DeviceSettingsLinks(strings, model.device, ::openPage) }
+                        if (standalone) item { DeviceSettingsLinks(strings, model.device, options.simple, ::openPage) }
                     }
                 }
                 composable<PreferencesPage> { entry ->
@@ -328,8 +331,8 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                                 (model.getApplication<Application>() as? StandaloneChatHost)?.personalization() else null
                         }
                         if (!current()) EntryProblem(strings.stateLinkOpenFailed, strings, ::close)
-                        else ShareScreen(
-                            strings, ::close, frame?.items.orEmpty(), frame?.title.orEmpty(), share.link, share.file,
+                        else strings.ShareScreen(
+                            ::close, frame?.items.orEmpty(), frame?.title.orEmpty(), share.link, share.file,
                             personalization = profile,
                             current = ::current, onEdit = { text ->
                                 if (current() && nav.currentBackStackEntry === route) {
@@ -360,6 +363,8 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                             strings, checkNotNull(model.sessionPublisher), model.inbox,
                             options = options,
                             onVisualReplies = { value -> model.change { set(SwitchKey.VisualReplies, value) } },
+                            onSimple = { value -> model.change { simple(value) } },
+                            onSetupPage = ::openPage,
                             onEngine = { openPage(ShellPage.Engine) },
                             onSettings = {
                                 if (managed) nav.navigate(Home) { launchSingleTop = true }
@@ -411,6 +416,10 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
             } else LaunchedEffect(nav, delivery, entry) {
                 if (model.inbox.current !== delivery || delivery.routed || entry == ShellEntry.Loading) return@LaunchedEffect
                 val page = (entry as? ShellEntry.Page)?.page
+                if (options.simple && (entry is ShellEntry.Forum || page == ShellPage.Forum)) {
+                    delivery.entry = ShellEntry.Invalid
+                    return@LaunchedEffect
+                }
                 if (entry is ShellEntry.Forum) {
                     delivery.routed = true
                     if (nav.currentDestination?.hasRoute<PreferencesPage>() != true ||
@@ -424,7 +433,8 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                     nav.navigate(SharePreview) { launchSingleTop = true }
                     return@LaunchedEffect
                 }
-                if (page == ShellPage.Diagnostics && model.device == null) {
+                if ((page == ShellPage.Diagnostics && model.device == null) ||
+                    (page == ShellPage.Launcher && model.launcherIcons == null)) {
                     delivery.entry = ShellEntry.Invalid
                     return@LaunchedEffect
                 }

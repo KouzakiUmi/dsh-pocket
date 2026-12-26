@@ -33,8 +33,7 @@ private class Confirmation(val label: String, val body: String, val action: () -
 
 /** Session-owned snapshot. No resolver read, fetch, upload, clipboard access or editing on entry. */
 @Composable
-fun ShareScreen(
-    strings: L10n,
+fun L10n.ShareScreen(
     onBack: () -> Unit,
     items: List<ChatItem> = emptyList(),
     title: String = "",
@@ -43,7 +42,8 @@ fun ShareScreen(
     current: () -> Boolean = { true },
     onEdit: ((String) -> Unit)? = null,
     personalization: PersonalizationHost? = null,
-) = with(strings) {
+) {
+    val strings = this
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val service = remember(context) { HostedShares(FlutterSecureSecretStore(context)) }
@@ -130,7 +130,7 @@ fun ShareScreen(
         DshSettingsScaffold(commonShare, onNavigateBack = onBack, backContentDescription = commonBack) {
             item { DshSettingsRow(commonNotConnected) }
         }
-        return@with
+        return
     }
     decision?.let { pending ->
         DshConfirmDialog(
@@ -152,7 +152,7 @@ fun ShareScreen(
         val canImport = page.preferences != null && personalization != null && canAct
         if (editPreferences && personalization != null && page.preferences != null) {
             ReplyEditor(strings, personalization, live, page.preferences) { editPreferences = false }
-            return@with
+            return
         }
         ReplayPage(page, strings, onBack = { preview = null },
             onPreferences = if (canImport) { { editPreferences = true } } else null,
@@ -174,7 +174,7 @@ fun ShareScreen(
                 confirmButton = { TextButton(onClick = { notice = null }) { Text(commonClose) } },
             )
         }
-        return@with
+        return
     }
 
     fun manage() = perform(remoteHostedLoadFailed) {

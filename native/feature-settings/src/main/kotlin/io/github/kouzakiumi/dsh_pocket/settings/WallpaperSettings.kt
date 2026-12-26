@@ -29,13 +29,14 @@ fun WallpaperSettings(
     onBack: () -> Unit,
 ) {
     val slot = if (initialPage == "launch-screen") MediaSlot.Launch else MediaSlot.Wallpaper
-    key(slot) { MediaSettings(strings, slot, reducedMotion, lightweight, onBack) }
+    key(slot) { strings.MediaSettings(slot, reducedMotion, lightweight, onBack) }
 }
 
 @Composable
-private fun MediaSettings(
-    strings: L10n, slot: MediaSlot, reducedMotion: Boolean, lightweight: Boolean, onBack: () -> Unit,
-): Unit = with(strings) {
+private fun L10n.MediaSettings(
+    slot: MediaSlot, reducedMotion: Boolean, lightweight: Boolean, onBack: () -> Unit,
+) {
+    val strings = this
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val files = remember(context) { WallpaperFiles(context, slot) }
@@ -113,7 +114,7 @@ private fun MediaSettings(
     if (current != null && preview) {
         WallpaperPreview(strings, current, framing, reducedMotion, lightweight, onCancel = { preview = false },
             onDone = { draft = it; preview = false }, onFailure = { preview = false; error = unreadable })
-        return@with
+        return
     }
     val ratio = LocalConfiguration.current.let { it.screenWidthDp.toFloat() / it.screenHeightDp.coerceAtLeast(1) }
     DshSettingsScaffold(if (launch) launchScreenTitle else wallpaperTitle,

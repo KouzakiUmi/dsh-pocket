@@ -130,7 +130,7 @@ internal fun ComputerPanel(
     fun perform(computer: PairedComputer, pairing: Boolean, action: suspend () -> Unit) {
         if (!enabled || task != null) return
         problem = null
-        task = scope.launch(start = CoroutineStart.LAZY) {
+        task = scope.launch(Dispatchers.Main.immediate, start = CoroutineStart.LAZY) {
             try {
                 action()
             } catch (cancel: CancellationException) {

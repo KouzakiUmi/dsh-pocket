@@ -80,22 +80,22 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 
-@Serializable private object ChatListRoute
-@Serializable private object RemoteHostsPage
-@Serializable private object RoomsRoute
-@Serializable private object WorkspaceBrowserPage
-@Serializable private object AgentSettingsPage
-@Serializable private data class EngineSettingsPage(val section: String? = null)
-@Serializable private data class HostSettingsPage(val destination: ShellPage)
-@Serializable private object ChannelSettingsPage
-@Serializable private object ProviderSettingsPage
-@Serializable private object SkillSettingsPage
-@Serializable private object TerminalRoutePage
-@Serializable private object ScheduleSettingsPage
-@Serializable private object McpSettingsPage
-@Serializable private object PluginSettingsPage
-@Serializable private object AgentRoutePage
-@Serializable private object LibraryRoute
+@Serializable internal object ChatListRoute
+@Serializable internal object RemoteHostsPage
+@Serializable internal object RoomsRoute
+@Serializable internal object WorkspaceBrowserPage
+@Serializable internal object AgentSettingsPage
+@Serializable internal data class EngineSettingsPage(val section: String? = null)
+@Serializable internal data class HostSettingsPage(val destination: ShellPage)
+@Serializable internal object ChannelSettingsPage
+@Serializable internal object ProviderSettingsPage
+@Serializable internal object SkillSettingsPage
+@Serializable internal object TerminalRoutePage
+@Serializable internal object ScheduleSettingsPage
+@Serializable internal object McpSettingsPage
+@Serializable internal object PluginSettingsPage
+@Serializable internal object AgentRoutePage
+@Serializable internal object LibraryRoute
 
 internal tailrec fun Context.findComponentActivity(): ComponentActivity? = when (this) {
     is ComponentActivity -> this
@@ -114,6 +114,8 @@ internal fun NativeConversations(
     inbox: ShellInbox,
     options: ShellOptions,
     onVisualReplies: (Boolean) -> Unit,
+    onSimple: (Boolean) -> Unit,
+    onSetupPage: (ShellPage) -> Unit,
     onEngine: () -> Unit,
     onSettings: () -> Unit,
     model: ChatHostModel = viewModel(),
@@ -135,14 +137,14 @@ internal fun NativeConversations(
             onStopOrDispose { model.foreground(false) }
         }
         Surface(Modifier.fillMaxSize()) {
-            BeforeLocalLogin(strings) {
+            BeforeLocalLogin(strings, model, onSimple, onSetupPage) { setup, previous, refresh, skipKey ->
                 val engine = model.engine
-                var remote by remember(model) { mutableStateOf(false) }
+                var remote by remember(model) { mutableStateOf(previous != null) }
                 val request = inbox.current?.takeIf { it.routed }
                 val incoming = request?.takeIf { it.entry.opensRemote() }
                 val page = (request?.entry as? ShellEntry.Page)?.page
                 val phone = page?.phone
-                if (page?.voiceLink != null && request != null) {
+                if (page?.voiceLink != null) {
                     VoiceSettings(strings, page.voiceLink) { model.finishEntry(request) }
                 } else if (phone != null && request != null) {
                     val service = remember(request) { (context as? StandaloneChatHost)?.phoneSettings() }
@@ -154,18 +156,21 @@ internal fun NativeConversations(
                         RemoteHostPicker(
                             strings, model, source = null, offer = incoming?.entry as? ShellEntry.Pairing,
                             reopenRelay = incoming?.entry == ShellEntry.RelaySwitch,
+                            previous = if (incoming == null && model.firstLogin) previous else null,
                             onAccepted = {
                                 remote = true
                                 incoming?.let(model::finishEntry)
                             },
                             onBack = {
                                 remote = false
+                                model.stayOnLogin()
                                 incoming?.let(model::finishEntry)
                             },
                         )
                     }
                 } else if (engine == null) LocalSignIn(model, strings) { remote = true }
-                else EngineStatus(engine, strings, login = model, onRemote = { remote = true },
+                else EngineStatus(engine, strings, login = model, onRemote = { model.stayOnLogin(); remote = true },
+                    setup = setup, refreshSetup = refresh, skipKey = skipKey,
                     onDiagnostics = { inbox.offer(ShellEntry.Page(ShellPage.Diagnostics)) }, back = onSettings)
             }
         }
@@ -214,8 +219,23 @@ internal fun NativeConversations(
     val device = (context as? StandaloneChatHost)?.deviceSettings?.takeIf { model.managedLocal }
     LaunchedEffect(selected, device, login) {
         var active = false
+        var binding: java.io.Closeable? = null
+        val phone = if (device != null && !model.safeMode) (context as? StandaloneChatHost)?.phoneSettings() else null
         try {
             selected?.session?.state?.collect { frame ->
+                if (phone != null && frame.phase == NativeChatFrame.Phase.READY && binding == null) {
+                    binding = phone.bindOperator(carrier, selected.id) {
+                        model.selection === selected && model.owns(carrier) && model.managedLocal && !model.safeMode &&
+                            when (selected.session.state.value.phase) {
+                                NativeChatFrame.Phase.READY, NativeChatFrame.Phase.PAUSED -> true
+                                else -> false
+                            }
+                    }
+                } else if (binding != null && frame.phase != NativeChatFrame.Phase.READY &&
+                    frame.phase != NativeChatFrame.Phase.PAUSED) {
+                    binding?.close()
+                    binding = null
+                }
                 if (frame.running != active) {
                     active = frame.running
                     NativeShellBackgroundService.setWorkActive(active)
@@ -223,6 +243,7 @@ internal fun NativeConversations(
                 }
             }
         } finally {
+            binding?.close()
             NativeShellBackgroundService.setWorkActive(false)
             if (active) device?.localTurn(false)
         }
@@ -366,7 +387,9 @@ private fun HostDestinations(
             }
             when (destination) {
                 ShellPage.Voice, ShellPage.VoiceReading -> VoiceSettings(
-                    strings, destination.voiceLink, carrier.takeIf { local }, back,
+                    strings, destination.voiceLink, carrier.takeIf { local },
+                    remoteCarrier = carrier.takeIf { model.relayHost && !model.agentOnly },
+                    account = remember(entry) { model.voiceAccount(carrier) }, current = ::current, onBack = back,
                 )
                 ShellPage.Account -> {
                     val origin = model.localOrigin
@@ -411,7 +434,9 @@ private fun HostDestinations(
                                 nav.popBackStack<ChatListRoute>(inclusive = false)
                             }
                         },
-                        onOpenPhoneSession = if (local) ::openSession else null, onBack = back)
+                        onOpenPhoneSession = if (local) ::openSession else null,
+                        onManageProviders = if (local) ({ if (current()) nav.navigate(ProviderSettingsPage) }) else null,
+                        onBack = back)
                 }
             }
         }
@@ -963,6 +988,9 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     val host = model.carrier ?: return
     val voice = rememberVoiceSession(
         strings, owner = chat, localCarrier = host.takeIf { model.managedLocal },
+        remoteCarrier = host.takeIf { model.relayHost && !model.agentOnly },
+        account = remember(chat) { model.voiceAccount(host) },
+        current = { chat === model.selection && model.owns(host) },
         onDraft = { text ->
             if (chat === model.selection && model.owns(host) && text.isNotBlank()) {
                 chat.draft = if (chat.draft.isBlank()) text else chat.draft.trimEnd() + " " + text

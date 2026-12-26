@@ -5,6 +5,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HttpWsCarrier
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatSession
 import io.github.kouzakiumi.dsh_pocket.settings.PluginWebHost
+import io.github.kouzakiumi.dsh_pocket.settings.VoiceAccount
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
@@ -25,6 +26,11 @@ internal class ChatConnection private constructor(
     val defaultCwd: String? get() = if (remote == null) LOCAL_WORKSPACE else remote.workingDirectory
 
     fun current(): Boolean = !retired.get() && lost?.value != true && owns()
+    fun voiceAccount(): VoiceAccount? {
+        if (!current() || run == null || remote != null) return null
+        return http?.takeIf { it.remotePort == null }?.let { VoiceAccount(it.port, it.cookie) }
+    }
+
     fun pluginWeb(): PluginWebHost? {
         if (!current() || (run == null && remote?.kind != "ssh")) return null
         return http?.let { PluginWebHost(it.port, it.cookie, it.remotePort) }

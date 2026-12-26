@@ -13,6 +13,7 @@ val sharedServices by tasks.registering(Sync::class) {
             include("$sharedPackage/$folder/**/*.kt")
         }
         include("$sharedPackage/theme/ThemeAccent.kt", "$sharedPackage/links/LinkTrampolineActivity.kt")
+        include("$sharedPackage/icons/LauncherIcons.kt")
         include("$sharedPackage/voice/*.kt", "$sharedPackage/speech/CallCapture.kt")
         include("$sharedPackage/islands/IslandPolicy.kt", "$sharedPackage/islands/IslandWebViews.kt")
         for (name in listOf("MicArbiter", "SpeechGate", "TurnGate", "TurnPause")) {
@@ -107,6 +108,33 @@ kotlin {
     sourceSets.getByName("main").kotlin.srcDirs("src/host/kotlin", sharedServices)
 }
 tasks.named("preBuild") { dependsOn(prepareGuestAssets, sharedServices) }
+
+// Static shortcuts must target the actual installed package, including isolated build suffixes.
+abstract class VariantResources : DefaultTask() {
+    @get:InputFile abstract val sourceShortcuts: RegularFileProperty
+    @get:Input abstract val packageId: Property<String>
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+    @TaskAction fun write() {
+        val original = "android:targetPackage=\"io.github.kouzakiumi.dsh_pocket\""
+        val shortcuts = sourceShortcuts.get().asFile.readText()
+        check(original in shortcuts)
+        val xml = outputDir.get().asFile.resolve("xml")
+        xml.mkdirs()
+        xml.resolve("pocket_shortcuts.xml").writeText(
+            shortcuts.replace(original, "android:targetPackage=\"${packageId.get()}\"")
+        )
+    }
+}
+
+androidComponents.onVariants { variant ->
+    val resources = tasks.register<VariantResources>("${variant.name}PocketResources") {
+        sourceShortcuts.set(androidHost.resolve("res/xml/shortcuts.xml"))
+        packageId.set(variant.applicationId)
+        outputDir.set(layout.buildDirectory.dir("generated/${variant.name}/pocket-res"))
+    }
+    variant.sources.res?.addGeneratedSourceDirectory(resources, VariantResources::outputDir)
+}
 
 configurations.configureEach {
     resolutionStrategy.force("org.bouncycastle:bcutil-jdk15to18:1.81", "org.bouncycastle:bcprov-jdk15to18:1.81")

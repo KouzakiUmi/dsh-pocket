@@ -29,7 +29,7 @@ import kotlin.math.roundToInt
 internal val devicePages = setOf(
     ShellPage.Interface, ShellPage.Notifications, ShellPage.Performance, ShellPage.Background,
     ShellPage.SystemAccess, ShellPage.Privacy, ShellPage.Diagnostics, ShellPage.About, ShellPage.Licenses, ShellPage.Search,
-    ShellPage.Forum, ShellPage.Wallpaper, ShellPage.LaunchScreen,
+    ShellPage.Forum, ShellPage.Wallpaper, ShellPage.LaunchScreen, ShellPage.Launcher,
 )
 
 private fun ShellPage.title(s: L10n): String = when (this) {
@@ -67,6 +67,7 @@ private fun ShellPage.title(s: L10n): String = when (this) {
     ShellPage.SharedLinks -> s.remoteHostedMyLinks
     ShellPage.Wallpaper -> s.wallpaperTitle
     ShellPage.LaunchScreen -> s.launchScreenTitle
+    ShellPage.Launcher -> s.pluginsAppIcon
     ShellPage.About -> s.hubAbout
     ShellPage.Licenses -> s.hubSettingsLicenses
     else -> s.phoneTitle(checkNotNull(phone))
@@ -84,6 +85,7 @@ private fun ShellPage.keywords(s: L10n): String = when (this) {
     ShellPage.SharedLinks -> "${s.searchKwSharedLinks} ${s.stateShareCode}"
     ShellPage.Wallpaper -> s.searchKwWallpaper
     ShellPage.LaunchScreen -> s.searchKwLaunchScreen
+    ShellPage.Launcher -> s.searchKwAppIcon
     ShellPage.About -> s.searchKwAbout
     ShellPage.Licenses -> s.searchKwLicenses
     ShellPage.Background -> s.searchKwBackground
@@ -97,18 +99,19 @@ private fun ShellPage.keywords(s: L10n): String = when (this) {
 }
 
 @Composable
-internal fun DeviceSettingsLinks(strings: L10n, device: DeviceSettingsHost?, navigate: (ShellPage) -> Unit) {
+internal fun DeviceSettingsLinks(strings: L10n, device: DeviceSettingsHost?, simple: Boolean, navigate: (ShellPage) -> Unit) {
     DshSettingsSection(title = strings.commonSettings) {
         DshSettingsRow(strings.voiceSettingsTitle, onClick = { navigate(ShellPage.Voice) })
         for (page in devicePages) {
             if (page in setOf(ShellPage.Search, ShellPage.Licenses, ShellPage.Forum,
-                ShellPage.Wallpaper, ShellPage.LaunchScreen)) continue
+                ShellPage.Wallpaper, ShellPage.LaunchScreen, ShellPage.Launcher)) continue
             if ((page == ShellPage.Background || page == ShellPage.Diagnostics) && device == null) continue
             DshSettingsRow(page.title(strings), Modifier.testTag("settings-${page.name}"), onClick = { navigate(page) })
         }
     }
     DshSettingsSection(title = strings.catalogCommunitySharingSection) {
-        DshSettingsRow(strings.catalogForum, subtitle = strings.catalogForumSummary, onClick = { navigate(ShellPage.Forum) })
+        if (!simple) DshSettingsRow(strings.catalogForum, subtitle = strings.catalogForumSummary,
+            onClick = { navigate(ShellPage.Forum) })
         DshSettingsRow(strings.remoteHostedMyLinks, subtitle = strings.stateShareCode,
             onClick = { navigate(ShellPage.SharedLinks) })
     }
@@ -134,6 +137,10 @@ internal fun DeviceSettingsPage(
     var license by remember { mutableStateOf<String?>(null) }
     var problem by remember { mutableStateOf(false) }
     val device = model.device
+    if (page == ShellPage.Launcher && model.launcherIcons != null) {
+        LauncherSettings(strings, model.launcherIcons, back)
+        return
+    }
     if (page == ShellPage.Wallpaper || page == ShellPage.LaunchScreen) {
         WallpaperSettings(strings, if (page == ShellPage.Wallpaper) "wallpaper" else "launch-screen",
             !options.animations, options.lightweight, back)
@@ -172,6 +179,8 @@ internal fun DeviceSettingsPage(
                 }
                 val matches = ShellPage.entries.filter { entry ->
                     entry != ShellPage.Search && entry != ShellPage.Settings && (hasEngine || entry != ShellPage.Engine) &&
+                        (!options.simple || entry != ShellPage.Forum) &&
+                        (model.launcherIcons != null || entry != ShellPage.Launcher) &&
                         (device != null || (entry != ShellPage.Background && entry != ShellPage.Diagnostics &&
                             entry != ShellPage.Account && entry.phone == null)) &&
                         (entry.title(strings) + " " + entry.keywords(strings)).contains(search.trim(), ignoreCase = true)
@@ -183,6 +192,8 @@ internal fun DeviceSettingsPage(
             }
             ShellPage.Interface -> item {
                 DshSettingsSection(title = strings.hubSettingsChat) {
+                    DshSettingsSwitchRow(strings.slimTitle, options.simple,
+                        { value -> model.change { simple(value) } }, subtitle = strings.slimStepMessage, enabled = !saving)
                     val value = options.chat
                     var size by remember(value.textScale) { mutableFloatStateOf(value.textScale * 16) }
                     DshSettingsValueRow(strings.hubSettingsChatTextSize, size.roundToInt().toString())
