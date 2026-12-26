@@ -72,6 +72,8 @@ if [[ "$stage" == test || "$stage" == all ]]; then
       --tests 'io.github.kouzakiumi.dsh_pocket.runtime.DemandWakeLockTest' \
       --tests 'io.github.kouzakiumi.dsh_pocket.remote.RemoteWakeLockPolicyTest' \
       --tests 'io.github.kouzakiumi.dsh_pocket.runtime.NetworkAccessTest' \
+      --tests 'io.github.kouzakiumi.dsh_pocket.runtime.AutoRestartPolicyTest' \
+      --tests 'io.github.kouzakiumi.dsh_pocket.runtime.RuntimeNetworkRestartTest' \
       --tests 'io.github.kouzakiumi.dsh_pocket.notify.ChatNotifierPolicyTest' \
       --tests 'io.github.kouzakiumi.dsh_pocket.notify.LiveActivityPolicyTest' \
       --tests 'io.github.kouzakiumi.dsh_pocket.runtime.PocketPluginsTest' \
