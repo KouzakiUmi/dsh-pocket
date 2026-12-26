@@ -13,11 +13,15 @@ import org.json.JSONObject
  * Only `state == "continued"` calls belong here: they are answered via `userQuestions/answer`
  * (a steered user message), never via the retired waterfall `$events/result` ticket.
  */
-class ContinuedQuestion(
+class ContinuedQuestion private constructor(
     val sessionId: String,
     val callId: String,
     val questions: List<UserQuestion>,
+    private val projected: Boolean,
 ) {
+    constructor(sessionId: String, callId: String, questions: List<UserQuestion>) :
+        this(sessionId, callId, questions, projected = false)
+
     init {
         require(sessionId.isNotBlank()) { "sessionId must not be blank" }
         require(callId.isNotBlank()) { "callId must not be blank" }
@@ -35,8 +39,11 @@ class ContinuedQuestion(
         "$sessionId\u0005$callId\u0005$qs"
     }
 
-    override fun equals(other: Any?): Boolean = other is ContinuedQuestion && other.contentKey == contentKey
-    override fun hashCode(): Int = contentKey.hashCode()
+    // A new delivery must invalidate both the answer and Compose's remembered selections.
+    // Standalone draft models have no delivery and retain their structural equality.
+    override fun equals(other: Any?): Boolean = this === other ||
+        (!projected && other is ContinuedQuestion && !other.projected && contentKey == other.contentKey)
+    override fun hashCode(): Int = if (projected) System.identityHashCode(this) else contentKey.hashCode()
 
     /** Synthetic request shape so question draft validation and HostOutcome rules can be reused. */
     fun draftRequest(): UserQuestionRequest = UserQuestionRequest(
@@ -50,8 +57,13 @@ class ContinuedQuestion(
          * Reads the wire `userQuestions` projection value (`{active, settled}`). Malformed items
          * are skipped and duplicate callIds collapsed so card keys stay unique.
          */
-        fun fromProjection(sessionId: String, value: Any?): List<ContinuedQuestion> {
+        fun fromProjection(
+            sessionId: String,
+            value: Any?,
+            previous: List<ContinuedQuestion> = emptyList(),
+        ): List<ContinuedQuestion> {
             val view = value as? JSONObject ?: return emptyList()
+            val live = previous.associateBy { it.callId }
             val out = ArrayList<ContinuedQuestion>()
             for (item in objectList(jArr(view, "active"))) {
                 if (jStr(item, "state") != "continued") continue
@@ -59,7 +71,9 @@ class ContinuedQuestion(
                 if (callId.isBlank()) continue
                 val questions = objectList(jArr(item, "questions")).map { UserQuestion.fromJson(it) }
                 if (questions.isEmpty()) continue
-                out.add(ContinuedQuestion(sessionId, callId, questions))
+                val next = ContinuedQuestion(sessionId, callId, questions, projected = true)
+                // Reuse only a continuously present question from this registration.
+                out.add(live[callId]?.takeIf { it.projected && it.contentKey == next.contentKey } ?: next)
             }
             return out.distinctBy { it.callId }
         }

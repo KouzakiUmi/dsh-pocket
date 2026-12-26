@@ -916,6 +916,50 @@ class SessionInteractionTest {
             .put("projections", JSONObject().put("s", block)))
     }
 
+    @Test(timeout = 30_000) fun identicalContinuedQuestionSurvivesRefreshButNotWithdrawalOrReconnect() = runBlocking {
+        Host().use { host ->
+            host.connect("first")
+            host.snapshot()
+            val first = checkNotNull(host.actions())
+            val stream = host.nextWs().getString("streamId")
+            val baseline = continuedBaseline("reused")
+            val answer = listOf(QuestionAnswer("q1", listOf("A")))
+            suspend fun shown(actions: SessionActions) = withTimeout(5_000) {
+                actions.continuedQuestions.first { it.isNotEmpty() }.single()
+            }
+            host.sendWs(stream, baseline)
+            val original = shown(first)
+            host.sendWs(stream, baseline)
+            host.request("after-refresh")
+            pending(first, "after-refresh")
+            assertSame(original, first.continuedQuestions.value.single())
+
+            host.sendWs(stream, JSONObject().put("type", "baseline")
+                .put("value", JSONObject().put("projections", JSONObject())))
+            withTimeout(5_000) { first.continuedQuestions.first { it.isEmpty() } }
+            host.sendWs(stream, baseline)
+            val reopened = shown(first)
+            assertEquals(original.contentKey, reopened.contentKey)
+            assertNotEquals(original, reopened)
+            assertTrue(runCatching { first.answerContinued(original, answer) }
+                .exceptionOrNull() is RetiredSessionOperation)
+
+            host.connect("second", binding = 2)
+            host.snapshot()
+            val current = checkNotNull(host.actions())
+            host.sendWs(host.nextWs().getString("streamId"), baseline)
+            val fresh = shown(current)
+            assertEquals(reopened.contentKey, fresh.contentKey)
+            assertNotEquals(reopened, fresh)
+            assertTrue(runCatching { current.answerContinued(reopened, answer) }
+                .exceptionOrNull() is RetiredSessionOperation)
+            assertEquals(2, host.server.requestCount)
+            val accepted = async(start = CoroutineStart.UNDISPATCHED) { current.answerContinued(fresh, answer) }
+            host.reply(host.take("userQuestions/answer"))
+            assertTrue(accepted.await())
+        }
+    }
+
     @Test(timeout = 30_000) fun continuedProjectionRetiresOnlyItsTimedTicketBeforeWaterfallCancellation() = runBlocking {
         Host().use { host ->
             host.connect("client")

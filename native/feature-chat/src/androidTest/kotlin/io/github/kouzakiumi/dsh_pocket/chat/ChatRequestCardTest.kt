@@ -341,6 +341,31 @@ class ChatRequestCardTest {
     }
 
     @Test
+    fun identicalContinuedRedeliveryResetsSelectionButLiveRefreshKeepsIt() {
+        val projection = JSONObject(
+            """{"active":[{"state":"continued","callId":"reused","questions":[
+                {"id":"q","question":"Pick?","options":[{"label":"Yes"}]}
+            ]}]}""",
+        )
+        var questions by mutableStateOf(ContinuedQuestion.fromProjection("s", projection))
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ContinuedQuestionCard(
+                    question = questions.single(),
+                    strings = L10n.of(L10nLocale.En),
+                    onAnswer = {},
+                )
+            }
+        }
+        rule.onNodeWithTag("chat_question_0_option_0").performClick()
+        rule.runOnIdle { questions = ContinuedQuestion.fromProjection("s", projection, questions) }
+        rule.onNodeWithTag("chat_continued_question_submit").assertIsEnabled()
+        // The next registration delivers the same content without an intervening empty frame.
+        rule.runOnIdle { questions = ContinuedQuestion.fromProjection("s", projection) }
+        rule.onNodeWithTag("chat_continued_question_submit").assertIsNotEnabled()
+    }
+
+    @Test
     fun timedWaitQuestionClaimsOnceAcrossRecompositionWithoutPauseHoldOrLocalRejection() {
         val question = UserQuestionRequest(
             eventId = "q-timed-wait",

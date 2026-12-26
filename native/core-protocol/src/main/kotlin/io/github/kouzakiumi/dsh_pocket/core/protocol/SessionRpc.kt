@@ -99,8 +99,8 @@ class SessionActions internal constructor(
      */
     suspend fun answerContinued(question: ContinuedQuestion, answers: List<QuestionAnswer>): Boolean {
         require(question.sessionId == sessionId) { "Continued question belongs to another session" }
-        // The Host can replace a question under the same callId and reuse the option labels.
-        val current = continued.value.firstOrNull { it == question } ?: throw RetiredSessionOperation()
+        // The Host can reuse even the full question content after a reconnect.
+        val current = continued.value.firstOrNull { it === question } ?: throw RetiredSessionOperation()
         val batch = HostOutcome.Answers.of(current.draftRequest(), answers)
         val value = batch.toJson()["value"] as JsonObject
         val result = owner.execute(this, "userQuestions/answer", buildJsonObject {
@@ -366,7 +366,7 @@ internal class SessionControls(
         val action = active[session] ?: return
         val effective = controlCut[session] ?: followProjections[session]
         val raw = effective?.let { jObj(it.values, "userQuestions") }
-        val questions = ContinuedQuestion.fromProjection(session, raw)
+        val questions = ContinuedQuestion.fromProjection(session, raw, action.continuedQuestions.value)
         // Control and waterfall streams can arrive in either order. Once the tool has
         // continued, only the late-reply path is valid, even if cancellation is delayed.
         if (questions.isNotEmpty() && (requests.isNotEmpty() || submitting.isNotEmpty())) {
