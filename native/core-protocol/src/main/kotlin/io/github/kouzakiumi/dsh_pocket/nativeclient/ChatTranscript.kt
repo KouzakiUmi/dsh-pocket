@@ -281,8 +281,8 @@ class ChatTranscript(val showSyntheticUserMessages: Boolean = false) {
             durableFold = null
             durableTail.clear()
         } else {
-            // A turn start changes file eligibility, but does not invalidate the rendered rows.
-            if (durableFold != null && (affectsItems || appended is TurnStartedEvent)) durableTail.add(appended)
+            // Detail timing markers advance the loaded log without rebuilding chat rows.
+            if (durableFold != null && (affectsItems || appended.inSessionDetails())) durableTail.add(appended)
             derivedRunning?.let { current ->
                 var next = current
                 if (appended is TurnStartedEvent || appended is StepStartedEvent) next = true
@@ -450,9 +450,7 @@ private class DurableFold(private val showSyntheticUserMessages: Boolean) {
     }
 
     fun apply(event: SessionLogEvent) {
-        if (event is TurnStartedEvent || event is TurnEndedEvent || event is AssistantMessageEvent ||
-            event is ToolCallEvent || event is ToolResultEvent || event.type == "deliverables/presented"
-        ) artifactLog = SessionArtifactLog(artifactLog, event)
+        if (event.inSessionDetails()) artifactLog = SessionArtifactLog(artifactLog, event)
         when (event) {
             is UserMessageEvent -> {
                 val message = event.message

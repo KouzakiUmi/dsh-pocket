@@ -36,6 +36,66 @@ internal fun UnknownEvent.declaredFiles(): SessionArtifactInput.Presented? {
     return SessionArtifactInput.Presented(turn, rows)
 }
 
+internal fun SessionLogEvent.inSessionDetails(): Boolean = when (this) {
+    is TurnStartedEvent, is TurnEndedEvent, is StepStartedEvent, is StepEndedEvent,
+    is UserMessageEvent, is AssistantMessageEvent, is AssistantAttemptEvent, is LlmRetryEvent,
+    is ToolCallEvent, is ApprovalAskedEvent, is ApprovalDecidedEvent -> true
+    is ToolResultEvent -> !isSurfaceReplacement
+    else -> type == "deliverables/presented"
+}
+
+/** Timing data only. Never expose mutable wire objects, hidden prompts or credential-bearing arguments. */
+class SessionTraceEvent(
+    val kind: Kind, val seq: Int, val time: Long, val turn: Int = 0, val step: Int = 0,
+    val reason: String? = null, val model: String? = null, val usage: TokenUsage? = null,
+    val firstToken: Long? = null, val callId: String? = null, val callSeq: Int? = null,
+    val name: String? = null, val approvalId: String? = null, val outcome: ApprovalOutcome? = null,
+    val failed: Boolean = false, val hasText: Boolean = false, val toolCalls: Int = 0,
+) {
+    enum class Kind { Start, End, Step, Boundary, Attempt, Retry, Reply, Call, Result, Ask, Answer }
+}
+
+/** Read the compact stream's first timestamp without allocating text for each chunk. */
+private fun SessionLogEvent.firstTokenTime(): Long? {
+    val records = jArr(data, "stream") ?: return null
+    var earliest: Long? = null
+    for (index in 0 until records.length()) {
+        val record = records.optJSONObject(index) ?: continue
+        val value = when (jStr(record, "type")) {
+            "text-chunks", "reasoning-chunks", "tool-call-chunks" -> jLong(record, "time0")
+            "chunk" -> when (jStr(jObj(record, "chunk"), "type")) {
+                "text-delta", "reasoning-delta", "tool-call-delta" -> jLong(record, "time")
+                else -> null
+            }
+            else -> null
+        } ?: continue
+        if (earliest == null || value < earliest) earliest = value
+    }
+    return earliest
+}
+
+fun SessionLogEvent.traceInput(): SessionTraceEvent? = when (this) {
+    is TurnStartedEvent -> SessionTraceEvent(SessionTraceEvent.Kind.Start, seq, time, turn)
+    is TurnEndedEvent -> SessionTraceEvent(SessionTraceEvent.Kind.End, seq, time, turn, reason = reason.kind)
+    is StepStartedEvent -> SessionTraceEvent(SessionTraceEvent.Kind.Step, seq, time, turn, step)
+    is UserMessageEvent, is StepEndedEvent -> SessionTraceEvent(SessionTraceEvent.Kind.Boundary, seq, time)
+    is AssistantAttemptEvent -> SessionTraceEvent(SessionTraceEvent.Kind.Attempt, seq, time, turn, step,
+        firstToken = firstTokenTime())
+    is LlmRetryEvent -> SessionTraceEvent(SessionTraceEvent.Kind.Retry, seq, time, turn, step)
+    is AssistantMessageEvent -> SessionTraceEvent(SessionTraceEvent.Kind.Reply, seq, time, turn, step,
+        model = message.source.model, usage = usage, firstToken = firstTokenTime(), failed = interrupted,
+        hasText = message.parts.any { it is TextPart && it.text.isNotBlank() }, toolCalls = message.toolCalls.size)
+    is ToolCallEvent -> SessionTraceEvent(SessionTraceEvent.Kind.Call, seq, time, turn, step,
+        callId = callId, name = name)
+    is ToolResultEvent -> if (isSurfaceReplacement) null else SessionTraceEvent(
+        SessionTraceEvent.Kind.Result, seq, time, turn, step, callId = callId, callSeq = callSeq, failed = isError)
+    is ApprovalAskedEvent -> SessionTraceEvent(SessionTraceEvent.Kind.Ask, seq, time, name = toolName,
+        callId = callId, approvalId = approvalId)
+    is ApprovalDecidedEvent -> SessionTraceEvent(SessionTraceEvent.Kind.Answer, seq, time,
+        approvalId = approvalId, outcome = outcome)
+    else -> null
+}
+
 /**
  * Persistent tail of the already loaded event stream. Publishing a frame only copies one
  * reference. History replacement builds a new tail and never mutates a paused reader's view.
@@ -45,6 +105,20 @@ class SessionArtifactLog internal constructor(
     private val previous: SessionArtifactLog?,
     private val event: SessionLogEvent,
 ) {
+    // The file view never needs to walk token streams. Cache each timestamp as details first need it.
+    private val marker by lazy(LazyThreadSafetyMode.PUBLICATION) { event.traceInput() }
+
+    fun trajectory(): List<SessionTraceEvent> {
+        val collected = ArrayList<SessionTraceEvent>()
+        var node: SessionArtifactLog? = this
+        while (node != null) {
+            node.marker?.let(collected::add)
+            node = node.previous
+        }
+        collected.reverse()
+        return collected
+    }
+
     fun inputs(): List<SessionArtifactInput> {
         val collected = ArrayList<SessionArtifactInput>()
         var node: SessionArtifactLog? = this
