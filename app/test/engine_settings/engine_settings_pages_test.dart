@@ -5,7 +5,6 @@
 
 import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/settings_state.dart';
-import 'package:dsh_app/ui/settings/settings_widgets.dart' show SettingsSection;
 import 'package:dsh_app/ui/common/status_chip.dart';
 import 'package:dsh_app/ui/engine_settings/engine_settings_hub.dart';
 import 'package:dsh_app/ui/engine_settings/engine_settings_page.dart';
@@ -15,7 +14,8 @@ import 'package:dsh_app/ui/engine_settings/subagent_settings_page.dart';
 import 'package:dsh_app/ui/engine_settings/web_search_page.dart';
 import 'package:dsh_app/ui/plugins/plugin_detail_sheet.dart';
 import 'package:dsh_app/ui/plugins/plugin_inventory_page.dart';
-import 'package:dsh_client/dsh_client.dart';
+import 'package:dsh_app/ui/settings/settings_widgets.dart' show SettingsSection;
+import 'package:dsh_client/dsh_client.dart' hide SettingsSection;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
