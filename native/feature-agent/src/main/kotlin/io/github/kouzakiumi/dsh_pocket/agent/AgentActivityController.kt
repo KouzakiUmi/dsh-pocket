@@ -40,6 +40,7 @@ sealed interface AgentAction {
 
 data class AgentActivityState(
     val attachment: AgentWorkId = AgentWorkId(),
+    val inputTurn: AgentWorkId = AgentWorkId(),
     val visit: AgentWorkId = AgentWorkId(),
     val panel: AgentPanel? = null,
     val confirmation: AgentAction? = null,

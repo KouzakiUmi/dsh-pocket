@@ -121,6 +121,7 @@ internal fun AgentController.actions(onBack: () -> Unit) = AgentScreenActions(
     onLeaveChat = this::leaveChat,
     onReconnect = this::reconnect,
     onSend = this::send,
+    onSendMode = this::sendWithMode,
     onStop = this::stop,
     onRespond = this::respond,
     onAnswer = this::answerQuestion,

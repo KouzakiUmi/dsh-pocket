@@ -88,11 +88,19 @@ data class AgentChat(
     val configuring: Boolean = false,
     val instanceId: String? = null,
     val activity: AgentActivityState = AgentActivityState(),
+    /** Unlike [id], this visit key is unique even across Host controller replacements. */
+    val draftKey: String = UUID.randomUUID().toString(),
 ) {
     /** Claude and Codex can be told something mid-turn; an ACP agent runs one prompt at a time. */
-    private val steers: Boolean get() = !backendId.startsWith("acp:")
+    internal val steers: Boolean get() = !backendId.startsWith("acp:")
 
     val takesInputNow: Boolean get() = !timeline.running || steers || capabilities.queues
+
+    internal val sendModeOwner: AgentWorkId?
+        get() = activity.inputTurn.takeIf {
+            steers && timeline.running && connection == AgentConnection.Connected && key != null &&
+                !sending && !configuring && !stopping
+        }
 
     internal val placement: AgentPlacement
         get() = if (!steers && capabilities.queues || timeline.running) AgentPlacement.FOLLOW_UP else AgentPlacement.TURN
@@ -263,8 +271,18 @@ class AgentController(
 
     fun send(text: String, images: List<PromptImage> = emptyList()) = submit(text, images, retry = null)
 
-    private fun submit(text: String, images: List<PromptImage>, retry: AgentQueued?) {
+    internal fun sendWithMode(turn: AgentWorkId, steer: Boolean, text: String, images: List<PromptImage>) =
+        submit(text, images, retry = null, selectedTurn = turn, steer = steer)
+
+    private fun submit(
+        text: String,
+        images: List<PromptImage>,
+        retry: AgentQueued?,
+        selectedTurn: AgentWorkId? = null,
+        steer: Boolean = false,
+    ) {
         val chat = mutable.value.chat ?: return
+        if (selectedTurn != null && selectedTurn !== chat.sendModeOwner) return
         // A message must not overtake a switch of the model it should run on.
         if (chat.sending || chat.configuring || (text.isBlank() && images.isEmpty())) return
         val ended = chat.connection == AgentConnection.Ended
@@ -278,12 +296,12 @@ class AgentController(
             return
         }
         val owner = generation
-        fun currentRetry(): Boolean {
+        fun currentSubmission(): Boolean {
             if (owner != generation) return false
-            if (retry == null) return true
+            if (retry == null && selectedTurn == null) return true
             val current = mutable.value.chat ?: return false
             return current.activity.attachment === chat.activity.attachment &&
-                current.timeline.queue.any { it === retry }
+                (retry == null || current.timeline.queue.any { it === retry })
         }
         fun rememberRetry(item: AgentQueued, uncertain: Boolean = false) = updateChat(owner) {
             it.copy(activity = it.activity.copy(
@@ -297,14 +315,15 @@ class AgentController(
             try {
                 // An ended session is picked up again first; the person asked for this message now.
                 val key = if (ended) resumeEnded(owner, chat) else chat.key
-                if (key == null || !currentRetry()) return@launch
+                if (key == null || !currentSubmission()) return@launch
                 val current = mutable.value.chat ?: return@launch
                 if (current.connection != AgentConnection.Connected || current.key != key) return@launch
-                val placement = if (retry?.steer == true && current.timeline.running && !current.backendId.startsWith("acp:")) {
+                if (selectedTurn != null && current.activity.inputTurn !== selectedTurn) return@launch
+                val placement = if ((steer || retry?.steer == true) && current.timeline.running && current.steers) {
                     AgentPlacement.STEER
                 } else current.placement
                 val receipt = operations.submit(key, text, newId(), placement, images)
-                if (!currentRetry()) return@launch
+                if (!currentSubmission()) return@launch
                 if (receipt.accepted && !receipt.dropped) {
                     // A retry came from the queue. It must never clear a new composer draft.
                     if (retry != null) rememberRetry(retry)
@@ -315,9 +334,9 @@ class AgentController(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: DshRemoteException) {
-                if (currentRetry()) notice(AgentNotice.Failed(error.message))
+                if (currentSubmission()) notice(AgentNotice.Failed(error.message))
             } catch (_: Exception) {
-                if (currentRetry()) {
+                if (currentSubmission()) {
                     if (retry != null) rememberRetry(retry, uncertain = true)
                     notice(AgentNotice.SubmitUnsure)
                 }
@@ -662,12 +681,13 @@ class AgentController(
                 timeline.cost(AgentSessionCost.fromJson(push.cost))
                 val reset = push.reset || push.events.any { it.text("parentCallId") == null && it.text("type") == "session.reset" }
                 val target = turnTarget(push.turn)
+                val boundary = push.events.any {
+                    it.text("parentCallId") == null && (it.text("type") == "turn.start" || it.text("type") == "turn.end")
+                }
+                val changedTurn = boundary || (target != null && target != turn)
                 if (target != null) {
                     turn = target
-                } else if (reset || push.events.any {
-                        it.text("parentCallId") == null && (it.text("type") == "turn.start" || it.text("type") == "turn.end")
-                    }
-                ) {
+                } else if (reset || boundary) {
                     // A stale target would make the Host ignore the stop without saying so.
                     turn = null
                 }
@@ -680,7 +700,11 @@ class AgentController(
                         timeline = snapshot,
                         title = snapshot.title ?: it.title,
                         answering = if (reset) emptySet() else it.answering intersect open,
-                        activity = if (reset) AgentActivityState() else it.activity,
+                        activity = when {
+                            reset -> AgentActivityState()
+                            changedTurn || snapshot.running != it.timeline.running -> it.activity.copy(inputTurn = AgentWorkId())
+                            else -> it.activity
+                        },
                     )
                 }
             }
