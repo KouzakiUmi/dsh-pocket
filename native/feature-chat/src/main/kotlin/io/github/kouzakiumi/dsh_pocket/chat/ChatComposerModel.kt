@@ -28,6 +28,30 @@ data class ChatComposerStatus(
 
 enum class ComposerKeyMode { Send, StopRun, Mic, StopVoice }
 
+/** A local draft can still be edited offline. Dictation and a pending submission own the field. */
+internal fun ChatComposerStatus.canExpandDraft(voice: ComposerVoiceState): Boolean =
+    sendAllowed && !busy &&
+        (voice == ComposerVoiceState.Idle || voice == ComposerVoiceState.Unavailable)
+
+/** A change of candidate-row height alone must not fold a focused draft. */
+internal class ComposerKeyboard {
+    private var last = 0
+    private var peak = 0
+    private var dismissed = false
+
+    fun update(height: Int): Boolean {
+        if (height > last) {
+            dismissed = false
+            peak = maxOf(peak, height)
+        } else if (height < peak * 0.5f) {
+            dismissed = true
+            peak = 0
+        }
+        last = height
+        return dismissed
+    }
+}
+
 enum class ComposerHint { Listening, Transcribing, Disconnected, Synchronizing, Waiting, Running, Idle }
 
 data class ComposerControls(
@@ -138,8 +162,7 @@ class ComposerKeyHandler {
         if (press.key == ComposerKey.Enter && (press.ctrlOrMeta || plainEnterSends)) {
             if (press.repeat) return ComposerKeyAction.Consume
             val draft = !draftBlank || hasAttachments || status.sendWhenEmpty
-            val dictating =
-                voice == ComposerVoiceState.Listening || voice == ComposerVoiceState.Transcribing
+            val dictating = voice != ComposerVoiceState.Idle && voice != ComposerVoiceState.Unavailable
             val allowed = status.connected && status.sessionReady && status.sendAllowed && !status.busy
             return if (draft && allowed && !dictating) ComposerKeyAction.Send else ComposerKeyAction.Consume
         }

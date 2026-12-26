@@ -20,6 +20,28 @@ internal object ChatComposerIcons {
         }
     }
 
+    val Done: ImageVector by lazy {
+        stroked("ChatDone") {
+            moveTo(4f, 12f)
+            lineTo(9f, 17f)
+            lineTo(20f, 6f)
+        }
+    }
+
+    val Quote: ImageVector by lazy {
+        stroked("ChatQuote") {
+            for (x in listOf(3f, 13f)) {
+                moveTo(x, 6f)
+                lineTo(x + 7f, 6f)
+                lineTo(x + 7f, 12f)
+                curveTo(x + 7f, 15f, x + 5f, 17f, x + 2f, 18f)
+                lineTo(x + 4f, 13f)
+                lineTo(x, 13f)
+                close()
+            }
+        }
+    }
+
     val Gallery: ImageVector by lazy {
         stroked("ChatGallery") {
             moveTo(5f, 4f); lineTo(19f, 4f); curveTo(20f, 4f, 21f, 5f, 21f, 6f)

@@ -6,12 +6,18 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -63,6 +69,8 @@ class ChatComposerTest {
         quote: String? = null,
         voice: ChatComposerVoice? = null,
         width: Int = 360,
+        canAttach: Boolean = true,
+        footer: (@Composable () -> Unit)? = null,
     ) {
         view = LocalView.current
         DshTheme(darkTheme = false) {
@@ -77,9 +85,10 @@ class ChatComposerTest {
                     onRemoveAttachment = { events += "remove:$it" },
                     quote = quote,
                     onRemoveQuote = { events += "removeQuote" },
-                    onPlus = { events += "plus" },
+                    onPlus = if (canAttach) ({ events += "plus" }) else null,
                     voice = voice,
                     onSlashQuery = { events += "slash:$it" },
+                    footer = footer,
                 )
             }
         }
@@ -87,6 +96,8 @@ class ChatComposerTest {
 
     private fun field() = compose.onNodeWithTag(ChatComposerTags.Field)
     private fun primary() = compose.onNodeWithTag(ChatComposerTags.Primary)
+    private fun plus() = compose.onNodeWithTag(ChatComposerTags.Plus)
+    private fun fullscreen() = compose.onNodeWithTag(ChatComposerTags.Fullscreen)
     private fun focus() {
         field().performClick()
         field().assertIsFocused()
@@ -200,6 +211,112 @@ class ChatComposerTest {
         field().assertIsFocused()
     }
 
+    @Test fun shortWindowReservesTheActionRowWhenTheDraftWraps() {
+        compose.setContent {
+            Box(Modifier.heightIn(max = 160.dp)) { Composer(width = 260) }
+        }
+        field().performTextInput("line\n".repeat(12))
+        val bounds = compose.onNodeWithTag(ChatComposerTags.Root).getUnclippedBoundsInRoot()
+        val button = primary().getUnclippedBoundsInRoot()
+        val input = field().getUnclippedBoundsInRoot()
+        assertTrue(input.top >= bounds.top)
+        assertTrue(input.bottom <= button.top)
+        assertTrue(button.bottom <= bounds.bottom)
+    }
+
+    @Test fun phoneModelPickerOpensBetweenTheKeysAndStaysForWrappedDrafts() {
+        lateinit var focusManager: FocusManager
+        compose.setContent {
+            focusManager = LocalFocusManager.current
+            Composer(footer = { Text("model") })
+        }
+        val footer = compose.onNodeWithTag(ChatComposerTags.Footer)
+        footer.assertDoesNotExist()
+        focus()
+        val model = footer.getUnclippedBoundsInRoot()
+        assertTrue(plus().getUnclippedBoundsInRoot().right <= model.left)
+        assertTrue(model.right <= primary().getUnclippedBoundsInRoot().left)
+        assertTrue(field().getUnclippedBoundsInRoot().bottom <= model.top)
+        field().assertIsFocused()
+        compose.runOnIdle { focusManager.clearFocus() }
+        footer.assertDoesNotExist()
+        field().performTextInput("one\ntwo")
+        compose.runOnIdle { focusManager.clearFocus() }
+        footer.assertExists()
+        assertEquals("one\ntwo", text())
+    }
+
+    @Test fun releaseOnPlusExpandsTheSameDraftAndDonePreservesTheTrayAndSelection() {
+        compose.setContent {
+            Composer(quote = "keep", attachments = listOf(ChatComposerAttachment("1", "file.txt")))
+        }
+        field().performTextInput("原稿\nhello")
+        compose.runOnIdle { draft.edit { selection = TextRange(0, 2) } }
+        plus().performTouchInput { longClick() }
+        fullscreen().assertExists()
+        primary().assertDoesNotExist()
+        field().assertIsFocused().performTextInput("修改")
+        assertEquals("修改\nhello", text())
+        compose.runOnIdle { draft.edit { selection = TextRange(3, 8) } }
+        compose.onNodeWithTag(ChatComposerTags.Done).performClick()
+        fullscreen().assertDoesNotExist()
+        field().assertIsFocused()
+        compose.runOnIdle { assertEquals(TextRange(3, 8), draft.selection) }
+        compose.onNodeWithTag(ChatComposerTags.Quote).assertExists()
+        compose.onNodeWithContentDescription(labels.removeAttachment("file.txt")).assertExists()
+        assertTrue(userEvents().isEmpty())
+    }
+
+    @Test fun slidingAwayDisarmsTheHoldEvenIfTheFingerReturns() {
+        compose.setContent { Composer() }
+        field().performTextInput("keep")
+        plus().performTouchInput {
+            down(center)
+            advanceEventTime(1_000)
+            moveTo(center + Offset(width.toFloat(), 0f))
+            moveTo(center)
+            up()
+        }
+        fullscreen().assertDoesNotExist()
+        assertEquals("keep", text())
+        assertTrue(userEvents().isEmpty())
+        plus().performClick()
+        assertEquals(listOf("plus"), userEvents())
+    }
+
+    @Test fun fullscreenHidesSlashCommandsAndEscapeFoldsWithoutSendingOrStopping() {
+        compose.setContent { Composer(status = ChatComposerStatus(running = true, hardwareEnterSends = true)) }
+        field().performTextInput("/mo")
+        plus().performSemanticsAction(SemanticsActions.OnLongClick)
+        fullscreen().assertExists()
+        compose.runOnIdle { assertEquals("slash:null", events.last()) }
+        field().performKeyInput {
+            pressKey(Key.Enter)
+            withKeyDown(Key.CtrlLeft) { pressKey(Key.Enter) }
+        }
+        assertEquals("/mo\n\n", text())
+        field().performKeyInput { pressKey(Key.Escape) }
+        fullscreen().assertDoesNotExist()
+        compose.runOnIdle { assertEquals("slash:mo\n\n", events.last()) }
+        assertTrue(userEvents().isEmpty())
+        field().performKeyInput { pressKey(Key.Enter) }
+        assertEquals(listOf("send"), userEvents())
+    }
+
+    @Test fun noAttachmentPickerStillAllowsLocalDraftingAndChangingOwnerClosesTheEditor() {
+        val current = mutableStateOf(draft)
+        compose.setContent {
+            Composer(state = current.value, status = ChatComposerStatus(connected = false), canAttach = false)
+        }
+        plus().performSemanticsAction(SemanticsActions.OnLongClick)
+        field().performTextInput("first")
+        compose.runOnIdle { current.value = TextFieldState("second") }
+        fullscreen().assertDoesNotExist()
+        compose.onNodeWithText("second").assertExists()
+        assertEquals("first", text())
+        assertTrue(userEvents().isEmpty())
+    }
+
     @Test fun draftSurvivesRecreation() {
         val restoration = StateRestorationTester(compose)
         lateinit var state: TextFieldState
@@ -230,6 +347,15 @@ class ChatComposerTest {
         assertEquals("/model ", text())
     }
 
+    @Test fun quoteChipMasksBothVisibleAndSpokenText() {
+        val quote = "> **hello**\nsk-123456789012345678901234567890"
+        val preview = "hello sk-12345••••••••"
+        compose.setContent { Composer(quote = quote) }
+        compose.onNodeWithText(preview).assertExists()
+        compose.onNodeWithTag(ChatComposerTags.Quote).assertContentDescriptionEquals(labels.quote(preview))
+        compose.onNodeWithText(quote).assertDoesNotExist()
+    }
+
     private fun voice(state: ComposerVoiceState) = ChatComposerVoice(
         state = state,
         onStart = { events += "voice:$it" },
@@ -237,6 +363,19 @@ class ChatComposerTest {
         onStop = { events += "voiceStop" },
         onCancel = { events += "voiceCancel" },
     )
+
+    @Test fun holdingTheEmptyEditorWithAMicStillPastesWithoutStartingVoice() {
+        compose.setContent { Composer(voice = voice(ComposerVoiceState.Idle)) }
+        focus()
+        compose.runOnUiThread {
+            view.context.getSystemService(ClipboardManager::class.java)
+                .setPrimaryClip(ClipData.newPlainText("test", "paste only"))
+        }
+        field().performTouchInput { longClick() }
+        field().performSemanticsAction(SemanticsActions.PasteText)
+        assertEquals("paste only", text())
+        assertTrue(userEvents().isEmpty())
+    }
 
     @Test fun micTapAndHold() {
         compose.setContent { Composer(voice = voice(ComposerVoiceState.Idle)) }
