@@ -1,29 +1,29 @@
-# 独立原生壳的后台请求提醒
+# 独立原生壳的后台任务结果提醒
 
-房间 `rrv33` 的代码已合入本地 `main`，最终复核的代码提交为 `2469f00c`。开工基线为 `955044b6`。已刷新全部远端分支，`origin/main` 为 `8245d304`，对应上轮正式版 2.3.23。本轮未推送、发布或安装。根目录发布说明和版本仍对应正式版。正式应用入口、主聊天读取资格、发送与审批路径均未改动。
+房间 `ho4gr` 从本地 `main` 的 `4f6fa76e` 接续。三人的代码和回归用例都已合入本地 `main`，最后一次代码修订为 `d45fc16f`。已刷新远端分支，`origin/main` 为 `8245d304`，对应正式版 2.3.23。本轮未推送、发布或安装。版本号和根目录发布说明仍对应正式版。正式应用入口、主聊天读取资格、发送及审批路径均未变更。
 
-## 当前行为
+## 当前进度
 
-独立壳只观察已选主会话的现有连接。退后台后，已有和新到的手动审批、提问都会产生通用提醒。前台继续显示请求卡片。锁屏和解锁时都隐藏命令与问题内容。点击通知返回应用，通知本身没有审批按钮。会话授权只抑制仍可自动批准的请求，明确被拒后需要手动处理的审批仍提醒。后台观察者不代答。
+独立壳在应用退到后台并保留选中主会话连接时，使用现有 `session/follow` 的持久化 `turn/end` 记录。首次快照只确定起点。重连补齐历史后按序号检查新增记录。一次补回多轮时只考虑最新一轮，新一轮已经开始就不补发上一轮结果。前台已看到的结果、重复快照、向上翻页和用户主动停止都不发提醒。首次打开会话时已有的历史不会被当作刚完成的任务。
 
-主机撤回、旧连接失效、返回前台或断开时清理提醒。每次重投按新票据判断。对同一主机和会话，保留最近 256 个已提醒的事件编号用于静音恢复，切换目标时重置。应用进程重建后不保留这份记录。重新打开独立壳时，首页先清除上次遗留的请求提醒，即使不再登录也生效。通知渠道仍在连接成功后创建。
+完成及达到输出上限走完成渠道。非用户停止使用同一渠道和单独的停止文案。失败走失败渠道。每个会话保留一个结果通知，后续结果的渠道被禁用时清除旧结果。通知只显示应用名和通用文案，锁屏、解锁均无命令、回复、错误详情和操作按钮。回到前台、断开或重新启动独立壳时清理相应通知。
 
-## 提交与文件
+沿用上一轮 `d01ba1d3`、`955044b6` 的保活和 `6687201d`、`effb1633`、`2469f00c` 的手动请求提醒与启动清理。请求和任务结果各用独立标签，同名请求撤回不影响结果。完整的上一轮交接可用 `git show 4f6fa76e:HANDOFF.md` 查阅。
 
-| 来源 | 本地落点与文件 |
+## 合入记录和文件
+
+| 来源与本地主线落点 | 改动 |
 | --- | --- |
-| 已有 `d01ba1d3`、`955044b6` | 复用 [独立壳后台服务](native/feature-shell/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/shell/NativeShellBackground.kt) 和通知策略，未新增会话读取者 |
-| 日出 `rrv33/agy` 的 `e204ae2e` | 快进合入。修改 feature-shell 的 AndroidManifest.xml，新增 ShellNotificationPublisher.kt 与 ShellNotificationPublisherTest.kt |
-| 清晨 `6687201d`、`effb1633` | feature-shell 的 NativeConversations.kt、ChatHostModel.kt、ShellRequestAlerts.kt、ShellNotificationAdapter.kt、ShellNotificationPublisher.kt 及 ChatHostModelTest.kt、ShellNotificationPublisherTest.kt。投递器在前台初始化通知渠道，通知标签使用定长摘要。更新 [CI 必查清单](tooling/check_native_results.py) |
-| 黄昏 `rrv33/kiro` 的 `64df99ca` | 经 `541b39c0` 合入 [NativeChatDeviceTest](native/smoke/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/smoke/NativeChatDeviceTest.kt)，清晨修正重复导入、通知读取和重连时序，区分保持连接与主机重启 |
-| 清晨 `2469f00c` | 复核发现原先须等重新登录才会清理旧提醒。由 NativeMainActivity.kt 中的 ShellModel 持有投递器，NativeConversations.kt 登录后再初始化渠道。ShellNotificationPublisher.kt 复用同一套清理规则。[NativeNotificationStartupTest](native/smoke/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/smoke/NativeNotificationStartupTest.kt) 预置同编号的旧请求、普通通知和无标签常驻通知，检查启动时只移除旧请求，已加入 CI 必查清单 |
+| 亚麻 `b0d92c42` | core-protocol 的 [NativeTurnEnd.kt](native/core-protocol/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/nativeclient/NativeTurnEnd.kt)、SessionOwner.kt、NativeChatSession.kt、NativeTurnTrackerTest.kt。feature-shell 的 ShellRequestAlerts.kt 更名为 [ShellSessionAlerts.kt](native/feature-shell/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/shell/ShellSessionAlerts.kt)，更新 ChatHostModel.kt、NativeMainActivity.kt、ShellNotificationAdapter.kt、ChatHostModelTest.kt、ShellNotificationAdapterTest.kt 和 [CI 清单](tooling/check_native_results.py) |
+| 香云 `ho4gr/agy` 的 `bc329255` 经 `ea62fd31` 合入，亚麻 `d45fc16f` 复核 | feature-shell 的 [ShellNotificationPublisher.kt](native/feature-shell/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/shell/ShellNotificationPublisher.kt) 和 ShellNotificationPublisherTest.kt。保留共享策略选定的渠道，逐条撤回时区分两种标签，补上新结果投递被拒后的旧结果清理 |
+| 缂丝 `ho4gr/kiro` 的 `196312fb` 经 `d0d945d7` 合入 | smoke 的 [NativeChatDeviceTest.kt](native/smoke/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/smoke/NativeChatDeviceTest.kt)。亚麻将四个场景归入两个设备用例，核对同一连接、渠道切换、非用户停止、主动停止与同名请求撤回。用后续请求抵达代替定时采样。另补 NativeNotificationStartupTest.kt 检查登录前同时清理两类遗留通知 |
 
-[阶段清单](docs/design/android-native-phase-1.md)、[后台核对表](docs/design/android-native-approval-audit.md)和[历史交接](docs/design/android-native-handoff-2026-12-26.md)已同步。本轮两个临时分支无独有提交、工作树干净，已移除。保留原有未跟踪文件、参考树及两个 ukffv 工作树。旧 `ukffv/3a-dsh` 的六个文件补丁仍为 `daf9871f`，对应功能已由前轮按主线架构移植，来源与落点见历史交接。
+同步了[阶段清单](docs/design/android-native-phase-1.md)、[后台核对表](docs/design/android-native-approval-audit.md)和[历史交接](docs/design/android-native-handoff-2026-12-26.md)。两个临时工作树均已核对无未提交修改，来源提交都在主线，已移除工作树并删除对应本地分支。保留原有未跟踪文件、参考树和两个 ukffv 工作树。`ukffv/3a-dsh` 的六个未提交渠道文件仍为补丁 `daf9871f`，既有移植记录见历史交接。
 
-## 验证与下一步
+## 验证和下一步
 
-手机只做轻量检查，重型验证交给 CI。已核对分支祖先、调用链、六套语言资源、Android 清单、CI 脚本语法及测试接线，`git diff --check` 通过。
+手机只做轻量检查，重型验证交给 CI。已核对全分支相关历史、调用链、六种语言的通知文案、CI 清单语法和测试接线。`git diff --check` 通过。2.3.23 的 CI 结果不覆盖本地新增代码。
 
-1. **待 CI 验证**。有推送授权后，在候选分支核对 [Pocket CI](.github/workflows/pocket.yml) 的 Kotlin 编译、单测及 Android 11 设备作业。重点看 NativeShellBackgroundTest、ShellNotificationAdapterTest、ShellNotificationPublisherTest、ChatHostModelTest、NativeChatDeviceTest 和 NativeNotificationStartupTest。2.3.23 的成功结果不覆盖这批改动。
-2. **待真机验收**。核对 Android 13 及以上首次授权、拒绝或关闭渠道、锁屏断网重连、重复锁屏静音、点击通知恢复同一会话、进程死亡后的陈旧通知清理。安装须另获授权。
-3. **下一项独立任务**。接入当前会话的完成、失败和停止通知。核对终态序号与轮次、用户主动停止时静默、重连重放去重。跨主机、进程级恢复与正式入口切换仍待后续验收。
+1. **待 CI 验证**。取得推送授权后，核对 [Pocket CI](.github/workflows/pocket.yml) 的 Kotlin 编译、原生单测、文案生成和 Android 11 设备作业。重点关注 NativeTurnTrackerTest、NativeChatSessionTest、ChatHostModelTest、ShellNotificationAdapterTest、ShellNotificationPublisherTest、NativeChatDeviceTest 和 NativeNotificationStartupTest。
+2. **待真机验收**。另获安装授权后验证 Android 13 及以上通知授权、拒绝、单项渠道禁用、锁屏断网重连、连续任务、返回前台和进程重建。独立壳仅覆盖当前主会话，跨主机、多会话以及进程死亡期间的任务补发未接入。
+3. **建议下个独立任务**。验证从通知点击回到独立壳的路径。当前设备用例检查了通知携带返回入口，并用生命周期切换验证清理。继续覆盖真实点击、连接仍存活时恢复原会话、进程已退出时的登录边界，以及旧入口不能误开其他主机同名会话的情形。
