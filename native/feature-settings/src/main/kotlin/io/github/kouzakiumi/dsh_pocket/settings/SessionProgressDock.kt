@@ -61,7 +61,7 @@ fun SessionProgressDock(
             frame.items, frame.progress.retry,
         ) else null
         SessionProgressDockContent(
-            strings, frame.session, client, frame.progress, frame.goalActivation, activity,
+            strings, frame.session, client, rememberTimelineProgress(frame), frame.goalActivation, activity,
             folded, onFold = { value ->
                 touched = true
                 folded = value
@@ -128,7 +128,9 @@ internal fun SessionProgressDockContent(
     val todos = remember(progress.todos, running, s) {
         progress.todos.takeIf { it.isNotEmpty() }?.let { DockTodos(it, running, s) }
     }
+    val timeline = remember(progress.timeline) { hasTimeline(progress) }
     val cards = buildList {
+        if (timeline) add(DockCard.Timeline)
         if (todos != null) add(DockCard.Todos)
         if (goal != null) add(DockCard.Goal)
         if (running) add(DockCard.Activity)

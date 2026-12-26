@@ -98,6 +98,7 @@ internal fun ProgressDeck(
                     Column(Modifier.weight(1f).clip(pill).background(surface.fallbackFill)
                         .border(surface.hairlineWidthDp.dp, surface.hairline, pill)) {
                         when (card) {
+                            DockCard.Timeline -> TimelinePill(s, progress, stacked)
                             DockCard.Todos -> if (todos != null) {
                                 TodoPill(s, todos, stacked, todoOpen && !stacked) {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)

@@ -8,7 +8,6 @@ import kotlin.math.roundToLong
 private fun JsonElement?.number() = (this as? JsonPrimitive)?.takeUnless { it.isString }
     ?.doubleOrNull?.takeIf { it.isFinite() }
 private fun JsonElement?.stamp() = number()?.roundToLong()
-private fun JsonObject.rows(key: String) = (get(key) as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
 private fun JsonObject.text(key: String) = get(key).presetString().orEmpty()
 private fun JsonObject.lines(key: String) = (get(key) as? JsonArray).orEmpty().mapNotNull {
     it.presetString()?.takeIf(String::isNotBlank)
