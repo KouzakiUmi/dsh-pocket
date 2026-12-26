@@ -11,6 +11,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PromptImage
 import io.github.kouzakiumi.dsh_pocket.core.platform.entry.IncomingShareFile
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.Base64
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -157,13 +158,20 @@ class ChatImageInputTest {
             loaded("late")
         }
         val first = compose.runOnUiThread { holder.forSession("a") { ChatImageInput("a", slow) } }
-        ui { first.receive(listOf(uri("a"))) }
+        val photo = File.createTempFile("capture-", ".jpg", compose.activity.cacheDir)
+        ui {
+            first.cameraFile = photo
+            first.receive(listOf(uri("a")))
+        }
         assertTrue(started.await(5, TimeUnit.SECONDS))
         val second = compose.runOnUiThread { holder.forSession("b") { ChatImageInput("b", slow) } }
         release.countDown()
         compose.waitForIdle()
         assertNotSame(first, second)
+        assertTrue(!photo.exists())
         ui {
+            second.finishPhoto(photo, uri("old-photo"))
+            assertTrue(!second.busy)
             assertSame(second, holder.forSession("b") { error("must be kept") })
             first.receive(listOf(uri("again")))
             assertTrue(first.attachments.isEmpty() && second.attachments.isEmpty())
