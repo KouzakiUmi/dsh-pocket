@@ -15,6 +15,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.HostOutcome
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionCreated
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequest
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PendingHostRequest
+import io.github.kouzakiumi.dsh_pocket.core.protocol.PromptMode
 import io.github.kouzakiumi.dsh_pocket.core.protocol.RetiredSessionOperation
 import io.github.kouzakiumi.dsh_pocket.core.protocol.autoAllowOutcome
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequestedEvent
@@ -121,7 +122,12 @@ class ChatHostModelTest {
 
     @Test fun ambiguousRetryKeepsIdOnlyForUnchangedTextAndAttachments() {
         val first = Attempt("draft", listOf("1"))
-        assertEquals(first.requestId, first.forSubmission("draft", listOf("1")).requestId)
+        assertEquals(PromptMode.STEER, first.modeForDispatch(PromptMode.STEER))
+        val retry = first.forSubmission("draft", listOf("1"))
+        assertEquals(first.requestId, retry.requestId)
+        assertEquals(null, retry.modeForDispatch(PromptMode.QUEUE))
+        assertEquals(PromptMode.STEER, retry.modeForDispatch(null))
+        assertEquals(PromptMode.QUEUE, first.forSubmission("edited", listOf("1")).modeForDispatch(null))
         assertNotEquals(first.requestId, first.forSubmission("edited", listOf("1")).requestId)
         assertNotEquals(first.requestId, first.forSubmission("draft", listOf("2")).requestId)
     }

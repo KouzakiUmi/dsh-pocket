@@ -1186,6 +1186,18 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             ::load
         }
     }
+    // Keep this callback across streaming frames, but retire it with its registration.
+    val sendPrompt: (ChatDraftSubmission, PromptMode?) -> Unit = remember(chat, actions, images, voice, strings) {
+        { draft: ChatDraftSubmission, mode: PromptMode? ->
+            if (actions != null && chat.owns(actions) && !images.busy && images.attachments == draft.attachments) {
+                voice.cancel()
+                voice.stopReading()
+                model.send(chat, actions, draft, images.images, images.files, strings, mode) {
+                    draft.attachments.forEach { images.remove(it.id) }
+                }
+            }
+        }
+    }
     ChatScreen(state, strings, ChatScreenCallbacks(
         loadImage = imageLoader,
         voice = dictation,
@@ -1204,24 +1216,23 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             }) { Text(if (active) strings.speechReadAloudStop else strings.speechReadAloud) }
         },
         onSlashQuery = { slash = if (chat.importedText == chat.draft) null else it },
+        onSendOptions = sendPrompt,
         onSend = { draft ->
-            if (actions != null && !images.busy && images.attachments == draft.attachments) {
-                voice.cancel()
-                voice.stopReading()
-                val line = draft.text.trim()
-                if (draft.attachments.isEmpty() && draft.quote == null && line.startsWith("/") &&
-                    draft.text != chat.importedText
-                ) {
+            val line = draft.text.trim()
+            if (draft.attachments.isEmpty() && draft.quote == null && line.startsWith("/") &&
+                draft.text != chat.importedText
+            ) {
+                if (actions != null && !images.busy && images.attachments.isEmpty()) {
+                    voice.cancel()
+                    voice.stopReading()
                     when (line) {
                         "/" -> Unit
                         "/model" -> { chat.accept(draft.text); chooseModel = true }
                         "/new" -> if (create != null) create() else model.error = strings.chatCommandFailed
                         else -> model.command(chat, actions, draft, strings.chatCommandFailed)
                     }
-                } else model.send(chat, actions, draft, images.images, images.files, strings) {
-                    draft.attachments.forEach { images.remove(it.id) }
                 }
-            }
+            } else sendPrompt(draft, null)
         },
         onDraftChanged = {
             if (it != chat.importedText) chat.importedText = null

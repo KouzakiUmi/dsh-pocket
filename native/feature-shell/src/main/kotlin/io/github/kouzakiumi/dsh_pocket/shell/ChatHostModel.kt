@@ -6,6 +6,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.kouzakiumi.dsh_pocket.chat.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatCommandCompactionPrevious
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatTurnEnded
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonUntitledChat
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAttachmentUploadFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateSendFailed
@@ -735,7 +737,8 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 // Paths and skills are ordinary prompts. Preserve the original send guard.
                 val attempt = chat.retry.forSubmission(line, emptyList())
                 chat.retry = attempt
-                actions.commands.prompt(line, requestId = attempt.requestId, timeZone = java.util.TimeZone.getDefault().id)
+                actions.commands.prompt(line, requestId = attempt.requestId, mode = checkNotNull(attempt.modeForDispatch(null)),
+                    timeZone = java.util.TimeZone.getDefault().id)
                 checkCurrent(chat, actions)
                 chat.retry = null
                 chat.accept(draft.text)
@@ -750,8 +753,10 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun send(chat: Conversation, actions: SessionActions, submission: ChatDraftSubmission,
-             images: List<PromptImage>, files: List<ChatFileDraft>, strings: L10n, accepted: () -> Unit) {
+             images: List<PromptImage>, files: List<ChatFileDraft>, strings: L10n,
+             choice: PromptMode? = null, accepted: () -> Unit) {
         if (!current(chat, actions) || chat.busy || images.size + files.size != submission.attachments.size) return
+        if (choice != null && (chat.stopping || !chat.session.state.value.running || chat.draft != submission.text)) return
         val text = withQuote(submission.quote, submission.text)
         val ids = submission.attachments.map { it.id }
         if (files.map { it.id }.distinct().size != files.size || files.any { it.id !in ids }) return
@@ -775,9 +780,24 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 return@runOperation
             }
             checkCurrent(chat, actions)
-            withContext(Dispatchers.Default) {
-                actions.commands.prompt(text, images = images, fileReceiptIds = receipts, requestId = attempt.requestId,
-                    timeZone = java.util.TimeZone.getDefault().id)
+            if (choice != null) check(!chat.stopping && chat.session.state.value.running)
+            val retrying = attempt.dispatched != null
+            val mode = attempt.modeForDispatch(choice) ?: run {
+                error = strings.chatCommandCompactionPrevious
+                return@runOperation
+            }
+            try {
+                withContext(Dispatchers.Default) {
+                    actions.commands.prompt(text, images = images, fileReceiptIds = receipts, requestId = attempt.requestId,
+                        mode = mode, timeZone = java.util.TimeZone.getDefault().id)
+                }
+            } catch (e: DshRemoteException) {
+                if (e.code != "session/steer-unavailable") throw e
+                checkCurrent(chat, actions)
+                // A rejection now cannot settle an earlier lost response.
+                if (!retrying) chat.retry = null
+                error = if (retrying) strings.chatCommandCompactionPrevious else strings.stateChatTurnEnded
+                return@runOperation
             }
             checkCurrent(chat, actions)
             chat.retry = null
@@ -954,6 +974,15 @@ internal suspend fun createInWorkspace(
 
 internal class Attempt(val text: String, val attachments: List<String>, val requestId: String = UUID.randomUUID().toString()) {
     private val confirmed = mutableMapOf<String, String>()
+    var dispatched: PromptMode? = null
+        private set
+
+    // Bind only when the prompt can actually leave. A failed upload has no prompt outcome.
+    fun modeForDispatch(choice: PromptMode?): PromptMode? {
+        val previous = dispatched
+        if (choice != null && previous != null && choice != previous) return null
+        return (previous ?: choice ?: PromptMode.QUEUE).also { dispatched = it }
+    }
 
     // Manual retries of the same submission keep its request ID and already staged receipts.
     // Never retain the actual draft bytes in a previous session's retry state.
