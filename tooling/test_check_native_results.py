@@ -9,6 +9,18 @@ import check_native_results as results
 
 
 class NativeResultsTest(TestCase):
+    def test_device_jobs_require_all_reports_once(self):
+        smoke = results.suite_modules("device", "smoke")
+        compose = results.suite_modules("device", "compose")
+        self.assertEqual(set(smoke), {"smoke"})
+        self.assertIn("feature-chat", compose)
+        self.assertTrue(smoke.keys().isdisjoint(compose))
+        self.assertEqual(smoke | compose, results.SUITES["device"][1])
+        with self.assertRaises(SystemExit):
+            results.suite_modules("device", "other")
+        with self.assertRaises(SystemExit):
+            results.suite_modules("unit", "smoke")
+
     def test_plugin_must_pass_in_the_gradle_root(self):
         with TemporaryDirectory() as tmp, patch.object(results, "NATIVE", Path(tmp)):
             directory, modules = results.SUITES["unit"]

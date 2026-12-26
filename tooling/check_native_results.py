@@ -55,8 +55,18 @@ SUITES = {
 }
 
 
-def verify(suite):
-    directory, modules = SUITES[suite]
+def suite_modules(suite, group=None):
+    modules = SUITES[suite][1]
+    if group is None:
+        return modules
+    if suite != "device" or group not in ("smoke", "compose"):
+        sys.exit("Unknown test group")
+    return {name: cases for name, cases in modules.items() if (name == "smoke") == (group == "smoke")}
+
+
+def verify(suite, group=None):
+    directory = SUITES[suite][0]
+    modules = suite_modules(suite, group)
     missing = []
     for module, required in modules.items():
         reports = NATIVE / module / "build" / directory
@@ -71,4 +81,4 @@ def verify(suite):
 
 
 if __name__ == "__main__":
-    verify(sys.argv[1])
+    verify(*sys.argv[1:])
