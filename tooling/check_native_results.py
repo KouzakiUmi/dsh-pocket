@@ -19,7 +19,7 @@ SUITES = {
             "SessionInteractionTest", "SessionCommandsTest", "HostOutcomeTest", "SessionDirectoryTest", "NativeChatSessionTest", "LocalEngineLoginTest", "AgentOperationsTest", "AgentSocketChannelTest", "WorkspaceFeedTest",
         ),
         "core-platform": (
-            "L10nRulesTest", "GeneratedL10nTest", "FlutterPrefsCodecTest", "MemorySecretStoreTest", "ChatViewPrefsTest",
+            "ApkInstallerFailureTest", "L10nRulesTest", "GeneratedL10nTest", "FlutterPrefsCodecTest", "MemorySecretStoreTest", "ChatViewPrefsTest",
             "BackgroundWorkPolicyTest", "NetworkAccessRunTest", "ChatNotificationPolicyTest", "NativeShareRulesTest",
         ),
         "core-design": ("ThemePackParserTest", "PaletteAndFontsTest"),
