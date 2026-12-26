@@ -149,5 +149,6 @@ internal fun AgentController.actions(loadImage: AgentImageReader? = null, onBack
     onStop = this::stop,
     onRespond = this::respond,
     onAnswer = this::answerQuestion,
+    onComposerAnswer = this::answerFromComposer,
     onDismissNotice = this::dismissNotice,
 )

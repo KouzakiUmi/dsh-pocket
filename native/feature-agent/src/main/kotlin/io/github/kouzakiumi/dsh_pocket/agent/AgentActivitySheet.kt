@@ -62,32 +62,39 @@ internal fun AgentActivityBar(
     loadImage: AgentImageReader?,
 ) {
     if (chat.connection != AgentConnection.Connected) return
+    AgentActivityButtons(chat, strings) { actions.open(chat, it) }
+    val panel = chat.activity.panel ?: return
+    key(chat.activity.visit) { ActivitySheet(chat, panel, strings, actions, loadImage) }
+}
+
+@Composable
+internal fun AgentActivityButtons(chat: AgentChat, strings: L10n, onOpen: (AgentPanel) -> Unit) {
     val log = chat.timeline
     val usage = log.usage
     val caps = chat.capabilities
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
         if (log.queue.isNotEmpty()) {
             val dropped = log.queue.any { it.dropped && it.ref !in chat.activity.resent }
-            TextButton({ actions.open(chat, AgentPanel.Queue) }, Modifier.testTag(AgentActivityTags.Queue)) {
+            TextButton({ onOpen(AgentPanel.Queue) }, Modifier.testTag(AgentActivityTags.Queue)) {
                 val label = if (dropped) strings.agentControlQueuedDropped else strings.agentQueued
                 Text("$label · ${log.queue.size}", color = if (dropped) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
             }
         }
         if (log.tasks.isNotEmpty() || caps.tasks) {
             val running = log.tasks.count { it.live }
-            TextButton({ actions.open(chat, AgentPanel.Tasks) }, Modifier.testTag(AgentActivityTags.Tasks)) {
+            TextButton({ onOpen(AgentPanel.Tasks) }, Modifier.testTag(AgentActivityTags.Tasks)) {
                 Text(if (running > 0) strings.agentControlTasksRunning(running.toLong()) else strings.agentControlTasks)
             }
         }
         if (log.lanes.isNotEmpty() || caps.subagents || caps.subagentHistory) {
-            TextButton({ actions.open(chat, AgentPanel.Lanes) }, Modifier.testTag(AgentActivityTags.Lanes)) {
+            TextButton({ onOpen(AgentPanel.Lanes) }, Modifier.testTag(AgentActivityTags.Lanes)) {
                 Text(if (log.lanes.isEmpty()) strings.agentCmdAgents else strings.botsSubagentCount(log.lanes.size.toLong()))
             }
         }
         if (caps.context || caps.compact || usage.used != null || usage.cost != null || usage.limits.isNotEmpty() ||
             usage.last != null || usage.compacting
         ) {
-            TextButton({ actions.open(chat, AgentPanel.Usage) }, Modifier.testTag(AgentActivityTags.Usage)) {
+            TextButton({ onOpen(AgentPanel.Usage) }, Modifier.testTag(AgentActivityTags.Usage)) {
                 val limit = usage.limits.maxByOrNull { it.utilization }
                 val percent = agentContextFraction(usage.used, usage.max)
                 when {
@@ -102,8 +109,6 @@ internal fun AgentActivityBar(
             }
         }
     }
-    val panel = chat.activity.panel ?: return
-    key(chat.activity.visit) { ActivitySheet(chat, panel, strings, actions, loadImage) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

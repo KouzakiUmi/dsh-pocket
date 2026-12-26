@@ -90,6 +90,8 @@ data class AgentChat(
     val activity: AgentActivityState = AgentActivityState(),
     /** Unlike [id], this visit key is unique even across Host controller replacements. */
     val draftKey: String = UUID.randomUUID().toString(),
+    val cwd: String = "",
+    val channelName: String? = null,
 ) {
     /** Claude and Codex can be told something mid-turn; an ACP agent runs one prompt at a time. */
     internal val steers: Boolean get() = !backendId.startsWith("acp:")
@@ -160,6 +162,8 @@ class AgentController(
     /** Pushes that arrive while an attachment is on its way; the key may not be known yet. */
     private var buffered: MutableList<AgentPush>? = null
     private var reattach: Job? = null
+    /** Only a failed opening can be explicitly retried. A dropped submit must never be replayed. */
+    private var retryOpen: (() -> Unit)? = null
     private var listRead = 0
     private var historyRead = 0
 
@@ -230,7 +234,7 @@ class AgentController(
     }
 
     fun resume(session: AgentSessionSummary, backendId: String) {
-        openChat(AgentChat(backendId, sessionId = session.id, title = session.title)) {
+        openChat(AgentChat(backendId, sessionId = session.id, title = session.title, cwd = session.cwd)) {
             operations.resume(backendId, session.id, cwd = session.cwd.ifEmpty { null }, lang = lang)
         }
     }
@@ -240,6 +244,7 @@ class AgentController(
             AgentChat(
                 session.backendId, sessionId = session.sessionId, key = session.key, title = session.title,
                 instanceId = session.instanceId,
+                cwd = session.cwd, channelName = session.activeChannel?.text("name"),
             ),
             expected = session,
         ) {
@@ -251,6 +256,7 @@ class AgentController(
         val key = mutable.value.chat?.key
         generation++
         configRequest = null
+        retryOpen = null
         buffered = null
         reattach?.cancel()
         timeline.reset()
@@ -263,6 +269,12 @@ class AgentController(
     /** Tries to read the open session again after it was lost. */
     fun reconnect() {
         val chat = mutable.value.chat ?: return
+        if (chat.connection == AgentConnection.Opening) return
+        // The first open/resume may have failed before there was a live key to watch.
+        if (chat.connection == AgentConnection.Disconnected) retryOpen?.let { retry ->
+            retry()
+            return
+        }
         val owner = generation
         reattach?.cancel()
         updateChat(owner) { it.copy(connection = AgentConnection.Reconnecting) }
@@ -376,6 +388,15 @@ class AgentController(
     fun answerQuestion(requestId: String, answers: List<AgentQuestionAnswer>?) {
         answer(requestId, { chat -> chat.timeline.questions.any { it.requestId == requestId } }) { key, _ ->
             operations.answerQuestion(key, requestId, answers)
+        }
+    }
+
+    /** A stale send tap must not answer another prompt or become a new chat message. */
+    internal fun answerFromComposer(question: AgentQuestionRequest, text: String, onAccepted: () -> Unit) {
+        if (text.isBlank()) return
+        answer(question.requestId, { it.timeline.composerQuestion === question }) { key, owner ->
+            operations.answerQuestion(key, question.requestId, listOf(AgentQuestionAnswer(emptyList(), text.trim())))
+            if (owner == generation) onAccepted()
         }
     }
 
@@ -518,6 +539,7 @@ class AgentController(
     private fun openChat(chat: AgentChat, expected: AgentLiveSession? = null, request: suspend () -> AgentAttachment) {
         val previous = mutable.value.chat?.key
         val owner = ++generation
+        retryOpen = null
         configRequest = null
         reattach?.cancel()
         timeline.reset()
@@ -542,6 +564,7 @@ class AgentController(
             } catch (error: Exception) {
                 if (owner != generation) return@launch
                 buffered = null
+                retryOpen = { openChat(chat, expected, request) }
                 updateChat(owner) { it.copy(connection = AgentConnection.Disconnected) }
                 notice(AgentNotice.Failed(error.message.orEmpty()))
             }
@@ -585,6 +608,8 @@ class AgentController(
                 sessionId = session.sessionId.ifEmpty { it.sessionId },
                 key = session.key,
                 instanceId = session.instanceId,
+                cwd = session.cwd.ifBlank { it.cwd },
+                channelName = session.activeChannel?.text("name"),
                 title = snapshot.title ?: session.title ?: it.title,
                 connection = AgentConnection.Connected,
                 capabilities = attachment.capabilities,

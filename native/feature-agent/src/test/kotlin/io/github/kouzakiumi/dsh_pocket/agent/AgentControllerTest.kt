@@ -4,6 +4,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPermissionDecision
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPush
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
@@ -66,6 +67,50 @@ class AgentControllerTest {
         controller.startNew(backend)
     }
 
+    @Test fun sessionMetadataUsesTheAttachedChannelAndFolder() {
+        replies["open"] = {
+            """{"key":"claude/s1","backendId":"claude","sessionId":"s1","cwd":"C:\\Work\\Demo\\",
+                "activeChannel":{"name":"Private"},"capabilities":{},"events":[]}"""
+        }
+        controller.startNew("claude")
+        assertEquals("Demo", chat.folder)
+        assertEquals("Private", chat.channelName)
+        assertEquals("project", chat.copy(cwd = "/home/me/project/").folder)
+        assertNull(chat.copy(cwd = "/").folder)
+        assertEquals("antigravity", agentMarkName("acp:agy", "Agy"))
+        assertNull(agentMarkName("acp:../../other", "Custom"))
+    }
+
+    @Test fun answeringFromTheComposerRequiresTheSameLiveQuestionAndAHostReply() {
+        open()
+        fun ask(text: String) = pushes.tryEmit(events(
+            """{"type":"question.request","request":{"requestId":"q","questions":[{"question":"$text"}]}}""",
+        ))
+        ask("old")
+        val old = checkNotNull(chat.timeline.composerQuestion)
+        ask("current")
+        var accepted = 0
+        controller.answerFromComposer(old, "ignore") { accepted++ }
+        assertEquals(0, ops("question"))
+        val current = checkNotNull(chat.timeline.composerQuestion)
+        replies["question"] = { throw DshTransportException("lost") }
+        controller.answerFromComposer(current, "try") { accepted++ }
+        assertEquals(0, accepted)
+        assertTrue(chat.answering.isEmpty())
+        val receipt = CompletableDeferred<String>()
+        replies["question"] = { receipt.await() }
+        controller.answerFromComposer(current, "  yes  ") { accepted++ }
+        controller.answerFromComposer(current, "duplicate") { accepted++ }
+        assertEquals(2, ops("question"))
+        assertEquals(0, accepted)
+        assertEquals(Json.parseToJsonElement("""{"answers":[{"selected":[],"custom":"yes"}]}"""),
+            sent.last().second["answers"])
+        receipt.complete("{}")
+        assertEquals(1, accepted)
+        assertEquals(0, ops("submit"))
+        assertEquals(0, chat.acceptedCount)
+    }
+
     @Test fun pushesDuringTheAttachFollowTheSnapshot() {
         val reply = CompletableDeferred<String>()
         replies["open"] = { reply.await() }
@@ -122,6 +167,27 @@ class AgentControllerTest {
         runBlocking { kotlinx.coroutines.delay(50) }
         assertEquals(AgentConnection.Disconnected, chat.connection)
         controller.send("nothing")
+        assertEquals(0, ops("submit"))
+    }
+
+    @Test fun retryingAnOpeningWithoutAKeyUsesTheOriginalResumeAndKeepsItsDraft() {
+        replies["open"] = { throw DshTransportException("lost") }
+        controller.resume(AgentSessionSummary("s1", "saved", "/work"), "claude")
+        assertEquals(AgentConnection.Disconnected, chat.connection)
+        assertNull(chat.key)
+        val draft = chat.draftKey
+        val receipt = CompletableDeferred<String>()
+        replies["open"] = { receipt.await() }
+        controller.reconnect()
+        controller.reconnect()
+        assertEquals(AgentConnection.Opening, chat.connection)
+        assertTrue(chat.awaitingHistory)
+        receipt.complete(attachment())
+        assertEquals(AgentConnection.Connected, chat.connection)
+        assertEquals(draft, chat.draftKey)
+        val opens = sent.filter { it.first == "open" }
+        assertEquals(2, opens.size)
+        assertEquals(opens[0].second, opens[1].second)
         assertEquals(0, ops("submit"))
     }
 

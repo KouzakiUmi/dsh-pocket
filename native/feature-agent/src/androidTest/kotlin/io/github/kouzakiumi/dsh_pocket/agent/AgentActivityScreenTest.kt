@@ -82,6 +82,7 @@ class AgentActivityScreenTest {
     private val strings = L10n.of(L10nLocale.Zh)
     private val task = """{"type":"task.start","taskId":"t","description":"watch"}"""
     private val lane = """{"type":"subagent.start","agentId":"a","parentCallId":"call","description":"investigate"}"""
+    private val question = """{"type":"question.request","request":{"requestId":"q","questions":[{"question":"Which?"}]}}"""
 
     @After fun close() = host.close()
 
@@ -106,6 +107,32 @@ class AgentActivityScreenTest {
         hasText(strings.commonStop) and hasAnyAncestor(hasTestTag(AgentActivityTags.Confirm)),
     )
     private fun calls(op: String) = compose.runOnIdle { host.requests.filter { it.first == op }.map { it.second } }
+
+    @Test fun aPlainAnswerStaysEditableUntilTheHostAcceptsIt() {
+        val receipt = CompletableDeferred<String>()
+        host.replies["question"] = { receipt.await() }
+        show(question, "")
+        compose.onNodeWithText(strings.chatAnswerHint).assertExists()
+        node(ChatComposerTags.Field).performTextInput("option")
+        click(ChatComposerTags.Primary)
+        assertEquals("q", calls("question").single().text("requestId"))
+        assertEquals(0, calls("submit").size)
+        compose.onNodeWithText("option").assertExists()
+        compose.runOnIdle { receipt.complete("{}") }
+        compose.onNodeWithText("option").assertDoesNotExist()
+    }
+
+    @Test fun quotingAReplyWhileAQuestionWaitsSendsAMessageInsteadOfAnswering() {
+        host.replies["submit"] = { """{"accepted":true}""" }
+        show("""{"type":"assistant.message","attemptId":"x","blocks":[{"type":"text","text":"passage"}]},$question""", "")
+        click("chat_item-a:x-more")
+        click("chat_item-a:x-quote")
+        node(ChatComposerTags.Field).performTextInput("clarify")
+        click(ChatComposerTags.Primary)
+        assertEquals("> passage\n\nclarify", calls("submit").single().getValue("input").jsonObject.text("text"))
+        assertEquals(0, calls("question").size)
+        node(ChatComposerTags.Quote).assertDoesNotExist()
+    }
 
     @Test fun aHiveHandoffUsesTheActualRouteAndAnEqualCarrierReplacementDoesNotReopenTheSameKey() {
         val first = MemberCarrier("same host")

@@ -43,6 +43,8 @@ data class AgentQuestionRequest(
     val secret: Boolean,
     val link: String?,
     val allowsFreeText: Boolean,
+    /** Authentication and plan review have their own controls, even with a single prompt. */
+    val dedicated: Boolean = false,
 )
 
 /** An immutable view of one session's log. */
@@ -56,7 +58,13 @@ data class AgentTimelineSnapshot(
     val lanes: List<AgentLane> = emptyList(),
     val usage: AgentUsage = AgentUsage(),
     val queue: List<AgentQueued> = emptyList(),
-)
+) {
+    val composerQuestion: AgentQuestionRequest?
+        get() = questions.singleOrNull()?.takeIf {
+            permissions.isEmpty() && it.questions.size == 1 && it.allowsFreeText &&
+                !it.dedicated && !it.secret && it.link == null
+        }
+}
 
 private const val TOOL_OUTPUT_TAIL = 4096
 
@@ -356,6 +364,8 @@ class AgentTimeline(private val lane: Boolean = false) {
             secret = first.flag("secret") == true,
             link = first.text("link"),
             allowsFreeText = first.flag("hideCustomInput") != true,
+            dedicated = first.text("purpose") == "auth" ||
+                (first["intent"] as? JsonObject)?.text("kind") == "plan-review",
         )
     }
 }
