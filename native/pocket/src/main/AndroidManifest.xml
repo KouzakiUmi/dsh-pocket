@@ -43,10 +43,6 @@
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/LaunchTheme">
             <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-            <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
@@ -84,6 +80,79 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+        <!-- 桌面图标 (icons/LauncherIcons.kt): one launcher entry per icon, all opening MainActivity;
+             exactly one is enabled. Each carries the long-press shortcuts (新对话, 语音输入;
+             recent conversations are moved over by ShellShortcuts).
+             LauncherMist is every install's entry; the others start disabled, and switching one
+             off puts it back to that default rather than disabling it, which would close a task
+             opened through it. LauncherMistAlt is 雾蓝 again once LauncherMist has been switched
+             off. Keep names: a launcher's home-screen icon points at one of them. -->
+        <activity-alias
+            android:name=".LauncherMist"
+            android:targetActivity=".MainActivity"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher_round">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/pocket_shortcuts" />
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherMistAlt"
+            android:targetActivity=".MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher_round">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/pocket_shortcuts" />
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherNight"
+            android:targetActivity=".MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_night"
+            android:roundIcon="@mipmap/ic_launcher_night_round">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/pocket_shortcuts" />
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherFrost"
+            android:targetActivity=".MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_frost"
+            android:roundIcon="@mipmap/ic_launcher_frost_round">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/pocket_shortcuts" />
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherInk"
+            android:targetActivity=".MainActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_ink"
+            android:roundIcon="@mipmap/ic_launcher_ink_round">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/pocket_shortcuts" />
+        </activity-alias>
+
         <activity
             android:name="io.github.kouzakiumi.dsh_pocket.shell.ShellShortcutActivity"
             android:exported="false"
@@ -91,8 +160,14 @@
             android:noHistory="true"
             android:taskAffinity=""
             android:theme="@android:style/Theme.NoDisplay" />
+        <!-- Keep the exact component that old immutable shortcuts and pinned pictures name.
+             The launcher starts the published intent as its owner. No public action filter. -->
+        <activity-alias
+            android:name=".shortcuts.EntryActivity"
+            android:targetActivity="io.github.kouzakiumi.dsh_pocket.shell.ShellShortcutActivity"
+            android:exported="false" />
         <service
-            android:name="io.github.kouzakiumi.dsh_pocket.shell.ShellShortcutTileService"
+            android:name=".tile.NewChatTileService"
             android:exported="true"
             android:icon="@drawable/ic_shell_shortcut_tile"
             android:label="@string/shell_tile_new_chat"

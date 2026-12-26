@@ -8,6 +8,9 @@ import java.util.Base64
 import java.util.UUID
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 internal sealed interface ShellShortcut {
     data object NewChat : ShellShortcut
@@ -39,6 +42,24 @@ internal object ShellShortcutPolicy {
             value == value.trim() && value.none { it.isISOControl() }
         if (host == null || sessionId == null || !valid(host) || !valid(sessionId)) return null
         return ShellShortcut.Recent(host, sessionId)
+    }
+
+    /** Older chat shortcuts stored HostRef.encode() JSON. A missing host never implies local. */
+    fun legacyRecent(encoded: String?, sessionId: String?): ShellShortcut.Recent? {
+        if (encoded == null || encoded.length > 4096) return null
+        val row = runCatching { Json.parseToJsonElement(encoded) }.getOrNull() as? JsonObject ?: return null
+        if (row.keys.any { it != "kind" && it != "id" && it != "name" }) return null
+        fun text(key: String) = (row[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        val kind = text("kind") ?: return null
+        val id = text("id") ?: return null
+        if (id.isBlank() || id != id.trim() || id.any { it in "/\\?#@=" }) return null
+        when (kind) {
+            "local" -> if (id != "local") return null
+            "computer" -> if (id == "this") return null
+            "ssh", "relay" -> Unit
+            else -> return null
+        }
+        return validatedRecent("$kind:$id", sessionId)
     }
 
     // The delimiter cannot occur in a validated key. Retitles keep the same pinned shortcut,
@@ -110,6 +131,9 @@ internal class ShellShortcutUpdates {
         val version = if (request.defaultsOnly) latest else latestFull
         return if (request.version == version) strings else null
     }
+
+    /** Alias migration is a serialized write, not a new snapshot or logout. */
+    suspend fun <T> changeLauncher(change: () -> T): T = writes.withLock { change() }
 
     suspend fun applyIfCurrent(request: Request, write: (L10n) -> Boolean): Boolean = writes.withLock {
         val labels = current(request) ?: return@withLock false

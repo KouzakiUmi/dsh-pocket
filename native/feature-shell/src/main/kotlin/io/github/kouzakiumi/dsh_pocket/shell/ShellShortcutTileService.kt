@@ -19,7 +19,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Quick Settings action. Unlock first, then use the same private route as the launcher. */
-class ShellShortcutTileService : TileService() {
+open class ShellShortcutTileService : TileService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var listening: Job? = null
 

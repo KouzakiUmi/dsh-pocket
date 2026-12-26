@@ -16,6 +16,28 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
+private const val LegacyEntry = "io.github.kouzakiumi.dsh_pocket.shortcuts.EntryActivity"
+private const val LegacyAction = "io.github.kouzakiumi.dsh_pocket.action."
+private val updates = ShellShortcutUpdates()
+
+/** Move mutable shortcuts without changing their private intents, names or pinned picture artwork. */
+suspend fun <T> withLauncherChange(context: Context, change: ((ComponentName) -> Boolean) -> T): T =
+    withContext(Dispatchers.IO) {
+        val app = context.applicationContext
+        check(app is StandaloneChatHost && app.launcherIcons != null)
+        updates.changeLauncher {
+            change { target ->
+                require(target.packageName == app.packageName)
+                val manager = checkNotNull(app.getSystemService(ShortcutManager::class.java))
+                val moved = (manager.dynamicShortcuts + manager.pinnedShortcuts).distinctBy { it.id }
+                    .filter { it.isEnabled && !it.isImmutable && it.activity != target }
+                    .filter { it.id.startsWith("shell:") || it.id.startsWith("chat:") || it.id.startsWith("picture:") }
+                    .map { ShortcutInfo.Builder(app, it.id).setActivity(target).build() }
+                moved.isEmpty() || manager.updateShortcuts(moved)
+            }
+        }
+    }
+
 internal object ShellShortcuts {
     private const val Prefix = "io.github.kouzakiumi.dsh_pocket.shell.shortcut."
     private const val NewChat = Prefix + "NEW_CHAT"
@@ -27,7 +49,6 @@ internal object ShellShortcuts {
     private const val Ticket = Prefix + "TICKET"
 
     private val tickets = ShellShortcutTickets(SystemClock::elapsedRealtime)
-    private val updates = ShellShortcutUpdates()
 
     /** On cold start or before login, refresh the actions without replacing any recent conversations. */
     suspend fun prepare(context: Context, strings: L10n): Boolean = update(context, strings, null)
@@ -44,12 +65,20 @@ internal object ShellShortcuts {
         return withContext(Dispatchers.IO) {
             try {
                 val manager = app.getSystemService(ShortcutManager::class.java) ?: return@withContext false
-                val launcher = ComponentName(app, app.nativeLauncher())
-                val room = manager.maxShortcutCountPerActivity - manager.manifestShortcuts.count { it.activity == launcher }
-                if (room <= 0) return@withContext false
                 currentCoroutineContext().ensureActive()
                 updates.applyIfCurrent(request) { labels ->
-                    val shortcuts = ShellShortcutPolicy.specs(labels, items, room).mapIndexed { rank, spec ->
+                    // Resolve the current alias under the same lock as package component changes.
+                    val icons = app.launcherIcons
+                    val launcher = icons?.entry() ?: ComponentName(app, app.nativeLauncher())
+                    val fixed = if (icons == null) 0 else 2 // new_chat and voice_input in pocket_shortcuts.xml
+                    if (fixed != 0 && request.defaultsOnly) {
+                        manager.removeDynamicShortcuts(listOf("shell:new", "shell:voice"))
+                        return@applyIfCurrent true
+                    }
+                    val count = manager.manifestShortcuts.count { it.activity == launcher }
+                    val room = (manager.maxShortcutCountPerActivity - maxOf(count, fixed)).coerceAtLeast(0)
+                    val specs = ShellShortcutPolicy.specs(labels, items, room + fixed).drop(fixed)
+                    val shortcuts = specs.mapIndexed { rank, spec ->
                         val icon = when (spec.shortcut) {
                             ShellShortcut.NewChat -> R.drawable.ic_shell_shortcut_new_chat
                             ShellShortcut.Voice -> R.drawable.ic_shell_shortcut_voice
@@ -65,11 +94,16 @@ internal object ShellShortcuts {
                             .build()
                     }
                     if (request.defaultsOnly) return@applyIfCurrent manager.addDynamicShortcuts(shortcuts)
+                    if (shortcuts.isEmpty()) {
+                        manager.removeAllDynamicShortcuts()
+                        return@applyIfCurrent true
+                    }
                     val published = manager.setDynamicShortcuts(shortcuts)
                     if (!published) {
                         // Publishing is rate-limited. Still retire shortcuts from the previous host or sign-in.
                         val stale = manager.dynamicShortcuts.map { it.id }.filter { id ->
-                            id.startsWith(ShellShortcutPolicy.RecentPrefix) && shortcuts.none { it.id == id }
+                            id.startsWith("chat:") ||
+                                (id.startsWith(ShellShortcutPolicy.RecentPrefix) && shortcuts.none { it.id == id })
                         }
                         if (stale.isNotEmpty()) manager.removeDynamicShortcuts(stale)
                     }
@@ -110,11 +144,40 @@ internal object ShellShortcuts {
             }
         }
 
+    /** Only an exact copy still registered by this app may identify a legacy conversation.
+     * Ignore draft IDs and all other requests. ChatHostModel checks live host and membership again. */
+    private fun legacy(context: Context, launch: Intent): ShellShortcut? {
+        if (launch.data != null || launch.clipData != null || launch.selector != null) return null
+        return when (launch.action) {
+            LegacyAction + "NEW_CHAT" -> ShellShortcut.NewChat.takeUnless { launch.extras?.isEmpty == false }
+            LegacyAction + "VOICE_INPUT" -> ShellShortcut.Voice.takeUnless { launch.extras?.isEmpty == false }
+            LegacyAction + "OPEN_CHAT" -> {
+                if (launch.extras?.keySet() != setOf("host", "session_id")) return null
+                val session = launch.getStringExtra("session_id") ?: return null
+                val encoded = launch.getStringExtra("host") ?: return null
+                val route = ShellShortcutPolicy.legacyRecent(encoded, session) ?: return null
+                val manager = context.getSystemService(ShortcutManager::class.java) ?: return null
+                val known = (manager.pinnedShortcuts + manager.dynamicShortcuts).any { shortcut ->
+                    val saved = shortcut.intent ?: return@any false
+                    shortcut.isEnabled && shortcut.id == "chat:$session" &&
+                        saved.component == ComponentName(context.packageName, LegacyEntry) &&
+                        saved.action == launch.action && saved.getStringExtra("session_id") == session &&
+                        saved.getStringExtra("host") == encoded
+                }
+                route.takeIf { known }
+            }
+            else -> null
+        }
+    }
+
     internal fun handoff(context: Context, launch: Intent): Intent? {
-        if (launch.component != ComponentName(context, ShellShortcutActivity::class.java) ||
-            launch.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
+        if (launch.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
+        val alias = launch.component == ComponentName(context.packageName, LegacyEntry)
+        if (!alias && launch.component != ComponentName(context, ShellShortcutActivity::class.java)) return null
+        // Some launches report the resolved private activity instead of its alias.
+        val old = alias || launch.action?.startsWith(LegacyAction) == true
         val shortcut = try {
-            when (launch.action) {
+            if (old) legacy(context, launch) else when (launch.action) {
                 NewChat -> ShellShortcut.NewChat
                 Voice -> ShellShortcut.Voice
                 Recent -> ShellShortcutPolicy.validatedRecent(launch.getStringExtra(Host), launch.getStringExtra(Session))
@@ -122,11 +185,15 @@ internal object ShellShortcuts {
             }
         } catch (_: RuntimeException) {
             null
-        } ?: return null
+        }
+        if (shortcut == null && !old) return null
         return Intent(context, context.nativeLauncher()).apply {
-            action = Handoff
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            putExtra(Ticket, tickets.issue(shortcut))
+            // Old picture shortcuts and unrecognized private requests only open the app.
+            if (shortcut != null) {
+                action = Handoff
+                putExtra(Ticket, tickets.issue(shortcut))
+            }
         }
     }
 }
