@@ -9,6 +9,45 @@ class SessionProgressDockLogicTest {
     private val s = L10n.of(L10nLocale.En)
     private val first = NativeProgressGoal("g", 2, "\n  title   \nmore", "active", 2, 5, null)
 
+    @Test fun phraseSlotsMatchTheOriginalUnsignedArithmeticAndDoNotRepeatAdjacentLines() {
+        assertEquals(4150167992L, mixActivitySlot(1737558400123L, 37L))
+        val lines = (0L..100L).map { i ->
+            rotateActivity(12345L, i) { k ->
+                if (k < 8) listOf("A", "A", "B", "C") else listOf("A", "C", "D")
+            }
+        }
+        assertTrue(lines.zipWithNext().all { it.first != it.second })
+        val words = ActivityPhrases(s)
+        val phase = ActivityCopy(ActivityPhase.Thinking, null, first = false, tools = 0, after = null)
+        val start = 1712314L
+        fun text(age: Long) = words.line(phase, start, start, start + age)
+        assertEquals(text(0), text(3999))
+        assertTrue(text(4000) in words.universalTipPhrases + words.androidTipPhrases)
+        assertTrue(text(32000) in words.tier30)
+        assertTrue(text(60000) in words.tier1)
+        assertTrue(text(300000) in words.tier5)
+        assertEquals(s.activityReminderTenMinutes, text(600000))
+        assertEquals(s.activityReminderTenMinutes, text(607999))
+        assertNotEquals(s.activityReminderTenMinutes, text(608000))
+        assertEquals(s.activityReminderWater, text(1800000))
+        assertEquals(s.activityReminderHours(2), text(7200000))
+    }
+
+    @Test fun narrationTakesPriorityAndStopsAtSentenceOrDisplayWidth() {
+        assertNull(activityNarration("inline ⏵ no"))
+        assertEquals("第二句", activityNarration("⏵ 第一行\n⏵ 第二句。后面\n正文"))
+        assertEquals("x".repeat(78) + "🌊", activityNarration("⏵" + "x".repeat(78) + "🌊🐳"))
+        assertEquals("文".repeat(40), activityNarration("⏵" + "文".repeat(41)))
+        assertEquals("v1.2", activityNarration("⏵ v1.2. Next"))
+        val words = ActivityPhrases(s)
+        val assistant = AssistantChatItem("answer", "⏵ Work", "", streaming = true)
+        val activity = activityCopy(listOf(assistant), ActivityPhase.Writing)
+        assertEquals("Work", words.line(activity, 0, 0, 600000))
+        val test = ToolChatItem("t", "bash", "{\"command\":\"npm test\"}", ToolStatus.FAILED)
+        val after = activityCopy(listOf(test), ActivityPhase.Waiting)
+        assertTrue(words.line(after, 0, 0, 0) in words.testFailPhrases)
+    }
+
     @Test fun todosPreferWorkInProgressAndOnlySayCurrentWhileRunning() {
         val rows = listOf(
             NativeProgressTodo("pending", "pending"), NativeProgressTodo("done", "completed"),

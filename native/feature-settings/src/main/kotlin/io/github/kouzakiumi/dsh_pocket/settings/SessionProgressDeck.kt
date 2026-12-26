@@ -254,7 +254,7 @@ private fun ActivityPill(
             if (stats && step != null) {
                 ActivityClock(step, Modifier.weight(1f).padding(start = 6.dp), s)
             } else {
-                PillText(activity.detail, Modifier.weight(1f).padding(start = 6.dp))
+                ActivityDetail(s, activity, progress, Modifier.weight(1f).padding(start = 6.dp))
             }
         }
         val since = progress.turnStartedAt ?: step
@@ -266,6 +266,30 @@ private fun ActivityPill(
             ProgressLine(todos.fraction)
         }
     }
+}
+
+@Composable
+private fun ActivityDetail(s: L10n, activity: DockActivity, progress: NativeChatProgress, modifier: Modifier) {
+    val copy = activity.copy
+    if (copy == null || copy.narration != null) {
+        PillText(copy?.narration ?: activity.detail, modifier)
+        return
+    }
+    val phrases = remember(s) { ActivityPhrases(s) }
+    val turn = progress.turnStartedAt
+    val step = progress.stepStartedAt
+    val value = key(phrases, copy, turn, step) {
+        val now = remember { System.currentTimeMillis() }
+        produceState(remember { phrases.line(copy, turn, step, now) }) {
+            val start = step ?: turn ?: return@produceState
+            while (true) {
+                val elapsed = (System.currentTimeMillis() - start).coerceAtLeast(0L)
+                delay(ActivityWindow - elapsed % ActivityWindow)
+                value = phrases.line(copy, turn, step, System.currentTimeMillis())
+            }
+        }
+    }
+    PillText(value.value, modifier)
 }
 
 @Composable

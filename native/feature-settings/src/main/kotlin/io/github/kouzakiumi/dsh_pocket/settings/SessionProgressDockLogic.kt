@@ -39,7 +39,7 @@ internal class DockTodos(val rows: List<NativeProgressTodo>, running: Boolean, s
     }
 }
 
-internal data class DockActivity(val title: String, val detail: String = "")
+internal data class DockActivity(val title: String, val detail: String = "", val copy: ActivityCopy? = null)
 
 internal fun dockActivity(
     s: L10n, stopping: Boolean, requests: List<HostEvent>, items: List<ChatItem>, retry: Int?,
@@ -59,6 +59,11 @@ internal fun dockActivity(
             is UserChatItem -> break
             is AssistantChatItem -> if (tool == null && item.streaming) return DockActivity(
                 if (item.text.isNotBlank()) s.activityWriting else s.activityThinkingNow,
+                copy = activityCopy(items, when {
+                    item.text.isNotBlank() -> ActivityPhase.Writing
+                    item.reasoning.isNotBlank() -> ActivityPhase.Thinking
+                    else -> ActivityPhase.Waiting
+                }),
             )
             is ToolChatItem -> when (item.status) {
                 ToolStatus.RUNNING, ToolStatus.STREAMING, ToolStatus.AWAITING_APPROVAL -> {
@@ -88,7 +93,7 @@ internal fun dockActivity(
         return DockActivity(verb, if (running > 1) tool.name + "  " + s.activityRunningItems(running) else tool.name)
     }
     if (retry != null && retry > 0) return DockActivity(s.activityRetrying, s.activityRetryAttempt(retry.toLong()))
-    return DockActivity(s.activityThinkingNow)
+    return DockActivity(s.activityThinkingNow, copy = activityCopy(items, ActivityPhase.Waiting))
 }
 
 internal fun progressClock(elapsedMillis: Long): String {
