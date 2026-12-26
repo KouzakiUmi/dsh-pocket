@@ -38,7 +38,7 @@ internal data class PaneScope(
 )
 
 @Composable
-private fun paneScope(
+internal fun paneScope(
     carrier: DshCarrier, sessionId: String, locale: String, local: Boolean, preferenceHost: String?,
 ): PaneScope {
     val context = LocalContext.current
@@ -49,12 +49,12 @@ private fun paneScope(
 
 internal class VisibleConversationPlugins(val scope: PaneScope, val panes: ConversationPlugins, val live: () -> Boolean)
 
-private data class PanelLoad(val panes: ConversationPlugins? = null, val failed: Boolean = false)
+internal data class PanelLoad(val panes: ConversationPlugins? = null, val failed: Boolean = false)
 
 /** Only the mounted detail tab publishes its preloaded list. It belongs to one login,
  * session and locale, and is retired even when a new carrier compares equal. */
 @Composable
-private fun loadPanes(
+internal fun loadPanes(
     scope: PaneScope, host: PresetHost, web: PluginWebHost, publish: Boolean, retry: Int = 0,
 ): PanelLoad {
     val context = LocalContext.current
@@ -71,12 +71,19 @@ private fun loadPanes(
                 val bundles = gateway.listBundles().filter { it.canOpenInPane() }
                 if (bundles.isEmpty()) ConversationPlugins() else {
                     val hidden = withContext(Dispatchers.IO) {
-                        hiddenConversationPanels(FlutterSharedPrefsStore(context).string("native_plugins.off"), scope.preferenceHost)
+                        val raw = FlutterSharedPrefsStore(context).string("native_plugins.off")
+                        (extensionSurfaces + "panels").associateWith { hiddenConversationPanels(raw, scope.preferenceHost, it) }
                     }
                     host.verify()
-                    val all = web.conversationPlugins(scope.local, scope.locale, bundles, scope.version, host::live)
-                    val panels = all.panels.filterNot { it.pkg in hidden }
-                    if (PluginWebHost.views == null) ConversationPlugins(panels) else all.copy(panels = panels)
+                    val all = web.conversationPlugins(scope.local, scope.locale, bundles, scope.version, true, host::live)
+                    val webAvailable = PluginWebHost.views != null
+                    all.copy(
+                        panels = all.panels.filterNot { it.pkg in hidden.getValue("panels") },
+                        pluginPanels = all.pluginPanels.filterNot { it.pkg in hidden.getValue("panels") },
+                        actions = all.actions.filterNot { it.pkg in hidden.getValue(it.surface) },
+                        sources = if (webAvailable) all.sources else emptyList(),
+                        pages = if (webAvailable) all.pages else emptyList(),
+                    )
                 }
             }
             host.verify()
@@ -97,7 +104,7 @@ private fun loadPanes(
 }
 
 @Composable
-private fun rememberPaneHost(carrier: DshCarrier, current: () -> Boolean): PresetHost {
+internal fun rememberPaneHost(carrier: DshCarrier, current: () -> Boolean): PresetHost {
     val live by rememberUpdatedState(current)
     val host = remember { PresetHost(carrier) { live() } }
     DisposableEffect(host) { onDispose { host.retire() } }
@@ -142,6 +149,7 @@ fun ConversationPluginsPane(
     modifier: Modifier = Modifier,
     preferenceHost: String? = if (local) "local:local" else null,
     detail: Boolean = false,
+    extensions: ConversationExtensions? = LocalConversationExtensions.current,
 ) {
     if (!current()) return
     val scope = paneScope(carrier, sessionId, strings.locale.tag, local, preferenceHost)
@@ -161,11 +169,9 @@ fun ConversationPluginsPane(
             val target = opened
             val views = PluginWebHost.views
             val onWeb: (String?) -> Unit = { if (host.live() && views != null) opened = OpenPane(it) }
-            val body: @Composable (ConversationPanelEntry) -> Unit = { panel ->
-                NativeConversationPanel(panel, strings, host) {
-                    web.conversationView(local, scope.locale, panel, sessionId, scope.version, host::live)
-                }
-            }
+            val shared = extensions?.runtime?.takeIf { it.scope == scope && it.host.live() }
+            val runtime = shared ?: rememberPluginRuntime(host, scope, web, strings, panes)
+            val body: @Composable (ConversationPanelEntry) -> Unit = { panel -> NativeConversationPanel(panel, runtime) }
             when {
                 result.failed -> PluginReadFailure(strings.pluginsListReadFailed, strings) { if (host.live()) retry++ }
                 panes == null -> CircularProgressIndicator(Modifier.align(Alignment.Center))
@@ -284,7 +290,7 @@ private fun PaneChip(id: String, title: String, selected: Boolean, select: (Stri
 }
 
 @Composable
-private fun PluginIcon(size: Int) {
+internal fun PluginIcon(size: Int) {
     val assets = LocalContext.current.assets
     val family = remember(assets) { DshBundledFontLoader.loadBundledFontFamily(assets, FontResolver.FAMILY_DSH_ICONS) }
     Text("\ue0a0", Modifier.clearAndSetSemantics {}, fontSize = size.sp, fontFamily = family)
@@ -333,6 +339,14 @@ private fun ConversationWebLinks(panes: ConversationPlugins, strings: L10n, onWe
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun NativeConversationPanel(panel: ConversationPanelEntry, runtime: PluginRuntime) {
+    val scope = runtime.scope
+    NativeConversationPanel(panel, runtime.strings, runtime.host) {
+        runtime.web.conversationView(scope.local, scope.locale, panel, scope.session, scope.version, runtime.host::live)
     }
 }
 

@@ -1,0 +1,126 @@
+package io.github.kouzakiumi.dsh_pocket.settings
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import kotlinx.coroutines.*
+import kotlinx.serialization.json.JsonObject
+
+val LocalConversationExtensions = staticCompositionLocalOf<ConversationExtensions?> { null }
+
+class ConversationExtensionAction internal constructor(
+    private val spec: PluginActionSpec, private val runtime: PluginRuntime, private val jobs: CoroutineScope,
+) {
+    val key = spec.key
+    val pkg = spec.pkg
+    val source = spec.source
+    val label = spec.label
+    val icon = spec.icon
+    var busy by mutableStateOf(false)
+        private set
+
+    fun invoke(draft: String? = null, message: String? = null, messageId: String? = null, turnId: String? = null) {
+        if (busy || !runtime.host.live() || !jobs.isActive) return
+        busy = true
+        jobs.launch {
+            try {
+                runtime.tap(spec, draft, message, messageId, turnId)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                runtime.notice(runtime.strings.plugslotsFailed(source))
+            } finally { busy = false }
+        }
+    }
+}
+
+class ConversationExtensions internal constructor(
+    internal val runtime: PluginRuntime,
+    panes: ConversationPlugins,
+    private val jobs: CoroutineScope,
+    private val refresh: () -> Unit,
+) {
+    private val actions = panes.actions
+    private fun buttons(surface: String) = actions.filter { it.surface == surface }
+        .map { ConversationExtensionAction(it, runtime, jobs) }
+
+    val composerActions = buttons("composer.actions").take(8)
+    val composerTools = buttons("composer.tools").take(8)
+    val messageActions = buttons("message.actions")
+    val sessionActions = buttons("session.actions")
+    private val strips = actions.filter { it.surface == "composer.strip" }.take(4)
+    private val stripActions = strips.associateWith { ConversationExtensionAction(it, runtime, jobs) }
+
+    @Composable
+    fun Strip(modifier: Modifier = Modifier) {
+        if (strips.isEmpty()) return
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        val labels = remember(this) { mutableStateMapOf<String, String>() }
+        for (strip in strips) {
+            if (strip.live) LaunchedEffect(this, lifecycle, strip.key) {
+                lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    runtime.stream.watch(strip.pkg, strip.id, pluginScope(runtime.scope.session), runtime.host::live,
+                        onData = { data ->
+                            val line = if (data is JsonObject) data.field("text").orEmpty().caption(25) else strip.label
+                            labels[strip.key] = if (line.codePointCount(0, line.length) > 24) line.pluginCut(23) + "…" else line
+                        },
+                        onStale = { ended -> if (ended) labels.remove(strip.key) },
+                        onChanged = refresh)
+                }
+            }
+        }
+        val visible = strips.filter { (labels[it.key] ?: it.label).isNotBlank() }
+        if (visible.isEmpty()) return
+        var index by remember(this) { mutableIntStateOf(0) }
+        LaunchedEffect(this, visible.size, lifecycle) {
+            if (visible.size > 1) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (isActive) { delay(6000); index = (index + 1) % visible.size }
+            }
+        }
+        val strip = visible[index % visible.size]
+        val label = labels[strip.key] ?: strip.label
+        val action = stripActions.getValue(strip)
+        val tap = if (strip.tappable) Modifier.clickable(enabled = !action.busy) { action.invoke() } else Modifier
+        Row(modifier.fillMaxWidth().padding(bottom = 6.dp).height(36.dp).testTag(strip.key)
+            .semantics(mergeDescendants = true) { contentDescription = strip.source + " " + label }
+            .then(tap).padding(start = 8.dp, end = 14.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PluginIcon(20)
+            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+fun rememberConversationExtensions(
+    carrier: DshCarrier, sessionId: String, strings: L10n, current: () -> Boolean,
+    local: Boolean, web: PluginWebHost?, safeMode: Boolean, preferenceHost: String?,
+    onInsert: (String) -> Unit, onCommand: (String) -> Unit, onOpenPage: (String) -> Unit,
+): ConversationExtensions? {
+    if (safeMode || web == null || sessionId.isBlank() || !current()) return null
+    val scope = paneScope(carrier, sessionId, strings.locale.tag, local, preferenceHost)
+    return key(scope, web) {
+        val host = rememberPaneHost(carrier, current)
+        var revision by remember { mutableIntStateOf(0) }
+        val panes = loadPanes(scope, host, web, publish = false, retry = revision).panes
+        val runtime = rememberPluginRuntime(host, scope, web, strings, panes, PluginHandlers(onInsert, onCommand, onOpenPage))
+        val jobs = rememberCoroutineScope()
+        if (panes == null) null else remember(runtime, panes) {
+            ConversationExtensions(runtime, panes, jobs) { if (host.live()) revision++ }
+        }
+    }
+}

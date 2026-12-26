@@ -20,6 +20,8 @@ internal data class ConversationPanelEntry(
     val sessionScoped: Boolean,
     val sessionTab: Boolean,
     val features: Boolean,
+    val sheet: Boolean = false,
+    val live: Boolean = false,
 ) {
     val key = "native|$pkg|$id"
 
@@ -40,6 +42,8 @@ internal data class ConversationPlugins(
     val panels: List<ConversationPanelEntry> = emptyList(),
     val sources: List<PluginBundle> = emptyList(),
     val pages: List<ConversationWebPage> = emptyList(),
+    val actions: List<PluginActionSpec> = emptyList(),
+    val pluginPanels: List<ConversationPanelEntry> = emptyList(),
 ) {
     val web get() = sources.isNotEmpty() || pages.isNotEmpty()
     val choices get() = panels.size + if (web) 1 else 0
@@ -54,11 +58,11 @@ internal data class ConversationPlugins(
     }
 }
 
-internal fun hiddenConversationPanels(raw: String?, host: String?): Set<String> {
+internal fun hiddenConversationPanels(raw: String?, host: String?, surface: String = "panels"): Set<String> {
     if (host == null || raw.isNullOrBlank()) return emptySet()
     val entries = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return emptySet()
     return entries.mapNotNull { (key, value) ->
-        if (key.startsWith("$host|") && value is JsonArray && JsonPrimitive("panels") in value) {
+        if (key.startsWith("$host|") && value is JsonArray && JsonPrimitive(surface) in value) {
             key.removePrefix("$host|")
         } else null
     }.toSet()
@@ -81,7 +85,7 @@ internal fun panelQuery(locale: String, session: String? = null, version: String
 internal fun PluginBundle.canOpenInPane() = enabled && (installed || optional) && error == null &&
     !official && name != "dsh-go-bridge" && !name.startsWith("@deepseek-ai/") && validPluginName(name)
 
-private fun String.caption(max: Int): String {
+internal fun String.caption(max: Int): String {
     val text = replace(Regex("[\\p{Cc}]+"), " ").trim()
     return if (text.codePointCount(0, text.length) <= max) text else text.substring(0, text.offsetByCodePoints(0, max))
 }
@@ -96,6 +100,8 @@ internal fun conversationPluginsFrom(
 ): ConversationPlugins {
     val enabled = bundles.filter { it.canOpenInPane() }.associateBy { it.name }
     val panels = linkedMapOf<String, ConversationPanelEntry>()
+    val pluginPanels = linkedMapOf<String, ConversationPanelEntry>()
+    val actions = mutableListOf<PluginActionSpec>()
     if (native != null) {
         check(native["v"].presetNumber() == 1L && native["plugins"] is JsonArray)
         for (plugin in native.rows("plugins").distinctBy { it.field("pkg") }) {
@@ -103,6 +109,7 @@ internal fun conversationPluginsFrom(
             val bundle = enabled[pkg] ?: continue
             if ((plugin.field("state") ?: "ok") != "ok" || plugin["native"].presetFlag() == false) continue
             val source = (plugin.field("title") ?: bundle.title(locale)).caption(24)
+            actions.addAll(pluginActions(pkg, source, plugin))
             for (panel in plugin.nested("contributes").rows("panels").filter { it["ready"].presetFlag() != false }.take(4)) {
                 val id = panel.field("id")?.takeIf { panelId.matches(it) } ?: continue
                 val placements = when (val raw = panel["placement"]) {
@@ -111,17 +118,19 @@ internal fun conversationPluginsFrom(
                     else -> listOfNotNull(raw.presetString())
                 }
                 val scoped = "session.tab" in placements || "chat.panel" in placements
-                if (!scoped && "features" !in placements) continue
+                if (!scoped && "features" !in placements && "plugin" !in placements) continue
                 val entry = ConversationPanelEntry(pkg, id, (panel.field("title") ?: id).caption(16), source, scoped,
-                    "session.tab" in placements, "features" in placements)
-                panels.putIfAbsent(entry.key, entry)
+                    "session.tab" in placements, "features" in placements, panel.field("presentation") == "sheet",
+                    panel.flag("live"))
+                if (scoped || entry.features) panels.putIfAbsent(entry.key, entry)
+                if ("plugin" in placements) pluginPanels.putIfAbsent(entry.key, entry.copy(sessionScoped = false))
             }
         }
     }
-    val declared = panels.values.toList()
+    val declared = ConversationPlugins(panels.values.toList(), actions = actions, pluginPanels = pluginPanels.values.toList())
     if (inventory == null || inventory.nested("occupancy").flag("stale") ||
         inventory.field("currentRev")?.let { it != inventory.field("bootRev") } == true
-    ) return ConversationPlugins(declared)
+    ) return declared
     check(inventory["v"].presetNumber() == 1L)
     val slots = inventory.nested("slots")
     fun occupants(slot: String) = slots.rows(slot).filter {
@@ -141,7 +150,7 @@ internal fun conversationPluginsFrom(
     val tabs = pages(TAB)
     val views = pages(VIEW)
     val visible = if (tabs.isEmpty()) views + pages(MAIN) else tabs + views
-    return ConversationPlugins(declared, sources, visible)
+    return declared.copy(sources = sources, pages = visible)
 }
 
 internal data class PanelLine(val label: String, val value: String? = null, val unsupported: Boolean = false)

@@ -1,0 +1,59 @@
+package io.github.kouzakiumi.dsh_pocket.settings
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class PluginExtensionsTest {
+    private fun json(raw: String) = Json.parseToJsonElement(raw).jsonObject
+
+    @Test fun declarationsRequireEnabledBundlesAndSurfaceSpecificConsent() {
+        val bundles = listOf(PluginBundle("tools", enabled = true, installed = true))
+        val native = json("""{"v":1,"plugins":[
+            {"pkg":"tools","wants":["message","draft","clipboard","other"],"contributes":{
+                "composer.tools":[{"id":"off","label":"no","ready":false},{"id":"voice","label":"no","requires":["voice"]},
+                    {"id":"one","label":"Long tool label"},{"id":"two","label":"2"},{"id":"three","label":"3"}],
+                "composer.actions":[{"id":"static","label":"A","effect":{"insert":"hello"}}],
+                "message.actions":[{"id":"reply","label":"R"}],
+                "composer.strip":[{"id":"strip","text":"status","panel":"meter","live":true}],
+                "panels":[{"id":"meter","placement":"plugin","presentation":"sheet"}]
+            }},
+            {"pkg":"absent","contributes":{"session.actions":[{"id":"bad","label":"bad"}]}}
+        ]}""")
+        val catalog = conversationPluginsFrom(bundles, null, native, "en")
+        val tools = catalog.actions.filter { it.surface == "composer.tools" }
+        assertEquals(listOf("one", "two"), tools.map { it.id })
+        assertEquals("Long too", tools.first().label)
+        assertEquals(setOf("draft", "clipboard"), tools.first().wants)
+        assertEquals(setOf("message"), catalog.actions.single { it.id == "reply" }.wants)
+        assertTrue(catalog.actions.single { it.id == "static" }.wants.isEmpty())
+        assertTrue(catalog.actions.single { it.live }.tappable)
+        assertFalse(catalog.actions.any { it.pkg == "absent" })
+        assertTrue(catalog.panels.isEmpty())
+        assertTrue(catalog.pluginPanels.single().sheet)
+        assertFalse(catalog.pluginPanels.single().sessionScoped)
+        val hidden = """{"ssh:1|tools":["composer.tools"],"ssh:2|other":["composer.tools"]}"""
+        assertEquals(setOf("tools"), hiddenConversationPanels(hidden, "ssh:1", "composer.tools"))
+        assertTrue(hiddenConversationPanels(hidden, "ssh:1", "message.actions").isEmpty())
+    }
+
+    @Test fun gestureAndDeferredEffectAllowlistsDoNotOverlapDataOnlyChanges() {
+        val insert = json("""{"insert":"hello"}""")
+        assertNull(insert.asPluginEffect(false))
+        assertEquals("hello", insert.asPluginEffect(true, deferred = true)?.text)
+        val patch = json("""{"patch":{"count":2}}""")
+        assertNotNull(patch.asPluginEffect(false))
+        assertNull(patch.asPluginEffect(true, static = true))
+        val command = json("""{"type":"command","name":"/plan","args":"a"}""")
+        assertEquals("/plan a", command.asPluginEffect(true)?.text)
+        assertNull(command.asPluginEffect(true, deferred = true))
+        assertNull(json("""{"command":"  /permission "}""").asPluginEffect(true))
+        assertNull(json("""{"open":"unknown"}""").asPluginEffect(true))
+        assertEquals("meter", json("""{"open":"panel:meter"}""").asPluginEffect(true)?.panel)
+        assertNull(json("""{"link":"https://login@example.com/"}""").asPluginEffect(true))
+        assertNull(json("""{"link":"http://example.com/"}""").asPluginEffect(true))
+        assertEquals("https://example.com/", json("""{"link":"https://example.com/"}""").asPluginEffect(true)?.text)
+        assertNull(json("""{"type":"send","text":"immediate"}""").asPluginEffect(true))
+    }
+}

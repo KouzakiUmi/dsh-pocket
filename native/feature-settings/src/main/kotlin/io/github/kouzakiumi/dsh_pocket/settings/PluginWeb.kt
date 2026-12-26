@@ -172,11 +172,14 @@ class PluginWebHost(
     }
 
     internal suspend fun conversationPlugins(
-        local: Boolean, locale: String, bundles: List<PluginBundle>, version: String? = null, current: () -> Boolean,
+        local: Boolean, locale: String, bundles: List<PluginBundle>, version: String? = null,
+        extensions: Boolean = false, current: () -> Boolean,
     ): ConversationPlugins = withContext(Dispatchers.IO) {
         val reader = Reader(local, current)
         val inventory = reader.inventory ?: reader.document("dsh-go/v1/inventory", optional = true)
-        val native = reader.document("dsh-go/v1/contributions", panelQuery(locale, version = version), optional = true)
+        val query = panelQuery(locale, version = version).toMutableMap()
+        if (extensions) query["surfaces"] = (extensionSurfaces + listOf("panels", "plugin")).joinToString(",")
+        val native = reader.document("dsh-go/v1/contributions", query, optional = true)
         conversationPluginsFrom(bundles, inventory, native, locale)
     }
 
