@@ -85,7 +85,7 @@ abstract final class BackgroundNetPolicy {
   }) => !introduced && strictVendors.contains(vendor) && exempt == false && shown.values.every((n) => n == 0);
 }
 
-typedef _NetworkOwner = ({HostConnection connection, int run, String? sessionId});
+typedef _NetworkOwner = ({HostConnection connection, int run, String sessionId});
 
 // Loading and error states can retain a disposed client's last value. Only
 // the current local connection and an engine running as this app can own a block.
@@ -98,7 +98,9 @@ final _networkOwnerProvider = Provider<_NetworkOwner?>((ref) {
     localRuntimeProvider.select((s) => s.status.phase == RuntimePhase.running ? s.status.networkRunId : null),
   );
   if (run == null || run <= 0) return null;
-  return (connection: connection, run: run, sessionId: ref.watch(currentSessionProvider));
+  final sessionId = ref.watch(currentSessionProvider);
+  if (sessionId == null || sessionId.isEmpty) return null;
+  return (connection: connection, run: run, sessionId: sessionId);
 });
 
 class _BackgroundWindow {
@@ -222,7 +224,7 @@ class BackgroundNetController extends Notifier<BackgroundNetReason?> {
   /// The open conversation's log, if it is on the on-device engine and already loaded.
   bool _transportFailed(_BackgroundWindow window, DateTime until) {
     final sessionId = window.owner.sessionId;
-    if (sessionId == null || !ref.exists(chatProvider(sessionId))) return false;
+    if (!ref.exists(chatProvider(sessionId))) return false;
     final events = ref.read(chatProvider(sessionId).notifier).events;
     return BackgroundNetPolicy.transportFailedIn(events, window.since, until);
   }

@@ -344,6 +344,20 @@ void main() {
       expect(await leaveBlockedAndReturn(c), BackgroundNetReason.blocked);
     });
 
+    test('a new chat and a restarted engine cannot inherit an earlier block', () async {
+      final c = container();
+      final selection = c.read(currentSessionProvider.notifier);
+      selection.select(null);
+      expect(await leaveBlockedAndReturn(c), isNull);
+      selection.select('s1');
+      final pending = await returnWhileChecking(c);
+      (c.read(localRuntimeProvider.notifier) as _Runtime).block(run: 2);
+      pending.complete(false);
+      await settle();
+      expect(c.read(backgroundNetProvider), isNull);
+      expect((await SharedPreferences.getInstance()).getInt('background_net.shown.blocked'), isNull);
+    });
+
     test('a replacement engine or connection invalidates a pending return and an already shown line', () async {
       final c = container();
       final runtime = c.read(localRuntimeProvider.notifier) as _Runtime;
