@@ -1,0 +1,114 @@
+package io.github.kouzakiumi.dsh_pocket.nativeclient
+
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okhttp3.mockwebserver.MockWebServer
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class NativeChatProgressTest {
+    private fun event(seq: Int, type: String, data: String = "{}") =
+        SessionLogEvent.fromJson(JSONObject().put("seq", seq).put("type", type).put("time", 1000L * seq)
+            .put("data", JSONObject(data)))
+
+    private val goal = """{"goal":{"id":"g","revision":2,"objective":"Fix login","phase":"active",
+        "maxGoalRounds":5},"roundsStarted":1}"""
+
+    private fun seed(log: ChatTranscript, values: String, vararg events: SessionLogEvent) {
+        val projections = SessionProjections(4, JSONObject(values))
+        log.apply(SessionSnapshotEvent("s", SessionHeader.fromJson(JSONObject().put("id", "s")), 4,
+            events.toList(), false, projections, null))
+    }
+
+    @Test fun foldHonoursEachSeedAndKeepsFinishedTodosUntilTheNextTurn() {
+        val log = ChatTranscript()
+        seed(log, """{"goal":$goal,"plan":{"pending":true}}""",
+            event(1, "goal/change", """{"operation":"clear"}"""),
+            event(2, "plan/mode", """{"active":true}"""),
+            event(3, "todo/write", """{"todos":[{"content":"done","status":"completed"}]}"""))
+        val start = log.progress
+        assertEquals(2L, start.goal?.revision)
+        assertTrue(start.planPending)
+        assertFalse(start.planActive)
+        assertEquals("done", start.todos.single().content)
+        log.apply(event(5, "plan/mode", """{"active":true}"""))
+        log.apply(event(6, "turn/end"))
+        assertTrue(log.progress.planActive)
+        assertFalse(log.progress.planPending)
+        assertEquals(start.todos, log.progress.todos)
+        log.apply(event(7, "turn/start"))
+        assertTrue(log.progress.todos.isEmpty())
+        assertEquals(7000L, log.progress.turnStartedAt)
+        log.apply(event(8, "step/start"))
+        log.apply(event(9, "llm/retry", """{"retry":2}"""))
+        assertEquals(8000L, log.progress.stepStartedAt)
+        assertEquals(2, log.progress.retry)
+        log.apply(event(10, "turn/end"))
+        assertNull(log.progress.turnStartedAt)
+        assertNull(log.progress.stepStartedAt)
+        assertNull(log.progress.retry)
+        // Null seeds are authoritative even with older events still visible.
+        seed(log, """{"goal":null,"todos":null}""",
+            event(1, "goal/change", goal), event(2, "todo/write", """{"todos":[{"content":"hidden"}]}"""))
+        assertNull(log.progress.goal)
+        assertTrue(log.progress.todos.isEmpty())
+        assertEquals("done", start.todos.single().content)
+    }
+
+    @Test fun scrollbackAndCorrectionsRebuildOnlyFromTheOrderedLogAndRoundsNeverCrossGoals() {
+        val log = ChatTranscript()
+        fun round(id: String, n: Int) = """{"source":{"kind":"goal","goalId":"$id","round":$n}}"""
+        seed(log, "{}", event(4, "user/message", round("g", 3)))
+        assertNull(log.progress.goal)
+        log.prependHistory(HistoryPage(listOf(event(1, "goal/change", goal)), false))
+        val saved = log.progress
+        assertEquals(3L, saved.goal?.rounds)
+        log.apply(event(5, "user/message", round("g", 2)))
+        log.apply(event(6, "user/message", round("other", 4)))
+        log.apply(event(7, "goal/change", """{"goal":{"phase":"blocked"}}"""))
+        assertSame(saved, log.progress)
+        log.apply(event(8, "todo/write", """{"todos":[{"content":"first"}]}"""))
+        assertEquals("first", log.progress.todos.single().content)
+        log.apply(event(8, "todo/write", """{"todos":[{"content":"corrected"}]}"""))
+        assertEquals("corrected", log.progress.todos.single().content)
+        log.apply(event(9, "goal/change", """{"operation":"clear"}"""))
+        assertNull(log.progress.goal)
+        assertEquals("Fix login", saved.goal?.objective)
+    }
+
+    @Test(timeout = 20_000) fun theExistingFollowAndHostEventsDriveOnlyTheLiveMainChat() = runBlocking {
+        MockWebServer().use { server ->
+            val peer = SessionPeer(server)
+            NativeChatSession("s", server.url("/").toString(), "fixture=true") { true }.use { chat ->
+                peer.ready()
+                val follow = peer.follow("s")
+                val host = peer.receivedFrames.first().getString("streamId")
+                peer.item(follow, JSONObject("""{"type":"snapshot","header":{"id":"s"},"cursor":4,
+                    "projections":{"asOfSeq":4,"values":{"goal":$goal}}}"""))
+                val ready = withTimeout(5000) { chat.state.first { it.phase == NativeChatFrame.Phase.READY } }
+                assertEquals("Fix login", ready.progress.goal?.objective)
+                fun edge(id: String) = JSONObject("""{"type":"emit","event":"goal/activation-changed",
+                    "args":[{"sessionId":"$id","goal":{"id":"g","revision":2,"activation":"disarmed"}}]}""")
+                peer.item(host, edge("another"))
+                peer.item(follow, JSONObject("""{"type":"event","event":{"seq":5,"type":"todo/write",
+                    "time":5,"data":{"todos":[{"content":"work","status":"in_progress"}]}}}"""))
+                val working = withTimeout(5000) { chat.state.first { it.progress.todos.isNotEmpty() } }
+                assertNull(working.goalActivation)
+                peer.item(host, edge("s"))
+                val paused = withTimeout(5000) { chat.state.first { it.goalActivation != null } }
+                assertEquals("disarmed", paused.goalActivation?.activation)
+                assertEquals(2L, paused.goalActivation?.revision)
+                assertEquals(1, peer.receivedFrames.count { it.optString("endpoint") == "session/follow" })
+                peer.item(follow, JSONObject("""{"type":"event","event":{"seq":6,"type":"turn/start",
+                    "time":6,"data":{"turn":1}}}"""))
+                val running = withTimeout(5000) { chat.state.first { it.running } }
+                assertNull(running.goalActivation)
+                assertTrue(running.progress.todos.isEmpty())
+                chat.foreground(false)
+                assertNull(chat.state.value.progress.goal)
+            }
+        }
+    }
+}

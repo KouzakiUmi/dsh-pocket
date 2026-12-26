@@ -1,0 +1,118 @@
+package io.github.kouzakiumi.dsh_pocket.nativeclient
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** Only progress fields leave the transport queue. In particular, no raw projection or tool arguments. */
+data class NativeProgressGoal(
+    val id: String,
+    val revision: Long,
+    val objective: String,
+    val phase: String,
+    val rounds: Long,
+    val maxRounds: Long?,
+    val blockedReason: String?,
+)
+
+data class NativeProgressTodo(val content: String, val status: String)
+
+data class NativeChatProgress(
+    val goal: NativeProgressGoal? = null,
+    val todos: List<NativeProgressTodo> = emptyList(),
+    val planActive: Boolean = false,
+    val planPending: Boolean = false,
+    val turnStartedAt: Long? = null,
+    val stepStartedAt: Long? = null,
+    val retry: Int? = null,
+)
+
+/** Each host event is a new edge, even if its value returns to the same state. */
+class NativeGoalActivation internal constructor(
+    val sessionId: String,
+    val id: String?,
+    val revision: Long?,
+    val activation: String?,
+) {
+    internal companion object {
+        fun parse(event: UnknownHostEvent): NativeGoalActivation? {
+            if (event.event != "goal/activation-changed") return null
+            val wire = jsonObject(event.raw)
+            if (jStr(wire, "type") != "emit") return null
+            val payload = jArr(wire, "args")?.optJSONObject(0)
+            val session = jStr(payload, "sessionId")?.takeIf { it.isNotBlank() } ?: return null
+            val goal = jObj(payload, "goal")
+            return NativeGoalActivation(session, jStr(goal, "id"), jLong(goal, "revision"),
+                jStr(goal, "activation")?.takeIf { it == "armed" || it == "disarmed" })
+        }
+    }
+}
+
+/** Seed each key independently. Older hosts omit some projections, so their corresponding
+ * events must be folded even below asOfSeq. Rebuild after scrollback, replacement or resync. */
+internal class NativeProgressFold(private val base: SessionProjections) {
+    private val afterGoal = if (base.has("goal")) base.asOfSeq else -1
+    private val afterTodos = if (base.has("todos")) base.asOfSeq else -1
+    private val plan = jObj(base.values, "plan")
+
+    var value = NativeChatProgress(
+        goal = goal(jObj(base.values, "goal")),
+        todos = todos(jArr(base.values, "todos")),
+        planActive = jBool(plan, "active") == true,
+        planPending = jBool(plan, "pending") == true,
+    )
+        private set
+
+    fun append(event: SessionLogEvent) {
+        val data = event.data
+        val time = event.time.takeIf { it > 0L }
+        when (event.type) {
+            "todo/write" -> if (event.seq > afterTodos) value = value.copy(todos = todos(jArr(data, "todos")))
+            "turn/start" -> value = value.copy(
+                todos = if (event.seq > afterTodos) emptyList() else value.todos,
+                turnStartedAt = time, stepStartedAt = null, retry = null,
+            )
+            "turn/end" -> value = value.copy(turnStartedAt = null, stepStartedAt = null, retry = null)
+            "step/start" -> value = value.copy(stepStartedAt = time, retry = null)
+            "step/end" -> value = value.copy(stepStartedAt = null, retry = null)
+            "llm/retry" -> value = value.copy(retry = jInt(data, "retry"))
+            "assistant/message" -> if (value.retry != null) value = value.copy(retry = null)
+            "goal/change" -> if (event.seq > afterGoal) {
+                val changed = if (jStr(data, "operation") == "clear") null else goal(data) ?: return
+                value = value.copy(goal = changed)
+            }
+            "user/message" -> if (event.seq > afterGoal) {
+                val current = value.goal ?: return
+                val source = jObj(data, "source")
+                val round = jLong(source, "round") ?: return
+                if (jStr(source, "kind") == "goal" && jStr(source, "goalId") == current.id && round > current.rounds) {
+                    value = value.copy(goal = current.copy(rounds = round))
+                }
+            }
+            "plan/mode" -> if (event.seq > base.asOfSeq) value = value.copy(
+                planActive = jBool(data, "active") == true, planPending = jBool(data, "pending") == true,
+            )
+        }
+    }
+
+    private fun goal(projection: JSONObject?): NativeProgressGoal? {
+        val row = jObj(projection, "goal")
+        val phase = jStr(row, "phase") ?: return null
+        if (phase != "active" && phase != "blocked" && phase != "complete" && phase != "paused") return null
+        return NativeProgressGoal(
+            id = jStr(row, "id")?.takeIf { it.isNotBlank() } ?: return null,
+            revision = jLong(row, "revision")?.takeIf { it > 0 } ?: return null,
+            objective = jStr(row, "objective") ?: return null,
+            phase = phase,
+            rounds = jLong(projection, "roundsStarted") ?: 0L,
+            maxRounds = jLong(row, "maxGoalRounds"),
+            blockedReason = jStr(jObj(row, "blockedReason"), "message")?.takeIf { phase == "blocked" && it.isNotBlank() },
+        )
+    }
+
+    private fun todos(rows: JSONArray?): List<NativeProgressTodo> = buildList {
+        if (rows != null) for (i in 0 until rows.length()) {
+            val row = rows.optJSONObject(i)
+            add(NativeProgressTodo(jStr(row, "content").orEmpty(), jStr(row, "status") ?: "pending"))
+        }
+    }
+}

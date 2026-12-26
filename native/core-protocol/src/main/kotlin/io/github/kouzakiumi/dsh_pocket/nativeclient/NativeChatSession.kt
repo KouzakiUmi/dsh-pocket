@@ -27,6 +27,9 @@ class NativeChatFrame internal constructor(
     val cwd: String? = null,
     val presentedFiles: List<String> = emptyList(),
     val artifactLog: SessionArtifactLog? = null,
+    /** Never retained while the main registration is unavailable. */
+    val progress: NativeChatProgress = NativeChatProgress(),
+    val goalActivation: NativeGoalActivation? = null,
 ) {
     enum class Phase { LOADING, READY, RECONNECTING, SIGN_IN_REQUIRED, REFUSED, CHILD, PAUSED, CLOSED }
 
