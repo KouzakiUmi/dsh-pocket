@@ -62,6 +62,9 @@ import io.github.kouzakiumi.dsh_pocket.settings.ScheduleSettings
 import io.github.kouzakiumi.dsh_pocket.settings.McpSettings
 import io.github.kouzakiumi.dsh_pocket.settings.PluginSettings
 import io.github.kouzakiumi.dsh_pocket.settings.marketPluginLinkName
+import io.github.kouzakiumi.dsh_pocket.settings.MediaGeneration
+import io.github.kouzakiumi.dsh_pocket.settings.MediaGenerationSheet
+import io.github.kouzakiumi.dsh_pocket.settings.MediaSettings
 import io.github.kouzakiumi.dsh_pocket.agent.AgentRoute
 import io.github.kouzakiumi.dsh_pocket.hive.HiveRoute
 import io.github.kouzakiumi.dsh_pocket.settings.SessionLibrary
@@ -86,6 +89,8 @@ import kotlinx.coroutines.flow.first
 @Serializable internal object RemoteHostsPage
 @Serializable internal object RoomsRoute
 @Serializable internal object WorkspaceBrowserPage
+// File paths and conversation references stay in memory, outside the saved navigation stack.
+private class ChatFilePreview(val chat: Conversation, val cwd: String?, val path: String)
 @Serializable internal object AgentSettingsPage
 @Serializable internal data class EngineSettingsPage(val section: String? = null)
 @Serializable internal data class HostSettingsPage(val destination: ShellPage)
@@ -96,6 +101,7 @@ import kotlinx.coroutines.flow.first
 @Serializable internal object ScheduleSettingsPage
 @Serializable internal object McpSettingsPage
 @Serializable internal data class PluginSettingsPage(val plugin: String? = null)
+@Serializable internal object MediaSettingsPage
 @Serializable internal object AgentRoutePage
 @Serializable internal object LibraryRoute
 
@@ -271,6 +277,7 @@ private fun HostDestinations(
         profile?.let { AgentAvailability(FlutterSharedPrefsStore(context), it.substringBefore(':'), it.substringAfter(':')) }
     }
     val nav = rememberNavController()
+    var preview by remember(carrier) { mutableStateOf<ChatFilePreview?>(null) }
     val back: () -> Unit = { nav.popBackStack() }
     val active by nav.currentBackStackEntryAsState()
     val delivery = inbox.current?.takeIf { it.routed }
@@ -293,10 +300,17 @@ private fun HostDestinations(
             var routeLeaving by remember { mutableStateOf(false) }
             fun openDestination(route: Any) {
                 if (model.carrier !== carrier || nav.currentDestination?.hasRoute<ChatListRoute>() != true) return
+                val file = route as? ChatFilePreview
+                if (file != null) {
+                    val frame = file.chat.session.state.value
+                    if (model.selection !== file.chat || !model.owns(carrier) || file.cwd != frame.cwd ||
+                        (frame.phase != Phase.READY && frame.phase != Phase.PAUSED)) return
+                }
+                preview = file
                 if (route == AgentRoutePage) model.setMemberChat(carrier, null)
                 routeLeaving = true
                 model.foreground(false, keepSession = false)
-                nav.navigate(route) { launchSingleTop = true }
+                nav.navigate(if (file == null) route else WorkspaceBrowserPage) { launchSingleTop = true }
             }
             val request = inbox.current?.takeIf { it.routed }
             val page = (request?.entry as? ShellEntry.Page)?.page
@@ -363,6 +377,11 @@ private fun HostDestinations(
             PluginSettings(carrier, strings, back, current = { model.owns(carrier) },
                 local = model.managedLocal, web = web, safeMode = model.safeMode,
                 linked = entry.toRoute<PluginSettingsPage>().plugin)
+        }
+        composable<MediaSettingsPage> { entry ->
+            MediaSettings(carrier, strings, back, current = { model.owns(carrier) }, onPlugins = {
+                if (nav.currentBackStackEntry === entry && model.owns(carrier)) nav.navigate(PluginSettingsPage())
+            })
         }
         composable<EngineSettingsPage> { entry ->
             fun show(route: Any) {
@@ -474,8 +493,14 @@ private fun HostDestinations(
         composable<AgentSettingsPage> { AgentSettings(agentHost, strings, back, availability = availability) }
         composable<WorkspaceBrowserPage> {
             val selected = model.selection
-            if (selected != null) WorkspaceBrowser(
+            val file = preview
+            DisposableEffect(file) {
+                onDispose { if (preview === file) preview = null }
+            }
+            if (selected != null && (file == null || (file.chat === selected &&
+                    file.cwd == selected.session.state.value.cwd))) WorkspaceBrowser(
                 carrier, selected.id, strings, back,
+                initialFile = file?.path,
                 sessionFiles = { chatWorkspaceFiles(selected.session.state.value) },
                 renderMarkdown = { text ->
                     ChatMarkdown(text, onLink = chatLinkHandler(model, selected, inbox, strings),
@@ -696,6 +721,7 @@ private fun ChatListContent(
                                 managing = true
                             }
                             ShellPage.Plugins -> navigate(PluginSettingsPage(entry.plugin))
+                            ShellPage.Media -> navigate(MediaSettingsPage)
                             ShellPage.Channels -> navigate(ChannelSettingsPage)
                             ShellPage.Providers -> navigate(ProviderSettingsPage)
                             ShellPage.Schedules -> navigate(ScheduleSettingsPage)
@@ -840,6 +866,7 @@ private fun ChatListContent(
                     }
                 } else {
                     ActiveChat(model, chat, strings, if (shell.sidebarPersistent) null else drawer, inbox,
+                        previewFile = { cwd, path -> navigate(ChatFilePreview(chat, cwd, path)) },
                         create = if (drawerStatus == ChatHomeStatus.Ready) {
                             { if (model.selection === chat) createChat(shell.workspaceId) }
                         } else null,
@@ -1026,7 +1053,8 @@ private fun chatLinkHandler(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
-                       drawer: (() -> Unit)?, inbox: ShellInbox, create: (() -> Unit)?) {
+                       drawer: (() -> Unit)?, inbox: ShellInbox, previewFile: (String?, String) -> Unit,
+                       create: (() -> Unit)?) {
     val frame by key(chat) { chat.session.state.collectAsStateWithLifecycle() }
     val actions = frame.actions
     val requests = if (actions == null) emptyList() else key(actions) {
@@ -1058,8 +1086,20 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         ComposerVoiceState.valueOf(voice.phase.name), voice::start, voice::release, voice::stop, voice::cancel,
     )
     var picking by remember(chat) { mutableStateOf(false) }
+    var chooseMedia by remember(chat, actions) { mutableStateOf(false) }
+    var generation by remember(chat, actions) { mutableStateOf<MediaGeneration?>(null) }
     if (picking) ChatAttachmentSheet(strings, images, includeFiles = true, onDismiss = { picking = false },
+        onGenerate = if (actions != null && host.allowsEndpoint("settings/describe")) ({ chooseMedia = true }) else null,
         current = { picking && model.selection === chat && !chat.busy })
+    if (chooseMedia && actions != null) {
+        fun active() = chooseMedia && model.selection === chat && chat.owns(actions) && !chat.busy
+        MediaGenerationSheet(host, strings, current = ::active, onClose = { chooseMedia = false },
+            onSettings = {
+                if (active()) inbox.offer(ShellEntry.Page(ShellPage.Media))
+                chooseMedia = false
+            },
+            onChoose = { generation = it; chooseMedia = false })
+    }
     var chooseModel by remember(actions) { mutableStateOf(false) }
     var confirmGrant by remember(actions) { mutableStateOf(false) }
     var currentModel by remember(chat, model.modelRevision) { mutableStateOf<String?>(null) }
@@ -1152,7 +1192,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             }
         }
     }
-    val query = slash
+    val query = slash.takeIf { generation == null }
     if (query != null && query.none { it.isWhitespace() }) {
         val matches = (listOf("model", "new") + catalog).distinct().filter { it.startsWith(query, true) }
         if (matches.isNotEmpty()) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -1186,21 +1226,33 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         actions?.let { owner -> chatImageLoader({ chat.owns(owner) }, owner.commands::image) }
     }
     // Keep this callback across streaming frames, but retire it with its registration.
-    val sendPrompt: (ChatDraftSubmission, PromptMode?) -> Unit = remember(chat, actions, images, voice, strings) {
+    val sendPrompt: (ChatDraftSubmission, PromptMode?) -> Unit = remember(chat, actions, images, voice, strings, generation) {
         { draft: ChatDraftSubmission, mode: PromptMode? ->
             if (actions != null && chat.owns(actions) && !images.busy && images.attachments == draft.attachments) {
                 voice.cancel()
                 voice.stopReading()
-                model.send(chat, actions, draft, images.images, images.files, strings, mode) {
+                model.send(chat, actions, draft, images.images, images.files, strings, mode, generation) {
+                    generation = null
                     draft.attachments.forEach { images.remove(it.id) }
                 }
             }
         }
     }
+    val workspaceCwd = frame.cwd
     ChatScreen(state, strings, ChatScreenCallbacks(
         loadImage = imageLoader,
+        workspaceCwd = workspaceCwd,
+        onWorkspaceFile = { path -> previewFile(workspaceCwd, path) },
         voice = dictation,
         queuedPrompts = {
+            generation?.let { selected ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { chooseMedia = true }, enabled = !chat.busy, modifier = Modifier.weight(1f)) {
+                        Text(selected.summary(strings), maxLines = 2)
+                    }
+                    TextButton(onClick = { generation = null }, enabled = !chat.busy) { Text(strings.mediaModeExit) }
+                }
+            }
             if (actions != null && frame.inbox.isNotEmpty()) key(chat, actions) {
                 ChatQueue(model, chat, frame, actions, strings)
             }
@@ -1218,7 +1270,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         onSendOptions = sendPrompt,
         onSend = { draft ->
             val line = draft.text.trim()
-            if (draft.attachments.isEmpty() && draft.quote == null && line.startsWith("/") &&
+            if (generation == null && draft.attachments.isEmpty() && draft.quote == null && line.startsWith("/") &&
                 draft.text != chat.importedText
             ) {
                 if (actions != null && !images.busy && images.attachments.isEmpty()) {

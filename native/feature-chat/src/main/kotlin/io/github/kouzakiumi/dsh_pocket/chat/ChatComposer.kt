@@ -390,6 +390,7 @@ fun ChatAttachmentSheet(
     images: ChatImageInput,
     includeFiles: Boolean,
     onDismiss: () -> Unit,
+    onGenerate: (() -> Unit)? = null,
     current: () -> Boolean,
 ) {
     fun pick(action: () -> Unit) {
@@ -406,6 +407,9 @@ fun ChatAttachmentSheet(
                 Modifier.weight(1f).testTag("chat-take-photo")) { pick(images::takePhoto) }
             if (includeFiles) AttachmentChoice(strings.chatFile, ChatComposerIcons.File,
                 Modifier.weight(1f).testTag("chat-pick-files")) { pick(images::pickFiles) }
+        }
+        if (onGenerate != null) TextButton(onClick = { pick(onGenerate) }, modifier = Modifier.fillMaxWidth()) {
+            Text(strings.mediaInstallTitle)
         }
         TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().testTag("chat-picker-close")) {
             Text(strings.commonCancel)

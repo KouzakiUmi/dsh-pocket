@@ -18,6 +18,7 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.*
 import io.github.kouzakiumi.dsh_pocket.phoneui.PhoneSettingsHost
 import io.github.kouzakiumi.dsh_pocket.core.platform.phone.LocalSkillGateway
 import io.github.kouzakiumi.dsh_pocket.settings.PermissionLocalHost
+import io.github.kouzakiumi.dsh_pocket.settings.MediaGeneration
 import java.io.Closeable
 import java.util.UUID
 import kotlinx.coroutines.*
@@ -766,10 +767,14 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
 
     fun send(chat: Conversation, actions: SessionActions, submission: ChatDraftSubmission,
              images: List<PromptImage>, files: List<ChatFileDraft>, strings: L10n,
-             choice: PromptMode? = null, accepted: () -> Unit) {
+             choice: PromptMode? = null, generation: MediaGeneration? = null, accepted: () -> Unit) {
         if (!current(chat, actions) || chat.busy || images.size + files.size != submission.attachments.size) return
         if (choice != null && (chat.stopping || !chat.session.state.value.running || chat.draft != submission.text)) return
-        val text = withQuote(submission.quote, submission.text)
+        val prompt = withQuote(submission.quote, submission.text)
+        val text = if (generation == null) prompt else {
+            generation.problem(prompt, images.size, strings)?.let { error = it; return }
+            generation.header + "\n" + prompt
+        }
         val ids = submission.attachments.map { it.id }
         if (files.map { it.id }.distinct().size != files.size || files.any { it.id !in ids }) return
         val attempt = chat.retry.forSubmission(text, ids)

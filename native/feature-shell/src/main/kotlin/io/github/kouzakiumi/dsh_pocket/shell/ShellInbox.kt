@@ -23,7 +23,7 @@ import kotlinx.coroutines.launch
 /** Public page links only identify a page. They never carry credentials, chat IDs or actions. */
 @kotlinx.serialization.Serializable
 internal enum class ShellPage(val engineNamespace: String? = null, val phone: PhonePage? = null) {
-    Settings, Appearance, Theme, Engine, Workspaces, Schedules, Plugins, Channels, Providers, Remote, EngineSettings,
+    Settings, Appearance, Theme, Engine, Workspaces, Schedules, Plugins, Media, Channels, Providers, Remote, EngineSettings,
     WebSearch("web"), Subagent("subagent"), AgentLoop("agent-loop"), Shell("shell"),
     Permissions, Presets, Account, Phone(phone = PhonePage.Home), SystemActions(phone = PhonePage.System),
     Rules(phone = PhonePage.Rules), PhoneConfirm(phone = PhonePage.Confirmation),
@@ -59,6 +59,7 @@ internal enum class ShellPage(val engineNamespace: String? = null, val phone: Ph
                 "workspaces" -> Workspaces
                 "schedules" -> Schedules
                 "plugins", "plugin-inventory" -> Plugins
+                "media" -> Media
                 "agent-channels" -> Channels
                 "models" -> Providers
                 "remote" -> Remote

@@ -41,6 +41,7 @@ private fun ShellPage.title(s: L10n): String = when (this) {
     ShellPage.Workspaces -> s.remoteWorkspaceManage
     ShellPage.Schedules -> s.viewScheduleTitle
     ShellPage.Plugins -> s.catalogPlugins
+    ShellPage.Media -> s.mediaSettingsTitle
     ShellPage.Channels -> s.modelChannelsTitle
     ShellPage.Providers -> s.hubSettingsProviders
     ShellPage.Remote -> s.remoteManageHosts
@@ -119,7 +120,7 @@ internal fun DeviceSettingsLinks(strings: L10n, device: DeviceSettingsHost?, sim
     DshSettingsSection(title = strings.catalogEngine) {
         for (page in listOf(ShellPage.Remote, ShellPage.EngineSettings, ShellPage.Account, ShellPage.Providers, ShellPage.Channels,
             ShellPage.Permissions, ShellPage.Personalization, ShellPage.Presets, ShellPage.Phone, ShellPage.SystemActions,
-            ShellPage.Plugins, ShellPage.Schedules, ShellPage.Workspaces)) {
+            ShellPage.Plugins, ShellPage.Media, ShellPage.Schedules, ShellPage.Workspaces)) {
             if ((page.phone != null || page == ShellPage.Account) && device == null) continue
             DshSettingsRow(page.title(strings), Modifier.testTag("settings-${page.name}"), onClick = { navigate(page) })
         }
