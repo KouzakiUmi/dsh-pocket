@@ -45,6 +45,8 @@ class SessionOwner(
      * so an older holder's close cannot cancel the newer holder's follow. */
     private class Registration(val watch: SessionWatch, var id: Int, var quiet: Boolean, var attempt: Int?) {
         val turns = NativeTurnTracker()
+        var activation: NativeGoalActivation? = null
+        var running: Boolean? = null
     }
 
     private var controls: SessionControls? = null
@@ -553,6 +555,16 @@ class SessionOwner(
                 if (live(life, source) && foreground && !paused && connectionEpoch == epoch) {
                     control.host(event, unary, opener) { it in sessions }
                     if (event == null) onInterrupted?.invoke()
+                    if (event is HostReadyEvent) sessions.values.forEach { it.activation = null }
+                    if (event is UnknownHostEvent && onFrame != null) {
+                        NativeGoalActivation.parse(event)?.let { edge ->
+                            val holder = sessions[edge.sessionId]
+                            if (holder != null && !holder.watch.awaitingSnapshot && !holder.watch.terminal) {
+                                holder.activation = edge
+                                publishFrame(edge.sessionId, holder.watch)
+                            }
+                        }
+                    }
                     if (event is SessionStatusEvent && onFrame != null) {
                         val watch = sessions[event.sessionId]?.watch
                         if (watch != null && !watch.awaitingSnapshot && !watch.terminal) {
@@ -591,6 +603,9 @@ class SessionOwner(
             else -> NativeChatFrame.Phase.READY
         }
         val turns = holder.turns.takeIf { phase == NativeChatFrame.Phase.READY }
+        // A turn transition can arm/disarm an active goal even on hosts without an edge.
+        if (holder.running != log.running || turns == null) holder.activation = null
+        holder.running = log.running
         val turnEnd = turns?.advance(log)
         val inbox = if (phase == NativeChatFrame.Phase.READY) log.inbox.filter {
             it.id.isNotBlank() && it.message.role == MessageRole.USER && it.message.source.isHuman
@@ -598,7 +613,9 @@ class SessionOwner(
         emit(NativeChatFrame(session, log.title, log.items, log.running, log.oldestSeq,
             log.hasMoreHistory, actions, phase, turnEnd, turns?.transportRetry, inbox,
             cwd = log.header?.cwd, presentedFiles = log.presentedFiles,
-            artifactLog = if (phase == NativeChatFrame.Phase.READY) log.artifactLog else null))
+            artifactLog = if (phase == NativeChatFrame.Phase.READY) log.artifactLog else null,
+            progress = if (turns != null) log.progress else NativeChatProgress(),
+            goalActivation = holder.activation))
     }
 
     @Synchronized

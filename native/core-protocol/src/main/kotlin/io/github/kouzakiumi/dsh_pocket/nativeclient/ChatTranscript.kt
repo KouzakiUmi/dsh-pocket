@@ -25,6 +25,11 @@ class ChatTranscript(val showSyntheticUserMessages: Boolean = false) {
     private var derivedRunning: Boolean? = null
     private var runningOverride: Boolean? = null
     private var latestTitle: String? = null
+    private var progressFold: NativeProgressFold? = null
+    internal val progress: NativeChatProgress get() = (progressFold ?: NativeProgressFold(projections).also {
+        log.values.forEach(it::append)
+        progressFold = it
+    }).value
 
     var header: SessionHeader? = null
         private set
@@ -275,6 +280,7 @@ class ChatTranscript(val showSyntheticUserMessages: Boolean = false) {
     }
 
     private fun logChanged(appended: SessionLogEvent?) {
+        if (appended == null) progressFold = null else progressFold?.append(appended)
         val affectsItems = appended == null || DurableFold.folds(appended, showSyntheticUserMessages)
         if (appended == null) {
             derivedRunning = null
