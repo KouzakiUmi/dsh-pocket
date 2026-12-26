@@ -36,7 +36,7 @@ SUITES = {
         "feature-settings": ("SessionLibraryTest", "PluginSettingsTest", "McpSettingsTest", "ScheduleSettingsTest", "SkillSettingsTest", "AgentSettingsTest", "ChannelSettingsTest", "WorkspaceBrowserTest"),
         "feature-agent": ("AgentScreenTest",),
         "feature-terminal": ("TerminalScreenTest",),
-        "smoke": ("NativeShellDeviceTest", "NativeChatDeviceTest"),
+        "smoke": ("NativeShellDeviceTest", "NativeChatDeviceTest", "NativeNotificationStartupTest"),
     }),
 }
 

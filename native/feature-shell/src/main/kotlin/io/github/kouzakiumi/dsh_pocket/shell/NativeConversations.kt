@@ -83,7 +83,12 @@ internal fun shouldKeepSessionOnStop(activityStarted: Boolean, routeLeaving: Boo
     !activityStarted && !routeLeaving
 
 @Composable
-internal fun NativeConversations(strings: L10n, onSettings: () -> Unit, model: ChatHostModel = viewModel()) {
+internal fun NativeConversations(
+    strings: L10n,
+    publisher: ShellNotificationPublisher,
+    onSettings: () -> Unit,
+    model: ChatHostModel = viewModel(),
+) {
     val carrier = model.carrier
     val localContext = LocalContext.current
     val context = localContext.applicationContext
@@ -100,9 +105,8 @@ internal fun NativeConversations(strings: L10n, onSettings: () -> Unit, model: C
         }
         return
     }
-    DisposableEffect(model, carrier, strings) {
-        val publisher = ShellNotificationPublisher(context, strings)
-        publisher.clear()
+    DisposableEffect(model, carrier, publisher, strings) {
+        publisher.prepare(strings)
         val subscription = model.attachNotifications(strings, publisher::publish)
         onDispose {
             subscription.close()

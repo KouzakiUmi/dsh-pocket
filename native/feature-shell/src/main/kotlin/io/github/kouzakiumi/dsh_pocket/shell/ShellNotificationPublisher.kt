@@ -139,21 +139,23 @@ internal class ShellNotificationDispatcher(
     }
 }
 
-internal class ShellNotificationPublisher(context: Context, strings: L10n) {
-    private val dispatcher = ShellNotificationDispatcher(AndroidShellNotificationSink(context.applicationContext, strings))
+internal class ShellNotificationPublisher(context: Context) {
+    private val sink = AndroidShellNotificationSink(context.applicationContext)
+    private val dispatcher = ShellNotificationDispatcher(sink)
+
+    fun prepare(strings: L10n) = sink.prepare(strings)
 
     fun publish(effects: List<ShellNotificationEffect>) = dispatcher.publish(effects)
 
     fun clear() = dispatcher.clear()
 }
 
-private class AndroidShellNotificationSink(
-    private val context: Context,
-    private val strings: L10n,
-) : ShellNotificationSink {
+private class AndroidShellNotificationSink(private val context: Context) : ShellNotificationSink {
     private val manager = context.getSystemService(NotificationManager::class.java)
+    private var channelStrings: L10n? = null
 
-    init {
+    fun prepare(strings: L10n) {
+        channelStrings = strings
         // The standalone shell targets SDK 28. On Android 13+ the system prompts when the first
         // channel is created with an Activity in front. Creating it on the first STOP is too late.
         runCatching { manager?.let { ensureChannel(it) } }
@@ -163,6 +165,7 @@ private class AndroidShellNotificationSink(
     private fun ensureChannel(manager: NotificationManager): NotificationChannel? {
         val channelId = ChatNotificationPolicy.CHANNEL_ATTENTION
         manager.getNotificationChannel(channelId)?.let { return it }
+        val strings = channelStrings ?: return null
         val groupId = ShellNotificationPublisherPolicy.CHANNEL_GROUP_ID
         manager.createNotificationChannelGroup(NotificationChannelGroup(groupId, strings.chatChats))
         manager.createNotificationChannel(
@@ -180,8 +183,9 @@ private class AndroidShellNotificationSink(
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return false
         if (!service.areNotificationsEnabled()) return false
+        if (spec.channelId != ChatNotificationPolicy.CHANNEL_ATTENTION) return false
         val channel = ensureChannel(service) ?: return false
-        if (channel.id != spec.channelId || channel.importance == NotificationManager.IMPORTANCE_NONE) return false
+        if (channel.importance == NotificationManager.IMPORTANCE_NONE) return false
         val group = channel.group
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && group != null &&
             service.getNotificationChannelGroup(group)?.isBlocked == true
