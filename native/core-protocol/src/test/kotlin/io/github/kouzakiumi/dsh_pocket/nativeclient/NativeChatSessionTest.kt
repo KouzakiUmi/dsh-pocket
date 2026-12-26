@@ -32,10 +32,19 @@ class NativeChatSessionTest {
                 peer.ready()
                 val follow = peer.follow("s")
                 val text = "界".repeat(66_000)
+                fun queued(id: String) = message(0, id).getJSONObject("event").getJSONObject("data").put("id", id)
+                val file = queued("file")
+                file.getJSONArray("content").put(JSONObject().put("type", "file"))
+                val inbox = JSONObject().put("next-step", JSONArray().put(queued("steer")))
+                    .put("next-turn", JSONArray().put(file)
+                        .put(queued("auto").put("source", JSONObject().put("kind", "goal")))
+                        .put(queued("system").put("role", "system")))
                 peer.item(follow, JSONObject().put("type", "snapshot").put("header", JSONObject().put("id", "s"))
+                    .put("projections", JSONObject().put("values", JSONObject().put("inbox", inbox)))
                     .put("cursor", 2).put("hasMore", true).put("records", JSONArray().put(message(2, text))))
                 val first = withTimeout(5_000) { chat.state.first { it.phase == NativeChatFrame.Phase.READY } }
                 assertEquals(text, (first.items.single() as UserChatItem).text)
+                assertEquals(listOf("steer" to true, "file" to false), first.inbox.map { it.id to it.canEditText })
                 val actions = checkNotNull(first.actions)
                 assertEquals("/api/remote.mux", server.takeRequest(5, TimeUnit.SECONDS)?.path)
                 val page = async(start = CoroutineStart.UNDISPATCHED) { chat.loadEarlier(actions, 2) }
@@ -51,6 +60,7 @@ class NativeChatSessionTest {
                 assertFalse(chat.state.value.hasMore)
                 chat.foreground(false)
                 assertNull(chat.state.value.actions)
+                assertTrue(chat.state.value.inbox.isEmpty())
                 assertTrue(runCatching { actions.commands.cancel() }.exceptionOrNull() is RetiredSessionOperation)
                 assertEquals(2, server.requestCount)
             }

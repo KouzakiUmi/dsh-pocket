@@ -130,6 +130,7 @@ data class ChatScreenCallbacks(
     val voice: ChatComposerVoice? = null,
     val onDismissError: (() -> Unit)? = null,
     val replyActions: (@Composable (AssistantChatItem) -> Unit)? = null,
+    val queuedPrompts: (@Composable () -> Unit)? = null,
 )
 
 /** Stable test tags for Compose UI regressions. */
@@ -434,6 +435,7 @@ fun ChatScreen(
                     }
                 }
 
+                currentCallbacks.queuedPrompts?.invoke()
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
