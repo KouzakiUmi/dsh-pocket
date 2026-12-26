@@ -171,23 +171,30 @@ internal class SessionProgressClient(private val host: PresetHost, private val s
     private suspend fun snapshot(checkRef: Boolean = false): SessionProgress {
         val state = projection()
         val goal = state.goal ?: return state
-        if (goal.phase != "active" || goal.ref == null || !host.allows("goals/get")) return state
+        val activation = activationFor(goal, checkRef) ?: return state
+        return state.copy(goal = goal.copy(activation = activation))
+    }
+
+    /** The live dock already has the durable projection via session/follow. Never re-fetch
+     * it or subscribe to a second stream just to read process-local activation. */
+    suspend fun activationFor(goal: ProgressGoal, checkRef: Boolean = false): String? {
+        if (goal.phase != "active" || goal.ref == null || !host.allows("goals/get")) return null
         // Activation is process-local. Older hosts expose mutations without goals/get.
         val response = try {
             host.request("goals/get", buildJsonObject { put("agentId", sessionId) })
         } catch (failure: DshRemoteException) {
             if (failure.code != "gateway/invocation-unavailable") throw failure
-            return state
+            return null
         } catch (failure: DshHttpException) {
             if (failure.statusCode != 404) throw failure
-            return state
+            return null
         }
         val live = ProgressGoal.parse(response as? JsonObject)
         if (live == null || live.ref != goal.ref || live.objective != goal.objective || live.phase != goal.phase) {
             if (checkRef) presetFail(PresetIssue.Conflict)
-            return state
+            return null
         }
-        return state.copy(goal = goal.copy(activation = live.activation))
+        return live.activation
     }
 
     /** Recheck the displayed revision before writing, then reconcile the acknowledgement with a

@@ -1,0 +1,170 @@
+package io.github.kouzakiumi.dsh_pocket.settings
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.core.design.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.PendingHostRequest
+import io.github.kouzakiumi.dsh_pocket.nativeclient.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private const val DockFoldedKey = "chat_dock_folded"
+
+/** Mounted between pending requests and the composer, only for the live main registration. */
+@Composable
+fun SessionProgressDock(
+    carrier: DshCarrier,
+    frame: NativeChatFrame,
+    strings: L10n,
+    onOpenProgress: () -> Unit,
+    current: () -> Boolean,
+    modifier: Modifier = Modifier,
+    onOpenTrajectory: (() -> Unit)? = null,
+    stopping: Boolean = false,
+    pending: List<PendingHostRequest> = emptyList(),
+) {
+    val actions = frame.actions ?: return
+    if (frame.phase != NativeChatFrame.Phase.READY || actions.sessionId != frame.session || !current()) return
+    val context = LocalContext.current.applicationContext
+    val prefs = remember(context) { FlutterSharedPrefsStore(context) }
+    val changes = remember(prefs) { Channel<Boolean>(Channel.CONFLATED) }
+    var folded by remember(prefs) { mutableStateOf(true) }
+    var touched by remember(prefs) { mutableStateOf(false) }
+    LaunchedEffect(prefs) {
+        val stored = withContext(Dispatchers.IO) { runCatching { prefs.boolean(DockFoldedKey) }.getOrNull() }
+        if (!touched && stored != null) folded = stored
+        for (value in changes) {
+            withContext(Dispatchers.IO) { runCatching { prefs.putBoolean(DockFoldedKey, value) } }
+        }
+    }
+    key(PresetOwnerKey(carrier), frame.session, actions) {
+        val owner by rememberUpdatedState(current)
+        val host = remember { PresetHost(carrier) { owner() } }
+        DisposableEffect(host) { onDispose { host.retire() } }
+        val client = remember { SessionProgressClient(host, frame.session) }
+        val activity = if (frame.running) dockActivity(
+            strings, stopping, pending.filter { it.sessionId == frame.session }.map { it.event },
+            frame.items, frame.progress.retry,
+        ) else null
+        SessionProgressDockContent(
+            strings, frame.session, client, frame.progress, frame.goalActivation, activity,
+            folded, onFold = { value ->
+                touched = true
+                folded = value
+                changes.trySend(value)
+            },
+            onProgress = { if (host.live()) onOpenProgress() },
+            onTrajectory = { if (host.live()) (onOpenTrajectory ?: onOpenProgress)() },
+            modifier = modifier,
+        )
+    }
+}
+
+/** This content has no watch or polling loop. Only the active goal's process-local activation
+ * is read on entry, revision change or a turn boundary. A matching host edge wins a late read. */
+@Composable
+internal fun SessionProgressDockContent(
+    s: L10n,
+    sessionId: String,
+    client: SessionProgressClient,
+    progress: NativeChatProgress,
+    edge: NativeGoalActivation?,
+    activity: DockActivity?,
+    folded: Boolean,
+    onFold: (Boolean) -> Unit,
+    onProgress: () -> Unit,
+    onTrajectory: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scope = rememberCoroutineScope()
+    val running = activity != null
+    val raw = remember(progress.goal) { progress.goal?.toDockGoal() }
+    var result by remember { mutableStateOf<DockGoalResult?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(error) {
+        if (error != null) {
+            delay(5000L)
+            error = null
+        }
+    }
+    val applied = result?.takeIf { it.covers(raw) }
+    LaunchedEffect(result, raw?.ref) {
+        if (result != null && applied == null) result = null
+    }
+    val shown = if (applied != null) applied.after else raw
+    val matching = edge?.takeIf { it.matches(sessionId, shown?.ref) && it !== applied?.edgeAtWrite }
+    var activation by remember(shown?.ref, matching, applied) {
+        mutableStateOf(matching?.activation ?: shown?.activation)
+    }
+    LaunchedEffect(shown?.ref, shown?.phase, running, matching, applied) {
+        if (shown != null && shown.phase == "active" && matching == null) {
+            try {
+                client.activationFor(shown)?.let { activation = it }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                // Activation is optional. The action preflight rechecks it and reports any failure.
+            }
+        }
+    }
+    val goal = shown?.copy(activation = activation)
+    var dialog by remember(goal?.ref, goal?.phase) { mutableStateOf<GoalDialog?>(null) }
+    val latestGoal by rememberUpdatedState(goal)
+    val todos = remember(progress.todos, running, s) {
+        progress.todos.takeIf { it.isNotEmpty() }?.let { DockTodos(it, running, s) }
+    }
+    val cards = buildList {
+        if (progress.planActive || progress.planPending) add(DockCard.Plan)
+        if (todos != null) add(DockCard.Todos)
+        if (goal != null) add(DockCard.Goal)
+        if (running) add(DockCard.Activity)
+    }
+    val typing = LocalConfiguration.current.screenHeightDp < 480 && WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    if (!typing && (cards.isNotEmpty() || error != null)) {
+        Column(modifier.fillMaxWidth().padding(horizontal = DshSpace.floatInset).padding(bottom = 2.dp)) {
+            error?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = DshThemeTokens.colors.danger)
+            }
+            if (cards.isNotEmpty()) ProgressDeck(
+                s, cards, folded, onFold, progress, todos, goal, activity, busy,
+                onGoal = { error = null; dialog = GoalDialog.Actions },
+                onProgress = onProgress, onTrajectory = onTrajectory,
+            )
+        }
+    }
+    if (goal == null || goal.ref == null || dialog == null) return
+    ProgressGoalDialog(s, goal, dialog, !busy && client.writable, { dialog = it }) { action, text ->
+        if (!busy && latestGoal?.ref == goal.ref && goal.allows(action) && client.writable) {
+            busy = true
+            dialog = null
+            error = null
+            scope.launch {
+                try {
+                    val refreshed = client.change(goal, action, text)
+                    result = DockGoalResult(goal.ref, refreshed.goal, edge)
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (failure: Exception) {
+                    error = failure.progressMessage(s, action)
+                } finally {
+                    busy = false
+                }
+            }
+        }
+    }
+}
