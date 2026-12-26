@@ -39,6 +39,35 @@ class WorkspaceFolderPickerTest {
     private fun listing(json: String) = DshRpcResult.Ok(Json.parseToJsonElement(json))
     private fun node(tag: String) = rule.onNodeWithTag(tag)
 
+    @Test fun recentFoldersRequireAnExplicitTapOnAValidCurrentShortcut() {
+        val calls = mutableListOf<String?>()
+        val host = Host { path ->
+            calls.add(path)
+            when (path) {
+                null -> listing("""{"path":"/home","home":"/home"}""")
+                "/mnt/New folder" -> listing("""{"path":"/mnt/New folder","home":"/home"}""")
+                else -> error("Unexpected request $path")
+            }
+        }
+        var recent by mutableStateOf(listOf("/home", "relative", "/bad\npath", "/old", "/old"))
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                WorkspaceFolderPicker(host, en, {}, { error("Unexpected pick") }, {}, recent = recent)
+            }
+        }
+        node("folder-recent-0").assertTextEquals("/old")
+        node("folder-recent-1").assertDoesNotExist()
+        val stale = checkNotNull(node("folder-recent-0").fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        rule.runOnIdle { recent = listOf("/mnt/New folder") }
+        node("folder-recent-0").assertTextEquals("/mnt/New folder")
+        rule.runOnIdle { stale() }
+        rule.runOnIdle { assertEquals(listOf<String?>(null), calls) }
+        node("folder-recent-0").performClick()
+        node("folder-path").assertTextEquals("/mnt/New folder")
+        node("folder-recent-0").assertDoesNotExist()
+        rule.runOnIdle { assertEquals(listOf(null, "/mnt/New folder"), calls) }
+    }
+
     @Test fun navigatesUsingHostPathsAndConfirmsOnlyTheVisibleDirectoryOnce() {
         val calls = mutableListOf<String?>()
         val picks = mutableListOf<String>()

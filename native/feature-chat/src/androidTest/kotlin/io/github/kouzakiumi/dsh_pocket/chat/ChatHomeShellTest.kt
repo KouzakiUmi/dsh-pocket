@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionProjections
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.Workspace
@@ -71,6 +72,8 @@ class ChatHomeShellTest {
         status: ChatHomeStatus = ChatHomeStatus.Ready,
         folders: List<Workspace> = workspaces,
         manage: (() -> Unit)? = null,
+        prefs: WorkspacePrefs = WorkspacePrefs(),
+        onSelect: ((String?) -> Unit)? = null,
     ) {
         DeviceConfigurationOverride(
             DeviceConfigurationOverride.ForcedSize(DpSize(width.dp, 800.dp)),
@@ -85,6 +88,8 @@ class ChatHomeShellTest {
                     onOpenSettings = { events += "settings" },
                     state = state,
                     workspaces = folders,
+                    prefs = prefs,
+                    onWorkspaceSelected = onSelect,
                     onManageWorkspaces = manage,
                     currentSessionId = "a",
                     status = status,
@@ -172,6 +177,34 @@ class ChatHomeShellTest {
         assertEquals(listOf("manage"), recorded())
         row("a").assertIsDisplayed().assertIsSelected()
         compose.runOnIdle { assertNull(state.workspaceId) }
+    }
+
+    @Test fun workspaceMenuReportsOnlyChosenFiltersAndKeepsSessionPinsSeparate() {
+        val folders = workspaces + Workspace("p", "/tmp/p", "Pinned folder", listOf("a"))
+        val prefs = WorkspacePrefs(pinned = listOf("p"), groups = mapOf("w" to "Team", "p" to "Team"))
+        compose.setContent {
+            Shell(folders = folders, prefs = prefs, onSelect = {
+                events += "filter:$it"
+                if (it != "p") state.workspaceId = it
+            })
+        }
+        openDrawer()
+        tag(ChatHomeTags.Workspace).performClick()
+        tag("home-workspace-section-0").assertTextEquals(labels.pinned)
+        tag("home-workspace-section-1").assertTextEquals("Team")
+        tag("home-workspace-w").performClick()
+        row("a").assertDoesNotExist()
+        row("b").assertIsDisplayed()
+        tag(ChatHomeTags.Workspace).performClick()
+        tag("home-workspace-w").assertIsSelected()
+        // A retired owner can refuse a selection without the menu changing the active filter.
+        tag("home-workspace-p").performClick()
+        row("a").assertDoesNotExist()
+        row("b").assertIsDisplayed()
+        tag(ChatHomeTags.Workspace).performClick()
+        tag("home-workspace-all").performClick()
+        row("a").assertIsDisplayed().assertIsSelected()
+        assertEquals(listOf("filter:w", "filter:p", "filter:null"), recorded())
     }
 
     @Test fun wideWindowKeepsTheListAndContentState() {
