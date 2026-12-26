@@ -5,6 +5,7 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.*
 import java.util.UUID
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.serialization.json.*
 
 internal fun JsonObject.textValue(key: String) = (get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content
@@ -88,9 +89,16 @@ internal class BotClient(val carrier: DshCarrier, val current: () -> Boolean) {
         return page
     }
 
-    suspend fun watch(changed: () -> Unit) {
+    fun events() = channelFlow<Pair<String, JsonObject>> {
+        fun event(kind: String, data: JsonObject) {
+            // Never deliver a stream with missing deltas. Reconnect and reload on overflow.
+            if (trySend(kind to data).isFailure) close(DshProtocolException("DS Bot feed backlog"))
+        }
         verify()
-        if (carrier is HttpWsCarrier) return carrier.watchBots(changed)
+        if (carrier is HttpWsCarrier) {
+            carrier.watchBotEvents(::event)
+            return@channelFlow
+        }
         check(carrier.allowsEndpoint("dsBot/feed"))
         val id = UUID.randomUUID().toString()
         val link = carrier.openLink()
@@ -98,7 +106,11 @@ internal class BotClient(val carrier: DshCarrier, val current: () -> Boolean) {
         try {
             link.start({ frame ->
                 if (frame.textValue("streamId") == id) when (frame.textValue("type")) {
-                    "item" -> changed()
+                    "item" -> {
+                        val value = frame["value"] as? JsonObject
+                        val kind = value?.textValue("event")
+                        if (kind != null) event(kind, value["data"] as? JsonObject ?: JsonObject(emptyMap()))
+                    }
                     "end", "error" -> ended.complete(Unit)
                 }
             }, { _, _ -> ended.complete(Unit) })

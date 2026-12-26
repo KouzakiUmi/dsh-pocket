@@ -21,6 +21,8 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
+import io.github.kouzakiumi.dsh_pocket.settings.PluginWebHost
+import io.github.kouzakiumi.dsh_pocket.settings.SessionWeb
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.collect
@@ -41,7 +43,9 @@ private class BotLogin(val carrier: DshCarrier) {
 @NonRestartableComposable
 @Composable
 internal fun BotPage(
-    carrier: DshCarrier, s: L10n, back: () -> Unit, current: () -> Boolean, plugin: () -> Unit,
+    carrier: DshCarrier, s: L10n, back: () -> Unit, current: () -> Boolean,
+    directory: SessionDirectory? = null, web: PluginWebHost? = null, local: Boolean = false,
+    relay: Boolean = false, plugin: () -> Unit,
 ): Unit = key(BotLogin(carrier)) {
     val active by rememberUpdatedState(current)
     var present by remember { mutableStateOf(true) }
@@ -59,14 +63,20 @@ internal fun BotPage(
     var actionError by remember(client) { mutableStateOf<String?>(null) }
     var busy by remember(client) { mutableStateOf(false) }
     var attempt by remember(client) { mutableIntStateOf(0) }
+    var connected by remember(client) { mutableStateOf(false) }
+    var handshake by remember(client) { mutableStateOf(false) }
+    var webOpen by remember(client) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     fun refresh() { updates.trySend(Unit) }
     val target = selected
+    val feed = remember(client, target, info?.textValue("boot")) { target?.let(::BotFeed) }
+    val activeFeed by rememberUpdatedState(feed)
     val data = team
     val readOnly = data?.textValue("readOnly") ?: info?.textValue("readOnly")
-    val writable = data != null && info != null && readOnly == null && !busy && problem == null
+    val writable = data != null && info != null && readOnly == null && !busy && problem == null && handshake
     fun leave() {
-        if (sheet != null) sheet = null
+        if (webOpen) webOpen = false
+        else if (sheet != null) sheet = null
         else if (target != null) { selected = null; actionError = null }
         else back()
     }
@@ -83,6 +93,8 @@ internal fun BotPage(
     }
     LaunchedEffect(client, attempt, locale) {
         problem = null
+        handshake = false
+        connected = false
         try {
             val hello = client.hello()
             if (hello["api"] != JsonPrimitive(1)) {
@@ -91,9 +103,11 @@ internal fun BotPage(
             }
             acceptHello(hello)
             team = client.state(locale)
+            handshake = true
         } catch (c: CancellationException) { throw c } catch (e: Exception) {
             problem = when {
-                e is DshCarrierRefusedException -> s.botsRelayUnavailable
+                e is DshCarrierRefusedException || (e as? DshRemoteException)?.code == "METHOD_NOT_ALLOWED" -> s.botsRelayUnavailable
+                (e as? DshRemoteException)?.code in listOf("bot/not-found", "bot/read-only") -> s.botsUpdateRequired
                 (e as? DshHttpException)?.statusCode == 404 ||
                     (e as? DshRemoteException)?.code == "gateway/invocation-unavailable" -> s.botsInstallDescription
                 else -> s.botsTeamLoadFailed
@@ -104,8 +118,37 @@ internal fun BotPage(
             var retry = 1000L
             while (isActive && active()) {
                 try {
-                    client.watch { refresh() }
-                } catch (c: CancellationException) { throw c } catch (_: Exception) { /* re-read after feed loss */ }
+                    client.events().collect { (kind, payload) ->
+                        if (!client.current()) throw CancellationException()
+                        if (kind == "hello") {
+                            val boot = payload.textValue("boot")
+                            val previous = info?.textValue("boot")
+                            if (!boot.isNullOrEmpty() && !previous.isNullOrEmpty() && boot != previous) {
+                                handshake = false
+                                selected = null
+                                sheet = null
+                                team = null
+                                drafts.clear()
+                                attempt++
+                                throw CancellationException()
+                            }
+                            retry = 1000L
+                            connected = true
+                        }
+                        activeFeed?.takeIf { it.address === selected }?.event(kind, payload)
+                        if (kind != "stream") refresh()
+                    }
+                } catch (c: CancellationException) { throw c } catch (error: Exception) {
+                    if ((error as? DshHttpException)?.statusCode == 404 ||
+                        (error as? DshRemoteException)?.code == "gateway/invocation-unavailable") {
+                        handshake = false
+                        problem = s.botsUpdateRequired
+                        return@launch
+                    }
+                } finally {
+                    connected = false
+                    activeFeed?.resetStream()
+                }
                 delay(retry)
                 retry = minOf(retry * 2, 15000L)
                 refresh()
@@ -113,6 +156,7 @@ internal fun BotPage(
         }
         for (event in updates) {
             delay(180)
+            if (!handshake) continue
             try {
                 val prior = team
                 if (info?.get("api") != JsonPrimitive(1) || sheet == BotSheet.Memory ||
@@ -124,7 +168,9 @@ internal fun BotPage(
                         continue
                     }
                 }
-                team = client.state(locale)
+                val fresh = client.state(locale)
+                if (!handshake) continue
+                team = fresh
                 revision++
                 problem = null
             } catch (c: CancellationException) { throw c } catch (_: Exception) { problem = s.botsTeamLoadFailed }
@@ -140,7 +186,7 @@ internal fun BotPage(
         scope.launch {
             try {
                 val (_, live) = client.checkedBotState(expected, target, locale) {
-                    selected === target && info?.sameBotBoot(expected) == true && problem == null
+                    selected === target && info?.sameBotBoot(expected) == true && problem == null && handshake
                 }
                 action(live)
             } catch (_: BotProcessChanged) {
@@ -159,14 +205,31 @@ internal fun BotPage(
     val member = if (target == null) null else data?.rows(if (target.room) "rooms" else "bots")
         ?.singleOrNull { it.textValue("id") == target.id }
     val title = member?.textValue("name")?.ifBlank { null } ?: if (target?.room == true) s.botsGroupChat else "DS Bot"
+    if (webOpen) {
+        SessionWeb(web, null, local, relay, s, current = { webOpen && client.current() },
+            onClose = { webOpen = false; attempt++ })
+        return@key
+    }
     SettingsFrame(title, s, ::leave, "ds-bot") {
         val failure = problem
+        if (failure == s.botsInstallDescription || failure == s.botsUpdateRequired) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val outdated = failure == s.botsUpdateRequired
+                Text(if (outdated) s.botsMobileUnsupportedTitle else s.botsInstall, style = MaterialTheme.typography.titleLarge)
+                Text(if (outdated) s.botsMobileApiRequired else s.botsMobileApiMissing)
+                Button({ if (client.current()) webOpen = true }, Modifier.testTag("dsbot-open-web")) {
+                    Text(s.commonOpenInWeb)
+                }
+                if (!outdated) TextButton(plugin) { Text(s.commonInstall) }
+                TextButton({ attempt++ }, Modifier.testTag("dsbot-recheck-mobile")) { Text(s.commonRetry) }
+            }
+            return@SettingsFrame
+        }
         if (failure != null || actionError != null) {
             Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(failure ?: actionError.orEmpty(), Modifier.weight(1f))
                 TextButton({ actionError = null; if (failure != null) attempt++ else refresh() }) { Text(s.commonRetry) }
-                if (failure == s.botsInstallDescription || failure == s.botsUpdateRequired)
-                    TextButton(plugin) { Text(if (failure == s.botsUpdateRequired) s.botsUpdateRequired else s.botsInstall) }
             }
         }
         if (data == null) {
@@ -206,6 +269,8 @@ internal fun BotPage(
             Text(if (target.room) s.botsRoomGone else s.botsFullTextChanged, Modifier.padding(16.dp))
         } else key(target, info?.textValue("boot")) {
             BotThread(client, s, data, revision, target, title, drafts.getOrPut(target) { BotDraft() }, writable, busy, ::perform,
+                feed = checkNotNull(feed), connected = connected,
+                openWeb = { if (client.current() && selected === target) webOpen = true },
                 onRefresh = ::refresh, memory = if (info?.memoryEnabled() == true) ({ sheet = BotSheet.Memory }) else null)
         }
     }
@@ -216,7 +281,7 @@ internal fun BotPage(
         ) {
             val hello = checkNotNull(info)
             key(target, hello.textValue("boot")) {
-                BotMemory(client, target, s, hello, revision, readOnly != null, problem == null,
+                BotMemory(client, target, s, hello, revision, readOnly != null, problem == null && handshake,
                     current = { selected === target && sheet == modal && team?.addressFor(target.id, target.room) == target &&
                         info?.sameBotBoot(hello) == true && client.current() },
                     refresh = ::refresh, close = { sheet = null })
@@ -240,9 +305,8 @@ internal fun BotPage(
 private fun BotThread(
     client: BotClient, s: L10n, state: JsonObject, revision: Int, address: BotAddress, title: String, draft: BotDraft,
     writable: Boolean, busy: Boolean, perform: (suspend (JsonObject) -> Unit) -> Unit, onRefresh: () -> Unit,
-    memory: (() -> Unit)?,
+    memory: (() -> Unit)?, feed: BotFeed, connected: Boolean, openWeb: () -> Unit,
 ) {
-    var history by remember { mutableStateOf(emptyList<JsonObject>()) }
     var more by remember { mutableStateOf(false) }
     var pages by remember { mutableIntStateOf(1) }
     var failed by remember { mutableStateOf(false) }
@@ -254,17 +318,7 @@ private fun BotThread(
     LaunchedEffect(client, address) {
         snapshotFlow { Triple(latestRevision, pages, refresh) }.collect { (_, requested, _) ->
             try {
-                var page = client.chat(address)
-                var rows = page.rows("items")
-                val cursors = mutableSetOf<JsonElement>()
-                for (index in 1 until requested) {
-                    val cursor = page["cursor"]?.takeUnless { it == JsonNull } ?: break
-                    check(cursors.add(cursor))
-                    page = client.chat(address, cursor)
-                    rows = page.rows("items") + rows
-                }
-                more = page["cursor"]?.let { it != JsonNull } == true
-                history = rows
+                more = feed.load(requested) { client.chat(address, it) }
                 loaded = true
                 failed = false
             } catch (c: CancellationException) { throw c } catch (_: Exception) { failed = true }
@@ -272,8 +326,15 @@ private fun BotThread(
     }
     val approvals = address.approvals(state)
     val work = state["work"] as? JsonObject
+    val ownWork = (work?.get("bots") as? JsonObject)?.get(address.id) as? JsonObject
     val running = if (address.room) (work?.get("rooms") as? JsonObject)?.rows(address.id)?.isNotEmpty() == true
-        else (work?.get("bots") as? JsonObject)?.get(address.id) is JsonObject
+        else ownWork != null && ownWork.textValue("roomId") == null
+    LaunchedEffect(feed, connected, running, feed.running) {
+        if (address.room && !connected && (running || feed.running)) while (isActive && client.current()) {
+            delay(3000)
+            refresh++
+        }
+    }
     val canWrite = loaded && !failed && writable
     val pending = address.pending(state)
     var answered by remember(pending) { mutableStateOf(false) }
@@ -289,6 +350,7 @@ private fun BotThread(
                     enabled = canWrite) { Text("@$name") }
             }
         }
+        val history = feed.displayRows(!address.room && running)
         val timeline = remember(history) { botChatItems(history, address.room) }
         val visual = (timeline.lastOrNull { it is AssistantChatItem || it is UserChatItem } as? AssistantChatItem)
             ?.takeIf { !it.streaming && !address.room && canWrite && !running && pending == null && approvals.isEmpty() }
@@ -328,16 +390,21 @@ private fun BotThread(
                 }
             }
             if (pending.question) BotQuestion(pending.raw, s, canWrite && !answered, respond)
-            else BotViewCard(pending.raw, s, canWrite && !answered, respond)
+            else BotViewCard(pending.raw, s, canWrite && !answered, openWeb, respond)
         }
         ChatComposer(draft.field, ChatComposerLabels.from(s), onSend = {
             val text = draft.field.text.toString()
             val quote = draft.quote
             if (canWrite && text.isNotBlank()) perform {
                 check(text == draft.field.text.toString() && quote == draft.quote)
-                client.call("send", buildJsonObject {
-                    put("sessionId", address.id); put("text", withChatQuote(quote, text))
-                })
+                val body = botMessage(quote, text, address.room)
+                val pendingSend = feed.queued(body)
+                try {
+                    client.call("send", buildJsonObject { put("sessionId", address.id); put("text", body) })
+                } catch (error: Exception) {
+                    feed.failed(pendingSend)
+                    throw error
+                }
                 if (text == draft.field.text.toString() && draft.quote == quote) {
                     draft.field.setTextAndPlaceCursorAtEnd("")
                     draft.quote = null

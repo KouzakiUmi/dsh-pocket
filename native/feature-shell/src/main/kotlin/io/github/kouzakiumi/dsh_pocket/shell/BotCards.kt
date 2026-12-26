@@ -159,7 +159,9 @@ internal fun BotMemory(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun BotViewCard(raw: JsonObject, s: L10n, enabled: Boolean, respond: (JsonObject?) -> Unit) {
+internal fun BotViewCard(
+    raw: JsonObject, s: L10n, enabled: Boolean, openWeb: (() -> Unit)? = null, respond: (JsonObject?) -> Unit,
+) {
     val view = remember(raw) { parseBotView(raw) }
     val picks = remember(raw) { mutableStateMapOf<String, JsonPrimitive>() }
     val fields = remember(raw) { mutableStateMapOf<String, String>() }
@@ -184,7 +186,11 @@ internal fun BotViewCard(raw: JsonObject, s: L10n, enabled: Boolean, respond: (J
                     Text(s.botsSkipAnswer)
                 }
             }
-            if (view == null) Text(s.plugslotsCodeUnknownSurface)
+            if (view == null) {
+                if (openWeb != null) Button(openWeb, modifier = Modifier.testTag("bot-view-open-web")) {
+                    Text(s.commonOpenInWeb)
+                } else Text(s.plugslotsCodeUnknownSurface)
+            }
             view?.lines?.forEach { line ->
                 val text = when (line.textValue("type")) {
                     "metric" -> s.botsViewMetric(line.textValue("label").orEmpty(), line.getValue("value").jsonPrimitive.content)
