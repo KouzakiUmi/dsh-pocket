@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -21,13 +22,20 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HostOutcome
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PendingHostRequest
+import io.github.kouzakiumi.dsh_pocket.core.protocol.QuestionTimeoutListener
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequest
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequestedEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.HostEvent
+import io.github.kouzakiumi.dsh_pocket.nativeclient.QuestionOption
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestion
+import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestionRequest
+import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestionRequestedEvent
+import java.io.Closeable
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Rule
 import org.junit.Test
 
@@ -220,5 +228,62 @@ class ChatScreenTest {
         assertEquals(1, historyCalls)
         rule.onNodeWithTag("chat_request_allow_once").assertIsEnabled().performClick()
         assertEquals(listOf(approval to HostOutcome.AllowOnce), responses)
+    }
+
+    @Test
+    fun wiresOnClaimQuestionWaitAndClosesWhenRequestDisappears() {
+        val timed = pending(
+            "s1",
+            "q-wait-1",
+            UserQuestionRequestedEvent(
+                UserQuestionRequest(
+                    eventId = "q-wait-1",
+                    sessionId = "s1",
+                    questions = listOf(UserQuestion("q1", "Timed?", options = listOf(QuestionOption("Ok")))),
+                    waitCallId = "wait-1",
+                    timed = true,
+                    raw = JSONObject().put("wait", JSONObject().put("callId", "wait-1").put("timed", true)),
+                ),
+            ),
+        )
+        var screenState by mutableStateOf(
+            ChatScreenState(
+                sessionKey = "s1",
+                title = "Wait",
+                connection = ChatConnectionState.Connected,
+                pendingRequests = listOf(timed),
+            ),
+        )
+        var claimedRequest: PendingHostRequest? = null
+        var listener: QuestionTimeoutListener? = null
+        var closes = 0
+
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatScreen(
+                    state = screenState,
+                    strings = en,
+                    callbacks = ChatScreenCallbacks(
+                        onSend = {},
+                        onClaimQuestionWait = { req, l ->
+                            claimedRequest = req
+                            listener = l
+                            Closeable { closes++ }
+                        },
+                    ),
+                )
+            }
+        }
+
+        rule.waitUntil(5_000) { listener != null }
+        assertSame(timed, claimedRequest)
+        listener!!.onRemaining(10_000L)
+        rule.waitForIdle()
+        rule.onNodeWithTag("chat_request_question_wait_countdown").assertIsDisplayed().assertTextContains("second", substring = true)
+        rule.onNodeWithTag("chat_request_question_pause").assertDoesNotExist()
+
+        screenState = screenState.copy(pendingRequests = emptyList())
+        rule.waitForIdle()
+        assertEquals(1, closes)
     }
 }

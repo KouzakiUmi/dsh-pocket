@@ -339,4 +339,300 @@ class ChatRequestCardTest {
         rule.onNodeWithTag("chat_continued_question_submit").assertIsEnabled().performClick()
         assertEquals(listOf(QuestionAnswer("q1", selected = listOf("Yes"))), submitted)
     }
+
+    @Test
+    fun timedWaitQuestionClaimsOnceAcrossRecompositionWithoutPauseHoldOrLocalRejection() {
+        val question = UserQuestionRequest(
+            eventId = "q-timed-wait",
+            sessionId = "s",
+            questions = listOf(
+                UserQuestion(
+                    id = "q1",
+                    question = "Pick before return?",
+                    options = listOf(QuestionOption("One"), QuestionOption("Two")),
+                ),
+            ),
+            waitCallId = "wait-call-1",
+            timed = true,
+            raw = JSONObject().put("wait", JSONObject().put("callId", "wait-call-1").put("timed", true)),
+        )
+        val req = pending("s", "q-timed-wait", UserQuestionRequestedEvent(question))
+        val outcomes = mutableListOf<HostOutcome>()
+        val listeners = mutableListOf<QuestionTimeoutListener>()
+        var claimCalls = 0
+        var closeCalls = 0
+        var watchCalls = 0
+        var holdCalls = 0
+        var editCalls = 0
+        var recomposeTick by mutableStateOf(0)
+
+        rule.setContent {
+            val tick = recomposeTick
+            DshTheme(darkTheme = true) {
+                ChatRequestCard(
+                    request = req,
+                    strings = L10n.of(L10nLocale.En),
+                    passLabel = "Later-$tick",
+                    onRespond = { outcomes.add(it) },
+                    onQuestionEdit = { editCalls++ },
+                    onHold = { holdCalls++; true },
+                    watchTimeout = { watchCalls++; null },
+                    claimWait = { listener ->
+                        claimCalls++
+                        listeners.add(listener)
+                        Closeable { closeCalls++ }
+                    },
+                )
+            }
+        }
+
+        rule.waitUntil(5_000) { listeners.isNotEmpty() }
+        assertEquals(1, claimCalls)
+        assertEquals(0, watchCalls)
+        assertEquals(0, closeCalls)
+        // Countdown stays hidden until a remainingMs frame arrives; never shows Pause.
+        rule.onNodeWithTag("chat_request_question_wait_countdown").assertDoesNotExist()
+        rule.onNodeWithTag("chat_request_question_pause").assertDoesNotExist()
+
+        listeners.single().onRemaining(15_000L)
+        rule.waitForIdle()
+        rule.onNodeWithTag("chat_request_question_wait_countdown").assertIsDisplayed().assertTextContains("second", substring = true)
+        rule.onNodeWithTag("chat_request_question_pause").assertDoesNotExist()
+
+        // Recomposition with new callback wrappers must neither re-claim nor close the wait stream.
+        recomposeTick = 1
+        rule.waitForIdle()
+        assertEquals(1, claimCalls)
+        assertEquals(0, closeCalls)
+        rule.onNodeWithTag("chat_request_question_wait_countdown").assertIsDisplayed().assertTextContains("second", substring = true)
+
+        // Editing a timed wait never calls onHold or onQuestionEdit.
+        rule.onNodeWithTag("chat_question_0_option_0").performClick()
+        rule.onNodeWithTag("chat_question_0_custom_toggle").performClick()
+        rule.onNodeWithTag("chat_question_0_custom_input").performTextInput("note")
+        rule.waitForIdle()
+        assertEquals(0, holdCalls)
+        assertEquals(0, editCalls)
+        assertTrue(outcomes.isEmpty())
+
+        // Zero remaining time does not emit a rejection or disable answering.
+        listeners.single().onRemaining(0L)
+        rule.waitForIdle()
+        rule.onNodeWithTag("chat_request_question_wait_countdown").assertIsDisplayed().assertTextContains("0 seconds")
+        rule.onNodeWithTag("chat_request_question_submit").assertIsEnabled()
+        rule.onNodeWithTag("chat_request_question_decline").assertIsEnabled()
+        assertTrue(outcomes.isEmpty())
+
+        // Stream end removes wait countdown and ignores late frames, leaving answering intact.
+        listeners.single().onEnd()
+        rule.waitForIdle()
+        rule.onNodeWithTag("chat_request_question_wait_countdown").assertDoesNotExist()
+        listeners.single().onRemaining(9_000L)
+        rule.waitForIdle()
+        rule.onNodeWithTag("chat_request_question_wait_countdown").assertDoesNotExist()
+        assertTrue(outcomes.isEmpty())
+
+        rule.onNodeWithTag("chat_request_question_submit").assertIsEnabled().performClick()
+        assertTrue(outcomes.single() is HostOutcome.Answers)
+    }
+
+    @Test
+    fun timedWaitQuestionErrorRemovesCountdownAndClosesOnLeave() {
+        val question = UserQuestionRequest(
+            eventId = "q-wait-err",
+            sessionId = "s",
+            questions = listOf(UserQuestion(id = "q1", question = "Wait error?", options = listOf(QuestionOption("Ok")))),
+            waitCallId = "wait-call-err",
+            timed = true,
+            raw = JSONObject().put("wait", JSONObject().put("callId", "wait-call-err").put("timed", true)),
+        )
+        val req = pending("s", "q-wait-err", UserQuestionRequestedEvent(question))
+        val outcomes = mutableListOf<HostOutcome>()
+        val listeners = mutableListOf<QuestionTimeoutListener>()
+        var closeCalls = 0
+        var shown by mutableStateOf(true)
+
+        rule.setContent {
+            DshTheme(darkTheme = true) {
+                if (shown) {
+                    ChatRequestCard(
+                        request = req,
+                        strings = L10n.of(L10nLocale.En),
+                        onRespond = { outcomes.add(it) },
+                        claimWait = { listener ->
+                            listeners.add(listener)
+                            Closeable { closeCalls++ }
+                        },
+                    )
+                }
+            }
+        }
+
+        rule.waitUntil(5_000) { listeners.isNotEmpty() }
+        listeners.single().onRemaining(12_000L)
+        rule.waitForIdle()
+        rule.onNodeWithTag("chat_request_question_wait_countdown").assertIsDisplayed().assertTextContains("second", substring = true)
+
+        listeners.single().onError()
+        rule.waitForIdle()
+        rule.onNodeWithTag("chat_request_question_wait_countdown").assertDoesNotExist()
+        listeners.single().onRemaining(8_000L)
+        rule.waitForIdle()
+        rule.onNodeWithTag("chat_request_question_wait_countdown").assertDoesNotExist()
+        assertTrue(outcomes.isEmpty())
+        assertEquals(0, closeCalls)
+
+        shown = false
+        rule.waitForIdle()
+        assertEquals(1, closeCalls)
+    }
+
+    @Test
+    fun timedWaitQuestionClosesPreviousHandleAndReclaimsOnSameIdRedelivery() {
+        fun timedTicket() = pending(
+            "s",
+            "q-same-id",
+            UserQuestionRequestedEvent(
+                UserQuestionRequest(
+                    eventId = "q-same-id",
+                    sessionId = "s",
+                    questions = listOf(UserQuestion(id = "q1", question = "Again?", options = listOf(QuestionOption("Yes")))),
+                    waitCallId = "wait-same",
+                    timed = true,
+                    raw = JSONObject().put("wait", JSONObject().put("callId", "wait-same").put("timed", true)),
+                ),
+            ),
+        )
+        var current by mutableStateOf(timedTicket())
+        val listeners = mutableListOf<QuestionTimeoutListener>()
+        val closed = mutableListOf<Int>()
+
+        rule.setContent {
+            DshTheme(darkTheme = true) {
+                ChatRequestCard(
+                    request = current,
+                    strings = L10n.of(L10nLocale.En),
+                    onRespond = {},
+                    claimWait = { listener ->
+                        val index = listeners.size
+                        listeners.add(listener)
+                        Closeable { closed.add(index) }
+                    },
+                )
+            }
+        }
+
+        rule.waitUntil(5_000) { listeners.size == 1 }
+        listeners[0].onRemaining(25_000L)
+        rule.waitForIdle()
+        rule.onNodeWithTag("chat_request_question_wait_countdown").assertIsDisplayed().assertTextContains("second", substring = true)
+
+        // New PendingHostRequest object with identical eventId & waitCallId closes old handle and starts fresh.
+        current = timedTicket()
+        rule.waitUntil(5_000) { listeners.size == 2 }
+        rule.waitForIdle()
+        assertEquals(listOf(0), closed)
+        rule.onNodeWithTag("chat_request_question_wait_countdown").assertDoesNotExist()
+
+        // Late frame for the retired ticket cannot pollute the replacement card.
+        listeners[0].onRemaining(99_000L)
+        rule.waitForIdle()
+        rule.onNodeWithTag("chat_request_question_wait_countdown").assertDoesNotExist()
+
+        listeners[1].onRemaining(7_000L)
+        rule.waitForIdle()
+        rule.onNodeWithTag("chat_request_question_wait_countdown").assertIsDisplayed().assertTextContains("second", substring = true)
+    }
+
+    @Test
+    fun nonTimedOrBlankWaitCallIdDoesNotClaimAndBlockingDeadlineStillWorks() {
+        val blankWait = pending(
+            "s",
+            "q-blank",
+            UserQuestionRequestedEvent(
+                UserQuestionRequest(
+                    eventId = "q-blank",
+                    sessionId = "s",
+                    questions = listOf(UserQuestion(id = "q1", question = "Blank?", options = listOf(QuestionOption("Ok")))),
+                    waitCallId = "   ",
+                    timed = true,
+                    raw = JSONObject().put("wait", JSONObject().put("callId", "   ").put("timed", true)),
+                ),
+            ),
+        )
+        val nonTimedWait = pending(
+            "s",
+            "q-not-timed",
+            UserQuestionRequestedEvent(
+                UserQuestionRequest(
+                    eventId = "q-not-timed",
+                    sessionId = "s",
+                    questions = listOf(UserQuestion(id = "q1", question = "Not timed?", options = listOf(QuestionOption("Ok")))),
+                    waitCallId = "call-not-timed",
+                    timed = false,
+                    raw = JSONObject().put("wait", JSONObject().put("callId", "call-not-timed").put("timed", false)),
+                ),
+            ),
+        )
+        val blocking = pending(
+            "s",
+            "q-blocking",
+            UserQuestionRequestedEvent(
+                UserQuestionRequest(
+                    eventId = "q-blocking",
+                    sessionId = "s",
+                    questions = listOf(UserQuestion(id = "q1", question = "Blocking?", options = listOf(QuestionOption("Ok")))),
+                    raw = JSONObject().put("timeout", JSONObject().put("id", "timeout-b")),
+                ),
+            ),
+        )
+        var current by mutableStateOf(blankWait)
+        var claimCalls = 0
+        var watchCalls = 0
+        var holdCalls = 0
+        var editCalls = 0
+        val watchListeners = mutableListOf<QuestionTimeoutListener>()
+
+        rule.setContent {
+            DshTheme(darkTheme = true) {
+                ChatRequestCard(
+                    request = current,
+                    strings = L10n.of(L10nLocale.En),
+                    onRespond = {},
+                    onQuestionEdit = { editCalls++ },
+                    onHold = { holdCalls++; false },
+                    watchTimeout = { listener ->
+                        watchCalls++
+                        watchListeners.add(listener)
+                        null
+                    },
+                    claimWait = {
+                        claimCalls++
+                        null
+                    },
+                )
+            }
+        }
+
+        rule.waitForIdle()
+        rule.onNodeWithTag("chat_question_0_option_0").performClick()
+        assertEquals(0, claimCalls)
+        assertEquals(0, watchCalls)
+        assertEquals(0, holdCalls)
+        assertEquals(0, editCalls)
+
+        current = nonTimedWait
+        rule.waitForIdle()
+        assertEquals(0, claimCalls)
+        assertEquals(0, watchCalls)
+
+        current = blocking
+        rule.waitUntil(5_000) { watchListeners.isNotEmpty() }
+        assertEquals(0, claimCalls)
+        assertEquals(1, watchCalls)
+        watchListeners.single().onRemaining(20_000L)
+        rule.waitForIdle()
+        rule.onNodeWithTag("chat_request_question_pause").assertIsEnabled()
+        rule.onNodeWithTag("chat_request_question_wait_countdown").assertDoesNotExist()
+    }
 }

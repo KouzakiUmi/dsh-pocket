@@ -263,4 +263,44 @@ class ChatRequestStateTest {
         drafts = listOf(ChatRequestLogic.toggleOption(drafts[0], 0, multiSelect = false))
         assertEquals(listOf(QuestionAnswer("q1", selected = listOf("Alpha"))), ChatRequestLogic.answerItems(draftRequest, drafts))
     }
+
+    @Test
+    fun questionWaitLogicChecksEligibilityAndClearsCountdownOnEndOrFailure() {
+        val qs = listOf(UserQuestion("q1", "Wait?", options = listOf(QuestionOption("Ok"))))
+        assertEquals("call-1", QuestionWaitLogic.claimableCallId(UserQuestionRequest("e", "s", qs, waitCallId = "call-1", timed = true)))
+        assertNull(QuestionWaitLogic.claimableCallId(UserQuestionRequest("e", "s", qs, waitCallId = "", timed = true)))
+        assertNull(QuestionWaitLogic.claimableCallId(UserQuestionRequest("e", "s", qs, waitCallId = "   ", timed = true)))
+        assertNull(QuestionWaitLogic.claimableCallId(UserQuestionRequest("e", "s", qs, waitCallId = null, timed = true)))
+        assertNull(QuestionWaitLogic.claimableCallId(UserQuestionRequest("e", "s", qs, waitCallId = "call-1", timed = false)))
+        assertNull(QuestionWaitLogic.claimableCallId(UserQuestionRequest("e", "s", qs, waitCallId = null, timed = false)))
+
+        val t0 = 50_000L
+        assertNull(QuestionWaitState().remainingAt(t0))
+
+        var state = QuestionWaitLogic.apply(QuestionWaitState(), QuestionTimeoutEvent.Remaining(10_000L), t0)
+        assertEquals(10_000L, state.remainingAt(t0))
+        // Clock lag before the next tick never inflates remaining time.
+        assertEquals(10_000L, state.remainingAt(t0 - 500L))
+        assertEquals(6_500L, state.remainingAt(t0 + 3_500L))
+        assertEquals(0L, state.remainingAt(t0 + 25_000L))
+
+        val clamped = QuestionWaitLogic.apply(state, QuestionTimeoutEvent.Remaining(-5L), t0)
+        assertEquals(0L, clamped.remainingAt(t0))
+
+        // Held frames are ignored on timed waits.
+        val afterHeld = QuestionWaitLogic.apply(state, QuestionTimeoutEvent.Held, t0 + 1_000L)
+        assertEquals(9_000L, afterHeld.remainingAt(t0 + 1_000L))
+
+        // Normal end removes countdown and rejects late frames.
+        val ended = QuestionWaitLogic.apply(state, QuestionTimeoutEvent.Ended, t0 + 1_000L)
+        assertTrue(ended.closed)
+        assertNull(ended.remainingAt(t0 + 1_000L))
+        assertNull(QuestionWaitLogic.apply(ended, QuestionTimeoutEvent.Remaining(9_000L), t0 + 2_000L).remainingAt(t0 + 2_000L))
+
+        // Stream failure also removes wait countdown (unlike blocking deadlines).
+        val failed = QuestionWaitLogic.apply(state, QuestionTimeoutEvent.Failed, t0 + 1_000L)
+        assertTrue(failed.closed)
+        assertNull(failed.remainingAt(t0 + 1_000L))
+        assertNull(QuestionWaitLogic.apply(failed, QuestionTimeoutEvent.Remaining(9_000L), t0 + 2_000L).remainingAt(t0 + 2_000L))
+    }
 }
