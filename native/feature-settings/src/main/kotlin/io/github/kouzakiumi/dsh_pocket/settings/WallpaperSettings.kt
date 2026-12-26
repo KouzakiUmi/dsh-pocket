@@ -1,0 +1,253 @@
+package io.github.kouzakiumi.dsh_pocket.settings
+
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.core.design.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import kotlinx.coroutines.*
+import kotlin.math.roundToInt
+
+@Composable
+fun WallpaperSettings(
+    strings: L10n,
+    initialPage: String? = null,
+    reducedMotion: Boolean = false,
+    lightweight: Boolean = false,
+    onBack: () -> Unit,
+) {
+    val slot = if (initialPage == "launch-screen") MediaSlot.Launch else MediaSlot.Wallpaper
+    key(slot) { MediaSettings(strings, slot, reducedMotion, lightweight, onBack) }
+}
+
+@Composable
+private fun MediaSettings(
+    strings: L10n, slot: MediaSlot, reducedMotion: Boolean, lightweight: Boolean, onBack: () -> Unit,
+): Unit = with(strings) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val files = remember(context) { WallpaperFiles(context, slot) }
+    val launch = slot == MediaSlot.Launch
+    val unreadable = if (launch) launchUnreadable else wallpaperUnreadable
+    var original by remember { mutableStateOf<WallpaperMedia?>(null) }
+    var draft by remember { mutableStateOf<WallpaperMedia?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var broken by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(true) }
+    var saving by remember { mutableStateOf(false) }
+    var preview by remember { mutableStateOf(false) }
+    var framing by remember { mutableStateOf(false) }
+    LaunchedEffect(files) {
+        try {
+            val loaded = withContext(Dispatchers.IO) { runCatching { files.load() } }
+            original = loaded.getOrNull()
+            draft = original
+            broken = loaded.isFailure
+            if (broken) error = unreadable
+            busy = false
+            awaitCancellation()
+        } finally {
+            withContext(NonCancellable + Dispatchers.IO) { files.discard() }
+        }
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null || busy) return@rememberLauncherForActivityResult
+        busy = true
+        error = null
+        val previous = draft
+        scope.launch {
+            try {
+                draft = withContext(Dispatchers.IO) { files.stage(uri, previous, coroutineContext.job) }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (limit: MediaLimit) {
+                error = when {
+                    limit.picture -> if (launch) launchTooLarge else wallpaperTooLarge
+                    else -> if (launch) launchOverLimit else wallpaperOverLimit
+                }
+            } catch (_: UnsupportedOperationException) {
+                error = if (launch) launchUnsupported else wallpaperUnsupportedMedia
+            } catch (_: Exception) {
+                error = unreadable
+            } finally { busy = false }
+        }
+    }
+    fun save() {
+        if (busy) return
+        val before = original
+        val next = draft
+        saving = true
+        busy = true
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { files.save(before, next) }
+                original = next
+                onBack()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                error = commonSaveFailedRetry
+            } finally {
+                saving = false
+                busy = false
+            }
+        }
+    }
+    fun back() {
+        if (preview) preview = false else if (!saving) onBack()
+    }
+    BackHandler { back() }
+    val current = draft
+    if (current != null && preview) {
+        WallpaperPreview(strings, current, framing, reducedMotion, lightweight, onCancel = { preview = false },
+            onDone = { draft = it; preview = false }, onFailure = { preview = false; error = unreadable })
+        return@with
+    }
+    val ratio = LocalConfiguration.current.let { it.screenWidthDp.toFloat() / it.screenHeightDp.coerceAtLeast(1) }
+    DshSettingsScaffold(if (launch) launchScreenTitle else wallpaperTitle,
+        Modifier.testTag(if (launch) "launch-screen" else "wallpaper"), ::back, commonCancel,
+        actions = {
+            TextButton(onClick = ::save, enabled = !busy && (current != original || broken),
+                modifier = Modifier.testTag("media-save")) {
+                Text(if (broken && current == null) shellRestoreDefaults else commonSave)
+            }
+        },
+    ) {
+        if (busy) item("progress") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        error?.let { message ->
+            item("error") { DshSettingsSection { DshSettingsRow(message, danger = true) } }
+        }
+        item("choice") {
+            DshSettingsSection(footer = if (launch) launchFooter else wallpaperFooterMedia) {
+                if (current != null) {
+                    DshSettingsSwitchRow(if (launch) launchCustom else wallpaperCustom, current.on,
+                        { draft = current.copy(on = it) }, enabled = !busy,
+                        subtitle = if (current.on) null else if (launch) launchDefault else wallpaperDefault)
+                    Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
+                        Box(Modifier.height(180.dp).aspectRatio(ratio.coerceIn(.25f, 3f))) {
+                            WallpaperSurface(current, reducedMotion = true, lightweight = lightweight, muted = true,
+                                onFailure = { error = unreadable })
+                        }
+                    }
+                    DshSettingsRow(if (launch) launchPreview else wallpaperPreview,
+                        modifier = Modifier.testTag("media-preview"), enabled = !busy,
+                        onClick = { framing = false; preview = true })
+                    if (!current.center) DshSettingsRow(if (launch) launchFrame else wallpaperFrame,
+                        subtitle = wallpaperEditorHint, enabled = !busy, onClick = { framing = true; preview = true })
+                }
+                DshSettingsRow(if (launch) launchReplace else wallpaperReplaceMedia, Modifier.testTag("media-pick"),
+                    enabled = !busy, onClick = {
+                        try {
+                            picker.launch(arrayOf("image/jpeg", "image/png", "image/gif", "image/webp", "video/mp4", "video/webm"))
+                        } catch (_: RuntimeException) {
+                            error = if (launch) launchUnavailable else wallpaperUnavailable
+                        }
+                    })
+            }
+        }
+        if (current != null) item("look") {
+            if (launch) {
+                DshSettingsSection(title = launchFit) {
+                    MediaOption(launchFitFill, !current.center, !busy) { draft = current.copy(center = false) }
+                    MediaOption(launchFitCenter, current.center, !busy) { draft = current.copy(center = true) }
+                    if (current.audio) DshSettingsSwitchRow(launchSound, current.sound,
+                        { draft = current.copy(sound = it) }, subtitle = launchSoundHint, enabled = !busy)
+                }
+                DshSettingsSection(title = launchBackground) {
+                    listOf("auto" to launchBackdropAuto, "edge" to launchBackdropEdge,
+                        "white" to launchBackdropWhite, "black" to launchBackdropBlack).forEach { (id, label) ->
+                        MediaOption(label, current.backdrop == id, !busy && (id != "edge" || current.edge != null)) {
+                            draft = current.copy(backdrop = id)
+                        }
+                    }
+                }
+            } else {
+                DshSettingsSection {
+                    if (Build.VERSION.SDK_INT >= 31) MediaSlider(wallpaperBlur, current.blur, !busy && !lightweight) {
+                        draft = current.copy(blur = it)
+                    }
+                    MediaSlider(wallpaperLighten, current.lighten, !busy) { draft = current.copy(lighten = it) }
+                    MediaSlider(wallpaperDim, current.dim, !busy) { draft = current.copy(dim = it) }
+                    DshSettingsSwitchRow(wallpaperGuard, current.guard, { draft = current.copy(guard = it) },
+                        subtitle = wallpaperGuardHint, enabled = !busy)
+                    if (current.video || current.animated) {
+                        DshSettingsSwitchRow(if (current.video) wallpaperPlayVideo else wallpaperPlay, current.play,
+                            { draft = current.copy(play = it) }, enabled = !busy,
+                            subtitle = if (current.video) wallpaperPlayVideoHint else wallpaperPlayHint)
+                    }
+                    if (current.audio) MediaSlider(wallpaperVolume, current.volume, !busy && current.play) {
+                        draft = current.copy(volume = it)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaOption(label: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    DshSettingsRow(label, enabled = enabled, onClick = onClick,
+        trailing = { RadioButton(selected, onClick = null, enabled = enabled) })
+}
+
+@Composable
+private fun MediaSlider(label: String, value: Float, enabled: Boolean, update: (Float) -> Unit) {
+    DshSettingsRow(label, value = "${(value * 100).roundToInt()}%", enabled = enabled)
+    Slider(value, update, Modifier.padding(horizontal = 16.dp), enabled = enabled)
+}
+
+@Composable
+private fun WallpaperPreview(
+    strings: L10n, initial: WallpaperMedia, framing: Boolean, reducedMotion: Boolean, lightweight: Boolean,
+    onCancel: () -> Unit, onDone: (WallpaperMedia) -> Unit, onFailure: () -> Unit,
+): Unit = with(strings) {
+    var item by remember(initial) { mutableStateOf(initial) }
+    val gesture = if (!framing) Modifier else Modifier.pointerInput(initial) {
+        detectTransformGestures { _, pan, zoom, _ ->
+            val next = item.copy(zoom = (item.zoom * zoom).coerceIn(1f, 5f))
+            val frame = next.frame(size.width.toFloat(), size.height.toFloat())
+            fun move(previous: Float, delta: Float, spare: Float) =
+                if (spare < 1f) 0f else (previous - 2 * delta / spare).coerceIn(-1f, 1f)
+            item = next.copy(
+                alignX = move(item.alignX, pan.x, (frame.scaleX - 1) * size.width),
+                alignY = move(item.alignY, pan.y, (frame.scaleY - 1) * size.height),
+            )
+        }
+    }
+    Box(Modifier.fillMaxSize().testTag("media-preview-full")) {
+        Box(Modifier.fillMaxSize().then(gesture)) {
+            WallpaperSurface(item, reducedMotion || framing, lightweight, muted = framing, onFailure = onFailure)
+        }
+        if (!framing && !item.launch) {
+            Column(Modifier.align(Alignment.Center).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Surface(Modifier.align(Alignment.End), shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.primaryContainer) {
+                    Text(wallpaperSampleQuestion, Modifier.padding(14.dp))
+                }
+                Text(wallpaperSampleAnswer)
+            }
+        }
+        Surface(Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(12.dp),
+            shape = MaterialTheme.shapes.extraLarge, tonalElevation = 5.dp) {
+            Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (framing) {
+                    TextButton(onClick = onCancel) { Text(commonCancel) }
+                    TextButton(onClick = { item = item.copy(zoom = 1f, alignX = 0f, alignY = 0f) }) { Text(wallpaperEditorReset) }
+                }
+                TextButton(onClick = { onDone(item) }) { Text(commonDone) }
+            }
+        }
+    }
+}
