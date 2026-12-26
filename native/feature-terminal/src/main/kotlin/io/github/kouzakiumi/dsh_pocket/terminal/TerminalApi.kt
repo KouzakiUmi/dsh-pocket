@@ -9,6 +9,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.consumeAsFlow
@@ -104,15 +105,15 @@ class TerminalApi(private val carrier: DshCarrier) {
     /** Releases every stream and the link. Idempotent. */
     suspend fun dispose() {
         val old: DshMuxLink?
-        val open: List<Channel<JsonElement?>>
+        val channels: List<Channel<JsonElement?>>
         synchronized(lock) {
             closed = true
             old = link
             link = null
-            open = streams.values.toList()
+            channels = streams.values.toList()
             streams.clear()
         }
-        open.forEach { it.close(DshClosedException("terminal closed")) }
+        channels.forEach { it.close(DshClosedException("terminal closed")) }
         old?.close()
     }
 
@@ -154,7 +155,10 @@ class TerminalApi(private val carrier: DshCarrier) {
         val link = connected()
         val id = UUID.randomUUID().toString()
         val items = Channel<JsonElement?>(Channel.UNLIMITED)
-        synchronized(lock) { streams[id] = items }
+        synchronized(lock) {
+            if (closed || this.link !== link) throw DshClosedException("terminal link closed")
+            streams[id] = items
+        }
         fun live() = synchronized(lock) { streams[id] === items }
         try {
             link.open(id, endpoint, payload)
@@ -164,7 +168,10 @@ class TerminalApi(private val carrier: DshCarrier) {
         }
         return TerminalStream(
             items.consumeAsFlow(),
-            sender = { value -> if (live()) link.sendItem(id, value) },
+            sender = { value ->
+                if (!live()) throw DshClosedException("terminal detached")
+                link.sendItem(id, value)
+            },
             canceller = {
                 if (synchronized(lock) { streams.remove(id, items) }) {
                     items.close()
@@ -194,14 +201,14 @@ class TerminalApi(private val carrier: DshCarrier) {
     }
 
     private fun lost(from: DshMuxLink, failure: DshCarrierLostException) {
-        val open: List<Channel<JsonElement?>>
+        val channels: List<Channel<JsonElement?>>
         synchronized(lock) {
             if (link !== from) return
             link = null
-            open = streams.values.toList()
+            channels = streams.values.toList()
             streams.clear()
         }
-        open.forEach { it.close(failure) }
+        channels.forEach { it.close(failure) }
     }
 
     /**
@@ -218,7 +225,12 @@ class TerminalApi(private val carrier: DshCarrier) {
         }
         val source = open(operation(owner, "follow"), target())
         val out = Channel<JsonElement?>(Channel.UNLIMITED)
-        val queue = ArrayDeque<JsonObject>()
+        // Calls and stream updates share the controller's dispatcher. Commands already
+        // handed to this adapter can still be waiting behind a suspended unary call.
+        val queue = ArrayDeque<Pair<Long, JsonObject>>()
+        var inputEpoch = 0L
+        var draining: Job? = null
+        var closed = false
         var writable = false
         var sending = false
         val pump = scope.launch {
@@ -228,7 +240,9 @@ class TerminalApi(private val carrier: DshCarrier) {
                     val info = map["info"] as? JsonObject
                     when (map.text("type")) {
                         "snapshot", "state" -> if (info != null) {
-                            writable = info.text("controllerId") == attachmentId
+                            writable = info.text("controllerId") == attachmentId &&
+                                info.text("state") !in listOf("exited", "failed")
+                            if (!writable) inputEpoch++
                             out.trySend(JsonObject(map + ("writable" to JsonPrimitive(writable))))
                         }
                         // Acknowledgements are made here, once the call succeeded.
@@ -241,6 +255,10 @@ class TerminalApi(private val carrier: DshCarrier) {
                 throw error
             } catch (error: Exception) {
                 out.close(error)
+            } finally {
+                closed = true
+                queue.clear()
+                draining?.cancel()
             }
         }
 
@@ -256,10 +274,12 @@ class TerminalApi(private val carrier: DshCarrier) {
 
         suspend fun drain() {
             try {
-                while (queue.isNotEmpty()) {
-                    val command = queue.removeFirst()
-                    if (!writable) {
-                        ack(command, "read-only")
+                while (!closed && queue.isNotEmpty()) {
+                    val (epoch, command) = queue.removeFirst()
+                    if (!writable || epoch != inputEpoch) {
+                        // The state frame already revoked the old grant. Retire this
+                        // sequence without revoking a newer grant on the same stream.
+                        ack(command, if (writable) null else "read-only")
                         continue
                     }
                     if (command.text("type") == "resize") {
@@ -278,6 +298,7 @@ class TerminalApi(private val carrier: DshCarrier) {
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
+                closed = true
                 queue.clear()
                 out.close(error)
                 source.cancel()
@@ -289,14 +310,17 @@ class TerminalApi(private val carrier: DshCarrier) {
         return TerminalStream(
             out.consumeAsFlow(),
             sender = { command ->
-                queue.addLast(command)
+                if (closed) throw DshClosedException("terminal detached")
+                queue.addLast(inputEpoch to command)
                 if (!sending) {
                     sending = true
-                    scope.launch { drain() }
+                    draining = scope.launch { drain() }
                 }
             },
             canceller = {
+                closed = true
                 queue.clear()
+                draining?.cancel()
                 pump.cancel()
                 out.close()
                 source.cancel()
