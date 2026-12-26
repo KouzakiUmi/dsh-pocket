@@ -1,0 +1,98 @@
+package io.github.kouzakiumi.dsh_pocket.shell
+
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.HttpWsCarrier
+import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatSession
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.StateFlow
+
+/** The same immutable login supplies both the directory and the only main-session reader. */
+internal class ChatConnection private constructor(
+    val carrier: DshCarrier,
+    private val http: HttpLogin?,
+    val run: ManagedEngineRun?,
+    val remote: RemoteProfile?,
+    val lost: StateFlow<Boolean>?,
+    private val owns: () -> Boolean,
+    private val release: suspend () -> Unit,
+    val agentCarrier: DshCarrier = carrier,
+    val hasDsh: Boolean = true,
+) {
+    private val retired = AtomicBoolean(false)
+    val defaultCwd: String? get() = if (remote == null) LOCAL_WORKSPACE else remote.workingDirectory
+
+    fun current(): Boolean = !retired.get() && lost?.value != true && owns()
+    fun binding(registry: SessionBindings) = registry.of(this, http?.cookie)
+
+    suspend fun loadView(store: PrefsStore, scope: CoroutineScope): ChatViewPersistence {
+        check(current())
+        val view = if (remote == null) ChatViewPersistence.load(store, carrier, scope, run)
+            else ChatViewPersistence.remote(store, scope, remote)
+        check(current())
+        return view
+    }
+
+    fun reader(id: String, binding: Int, eligible: (String) -> Boolean): NativeChatSession {
+        require(hasDsh && current()) { "No active DSH login" }
+        val live: (String) -> Boolean = { current() && eligible(it) }
+        return if (http == null) NativeChatSession(id, carrier, binding, live)
+            else NativeChatSession(id, http.url, http.cookie, http.header, binding, live)
+    }
+
+    /** Close the readers before releasing a local forwarding port for reuse. */
+    suspend fun close() {
+        if (!retired.compareAndSet(false, true)) return
+        try {
+            if (agentCarrier !== carrier) runCatching { agentCarrier.close() }
+            if (http != null) carrier.close()
+        } finally {
+            // A relay session owns its carrier, the SSH and desktop owners own the forwarder.
+            release()
+        }
+    }
+
+    // No data-class logging of a cookie or forwarded endpoint.
+    private class HttpLogin(port: Int, val cookie: String, remotePort: Int? = null) {
+        init {
+            require(port in 1..65535 && (remotePort == null || remotePort in 1..65535))
+            require(cookie.isNotBlank() && cookie.all { it in ' '..'~' })
+        }
+        val url = "http://127.0.0.1:$port/"
+        val header = remotePort?.let { "127.0.0.1:$it" }
+        fun connect() = HttpWsCarrier(url, cookie, header)
+    }
+
+    companion object {
+        fun local(port: Int, cookie: String, run: ManagedEngineRun?): ChatConnection {
+            require(run == null || run.port == port)
+            val login = HttpLogin(port, cookie)
+            return ChatConnection(login.connect(), login, run, null, null, { run?.current() != false }, {})
+        }
+
+        fun forwarded(
+            profile: RemoteProfile, localPort: Int, remotePort: Int, cookie: String,
+            lost: StateFlow<Boolean>, current: () -> Boolean, close: suspend () -> Unit,
+            hasDsh: Boolean = true, agents: DshCarrier? = null,
+        ): ChatConnection {
+            require(profile.kind == "ssh" || profile.kind == "computer")
+            val login = HttpLogin(localPort, cookie, remotePort)
+            val host = login.connect()
+            return ChatConnection(host, login, null, profile, lost, current, close, agents ?: host, hasDsh)
+        }
+
+        fun relay(
+            id: String, carrier: DshCarrier, lost: StateFlow<Boolean>, current: () -> Boolean, close: suspend () -> Unit,
+        ): ChatConnection = ChatConnection(carrier, null, null, RemoteProfile("relay", id), lost, current, close)
+    }
+}
+
+internal class RemoteProfile(val kind: String, val id: String, val workingDirectory: String? = null) {
+    init {
+        require(kind in setOf("ssh", "computer", "relay"))
+        require(id.isNotBlank() && id.length <= 1024 && id == id.trim() && id.none(Char::isISOControl))
+        require(kind != "computer" || id != "this")
+        require(workingDirectory == null || (workingDirectory.isNotBlank() && workingDirectory.none(Char::isISOControl)))
+    }
+}

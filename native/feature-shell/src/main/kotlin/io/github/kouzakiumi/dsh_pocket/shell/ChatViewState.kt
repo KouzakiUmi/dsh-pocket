@@ -140,12 +140,17 @@ internal class ChatViewPersistence private constructor(
             return loadProfile(store, scope, "engine-$id")
         }
 
-        private suspend fun loadProfile(store: PrefsStore, scope: CoroutineScope, profile: String): ChatViewPersistence {
-            val target = ChatViewPrefs(store, "local", profile)
+        suspend fun remote(store: PrefsStore, scope: CoroutineScope, remote: RemoteProfile) =
+            loadProfile(store, scope, remote.id, remote.kind)
+
+        private suspend fun loadProfile(
+            store: PrefsStore, scope: CoroutineScope, profile: String, kind: String = "local",
+        ): ChatViewPersistence {
+            val target = ChatViewPrefs(store, kind, profile)
             val (workspace, selection) = viewPrefsLock.withLock {
                 withContext(Dispatchers.IO) { target.loadWorkspace() to target.loadSelection() }
             }
-            return ChatViewPersistence(target, scope, workspace, selection, "local:$profile")
+            return ChatViewPersistence(target, scope, workspace, selection, "$kind:$profile")
         }
     }
 

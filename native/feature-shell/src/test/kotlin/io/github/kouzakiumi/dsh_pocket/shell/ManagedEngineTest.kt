@@ -28,6 +28,22 @@ class ManagedEngineTest {
     private val app get() = RuntimeEnvironment.getApplication()
     private val url = "http://127.0.0.1:2323"
 
+    @Test fun remoteProfilesWithTheSameDeviceIdAreSeparatedByKind(): Unit = runBlocking {
+        val store = FlutterSharedPrefsStore(app)
+        for (kind in listOf("ssh", "relay", "computer")) {
+            assertTrue(ChatViewPrefs(store, kind, "one").saveWorkspace(WorkspacePrefs(selected = kind)))
+        }
+        assertTrue(ChatViewPrefs(store, "computer", "one").saveSelection("before-upgrade"))
+        for (kind in listOf("ssh", "relay", "computer")) {
+            val view = ChatViewPersistence.remote(store, this, RemoteProfile(kind, "one"))
+            assertEquals("$kind:one", view.hostId)
+            assertEquals(kind, view.state.prefs.selected)
+            val rows = listOf(SessionSummary("before-upgrade", Instant.EPOCH, running = false, blank = false, agentAvailable = true))
+            assertEquals(if (kind == "computer") "before-upgrade" else null,
+                view.state.takeRestore(rows, WorkspaceSnapshot(emptyList(), emptyList(), emptySet())))
+        }
+    }
+
     @Test fun providerWritesStayInsideTheCurrentDeviceLogin(): Unit = runBlocking {
         val records = mutableMapOf("ssh_secret" to "unrelated")
         val backing = object : SecretStore {

@@ -171,8 +171,21 @@ internal fun NativeConversations(
             }
         }
     }
-    val availability = remember(carrier) {
-        AgentAvailability(FlutterSharedPrefsStore(context), "local", "local")
+    val agentHost = model.agentCarrier ?: return
+    val profile = model.chatView?.hostId
+    val availability = remember(carrier, profile) {
+        profile?.let { AgentAvailability(FlutterSharedPrefsStore(context), it.substringBefore(':'), it.substringAfter(':')) }
+    }
+    if (model.agentOnly) {
+        val disabled by produceState<Set<String>?>(null, availability) {
+            value = withContext(Dispatchers.IO) { availability?.disabledBackends().orEmpty() }
+        }
+        val hidden = disabled
+        if (hidden == null) LinearProgressIndicator()
+        else AgentRoute(agentHost, strings, onBack = {
+            if (model.carrier === carrier) model.disconnect()
+        }, disabled = hidden)
+        return
     }
     val nav = rememberNavController()
     val back: () -> Unit = { nav.popBackStack() }
@@ -226,12 +239,12 @@ internal fun NativeConversations(
         }
         composable<AgentRoutePage> {
             val disabled by produceState<Set<String>?>(null, availability) {
-                value = withContext(Dispatchers.IO) { availability.disabledBackends() }
+                value = withContext(Dispatchers.IO) { availability?.disabledBackends().orEmpty() }
             }
             val hidden = disabled
             if (hidden == null) LinearProgressIndicator() else {
                 val member = model.memberChat(carrier)
-                AgentRoute(carrier, strings, back, hidden, initialSessionKey = member, onInitialSessionHandled = {
+                AgentRoute(agentHost, strings, back, hidden, initialSessionKey = member, onInitialSessionHandled = {
                     if (model.memberChat(carrier) == member) model.setMemberChat(carrier, null)
                 })
             }
@@ -263,12 +276,12 @@ internal fun NativeConversations(
                     }
                 })
         }
-        composable<ChannelSettingsPage> { ChannelSettings(carrier, strings, back) }
+        composable<ChannelSettingsPage> { ChannelSettings(agentHost, strings, back) }
         composable<ProviderSettingsPage> {
             val local = remember(model, carrier) { model.providerStore(carrier) }
             ProviderSettings(carrier, strings, local, model.workOnly, back)
         }
-        composable<AgentSettingsPage> { AgentSettings(carrier, strings, back, availability = availability) }
+        composable<AgentSettingsPage> { AgentSettings(agentHost, strings, back, availability = availability) }
         composable<WorkspaceBrowserPage> {
             val selected = model.selection
             if (selected != null) WorkspaceBrowser(carrier, selected.id, strings, back, renderMarkdown = { text ->
@@ -278,12 +291,12 @@ internal fun NativeConversations(
         }
         composable<RoomsRoute> { source ->
             val disabled by produceState<Set<String>?>(null, availability) {
-                value = withContext(Dispatchers.IO) { availability.disabledBackends() }
+                value = withContext(Dispatchers.IO) { availability?.disabledBackends().orEmpty() }
             }
             val hidden = disabled
             if (hidden == null) LinearProgressIndicator()
             else HiveRoute(
-                carrier, strings, back, disabledLocally = hidden, isLocalHost = model.managedLocal,
+                agentHost, strings, back, disabledLocally = hidden, isLocalHost = model.managedLocal,
                 onOpenMemberChat = { member ->
                     if (nav.currentBackStackEntry === source && model.setMemberChat(carrier, member.key)) {
                         nav.navigate(AgentRoutePage) { launchSingleTop = true }

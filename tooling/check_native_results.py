@@ -27,7 +27,7 @@ SUITES = {
         "feature-shell": (
             "ChatHostModelTest", "ChatViewStateTest", "WorkspaceActionsTest", "EngineReportTest", "NativeOnboardingTest", "NativeShellBackgroundTest",
             "ShellNotificationAdapterTest", "ShellNotificationPublisherTest", "ShellNotificationAccessTest",
-            "ShellInboxTest", "ShellShortcutPolicyTest", "ShellShortcutsTest", "ManagedEngineTest",
+            "ShellInboxTest", "ShellShortcutPolicyTest", "ShellShortcutsTest", "ManagedEngineTest", "ChatConnectionTest",
         ),
         "feature-settings": ("SessionLibraryLogicTest", "PluginSettingsLogicTest", "McpSettingsLogicTest", "ScheduleSettingsLogicTest", "SkillSettingsLogicTest", "AgentSettingsLogicTest", "ModelRoutesTest", "WorkspaceReaderTest", "ProviderSettingsLogicTest"),
         "feature-agent": ("AgentTimelineTest", "AgentControllerTest", "AgentControlsTest", "AgentActivityTest", "AgentInitialSessionTest"),
