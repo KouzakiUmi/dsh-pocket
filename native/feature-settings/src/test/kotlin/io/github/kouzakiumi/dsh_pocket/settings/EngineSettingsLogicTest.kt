@@ -1,0 +1,310 @@
+package io.github.kouzakiumi.dsh_pocket.settings
+
+import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import java.io.File
+import kotlin.time.Duration
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+
+private fun fixture(path: String): JsonObject {
+    var folder: File? = File("").absoluteFile
+    while (folder != null) {
+        val source = File(folder, path)
+        if (source.isFile) return Json.parseToJsonElement(source.readText()).jsonObject
+        folder = folder.parentFile
+    }
+    error("Missing settings fixture $path")
+}
+
+private fun schemaFixture(name: String) = fixture("app/test/engine_settings/fixtures/schemastery-$name.json")
+
+private class SettingsPeer : DshCarrier {
+    override val kind = "fixture"
+    val sections = fixture("packages/dsh_client/test/fixtures/settings_describe.json")["namespaces"]!!.jsonArray
+        .map { it.jsonObject }.associateBy { it.getValue("ns").jsonPrimitive.content }.toMutableMap()
+    val mutations = mutableListOf<JsonObject>()
+    val credentials = mutableSetOf<String>()
+    var secretCalls = 0
+    var environment = false
+    var writable = true
+    var restricted = emptySet<String>()
+    var conflict: String? = null
+    var ignoreWrite = false
+    var reject = false
+    var afterRead: (() -> Unit)? = null
+    var offerModels = true
+
+    override fun allowsEndpoint(endpoint: String) = endpoint !in restricted
+    override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("No conversation link")
+
+    fun change(ns: String, field: String, input: JsonElement?) {
+        val section = sections.getValue(ns)
+        val values = section.getValue("value").jsonObject.toMutableMap()
+        val user = section["user"]?.jsonObject.orEmpty().toMutableMap()
+        if (input != null) {
+            values[field] = input
+            user[field] = input
+        } else {
+            user.remove(field)
+            val inherited = section["base"]?.jsonObject?.get(field)
+            if (inherited == null) values.remove(field) else values[field] = inherited
+        }
+        sections[ns] = JsonObject(section + mapOf(
+            "value" to JsonObject(values), "user" to JsonObject(user),
+            "revision" to JsonPrimitive(section.getValue("revision").jsonPrimitive.long + 1),
+        ))
+    }
+
+    override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+        check(allowsEndpoint(endpoint))
+        val reply = when (endpoint) {
+            "settings/describe" -> buildJsonObject {
+                put("writable", writable)
+                put("namespaces", JsonArray(sections.values.toList()))
+            }.also { afterRead?.invoke() }
+            "credentials/describe" -> buildJsonObject {
+                for (ref in args.getValue("refs").jsonArray) {
+                    val id = ref.jsonPrimitive.content
+                    putJsonObject(id) {
+                        put("configured", environment || id in credentials)
+                        put("writable", true)
+                        put("source", if (environment) "env" else "file")
+                    }
+                }
+            }
+            "credentials/set", "credentials/unset" -> {
+                secretCalls++
+                val key = args.getValue("ref").jsonPrimitive.content
+                if (endpoint.endsWith("/set")) {
+                    check(args.getValue("value") == JsonPrimitive("fixture-secret"))
+                    credentials.add(key)
+                } else credentials.remove(key)
+                JsonNull
+            }
+            "settings/mutate" -> {
+                val ns = args.getValue("ns").jsonPrimitive.content
+                val before = sections.getValue(ns)
+                assertEquals(before["revision"], args["expectedRevision"])
+                mutations.add(args)
+                conflict?.let {
+                    conflict = null
+                    change(ns, it, JsonPrimitive(5))
+                    return DshRpcResult.Error(DshRemoteException("settings/conflict", "conflict"))
+                }
+                if (reject) return DshRpcResult.Error(DshRemoteException("settings/rejected", "fixture-secret"))
+                if (!ignoreWrite) for (operation in args.getValue("ops").jsonArray) {
+                    val op = operation.jsonObject
+                    val key = op.getValue("path").jsonArray.single().jsonPrimitive.content
+                    if (ns == "custom" && key == "apiKey") {
+                        val slot = buildJsonObject {
+                            put("path", op.getValue("path"))
+                            put("set", "value" in op)
+                        }
+                        sections[ns] = JsonObject(before + ("secrets" to JsonArray(listOf(slot))))
+                    } else change(ns, key, op["value"])
+                }
+                sections.getValue(ns)
+            }
+            "models/catalog" -> Json.parseToJsonElement(if (offerModels) {
+                """{"groups":[{"id":"p","models":[{"id":"m","name":"Model"}]}]}"""
+            } else """{"groups":[]}""")
+            else -> error("Unexpected endpoint $endpoint")
+        }
+        return DshRpcResult.Ok(reply)
+    }
+}
+
+class EngineSettingsLogicTest {
+    private val peer = SettingsPeer()
+    private val api = EngineSettingsApi(peer, "en")
+
+    private suspend fun fails(issue: EngineIssue, block: suspend () -> Unit) {
+        val failure = runCatching { block() }.exceptionOrNull()
+        assertTrue(failure is EngineFailure)
+        assertEquals(issue, (failure as EngineFailure).issue)
+        assertFalse(failure.message.orEmpty().contains("fixture-secret"))
+    }
+
+    @Test fun realDescriptionResolvesLayersAndKeepsProviderAndPermissionOwnersSeparate(): Unit = runBlocking {
+        val data = api.load()
+        assertTrue(listOf("web", "subagent", "ui-chat", "plugin-market", "cot-translation").all { it in data.sections })
+        assertTrue(setOf("llm-pi-ai", "llm-deepseek", "permission", "agent-default-model").none { it in data.sections })
+        val shell = data.sections.getValue(data.shell)
+        val timeout = checkNotNull(shell["timeoutMs"])
+        assertEquals("60", timeout.spec.input(timeout.value, timeout.name))
+        assertTrue(sameEngineValue(JsonPrimitive(1250), timeout.spec.parse("1.25", timeout.name)))
+        val search = data.sections.getValue(MESSAGES_SEARCH)
+        assertEquals(SHARED_MODEL_KEY, search["apiKey"]?.credential)
+        assertNull(search["apiKeyEnv"])
+        assertNull(search["apiKey"]?.current)
+        assertFalse(data.configured(checkNotNull(search["apiKey"])))
+        assertEquals(EngineKind.Choice, data.sections.getValue("ui-chat")["transcriptView"]?.spec?.kind)
+    }
+
+    @Test fun schemasteryValidationUsesStoredUnitsOffsetsAndUtf16() {
+        for ((name, fixture) in schemaFixture("validation")) {
+            val row = fixture.jsonObject
+            val spec = EngineSchema(row.getValue("schema").jsonObject, "en").read()
+            for (test in row.getValue("cases").jsonArray) {
+                val item = test.jsonObject
+                assertEquals(name, item.getValue("valid").jsonPrimitive.boolean, spec.accepts(item.getValue("value")))
+            }
+        }
+        val roles = EngineSchema(schemaFixture("roles"), "en").read().members
+        assertEquals(EngineKind.Hidden, roles.getValue("hidden").kind)
+        assertEquals(EngineKind.Secret, roles.getValue("password").kind)
+        assertTrue(roles.getValue("disabled").disabled)
+        assertEquals("textarea", roles.getValue("transformed").role)
+        val percent = roles.getValue("opacity")
+        assertTrue(sameEngineValue(JsonPrimitive(0.25), percent.parse("25", "opacity")))
+        assertThrows(EngineFailure::class.java) { percent.parse("25.5", "opacity") }
+    }
+
+    @Test fun sequenceDraftPreservesExtraEntriesAndUnknownBits() {
+        val fields = EngineSchema(schemaFixture("sequence"), "en").read().members
+        val tuple = EngineDraft(fields.getValue("tuple"), "tuple", Json.parseToJsonElement("""["name",2,true,"fast","tail"]"""))
+        tuple.parts[0].text = "edited"
+        assertEquals(Json.parseToJsonElement("""["edited",2,true,"fast","tail"]"""), tuple.value())
+        val list = EngineDraft(fields.getValue("toggles"), "toggles", JsonArray(emptyList()))
+        assertThrows(EngineFailure::class.java) { list.value() }
+        list.append(JsonPrimitive(true))
+        assertEquals(Json.parseToJsonElement("[true]"), list.value())
+        val any = EngineDraft(fields.getValue("data"), "data", null)
+        any.text = "null"
+        assertSame(JsonNull, any.value())
+        val bits = EngineSchema(schemaFixture("bitset"), "en").read().members.getValue("permissions")
+        val draft = EngineDraft(bits, "permissions", JsonPrimitive(17))
+        draft.changeBit(1, false)
+        draft.changeBit(bits.bits.getValue("High"), true)
+        assertEquals(Int.MIN_VALUE + 16, draft.value().jsonPrimitive.int)
+    }
+
+    @Test fun inheritedNoOpAndResetAndOnlyOneRetryForUnrelatedConflict(): Unit = runBlocking {
+        val before = api.load()
+        val ns = "subagent"
+        api.save(before, ns, listOf(EngineChange("maxDepth", JsonPrimitive(1))))
+        assertTrue(peer.mutations.isEmpty())
+        peer.conflict = "maxActiveSubagents"
+        val after = api.save(before, ns, listOf(EngineChange("maxDepth", JsonPrimitive(3))))
+        assertEquals(listOf(0L, 1L), peer.mutations.map { it.getValue("expectedRevision").jsonPrimitive.long })
+        assertEquals(JsonPrimitive(5), after.sections[ns]?.get("maxActiveSubagents")?.current)
+        val restored = api.save(after, ns, listOf(EngineChange("maxDepth", JsonPrimitive(1))))
+        assertEquals(JsonPrimitive("unset"), peer.mutations.last().getValue("ops").jsonArray.single().jsonObject["op"])
+        assertFalse(checkNotNull(restored.sections[ns]?.get("maxDepth")).modified)
+    }
+
+    @Test fun sameFieldConflictAndUnconfirmedMutationDoNotReplay(): Unit = runBlocking {
+        val edits = listOf(EngineChange("maxDepth", JsonPrimitive(3)))
+        peer.conflict = "maxDepth"
+        fails(EngineIssue.Conflict) { api.save(api.load(), "subagent", edits) }
+        assertEquals(1, peer.mutations.size)
+        peer.ignoreWrite = true
+        fails(EngineIssue.Unconfirmed) { api.save(api.load(), "subagent", edits) }
+        assertEquals(2, peer.mutations.size)
+        peer.reject = true
+        fails(EngineIssue.Rejected) { api.save(api.load(), "subagent", edits) }
+        assertEquals(3, peer.mutations.size)
+    }
+
+    @Test fun overlayProfileAndHostGenerationBlockWrites(): Unit = runBlocking {
+        val before = api.load()
+        val ns = "subagent"
+        val edits = listOf(EngineChange("maxDepth", JsonPrimitive(3)))
+        val other = EngineSettingsApi(peer, "en")
+        fails(EngineIssue.Host) { other.save(before, ns, edits) }
+        peer.writable = false
+        fails(EngineIssue.ReadOnly) { api.save(before, ns, edits) }
+        peer.writable = true
+        val row = peer.sections.getValue(ns)
+        peer.sections[ns] = JsonObject(row + ("value" to JsonObject(
+            row.getValue("value").jsonObject + ("maxActiveSubagents" to JsonPrimitive(6)),
+        )))
+        fails(EngineIssue.Locked) { api.save(before, ns, edits) }
+        peer.afterRead = { api.retire() }
+        fails(EngineIssue.Host) { api.save(before, ns, edits) }
+        assertTrue(peer.mutations.isEmpty())
+    }
+
+    @Test fun webSwitchCommitsBothServicesAndClearsBothInheritedOverrides(): Unit = runBlocking {
+        val data = api.load()
+        val current = api.save(data, "web", searchChanges(data.sections.getValue("web"), true))
+        assertTrue(current.searchApi)
+        val operations = peer.mutations.single().getValue("ops").jsonArray
+        assertEquals(listOf("deepseek-search-api", "deepseek-fetch-api"), operations.map {
+            it.jsonObject.getValue("value").jsonPrimitive.content
+        })
+        val after = api.save(current, "web", searchChanges(current.sections.getValue("web"), false))
+        assertFalse(after.searchApi)
+        assertEquals(2, peer.mutations.last().getValue("ops").jsonArray.count { it.jsonObject.engineText("op") == "unset" })
+    }
+
+    @Test fun subagentFirstPickIsAtomicAndLastChoiceCannotBeRemoved(): Unit = runBlocking {
+        val data = api.load()
+        val section = data.sections.getValue(SUBAGENT_MODELS)
+        val choice = EngineRoute("p", "m")
+        val changes = modelChanges(section, choice, pending = true)
+        peer.offerModels = false
+        fails(EngineIssue.UnavailableModel) { api.save(data, section.ns, changes) }
+        assertTrue(peer.mutations.isEmpty())
+        peer.offerModels = true
+        val after = api.save(data, section.ns, changes).sections.getValue(section.ns)
+        assertTrue(after.enabled("enabled"))
+        assertEquals(listOf(choice), after.routes())
+        assertEquals(2, peer.mutations.single().getValue("ops").jsonArray.size)
+        fails(EngineIssue.KeepModel) { modelChanges(after, choice, pending = false) }
+    }
+
+    @Test fun credentialsAreWriteOnlyAndTargetsAreRecheckedBeforeSaving(): Unit = runBlocking {
+        val ns = MESSAGES_SEARCH
+        val field = listOf("apiKey")
+        val previous = api.load()
+        peer.change(ns, "apiKeyEnv", JsonPrimitive("TARGET_B"))
+        fails(EngineIssue.Target) { api.saveSecret(previous, ns, field, "fixture-secret") }
+        assertEquals(0, peer.secretCalls)
+        val stored = api.saveSecret(api.load(), ns, field, "fixture-secret")
+        assertEquals(setOf("TARGET_B"), peer.credentials)
+        assertTrue(stored.configured(checkNotNull(stored.sections[ns]?.get("apiKey"))))
+        api.saveSecret(stored, ns, field, null)
+        assertTrue(peer.credentials.isEmpty())
+        assertTrue(peer.mutations.isEmpty())
+        peer.environment = true
+        fails(EngineIssue.Environment) { api.saveSecret(api.load(), ns, field, null) }
+        assertEquals(2, peer.secretCalls)
+    }
+
+    @Test fun localSharedKeyIsOwnedByProviderSettingsOnly(): Unit = runBlocking {
+        val local = EngineSettingsApi(peer, "zh", local = true)
+        val data = local.load()
+        val field = checkNotNull(data.sections[MESSAGES_SEARCH]?.get("apiKey"))
+        assertTrue(local.shared(field))
+        fails(EngineIssue.ReadOnly) { local.saveSecret(data, MESSAGES_SEARCH, field.path, "fixture-secret") }
+        assertEquals(0, peer.secretCalls)
+    }
+
+    @Test fun wrappedAndBareSecretsNeverBecomeTextFields(): Unit = runBlocking {
+        val schema = schemaFixture("secret-wrapper")
+        val entry = buildJsonObject {
+            put("ns", "custom")
+            put("revision", 1)
+            put("schema", schema)
+            putJsonObject("value") { put("apiKey", "fixture-secret") }
+            putJsonArray("secrets") { addJsonObject { putJsonArray("path") { add("apiKey") }; put("set", false) } }
+        }
+        peer.sections["custom"] = entry
+        val original = api.load()
+        val secret = checkNotNull(original.sections["custom"]?.get("apiKey"))
+        assertEquals("TARGET_A", secret.credential)
+        assertNull(secret.current)
+        assertNull(secret.spec.default)
+        assertFalse(secret.toString().contains("fixture-secret"))
+        val direct = Json.parseToJsonElement("""{"type":"object","dict":{"apiKey":{"type":"string","meta":{"role":"secret"}}}}""")
+        peer.sections["custom"] = JsonObject(entry + ("schema" to direct))
+        fails(EngineIssue.Target) { api.saveSecret(original, "custom", secret.path, "fixture-secret") }
+        val result = api.saveSecret(api.load(), "custom", secret.path, "fixture-secret")
+        assertTrue(result.configured(checkNotNull(result.sections["custom"]?.get("apiKey"))))
+        assertEquals(0, peer.secretCalls)
+        assertEquals(1, peer.mutations.size)
+    }
+}
