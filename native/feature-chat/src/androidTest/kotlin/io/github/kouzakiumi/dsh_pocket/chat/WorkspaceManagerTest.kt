@@ -1,0 +1,145 @@
+package io.github.kouzakiumi.dsh_pocket.chat
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.Workspace
+import kotlinx.coroutines.CompletableDeferred
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+class WorkspaceManagerTest {
+    @get:Rule val compose = createComposeRule()
+
+    private val strings = L10n.of(L10nLocale.En)
+    private val alpha = Workspace("a", "/root/alpha", "Alpha", listOf("chat"))
+    private val beta = Workspace("b", "/root/beta", "Beta", emptyList())
+    private var rows by mutableStateOf(listOf(alpha, beta))
+    private var enabled by mutableStateOf(true)
+    private var visible by mutableStateOf(true)
+    private var browsed = 0
+    private val edits = mutableListOf<WorkspaceEdit>()
+
+    private fun show(result: suspend (WorkspaceEdit) -> String? = { null }) {
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                if (visible) WorkspaceManager(
+                    workspaces = rows, strings = strings, enabled = enabled,
+                    onDismiss = { visible = false },
+                    onBrowse = { browsed++ },
+                    onEdit = { edits.add(it); result(it) },
+                )
+            }
+        }
+    }
+
+    private fun node(tag: String) = compose.onNodeWithTag("workspace-$tag")
+
+    private fun clickLater(tag: String) =
+        checkNotNull(node(tag).fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+
+    @Test fun emptyListOffersBrowseAndCorrectableManualPathWithoutReplayingFailure() {
+        rows = emptyList()
+        show { if (edits.size == 1) strings.remoteWorkspaceErrInvalidPath else null }
+        compose.onNodeWithText(strings.remoteWorkspaceEmpty).assertIsDisplayed()
+        node("browse").performClick()
+        compose.runOnIdle { assertEquals(1, browsed) }
+        node("add").performClick()
+        node("path").performTextReplacement("relative")
+        node("confirm-add").assertIsNotEnabled()
+        node("path").performTextReplacement(" /root/missing ")
+        node("confirm-add").performClick()
+        node("error").assertTextEquals(strings.remoteWorkspaceErrInvalidPath)
+        node("path").assert(hasText(" /root/missing "))
+        node("path").performTextReplacement("/root/project")
+        node("error").assertDoesNotExist()
+        node("confirm-add").performClick()
+        node("path").assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(listOf(WorkspaceEdit.Add("/root/missing"), WorkspaceEdit.Add("/root/project")), edits)
+        }
+        // The manager waits for its owner's feed instead of inserting a guessed row.
+        compose.onNodeWithText(strings.remoteWorkspaceEmpty).assertExists()
+    }
+
+    @Test fun renameRejectsBlankUnchangedAndOverlongTitlesAndSubmitsOnceWhileTheFeedUpdates() {
+        val reply = CompletableDeferred<String?>()
+        val title = "树".repeat(79) + "🌱"
+        show { reply.await() }
+        node("rename-a").performClick()
+        node("name").assert(hasText("Alpha"))
+        node("confirm-rename").assertIsNotEnabled()
+        node("name").performTextReplacement("   ")
+        node("confirm-rename").assertIsNotEnabled()
+        node("name").performTextReplacement(title + "x")
+        node("confirm-rename").assertIsNotEnabled()
+        node("name").performTextReplacement(" $title ")
+        node("confirm-rename").assertIsEnabled()
+        val confirm = clickLater("confirm-rename")
+        compose.runOnIdle { confirm(); confirm() }
+        node("confirm-rename").assertIsNotEnabled()
+        compose.runOnIdle {
+            assertEquals(listOf(WorkspaceEdit.Rename(alpha, title)), edits)
+            rows = listOf(alpha.copy(title = title), beta)
+        }
+        node("confirm-rename").assertIsNotEnabled()
+        compose.runOnIdle { reply.complete(null) }
+        node("name").assertDoesNotExist()
+        compose.onNodeWithText(title).assertExists()
+        compose.runOnIdle { assertEquals(1, edits.size) }
+    }
+
+    @Test fun changedAndRemovedRowsRetireOldConfirmationsEvenAfterAnIdenticalRowReturns() {
+        show()
+        node("remove-a").performClick()
+        compose.onNodeWithText(strings.remoteWorkspaceRemoveBody).assertIsDisplayed()
+        val remove = clickLater("confirm-remove")
+        compose.runOnIdle { rows = listOf(alpha.copy(path = "/root/other"), beta) }
+        node("confirm-remove").assertDoesNotExist()
+        node("rename-a").performClick()
+        node("name").performTextReplacement("New name")
+        val rename = clickLater("confirm-rename")
+        compose.runOnIdle { rows = listOf(beta) }
+        node("confirm-rename").assertDoesNotExist()
+        compose.runOnIdle { rows = listOf(alpha, beta) }
+
+        node("remove-a").performClick()
+        compose.runOnIdle { remove(); rename() }
+        node("confirm-remove").assertIsEnabled()
+        node("cancel").performClick()
+        compose.runOnIdle { assertTrue(edits.isEmpty()) }
+        node("remove-a").performClick()
+        node("confirm-remove").performClick()
+        compose.runOnIdle { assertEquals(listOf(WorkspaceEdit.Remove(alpha)), edits) }
+    }
+
+    @Test fun longListScrollsAndMoveFollowsTheHostOrderAndEnabledState() {
+        val middle = List(25) { Workspace("w$it", "/root/$it", "Folder $it", emptyList()) }
+        rows = listOf(alpha) + middle + beta
+        enabled = false
+        show { strings.commonFailedTryAgain }
+        node("add").assertIsNotEnabled()
+        node("rename-a").assertIsNotEnabled()
+        compose.runOnIdle { enabled = true }
+        node("up-a").assertIsNotEnabled()
+        val staleMove = clickLater("down-a")
+        node("list").performScrollToNode(hasTestTag("workspace-up-b"))
+        node("down-b").assertIsNotEnabled()
+        node("up-b").assertIsDisplayed().performClick()
+        node("error").assertTextEquals(strings.commonFailedTryAgain)
+        compose.runOnIdle { rows = listOf(beta) + middle + alpha }
+        compose.runOnIdle { staleMove() }
+        node("list").performScrollToNode(hasTestTag("workspace-down-a"))
+        node("down-a").assertIsNotEnabled()
+        node("close").performClick()
+        node("manager").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(listOf(WorkspaceEdit.Move(beta, up = true)), edits) }
+    }
+}
