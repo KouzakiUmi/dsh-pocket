@@ -14,6 +14,7 @@ data class ChatPreferences(
     val hardwareEnterSends: Boolean = false,
     val textScale: Float = 1f,
     val wallpaper: Boolean = false,
+    val visualReplies: Boolean = true,
 ) {
     init { require(textScale in 0.5f..2f) }
 }

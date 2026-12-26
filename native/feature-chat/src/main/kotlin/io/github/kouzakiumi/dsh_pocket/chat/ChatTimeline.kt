@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.FileAttachment
@@ -52,6 +53,7 @@ data class ChatTimelineLabels(
     val markdown: ChatMarkdownLabels = ChatMarkdownLabels(),
     val fullText: String = expand,
     val close: String = collapse,
+    val visualStrings: L10n? = null,
 )
 
 /**
@@ -80,6 +82,8 @@ fun ChatTimeline(
     onFileAttachment: ((FileAttachment) -> Unit)? = null,
     imageModel: (ImageAttachment) -> Any? = { null },
     replyActions: (@Composable (AssistantChatItem) -> Unit)? = null,
+    visualOwner: AssistantChatItem? = null,
+    onVisualDraft: ((String) -> Unit)? = null,
 ) {
     val keys = remember(items) { chatTimelineKeys(items) }
     var previousKeys by remember { mutableStateOf(emptyList<String>()) }
@@ -163,6 +167,7 @@ fun ChatTimeline(
                     onFileAttachment = onFileAttachment,
                     imageModel = imageModel,
                     replyActions = replyActions,
+                    onVisualDraft = if (item === visualOwner) onVisualDraft else null,
                 )
             }
         }

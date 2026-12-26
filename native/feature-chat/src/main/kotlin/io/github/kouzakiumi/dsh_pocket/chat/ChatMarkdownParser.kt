@@ -227,7 +227,8 @@ object ChatMarkdownParser {
                 val info = fenceMatch.groupValues[2].trim()
                 val markerChar = marker[0]
                 val markerLen = marker.length
-                val language = info.substringBefore(' ').substringBefore('\t')
+                // Card fences must use the bare marker. Extra instructions remain visible as code.
+                val language = if (info.startsWith("dsh-ui")) info else info.substringBefore(' ').substringBefore('\t')
                 val body = StringBuilder()
                 var closed = false
                 index++

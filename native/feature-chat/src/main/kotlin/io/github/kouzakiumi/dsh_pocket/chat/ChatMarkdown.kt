@@ -30,6 +30,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -133,6 +134,8 @@ fun ChatMarkdown(
     selectable: Boolean = true,
     secondary: Boolean = false,
     useReadingFont: Boolean = false,
+    visualStrings: L10n? = null,
+    onVisualDraft: ((String) -> Unit)? = null,
 ) {
     if (text.isEmpty()) return
 
@@ -158,10 +161,13 @@ fun ChatMarkdown(
                 truncated = text.length > ChatMarkdownParser.MAX_INPUT_CHARS,
             )
         }
-        val state by produceState(initialValue = initial, key1 = text) {
-            value = withContext(Dispatchers.Default) { ChatMarkdownParser.parse(text) }
+        // A changed answer must not retain the previous card while its parse is pending.
+        key(text) {
+            val state by produceState(initialValue = initial) {
+                value = withContext(Dispatchers.Default) { ChatMarkdownParser.parse(text) }
+            }
+            state
         }
-        state
     }
 
     val tableScrollStates = remember {
@@ -177,6 +183,8 @@ fun ChatMarkdown(
             labels = labels,
             secondary = secondary,
             useReadingFont = useReadingFont,
+            visualStrings = visualStrings,
+            onVisualDraft = onVisualDraft,
             tableScrollStateFor = { groupId ->
                 tableScrollStates.getOrPut(groupId) { ScrollState(0) }
             },
@@ -200,6 +208,8 @@ private fun MarkdownBlockList(
     secondary: Boolean,
     useReadingFont: Boolean,
     tableScrollStateFor: (Int) -> ScrollState,
+    visualStrings: L10n? = null,
+    onVisualDraft: ((String) -> Unit)? = null,
 ) {
     val style = DshThemeTokens.style
     val colors = DshThemeTokens.colors
@@ -215,6 +225,7 @@ private fun MarkdownBlockList(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(DshSpace.sm),
     ) {
+        var cardCount = 0
         for (block in blocks) {
             when (block) {
                 is MarkdownBlock.Heading -> {
@@ -250,10 +261,14 @@ private fun MarkdownBlockList(
                 }
 
                 is MarkdownBlock.CodeBlock -> {
-                    MarkdownCodeBlock(
-                        block = block,
-                        labels = labels,
-                    )
+                    val card = if (visualStrings != null && block.language == "dsh-ui" && cardCount++ < 2) {
+                        remember(block) { parseVisualReply(block) }
+                    } else null
+                    if (card != null && visualStrings != null) {
+                        key(block.code) {
+                            VisualReplyCard(card, visualStrings, onVisualDraft) { MarkdownCodeBlock(block, labels) }
+                        }
+                    } else MarkdownCodeBlock(block, labels)
                 }
 
                 is MarkdownBlock.BlockQuote -> {
