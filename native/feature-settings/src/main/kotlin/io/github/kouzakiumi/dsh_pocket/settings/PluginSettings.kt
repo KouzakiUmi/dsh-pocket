@@ -133,7 +133,8 @@ fun PluginSettings(
     local: Boolean = false,
     web: PluginWebHost? = null,
     safeMode: Boolean = false,
-) = key(carrier, safeMode) {
+    linked: String? = null,
+) = key(carrier, safeMode, linked) {
     val scope = rememberCoroutineScope()
     val gateway = remember { CarrierPluginSettingsGateway(carrier, current) }
     val controller = remember { PluginSettingsController(gateway, scope) }
@@ -166,8 +167,9 @@ fun PluginSettings(
     }
     if (web != null && views != null && page != null) {
         PluginWeb(web, views, page, local, strings, current) { island = null; controller.load() }
-    } else if (market) {
-        PluginMarket(strings, state, onBack = { market = false }, reload = controller::load) { change = it }
+    } else if (market || linked != null) {
+        PluginMarket(strings, state, onBack = { if (linked == null) market = false else onBack() },
+            reload = controller::load, linked = linked) { change = it }
     } else {
         BackHandler(enabled = state.page != PluginScreenPage.List) { controller.navigateBack() }
         PluginSettingsContent(

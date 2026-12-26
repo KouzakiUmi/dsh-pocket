@@ -64,6 +64,18 @@ internal val PluginBundle.canRemove: Boolean get() =
 
 private val packageName = Regex("(?:@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*")
 internal fun validPluginName(name: String) = name.length <= 214 && packageName.matches(name)
+
+/** An external link identifies one package. Registry, version and actions come from the trusted catalog. */
+fun marketPluginLinkName(link: String): String? {
+    if (link.length > 1024) return null
+    val uri = runCatching { URI(link) }.getOrNull() ?: return null
+    if (!uri.scheme.equals("dshgo", true) && !uri.scheme.equals("https", true)) return null
+    if (uri.rawAuthority?.lowercase() !in setOf("go.chimneys.ai", "go.dshtui.com") ||
+        uri.rawQuery != null || uri.rawFragment != null || !uri.rawPath.startsWith("/p/")
+    ) return null
+    return uri.path.removePrefix("/p/").removeSuffix("/").takeIf(::validPluginName)
+}
+
 private val semver = Regex("""(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([a-zA-Z0-9.-]+))?(?:\+([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*))?""")
 private fun isMarketVersion(version: String): Boolean {
     val match = semver.matchEntire(version.takeIf { it.length <= 256 } ?: return false) ?: return false
@@ -200,7 +212,7 @@ private fun marketFile(url: String): JsonObject =
         Json.parseToJsonElement(source.readUtf8()).jsonObject
     }
 
-internal suspend fun loadMarket(source: MarketSource, locale: String, app: String): List<MarketEntry> =
+internal suspend fun loadMarket(source: MarketSource, locale: String, app: String, linked: String? = null): List<MarketEntry> =
     withContext(Dispatchers.IO) {
         fun read(from: MarketSource): List<MarketEntry> {
             for (base in from.urls) {
@@ -213,7 +225,9 @@ internal suspend fun loadMarket(source: MarketSource, locale: String, app: Strin
             error("Market unavailable")
         }
         val official = runCatching { read(MarketSource.Official) }.getOrNull()
-        if (source == MarketSource.Official) return@withContext checkNotNull(official)
+        if (source == MarketSource.Official || (linked != null && official?.any { it.name == linked } == true)) {
+            return@withContext checkNotNull(official)
+        }
         val community = read(source)
         // Never let a community entry replace an official pin or bypass its checks during an outage.
         if (official == null) community.map { it.copy(sourceReady = false) }

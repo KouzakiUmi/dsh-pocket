@@ -61,6 +61,7 @@
                 <data android:scheme="https" android:host="go.dshtui.com" />
                 <data android:pathPrefix="/share/" />
                 <data android:pathPrefix="/c/" />
+                <data android:pathPrefix="/p/" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -72,6 +73,7 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="content" android:mimeType="application/vnd.dshgo+json" />
+                <data android:scheme="content" android:mimeType="application/octet-stream" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

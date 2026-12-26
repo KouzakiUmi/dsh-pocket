@@ -61,6 +61,7 @@ import io.github.kouzakiumi.dsh_pocket.terminal.TerminalRoute
 import io.github.kouzakiumi.dsh_pocket.settings.ScheduleSettings
 import io.github.kouzakiumi.dsh_pocket.settings.McpSettings
 import io.github.kouzakiumi.dsh_pocket.settings.PluginSettings
+import io.github.kouzakiumi.dsh_pocket.settings.marketPluginLinkName
 import io.github.kouzakiumi.dsh_pocket.agent.AgentRoute
 import io.github.kouzakiumi.dsh_pocket.hive.HiveRoute
 import io.github.kouzakiumi.dsh_pocket.settings.SessionLibrary
@@ -94,7 +95,7 @@ import kotlinx.coroutines.flow.first
 @Serializable internal object TerminalRoutePage
 @Serializable internal object ScheduleSettingsPage
 @Serializable internal object McpSettingsPage
-@Serializable internal object PluginSettingsPage
+@Serializable internal data class PluginSettingsPage(val plugin: String? = null)
 @Serializable internal object AgentRoutePage
 @Serializable internal object LibraryRoute
 
@@ -357,10 +358,11 @@ private fun HostDestinations(
                 })
             }
         }
-        composable<PluginSettingsPage> {
+        composable<PluginSettingsPage> { entry ->
             val web = remember(carrier) { model.pluginWeb(carrier) }
             PluginSettings(carrier, strings, back, current = { model.owns(carrier) },
-                local = model.managedLocal, web = web, safeMode = model.safeMode)
+                local = model.managedLocal, web = web, safeMode = model.safeMode,
+                linked = entry.toRoute<PluginSettingsPage>().plugin)
         }
         composable<EngineSettingsPage> { entry ->
             fun show(route: Any) {
@@ -369,7 +371,7 @@ private fun HostDestinations(
             EngineSettings(
                 carrier, strings, back,
                 onProviders = { show(ProviderSettingsPage) }, onMcp = { show(McpSettingsPage) },
-                onPlugins = { show(PluginSettingsPage) },
+                onPlugins = { show(PluginSettingsPage()) },
                 initialNamespace = entry.toRoute<EngineSettingsPage>().section,
                 current = { model.owns(carrier) }, local = model.managedLocal,
             )
@@ -693,7 +695,7 @@ private fun ChatListContent(
                                 if (workspaceActions == null || model.workspaceActions !== workspaceActions) return@LaunchedEffect
                                 managing = true
                             }
-                            ShellPage.Plugins -> navigate(PluginSettingsPage)
+                            ShellPage.Plugins -> navigate(PluginSettingsPage(entry.plugin))
                             ShellPage.Channels -> navigate(ChannelSettingsPage)
                             ShellPage.Providers -> navigate(ProviderSettingsPage)
                             ShellPage.Schedules -> navigate(ScheduleSettingsPage)
@@ -762,7 +764,7 @@ private fun ChatListContent(
                             DropdownMenuItem(text = { Text(strings.desktopAgents) },
                                 onClick = { expanded = false; navigate(AgentRoutePage) }, modifier = Modifier.testTag("open-agents"))
                             DropdownMenuItem(text = { Text(strings.catalogPlugins) },
-                                onClick = { expanded = false; navigate(PluginSettingsPage) }, modifier = Modifier.testTag("open-plugins"))
+                                onClick = { expanded = false; navigate(PluginSettingsPage()) }, modifier = Modifier.testTag("open-plugins"))
                             DropdownMenuItem(text = { Text(strings.agentInventoryMcp) },
                                 onClick = { expanded = false; navigate(McpSettingsPage) }, modifier = Modifier.testTag("open-mcp"))
                             DropdownMenuItem(text = { Text(strings.viewScheduleTitle) },
@@ -1011,7 +1013,7 @@ private fun chatLinkHandler(
     return { link ->
         if (model.selection === chat) runCatching {
             val uri = URI(link)
-            if (uri.scheme.equals("dshgo", true) || isShareLink(link)) {
+            if (uri.scheme.equals("dshgo", true) || isShareLink(link) || marketPluginLinkName(link) != null) {
                 inbox.openPage(link)
             } else {
                 require(uri.scheme in setOf("http", "https") && uri.host != null && uri.userInfo == null)

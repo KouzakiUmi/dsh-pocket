@@ -6,6 +6,9 @@ import org.junit.Test
 class ShellInboxTest {
     @Test fun linksOnlySelectKnownPages() {
         assertEquals(ShellPage.Settings, ShellPage.parse("dshgo://open/settings"))
+        assertEquals(ShellPage.Interface, ShellPage.parse("dshgo://open/chat-text-size"))
+        assertEquals(ShellPage.Permissions, ShellPage.parse("dshgo://open/phone-files"))
+        assertEquals(ShellPage.Search, ShellPage.parse("dshgo://open/all-features"))
         assertEquals(ShellPage.Theme, ShellPage.parse("DSHGO://OPEN/dark-mode/"))
         assertEquals(ShellPage.Appearance, ShellPage.parse("dshgo://open/mono-font"))
         assertEquals(ShellPage.Workspaces, ShellPage.parse("dshgo://open/workspaces"))
@@ -31,6 +34,20 @@ class ShellInboxTest {
 
     @Test fun browserReturnsAndPrivateSharesOnlyEnterTheInMemoryQueue() {
         val inbox = ShellInbox()
+        for (url in listOf("dshgo://go.dshtui.com/p/%40dsh-go%2Fmedia", "https://go.chimneys.ai/p/@dsh-go/media")) {
+            inbox.openPage(url)
+            val delivery = checkNotNull(inbox.current)
+            val page = delivery.entry as ShellEntry.Page
+            assertEquals(ShellPage.Plugins, page.page)
+            assertEquals("@dsh-go/media", page.plugin)
+            assertTrue(inbox.finish(delivery))
+        }
+        for (url in listOf("dshgo://go.dshtui.com.invalid/p/demo", "dshgo://user@go.chimneys.ai/p/demo",
+            "dshgo://go.dshtui.com/p/demo?install=1", "dshgo://go.dshtui.com/p/%2e%2e%2ffile")) {
+            inbox.openPage(url)
+            assertSame(ShellEntry.Invalid, inbox.current?.entry)
+            inbox.clear()
+        }
         val link = "https://go.chimneys.ai/c/0123456789#k=" + "a".repeat(43)
         inbox.openPage("dshgo://forum/auth?payload=abc%3D")
         inbox.openPage(link)

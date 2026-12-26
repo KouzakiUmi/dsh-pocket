@@ -12,6 +12,7 @@ import io.github.kouzakiumi.dsh_pocket.phoneui.PhonePage
 import io.github.kouzakiumi.dsh_pocket.core.platform.entry.IncomingShare
 import io.github.kouzakiumi.dsh_pocket.core.platform.entry.NativeShareIntake
 import io.github.kouzakiumi.dsh_pocket.settings.isForumLink
+import io.github.kouzakiumi.dsh_pocket.settings.marketPluginLinkName
 import io.github.kouzakiumi.dsh_pocket.settings.share.isShareLink
 import java.net.URI
 import kotlinx.coroutines.CancellationException
@@ -62,7 +63,7 @@ internal enum class ShellPage(val engineNamespace: String? = null, val phone: Ph
                 "models" -> Providers
                 "remote" -> Remote
                 "engine-settings" -> EngineSettings
-                "permission" -> Permissions
+                "permission", "permission-default", "phone-files" -> Permissions
                 "agent-presets" -> Presets
                 "account" -> Account
                 "personalization" -> Personalization
@@ -74,7 +75,8 @@ internal enum class ShellPage(val engineNamespace: String? = null, val phone: Ph
                 "subagent-settings" -> Subagent
                 "agent-loop" -> AgentLoop
                 "shell-settings" -> Shell
-                "interface" -> Interface
+                "interface", "chat-text-size", "slim-mode" -> Interface
+                "all-features" -> Search
                 "notifications" -> Notifications
                 "performance" -> Performance
                 "background" -> Background
@@ -99,7 +101,7 @@ internal sealed interface ShellEntry {
     data object Invalid : ShellEntry
     data object Resume : ShellEntry
     data object RelaySwitch : ShellEntry
-    class Page(val page: ShellPage) : ShellEntry
+    class Page(val page: ShellPage, val plugin: String? = null) : ShellEntry
     // Not a data class. Avoid logging the one-time pairing secret.
     class Pairing(val link: String) : ShellEntry
     class Forum(val link: String) : ShellEntry
@@ -135,8 +137,10 @@ internal class ShellInbox {
 
     fun openPage(link: String) {
         val page = ShellPage.parse(link)
+        val plugin = marketPluginLinkName(link)
         offer(when {
             page != null -> ShellEntry.Page(page)
+            plugin != null -> ShellEntry.Page(ShellPage.Plugins, plugin)
             isComputerPairOffer(link) -> ShellEntry.Pairing(link)
             isForumLink(link) -> ShellEntry.Forum(link)
             isShareLink(link) -> ShellEntry.Share(link)
@@ -147,19 +151,10 @@ internal class ShellInbox {
     fun receive(app: Context, intent: Intent, scope: CoroutineScope) {
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         when (intent.action) {
-            Intent.ACTION_VIEW -> {
-                val uri = intent.data
-                if (uri?.scheme == "content") {
-                    if (shareFile(uri, intent)) offer(ShellEntry.Share(file = Uri.parse(uri.toString())))
-                    else offer(ShellEntry.Invalid)
-                } else openPage(intent.dataString.orEmpty())
-            }
-            Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> {
-                if (intent.action == Intent.ACTION_SEND && intent.type == "application/vnd.dshgo+json") {
-                    @Suppress("DEPRECATION")
-                    val file = runCatching { intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) }.getOrNull()
-                    if (file != null && shareFile(file, intent)) offer(ShellEntry.Share(file = Uri.parse(file.toString())))
-                    else offer(ShellEntry.Invalid)
+            Intent.ACTION_VIEW, Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> {
+                val view = intent.action == Intent.ACTION_VIEW
+                if (view && intent.data?.scheme != "content") {
+                    openPage(intent.dataString.orEmpty())
                     return
                 }
                 val delivery = offer(ShellEntry.Loading) ?: return
@@ -172,9 +167,15 @@ internal class ShellInbox {
                         null
                     }
                     if (delivery in queue) {
-                        if (result == null) queue.remove(delivery)
-                        else delivery.entry = if (result.files.isEmpty() && result.images.isEmpty() && result.skipped == 0 &&
-                            isShareLink(result.text)) ShellEntry.Share(result.text) else ShellEntry.Compose(result)
+                        val file = result?.shareCode
+                        when {
+                            file != null -> delivery.entry = ShellEntry.Share(file = file)
+                            view || intent.type == "application/vnd.dshgo+json" -> delivery.entry = ShellEntry.Invalid
+                            result == null -> queue.remove(delivery)
+                            result.files.isEmpty() && result.images.isEmpty() && result.skipped == 0 &&
+                                isShareLink(result.text) -> delivery.entry = ShellEntry.Share(result.text)
+                            else -> delivery.entry = ShellEntry.Compose(result)
+                        }
                     }
                 }
             }
@@ -187,11 +188,6 @@ internal class ShellInbox {
             }
         }
     }
-
-    // No provider lookup here. The dedicated reader rechecks the provider and grant on explicit open.
-    private fun shareFile(uri: Uri, intent: Intent) = uri.scheme == "content" &&
-        intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0 && uri.toString().length <= 8192 &&
-        (intent.type == "application/vnd.dshgo+json" || uri.lastPathSegment?.endsWith(".dshgo", true) == true)
 
     fun finish(delivery: ShellDelivery): Boolean {
         if (current !== delivery) return false
