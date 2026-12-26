@@ -58,7 +58,7 @@ import kotlinx.coroutines.launch
 private enum class TeamTab { Members, Tasks, Messages }
 
 /** Equality of two credentials or endpoint descriptions is not ownership of a live connection. */
-private class TeamConnection(private val carrier: DshCarrier) {
+internal class TeamConnection(private val carrier: DshCarrier) {
     override fun equals(other: Any?) = other is TeamConnection && other.carrier === carrier
     override fun hashCode() = System.identityHashCode(carrier)
 }
@@ -135,7 +135,7 @@ fun AgentTeamPage(
         val owner = board
         val child = member
         if (child != null && owner != null) {
-            ChildConversation(child.name, strings, load = { readTeamMember(carrier, owner, child) },
+            ChildPreview(carrier, owner.lead, child, strings, load = { readTeamMember(carrier, owner, child) },
                 onBack = { member = null },
                 current = { active() && board === owner && member === child })
             return@key
@@ -264,7 +264,8 @@ private fun TeamRoster(board: TeamBoard, strings: L10n, onMember: (TeamMember) -
                 if (member.lead) strings.botsOwner else member.duty?.takeUnless { it == member.name }, member.model)
             DshSettingsRow(member.name, Modifier.testTag("agent-team-member-" + member.id),
                 subtitle = detail.joinToString(" · "),
-                onClick = if (member.lead || member.phase != "active") null else ({ onMember(member) }))
+                onClick = if (member.lead || member.phase != "active" || member.mode == "external") null
+                    else ({ onMember(member) }))
         }
         if (board.members.none { !it.lead }) item { Text(strings.botsTeamCreateHint, Modifier.padding(16.dp)) }
     }

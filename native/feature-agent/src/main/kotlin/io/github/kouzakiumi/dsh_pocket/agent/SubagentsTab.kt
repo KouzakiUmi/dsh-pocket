@@ -49,9 +49,7 @@ fun subagentLineage(root: String, rows: List<SessionSummary>): List<SubagentNode
             if (matches != null && (child == null || !child.isSubagent || child.parentSessionId != parent)) continue
             if (!seen.add(id)) continue
             val identity = child?.projections?.values?.get("subagent") as? JsonObject
-            val modes = listOfNotNull(entry?.text("mode"), identity?.text("mode"))
-            val mode = if ("external" in modes) "external"
-                else modes.firstOrNull { it == "continuable" || it == "one-shot" } ?: "unknown"
+            val mode = childMode(entry, identity)
             val title = child?.title?.trim()?.ifEmpty { null }
             val label = entry?.text("label")?.trim()?.ifEmpty { null }
                 ?: identity?.text("label")?.trim()?.ifEmpty { null } ?: title
@@ -70,14 +68,16 @@ fun SubagentsTab(
     carrier: DshCarrier, nodes: List<SubagentNode>, frame: NativeChatFrame, calls: List<ToolChatItem>,
     strings: L10n, current: () -> Boolean,
 ) {
-    var preview by remember(carrier, frame.session, nodes) { mutableStateOf<SubagentNode?>(null) }
+    var preview by remember(TeamConnection(carrier), frame.session, nodes) {
+        mutableStateOf<SubagentNode?>(null, referentialEqualityPolicy())
+    }
     val selected = preview
     if (selected != null) {
         val name = selected.label ?: strings.stateSubagent
         val member = TeamMember(selected.id, name, false, "active", null, selected.running, selected.model, null, selected.mode)
-        key(selected) {
-            ChildConversation(name, strings, load = { childTranscript(carrier, selected.parent, member) },
-                onBack = { preview = null }, current = { current() && preview == selected })
+        key(TeamConnection(carrier), frame.actions, selected) {
+            ChildPreview(carrier, selected.parent, member, strings, load = { childTranscript(carrier, selected.parent, member) },
+                onBack = { preview = null }, current = { current() && preview === selected })
         }
         return
     }
