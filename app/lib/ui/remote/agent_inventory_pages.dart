@@ -27,7 +27,6 @@ import '../common/sheet_title_bar.dart';
 import '../common/status_dot.dart' show StatusTone;
 import '../features/feature_format.dart';
 import '../features/feature_widgets.dart';
-import '../features/native_feature_page.dart';
 import '../providers/provider_widgets.dart' show ProviderDot;
 import '../settings/settings_widgets.dart' show SettingsTile;
 import '../shell/page_frame.dart';
@@ -165,107 +164,6 @@ class AgentInventoryPage extends ConsumerWidget {
     final genericAcp = backendId.startsWith('acp:');
     bool canManage(String status) => caps.toggle || (caps.reconnect && status != 'disabled');
 
-    Widget nativePage() {
-      final data = NativeSettingsData(l10n);
-      final groups = <NativeRow>[];
-      if (async.hasError && !async.isLoading) {
-        groups.add(
-          data.group('error', '', [
-            if (agentOpUnsupported(async.error))
-              data.info('unsupported', l10n.agentInventoryUpdateHost, l10n.agentInventoryUpdateHostHint)
-            else
-              data.link(
-                'retry',
-                l10n.commonRetry,
-                () => ref.invalidate(agentInventoryProvider(backendId)),
-                detail: featureErrorText(l10n.agentInventoryFailed, async.error!),
-              ),
-          ]),
-        );
-      } else if (inventory != null) {
-        switch (part) {
-          case AgentInventoryPart.mcp:
-            if (inventory.mcpServers.isNotEmpty) {
-              groups.add(
-                data.group('servers', '', [
-                  for (final (index, server) in inventory.mcpServers.indexed)
-                    data.entry(
-                      'server-$index',
-                      server.name,
-                      AppIcons.pluginInventory,
-                      !genericAcp && canManage(server.status)
-                          ? () => showServer(server.name, server.status == 'disabled')
-                          : null,
-                      detail: _serverDetail(
-                        l10n,
-                        server.status,
-                        server.toolCount,
-                        server.scope,
-                        acpManaged: genericAcp,
-                      ),
-                    ),
-                ]),
-              );
-            }
-          case AgentInventoryPart.skills:
-            if (inventory.skills.isNotEmpty) {
-              groups.add(
-                data.group('skills', l10n.agentContextSkills, [
-                  for (final (index, skill) in inventory.skills.indexed)
-                    data.info('skill-$index', skill.name, skill.description ?? ''),
-                ]),
-              );
-            }
-            if (inventory.subagents.isNotEmpty) {
-              groups.add(
-                data.group('agents', l10n.hubTabSubagents, [
-                  for (final (index, agent) in inventory.subagents.indexed)
-                    data.info('agent-$index', agent.name, agent.description ?? ''),
-                ]),
-              );
-            }
-          case AgentInventoryPart.instructions:
-            if (inventory.instructionFiles.isNotEmpty) {
-              groups.add(
-                data.group('files', '', [
-                  for (final (index, file) in inventory.instructionFiles.indexed)
-                    data.entry(
-                      'file-$index',
-                      instructionFileName(file.path),
-                      file.exists ? AppIcons.instructions : AppIcons.fileNew,
-                      () => openFile(file.path, file.exists),
-                      detail: _fileDetail(l10n, file.path, file.exists, file.scope),
-                    ),
-                ]),
-              );
-            }
-        }
-      }
-      final hasEntries = inventory != null && groups.isNotEmpty;
-      if (groups.isEmpty) {
-        final status = async.isLoading
-            ? l10n.stateLoading
-            : inventory == null
-            ? l10n.agentInventoryLater
-            : genericAcp
-            ? (part == AgentInventoryPart.mcp ? l10n.agentInventoryMcpClientOnly : l10n.agentInventoryCliManaged)
-            : empty;
-        groups.add(data.group('state', '', [data.info('status', status, '')]));
-      }
-      final note = genericAcp
-          ? (part == AgentInventoryPart.mcp ? l10n.agentInventoryMcpClientOnly : l10n.agentInventoryCliManaged)
-          : null;
-      return NativeSettingsPage(
-        title: title,
-        subtitle: note ?? (hasEntries ? l10n.agentInventoryNote(agent) : null),
-        data: data,
-        groups: groups,
-        scope: (backendId, part, owner, inventory, caps, async.isLoading, async.error),
-      );
-    }
-
-    if (ref.watch(nativeActionsProvider)) return nativePage();
-
     final List<Widget> children;
     if (async.hasError && !async.isLoading) {
       children = [
@@ -315,7 +213,6 @@ class AgentInventoryPage extends ConsumerWidget {
   }) async {
     final l10n = context.l10n;
     final caps = ref.read(agentChatProvider).capabilities;
-    final native = ref.read(nativeActionsProvider);
     final choices = [
       if (caps.mcpReconnect && !off) (reconnect: true, icon: AppIcons.refresh, title: l10n.agentMcpReconnect),
       if (caps.mcpToggle)
@@ -330,37 +227,27 @@ class AgentInventoryPage extends ConsumerWidget {
       context,
       builder: (sheet) => SafeArea(
         top: false,
-        child: native
-            ? NativeActionPanel(
-                title: name,
-                groups: [
-                  PanelActionGroup([
-                    for (final item in choices)
-                      PanelAction(item.title, () => Navigator.pop(sheet, item.reconnect), icon: item.icon),
-                  ]),
-                ],
-              )
-            : Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SheetTitleBar(name),
-                  SheetGroup(
-                    margin: const EdgeInsets.symmetric(horizontal: SheetTitleBar.inset),
-                    children: [
-                      for (final item in choices)
-                        SettingsTile(
-                          icon: item.icon,
-                          tinted: false,
-                          chevron: false,
-                          title: item.title,
-                          onTap: () => Navigator.pop(sheet, item.reconnect),
-                        ),
-                    ],
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SheetTitleBar(name),
+            SheetGroup(
+              margin: const EdgeInsets.symmetric(horizontal: SheetTitleBar.inset),
+              children: [
+                for (final item in choices)
+                  SettingsTile(
+                    icon: item.icon,
+                    tinted: false,
+                    chevron: false,
+                    title: item.title,
+                    onTap: () => Navigator.pop(sheet, item.reconnect),
                   ),
-                  const SizedBox(height: 20),
-                ],
-              ),
+              ],
+            ),
+            const SizedBox(height: 20),
+          ],
+        ),
       ),
     );
     if (reconnect == null || !context.mounted || !ownsList() || ModalRoute.of(context)?.isCurrent != true) return;

@@ -16,16 +16,12 @@ import '../../state/agent_settings_state.dart';
 import '../../state/model_channels_state.dart';
 import '../../state/pi_channel_models.dart';
 import '../bots/bot_sheets.dart' show confirmDelete;
-import '../common/app_sheet.dart';
 import '../common/fade_in.dart';
 import '../common/list_page_row.dart';
-import '../common/native_action_panel.dart';
 import '../features/feature_format.dart';
 import '../features/feature_widgets.dart';
 import '../features/schedule_editor/schedule_pickers.dart' show SelectedMark;
 import '../providers/provider_widgets.dart' show Monogram;
-import '../settings/native_offline_row.dart';
-import '../settings/native_settings_page.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
@@ -45,9 +41,6 @@ class AgentApiKeysPage extends ConsumerStatefulWidget {
   @override
   ConsumerState<AgentApiKeysPage> createState() => _AgentApiKeysPageState();
 }
-
-/// What one key's operations are called in its menu.
-enum _KeyAction { use, edit, remove }
 
 /// What a row shows of a key: its service, the last characters the Host sent
 /// and its model, without the context-window tag (「[1m]」) that only crowds
@@ -188,48 +181,6 @@ class _AgentApiKeysPageState extends ConsumerState<AgentApiKeysPage> {
     _say(_endpoints ? context.l10n.agentEndpointsNote : context.l10n.agentApiKeySwitched(saved.current?.name ?? ''));
   }
 
-  /// One key's operations, in the native menu. Every row closes the sheet
-  /// with its action, so the one-shot native panel is exactly this menu's
-  /// shape; a sheet of a host that is no longer the active one closes
-  /// without acting.
-  Future<void> _keyMenu(AgentApiKeys keys, AgentApiKey key, bool Function() current) async {
-    if (_busy != null) return;
-    final action = await showAppSheet<_KeyAction>(
-      context,
-      builder: (sheet) {
-        final l10n = sheet.l10n;
-        void pick(_KeyAction value) {
-          Navigator.of(sheet).pop(current() ? value : null);
-        }
-
-        return SafeArea(
-          top: false,
-          child: NativeActionPanel(
-            title: key.name,
-            detail: _keyDetail(key),
-            groups: [
-              PanelActionGroup([
-                if (!_endpoints && key.id != keys.active)
-                  PanelAction(l10n.agentApiKeysUses(key.name), () => pick(_KeyAction.use), icon: AppIcons.selected),
-                PanelAction(l10n.commonEdit, () => pick(_KeyAction.edit), icon: AppIcons.edit),
-                PanelAction(l10n.commonDelete, () => pick(_KeyAction.remove), icon: AppIcons.delete, danger: true),
-              ]),
-            ],
-          ),
-        );
-      },
-    );
-    if (action == null || !mounted || !current()) return;
-    switch (action) {
-      case _KeyAction.use:
-        await _use(key);
-      case _KeyAction.edit:
-        await _edit(keys, key);
-      case _KeyAction.remove:
-        await _remove(key);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
@@ -244,9 +195,6 @@ class _AgentApiKeysPageState extends ConsumerState<AgentApiKeysPage> {
       if (_busy != null) setState(() => _busy = null);
     });
     final connected = ref.watch(agentSettingsTargetProvider) != null;
-    if (ref.watch(nativeActionsProvider)) {
-      return _nativePage(label: label, async: async, connected: connected);
-    }
     return AppPage.list(
       title: _endpoints ? l10n.agentEndpointsTitle : l10n.agentSettingsApi,
       subtitle: keys == null || _endpoints
@@ -273,100 +221,6 @@ class _AgentApiKeysPageState extends ConsumerState<AgentApiKeysPage> {
           _ => const FeatureLoading(),
         },
       ],
-    );
-  }
-
-  /// The same list on Android, as the registered native settings page: one
-  /// row per saved key carrying only what the Flutter row shows, the key's
-  /// operations in a native menu, and the same add, account and failure
-  /// rows. A row is inert while an operation runs and once the page's host
-  /// is no longer the active one.
-  Widget _nativePage({required String label, required AsyncValue<AgentApiKeys?> async, required bool connected}) {
-    final l10n = context.l10n;
-    final data = NativeSettingsData(l10n);
-    final target = ref.watch(agentSettingsTargetProvider);
-    final keys = async.asData?.value;
-    bool current() =>
-        _owns(target) && _busy == null && identical(ref.read(agentApiKeysProvider(_id)).asData?.value, keys);
-    VoidCallback? when(VoidCallback run) => _busy == null
-        ? () {
-            if (current()) run();
-          }
-        : null;
-    final groups = <NativeRow>[];
-    if (!connected) {
-      groups.add(data.group('state', '', [nativeOfflineRow(ref, data)]));
-    } else if (async.hasError) {
-      groups.add(
-        data.group('state', '', [
-          data.link(
-            'retry',
-            l10n.commonRetry,
-            when(() => ref.invalidate(agentApiKeysProvider(_id))),
-            detail: featureErrorText(l10n.agentApiKeysLoadFailed, async.error!),
-          ),
-        ]),
-      );
-    } else if (async.isLoading) {
-      groups.add(data.group('state', '', [data.info('loading', l10n.stateLoading, '')]));
-    } else if (keys == null) {
-      groups.add(data.group('state', '', [data.info('unsupported', l10n.agentApiKeysUnsupported, '')]));
-    } else {
-      groups.add(
-        data.group('keys', keys.keys.isEmpty ? '' : (_endpoints ? l10n.agentEndpointsSaved : l10n.agentApiKeysSaved), [
-          // A selected radio cannot be tapped on Android. Keep the active
-          // key's edit and delete menu available with a checked action row.
-          for (final (index, key) in keys.keys.indexed)
-            {
-              ...data.link(
-                'key-$index',
-                key.name,
-                when(() => unawaited(_keyMenu(keys, key, current))),
-                detail: _keyDetail(key),
-              ),
-              if (!_endpoints && key.id == keys.active) 'icon': AppIcons.selected.codePoint,
-            },
-          data.link(
-            'add',
-            _endpoints ? l10n.agentEndpointsAdd : l10n.agentApiKeysAdd,
-            when(() => unawaited(_edit(keys))),
-            detail: keys.keys.isNotEmpty
-                ? null
-                : _endpoints
-                ? l10n.agentEndpointsHint
-                : agentApiKeyHint(l10n, _id),
-          ),
-        ], footer: _endpoints ? l10n.agentEndpointsNote : l10n.agentApiKeyNewChatsOnly),
-      );
-      if (!_endpoints && keys.active != null) {
-        groups.add(
-          data.group('account', '', [
-            data.link(
-              'use-account',
-              l10n.agentSignInBackToAccount,
-              when(() => unawaited(_useAccount())),
-              detail: l10n.agentSignInBackToAccountHint(label),
-            ),
-          ]),
-        );
-      }
-    }
-    return NativeSettingsPage(
-      title: _endpoints ? l10n.agentEndpointsTitle : l10n.agentSettingsApi,
-      subtitle: keys == null || _endpoints
-          ? label
-          : [
-              label,
-              if (keys.current case final key?)
-                l10n.agentApiKeysUses(key.name)
-              else
-                l10n.agentSignInBackToAccountHint(label),
-            ].join(' · '),
-      data: data,
-      groups: groups,
-      // The page's own host, list and operation: a retired page's rows are
-      // turned off, never re-armed for the host that replaced it.
-      scope: (target, _id, keys, async.isLoading, async.hasError, _busy),
     );
   }
 

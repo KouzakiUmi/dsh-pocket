@@ -212,26 +212,19 @@ jobs:
           # Independent UI, Agent state and transport tests don't read the main chat flag.
           single_mode_tests=(
             test/remote/ssh_link_test.dart test/remote/ssh_forward_deadline_test.dart test/remote/ssh_cancellation_test.dart test/remote/gateway_road_test.dart
-            test/remote/session_backup_store_test.dart test/remote/session_backup_page_test.dart test/remote/native_session_backup_test.dart
+            test/remote/session_backup_store_test.dart test/remote/session_backup_page_test.dart
             test/settings/voice_settings_test.dart test/settings/native_voice_settings_test.dart test/settings/about_page_test.dart
             test/settings/third_party_licenses_test.dart
             test/features/native_feature_pages_test.dart test/features/native_schedule_detail_test.dart test/features/native_schedule_list_test.dart
             test/features/native_schedule_choice_test.dart test/features/native_schedule_zone_test.dart test/chat/header_schedule_format_test.dart
-            test/agents/agent_disable_test.dart test/agents/agent_known_state_test.dart test/agents/native_team_test.dart test/agents/agent_permissions_state_test.dart
+            test/agents/agent_disable_test.dart test/agents/agent_known_state_test.dart test/agents/native_team_test.dart test/agents/team_page_test.dart test/agents/agent_permissions_state_test.dart
             test/agents/pi_channel_models_test.dart test/agents/pi_new_chat_models_test.dart test/agents/agent_model_reopen_test.dart
             test/agents/native_agent_history_sheet_test.dart test/agents/native_agent_handoff_test.dart
-            test/agents/native_agent_effort_test.dart test/agents/agent_effort_layout_test.dart
+            test/agents/agent_effort_layout_test.dart
             test/remote/agent_settings_default_model_test.dart test/remote/channel_models_refresh_test.dart
-            test/remote/native_agent_inventory_test.dart test/remote/agent_instruction_owner_test.dart
-            test/remote/native_agent_instruction_test.dart
-            test/remote/native_agent_custom_test.dart test/remote/native_agent_keys_test.dart
-            test/remote/native_agent_api_key_form_test.dart
-            test/remote/native_model_channel_test.dart
-            test/remote/native_devices_page_test.dart test/remote/devices_page_test.dart
-            test/remote/native_agent_providers_test.dart
-            test/remote/native_agent_provider_login_test.dart
-            test/remote/native_agent_sign_in_test.dart
-            test/remote/native_agent_settings_test.dart
+            test/remote/agent_inventory_page_test.dart test/remote/agent_instruction_owner_test.dart
+            test/remote/agent_custom_page_test.dart test/remote/agent_keys_page_test.dart
+            test/remote/devices_page_test.dart
             test/phone/phone_always_allow_test.dart
           )
           # The share panel and message menu suites also include untracked golden images.
@@ -260,7 +253,7 @@ jobs:
             test/settings/native_notifications_test.dart test/settings/notification_settings_harmony_test.dart test/notify/live_resume_test.dart \
             test/settings/settings_hub_geometry_test.dart test/plugin_config/plugin_config_page_test.dart \
             test/l10n/language_switch_test.dart \
-            test/settings/native_card_theme_test.dart test/agents/agent_effort_picker_test.dart test/agents/session_model_picker_test.dart test/agents/android_session_probe_test.dart \
+            test/settings/native_card_theme_test.dart test/agents/agent_effort_picker_test.dart test/agents/session_model_picker_test.dart \
             test/agents/probe_session_server_test.dart \
             test/engine_settings/new_chat_defaults_test.dart \
             test/themes/controls_theme_test.dart test/common/search_capsule_geometry_test.dart test/drawer/drawer_geometry_test.dart \
@@ -296,8 +289,8 @@ jobs:
           run_suite schedule-editor flutter test --no-pub -r expanded test/features/schedule_editor_test.dart --name '^(?!.*goldens).*'
           run_suite preset-editor flutter test --no-pub -r expanded test/features/preset_editor_test.dart \
             test/features/preset_composition_test.dart --name '^(?!.*goldens).*'
-          run_suite channels flutter test --no-pub -r expanded test/remote/model_channels_ui_test.dart test/remote/native_model_channels_test.dart \
-            test/remote/native_channel_actions_test.dart
+          run_suite channels flutter test --no-pub -r expanded test/remote/model_channels_ui_test.dart test/remote/model_channels_page_test.dart \
+            test/remote/channel_actions_page_test.dart
           # Catalog and ＋ panel image baselines are not tracked in Git.
           run_suite catalog-plus flutter test --no-pub -r expanded test/agents/lineage_test.dart test/chat/plus_panel_test.dart --name '^(?!.*golden)'
           # The welcome and upgrade notice image baselines are also untracked.

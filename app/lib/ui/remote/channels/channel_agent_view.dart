@@ -25,12 +25,9 @@ import '../../../state/hosts_state.dart';
 import '../../../state/model_channels_state.dart';
 import '../../common/fade_in.dart';
 import '../../common/list_page_row.dart';
-import '../../common/native_action_panel.dart';
 import '../../features/feature_widgets.dart';
-import '../../features/native_feature_page.dart' show FeatureRows, NativeRow, NativeSettingsData, NativeSettingsPage;
 import '../../theme/app_icons.dart';
 import '../agent_sign_in_page.dart';
-import '../model_channels_page.dart';
 import 'channel_bits.dart';
 import 'channel_ops.dart';
 import 'channel_rows.dart';
@@ -54,8 +51,6 @@ class ChannelAgentView extends ConsumerStatefulWidget {
     required this.target,
     this.compact = false,
     this.onSwitched,
-    this.onManage,
-    this.onPickBackend,
   });
 
   final ModelChannels all;
@@ -66,12 +61,6 @@ class ChannelAgentView extends ConsumerStatefulWidget {
 
   /// After a switch went through.
   final VoidCallback? onSwitched;
-
-  /// The quick sheet's manage-and-add entry in the native compact panel.
-  final VoidCallback? onManage;
-
-  /// Full-page navigation only. Null selection returns to all channels.
-  final ValueChanged<String?>? onPickBackend;
 
   @override
   ConsumerState<ChannelAgentView> createState() => _ChannelAgentViewState();
@@ -84,7 +73,7 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
   /// Each tested channel's last line (「测速中…」 while it runs).
   final _probes = <String, String>{};
 
-  /// Retires native closures across host, connection or session hops, even if
+  /// Retires callbacks across host, connection or session hops, even if
   /// a transient change was coalesced back to the same value in one frame.
   int _epoch = 0;
   int _lifetime = 0;
@@ -174,9 +163,9 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
     return active == channelId;
   }
 
-  Future<void> _switch(ModelChannel? channel, [_ChannelSource? source]) async {
+  Future<void> _switch(ModelChannel? channel, _ChannelSource source) async {
     if (_busy != null) return;
-    if (source != null && !_quickCurrent(source)) return;
+    if (!_quickCurrent(source)) return;
     final token = _busyToken = Object();
     setState(() => _busy = channel?.id ?? '');
     var switched = false;
@@ -198,7 +187,7 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
       }
     }
     if (!switched || !mounted) return;
-    if (source != null && !_completionCurrent(source, channel?.id)) return;
+    if (!_completionCurrent(source, channel?.id)) return;
     widget.onSwitched?.call();
   }
 
@@ -209,9 +198,9 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
   }
 
   /// pi holds several: each one is handed over or taken back on its own.
-  Future<void> _toggle(ModelChannel channel, [_ChannelSource? source]) async {
+  Future<void> _toggle(ModelChannel channel, _ChannelSource source) async {
     if (_busy != null) return;
-    if (source != null && !_quickCurrent(source)) return;
+    if (!_quickCurrent(source)) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     final l10n = context.l10n;
     final token = _busyToken = Object();
@@ -234,260 +223,42 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
   }
 
   Future<void> _more(ModelChannel channel) async {
-    final source = ref.read(nativeActionsProvider) ? _captureSource(ref.read(modelChannelsProvider).value) : null;
+    final source = _captureSource(ref.read(modelChannelsProvider).value);
     final action = await showChannelActions(
       context,
       channel,
-      current: source == null ? null : () => _sourceMatches(source),
+      current: () => _sourceMatches(source),
     );
     if (!mounted) return;
-    if (source != null && (!_sourceMatches(source) || ModalRoute.isCurrentOf(context) == false)) return;
+    if (!_sourceMatches(source) || ModalRoute.isCurrentOf(context) == false) return;
     switch (action) {
       case ChannelAction.edit:
         await openChannelForm(context, ref, widget.all, channel: channel);
       case ChannelAction.test:
         setState(() => _probes[channel.id] = context.l10n.channelProbing);
         final line = await probeChannel(context, ref, channel);
-        if (mounted && (source == null || _sourceMatches(source))) setState(() => _probes[channel.id] = line);
+        if (_sourceMatches(source)) setState(() => _probes[channel.id] = line);
       case ChannelAction.remove:
         await removeChannelWithConfirm(
           context,
           ref,
           channel,
-          current: source == null ? null : () => _sourceMatches(source),
+          current: () => _sourceMatches(source),
         );
       case null:
         break;
     }
   }
 
-  void _manage() {
-    final onManage = widget.onManage;
-    if (onManage != null) {
-      onManage();
-      return;
-    }
-    unawaited(Navigator.of(context).push(ModelChannelsPage.route(_backend)));
-  }
-
-  Widget _native(BuildContext context, {required ModelChannels? providerSnapshot}) {
-    final l10n = context.l10n;
-    final all = widget.all;
-    final target = _target;
-    final fitting = [
-      for (final channel in all.channels)
-        if (channel.fits.contains(_backend)) channel,
-    ];
-    final current = _current;
-    final idle = _busy == null;
-    final source = _captureSource(providerSnapshot);
-    final officialSelected = !target.many && current == null;
-    final (_, officialWord) = channelOauthState(l10n, target.oauth);
-
-    VoidCallback signIn() => () {
-      if (_busy != null || !_quickCurrent(source)) return;
-      unawaited(_signIn());
-    };
-    VoidCallback switchOfficial() => () {
-      if (_busy != null || !_quickCurrent(source)) return;
-      unawaited(_switch(null, source));
-    };
-
-    final officialTap = !idle
-        ? null
-        : target.many
-        ? signIn()
-        : !officialSelected
-        ? switchOfficial()
-        : target.oauth == 'missing'
-        ? signIn()
-        : null;
-
-    final officialHint = [
-      channelOauthSource(l10n, target.oauthDetail) ?? l10n.channelOfficialHint,
-      officialWord,
-      if (officialSelected) l10n.channelInUse,
-    ].join(' · ');
-    String hint(ModelChannel channel) => [
-      channelTransportLabel(l10n, channel.transport),
-      if (channelTranslatesFor(target, channel)) l10n.channelTranslated,
-      _probes[channel.id] ?? channelSummary(channel),
-    ].join(' · ');
-    void add() {
-      if (_busy != null || !_quickCurrent(source)) return;
-      unawaited(openChannelForm(context, ref, all, forBackend: _backend));
-    }
-
-    if (!widget.compact) {
-      final data = NativeSettingsData(l10n);
-      final agents = [for (final t in all.targets) if (t.installed || t.backend == _backend) t];
-      final selected = agents.indexWhere((t) => t.backend == _backend) + 1;
-      bool ready() => _busy == null && _quickCurrent(source);
-      if (idle) {
-        data.actions['channel-view-picker'] = (index) {
-          if (index is! int || index < 0 || index > agents.length || index == selected || !ready()) return;
-          widget.onPickBackend?.call(index == 0 ? null : agents[index - 1].backend);
-        };
-      }
-      NativeRow route(ModelChannel channel) {
-        final id = 'channel-row-${channel.id}';
-        final checked = target.many ? channel.uses.contains(_backend) : current == channel.id;
-        final enabled = idle && (target.many || !checked);
-        if (enabled) {
-          data.actions[id] = (next) {
-            if (next is! bool || next == checked || !ready()) return;
-            unawaited(target.many ? _toggle(channel, source) : _switch(channel, source));
-          };
-        }
-        return {
-          'id': id,
-          'title': channel.name,
-          'detail': _busy == channel.id ? l10n.commonInProgress : hint(channel),
-          'kind': target.many ? 'toggle' : 'radio',
-          if (target.many) 'awaitConfirmation': true,
-          'enabled': enabled,
-          'value': checked,
-        };
-      }
-
-      return NativeSettingsPage(
-        title: l10n.modelChannelsOf(target.label),
-        subtitle: target.many ? l10n.modelChannelsManyHint : l10n.channelAgentSubtitle,
-        data: data,
-        scope: (source, _busyToken),
-        groups: [
-          data.group('view', '', [
-            {
-              'id': 'channel-view-picker',
-              'kind': 'choice',
-              'enabled': idle,
-              'title': l10n.modelChannelsTitle,
-              'options': [l10n.channelAllView, for (final agent in agents) agent.label],
-              'value': selected,
-              'cancelLabel': l10n.commonCancel,
-            },
-          ]),
-          data.group('official', l10n.channelOfficialGroup, [
-            if (target.many)
-              data.entry('channel-official', l10n.channelOfficialTitle, AppIcons.bot, officialTap, detail: officialHint)
-            else ...[
-              {
-                ...data.link(
-                  'channel-official',
-                  l10n.channelOfficialTitle,
-                  officialSelected ? null : officialTap,
-                  detail: _busy == '' ? l10n.commonInProgress : officialHint,
-                ),
-                'kind': 'radio',
-                'value': officialSelected,
-              },
-              if (target.oauth == 'missing') data.link('channel-login', l10n.commonSignIn, idle ? signIn() : null),
-            ],
-          ]),
-          data.group('channels', l10n.channelCustomGroup, [
-            for (final channel in fitting) ...[
-              route(channel),
-              data.entry(
-                'channel-more-${channel.id}',
-                '${l10n.channelActions} · ${channel.name}',
-                AppIcons.more,
-                idle
-                    ? () {
-                        if (ready()) unawaited(_more(channel));
-                      }
-                    : null,
-              ),
-            ],
-            data.entry(
-              'channel-add',
-              l10n.modelChannelsAdd,
-              AppIcons.add,
-              idle ? add : null,
-              detail: fitting.isEmpty ? l10n.channelAddForAgent(target.label) : null,
-            ),
-          ], footer: target.many ? l10n.modelChannelsManyHint : l10n.channelAgentNote),
-        ],
-      );
-    }
-
-    return SafeArea(
-      top: false,
-      child: NativeActionPanel(
-        title: l10n.channelSheetTitleOf(target.label),
-        scope: (
-          source.host,
-          source.client,
-          source.providerSnapshot,
-          source.all,
-          source.backend,
-          source.compact,
-          source.epoch,
-        ),
-        repeatable: true,
-        busy: !idle,
-        groups: [
-          PanelActionGroup([
-            PanelAction(
-              l10n.channelOfficialTitle,
-              officialTap,
-              icon: AppIcons.bot,
-              hint: officialHint,
-              selected: officialSelected,
-              working: _busy == '',
-            ),
-          ]),
-          PanelActionGroup([
-            for (final channel in fitting)
-              PanelAction(
-                channel.name,
-                !idle
-                    ? null
-                    : target.many
-                    ? () {
-                        if (_busy != null || !_quickCurrent(source)) return;
-                        unawaited(_toggle(channel, source));
-                      }
-                    : current == channel.id
-                    ? null
-                    : () {
-                        if (_busy != null || !_quickCurrent(source)) return;
-                        unawaited(_switch(channel, source));
-                      },
-                icon: (_target.many ? channel.uses.contains(_backend) : current == channel.id)
-                    ? AppIcons.selected
-                    : null,
-                hint: hint(channel),
-                selected: target.many ? channel.uses.contains(_backend) : current == channel.id,
-                working: _busy == channel.id,
-              ),
-            PanelAction(
-              l10n.modelChannelsAdd,
-              idle ? add : null,
-              icon: AppIcons.add,
-              hint: fitting.isEmpty ? l10n.channelAddForAgent(target.label) : null,
-            ),
-          ], title: fitting.isEmpty ? null : l10n.channelCustomGroup),
-          PanelActionGroup([
-            PanelAction(l10n.channelManage, () {
-              if (!_quickCurrent(source)) return;
-              _manage();
-            }, icon: AppIcons.settings),
-          ]),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     ref.watch(activeHostProvider);
     ref.watch(activeConnectionProvider.select((c) => c.value?.client));
-    final providerSnapshot = ref.watch(modelChannelsProvider).value;
+    final source = _captureSource(ref.watch(modelChannelsProvider).value);
     ref.listen(activeHostProvider, (_, _) => _retireSource(resetBusy: true));
     ref.listen(activeConnectionProvider, (_, _) => _retireSource(resetBusy: true));
 
     final all = widget.all;
-    if (ref.watch(nativeActionsProvider)) return _native(context, providerSnapshot: providerSnapshot ?? all);
     final l10n = context.l10n;
     final scheme = Theme.of(context).colorScheme;
     final fitting = [
@@ -507,7 +278,7 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
               target: _target,
               selected: !_target.many && current == null,
               busy: _busy == '',
-              onSelect: idle ? () => unawaited(_switch(null)) : null,
+              onSelect: idle ? () => unawaited(_switch(null, source)) : null,
               onSignIn: idle ? () => unawaited(_signIn()) : null,
             ),
           ],
@@ -529,10 +300,10 @@ class _ChannelAgentViewState extends ConsumerState<ChannelAgentView> {
                   onSelect: !idle
                       ? null
                       : _target.many
-                      ? () => unawaited(_toggle(channel))
+                      ? () => unawaited(_toggle(channel, source))
                       : current == channel.id
                       ? null
-                      : () => unawaited(_switch(channel)),
+                      : () => unawaited(_switch(channel, source)),
                   actions: !compact,
                   onMore: idle ? () => unawaited(_more(channel)) : null,
                 ),

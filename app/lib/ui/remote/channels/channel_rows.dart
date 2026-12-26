@@ -20,7 +20,6 @@ import '../../../state/hosts_state.dart';
 import '../../chat/agent/agent_mark.dart';
 import '../../common/app_sheet.dart';
 import '../../common/list_page_row.dart';
-import '../../common/native_action_panel.dart';
 import '../../common/sheet_title_bar.dart';
 import '../../common/status_chip.dart';
 import '../../providers/provider_widgets.dart' show Monogram, SelectionTick;
@@ -166,7 +165,7 @@ class ChannelRow extends StatelessWidget {
 /// What can be done to a channel besides switching to it.
 enum ChannelAction { edit, test, remove }
 
-/// [current] retires a native menu when the owning view's host, snapshot or
+/// [current] retires a menu when the owning view's host, snapshot or
 /// route moved on while the sheet was open.
 Future<ChannelAction?> showChannelActions(BuildContext context, ModelChannel channel, {bool Function()? current}) {
   return showAppSheet<ChannelAction>(
@@ -193,44 +192,6 @@ class _ChannelActionsSheetState extends ConsumerState<_ChannelActionsSheet> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final channel = widget.channel;
-    if (!ref.watch(nativeActionsProvider)) {
-      return SafeArea(
-        top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SheetTitleBar(channel.name),
-            ListPageCard(
-              children: [
-                ListPageRow(
-                  icon: AppIcons.edit,
-                  title: l10n.channelEdit,
-                  chevron: false,
-                  onTap: () => Navigator.pop(context, ChannelAction.edit),
-                ),
-                ListPageRow(
-                  icon: AppIcons.running,
-                  title: l10n.channelProbe,
-                  subtitle: l10n.channelProbeHint,
-                  chevron: false,
-                  onTap: () => Navigator.pop(context, ChannelAction.test),
-                ),
-                ListPageRow(
-                  icon: AppIcons.delete,
-                  title: l10n.modelChannelRemove,
-                  danger: true,
-                  chevron: false,
-                  onTap: () => Navigator.pop(context, ChannelAction.remove),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-          ],
-        ),
-      );
-    }
-
     final host = ref.watch(activeHostProvider);
     final client = ref.watch(activeConnectionProvider.select((c) => c.value?.client));
     bool canPick() =>
@@ -249,25 +210,39 @@ class _ChannelActionsSheetState extends ConsumerState<_ChannelActionsSheet> {
 
     return SafeArea(
       top: false,
-      child: NativeActionPanel(
-        title: channel.name,
-        // Repeatable so a rejected tap never latches the one-shot menu; [_done]
-        // and the route pop above make a real choice single-use.
-        repeatable: true,
-        scope: (host, client, channel),
-        groups: [
-          PanelActionGroup([
-            PanelAction(l10n.channelEdit, () => pick(ChannelAction.edit), icon: AppIcons.edit),
-            PanelAction(
-              l10n.channelProbe,
-              () => pick(ChannelAction.test),
-              icon: AppIcons.running,
-              hint: l10n.channelProbeHint,
-            ),
-            PanelAction(l10n.modelChannelRemove, () => pick(ChannelAction.remove), icon: AppIcons.delete, danger: true),
-          ]),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SheetTitleBar(channel.name),
+          ListPageCard(
+            children: [
+              ListPageRow(
+                icon: AppIcons.edit,
+                title: l10n.channelEdit,
+                chevron: false,
+                onTap: () => pick(ChannelAction.edit),
+              ),
+              ListPageRow(
+                icon: AppIcons.running,
+                title: l10n.channelProbe,
+                subtitle: l10n.channelProbeHint,
+                chevron: false,
+                onTap: () => pick(ChannelAction.test),
+              ),
+              ListPageRow(
+                icon: AppIcons.delete,
+                title: l10n.modelChannelRemove,
+                danger: true,
+                chevron: false,
+                onTap: () => pick(ChannelAction.remove),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
         ],
       ),
     );
+
   }
 }
