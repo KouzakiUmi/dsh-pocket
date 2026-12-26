@@ -13,6 +13,29 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatTimelineModelTest {
+    @Test fun userQuoteDoesNotRequotePreviousQuestionOrChangePlainText() {
+        val bubble = chatBubbleText("  > old\r\n>\r\n> **question**\r\n\r\nmy answer")
+        assertEquals("old\n\n**question**", bubble.quote)
+        assertEquals("my answer", bubble.body)
+        assertEquals("old question", chatQuotePreview(bubble.quote!!))
+        for (raw in listOf("first\n> second", "    > code", "> \n\nplain", "> " + "a".repeat(40_000))) {
+            assertNull(chatBubbleText(raw).quote)
+            assertTrue(chatBubbleText(raw).body === raw)
+        }
+    }
+
+    @Test fun secretMaskIsOnlyForDisplayAndPreviewIsBounded() {
+        val secret = "sk-42" + "x".repeat(24)
+        val input = "> $secret\n\n**reply** https://guest:example@localhost"
+        val bubble = chatBubbleText(input)
+        assertEquals(secret, bubble.quote)
+        assertFalse(secret in chatQuotePreview(bubble.quote!!))
+        assertEquals("reply https://guest:••••••••@localhost", chatQuotePreview(bubble.body))
+        assertTrue("example" in bubble.body)
+        assertFalse("test-key" in chatMaskedText("-----BEGIN PRIVATE KEY-----\ntest-key\n-----END PRIVATE KEY-----"))
+        assertEquals("x".repeat(4095), chatQuotePreview("x".repeat(4095) + "🧭tail"))
+    }
+
     @Test fun lazyMessageChunksPreserveTextAtUtf16AndCrLfBoundaries() {
         val text = "a".repeat(1023) + "🧭" + "b".repeat(1022) + "\r\n" + "尾".repeat(1_100_000)
         assertTrue(needsMessageReader(text))
