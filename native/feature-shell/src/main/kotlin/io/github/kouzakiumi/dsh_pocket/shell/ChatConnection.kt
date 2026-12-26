@@ -4,6 +4,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HttpWsCarrier
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatSession
+import io.github.kouzakiumi.dsh_pocket.settings.PluginWebHost
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
@@ -24,6 +25,10 @@ internal class ChatConnection private constructor(
     val defaultCwd: String? get() = if (remote == null) LOCAL_WORKSPACE else remote.workingDirectory
 
     fun current(): Boolean = !retired.get() && lost?.value != true && owns()
+    fun pluginWeb(): PluginWebHost? {
+        if (!current() || (run == null && remote?.kind != "ssh")) return null
+        return http?.let { PluginWebHost(it.port, it.cookie, it.remotePort) }
+    }
     fun binding(registry: SessionBindings) = registry.of(this, http?.cookie)
 
     suspend fun loadView(store: PrefsStore, scope: CoroutineScope): ChatViewPersistence {
@@ -54,7 +59,7 @@ internal class ChatConnection private constructor(
     }
 
     // No data-class logging of a cookie or forwarded endpoint.
-    private class HttpLogin(port: Int, val cookie: String, remotePort: Int? = null) {
+    private class HttpLogin(val port: Int, val cookie: String, val remotePort: Int? = null) {
         init {
             require(port in 1..65535 && (remotePort == null || remotePort in 1..65535))
             require(cookie.isNotBlank() && cookie.all { it in ' '..'~' })

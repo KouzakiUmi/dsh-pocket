@@ -227,7 +227,7 @@ class ComputerConnectionTest {
         }
     }
 
-    @Test fun changedProcessCannotReceiveDataFromAnOldDshSocket() = runBlocking {
+    @Test fun changedProcessCannotReceiveDataFromAnOldDshSocket(): Unit = runBlocking {
         DesktopPeer().use { peer ->
             store.remember(peer.computer, true)
             lateinit var held: ComputerForward

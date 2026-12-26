@@ -108,6 +108,13 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     val agentCarrier get() = host?.connection?.agentCarrier
     val agentOnly get() = host?.connection?.hasDsh == false
     val managedLocal get() = host?.run?.current() == true
+    val safeMode get() = host?.run?.safeMode == true
+    fun pluginWeb(source: DshCarrier) = host?.takeIf { it.carrier === source }?.connection?.pluginWeb()
+    var modelRevision by mutableIntStateOf(0)
+        private set
+    fun credentialsChanged(source: DshCarrier) {
+        if (owns(source) && managedLocal) modelRevision++
+    }
     val defaultCwd get() = host?.connection?.defaultCwd
     val localOrigin get() = host?.run?.takeIf { it.current() }?.let { "http://127.0.0.1:${it.port}" }
     val remoteHost get() = host?.connection?.remote != null

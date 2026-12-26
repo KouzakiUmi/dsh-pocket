@@ -43,6 +43,7 @@ private fun ShellPage.title(s: L10n): String = when (this) {
     ShellPage.EngineSettings -> s.engineSettingsTitle
     ShellPage.Permissions -> s.featuresPermissions
     ShellPage.Presets -> s.featuresAgentPresets
+    ShellPage.Account -> s.engineAccountTitle
     ShellPage.WebSearch -> s.engineSearchTitle
     ShellPage.AgentLoop -> s.engineAgentLoopTitle
     ShellPage.Subagent -> s.engineSubagentTitle
@@ -70,6 +71,7 @@ private fun ShellPage.keywords(s: L10n): String = when (this) {
     ShellPage.Licenses -> s.searchKwLicenses
     ShellPage.Background -> s.searchKwBackground
     ShellPage.Remote -> "${s.remoteSshHosts} ${s.computerSectionTitle} ${s.remotePathRelay}"
+    ShellPage.Account -> s.searchKwAccount
     else -> ""
 }
 
@@ -83,10 +85,10 @@ internal fun DeviceSettingsLinks(strings: L10n, device: DeviceSettingsHost?, nav
         }
     }
     DshSettingsSection(title = strings.catalogEngine) {
-        for (page in listOf(ShellPage.Remote, ShellPage.EngineSettings, ShellPage.Providers, ShellPage.Channels,
+        for (page in listOf(ShellPage.Remote, ShellPage.EngineSettings, ShellPage.Account, ShellPage.Providers, ShellPage.Channels,
             ShellPage.Permissions, ShellPage.Presets, ShellPage.Phone, ShellPage.SystemActions,
             ShellPage.Plugins, ShellPage.Schedules, ShellPage.Workspaces)) {
-            if (page.phone != null && device == null) continue
+            if ((page.phone != null || page == ShellPage.Account) && device == null) continue
             DshSettingsRow(page.title(strings), Modifier.testTag("settings-${page.name}"), onClick = { navigate(page) })
         }
     }
@@ -127,7 +129,7 @@ internal fun DeviceSettingsPage(
                 }
                 val matches = ShellPage.entries.filter { entry ->
                     entry != ShellPage.Search && entry != ShellPage.Settings && (hasEngine || entry != ShellPage.Engine) &&
-                        (device != null || (entry != ShellPage.Background && entry.phone == null)) &&
+                        (device != null || (entry != ShellPage.Background && entry != ShellPage.Account && entry.phone == null)) &&
                         (entry.title(strings) + " " + entry.keywords(strings)).contains(search.trim(), ignoreCase = true)
                 }
                 if (matches.isEmpty()) item { Text(strings.searchNoResults, Modifier.padding(16.dp)) }

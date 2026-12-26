@@ -16,7 +16,9 @@ internal class PocketEngineSettings(context: android.content.Context) : ManagedE
     override fun currentRun(): ManagedEngineRun? {
         val controller = runtime
         controller.awaitInitialProbe()
-        return controller.withRunningEngine(::ManagedEngineRun)
+        return controller.withRunningEngine { url, token, current ->
+            ManagedEngineRun(url, token, controller.statusSnapshot()["mode"] != "normal", current)
+        }
     }
 
     private val runtime get() = RuntimeController.get(applicationContext)

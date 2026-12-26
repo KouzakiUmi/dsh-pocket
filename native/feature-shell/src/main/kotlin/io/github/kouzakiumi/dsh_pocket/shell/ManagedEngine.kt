@@ -15,6 +15,7 @@ interface ManagedEngineHost : EngineSettingsHost {
 class ManagedEngineRun(
     baseUrl: String,
     private val token: String,
+    val safeMode: Boolean = false,
     private val ownsProcess: () -> Boolean,
 ) {
     internal val port = parseManagedPort(baseUrl)

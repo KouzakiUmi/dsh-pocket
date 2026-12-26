@@ -3,6 +3,10 @@ package io.github.kouzakiumi.dsh_pocket
 import android.app.Application
 import android.content.Intent
 import android.os.Bundle
+import android.webkit.WebView
+import io.github.kouzakiumi.dsh_pocket.islands.IslandWebViews
+import io.github.kouzakiumi.dsh_pocket.settings.PluginWebHost
+import io.github.kouzakiumi.dsh_pocket.settings.PluginWebViews
 import io.github.kouzakiumi.dsh_pocket.phone.AppVisibility
 import io.github.kouzakiumi.dsh_pocket.phone.PhoneControl
 import io.github.kouzakiumi.dsh_pocket.phone.PocketPhoneSettingsHost
@@ -31,6 +35,12 @@ class PocketApplication : Application(), StandaloneChatHost {
         super.onCreate()
         AppVisibility.register(this)
         QrRuntime.install(MlKitRuntime::initialize)
+        PluginWebHost.views = object : PluginWebViews {
+            override fun setDark(webView: WebView, dark: Boolean) = IslandWebViews.setDark(webView, dark)
+            override fun setTextZoom(webView: WebView, percent: Int) = IslandWebViews.setTextZoom(webView, percent)
+            override fun guard(webView: WebView, onGone: (Boolean) -> Unit) = IslandWebViews.guard(webView, onGone)
+            override fun destroy(webView: WebView) = IslandWebViews.destroy(webView)
+        }
     }
 }
 

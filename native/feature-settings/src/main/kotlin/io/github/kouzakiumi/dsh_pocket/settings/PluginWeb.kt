@@ -92,7 +92,7 @@ class PluginWebHost(
                 check(!source.request(4L * 1024 * 1024 + 1))
                 source.readByteArray()
             }
-            PluginPage(html, context.assets.open("dsh_web_open.js").bufferedReader().use { it.readText() })
+            PluginPage(html, context.assets.open("web/dsh_web_open.js").bufferedReader().use { it.readText() })
         }
 
     @SuppressLint("SetJavaScriptEnabled")

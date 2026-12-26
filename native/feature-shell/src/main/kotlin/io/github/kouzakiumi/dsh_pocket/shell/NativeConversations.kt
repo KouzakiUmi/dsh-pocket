@@ -46,6 +46,7 @@ import kotlinx.serialization.Serializable
 import io.github.kouzakiumi.dsh_pocket.settings.WorkspaceBrowser
 import io.github.kouzakiumi.dsh_pocket.settings.AgentSettings
 import io.github.kouzakiumi.dsh_pocket.settings.EngineSettings
+import io.github.kouzakiumi.dsh_pocket.settings.AccountSettings
 import io.github.kouzakiumi.dsh_pocket.settings.PermissionSettings
 import io.github.kouzakiumi.dsh_pocket.settings.PresetSettings
 import io.github.kouzakiumi.dsh_pocket.settings.UnavailableLocalSkillGateway
@@ -324,7 +325,11 @@ private fun HostDestinations(
                 })
             }
         }
-        composable<PluginSettingsPage> { PluginSettings(carrier, strings, back) }
+        composable<PluginSettingsPage> {
+            val web = remember(carrier) { model.pluginWeb(carrier) }
+            PluginSettings(carrier, strings, back, current = { model.owns(carrier) },
+                local = model.managedLocal, web = web, safeMode = model.safeMode)
+        }
         composable<EngineSettingsPage> { entry ->
             fun show(route: Any) {
                 if (nav.currentBackStackEntry === entry && model.owns(carrier)) nav.navigate(route)
@@ -350,6 +355,15 @@ private fun HostDestinations(
                 }
             }
             when (destination) {
+                ShellPage.Account -> {
+                    val origin = model.localOrigin
+                    if (origin == null) EntryProblem(strings.phoneControlRemoteHost, strings, back)
+                    else AccountSettings(carrier, origin, strings,
+                        isCurrent = { current() && model.localOrigin == origin },
+                        onProviders = { if (current()) nav.navigate(ProviderSettingsPage) },
+                        onCredentialsChanged = { model.credentialsChanged(carrier) },
+                        onBack = back)
+                }
                 ShellPage.Permissions -> PermissionSettings(
                     carrier, selected?.id, strings, if (local) application?.localPermissions else null, ::current,
                     onPhoneControl = { if (current()) nav.navigate(HostSettingsPage(ShellPage.PhoneConfirm)) },
@@ -601,7 +615,7 @@ private fun ChatListContent(
                             ShellPage.Channels -> navigate(ChannelSettingsPage)
                             ShellPage.Providers -> navigate(ProviderSettingsPage)
                             ShellPage.Schedules -> navigate(ScheduleSettingsPage)
-                            ShellPage.Permissions, ShellPage.Presets -> navigate(HostSettingsPage(entry.page))
+                            ShellPage.Permissions, ShellPage.Presets, ShellPage.Account -> navigate(HostSettingsPage(entry.page))
                             ShellPage.EngineSettings, ShellPage.WebSearch, ShellPage.Subagent,
                             ShellPage.AgentLoop, ShellPage.Shell -> navigate(EngineSettingsPage(entry.page.engineNamespace))
                             else -> Unit
@@ -682,6 +696,8 @@ private fun ChatListContent(
                                 onClick = { expanded = false; navigate(ProviderSettingsPage) }, modifier = Modifier.testTag("open-providers"))
                             DropdownMenuItem(text = { Text(strings.engineSettingsTitle) },
                                 onClick = { expanded = false; navigate(EngineSettingsPage()) }, modifier = Modifier.testTag("open-engine-settings"))
+                            if (model.managedLocal) DropdownMenuItem(text = { Text(strings.engineAccountTitle) },
+                                onClick = { expanded = false; navigate(HostSettingsPage(ShellPage.Account)) })
                             DropdownMenuItem(text = { Text(strings.featuresPermissions) },
                                 onClick = { expanded = false; navigate(HostSettingsPage(ShellPage.Permissions)) })
                             DropdownMenuItem(text = { Text(strings.featuresAgentPresets) },
@@ -928,7 +944,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     }
     var chooseModel by remember(actions) { mutableStateOf(false) }
     var confirmGrant by remember(actions) { mutableStateOf(false) }
-    var currentModel by remember(chat) { mutableStateOf<String?>(null) }
+    var currentModel by remember(chat, model.modelRevision) { mutableStateOf<String?>(null) }
     val uriHandler = LocalUriHandler.current
     val editScope = rememberCoroutineScope()
     val manualRequests = remember(chat, actions, requests, chat.grant) {

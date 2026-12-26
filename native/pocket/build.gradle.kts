@@ -14,6 +14,7 @@ val sharedServices by tasks.registering(Sync::class) {
         }
         include("$sharedPackage/theme/ThemeAccent.kt", "$sharedPackage/links/LinkTrampolineActivity.kt")
         include("$sharedPackage/voice/*.kt", "$sharedPackage/speech/CallCapture.kt")
+        include("$sharedPackage/islands/IslandPolicy.kt", "$sharedPackage/islands/IslandWebViews.kt")
         for (name in listOf("MicArbiter", "SpeechGate", "TurnGate", "TurnPause")) {
             include("$sharedPackage/nativemedia/$name.kt")
         }
@@ -116,6 +117,7 @@ dependencies {
     implementation(project(":core-platform"))
     implementation(project(":core-protocol"))
     implementation(project(":core-qr"))
+    implementation("androidx.webkit:webkit:1.15.0")
     implementation("org.tukaani:xz:1.10")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.27.0")
     implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
