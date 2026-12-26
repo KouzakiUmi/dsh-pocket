@@ -22,7 +22,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
@@ -50,6 +53,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.UiFontChoice
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.entry.IncomingShare
 import io.github.kouzakiumi.dsh_pocket.settings.LaunchScreenOverlay
+import io.github.kouzakiumi.dsh_pocket.settings.QuickPanelPreferences
 import io.github.kouzakiumi.dsh_pocket.settings.share.ShareScreen
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.AppearancePrefs
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
@@ -104,7 +108,7 @@ open class NativeMainActivity : ComponentActivity() {
 @Serializable internal object Conversations
 @Serializable internal object EnginePage
 @Serializable internal object SharePreview
-@Serializable internal data class PreferencesPage(val destination: ShellPage)
+@Serializable internal data class PreferencesPage(val destination: ShellPage, val focus: String? = null)
 
 private fun Mode.label(strings: L10n) = when (this) {
     Mode.SYSTEM -> strings.commonFollowSystem
@@ -123,6 +127,7 @@ internal class ShellModel(app: Application, private val saved: SavedStateHandle)
     val device = (app as? StandaloneChatHost)?.deviceSettings
     val launcherIcons = (app as? StandaloneChatHost)?.launcherIcons
     private val store = FlutterSharedPrefsStore(app)
+    val quickPanel = QuickPanelPreferences(store, viewModelScope)
     val updates = PocketUpdates(app, store, viewModelScope)
     private val prefs = AppearancePrefs(store)
     private val choices = ShellPreferences(store, device)
@@ -256,14 +261,22 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
             }
         }
         val managed = standalone && engine is ManagedEngineHost
+        var editor by rememberSaveable { mutableStateOf<ShellPage?>(null) }
         fun openPage(page: ShellPage) {
             when {
+                page == ShellPage.ChatTextSize || page == ShellPage.Language -> editor = page
                 page == ShellPage.Theme -> nav.navigate(Appearance) { launchSingleTop = true }
-                page == ShellPage.Appearance || page == ShellPage.Settings ->
-                    nav.navigate(Home) { launchSingleTop = true }
+                page == ShellPage.Settings -> nav.navigate(Home) { launchSingleTop = true }
                 page == ShellPage.Engine && engine != null -> nav.navigate(EnginePage) { launchSingleTop = true }
                 page == ShellPage.SharedLinks -> model.inbox.offer(ShellEntry.Share())
-                page in devicePages -> nav.navigate(PreferencesPage(page)) { launchSingleTop = true }
+                page in devicePages -> {
+                    // A search result and its parent share the PreferencesPage route. SingleTop
+                    // would replace the search entry, losing the query and scroll position.
+                    val current = nav.currentBackStackEntry
+                    if (current?.destination?.hasRoute<PreferencesPage>() != true ||
+                        current?.toRoute<PreferencesPage>()?.destination != page
+                    ) nav.navigate(PreferencesPage(page))
+                }
                 else -> {
                     model.inbox.offer(ShellEntry.Page(page))
                     showChat()
@@ -275,7 +288,21 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                 enterTransition = { if (options.animations) fadeIn() else EnterTransition.None },
                 exitTransition = { if (options.animations) fadeOut() else ExitTransition.None },
             ) {
-                composable<Home> {
+                composable<Home> { entry ->
+                    if (managed) {
+                        val previous = remember(entry) { nav.previousBackStackEntry }
+                        val host = if (previous?.destination?.hasRoute<Conversations>() == true)
+                            viewModel<ChatHostModel>(viewModelStoreOwner = previous) else null
+                        SettingsHome(
+                            strings, model, config, mode.label(strings), checkNotNull(engine),
+                            remote = host?.remoteHost == true,
+                            navigate = { if (nav.currentBackStackEntry === entry) openPage(it) },
+                            back = { if (nav.currentBackStackEntry === entry) nav.popBackStack() },
+                        )
+                        return@composable
+                    }
+                    // The preview and smoke applications have no managed login. Keep their
+                    // direct chat and theme controls available before any host is connected.
                     DshSettingsScaffold(title = strings.commonSettings) {
                         item {
                             DshSettingsSection {
@@ -313,10 +340,29 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                     }
                 }
                 composable<PreferencesPage> { entry ->
-                    val destination = entry.toRoute<PreferencesPage>().destination
-                    if (standalone && destination in devicePages) {
-                        DeviceSettingsPage(destination, strings, model, options, engine != null, ::openPage) {
-                            nav.popBackStack()
+                    val page = entry.toRoute<PreferencesPage>()
+                    val destination = page.destination
+                    fun go(page: ShellPage) {
+                        if (nav.currentBackStackEntry === entry) openPage(page)
+                    }
+                    fun leave() {
+                        if (nav.currentBackStackEntry === entry) nav.popBackStack()
+                    }
+                    if (standalone && destination == ShellPage.Appearance) {
+                        SettingsAppearance(strings, model, config, mode.label(strings), ::go, ::leave)
+                    } else if (standalone && destination == ShellPage.Search) {
+                        SettingsSearch(
+                            strings, model, options.recentSearches,
+                            SettingsAvailability(engine != null, model.device != null, model.launcherIcons != null, options.simple),
+                            navigate = ::go,
+                            openSwitch = { key ->
+                                if (nav.currentBackStackEntry === entry) nav.navigate(PreferencesPage(key.settingsPage, key.name))
+                            },
+                            back = ::leave,
+                        )
+                    } else if (standalone && destination in devicePages) {
+                        CompositionLocalProvider(LocalSettingFocus provides page.focus) {
+                            DeviceSettingsPage(destination, strings, model, options, engine != null, ::go, ::leave)
                         }
                     }
                 }
@@ -382,6 +428,8 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                             onVisualReplies = { value -> model.change { set(SwitchKey.VisualReplies, value) } },
                             onSimple = { value -> model.change { simple(value) } },
                             onSetupPage = ::openPage,
+                            onSettingsSearch = { openPage(ShellPage.Search) },
+                            quickPanel = model.quickPanel,
                             onEngine = { openPage(ShellPage.Engine) },
                             onSettings = {
                                 if (managed) nav.navigate(Home) { launchSingleTop = true }
@@ -424,6 +472,9 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                 }
             }
             if (managed) LaunchScreenOverlay(strings, !options.animations, options.lightweight)
+            if (standalone) editor?.let { target ->
+                SettingsEditor(target, strings, model, config) { editor = null }
+            }
         }
         val delivery = model.inbox.current
         val entry = delivery?.entry
@@ -432,6 +483,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                 EntryProblem(strings.stateLinkOpenFailed, strings) { model.inbox.finish(delivery) }
             } else LaunchedEffect(nav, delivery, entry) {
                 if (model.inbox.current !== delivery || delivery.routed || entry == ShellEntry.Loading) return@LaunchedEffect
+                editor = null
                 val page = (entry as? ShellEntry.Page)?.page
                 if (options.simple && (entry is ShellEntry.Forum || page == ShellPage.Forum)) {
                     delivery.entry = ShellEntry.Invalid
@@ -457,7 +509,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                 }
                 when (page) {
                     in devicePages -> openPage(checkNotNull(page))
-                    ShellPage.Settings, ShellPage.Appearance -> nav.navigate(Home) { launchSingleTop = true }
+                    ShellPage.Settings -> nav.navigate(Home) { launchSingleTop = true }
                     ShellPage.Theme -> nav.navigate(Appearance) { launchSingleTop = true }
                     ShellPage.Engine -> if (engine != null) nav.navigate(EnginePage) { launchSingleTop = true }
                         else {
