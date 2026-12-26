@@ -198,6 +198,16 @@ internal fun PhoneScope.RiskDialog(pending: PhoneChange): Unit = with(strings) {
     val accept = { model.confirm(pending, strings) }
     val enabled = state.canSubmit(pending)
     when (pending) {
+        is PhoneChange.SelectOperator -> {
+            val choice = pending.choice
+            DshHoldToConfirmDialog(
+                phoneOperatorModelTitle,
+                "${choice.provider} / ${choice.model}\n${choice.destination}\n\n" +
+                    phoneUnlockOwnAppRisk2 + "\n" + phoneDisclosureStopBody + "\n\n" + phoneUnlockHoldHint,
+                phoneUnlockHold, phoneUnlockHoldHint, commonCancel, accept, cancel,
+                enabled = enabled && local, holdDurationMs = 1500L, confirmButtonTag = "phone-operator-hold",
+            )
+        }
         is PhoneChange.Policy -> when (val edit = pending.edit) {
             is PolicyEdit.Lift -> LiftWarning(edit.item, cancel, accept, enabled)
             is PolicyEdit.Confirm -> PhoneDialog(phoneConfirmAlwaysTitle, commonCancel, cancel,
