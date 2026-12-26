@@ -29,7 +29,7 @@ SUITES = {
         ),
         "feature-settings": ("SessionLibraryLogicTest", "PluginSettingsLogicTest", "McpSettingsLogicTest", "ScheduleSettingsLogicTest", "SkillSettingsLogicTest", "AgentSettingsLogicTest", "ModelRoutesTest", "WorkspaceReaderTest"),
         "feature-agent": ("AgentTimelineTest", "AgentControllerTest", "AgentControlsTest", "AgentActivityTest", "AgentInitialSessionTest"),
-        "feature-terminal": ("AnsiScreenTest", "TerminalAttachmentTest", "TerminalControllerTest",),
+        "feature-terminal": ("AnsiScreenTest", "TerminalAttachmentTest", "TerminalControllerTest", "TerminalKeysTest"),
         "smoke": ("NativeMainActivityTest",),
     }),
     "device": ("outputs/androidTest-results/connected", {
@@ -45,7 +45,7 @@ SUITES = {
         "feature-hive": ("HiveCanvasTest", "HiveRoomScreenTest", "HiveRouteTest", "HiveSeatScreenTest"),
         "feature-settings": ("SessionLibraryTest", "PluginSettingsTest", "McpSettingsTest", "ScheduleSettingsTest", "SkillSettingsTest", "AgentSettingsTest", "ChannelSettingsTest", "WorkspaceBrowserTest"),
         "feature-agent": ("AgentScreenTest", "AgentActivityScreenTest"),
-        "feature-terminal": ("TerminalScreenTest",),
+        "feature-terminal": ("TerminalScreenTest", "TerminalInteractionTest"),
         "smoke": ("NativeShellDeviceTest", "NativeChatDeviceTest", "NativeNotificationStartupTest"),
     }),
 }
