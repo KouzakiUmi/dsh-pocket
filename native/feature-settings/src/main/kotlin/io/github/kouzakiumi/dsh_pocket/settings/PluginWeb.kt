@@ -30,8 +30,10 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
@@ -78,37 +80,78 @@ class PluginWebHost(
 
     private val root = "http://127.0.0.1:$port/"
 
+    /** Scoped to this login and cleared when the details tab leaves composition. */
+    internal var visiblePanes: VisibleConversationPlugins? = null
+    internal var selectedPane: String? = null
+
     internal fun sameHost(url: String): Boolean = url.startsWith(root)
 
-    internal suspend fun prepare(context: Context, local: Boolean, current: () -> Boolean): PluginPage =
-        withContext(Dispatchers.IO) {
+    /** All bridge reads and the WebView bootstrap use the same login and local route-guard probe.
+     * Callers outside PluginWebHost cannot supply a URL or obtain the authenticated client. */
+    private inner class Reader(local: Boolean, private val current: () -> Boolean) {
+        private val http = OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false)
+            .callTimeout(10, TimeUnit.SECONDS).build()
+        val inventory: JsonObject?
+
+        private fun read(path: String, signed: Boolean, query: Map<String, String> = emptyMap()) = http.newCall(
+            Request.Builder().url((root + path).toHttpUrl().newBuilder().apply {
+                query.forEach { (key, value) -> addQueryParameter(key, value) }
+            }.build()).apply {
+                remotePort?.let { header("Host", "127.0.0.1:$it") }
+                if (signed) header("Cookie", cookie)
+            }.build(),
+        ).also { check(current()) }.execute()
+
+        fun document(path: String, query: Map<String, String> = emptyMap(), optional: Boolean = false): JsonObject? =
+            read(path, true, query).use {
+                check(current())
+                if (it.code == 404 && optional) return@use null
+                check(it.code == 200)
+                val source = checkNotNull(it.body).source()
+                check(!source.request(4L * 1024 * 1024 + 1))
+                Json.parseToJsonElement(source.readUtf8()).jsonObject.also { check(current()) }
+            }
+
+        init {
             check(port in 1..65535 && if (local) remotePort == null else remotePort != null && remotePort in 1..65535)
             check(cookie.matches(Regex("""dsh-auth-[a-zA-Z0-9_-]+=[^\s;,]+""")))
-            val http = OkHttpClient.Builder().proxy(Proxy.NO_PROXY).followRedirects(false)
-                .callTimeout(10, TimeUnit.SECONDS).build()
-            fun read(path: String, signed: Boolean) = http.newCall(
-                Request.Builder().url(root + path).apply {
-                    remotePort?.let { header("Host", "127.0.0.1:$it") }
-                    if (signed) header("Cookie", cookie)
-                }.build(),
-            ).also { check(current()) }.execute()
-            if (local) {
+            inventory = if (local) {
                 // A bridge self-report alone does not prove other apps on this phone are fenced out.
                 val path = "dsh-go/v1/inventory"
                 read(path, false).use { check(it.code == 401 || it.code == 403) }
-                read(path, true).use {
-                    check(it.code == 200)
-                    val source = checkNotNull(it.body).source()
-                    check(!source.request(4L * 1024 * 1024 + 1))
-                    check(Json.parseToJsonElement(source.readUtf8()).jsonObject["routeGuard"] == JsonPrimitive(true))
-                }
-            }
-            val html = read("", true).use {
-                check(it.code == 200 && it.header("Content-Type")?.substringBefore(';') == "text/html")
-                val source = checkNotNull(it.body).source()
-                check(!source.request(4L * 1024 * 1024 + 1))
-                source.readByteArray()
-            }
+                checkNotNull(document(path)).also { check(it["routeGuard"] == JsonPrimitive(true)) }
+            } else null
+        }
+
+        fun html() = read("", true).use {
+            check(it.code == 200 && it.header("Content-Type")?.substringBefore(';') == "text/html")
+            val source = checkNotNull(it.body).source()
+            check(!source.request(4L * 1024 * 1024 + 1))
+            source.readByteArray().also { check(current()) }
+        }
+    }
+
+    internal suspend fun conversationPlugins(
+        local: Boolean, locale: String, bundles: List<PluginBundle>, version: String? = null, current: () -> Boolean,
+    ): ConversationPlugins = withContext(Dispatchers.IO) {
+        val reader = Reader(local, current)
+        val inventory = reader.inventory ?: reader.document("dsh-go/v1/inventory", optional = true)
+        val native = reader.document("dsh-go/v1/contributions", panelQuery(locale, version = version), optional = true)
+        conversationPluginsFrom(bundles, inventory, native, locale)
+    }
+
+    internal suspend fun conversationView(
+        local: Boolean, locale: String, panel: ConversationPanelEntry, session: String,
+        version: String? = null, current: () -> Boolean,
+    ): List<PanelLine> = withContext(Dispatchers.IO) {
+        val path = panel.bridgePath()
+        val query = panelQuery(locale, session.takeIf { panel.sessionScoped }, version)
+        panel.lines(checkNotNull(Reader(local, current).document(path, query)))
+    }
+
+    internal suspend fun prepare(context: Context, local: Boolean, current: () -> Boolean): PluginPage =
+        withContext(Dispatchers.IO) {
+            val html = Reader(local, current).html()
             PluginPage(html, context.assets.open("web/dsh_web_open.js").bufferedReader().use { it.readText() })
         }
 

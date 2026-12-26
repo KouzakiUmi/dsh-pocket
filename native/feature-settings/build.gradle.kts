@@ -35,6 +35,7 @@ dependencies {
     implementation("org.yaml:snakeyaml:2.4")
     testImplementation(libs.junit)
     testImplementation(libs.json)
+    testImplementation(libs.mockwebserver)
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.junit)
     androidTestImplementation(libs.androidx.runner)
