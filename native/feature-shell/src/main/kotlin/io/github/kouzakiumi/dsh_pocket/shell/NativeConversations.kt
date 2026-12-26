@@ -691,6 +691,7 @@ private fun LocalSignIn(model: ChatHostModel, strings: L10n) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                        drawer: (() -> Unit)?, inbox: ShellInbox, create: (() -> Unit)?) {
