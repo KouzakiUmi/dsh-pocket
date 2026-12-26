@@ -1,25 +1,25 @@
 import 'dart:async';
 
+import 'package:dsh_app/runtime/phone_session_lifecycle.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../../../packages/dsh_client/test/support/companion_signal_host.dart';
-import 'package:dsh_app/runtime/phone_session_lifecycle.dart';
+import 'session_lifecycle_host.dart';
 
 void main() {
   test('reports current local turn starts and authoritative removals, including text-only turns', () async {
-    final host = await CompanionSignalTestHost.start();
+    final host = await SessionLifecycleHost.start();
     addTearDown(host.close);
-    final client = await host.connect();
+    final client = host.client;
     final signals = <(int, String, bool)>[];
     final close = observePhoneSessionLifecycle(client.mux, () async => 7, (launch, session, removed) async {
       signals.add((launch, session, removed));
     });
     addTearDown(close);
-    await host.proof(client, session: 'chat', running: true);
-    await host.proof(client, session: 'chat', running: true);
-    await host.proof(client, session: 'chat');
-    await host.proof(client, session: 'chat', running: true);
+    await host.status(session: 'chat', running: true);
+    await host.status(session: 'chat', running: true);
+    await host.status(session: 'chat');
+    await host.status(session: 'chat', running: true);
     final receipt = client.mux.hostEventReceipts.firstWhere((r) => r.event is SessionRemovedEvent);
     host.event({
       'type': 'emit',
@@ -33,9 +33,9 @@ void main() {
 
   for (final dropMux in [false, true]) {
     test('drops an earlier removal while the native generation is pending (dropMux=$dropMux)', () async {
-      final host = await CompanionSignalTestHost.start();
+      final host = await SessionLifecycleHost.start();
       addTearDown(host.close);
-      final client = await host.connect();
+      final client = host.client;
       final launch = Completer<int?>();
       final signals = <String>[];
       final close = observePhoneSessionLifecycle(client.mux, () => launch.future, (_, session, _) async {

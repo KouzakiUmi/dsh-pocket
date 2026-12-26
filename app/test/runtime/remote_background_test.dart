@@ -12,7 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../../packages/dsh_client/test/support/companion_signal_host.dart';
+import 'session_lifecycle_host.dart';
 
 const _host = HostRef.ssh('remote');
 const _channel = MethodChannel('io.github.kouzakiumi.dsh_pocket/remote_background');
@@ -182,12 +182,12 @@ void main() {
     });
     addTearDown(() => messenger.setMockMethodCallHandler(_channel, null));
 
-    final host = await CompanionSignalTestHost.start();
+    final host = await SessionLifecycleHost.start();
     addTearDown(host.close);
-    final host2 = await CompanionSignalTestHost.start();
+    final host2 = await SessionLifecycleHost.start();
     addTearDown(host2.close);
-    final first = _Client(await host.connect());
-    final second = _Client(await host2.connect());
+    final first = _Client(host.client);
+    final second = _Client(host2.client);
     final link = _Link();
     addTearDown(link.close);
 
@@ -211,9 +211,9 @@ void main() {
     expect(calls, ['setRemoteActive:true']);
 
     // Live turn start/end transitions setRemoteWorkActive cleanly.
-    await host.proof(first, session: 's1', running: true);
+    await host.status(session: 's1', running: true);
     expect(calls, ['setRemoteActive:true', 'setRemoteWorkActive:true']);
-    await host.proof(first, session: 's1');
+    await host.status(session: 's1');
     expect(calls, ['setRemoteActive:true', 'setRemoteWorkActive:true', 'setRemoteWorkActive:false']);
 
     // Replacement client carries a running turn from initial snapshot, then releases on disconnect.
@@ -226,7 +226,7 @@ void main() {
     expect(calls.last, 'setRemoteWorkActive:true');
 
     // Late finished turn on first client is ignored; failing the link releases work before active.
-    await host.proof(first, session: 'stale', running: true);
+    await host.status(session: 'stale', running: true);
     link.setPhase(HostLinkPhase.failed);
     await Future<void>.delayed(Duration.zero);
     await container.pump();
@@ -247,9 +247,9 @@ void main() {
     });
     addTearDown(() => messenger.setMockMethodCallHandler(_channel, null));
 
-    final host = await CompanionSignalTestHost.start();
+    final host = await SessionLifecycleHost.start();
     addTearDown(host.close);
-    final client = _Client(await host.connect());
+    final client = _Client(host.client);
     final link = _Link();
     addTearDown(link.close);
 
@@ -279,7 +279,7 @@ void main() {
     expect(client.snapshots, hasLength(2));
 
     // 3. Session s1 finishes and snapshot2 completes idle.
-    await host.proof(client, session: 's1', running: false);
+    await host.status(session: 's1', running: false);
     client.snapshots[1].complete(const []);
     await container.pump();
     expect(calls.where((c) => c.startsWith('setRemoteWorkActive')), isEmpty);
@@ -305,9 +305,9 @@ void main() {
     });
     addTearDown(() => messenger.setMockMethodCallHandler(_channel, null));
 
-    final host = await CompanionSignalTestHost.start();
+    final host = await SessionLifecycleHost.start();
     addTearDown(host.close);
-    final client = _Client(await host.connect());
+    final client = _Client(host.client);
     final link = _Link();
     addTearDown(link.close);
 
@@ -322,7 +322,7 @@ void main() {
     link.setPhase(HostLinkPhase.connected, client: client);
     await Future<void>.delayed(Duration.zero);
     await ohosContainer.pump();
-    await host.proof(client, session: 'ohos-turn', running: true);
+    await host.status(session: 'ohos-turn', running: true);
     expect(calls, ['setRemoteAudio:true', 'setRemoteActive:true']);
     ohosContainer.dispose();
     await Future<void>.delayed(Duration.zero);
@@ -342,7 +342,7 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     await androidContainer.pump();
     client.snapshots.single.complete(const []);
-    await host.proof(client, session: 'android-turn', running: true);
+    await host.status(session: 'android-turn', running: true);
     expect(calls, ['setRemoteActive:true', 'setRemoteWorkActive:true']);
   });
 }

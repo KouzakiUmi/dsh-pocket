@@ -161,6 +161,10 @@ jobs:
             test/chat/mention_selection_generation_test.dart test/chat/mention_result_owner_test.dart
             test/chat/phone_skill_composer_test.dart test/remote/local_connection_test.dart
             test/chat/auto_approve_test.dart test/chat/chat_lifecycle_test.dart test/chat/command_history_test.dart
+            test/chat/issue47_question_reject_test.dart
+            test/notify/notify_state_test.dart test/notify/chat_alerts_test.dart test/notify/turn_end_race_test.dart
+            test/runtime/android_background_turns_test.dart test/runtime/remote_background_test.dart
+            test/runtime/phone_session_lifecycle_test.dart
             test/chat/send_controller_test.dart test/chat/stop_reconnect_test.dart
             test/chat/reply_lookup_snapshot_test.dart test/chat/session_quote_scope_test.dart
             test/chat/fork_operation_owner_test.dart test/chat/command_completion_owner_test.dart

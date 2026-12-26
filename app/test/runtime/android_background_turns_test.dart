@@ -15,7 +15,7 @@ import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../../../packages/dsh_client/test/support/companion_signal_host.dart';
+import 'session_lifecycle_host.dart';
 
 class _Client extends DshClient {
   _Client(this.source) : super.withCarrier(source.carrier);
@@ -183,12 +183,12 @@ Future<void> _until(bool Function() condition) async {
 void main() {
   // The session lifecycle reads the phone channel; without a native host it reports not ready.
   TestWidgetsFlutterBinding.ensureInitialized();
-  // The binding answers every HttpClient request with 400; the companion host below is real.
+  // The binding answers every HttpClient request with 400; the loopback host below is real.
   HttpOverrides.global = null;
   test('current local Agent and DSH work share the busy signal without extending audio/location', () async {
-    final host = await CompanionSignalTestHost.start();
+    final host = await SessionLifecycleHost.start();
     addTearDown(host.close);
-    final client = _Client(await host.connect());
+    final client = _Client(host.client);
     final bridge = _Bridge();
     final agent = _Agent();
     final container = ProviderContainer(
@@ -214,10 +214,10 @@ void main() {
     await container.pump();
     expect(bridge.localWorkSignals, [true]);
     expect(bridge.signals, isEmpty);
-    await host.proof(client, session: 'dsh', running: true);
+    await host.status(session: 'dsh', running: true);
     agent.report('requires-action');
     await container.pump();
-    await host.proof(client, session: 'dsh');
+    await host.status(session: 'dsh');
     expect(bridge.localWorkSignals, [true]);
     expect(bridge.signals, [true, false]);
     agent.report('idle');
@@ -231,9 +231,9 @@ void main() {
   });
 
   test('keeps only current local work, never restoring a finished turn from a late snapshot', () async {
-    final host = await CompanionSignalTestHost.start();
+    final host = await SessionLifecycleHost.start();
     addTearDown(host.close);
-    final client = _Client(await host.connect());
+    final client = _Client(host.client);
     final bridge = _Bridge();
     final container = ProviderContainer(
       overrides: [
@@ -253,30 +253,30 @@ void main() {
     await container.pump();
     expect(client.snapshots, hasLength(1));
 
-    await host.proof(client, session: 'first', running: true);
-    await host.proof(client, session: 'second', running: true);
-    await host.proof(client, session: 'first');
+    await host.status(session: 'first', running: true);
+    await host.status(session: 'second', running: true);
+    await host.status(session: 'first');
     expect(bridge.signals, [true]);
-    await host.proof(client, session: 'second');
+    await host.status(session: 'second');
     expect(bridge.signals, [true, false]);
     client.snapshots[0].complete(_running('first'));
     await container.pump();
     expect(bridge.signals, [true, false]);
 
-    await host.proof(client, running: true);
+    await host.status(running: true);
     final selected = container.read(activeHostProvider.notifier);
     selected.select(const HostRef.ssh('remote'));
     await container.pump();
     expect(bridge.signals, [true, false, true, false]);
     expect(bridge.localWorkSignals, [true, false, true]);
-    await host.proof(client, running: true);
+    await host.status(running: true);
     expect(bridge.signals, [true, false, true, false]);
     expect(bridge.localWorkSignals, [true, false, true]);
 
     selected.select(HostRef.local);
     await container.pump();
     expect(client.snapshots, hasLength(2));
-    await host.proof(client, running: true);
+    await host.status(running: true);
     await client.mux.close();
     client.snapshots[1].complete(_running('task'));
     await container.pump();
@@ -285,9 +285,9 @@ void main() {
   });
 
   test('reports live local turn edges even when audio and location opt-ins are off', () async {
-    final host = await CompanionSignalTestHost.start();
+    final host = await SessionLifecycleHost.start();
     addTearDown(host.close);
-    final client = _Client(await host.connect());
+    final client = _Client(host.client);
     final bridge = _Bridge();
     final container = ProviderContainer(
       overrides: [
@@ -310,7 +310,7 @@ void main() {
     expect(bridge.signals, isEmpty);
     expect(bridge.localWorkSignals, isEmpty);
 
-    await host.proof(client, session: 'turn-1', running: true);
+    await host.status(session: 'turn-1', running: true);
     expect(bridge.signals, [true]);
     expect(bridge.localWorkSignals, [true]);
 
@@ -322,7 +322,7 @@ void main() {
     expect(bridge.signals, [true, false]);
     expect(bridge.localWorkSignals, [true]);
 
-    await host.proof(client, session: 'turn-1');
+    await host.status(session: 'turn-1');
     expect(bridge.signals, [true, false]);
     expect(bridge.localWorkSignals, [true, false]);
 
@@ -334,11 +334,11 @@ void main() {
   });
 
   test('a detached agent turn holds local work through a new chat until the live list says it ended', () async {
-    final host = await CompanionSignalTestHost.start();
+    final host = await SessionLifecycleHost.start();
     addTearDown(host.close);
     final agents = await AgentBackendsTestServer.start();
     addTearDown(agents.close);
-    final client = _Client(await host.connect());
+    final client = _Client(host.client);
     client.agentHost = () async => agents.connection;
     final bridge = _Bridge();
     final agent = _Agent();
@@ -393,11 +393,11 @@ void main() {
   });
 
   test('requires-action and idle sessions in the live list hold nothing or hold work as they should', () async {
-    final host = await CompanionSignalTestHost.start();
+    final host = await SessionLifecycleHost.start();
     addTearDown(host.close);
     final agents = await AgentBackendsTestServer.start();
     addTearDown(agents.close);
-    final client = _Client(await host.connect());
+    final client = _Client(host.client);
     client.agentHost = () async => agents.connection;
     final bridge = _Bridge();
     final container = ProviderContainer(
@@ -439,11 +439,11 @@ void main() {
   });
 
   test('the chat transcript outranks a late live answer for its own session', () async {
-    final host = await CompanionSignalTestHost.start();
+    final host = await SessionLifecycleHost.start();
     addTearDown(host.close);
     final agents = await AgentBackendsTestServer.start();
     addTearDown(agents.close);
-    final client = _Client(await host.connect());
+    final client = _Client(host.client);
     client.agentHost = () async => agents.connection;
     final bridge = _Bridge();
     final agent = _Agent();
@@ -486,11 +486,11 @@ void main() {
   });
 
   test('a dropped socket holds what the transcript last said until the Host answers', () async {
-    final host = await CompanionSignalTestHost.start();
+    final host = await SessionLifecycleHost.start();
     addTearDown(host.close);
     final agents = await AgentBackendsTestServer.start();
     addTearDown(agents.close);
-    final client = _Client(await host.connect());
+    final client = _Client(host.client);
     client.agentHost = () async => agents.connection;
     final bridge = _Bridge();
     final agent = _Agent();
