@@ -1,0 +1,126 @@
+# Android 界面与交互对账
+
+**基线结论**　原生开发线有可调用的主流程，仍有整页入口缺失、操作被合并、状态分支未接和设备验证空白。这里没有一项据此判为验收通过。表中差异固定在下列两个提交，后续进展按主线提交逐项复核，避免把后续修复倒算进基线。
+
+- 需求来自稳定版 `147aa2cb0`（2.3.25）。与 `8245d3046`（2.3.23）按目录比对，`app/lib/ui` 相同，`app/lib/state` 仅 `app_info.dart` 版本有变化。测试以 2.3.25 为准，包括 `notify/background_net` 和 `runtime/runtime_bridge_parsing` 的修复。`origin/reference/flutter` 的 `8874bc984` 和 `origin/reference/flutter-2.2.1` 的 `c9b392ca7` 用来追溯，不覆盖稳定版修复。
+- 接收端固定为 `f5ff6210f`（恢复原生开发，2.3.26 未发布）。实现沿用 [原生交接中的来源提交及退场记录](android-native-handoff-2026-12-26.md) 和 [历史迁移清单](native-migration-inventory.md) 中的滚动、阅读器、输入、存储与协议约束。旧清单记录了 Flutter 挂载 Android 视图的阶段，不能直接标记当前 APK 的完成度。尤其要同时看稳定版 `native/src/main/**/nativeui`、旧视图事件回传和接收它们的 Dart 控制器。现有 Kotlin 组件能承接的交互优先复用，已拆除的平台通道和 Flutter 回退路径不重新接入。
+- 按 README 和历史清单 2.3.19 的范围，排除酒馆、创意工坊、伙伴小屋、宠物、桌宠及鲸屿娱乐，保留原数据和备份。`be244856b` 恢复了蜂巢。Agent 房间、DS Bot、Cordis、社区和论坛也在范围内。`chat/widgets/whale_tail.dart` 等普通渲染组件按使用处核对。其他平台独有入口单列，Android 原有的系统工具继续验收。
+- **责任**　全部未结项由 Android 主线集成负责人跟进至验收。表内 Kotlin 类所在模块负责实现与回归，涉及多模块时由入口模块牵头。跨模块移交须记录接手人、源提交、主线落点及 CI 结果。`缺` 表示所列入口链没找到对应动作，`替` 表示改到另一入口或操作方式，`核` 表示能追到部分实现但等价性待查，`限` 表示已有明确平台或版本边界。末列均为待做或待证动作。
+
+## 如何复核
+
+在仓库根目录执行 [只读清单脚本](../../tooling/android_flutter_parity.py)。只依赖 Python 标准库与已有 Git 对象，不切换工作树，不调用构建工具。默认报告两个固定提交，`--native HEAD` 用于检查后来提交。
+
+```powershell
+python tooling/android_flutter_parity.py
+python tooling/android_flutter_parity.py --catalog
+python tooling/android_flutter_parity.py --files | Select-String 'chat/composer|ChatComposer|NativeComposer'
+python tooling/android_flutter_parity.py --native HEAD --catalog
+git diff --name-status 8245d3046 147aa2cb0 -- app/lib/ui app/lib/state app/test
+git show 147aa2cb0:app/lib/ui/features/feature_catalog.dart
+```
+
+`--files` 去掉筛选即给出完整 TSV，逐行含提交、路径、Git blob 和 Dart 静态关联。`main_import_graph` 从 `app/lib/main.dart` 跟进相对路径和 `package:dsh_app/` 的 import、export、part，包含条件引用的候选分支。`direct_test_imports` 只记直接引用的测试文件。静态引用无法证明平台选择、实际执行、断言覆盖或可见性。Android 项的引用列留空标记 `-`，用下面的宿主分派核实。脚本用源码格式匹配入口，改名、动态注册和生成代码需要人工核查。
+
+| 固定扫描范围 | 结果与复核边界 |
+| --- | --- |
+| 稳定版 `app/lib/**/*.dart` | 1,400 个文件，含 UI 914、state 199。入口静态图分别命中 907、198，测试文件直接引用分别为 719、165。 |
+| 稳定版 `app/test/**/*.dart` | 1,551 个文件，含 1,442 个 `*_test.dart`，包括其他平台、辅助夹具和非 UI 回归。 |
+| 两端 `native` 与 `app/android/app/src` | Kotlin 和 Java 文件按源码集分别统计，稳定版 1,300，原生基线 1,379。包括运行时、夹具、smoke 和测试。APK 挂载仍须核对 Manifest、Gradle 依赖和回调。 |
+| `--catalog` | 稳定版 28 个 Android 固定功能、40 个页面映射、86 个固定设置行声明、44 个显式链接。原生外层 6 个路由、会话壳 17 个路由、显式链接与手机链接共 65 个。`ci-unit` 114、`ci-device` 45 为检查脚本要求的类名数，不能当成已执行用例数。 |
+
+静态图外的 UI 文件为 `engine_settings/plugin_namespace_copy_zh.dart`、`fx/beam/{beam_data,beam_engine,beam_painter,border_beam}.dart`、`plugins/islands/islands.dart` 和 `settings/voxel_badge.dart`，状态文件为 `stargazer_verify_state.dart`。其中有测试直接引用的导出文件和预览。逐个查调用者、生成或测试用途后再判断，不能据此补出新页面或删除代码。
+
+以下为 `app/lib/ui` **全部直接目录**及本层 Dart 文件数，父目录不含子目录。每个目录可按 `--files` 找到所有文件及直接测试来源。
+
+| 范围 | 目录与数量 |
+| --- | --- |
+| 启动、外壳 | access 7，account 2，onboarding 14，safe_mode 7，shell 16，shell/adaptive 6，shell/drawer 15，modes 2，web 11，notify 4 |
+| 聊天与音频 | chat 57，chat/agent 15，chat/dock 10，chat/dsh_ui 65，chat/media 10，chat/mention 5，chat/preview 3，chat/render 20，chat/voice 4，chat/widgets 53，speech 3，speech/call 4 |
+| 工具与协作 | agents 5，bots 28，cordis 2，hive 27，community 2，forum 9，features 14，features/preset_editor 3，features/schedule_editor 10，session 12，files 4，terminal 7，workspace 7 |
+| 引擎、设备与模型 | engine 12，engine_settings 18，phone 37，phone/trace 1，providers 17，remote 37，remote/channels 15，remote/remote_web 2 |
+| 插件与分享 | plugins 16，plugins/config 5，plugins/islands 13，plugins/mcp 9，plugins/native 13，plugins/seats 10，plugins/view 1，replay 7，share 10，share_code 8，share_hosted 5 |
+| 设置与呈现 | settings 39，settings/appearance 17，settings/index 3，settings/media 5，settings/search 2，common 56，theme 27，launch 3，wallpaper 3，star 2，update 3 |
+| 效果 | fx/beam 4，fx/bot_avatar 11，fx/gooey 6，fx/image_gen 6，fx/metal 8，fx/orbs 4，fx/voice_glow 4，fx/voice_ring 8，fx/waves 4 |
+
+## 先沿实际入口走一遍
+
+1. 稳定版 `app/lib/app.dart:347` → `shell/root_gate.dart:499` → `web/mode_home.dart:57`。偏好读回后决定 `WebHome` 或 `HomeShell`。`shell/home_shell.dart:367–368` 分流 Agent 和主聊天，宽屏布局、抽屉、侧面板分别看第 495、530、551 行。另查 `system_entry_host` 的外部启动、`quick_panel_state` 中的排序和可用条件。
+2. `features/feature_catalog.dart` 的 `featureSectionsProvider` 依平台、精简模式过滤并插入 `plugin-panel:<package>#<cell>`。`session-detail`、`artifacts`、`files`、`terminal`、`export`、`jobs`、`plan-goal`、`skills`、`subagents` 需要会话。`reference`、`voice-input` 会返回聊天。核对操作前置条件和落点，避免为这些项目擅自新增独立页。
+3. 原生 `app/android/app/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/MainActivity.kt` 提供 `PocketApplication` 的宿主服务，并继承 `feature-shell/NativeMainActivity`。外层 `NavHost`（277–394 行）分配 `Home / PreferencesPage / SharePreview / EnginePage / Conversations / Appearance`。系统入口另看 `ShellInbox`、`ShellShortcuts`、`ShellNotificationAdapter`。
+4. `feature-shell/NativeConversations.kt:119–182,311–539` 按主机、登录、当前会话分派，含仅提供 Agent 的电脑、无主机时开放的语音和手机设置。第 752 行后是 `ChatHomeShell`，787–834 为工具菜单，872 附近为未选会话入口，1067 后为 `ActiveChat`，1254 附近装配 `ChatScreen`。`DeviceSettings.kt:132–216` 和 `HostSettingsPage` 分别处理设备与主机设置。核对入口启用、返回去向和主机代次，不只检查目标页能否单独构造。
+
+下表旧 UI 路径相对 `app/lib/ui/`，状态名相对 `app/lib/state/`，省略 `.dart`。回归列中 `x/y` 指 `app/test/x/y_test.dart`，箭头后为原生基线可参考的测试类，省略末尾 `Test`。箭头仅表示对照关系，空缺处写明要补的断言。Kotlin 类和文件名可从 `--files` 定位。
+
+### 旧 Android 视图也要对照
+
+稳定版 `native/src/androidTest` 有 43 个 Kotlin 文件，含触摸测试宿主。旧视图退出 APK 后，原生基线的同一源码集已无对应测试。复核时把旧设备断言和 Flutter 调用方的断言一起移植到当前模块，优先核对以下几组。
+
+- `NativeComposerEditorTest`、`NativeComposerKeyTest`、`NativePlusGridTest`、`NativeModelPickerViewTest` 对照 `feature-chat` 和 `feature-agent`。旧 `chat/widgets/attachments.dart:113–149` 提供独立无障碍长按，按住滑离原点超过 32 逻辑像素即取消，未取消则在松开时展开。`chat/agent_chat_screen.dart:1147–1154` 有自己的模型页脚和展开条件。
+- `NativeMessageSelectionTest`、`NativeMessageCodeTest`、`NativeMessageImageTest`、`NativeProcessRowTest`、`NativeStepDetailPageTest`、`NativeTrajectoryPanelTest` 对照消息、处理过程和详情。保留长按选择与滚动交接、内容刷新后旧触摸失效和键盘操作。
+- `NativeSessionListTest`、`NativeSessionSearchPageTest`、`NativeQuickPanelItemsTest`、`NativeSettingsSearchPageTest`、`NativeSettingsRowTest` 对照壳、抽屉、页内搜索和偏好回读。`NativeScheduleWheelTest`、`NativePhoneRecordsTest` 对照具体功能页。完整旧测试路径可在 `--files` 中筛选 `native/src/androidTest`。
+
+## 会话、输入与阅读
+
+| 旧入口和关联状态 | 基线落点与缺口 | 回归对照与验收动作 |
+| --- | --- | --- |
+| `shell/home_shell`、`adaptive`、`quick_panel`，`adaptive_layout_state`、`quick_panel_state` | **替** `ChatHomeShell` 加 `chat-tools` 下拉。核对右侧手势、左侧抽屉、顶栏、侧栏常驻、宽屏详情和精简模式。 | `shell/quick_panel_native`、`shell/shell_geometry` → `ChatHomeShell`、`NativeShellDevice`。按窄屏、横屏、键盘升降、返回优先级补入口截图。 |
+| `shell/drawer`、`visit_calendar`、`talk_heatmap`、`session_search_page`（`search`），`drawer_view_state`、`sessions_state`、`session_deletion_state`、`session_search` | **替** `ChatHomeShell` 长按与 `LibraryRoute → SessionLibrary`。核对分组文件夹、批量选取、置顶、归档清空、历史内容检索、统计及搜索结果定位。 | `drawer/drawer_flows`、`search/session_search_reconnect` → `SessionLibraryLogic`、`SessionLibrary`。断线和切换主机时旧搜索不能打开新主机同名会话。 |
+| `chat/chat_screen`、`native_chat_reader`，`connection_state`、`chat_state`、`native_session_provider`、`session_control_stream` | **核** `ChatConnection → ChatHostModel → NativeChatSession`、`SessionOwner`。沿用主机身份、凭据和读取资格校验，核对单一主订阅、子代理首快照、断线恢复、错误重试和未登录分支。 | `chat/native_chat_wiring`、`chat/native_session_replay` → `SessionOwner`、`SessionWhitelist`、`NativeChatSession`、`NativeChatDevice`。逐连接核对读写归属和迟到事件。 |
+| `chat/chat_header`、`header_schedule`、`empty_state`、`new_chat_options`、`model_sheet`，`header_schedule_state`、`model_defaults_state`、`balance_state` | **替** `ChatScreen.ChatTopBar`、`ChatModelSheet` 和 `ActiveChat` 的额外行。恢复单行标题、模型及上下文、用量、日程、空会话快捷操作和新建前选项。 | `chat/chat_header_geometry`、`chat/new_chat_options` → `ChatScreen`、`ChatModelSheet`。测长标题、余额失败、首条发送前后和只读子会话。 |
+| `chat/composer`、`fullscreen_draft`、`native_composer_editor`、`widgets/attachments`，`draft_store`、`attachments`、`composer_quote` | **缺** 基线 `ChatComposer` 尚缺原展开链。`chat_screen:2607–2618` 加号长按展开、聚焦页脚，`composer:617` Android 空框也保留编辑长按。旧 `NativeComposerEditor` 还负责选区与 IME。 | `chat/compact_composer`、`chat/native_composer_editor`、`chat/user_bubble_quote` → `ChatComposer`、`ChatImageInput`。验证同一草稿、返回、长按粘贴、引用遮挡、录音权限、相机和跨会话回填。 |
+| `chat/mention`（`reference`）、`slash_palette`、`widgets/plus_panel`、`plugins/native/composer_strip`，`mention_state`、`commands_state` | **替** `NativeConversations:1208` 只列前三条命令。补齐触发范围、引用和参数选取、工具与插件项、键盘高亮及取消。 | `chat/composer_mention_picker`、`chat/slash_pick_intent`、`chat/native_plus_grid` → `ChatScreen`。补异步建议过期和选择后光标测试。 |
+| `chat/widgets/send_mode`、`approval_card`、`question_card`、`unknown_results_banner`，`unknown_results`、`timeline_actions` | **核** `ChatQueue`、`ChatRequestCard`、`onHoldQuestion/onRespond` 与 `SessionCommands`。保留排队编辑、插话、停止、审批、续答、超时及状态未知后的防重发。 | `chat/chat_host_approval`、`chat/question_card_draft`、`chat/issue47_question_reject` → `ChatRequestCard`、`SessionCommands`、`ChatHostModel`。测多请求切换、旋转和断线后迟到回执。 |
+| `chat/chat_list_follow`、`chat_list_layout`、`chat_rows_cache`，`timeline_state`、`timeline_chronicle`、`native_draft_replay` | **核** `ChatTimeline`、`ChatTimelineState`、`SessionSync`。对齐历史前插、流式贴底、脱离底部、长段内锚点、折叠、搜索返回和草稿去重。 | `chat/chat_prepend_anchor`、`chat/chat_completion_anchor`、`chat/native_draft_replay` → `ChatTimeline`、`SessionSync`。复现同帧图片变高、历史到达和手指拖动。 |
+| `chat/render`、`widgets/native_message_*`、`diff_page`、`output_page`、`step_detail_page`、`trajectory_sheet`，`reply_versions_state`、`regenerate` | **核** `ChatTimelineItems`、`ChatMarkdown`、`ChatFileDiff`、`LongMessage`。对照段落、代码、公式、表格、图片、选择复制、工具输出、版本切换、编辑分叉和重试。 | `chat/native_message_body`、`chat/native_step_detail`、`chat/fork_guard` → `ChatMarkdown`、`ChatTimeline`、`ChatScreen`。补跨段选择、错误重试、附件归属和返回位置。 |
+| `chat/dsh_ui`、`widgets/action_card`，`action_cards` | **核** `VisualReplyCard`、`VisualReply`。逐控件核对图表、字段、计时、交互提交、全屏和不支持格式的提示。 | `chat/dsh_ui/dsh_ui_reply`、`chat/dsh_ui/dsh_ui_fullscreen` → `VisualReply`。需另补设备交互断言，解析测试无法覆盖点击。 |
+| `session/session_detail_page`（`session-detail`）、`chat/dock`（`plan-goal`、`subagents`）、`exec_host_sheet`、`pull_request_panel`，`session_detail_state`、`goal_dock_state`、`exec_host_state`、`pull_request/pull_request_state` | **缺** `LibraryRoute` 负责会话查找，`WorkspaceBrowserPage` 负责文件，未找到同等详情分栏链。补概览、计划和目标编辑、子代理授权与跳转、执行宿主、PR 和进度面板。 | `session/session_detail`、`session/exec_host_sheet`、`session/pull_request_panel`、`chat/dock/goal_dock_state` → 由 `feature-shell` 补从聊天进入各标签、更新和返回的设备回归。 |
+| `features/jobs_page`（`jobs`）、`session_export_page`（`export`），`session_export`、`run_activity` | **缺** 在 17 个会话路由及工具菜单中未见对应后台任务与完整会话导出链。`ShareScreen` 只处理已加载消息选择。 | `features/job_output`、`features/session_export_lifecycle` → `feature-shell` 补任务输出、停止、导出范围、失败重试、一次性消费及会话切换。 |
+
+## 工作区、设备与多智能体
+
+| 旧入口和关联状态 | 基线落点与缺口 | 回归对照与验收动作 |
+| --- | --- | --- |
+| `workspace/workspaces_page`、`directory_picker`、`deepseek_import_pane`（`workspaces`），`workspaces_state`、`workspace_state`、`deepseek_import_state` | **核** `WorkspaceManager`、`WorkspaceFolderPicker`、`WorkspaceActions`。核对创建、切换、目录授权、默认目录、空目录、导入与新会话绑定。 | `workspace/issue52_empty_workspace`、`workspace/session_creation` → `WorkspaceManager`、`WorkspaceFolderPicker`、`WorkspaceActions`。补跨主机返回与过期选择。 |
+| `session/session_artifacts`（`artifacts`）、`files/files_page`（`files`）、`chat/preview`、`session/workspace_upload`，`artifacts`、`sheet_files` | **替** `WorkspaceBrowserPage → WorkspaceBrowser` 有会话文件来源，另有 `WorkspaceFileTransfers`。核对产物时间顺序和来源跳转、搜索、表格、上传下载、归档及预览上限 8 MiB。 | `session/native_session_artifacts`、`session/workspace_upload`、`files/text_preview_pagination_owner` → `WorkspaceBrowser`、`WorkspaceFileClient`、`WorkspaceFileUpload`。测二进制、大文件、取消与切换目录。 |
+| `terminal/terminal_open`、`terminal_page`、`terminal_keyboard`（`terminal`），`terminal_state` | **核** `TerminalRoutePage` 要求已选会话，进入 `TerminalRoute → TerminalScreen`。对照会话绑定、ANSI、软键、硬键、选择粘贴、登录链接、尺寸与后台恢复。 | `terminal/terminal_shell_owner`、`terminal/terminal_paste_owner`、`terminal/terminal_login_link` → `AnsiScreen`、`TerminalInteraction`、`TerminalScreen`。验证粘贴前切宿主、断线与重连。 |
+| `remote/remote_screen`（`remote`）、`devices_page`、`pairing_page`、`ssh_host_form`、`session_backup_page`，`hosts_state`、`computers_state`、`remote_pairing_state`、`session_backup_state` | **核** `RemoteHostsPage`、`SshSettings`、`ComputerSettings`、`RelaySettings`。核对首次指纹、配对二维码、主机切换、自动重连、备份恢复与历史压缩。区分完整 DSH 和仅 Agent 主机。 | `remote/ssh_recovery_ownership`、`remote/native_session_backup` → `SshForward`、`ComputerConnection`、`RelayCarrier`、`ChatConnection`。补备份端到端、认证失效与旧回调隔离。 |
+| `chat/agent_chat_screen`、`chat/agent`、`agent_chat_list`，`agents_state`、`agent_transcript_cache`、`agent_live_state` | **替** `AgentRoutePage → AgentRoute`、`AgentScreen`、`AgentController` 有独立路由。对照原壳切换、草稿附件、历史窗格、任务、用量、推理力度、活动日志与权限确认。 | `agents/agent_attachment_owner`、`agents/agent_lane_owner`、`agents/native_agent_history_sheet` → `AgentController`、`AgentScreen`、`AgentActivityScreen`。测仅 Agent 主机、重连、成员和主聊天切换。 |
+| `remote/agents_page`、`agent_setup`、`agent_sign_in_page`、`agent_instruction_file_page`，`agent_backend_state`、`agent_host_state`、`agent_install_state` | **核** `AgentSettingsPage → AgentSettings`、`AgentOperations`。逐后端核对检测、安装、登录、凭据、提供方、指令文件和失败恢复。 | `remote/agent_instruction_owner`、`agents/agy_list_auth` → `AgentSettingsLogic`、`AgentSettings`、`AgentOperations`。验证账号和主机在保存中切换。 |
+| `agents/team_page`（`agent-team`）、`lineage_sheet`、`chat/agent` 的交接页，`agents_state` | **缺** `AgentOperations.handoff` 有协议入口，`RoomsRoute` 有成员聊天跳转。未找到对应团队与原交接表单的完整导航。 | `agents/native_team`、`agents/native_agent_handoff` → `AgentOperations` 之外补团队启停、谱系、交接确认与失败留在原会话。 |
+| `hive/hive_entry`、`hive_page`、`room_page`（`hive`），`hive_state`、`hive_front_state`、`hive_timeline`、`hive_private_chat` | **核** `RoomsRoute → HiveRoute`、`HiveRoomScreen`、`HiveCanvas`、`HiveSeats`。逐项对照建房、设备席位、收件人、私聊、提问与审核、工作成果、房间时间线和前后台订阅。 | `hive/hive_private_chat`、`hive/hive_timeline`、`hive/hive_permissions_ui` → `HiveRoute`、`HiveRoomScreen`、`HiveSeatScreen`、`HiveWatchClient`。补断线重进、私聊隔离和返回原房间。 |
+| `bots/bots_page`（`ds-bot`）、`new_bot_page`、`bot_chat_page`、`room_chat_page`，`bots_state`、`bot_draft_quote` | **缺** `RelayEndpoints` 接受 `dsBot/feed`、`dsBot/call`，未见壳层 Bot 页面。按原流程恢复安装、房间、提及、引用、文件、记忆卡、审批和停止。 | `bots/bots_approval`、`bots/bot_view_submit` → `feature-shell` 补单聊和群聊设备回归，核对切房后审批归属。 |
+
+## 设置、服务和系统入口
+
+`settings/index/settings_pages.dart:96–113` 根据链接打开页面或以 `SpotFocus` 滚动并高亮一行。`settings/index/spots.dart` 还声明层级、同义词、频率与条件。`DeviceSettings.kt:166–216` 的检索输入是过滤后的 `ShellPage.entries`。`ShellInbox.parse` 和 `PhoneSettingsHost.PhonePage` 可以识别许多链接，但 `all-features → Search`、`plugin-inventory → Plugins`、`chat-text-size → Interface`、`permission-default → Permissions` 都还要复核是否精准到位。`--catalog` 输出全部固定设置行和所属页，另查 `pluginFormSpot` 及动态插件。
+
+44 个显式链接中，`linux` 对应 OHOS，`usage-stats` 受 `app/lib/usage/usage_net.dart` 的 `UsageBuild.blocked` 限制。二者未在原生解析表中匹配。保留个人 Android 构建禁用统计的约束，不为匹配链接打开遥测。`systemActions` 和 `linuxEnvironment` 在旧索引为 `ohosOnly`。Android 版已有的系统操作仍按权限独立核实。下面首列以设置页 ID 或功能 ID 定位，关联功能串联验收。
+
+| 页面、旧入口与状态 | 基线落点与缺口 | 回归对照与验收动作 |
+| --- | --- | --- |
+| `hub`、`allFeatures`，`settings/settings_screen`、`features/all_features_page`、`settings/search`，`settings_state`、`features_state` | **替** `Home`、`DeviceSettingsLinks`、`NativeSettingsSearchIndex`。恢复分区、功能格、最近搜索、行级定位、暂不可用原因和原返回栈。 | `features/reach_catalog`、`settings/settings_hub_geometry`、`links/page_links` → `NativeSettingsSearchIndex`、`ShellInbox`。从搜索、功能区和深链分别进入同一项。 |
+| `onboarding/onboarding_flow`、`access/access_walk`、`safe_mode`，`onboarding_state`、`access_state`、`safe_mode_state` | **核** `NativeOnboarding`、`ManagedEngine`、`EngineStatus`。对照首次运行本机和远程、密钥、外观、授权、精简、安装并行进度、跳过和失败恢复。 | `onboarding/parallel_setup`、`access/access_finish_retry`、`safe_mode/issue24_launch_failure` → `NativeOnboarding`、`ManagedEngine`、`NativeMainActivity`。核对冷启动与覆盖升级。 |
+| `engine`、`diagnostics`，`engine/engine_screen`、`log_view`、`settings/diagnostics_page`，`engine_control` | **核** `EnginePage → EngineStatus`、`DiagnosticsPage`。核对启动、自启、安全模式、日志选取导出、工作区恢复、文件共享授权、维护、重置与卸载前清单。 | `engine/engine_screen_actions`、`engine/file_sharing_ui`、`engine/workspace_recovery_ui` → `EngineReport`、`ManagedEngine`。补失败可恢复、数据保留与取消确认断言。 |
+| `engineParams`、`webSearch`、`subagent`、`agentLoop`、`shell`，`engine_settings`，`engine_settings_state` | **核** `EngineSettingsPage(section) → EngineSettings`、`EngineSchema`、`EngineEditor`。按各命名空间对照条件项、位集、序列、默认值、文档和密钥脱敏。 | `engine_settings/schema_fields`、`engine_settings/secret_target_affinity` → `EngineSettingsLogic`、`EngineSettings`。测保存冲突、切主机和只读能力。 |
+| `models`、`agentChannels`，`providers/providers_page`、`remote/model_channels_page`，`providers_state`、`model_channels_state`、`subscriptions_state` | **核** `ProviderSettingsPage`、`ChannelSettingsPage`。对照提供方、模型上下文、订阅和默认模型，渠道的凭据、用户、刷新及 Agent 路由切换。 | `providers/native_provider_form`、`remote/channel_models_refresh` → `ProviderSettings`、`ChannelSettings`、`ModelRoutes`。补密钥编辑不回显、切换失败回读。 |
+| `permission`、`personalization`、`replyPrefs`、`agentPresets`，`features/permission_page`、`preset_editor`，`permission_default_repair`、`preset_editor_state` | **核** `HostSettingsPage → PermissionSettings / PersonalizationSettings / PresetSettings`。区分当前会话和全局权限、只读状态、回复偏好、可视回复、预设组合和创建会话。 | `features/permission_default_owner`、`features/preset_editor`、`settings/reply_prefs_entry` → `PermissionSettings`、`PresetSettings`。补新建失败、切账号后旧预设不可提交。 |
+| `skills`、`schedules`，`features/skills_page`、`schedule_editor`，`phone_skill_use`、`schedule_editor_state`、`time_zones` | **核** `SkillSettingsPage` 和 `ScheduleSettingsPage`。核对本机技能与主机技能的使用位置、授权卡、时区、重复规则、启停和详情修改。 | `features/skill_use`、`features/schedule_zone_horizon` → `SkillSettings`、`ScheduleSettingsLogic`、`ScheduleSettings`。测无会话、换时区、失效授权。 |
+| `plugins`、`pluginInventory`，`plugins/config`、`mcp`、`connectors_page`，`plugins_state`、`plugin_config/plugin_config_state`、`custom_mcp_state` | **替** `PluginSettingsPage`、`McpSettingsPage`、`PluginMarket`。核对清单与市场、安装同意、升级、撤销移除、重新加载、安全模式、连接器、配置冲突、MCP 导入和探测。 | `plugins/plugin_remove_undo_widget`、`plugin_config/plugin_config_live_conflict`、`plugins/connectors_mcp` → `PluginSettings`、`McpSettings`。按旧账号和插件身份检查页面重入。 |
+| `cordis`、`cot-translation`、`plugin-panel:*`，`cordis/cordis_page`、`plugins/islands`、`plugins/seats`、`plugins/native`，`cordis_state`、`cot_translation_state` | **缺** `PresetSettingsLogic` 能创建 Cordis 会话，`PluginWeb` 有受限页面。尚需独立核实 Cordis 插件页、翻译包入口、动态席位、聊天菜单和扩展生命周期。 | `cordis/cordis_page`、`plugins/islands/island_host_lifecycle` → `feature-settings` 补有无插件、重载、销毁、切主机与受限导航。 |
+| `media`，`settings/media`、`chat/media`，`media_catalog`、`media_settings`、`media_generation` | **核** `MediaSettingsPage → MediaSettings`、`MediaGeneration`、`ActiveChat`。核对服务地址与模型、图像编辑、视频模式、参考附件、预览、下载和失败重试。 | `settings/media_save_failure`、`media/generate_mode`、`media/media_image_retry` → `ChatTimeline`、`ChatImageInput` 之外补服务配置至生成结果的设备用例。 |
+| `phone`、`phoneAppRules`、`phoneAlwaysAllow`、`phoneAndroidShell`、`phoneDnd`、`phoneSkills`、`phoneUnlocks`，`phone/phone_control_screen`、`phone/trace`，`phone_state`、`phone_skills_state`、`phone_operator_state`、`system_actions_state` | **核** `HostSettingsPage → PhoneSettings`、`PhoneSettingsHost` 与 APK 的 `PocketPhoneSettingsHost`。核对无障碍恢复、风险提示、确认规则、勿扰、受限页面、技能脚本与导入、操作记录、自检、停止、后台预览和系统工具。 | `phone/phone_approval_generation`、`phone/phone_trace_history`、`phone/phone_skill_use_ui` → `PhoneSettings`、`PhoneStatus`、`PhoneSkillModels`。补权限撤销、切任务、日历拒绝和远程禁用。 |
+| `account`、`privacy`、`star`，`account/account_page`、`settings/credential_recovery_dialog`、`star/star_prompt_host`，`account_state`、`pocket_git_account`、`usage_state` | **核** `AccountSettings`、`DeviceSettingsPage`、`FlutterSecureSecretStore`。核对账号切换、凭据异常、偏好升级、GitHub 关联与提示、统计可见性、上传同意和撤销。 | `account/account_live`、`settings/credential_recovery`、`star/star_prompt`、`usage/root_telemetry` → `AccountSettings`、`SecretStoreRecovery`。补个人构建隐私边界。 |
+| `forum`、`community`，`forum/forum_home_page`、`community/community_page`，`community_state`、`slim_mode_state` | **替／缺** `DeviceSettingsPage → ForumSettings` 可分派论坛链接，未见单独社区入口。对照登录、搜索、发帖与回复、图片、通知、社区跳转和精简过滤。 | `forum/forum_auth_owner`、`forum/forum_notification_refresh_owner`、`community/community_page` → `ForumSettings`、`ForumSettingsLogic`。验证精简模式外链处理。 |
+| `share-profile`、`sharedLinks`，`share/share_panel`、`share_code/profile_share_sheet`、`share_hosted/hosted_links_page`、`replay/replay_page`，`compose_inbox`、`session_export` | **限** `SharePreview → ShareScreen`、`ShareHosted`、`ReplayPage`。原生基线分享限已加载的选中消息与附件名。对照配置分享、图片导出、授权导入、回放续聊、托管链接、过期与删除。 | `share/share_image_budget`、`share_code/conversation_authorization`、`share_hosted/hosted_timeout`、`replay/open_conversation` → `ShareCodec`、`NativeShareIntakeInstrumented`。补导入预览、取消和重复外部投递。 |
+| `interface`、`web`，`modes/mode_switch`、`web/web_home`、`remote/remote_web`，`ui_mode_state`、`web_target`、`remote_web_state` | **缺** `ShellPage.Interface` 有部分显示选项，`PluginWeb` 仅加载插件。未见等价本地与远程网页模式入口。保留同主机同会话移交、文件选择、返回和网页显示偏好。 | `modes/mode_switch`、`web/web_mode`、`web/web_file_chooser` → `feature-shell` 补模式切换、冷启、返回、失效连接和附件隔离。 |
+| `appearance`、`performance`，`settings/appearance`、`launch`、`wallpaper`、`theme`、`common`、`fx`，`appearance_state`、`wallpaper_state`、`launch_screen_state`、`app_icon_state` | **核** `AppearanceChoices`、`LocalThemeLibrary`、`WallpaperSettings`、`LauncherSettings`、`ShellRefreshRate`、`core-design`。对照字体、主题编辑、卡片与表格、图标和快捷方式、壁纸与启动媒体、动效减弱、刷新率、震动与音效。 | `settings/theme_studio`、`wallpaper/wallpaper_editor`、`launch/launch_overlay`、`theme/palette_contrast` → `DshThemeAndComponents`、`PaletteAndFonts`、`WallpaperMedia`。补深浅色、字号、动效、无障碍和失败恢复截图。 |
+| `notifications`、`background`、`systemAccess`，`notify`、`settings/background_guide_page`，`notify_state`、`live_activity_state`、`app_foreground` | **限** `ShellNotificationAdapter`、`ShellNotificationPublisher`、`NativeShellBackground`、`DeviceSettings.ProtectionRows`。远程独立音频和定位保活尚缺。核对前台抑制、完成和失败、审批与提问、实时进度、点按回原主机、权限及后台恢复。 | `notify/turn_end_race`、`notify/live_resume`、`notify/background_net`、`remote/webrtc_peer_audio` → `NativeNotificationStartup`、`ChatNotificationPolicy`、`NativeShellBackground`。测锁屏重连、去重和正文隐私。 |
+| `voice-input`、`voice`、`voiceReading`，`chat/voice`、`speech/voice_call_page`、`speech/call`，`voice_state`、`voice_settings`、`streaming_asr_state`、`streaming_pcm_state` | **限** `VoiceInput`、`VoiceReading`、`VoiceSession`、`VoiceSettings:291 VoiceCallDialog`。基线以语音草稿和朗读为主。连续及后台通话、打断、通话转写页与远端音频需另接。保留旧云密钥重新确认地址的要求。 | `chat/voice_reconnect_owner`、`speech/voice_call_page`、`voice/streaming_asr`、`voice/voice_model_cancel_owner` → `VoiceSettings` 单测之外补麦克风拒绝、模型下载中断、音频焦点、切会话、来电与后台恢复。 |
+| `about`、`update`，`settings/about_page`、`update/update_sheet`、`shell/system_entry_host`，`update_state`、`icon_shortcut_state`、`compose_inbox` | **核** `PocketUpdates`、`PocketRelease`、`ApkInstaller`、`ShellInbox`、`ShellShortcuts`。核对版本、许可、更新下载取消与恢复、安装失败、桌面磁贴、旧图标、分享文件和会话快捷方式。 | `update/download_range_number`、`system_entry/current_session_host_restore`、`links/share_consumption` → `PocketRelease`、`ApkInstallerFailure`、`ShellShortcuts`、`ShellInbox`。补冷暖启动和进程重建。 |
+
+## 回归与销项
+
+- **手机只做轻量检查，重型验证交给 CI**。本表是源码对账。Flutter 回归提供行为样本，应用现有 [工作流](../../.github/workflows/pocket.yml) 的 `session_tests` 核对主聊天资格和控制路径。新增原生用例进入相应模块 `src/test` 或 `src/androidTest`，结合 [结果检查清单](../../tooling/check_native_results.py) 的 `unit`、`device` 及 smoke、conversations、compose 分组核对真实发现结果。全部重型验证待 CI。
+- 实现前从稳定提交打开该行的 Flutter 测试、截图或 Android 旧视图，记录操作顺序、条件与结果。至少覆盖正常、空态、加载失败和返回，按入口再覆盖输入法、窄宽屏、深浅色、无障碍、旋转、断线、切会话及切主机。对照原控件位置、文案、手势、焦点、滚动位置和持久化回读。设备端截图、长会话性能、覆盖升级与锁屏重连仍需实测。
+- 销项记录应写明旧入口和条件、原生调用点、来源提交及主线落点、对应断言、CI 运行链接、设备证据和剩余差异。若同一页面只有部分分支接通，应逐项拆开。保留已有修复与平台限制，未覆盖项目继续由主线集成负责人跟进。不得据文件数、某一测试类存在或一次单页运行推断整项完成。
