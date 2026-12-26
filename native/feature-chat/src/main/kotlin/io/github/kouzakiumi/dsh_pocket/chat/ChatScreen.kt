@@ -71,6 +71,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClose
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonNewChat
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRetry
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hubSessionLoadEarlier
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.remoteSignInAgain
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatEarlierHistoryFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateLoading
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HostOutcome
@@ -101,6 +102,7 @@ data class ChatScreenCallbacks(
     val onRespond: (PendingHostRequest, HostOutcome) -> Unit = { _, _ -> },
     val onRetry: (() -> Unit)? = null,
     val onReconnect: (() -> Unit)? = null,
+    val onSignInAgain: (() -> Unit)? = null,
     val onLoadHistory: (() -> Unit)? = null,
     val onOpenDrawer: (() -> Unit)? = null,
     val onNavigateBack: (() -> Unit)? = null,
@@ -135,6 +137,7 @@ object ChatScreenTags {
     const val NewChat = "chat-new-chat"
     const val StatusBanner = "chat-status-banner"
     const val StatusRetry = "chat-status-retry"
+    const val StatusSignIn = "chat-status-sign-in"
     const val StatusDismiss = "chat-status-dismiss"
     const val HistoryHeader = "chat-history-header"
     const val HistoryLoad = "chat-history-load"
@@ -246,17 +249,11 @@ fun ChatScreen(
                 ChatStatusBanner(
                     banner = banner,
                     strings = strings,
-                    onRetry = {
-                        if (banner.useReconnect) {
-                            (currentCallbacks.onReconnect ?: currentCallbacks.onRetry)?.invoke()
-                        } else {
-                            currentCallbacks.onRetry?.invoke()
-                        }
-                    },
-                    hasRetryAction = if (banner.useReconnect) {
-                        callbacks.onReconnect != null || callbacks.onRetry != null
-                    } else {
-                        callbacks.onRetry != null
+                    onAction = when (banner.action) {
+                        ChatBannerAction.SignIn -> callbacks.onSignInAgain
+                        ChatBannerAction.Reconnect -> callbacks.onReconnect ?: callbacks.onRetry
+                        ChatBannerAction.Retry -> callbacks.onRetry
+                        null -> null
                     },
                     onDismiss = callbacks.onDismissError,
                 )
@@ -448,7 +445,7 @@ private fun ChatTopBar(
     val dshColors = DshThemeTokens.colors
     val displayTitle = state.title.ifBlank { strings.chatChat }
     val statusDotColor = when {
-        state.statusError != null -> colors.error
+        state.statusError != null || state.connection == ChatConnectionState.SignInRequired -> colors.error
         state.connection == ChatConnectionState.Disconnected -> dshColors.warning
         state.connection == ChatConnectionState.Connecting ||
             state.connection == ChatConnectionState.Reconnecting ||
@@ -555,8 +552,7 @@ private fun ChatTopBar(
 private fun ChatStatusBanner(
     banner: ChatBannerModel,
     strings: L10n,
-    onRetry: () -> Unit,
-    hasRetryAction: Boolean,
+    onAction: (() -> Unit)?,
     onDismiss: (() -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -611,14 +607,16 @@ private fun ChatStatusBanner(
             modifier = Modifier.weight(1f),
         )
 
-        if (banner.showRetry && hasRetryAction) {
+        // A press that began on Retry must not complete on a newly displayed Sign in button.
+        if (onAction != null) key(banner.action) {
+            val signIn = banner.action == ChatBannerAction.SignIn
             TextButton(
-                onClick = onRetry,
+                onClick = onAction,
                 contentPadding = PaddingValues(horizontal = DshSpace.sm, vertical = 0.dp),
-                modifier = Modifier.testTag(ChatScreenTags.StatusRetry),
+                modifier = Modifier.testTag(if (signIn) ChatScreenTags.StatusSignIn else ChatScreenTags.StatusRetry),
             ) {
                 Text(
-                    text = strings.commonRetry,
+                    text = if (signIn) strings.remoteSignInAgain else strings.commonRetry,
                     style = MaterialTheme.typography.labelLarge,
                     color = if (banner.tone == ChatBannerTone.Error) colors.error else colors.primary,
                 )

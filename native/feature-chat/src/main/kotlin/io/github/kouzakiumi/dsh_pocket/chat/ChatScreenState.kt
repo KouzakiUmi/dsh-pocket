@@ -37,6 +37,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonWaitingApproval
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.featuresScheduleCreated
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatSynchronizing
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateEngineAuthFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateEngineDisconnected
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateQuestionPending
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ContinuedQuestion
@@ -52,6 +53,7 @@ enum class ChatConnectionState {
     Connecting,
     Reconnecting,
     Disconnected,
+    SignInRequired,
 }
 
 /** Earlier-history pagination state shown above [ChatTimeline]. */
@@ -75,13 +77,14 @@ enum class ChatBannerTone {
     Error,
 }
 
+enum class ChatBannerAction { Retry, Reconnect, SignIn }
+
 /** Resolved status banner derived purely from [ChatScreenState] and [L10n]. */
 data class ChatBannerModel(
     val message: String,
     val tone: ChatBannerTone,
     val showProgress: Boolean = false,
-    val showRetry: Boolean = false,
-    val useReconnect: Boolean = false,
+    val action: ChatBannerAction? = null,
     val dismissible: Boolean = false,
 )
 
@@ -184,25 +187,29 @@ fun buildChatTimelineLabels(strings: L10n): ChatTimelineLabels = ChatTimelineLab
 /**
  * Resolves the highest-priority status banner for [state], or `null` when idle and healthy.
  *
- * Explicit errors win over connection/sync notices so the user always sees why an action failed
- * and gets a retry button immediately.
+ * A refused login requires a new host. An old operation error must not hide that transition.
+ * Otherwise explicit errors win over connection/sync notices.
  */
 fun chatScreenBanner(state: ChatScreenState, strings: L10n): ChatBannerModel? {
     val error = state.statusError?.takeIf { it.isNotBlank() }
-    if (error != null) {
+    if (error != null && state.connection != ChatConnectionState.SignInRequired) {
         return ChatBannerModel(
             message = error,
             tone = ChatBannerTone.Error,
-            showRetry = true,
+            action = ChatBannerAction.Retry,
             dismissible = true,
         )
     }
     return when (state.connection) {
+        ChatConnectionState.SignInRequired -> ChatBannerModel(
+            message = strings.stateEngineAuthFailed,
+            tone = ChatBannerTone.Error,
+            action = ChatBannerAction.SignIn,
+        )
         ChatConnectionState.Disconnected -> ChatBannerModel(
             message = strings.stateEngineDisconnected,
             tone = ChatBannerTone.Warning,
-            showRetry = true,
-            useReconnect = true,
+            action = ChatBannerAction.Reconnect,
         )
         ChatConnectionState.Reconnecting -> ChatBannerModel(
             message = strings.chatReconnecting,

@@ -475,9 +475,6 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             }, onDismiss = { confirmGrant = false },
         )
     }
-    val reconnect = {
-        if (frame.phase == Phase.SIGN_IN_REQUIRED) model.disconnect() else model.retry(chat)
-    }
     val state = ChatScreenState(
         sessionKey = chat.key,
         draftRevision = chat.draftVersion,
@@ -490,6 +487,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             Phase.READY -> ChatConnectionState.Connected
             Phase.LOADING -> ChatConnectionState.Connecting
             Phase.RECONNECTING, Phase.PAUSED -> ChatConnectionState.Reconnecting
+            Phase.SIGN_IN_REQUIRED -> ChatConnectionState.SignInRequired
             else -> ChatConnectionState.Disconnected
         },
         sessionReady = actions != null,
@@ -497,7 +495,6 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         busy = chat.busy,
         stopping = chat.stopping,
         statusError = model.error ?: when (frame.phase) {
-            Phase.SIGN_IN_REQUIRED -> strings.remoteSignInAgain
             Phase.REFUSED, Phase.CHILD -> strings.stateChatSyncRequired
             else -> null
         },
@@ -612,7 +609,8 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             if (actions != null) model.reply(chat, actions, ticket, outcome,
                 if (ticket.event is ApprovalRequestedEvent) strings.stateChatApprovalFailed else strings.stateChatAnswerFailed)
         },
-        onRetry = reconnect, onReconnect = reconnect, onDismissError = { model.error = null },
+        onRetry = { model.retry(chat) }, onSignInAgain = { model.signInAgain(chat) },
+        onDismissError = { model.error = null },
         onLoadHistory = { model.history(chat, frame, strings.stateChatHistoryFailed) },
         onOpenDrawer = drawer, onNewChat = create,
         onAddAttachment = images::pick, onRemoveAttachment = images::remove, onReceiveImages = images::receive,

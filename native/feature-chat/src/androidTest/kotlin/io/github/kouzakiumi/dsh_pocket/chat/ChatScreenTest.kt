@@ -20,6 +20,8 @@ import androidx.compose.ui.text.AnnotatedString
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.remoteSignInAgain
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateEngineAuthFailed
 import io.github.kouzakiumi.dsh_pocket.core.protocol.HostOutcome
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PendingHostRequest
 import io.github.kouzakiumi.dsh_pocket.core.protocol.QuestionTimeoutListener
@@ -156,6 +158,34 @@ class ChatScreenTest {
         rule.waitForIdle()
         assertEditableText("First edited")
         assertEquals(1, submissions.size)
+    }
+
+    @Test
+    fun expiredLoginDoesNotFallBackToRetryOrDismiss() {
+        var signIns = 0
+        var signIn by mutableStateOf<(() -> Unit)?>(null)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatScreen(
+                    state = ChatScreenState(connection = ChatConnectionState.SignInRequired),
+                    strings = en,
+                    callbacks = ChatScreenCallbacks(
+                        onSend = {},
+                        onRetry = { error("unexpected retry") },
+                        onReconnect = { error("unexpected reconnect") },
+                        onDismissError = { error("cannot dismiss an expired login") },
+                        onSignInAgain = signIn,
+                    ),
+                )
+            }
+        }
+        rule.onNodeWithText(en.stateEngineAuthFailed).assertIsDisplayed()
+        rule.onNodeWithTag(ChatScreenTags.StatusRetry).assertDoesNotExist()
+        rule.onNodeWithTag(ChatScreenTags.StatusDismiss).assertDoesNotExist()
+        rule.onNodeWithTag(ChatScreenTags.StatusSignIn).assertDoesNotExist()
+        signIn = { signIns++ }
+        rule.onNodeWithTag(ChatScreenTags.StatusSignIn).assertTextContains(en.remoteSignInAgain).performClick()
+        assertEquals(1, signIns)
     }
 
     @Test

@@ -15,6 +15,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
+import androidx.compose.ui.text.AnnotatedString
 import androidx.core.util.Consumer
 import androidx.lifecycle.Lifecycle
 import androidx.test.platform.app.InstrumentationRegistry
@@ -25,6 +26,7 @@ import io.github.kouzakiumi.dsh_pocket.shell.NativeMainActivity
 import io.github.kouzakiumi.dsh_pocket.shell.NativeShellBackgroundService
 import java.net.InetAddress
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -67,11 +69,23 @@ class NativeChatDeviceTest {
     private val cancels = LinkedBlockingQueue<String>()
     private val decisions = LinkedBlockingQueue<JSONObject>()
     private val decisionCount = AtomicInteger()
+    private val signInRequired = AtomicBoolean()
+
+    private fun signInAndSelectMain(port: Int) {
+        node("engine-port").performTextInput(port.toString())
+        node("engine-token").performTextInput("fixture")
+        node("engine-login").performScrollTo().performClick()
+        node("open-session-list").performClick()
+        node("home-session-main").assertExists()
+        compose.onNodeWithTag("home-session-child").assertDoesNotExist()
+        node("home-session-main").performClick()
+        node("chat-auto-approve").assertIsOff()
+    }
 
     private fun withMainChat(
         expectedConnections: Int,
         refuseFirstDecision: Boolean = false,
-        exercise: () -> Unit,
+        exercise: (Int) -> Unit,
     ) {
         val app = compose.activity.application
         check(app.packageName == "io.github.kouzakiumi.dsh_pocket.smoke")
@@ -120,9 +134,14 @@ class NativeChatDeviceTest {
         MockWebServer().use { server ->
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
-                    if (request.path == "/?token=fixture") return MockResponse().setResponseCode(303)
-                        .addHeader("Set-Cookie", "dsh-auth-smoke=isolated; Path=/; HttpOnly")
-                    if (request.getHeader("Cookie") != "dsh-auth-smoke=isolated") return MockResponse().setResponseCode(401)
+                    if (request.path == "/?token=fixture") {
+                        signInRequired.set(false)
+                        return MockResponse().setResponseCode(303)
+                            .addHeader("Set-Cookie", "dsh-auth-smoke=isolated; Path=/; HttpOnly")
+                    }
+                    if (signInRequired.get() || request.getHeader("Cookie") != "dsh-auth-smoke=isolated") {
+                        return MockResponse().setResponseCode(401)
+                    }
                     if (request.path == "/api/remote.mux") return MockResponse().withWebSocketUpgrade(listener)
                     val rpc = JSONObject(request.body.readUtf8())
                     val value = when (request.path) {
@@ -164,16 +183,10 @@ class NativeChatDeviceTest {
             assertFalse(prefs.getBoolean("flutter.onboarding_official_channels_seen", false))
             compose.activityRule.scenario.recreate()
             node("notice-Channels").performScrollTo().performClick()
-            node("engine-port").performTextInput(server.port.toString())
+            node("engine-port").assertExists()
             assertTrue(prefs.getBoolean("flutter.onboarding_official_channels_seen", false))
-            node("engine-token").performTextInput("fixture")
-            node("engine-login").performScrollTo().performClick()
-            node("open-session-list").performClick()
-            node("home-session-main").assertExists()
-            compose.onNodeWithTag("home-session-child").assertDoesNotExist()
-            node("home-session-main").performClick()
-            node("chat-auto-approve").assertIsOff()
-            exercise()
+            signInAndSelectMain(server.port)
+            exercise(server.port)
             node("disconnect").performClick()
             node("engine-token").assert(hasText("fixture").not())
             assertEquals(expectedConnections, follows.get())
@@ -482,6 +495,44 @@ class NativeChatDeviceTest {
             assertTrue(requestNotifications().isEmpty())
             assertSingleConnection()
         }
+
+    @Test fun refusedReconnectRequiresManualLoginAndIsolatesTheSameAddressAndCookie() = withMainChat(
+        expectedConnections = 2,
+        refuseFirstDecision = true,
+    ) { port ->
+        val first = take(eventStreams)
+        enableAutoApprove()
+        node("composer-field").performTextInput("old draft")
+        sendApproval(first, "shared", "echo old")
+        assertDecision(1, "shared", "allowed-once")
+        node("chat-status-retry").assertExists()
+
+        // The restarted engine refuses the socket handshake until the user signs in again.
+        signInRequired.set(true)
+        assertTrue(first.first.close(1012, "restart"))
+        node("chat-status-sign-in").assertIsDisplayed()
+        node("composer-field").assert(hasText("old draft"))
+        compose.onNodeWithTag("chat-status-retry").assertDoesNotExist()
+        compose.onNodeWithTag("chat-status-dismiss").assertDoesNotExist()
+        compose.onNodeWithTag("chat_request_approval_card").assertDoesNotExist()
+        assertTrue(signInRequired.get())
+        node("chat-status-sign-in").performClick()
+
+        val empty = SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(""))
+        node("engine-port").assert(empty)
+        node("engine-token").assert(empty)
+        node("engine-login").assertIsNotEnabled()
+        signInAndSelectMain(port)
+        node("composer-field").assert(empty)
+        compose.onNodeWithTag("chat-status-banner").assertDoesNotExist()
+        val second = take(eventStreams)
+        sendApproval(second, "shared", "echo new")
+        node("chat_request_approval_card").assertExists()
+        compose.onNodeWithText("echo new", substring = true).performScrollTo().assertIsDisplayed()
+        assertEquals(1, decisionCount.get())
+        node("chat_request_reject").performScrollTo().performClick()
+        assertDecision(2, "shared", "rejected")
+    }
 
     @Test fun refusedAutoApprovalStaysManualWhenTheHostRedeliversAfterResume() = withMainChat(
         expectedConnections = 2,

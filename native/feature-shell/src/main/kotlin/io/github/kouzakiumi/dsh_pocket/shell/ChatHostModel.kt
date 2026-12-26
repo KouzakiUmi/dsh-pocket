@@ -253,7 +253,16 @@ internal class ChatHostModel : ViewModel() {
     }
 
     fun retry(previous: Conversation) {
-        if (previous === selection) select(previous.id)
+        if (current(previous) && previous.session.state.value.phase != NativeChatFrame.Phase.SIGN_IN_REQUIRED) {
+            select(previous.id)
+        }
+    }
+
+    fun signInAgain(previous: Conversation) {
+        // Only the expired chat may end its host. A delayed click must not log out a new login.
+        if (current(previous) && previous.session.state.value.phase == NativeChatFrame.Phase.SIGN_IN_REQUIRED) {
+            disconnect()
+        }
     }
 
     private fun select(id: String, draft: String? = null) {
@@ -456,8 +465,10 @@ internal class ChatHostModel : ViewModel() {
         }
     }
 
-    private fun current(chat: Conversation, actions: SessionActions) =
-        visible && selection === chat && host?.key == chat.hostKey && chat.owns(actions)
+    private fun current(chat: Conversation) =
+        visible && selection === chat && host?.key == chat.hostKey
+
+    private fun current(chat: Conversation, actions: SessionActions) = current(chat) && chat.owns(actions)
 
     private fun checkCurrent(chat: Conversation, actions: SessionActions) {
         if (!current(chat, actions)) throw RetiredSessionOperation()
