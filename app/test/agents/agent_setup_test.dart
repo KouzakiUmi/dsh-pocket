@@ -18,11 +18,11 @@ import 'package:dsh_app/ui/chat/agent/agent_mark.dart';
 import 'package:dsh_app/ui/common/list_page_row.dart';
 import 'package:dsh_app/ui/remote/agent_backend_section.dart';
 import 'package:dsh_app/ui/remote/agent_custom_page.dart';
+import 'package:dsh_app/ui/remote/agent_providers_page.dart';
 import 'package:dsh_app/ui/remote/agent_settings_page.dart';
 import 'package:dsh_app/ui/remote/agent_setup.dart';
 import 'package:dsh_app/ui/remote/agent_sign_in_page.dart';
 import 'package:dsh_app/ui/remote/agents_page.dart';
-import 'package:dsh_app/ui/settings/native_settings_page.dart';
 import 'package:dsh_app/ui/terminal/terminal_page.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_client/dsh_client.dart';
@@ -33,7 +33,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../chat/support/harness.dart';
-import '../support/native_page_views.dart';
 import '../terminal/support.dart' show FakeTerminalBackend, infoJson, terminalOverrides;
 
 // The ACP presets have no Host-side auth operation. Codex does.
@@ -125,7 +124,6 @@ void main() {
     bool Function()? installedAfterRefresh,
     bool Function()? uncheckedAfterRefresh,
     FutureOr<AgentApiKeys?> Function()? keys,
-    String os = 'ios',
     bool isLocal = true,
     FutureOr<Map<String, Object?>> Function(Map)? answer,
   }) async {
@@ -143,7 +141,7 @@ void main() {
       isLocal: isLocal,
     );
     overridesFor(HostConnection host) => [
-      operatingSystemProvider.overrideWithValue(os),
+      operatingSystemProvider.overrideWithValue('ios'),
       activeConnectionProvider.overrideWithValue(AsyncData<HostConnection?>(host)),
       agentBackendsProvider.overrideWith((ref) async {
         final refresh = ref.watch(agentBackendsRefreshProvider);
@@ -741,19 +739,17 @@ void main() {
     expect(terminal.attaches, isEmpty);
   });
 
-  testWidgets('Android Codex install survives an unrelated provider read finishing after the native render', (
+  testWidgets('Codex install survives an unrelated key lookup finishing after the row was built', (
     tester,
   ) async {
     const id = 'codex';
     final keys = Completer<AgentApiKeys?>();
     final pending = Completer<Map<String, Object?>>();
     final requests = <Map>[];
-    final views = NativePageViews(tester);
     await open(
       tester,
       AgentSettingsPage(backendId: id),
       id,
-      os: 'android',
       installVersion: '1.2.3',
       keys: () => keys.future,
       answer: (request) {
@@ -761,26 +757,19 @@ void main() {
         return pending.future;
       },
     );
-    expect(views.settingsRow('agent-settings-install')['enabled'], isTrue);
+    final install = find.byKey(const ValueKey('agent-settings-install'));
+    final renderedAction = tester.widget<ListPageRow>(install).onTap!;
     final container = ProviderScope.containerOf(tester.element(find.byType(AgentSettingsPage)), listen: false);
     expect(container.read(agentApiKeysProvider(id)).isLoading, isTrue);
-    final renderedAction = tester
-        .widget<NativeSettingsPage>(find.byType(NativeSettingsPage))
-        .data
-        .actions['agent-settings-install']!;
-
-    // The native row can be on screen while this real FutureProvider read is
-    // still pending. Its completion must not turn the already rendered install
-    // callback into a silent no-op merely because an AsyncValue identity moved.
     keys.complete(null);
     await pumpFrames(tester);
     expect(container.read(agentApiKeysProvider(id)).isLoading, isFalse);
-    await renderedAction(true);
+    renderedAction();
     await pumpFrames(tester);
     expect(requests, hasLength(1));
     expect(requests.single['op'], 'install');
     expect(requests.single['backend'], id);
-    expect(views.settingsRow('agent-settings-install')['enabled'], isFalse);
+    expect(tester.widget<ListPageRow>(install).onTap, isNull);
 
     pending.complete({'ok': true});
     await pumpFrames(tester);
@@ -1014,8 +1003,103 @@ void main() {
     expect(tester.widget<AgentCommandBox>(find.byType(AgentCommandBox)).command, 'qwen');
   });
 
+  test('sign-in methods and trusted browser destinations stay scoped to the agent', () {
+    final zh = lookupL10n(AppLocale.zhCN);
+    expect(agentSignsInPerService('acp:pi'), isTrue);
+    expect(agentSignsInPerService('codex'), isFalse);
+    expect(agentTakesKeys('codex'), isTrue);
+    expect(agentTakesKeys('acp:kiro'), isFalse);
+    expect(agentApiKeyHint(zh, 'acp:agy'), zh.agentApiKeyGeminiHint);
+
+    AgentBackendAuthView job(String backend, String url, {bool device = false}) => AgentBackendAuthView.fromJson({
+      'backend': backend,
+      'method': device ? 'device-code' : 'paste-code',
+      'login': true,
+      'loginId': 'job-1',
+      'state': 'waiting',
+      'url': url,
+      if (device) 'code': 'ABCD-0123' else 'input': 'code',
+    });
+
+    for (final (id, url, device, valid) in [
+      ('codex', 'https://auth.openai.com/codex/device', true, true),
+      ('codex', 'https://auth.openai.com@other.invalid/x', true, false),
+      ('acp:agy', 'https://accounts.google.com/o/oauth2/v2/auth?state=fake', false, true),
+      ('acp:kiro', 'https://view.awsapps.com/start/#/device?user_code=RHPH-FPSV', true, true),
+      ('acp:kiro', 'https://device.sso.us-east-1.amazonaws.com/?user_code=RHPH-FPSV', true, true),
+      ('acp:kiro', 'https://view.awsapps.com/start-evil/#/device', true, false),
+      ('acp:kiro', 'https://app.kiro.dev/signin?state=s&redirect_uri=http%3A%2F%2Flocalhost%3A3128', false, true),
+      ('acp:kiro', 'https://app.kiro.dev:8443/signin?state=s', false, false),
+      ('acp:perch', 'https://app.perchai.app/api/perch-terminal/cli-auth/start?provider=google', false, true),
+      ('acp:perch', 'https://app.perchai.app/other', false, false),
+      ('acp:devin', 'https://app.devin.ai/auth/cli/continue?state=s', false, true),
+      ('acp:devin', 'https://app.devin.ai@evil.invalid/auth/cli/continue', false, false),
+    ]) {
+      expect(agentLoginPageUri(id, job(id, url, device: device)), valid ? Uri.parse(url) : null, reason: url);
+    }
+    expect(agentLoginPageUri('claude', job('acp:agy', 'https://accounts.google.com/o/oauth2/v2/auth')), isNull);
+
+    final uncertain = AgentBackendInfo.fromJson({
+      'id': 'acp:agy',
+      'installed': true,
+      'auth': 'missing',
+      'oauth': 'unknown',
+    });
+    expect(uncertain.signInMissing, isFalse);
+    expect(offerAgentSignIn(uncertain), isFalse);
+    expect(agentSignInSummary(zh, uncertain).text, isNot(zh.agentSignInMissing));
+    expect(agentKnownAccountAuth(uncertain, checked: 'missing', justSignedIn: true), 'unknown');
+    expect(
+      const AgentBackendInfo(id: 'acp:agy', label: 'agy', acp: true, installed: true, auth: 'missing').signInMissing,
+      isTrue,
+    );
+  });
+
+  testWidgets('Pi routes to its services and opens a provider device code', (tester) async {
+    const id = 'acp:pi';
+    await open(
+      tester,
+      const Scaffold(body: Text('open')),
+      id,
+      label: 'Pi',
+      installed: true,
+      answer: (request) => {
+        'backend': id,
+        'method': 'providers',
+        'command': 'pi auth login',
+        'login': true,
+        'auth': 'ready',
+        if (request['action'] == 'login') ...{
+          'state': 'waiting',
+          'loginId': 'login-1',
+          'provider': 'github-copilot',
+          'code': 'FLUTTER',
+        } else
+          'providers': [
+            {'id': 'deepseek', 'name': 'DeepSeek', 'state': 'ready', 'via': 'api_key', 'source': 'stored'},
+            {'id': 'github-copilot', 'name': 'GitHub Copilot', 'signIn': 'GitHub account'},
+          ],
+      },
+    );
+    Navigator.of(tester.element(find.text('open'))).push(AgentSignInPage.route(id));
+    await pumpFrames(tester);
+    expect(find.byType(AgentProvidersPage), findsOneWidget);
+    expect(find.byType(AndroidView), findsNothing);
+    expect(find.text(appL10n.agentLoginTitle('Pi')), findsWidgets);
+    expect(find.text(appL10n.agentProvidersConnected), findsOneWidget);
+    expect(find.text('DeepSeek'), findsWidgets);
+    await tester.ensureVisible(find.text('GitHub Copilot'));
+    await tester.tap(find.text('GitHub Copilot'));
+    await pumpFrames(tester);
+    expect(find.text(appL10n.agentProviderLoginTitle('GitHub Copilot')), findsWidgets);
+    expect(find.text('FLUTTER'), findsOneWidget);
+    expect(find.text(appL10n.commonContinue), findsNothing);
+  });
+
   testWidgets('Codex still offers native sign-in and API keys', (tester) async {
-    await open(tester, const AgentSignInPage(backendId: 'codex'), 'codex', installed: true);
+    await open(tester, const AgentSignInPage(backendId: 'codex'), 'codex', installed: true, label: 'Codex');
+    expect(find.text(appL10n.agentLoginTitle('Codex')), findsWidgets);
+    expect(find.text(appL10n.agentApiKeyUseAccount), findsWidgets);
     expect(find.textContaining('用账号登录'), findsOneWidget);
     expect(find.textContaining('API Key'), findsWidgets);
     expect(find.byType(AgentCommandBox), findsNothing);

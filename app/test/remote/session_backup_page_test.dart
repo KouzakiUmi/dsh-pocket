@@ -16,6 +16,7 @@ import 'package:dsh_app/state/session_backup_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/workspaces_state.dart';
 import 'package:dsh_app/ui/remote/session_backup_page.dart';
+import 'package:dsh_app/ui/shell/page_frame.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:dsh_remote/dsh_remote.dart' as remote;
 import 'package:flutter/material.dart';
@@ -248,6 +249,8 @@ void main() {
       final row = find.widgetWithText(ListTile, _backupTitle);
       return row.evaluate().isNotEmpty && tester.widget<ListTile>(row).onTap != null;
     }, 'live import session and local backup');
+    expect(find.widgetWithText(ListTile, _backupTitle), findsOneWidget);
+    expect(tester.widget<AppPage>(find.byType(AppPage)).title, appL10n.backupTitle);
   }
 
   Future<void> openRestore(WidgetTester tester) async {

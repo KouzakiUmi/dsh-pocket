@@ -11,8 +11,9 @@ import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/model_channels_state.dart';
+import 'package:dsh_app/ui/common/masked_text_controller.dart';
+import 'package:dsh_app/ui/remote/agent_api_key_form_page.dart';
 import 'package:dsh_app/ui/remote/agent_api_keys_page.dart';
-import 'package:dsh_app/ui/remote/native_agent_api_key_form_page.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
@@ -138,13 +139,15 @@ void main() {
     await views.settingsTap('key-0');
     expect(views.actionRows().map((r) => r['label']), [zh.commonEdit, zh.commonDelete]);
     await views.actionPick(zh.commonEdit);
-    expect(find.byType(NativeAgentApiKeyFormPage), findsOneWidget);
+    expect(find.byType(AgentApiKeyFormPage), findsOneWidget);
     host.switchTo(const HostRef.ssh('other'));
     await tester.pumpAndSettle();
-    expect(views.settingsRow('agent-key-error')['title'], zh.voiceScribeHostChanged);
+    expect(find.text(zh.voiceScribeHostChanged), findsOneWidget);
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, zh.commonSave)).onPressed, isNull);
     host.switchTo(HostRef.local);
     await tester.pumpAndSettle();
-    expect(views.settingsRow('agent-key-error')['title'], zh.voiceScribeHostChanged);
+    expect(find.text(zh.voiceScribeHostChanged), findsOneWidget);
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, zh.commonSave)).onPressed, isNull);
   });
 
   testWidgets('a host switch turns an open menu and an earlier row inert', (tester) async {
@@ -167,7 +170,7 @@ void main() {
     expect(views.settings!['viewEpoch'] as int, isNot(before));
     await views.settingsTap('add', epoch: before);
     await tester.pumpAndSettle();
-    expect(find.byType(NativeAgentApiKeyFormPage), findsNothing);
+    expect(find.byType(AgentApiKeyFormPage), findsNothing);
   });
 
   testWidgets('a replacement list with the same length and active ID retires the open menu', (tester) async {
@@ -255,23 +258,16 @@ void main() {
     await views.settingsTap('key-0', channel: parentChannel);
     await views.actionPick(zh.commonEdit);
     await tester.pumpAndSettle();
-    final formChannel = views.settingsChannelForRow('agent-key-model')!;
-    expect(formChannel, isNot(parentChannel));
-    await views.settingsTap('agent-key-model', channel: formChannel);
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).last, 'org/fresh, shared');
+    final modelsField = find.byWidgetPredicate((widget) => widget is TextField && widget.controller?.text == models);
+    await tester.enterText(modelsField, 'org/fresh, shared');
+    final secret = find.byType(TextField).last;
+    await tester.ensureVisible(secret);
+    await tester.enterText(secret, 'test-only-key');
+    await tester.pump();
+    expect((tester.widget<TextField>(secret).controller! as MaskedTextController).masked, isTrue);
     await tester.tap(find.widgetWithText(FilledButton, zh.commonSave));
     await tester.pumpAndSettle();
-    expect(views.settingsRowOn(formChannel, 'agent-key-model')['detail'], contains('org/fresh, shared'));
-    await views.settingsTap('agent-key-secret', channel: formChannel);
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).last, 'test-only-key');
-    await tester.tap(find.widgetWithText(FilledButton, zh.commonSave));
-    await tester.pumpAndSettle();
-    expect(views.settingsRowOn(formChannel, 'agent-key-secret')['detail'], contains('••••'));
-    await views.settingsTap('agent-key-save', channel: formChannel);
-    await tester.pumpAndSettle();
-    expect(find.byType(NativeAgentApiKeyFormPage), findsNothing);
+    expect(find.byType(AgentApiKeyFormPage), findsNothing);
     expect(server.requests.where((r) => r['op'] == 'api-key-save'), hasLength(1));
     expect(models, 'org/fresh, shared');
     final saved = await container
@@ -320,5 +316,11 @@ void main() {
     expect(flutter.settings, isNull);
     expect(find.byType(AndroidView), findsNothing);
     expect(find.text(zh.agentApiKeysAdd), findsOneWidget);
+    await tester.ensureVisible(find.text(zh.agentApiKeysAdd));
+    await tester.tap(find.text(zh.agentApiKeysAdd));
+    await tester.pumpAndSettle();
+    expect(find.byType(AndroidView), findsNothing);
+    expect(find.byType(TextField), findsNWidgets(3));
+    expect(find.widgetWithText(FilledButton, zh.commonSave), findsOneWidget);
   });
 }

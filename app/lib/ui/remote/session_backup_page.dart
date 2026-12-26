@@ -17,7 +17,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
-import '../../state/android_features.dart';
 import '../../remote/relay/dsh_remote_backend.dart';
 import '../../remote/session_backup/backup_store.dart';
 import '../../state/hosts_state.dart';
@@ -30,25 +29,15 @@ import '../common/app_dialog.dart';
 import '../settings/settings_widgets.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
-import 'native_session_backup_page.dart';
 
-class SessionBackupPage extends ConsumerWidget {
+class SessionBackupPage extends ConsumerStatefulWidget {
   const SessionBackupPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => ref.watch(operatingSystemProvider) == 'android'
-      ? const NativeSessionBackupPage()
-      : const _FlutterSessionBackupPage();
+  ConsumerState<SessionBackupPage> createState() => _SessionBackupPageState();
 }
 
-class _FlutterSessionBackupPage extends ConsumerStatefulWidget {
-  const _FlutterSessionBackupPage();
-
-  @override
-  ConsumerState<_FlutterSessionBackupPage> createState() => _FlutterSessionBackupPageState();
-}
-
-class _FlutterSessionBackupPageState extends ConsumerState<_FlutterSessionBackupPage> {
+class _SessionBackupPageState extends ConsumerState<SessionBackupPage> {
   String? _workspaceId;
   String _sessionId = '*';
   bool _busy = false;
