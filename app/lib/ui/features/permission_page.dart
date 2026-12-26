@@ -24,6 +24,7 @@ import '../../runtime/runtime_bridge.dart';
 import '../../state/engine_control.dart';
 import '../../state/hosts_state.dart';
 import '../../state/phone_state.dart';
+import '../common/ask_ai.dart';
 import '../common/list_page_row.dart';
 import '../common/risk_notice.dart';
 import '../phone/phone_control_screen.dart' show PhoneConfirmModeText;
