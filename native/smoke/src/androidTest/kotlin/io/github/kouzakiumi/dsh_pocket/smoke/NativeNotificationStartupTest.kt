@@ -12,14 +12,14 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class NativeNotificationStartupTest {
-    @Test fun launchClearsPreviousRequestsBeforeLoginAndKeepsUnrelatedNotifications() {
+    @Test fun launchClearsPreviousRequestsAndTurnsBeforeLoginAndKeepsUnrelatedNotifications() {
         val app = InstrumentationRegistry.getInstrumentation().targetContext
         check(app.packageName == "io.github.kouzakiumi.dsh_pocket.smoke")
         val manager = checkNotNull(app.getSystemService(NotificationManager::class.java))
         val channelId = "smoke-request-cleanup-test"
-        val stale = "shell.request.previous-process"
+        val stale = setOf("shell.request.previous-process", "shell.turn.previous-process")
         val unrelated = "other.request.previous-process"
-        val tags = setOf(stale, unrelated, null)
+        val tags = setOf(unrelated, null) + stale
         val id = 14627
         fun posted() = manager.activeNotifications.filter { it.id == id }.map { it.tag }.toSet()
         fun awaitTags(expected: Set<String?>) {
@@ -28,7 +28,8 @@ class NativeNotificationStartupTest {
             assertEquals(expected, posted())
         }
 
-        val previousChannel = manager.getNotificationChannel("dsh-chat-attention")
+        val absentChannels = listOf("dsh-chat-attention", "dsh-chat-done-2", "dsh-chat-failed")
+            .filter { manager.getNotificationChannel(it) == null }
         manager.createNotificationChannel(
             NotificationChannel(channelId, "Fixture", NotificationManager.IMPORTANCE_LOW),
         )
@@ -43,8 +44,8 @@ class NativeNotificationStartupTest {
             awaitTags(tags)
             ActivityScenario.launch(NativeMainActivity::class.java).use {
                 awaitTags(tags - stale)
-                // Reading stale notifications must not create an approval channel or prompt for access.
-                if (previousChannel == null) assertNull(manager.getNotificationChannel("dsh-chat-attention"))
+                // Reading stale notifications must not create channels or prompt for access.
+                for (channel in absentChannels) assertNull(manager.getNotificationChannel(channel))
             }
         } finally {
             for (tag in tags) manager.cancel(tag, id)
