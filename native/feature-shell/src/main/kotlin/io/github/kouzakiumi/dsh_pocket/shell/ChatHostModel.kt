@@ -332,6 +332,12 @@ internal class ChatHostModel : ViewModel() {
         return actions.watchQuestionTimeout(ticket, listener)
     }
 
+    fun claimQuestionWait(chat: Conversation, actions: SessionActions, ticket: PendingHostRequest,
+                          listener: QuestionTimeoutListener): Closeable? {
+        if (!current(chat, actions)) return null
+        return actions.claimQuestionWait(ticket, listener)
+    }
+
     fun replyContinued(chat: Conversation, actions: SessionActions, question: ContinuedQuestion,
                        answers: List<QuestionAnswer>, failure: String): Boolean {
         if (!current(chat, actions)) return false

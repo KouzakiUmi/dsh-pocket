@@ -459,6 +459,9 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         onWatchQuestionTimeout = actions?.let { current ->
             { ticket, listener -> model.watchQuestionTimeout(chat, current, ticket, listener) }
         },
+        onClaimQuestionWait = actions?.let { current ->
+            { ticket, listener -> model.claimQuestionWait(chat, current, ticket, listener) }
+        },
         onAnswerContinued = { question, answers ->
             if (actions != null) model.replyContinued(chat, actions, question, answers, strings.stateChatAnswerFailed)
         },

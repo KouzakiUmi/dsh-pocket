@@ -39,14 +39,23 @@ class NativeChatDeviceTest {
         val prompts = LinkedBlockingQueue<JSONObject>()
         val follows = AtomicInteger()
         val events = AtomicInteger()
+        val eventStreams = LinkedBlockingQueue<Pair<WebSocket, String>>()
+        val claims = LinkedBlockingQueue<JSONObject>()
+        val cancels = LinkedBlockingQueue<String>()
         val listener = object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) {
                 val frame = JSONObject(text)
+                if (frame.optString("type") == "cancel") cancels.add(frame.getString("streamId"))
                 if (frame.optString("type") != "open") return
                 val value = when (frame.getString("endpoint")) {
                     "\$events" -> {
                         events.incrementAndGet()
+                        eventStreams.add(webSocket to frame.getString("streamId"))
                         JSONObject().put("type", "ready").put("clientId", "device-test")
+                    }
+                    "userQuestions/attachWait" -> {
+                        claims.add(frame)
+                        JSONObject().put("remainingMs", 60_000)
                     }
                     "workspace/follow" -> JSONObject().put("type", "baseline")
                         .put("value", JSONObject().put("items", JSONArray()))
@@ -116,6 +125,30 @@ class NativeChatDeviceTest {
             compose.waitUntil(10_000) {
                 compose.onAllNodes(hasTestTag("composer-field") and hasText("hello fixture")).fetchSemanticsNodes().isEmpty()
             }
+
+            // Drive the real shell through the existing session socket, including card disposal.
+            val (socket, streamId) = checkNotNull(eventStreams.poll(10, TimeUnit.SECONDS))
+            fun event(value: JSONObject) {
+                assertTrue(socket.send(JSONObject().put("type", "item").put("streamId", streamId)
+                    .put("value", value).toString()))
+            }
+            event(JSONObject().put("type", "waterfall").put("eventId", "timed")
+                .put("agentId", "main").put("event", "user-questions/request")
+                .put("request", JSONObject()
+                    .put("questions", JSONArray().put(JSONObject().put("id", "q").put("question", "Which file?")))
+                    .put("wait", JSONObject().put("timed", true).put("callId", "tool"))))
+            node("chat_request_question_countdown").assertExists()
+            compose.onNodeWithTag("chat_request_question_pause").assertDoesNotExist()
+            val claim = checkNotNull(claims.poll(10, TimeUnit.SECONDS))
+            val args = claim.getJSONObject("payload").getJSONObject("args")
+            assertEquals("main", args.getString("agentId"))
+            assertEquals("tool", args.getString("callId"))
+            event(JSONObject().put("type", "cancel").put("eventId", "timed"))
+            compose.waitUntil(10_000) {
+                cancels.contains(claim.getString("streamId")) &&
+                    compose.onAllNodes(hasTestTag("chat_request_question_card")).fetchSemanticsNodes().isEmpty()
+            }
+            assertTrue(claims.isEmpty())
             node("disconnect").performClick()
             node("engine-token").assert(hasText("fixture").not())
             assertEquals(1, follows.get())

@@ -66,7 +66,7 @@ class ContinuedQuestion(
     }
 }
 
-/** Observations of `userQuestions/watchTimeout` for one still-pending blocking question ticket. */
+/** Host updates for a blocking deadline or a foreground timed wait on one pending ticket. */
 interface QuestionTimeoutListener {
     fun onRemaining(remainingMs: Long)
 
@@ -76,6 +76,6 @@ interface QuestionTimeoutListener {
     /** Normal one-shot stream completion: the deadline elapsed or the question is settling. */
     fun onEnd()
 
-    /** Stream error or socket loss: keep the last observed remaining time on the device clock. */
+    /** Only blocking deadlines can use a device-clock fallback after an error or socket loss. */
     fun onError()
 }

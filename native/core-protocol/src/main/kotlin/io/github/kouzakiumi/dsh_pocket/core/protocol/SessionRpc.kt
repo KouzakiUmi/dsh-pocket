@@ -83,7 +83,14 @@ class SessionActions internal constructor(
      * when the ticket is not a pending blocking timeout question on this registration.
      */
     fun watchQuestionTimeout(request: PendingHostRequest, listener: QuestionTimeoutListener): Closeable? =
-        owner.watchTimeout(this, request, listener)
+        owner.openQuestionStream(this, request, listener, claimWait = false)
+
+    /**
+     * Claim a timed tool wait only while its card is visible. The Host starts the countdown
+     * and decides when to continue. Closing this handle releases the claim without answering.
+     */
+    fun claimQuestionWait(request: PendingHostRequest, listener: QuestionTimeoutListener): Closeable? =
+        owner.openQuestionStream(this, request, listener, claimWait = true)
 
     /**
      * Answers one `continued` question from [continuedQuestions] via `userQuestions/answer`.
@@ -145,8 +152,7 @@ internal class SessionControls(
     private var controlHasBaseline = false
     private val controlCut = mutableMapOf<String, WireProjections>()
     private val followProjections = mutableMapOf<String, WireProjections>()
-    private class TimeoutWatch(val handle: Closeable, val sessionId: String, val eventId: String)
-    private val timeoutStreams = mutableMapOf<Closeable, TimeoutWatch>()
+    private val questionStreams = mutableMapOf<Closeable, PendingHostRequest>()
 
     fun actions(session: String): SessionActions? {
         if (session !in ready || sender == null || !eligible(session)) return null
@@ -168,8 +174,7 @@ internal class SessionControls(
 
     fun retire(session: String, keepSnapshot: Boolean = false) {
         if (!keepSnapshot) ready.remove(session)
-        timeoutStreams.values.filter { it.sessionId == session }.map { it.handle }.toList()
-            .forEach { closeTimeoutStream(it) }
+        closeQuestionStreams { it.sessionId == session }
         if (!keepSnapshot) {
             controlCut.remove(session)
             followProjections.remove(session)
@@ -209,8 +214,7 @@ internal class SessionControls(
         controlCut.clear()
         followProjections.clear()
         controlHasBaseline = false
-        timeoutStreams.values.map { it.handle }.toList().forEach { runCatching { it.close() } }
-        timeoutStreams.clear()
+        closeQuestionStreams { true }
         ready.clear()
         requests.clear()
         answered.clear()
@@ -231,10 +235,10 @@ internal class SessionControls(
             }
             is HostRequestCancelledEvent -> {
                 submitting.remove(event.eventId)
-                requests.remove(event.eventId)?.let {
-                    held.remove(it)
-                    closeTimeoutWatch(event.eventId)
-                    refresh(it.sessionId)
+                requests.remove(event.eventId)?.let { ticket ->
+                    held.remove(ticket)
+                    closeQuestionStreams { it === ticket }
+                    refresh(ticket.sessionId)
                 }
             }
             is ApprovalRequestedEvent -> receive(event.request.sessionId, event.request.eventId, event, subscribed)
@@ -373,72 +377,70 @@ internal class SessionControls(
         }
     }
 
-    fun watchTimeout(actions: SessionActions, ticket: PendingHostRequest, listener: QuestionTimeoutListener): Closeable? {
-        return synchronized(lock) {
-            current(actions)
-            if (ticket.sessionId != actions.sessionId || requests[ticket.eventId] !== ticket) return null
-            val question = (ticket.event as? UserQuestionRequestedEvent)?.request ?: return null
-            val timeoutId = question.timeoutId ?: return null
-            val opener = streamOpener ?: return null
-            var opened: Closeable? = null
-            val handle = opener("userQuestions/watchTimeout", JSONObject()
-                .put("agentId", actions.sessionId).put("id", timeoutId), object : MuxStreamListener {
-                private fun live(): Boolean = synchronized(lock) {
-                    sender != null && active[actions.sessionId] === actions && requests[ticket.eventId] === ticket
-                }
+    fun openQuestionStream(
+        actions: SessionActions,
+        ticket: PendingHostRequest,
+        listener: QuestionTimeoutListener,
+        claimWait: Boolean,
+    ): Closeable? = synchronized(lock) {
+        current(actions)
+        if (ticket.sessionId != actions.sessionId || requests[ticket.eventId] !== ticket) return null
+        val question = (ticket.event as? UserQuestionRequestedEvent)?.request ?: return null
+        val args = JSONObject().put("agentId", actions.sessionId)
+        val endpoint = if (claimWait) {
+            val callId = question.waitCallId
+            if (!question.timed || callId.isNullOrBlank() || ticket in questionStreams.values) return null
+            args.put("callId", callId)
+            "userQuestions/attachWait"
+        } else {
+            args.put("id", question.timeoutId ?: return null)
+            "userQuestions/watchTimeout"
+        }
 
-                override fun onItem(value: Any?) {
-                    if (!live()) return
+        // MuxStreamOpener posts callbacks asynchronously. Unregister under the same lock as
+        // retirement so queued frames cannot reach a closed card, even on the same ticket.
+        val opener = streamOpener ?: return null
+        lateinit var handle: Closeable
+        handle = opener(endpoint, args, object : MuxStreamListener {
+            override fun onItem(value: Any?) {
+                synchronized(lock) {
+                    if (questionStreams[handle] !== ticket) return
                     val frame = value as? JSONObject
-                    if (frame != null && frame.optBoolean("held", false)) {
+                    if (!claimWait && frame?.optBoolean("held", false) == true) {
                         listener.onHeld()
                         return
                     }
-                    val rawMs = frame?.opt("remainingMs")
-                    val ms = when (rawMs) {
-                        is Int -> rawMs.toLong().takeIf { it >= 0 }
-                        is Long -> rawMs.takeIf { it >= 0 }
+                    val ms = when (val raw = frame?.opt("remainingMs")) {
+                        is Int -> raw.toLong()
+                        is Long -> raw
                         else -> null
                     }
-                    if (ms == null) {
-                        opened?.let { closeTimeoutStream(it) }
-                        listener.onError()
-                    } else {
-                        listener.onRemaining(ms)
-                    }
+                    if (ms == null || ms < 0) onError() else listener.onRemaining(ms)
                 }
+            }
 
-                override fun onEnd() {
-                    opened?.let { closeTimeoutStream(it) }
-                    if (live()) {
-                        listener.onEnd()
-                    }
+            private fun finish(notify: () -> Unit) {
+                synchronized(lock) {
+                    if (questionStreams[handle] !== ticket) return
+                    closeQuestionStream(handle)
+                    notify()
                 }
+            }
 
-                override fun onError() {
-                    opened?.let { closeTimeoutStream(it) }
-                    if (live()) listener.onError()
-                }
-
-                override fun onLost() {
-                    opened?.let { closeTimeoutStream(it) }
-                    if (live()) listener.onError()
-                }
-            })
-            opened = handle
-            timeoutStreams[handle] = TimeoutWatch(handle, actions.sessionId, ticket.eventId)
-            handle
-        }
+            override fun onEnd() = finish(listener::onEnd)
+            override fun onError() = finish(listener::onError)
+            override fun onLost() = onError()
+        })
+        questionStreams[handle] = ticket
+        Closeable { synchronized(lock) { closeQuestionStream(handle) } }
     }
 
-    private fun closeTimeoutWatch(eventId: String) {
-        timeoutStreams.values.filter { it.eventId == eventId }.map { it.handle }.toList()
-            .forEach { closeTimeoutStream(it) }
+    private fun closeQuestionStreams(matches: (PendingHostRequest) -> Boolean) {
+        questionStreams.filterValues(matches).keys.forEach(::closeQuestionStream)
     }
 
-    private fun closeTimeoutStream(handle: Closeable) {
-        timeoutStreams.remove(handle)
-        runCatching { handle.close() }
+    private fun closeQuestionStream(handle: Closeable) {
+        if (questionStreams.remove(handle) != null) runCatching { handle.close() }
     }
 
     private fun receive(session: String, id: String, event: HostEvent, subscribed: (String) -> Boolean) {
@@ -540,7 +542,7 @@ internal class SessionControls(
                         held.remove(ticket)
                         // Claim exactly once on this connection, including ambiguous network failures.
                         requests.remove(ticket.eventId)
-                        closeTimeoutWatch(ticket.eventId)
+                        closeQuestionStreams { it === ticket }
                         answered.add(ticket.eventId)
                         submitting[ticket.eventId] = ticket
                         refresh(actions.sessionId)
