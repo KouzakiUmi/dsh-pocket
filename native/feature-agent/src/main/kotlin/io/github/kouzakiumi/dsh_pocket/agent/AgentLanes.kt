@@ -115,7 +115,13 @@ private fun agentPrompt(chat: AgentChat, lane: AgentLane): UserChatItem? {
 }
 
 @Composable
-internal fun AgentLanePanel(chat: AgentChat, lane: AgentLane, strings: L10n, actions: AgentActivityController) {
+internal fun AgentLanePanel(
+    chat: AgentChat,
+    lane: AgentLane,
+    strings: L10n,
+    actions: AgentActivityController,
+    loadImage: AgentImageReader?,
+) {
     val canRead = chat.capabilities.subagentHistory && lane.agentId != null
     var history by remember { mutableStateOf(AgentLaneHistory()) }
     var request by remember { mutableIntStateOf(if (canRead && lane.items.isEmpty()) 1 else 0) }
@@ -175,6 +181,7 @@ internal fun AgentLanePanel(chat: AgentChat, lane: AgentLane, strings: L10n, act
             rows,
             remember(strings) { buildChatTimelineLabels(strings) },
             onTool = { tool -> openAgentTool(chat, tool, actions) },
+            loadImage = loadImage,
         )
     }
 }

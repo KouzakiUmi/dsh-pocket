@@ -11,16 +11,21 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.kouzakiumi.dsh_pocket.chat.chatImageLoader
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSocketChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+
+internal typealias AgentImageReader = suspend (ImageAttachment) -> ByteArray
 
 /** One channel and controller for one carrier. Closing it does not close the carrier. */
 private class AgentBinding(
@@ -31,6 +36,20 @@ private class AgentBinding(
     private val channel = AgentSocketChannel(carrier)
     private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext.job))
     val controller = AgentController(AgentOperations(channel), channel.pushes, scope, lang)
+
+    fun images(chat: AgentChat): AgentImageReader? {
+        if (chat.connection != AgentConnection.Connected) return null
+        val key = chat.key ?: return null
+        val owner = chat.activity.attachment
+        return chatImageLoader(
+            current = {
+                val active = controller.state.value.chat
+                scope.isActive && active != null && active.key == key &&
+                    active.connection == AgentConnection.Connected && active.activity.attachment === owner
+            },
+            read = { channel.image(key, it.attachmentId) },
+        )
+    }
 
     fun close() {
         scope.cancel()
@@ -50,6 +69,8 @@ internal class AgentRouteModel : ViewModel() {
         }
         return AgentBinding(carrier, lang, viewModelScope).also { binding = it }.controller
     }
+
+    fun images(chat: AgentChat): AgentImageReader? = binding?.images(chat)
 
     override fun onCleared() {
         binding?.close()
@@ -104,11 +125,14 @@ fun AgentRoute(
         }
         // Hide disabled backends from new chat choices without ending live sessions.
         val visible = remember(state.backends, disabled) { state.backends.filterNot { it.id in disabled } }
-        AgentScreen(state.copy(backends = visible), strings, controller.actions(onBack))
+        val chat = state.chat
+        val images = remember(chat?.activity?.attachment) { chat?.let(model::images) }
+        AgentScreen(state.copy(backends = visible), strings, controller.actions(images, onBack))
     }
 }
 
-internal fun AgentController.actions(onBack: () -> Unit) = AgentScreenActions(
+internal fun AgentController.actions(loadImage: AgentImageReader? = null, onBack: () -> Unit) = AgentScreenActions(
+    loadImage = loadImage,
     controls = this.controlActions(),
     activity = this.activity,
     onBack = onBack,

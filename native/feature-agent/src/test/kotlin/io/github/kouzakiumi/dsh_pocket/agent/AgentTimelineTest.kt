@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ImagePart
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NoticeChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
@@ -39,6 +40,21 @@ class AgentTimelineTest {
         assertEquals(Triple("Hello.", key, false), Triple(reply.text, reply.key, reply.streaming))
         assertEquals("hi", (view.items[0] as UserChatItem).text)
         assertFalse(view.running)
+    }
+
+    @Test fun registeredImagesStayWithTheirUserReplyOrTool() {
+        apply(
+            """{"type":"user.message","id":"u","images":[{"id":"a.png","width":64},{"id":"file:///private"}]}""",
+            """{"type":"user.message","id":"u","text":"replayed"}""",
+            """{"type":"assistant.message","attemptId":"a","images":[{"id":"b","name":"output.png"}]}""",
+            """{"type":"tool.call","callId":"c","name":"view_image"}""",
+            """{"type":"tool.result","callId":"c","text":"done","images":[{"id":"../x"},{"id":"https://x"},{"id":"d"}]}""",
+        )
+        val (user, reply, tool) = timeline.snapshot().items
+        assertEquals(64, (user as UserChatItem).images.single().width)
+        assertEquals("output.png", (reply as AssistantChatItem).images.single().name)
+        assertEquals("done", (tool as ToolChatItem).resultText)
+        assertEquals("d", tool.resultParts.filterIsInstance<ImagePart>().single().attachment.attachmentId)
     }
 
     @Test fun aReplayedUserMessageKeepsOneRow() {

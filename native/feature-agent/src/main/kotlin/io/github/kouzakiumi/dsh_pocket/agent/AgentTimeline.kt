@@ -3,6 +3,8 @@ package io.github.kouzakiumi.dsh_pocket.agent
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionCost
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ImagePart
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NoticeChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.TextPart
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
@@ -221,7 +223,7 @@ class AgentTimeline(private val lane: Boolean = false) {
             seq = previous?.seq ?: seq,
             time = event.long("time") ?: 0,
             text = if (sender == null) text else "**$sender**\n\n$text",
-            images = emptyList(),
+            images = event.images().ifEmpty { previous?.images.orEmpty() },
             files = emptyList(),
             requestId = id.ifEmpty { null },
             sourceKind = source,
@@ -272,6 +274,7 @@ class AgentTimeline(private val lane: Boolean = false) {
             interrupted = event.flag("interrupted") == true,
             model = event.text("model"),
             rowKey = key,
+            images = event.images().ifEmpty { previous?.images.orEmpty() },
         )
     }
 
@@ -297,7 +300,8 @@ class AgentTimeline(private val lane: Boolean = false) {
                 tool.status == ToolStatus.DENIED -> ToolStatus.DENIED
                 else -> ToolStatus.FAILED
             }
-            tool.with(status = status, text = text)
+            val images = event.images().ifEmpty { tool.resultParts.mapNotNull { (it as? ImagePart)?.attachment } }
+            tool.with(status = status, text = text, images = images)
         }
     }
 
@@ -371,16 +375,43 @@ private fun AssistantChatItem.with(
     interrupted = interrupted,
     model = model,
     rowKey = rowKey,
+    images = images,
 )
 
-private fun ToolChatItem.with(status: ToolStatus = this.status, text: String? = null) = ToolChatItem(
+private fun ToolChatItem.with(
+    status: ToolStatus = this.status,
+    text: String? = null,
+    images: List<ImageAttachment> = emptyList(),
+) = ToolChatItem(
     callId = callId,
     name = name,
     arguments = arguments,
     status = status,
     seq = seq,
-    resultParts = if (text == null) resultParts else if (text.isEmpty()) emptyList() else listOf(TextPart(text)),
+    resultParts = if (text == null) resultParts else buildList {
+        if (text.isNotEmpty()) add(TextPart(text))
+        images.forEach { add(ImagePart(it)) }
+    },
 )
+
+// Only opaque ids registered by the live Agent Host are resolved, never URLs or paths.
+private val imageId = Regex("[A-Za-z0-9_-][A-Za-z0-9_.-]{0,255}")
+
+private fun JsonObject.images(): List<ImageAttachment> {
+    val refs = this["images"] as? JsonArray ?: return emptyList()
+    // The Host keeps the most recent 200 references per live session.
+    return refs.takeLast(200).mapNotNull { element ->
+        val ref = element as? JsonObject ?: return@mapNotNull null
+        val id = ref.text("id")?.takeIf(imageId::matches) ?: return@mapNotNull null
+        ImageAttachment(
+            attachmentId = id,
+            mediaType = ref.text("mediaType") ?: "application/octet-stream",
+            width = ref.long("width")?.takeIf { it in 1L..Int.MAX_VALUE.toLong() }?.toInt(),
+            height = ref.long("height")?.takeIf { it in 1L..Int.MAX_VALUE.toLong() }?.toInt(),
+            name = ref.text("name")?.substringAfterLast('/')?.substringAfterLast('\\')?.trim()?.takeIf { it.isNotEmpty() },
+        )
+    }
+}
 
 internal fun JsonObject.text(key: String): String? =
     (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content

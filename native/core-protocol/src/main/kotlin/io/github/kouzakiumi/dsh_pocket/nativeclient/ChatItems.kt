@@ -35,6 +35,7 @@ class AssistantChatItem(
     val usage: TokenUsage? = null,
     val model: String? = null,
     val rowKey: String? = null,
+    val images: List<ImageAttachment> = emptyList(),
 ) : ChatItem {
     /// `a<seq>` for durable messages, `d<attemptId>` for live drafts.
     override val key: String get() = rowKey ?: id

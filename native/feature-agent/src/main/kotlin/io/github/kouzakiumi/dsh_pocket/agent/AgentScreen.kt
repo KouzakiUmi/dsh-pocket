@@ -68,6 +68,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPermissionDecision
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentQuestionAnswer
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PromptImage
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
 
 /** Switches of the open session's model, effort and permission mode. */
 @Immutable
@@ -99,6 +100,7 @@ data class AgentScreenActions(
     val onRespond: (String, AgentPermissionDecision, String?) -> Unit = { _, _, _ -> },
     val onAnswer: (String, List<AgentQuestionAnswer>?) -> Unit = { _, _ -> },
     val onDismissNotice: () -> Unit = {},
+    val loadImage: (suspend (ImageAttachment) -> ByteArray)? = null,
 )
 
 object AgentTags {
@@ -389,12 +391,13 @@ private fun ChatPage(chat: AgentChat, strings: L10n, actions: AgentScreenActions
 
     Column(Modifier.fillMaxSize()) {
         ConnectionBanner(chat.connection, strings, actions.onReconnect)
-        AgentActivityBar(chat, strings, actions.activity)
+        AgentActivityBar(chat, strings, actions.activity, actions.loadImage)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             val labels = remember(strings) { buildChatTimelineLabels(strings) }
             ChatTimeline(
                 chat.timeline.items, labels, Modifier.fillMaxSize(),
                 onTool = { openAgentTool(chat, it, actions.activity) },
+                loadImage = actions.loadImage,
             )
         }
         Requests(chat, strings, actions)
