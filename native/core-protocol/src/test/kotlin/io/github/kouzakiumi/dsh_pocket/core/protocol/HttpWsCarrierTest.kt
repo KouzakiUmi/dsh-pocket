@@ -56,6 +56,34 @@ class HttpWsCarrierTest {
         }
     }
 
+    @Test fun releaseDiscoveryUsesTheLoginMountAndOnlyTrustsTheFirstBootGraph(): Unit = runBlocking {
+        val graph = """{"entries":[{"id":"quoted \" } ["}],"release":{"version":"0.2.3-alpha.4"}}"""
+        val boot = """<script>globalThis["__DSH_BOOT__"] = $graph;</script>"""
+        assertEquals("0.2.3-alpha.4", WebBoot.release("self.__DSH_BOOT__ = {};" + boot)?.content)
+        assertEquals("0.2.3-alpha.4", WebBoot.release("window ['__DSH_BOOT__'] = $graph")?.content)
+        assertNull(WebBoot.release("""window.__DSH_BOOT__={"entries":[]};$boot"""))
+        assertNull(WebBoot.release("""window.__DSH_BOOT__={"release":{"version":"bad"}}"""))
+        assertNull(WebBoot.release("self.__DSH_BOOT__=getData()"))
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody(boot))
+            server.enqueue(MockResponse().setResponseCode(302).addHeader("Location", "/other"))
+            server.enqueue(MockResponse().setResponseCode(401).setBody(boot))
+            server.enqueue(MockResponse().setBody(boot + " ".repeat(WebBoot.MAX_BYTES)))
+            val carrier = HttpWsCarrier(server.url("/tenant").toString(), "dsh-auth-test=token", "localhost:3232")
+            try {
+                assertEquals("0.2.3-alpha.4", carrier.sessionRelease())
+                val request = server.takeRequest()
+                assertEquals("GET", request.method)
+                assertEquals("/tenant/", request.path)
+                assertEquals("dsh-auth-test=token", request.getHeader("Cookie"))
+                assertEquals("localhost:3232", request.getHeader("Host"))
+                repeat(3) { assertNull(carrier.sessionRelease()) }
+            } finally { carrier.close() }
+            assertNull(carrier.sessionRelease())
+            assertEquals(4, server.requestCount)
+        }
+    }
+
     @Test fun timelineUsesThePluginMountAndChecksReceiptBeforeDispatch(): Unit = runBlocking {
         MockWebServer().use { server ->
             server.dispatcher = object : Dispatcher() {

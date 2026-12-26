@@ -148,8 +148,13 @@ internal fun ConversationDetails(
                                         current() && pager.settledPage == index
                                     }
                                     DetailTab.Context -> ContextTab(frame, strings)
-                                    DetailTab.Subagents -> SubagentsTab(carrier, lineage, frame, calls, strings,
-                                        current = { current() && pager.settledPage == index })
+                                    DetailTab.Subagents -> {
+                                        val registration = frame.actions
+                                        SubagentsTab(carrier, lineage, frame, calls, strings, current = {
+                                            active() && registration != null &&
+                                                chat.session.state.value.actions === registration
+                                        })
+                                    }
                                     DetailTab.Jobs -> SessionJobsTab(jobs, strings, back)
                                     DetailTab.Plugins -> ConversationPluginsPane(carrier, chat.id, strings,
                                         current = { current() && pager.settledPage == index }, onPlugins = plugins,

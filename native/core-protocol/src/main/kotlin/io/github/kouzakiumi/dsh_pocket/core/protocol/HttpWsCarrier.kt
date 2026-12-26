@@ -87,6 +87,25 @@ class HttpWsCarrier(
         }
     }
 
+    /** Read this login's Host release without opening a session. The caller rechecks the
+     * current registration afterwards. A new registration must never inherit an old version. */
+    suspend fun sessionRelease(): String? {
+        if (closed.get()) return null
+        val version = try {
+            unary.sessionRelease { call, callback ->
+                synchronized(closed) {
+                    checkOpen()
+                    call.enqueue(callback)
+                }
+            }
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            null
+        }
+        return version?.takeUnless { closed.get() }
+    }
+
     /** Timeline edits only exist on direct HTTP. Do not probe by writing or retry failed edits. */
     suspend fun timelineEdit(payload: JsonObject): JsonObject? {
         checkOpen()
@@ -228,7 +247,8 @@ class HttpWsCarrier(
             // onOpen resumes the caller while OkHttp still accounts for the upgrade as a
             // running GET. Cancelling it would tear down the socket before its close frame.
             (client.dispatcher.queuedCalls() + client.dispatcher.runningCalls())
-                .filter { it.request().method == "POST" || it.request().url.encodedPath.endsWith("/api/session.export") ||
+                .filter { it.request().method == "POST" || it.request().tag() === WebBoot ||
+                    it.request().url.encodedPath.endsWith("/api/session.export") ||
                     it.request().url.encodedPath.endsWith("/api/bot/feed") }
                 .forEach { it.cancel() }
             client.connectionPool.evictAll()
@@ -423,6 +443,19 @@ internal class HttpUnary(
         val bytes = DshWire.rpcRequest(rpcId, endpoint, args).toString().encodeToByteArray()
         val request = host.request("api/$endpoint", credential).post(oneShot(bytes, DshWire.JSON)).build()
         return exchange(request, endpoint, timeout, enqueue) { readRpcResponse(it, rpcId, endpoint) }
+    }
+
+    suspend fun sessionRelease(enqueue: (Call, Callback) -> Unit): String? {
+        val request = host.request("", credential).tag(WebBoot).get().build()
+        val result = exchange(request, "session release", 1.seconds, enqueue) { response ->
+            response.use {
+                if (it.code != 200) return@use DshRpcResult.Ok(null)
+                val body = it.body ?: return@use DshRpcResult.Ok(null)
+                if (body.source().request(WebBoot.MAX_BYTES + 1L)) return@use DshRpcResult.Ok(null)
+                DshRpcResult.Ok(WebBoot.release(body.source().readUtf8()))
+            }
+        }
+        return ((result as? DshRpcResult.Ok)?.value as? JsonPrimitive)?.content
     }
 
     suspend fun timelineEdit(payload: JsonObject, enqueue: (Call, Callback) -> Unit): JsonObject? {
