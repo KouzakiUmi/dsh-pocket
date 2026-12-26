@@ -7,6 +7,27 @@
 - 按 README 和历史清单 2.3.19 的范围，排除酒馆、创意工坊、伙伴小屋、宠物、桌宠及鲸屿娱乐，保留原数据和备份。`be244856b` 恢复了蜂巢。Agent 房间、DS Bot、Cordis、社区和论坛也在范围内。`chat/widgets/whale_tail.dart` 等普通渲染组件按使用处核对。其他平台独有入口单列，Android 原有的系统工具继续验收。
 - **责任**　全部未结项由 Android 主线集成负责人跟进至验收。表内 Kotlin 类所在模块负责实现与回归，涉及多模块时由入口模块牵头。跨模块移交须记录接手人、源提交、主线落点及 CI 结果。`缺` 表示所列入口链没找到对应动作，`替` 表示改到另一入口或操作方式，`核` 表示能追到部分实现但等价性待查，`限` 表示已有明确平台或版本边界。末列均为待做或待证动作。
 
+## 2.3.26 本地接线进度
+
+以下记录以 2.3.25 的 Flutter 行为为准。后面的静态清单固定在 `f5ff6210f`，其中标为缺失的入口有一部分已在下表接通。主线负责人继续跟进未验收项。仍需在同一主机、同一会话数据和相同屏幕条件下分别操作两个版本。没有给页面数或编译成功折算完成度。
+
+| 原版入口和操作 | 移植提交与主线接线 | 回归和仍需核实的差异 |
+| --- | --- | --- |
+| 新对话、主聊天、草稿、引用和语音 | `e1a3dd14b`、`7b8c49cba`、`41e397868` → `b2bf284ec`、`cd047481c`。NewChatPage 在首次发送时才建会话，工作区失效时复用已确认的默认目录会话。ChatScreen 复用同一编辑器和时间线。 | ChatHostModelTest、ChatScreenTest、NativeChatDeviceTest。实测软键盘收放、全屏返回、长按语音上滑取消、附件、旋转、较暗壁纸和进程被收回后的恢复。连续通话、后台通话和全面的跨登录草稿迁移未完成。 |
+| 抽屉、工作区、设置搜索、快捷面板 | `660e9eb68`、`0f6fd88c9`、`3acbb2b58` → `b2bf284ec`、`8987d6569`。沿用 Flutter 键、顺序、标签和图标。无会话左滑只展示所选快捷入口，已选会话左滑显示概览与插件。 | ChatHomeShellModelTest、QuickPanelPreferencesTest、NativeChatDeviceTest。验收窄屏、折叠屏、侧栏换位和全局搜索。原生管理操作暂留在更多菜单。逐页复核启动向导、四十个设置页和搜索落点。 |
+| 点击标题、轨迹回看、变更与上下文 | `ec32a226c` → `3efc4d2c6`、`8987d6569`。ConversationDetails 在当前阅读器上显示手机全屏、中窗底部弹层和宽窗并排详情。当前轮默认展开，摘要定位提问，按路径合并改动。 | SessionDetailTest、SessionDetailScreenTest、ChatHostModelTest、NativeChatDeviceTest。上下文统计只覆盖已加载事件，缺主机时钟修正、价格表和容量分解。未恢复文件间横滑、跨编辑的逐行定位、完整重试原因和专用 ANSI 输出页。子代理标签的访问级授权另列。 |
+| 目标、计划、待办、运行条、后台任务 | `27dae2a7b`、`08df3e4ba`、`71c625840`、`7bd0afd42`、`e7591a8b4` → `7e52f95a0`、`8987d6569`。主聊天从同一日志派生活动状态，按目标编号和版本校验写入。详情的任务数和列表共用 job/list。 | NativeChatProgressTest、SessionProgressDockLogicTest、SessionProgressDockTest、SessionProgressPageTest、JobsLogicTest、JobsPageTest。核对旧目标事件、切换登录、执行中回退、输出截断和停止确认。待核对长时间运行、按主机配置显隐和完整跟手动画。原版呜咪素材由 `f841154d3` → `1ab8a74d0` 接入，`6842fc19e` 将静态和活动帧纳入包内检查。模型阶段文案、自述、时间与工具提示见 `d04abf546`，主机时差、速度与压缩状态仍需补齐。 |
+| 任务树、报告、讨论、暂停与恢复 | `12317317b`、`db86d30ad` → `463a62897`、`12ba4a454`、`44214e468` 沿用当前 session/control 和跟随快照。`b73f168e9`、`ec8b0ea81` → `bba1efc18` 从原版 /timeline/edit 保存请求并在需要时通知当前会话。 | NativeChatProgressTest、SessionTimelineLogicTest、SessionTimelineActionsTest、HttpWsCarrierTest、SessionTimelineTest。验证新旧投影、清空、主机切换、丢失回执、仅直连展示操作。尚需用实际插件验收任务、报告和讨论流转。 |
+| 标题栏、派活与子代理续聊 | `6842fc19e` 复用原版谱系和蜂巢显示条件。`25c9a93ca` 读取当前登录的主机版本，`1799442d4` → `d1f815eae` 按访问授予可继续子会话的发送权。子地址单独跟随，不更换主订阅。 | AgentTimelineTest、ChildPromptTest、ChildPromptScreenTest、HttpWsCarrierTest。一次性及未确认的子会话只读。缺历史补页、断线未发草稿持久化和跨访问收据恢复。需要核对不同版本的停止端点。 |
+| 文件与交付物、导出、网页 | `4035c2b46` → `3830a1852`、`cd047481c`。日志 ZIP、网页模式与系统文件选择见 `b2bf284ec`。 | NativeChatSessionTest、SessionArtifactsLogicTest、SessionArtifactsTest、HttpWsCarrierTest、PluginSettingsLogicTest。交付物依据已载入的已结束轮次，缺手机工作区外输出扫描、首次读取的图片快照。验证本机和 SSH 网页模式、授权失败与下载取消。 |
+| Agent、团队、DS Bot 和 Cordis | `25a776ad1`、`bbee5473d`、`0ee34a26d`、`e99c50344` → `b2bf284ec`、`cd047481c`、`8987d6569`。Agent 交接需确认。DS Bot 通过专用接口发消息，操作前重读目标会话和审批。 | AgentScreenTest、ChatHostModelTest、CordisTest、CordisScreenTest。只读成员预览有记录条数上限，团队清单缺实时刷新。DS Bot 记忆与卡片见下一行，缺文件传输，刷新记录尚未逐片呈现回答。Cordis 缺嵌入式实时视图。 |
+| DS Bot 的记忆和回复 | `59ef8015b` → `68f349a45` 复用 BotClient 和 ChatTimeline，依服务能力启用记忆增改，保存和删除前重读身份与条目。表单须手动提交，行内回复先写草稿。 | BotInteractionsTest、BotCardsTest。记忆仍通过会话底部表单打开，未恢复独立详情页。公式等未支持的卡片只能显式跳过，缺专用网页入口。 |
+| 会话插件、社区 | `1892fb8ab`、`72eb79dc4` → `58fced57a`、`8987d6569`。ConversationPluginsPane 使用已启用贡献和隐藏偏好，复用已有网页登录校验。 | ConversationPluginsLogicTest、ConversationPluginsTest、ForumSettingsTest。仍缺交互式原生插件控件、动作、实时数据流、内嵌网页与主动入口探测。社区缺自定义源、安装状态和点赞状态等分支。 |
+
+**核验范围**　`8ca1127e7` 的设备矩阵已纳入 feature-shell，运行 BotCardsTest。六个原生模块在 Windows 上已有 884 个 JVM 用例通过，正式宿主另有 28 个针对性用例通过。上述界面模块的 Android 测试、smoke 测试及正式宿主的设备测试均已编译，尚未在设备执行。对照脚本会列出 28 项功能、40 个设置页和 86 处入口。它只用于查缺，不判断操作等价。
+
+**设备验收次序**　手机只做轻量检查，重型验证交给 CI。专用验证构建运行已有 Android 模拟器矩阵后，再在获准的测试设备逐项核对。先测冷启动和覆盖升级、首次发送和失败重试、长记录回看与输入法、审批和切换主机，再测各功能入口、返回与系统生命周期。本轮只发布稳定版修复，原生开发提交保留在本地。
+
 ## 如何复核
 
 在仓库根目录执行 [只读清单脚本](../../tooling/android_flutter_parity.py)。只依赖 Python 标准库与已有 Git 对象，不切换工作树，不调用构建工具。默认报告两个固定提交，`--native HEAD` 用于检查后来提交。

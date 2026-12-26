@@ -1,4 +1,17 @@
-> **最新交接**　[Android 原生应用集成](docs/design/android-native-handoff-2026-12-26.md#原生应用集成)。本地实现 `d6fbb920` 已合入 main，2.3.24 的签名包与构建号以 [GitHub Release](https://github.com/KouzakiUmi/dsh-pocket/releases/latest) 为准。升级基线为 2.3.23。手机只做轻量检查，重型验证交给 CI。下方为历史记录。
+# 2026-12-27 · 稳定版恢复，原生移植在本地继续
+
+正式渠道为 [2.3.25+12270605](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.25%2B12270605)。`origin/main` 位于 `147aa2cb0`。2.3.24+12270453 的 APK、metadata、delta 均已转为草稿，保留标签，不向客户端推荐。已装 2.3.24 的用户先复制未发草稿，待任务结束后覆盖安装 2.3.25，不要清除数据。
+
+- [正式版作业](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/52014968103) 已完成。首次 Compose 键盘 Shift+Enter 断言失败，原提交重跑通过，未跳过该用例。八个启用作业通过，android-tests 按工作流条件跳过。公开 APK 可下载，已核对正式版本、签名作业和更新配套文件。未连接手机执行安装。
+- `8245d3046` 的应用界面与 `147aa2cb0` 的 `app/lib/ui` 相同。后者保留截至 `f22e7524d` 的前台服务存活期间重启、网络回调与 DNS 写入修复。以该稳定版为 UI 和操作基线，结合 `reference/flutter` 及 `reference/flutter-2.2.1` 追溯原始接线。
+- 本次快进至远端原生提交 `a4d1b779d`。另取到 `upstream/main` 的 `9a2c6fe1f`，当前可见历史无共同祖先，单独比对。核查了本地和两组远端分支、工作树、历史入口与回归。旧 Android 挂载逻辑随历史迁移退场，沿用原生模块，不接回 Flutter 引擎和旧回退。既有 hive-disable 工作树的历史政策由 `450d38901` 等主线提交承接，保留原现场。
+- 发版后从 `f5ff6210f` 恢复本地原生开发，版本为 2.3.26，未推送、发布或安装。主聊天、侧栏及功能入口见 `b2bf284ec`、`cd047481c`、`8987d6569`，运行条与标题栏见 `6842fc19e`、`44214e468`、`d04abf546`。任务编辑、子代理续聊和 Bot 操作分别合入 `bba1efc18`、`d1f815eae`、`68f349a45`，CI 接线见 `8ca1127e7`。逐条核实 26 个协作提交均为本地主线祖先。本轮临时工作树及分支均在确认无独有成果后清理，原有七个其他工作树保留。
+- [移植对账与未验收分支](docs/design/android-flutter-parity.md) 由 Android 主线集成负责人继续跟进。特别检查首次启动、设置分支、主机配置、插件写操作、子会话断线与历史、Bot 文件和流式显示、跨登录及升级草稿、连续通话和后台通话。实际行为未逐项验收，原生版不可作为正式更新推送。
+- 手机只做轻量检查，重型验证交给 CI。Windows 上按测试 XML 核对 core-protocol 409、feature-chat 85、feature-settings 154、feature-shell 150、feature-agent 59、feature-hive 27，共 884 个 JVM 测试通过。已编译这些界面模块和 smoke 的设备测试并检查资源合并。正式 Android 宿主 Arm64Debug 设备测试编译成功，下载、网页选文件、网络访问、重启策略及重启网络状态五组 28 个 JVM 测试通过，共计 912 项。工具检查 7 项通过。实际安装、完整 CI、Android 模拟器交互未执行。设备用例待 CI 验证，覆盖升级与同数据逐项比对待真机验收。
+
+---
+
+以下为历史交接，当前发布和开发状态以上文为准。
 
 # 正式 Android 宿主在前台服务存活期间重启引擎
 
