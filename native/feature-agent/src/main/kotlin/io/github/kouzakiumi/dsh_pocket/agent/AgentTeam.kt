@@ -77,8 +77,11 @@ internal fun teamBoard(lead: String, values: JsonObject, sessions: Map<String, S
             if (!seen.add(id)) return
             val row = sessions[id]
             val identity = row?.projections?.values?.get("subagent") as? JsonObject
+            val entry = values.rows("subagentCatalog").singleOrNull { it.text("id") == id }
+            val mode = if (row?.isSubagent == true && row.parentSessionId == lead)
+                childMode(entry, identity) else "unknown"
             add(TeamMember(id, name, id == lead, phase, error, row?.running == true,
-                row?.projections?.nextModel?.model, identity?.text("label")))
+                row?.projections?.nextModel?.model, identity?.text("label"), mode))
         }
         if (roster.isNotEmpty() || enabled != true) {
             for (row in roster) {
