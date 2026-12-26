@@ -1,13 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
-import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.content.Intent
-import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -47,6 +42,9 @@ import io.github.kouzakiumi.dsh_pocket.settings.WorkspaceBrowser
 import io.github.kouzakiumi.dsh_pocket.settings.AgentSettings
 import io.github.kouzakiumi.dsh_pocket.settings.EngineSettings
 import io.github.kouzakiumi.dsh_pocket.settings.AccountSettings
+import io.github.kouzakiumi.dsh_pocket.settings.VoiceSettings
+import io.github.kouzakiumi.dsh_pocket.settings.VoiceCallDialog
+import io.github.kouzakiumi.dsh_pocket.settings.rememberVoiceSession
 import io.github.kouzakiumi.dsh_pocket.settings.PermissionSettings
 import io.github.kouzakiumi.dsh_pocket.settings.PresetSettings
 import io.github.kouzakiumi.dsh_pocket.settings.UnavailableLocalSkillGateway
@@ -137,8 +135,11 @@ internal fun NativeConversations(
                 var remote by remember(model) { mutableStateOf(false) }
                 val request = inbox.current?.takeIf { it.routed }
                 val incoming = request?.takeIf { it.entry.opensRemote() }
-                val phone = (request?.entry as? ShellEntry.Page)?.page?.phone
-                if (phone != null && request != null) {
+                val page = (request?.entry as? ShellEntry.Page)?.page
+                val phone = page?.phone
+                if (page?.voiceLink != null && request != null) {
+                    VoiceSettings(strings, page.voiceLink) { model.finishEntry(request) }
+                } else if (phone != null && request != null) {
                     val service = remember(request) { (context as? StandaloneChatHost)?.phoneSettings() }
                     if (service == null) EntryProblem(strings.stateLinkOpenFailed, strings) { model.finishEntry(request) }
                     else PhoneSettings(strings, service, initialPage = phone.link,
@@ -269,9 +270,9 @@ private fun HostDestinations(
             }
             val request = inbox.current?.takeIf { it.routed }
             val page = (request?.entry as? ShellEntry.Page)?.page
-            if (request != null && (request.entry.opensRemote() || page?.phone != null)) LaunchedEffect(request) {
+            if (request != null && (request.entry.opensRemote() || page?.availableBeforeLogin == true)) LaunchedEffect(request) {
                 if (inbox.current === request && model.carrier === carrier) {
-                    if (page?.phone != null) openDestination(HostSettingsPage(page)) else {
+                    if (page?.availableBeforeLogin == true) openDestination(HostSettingsPage(page)) else {
                         model.stagePairing(carrier, request.entry as? ShellEntry.Pairing)
                         openDestination(RemoteHostsPage)
                     }
@@ -355,6 +356,9 @@ private fun HostDestinations(
                 }
             }
             when (destination) {
+                ShellPage.Voice, ShellPage.VoiceReading -> VoiceSettings(
+                    strings, destination.voiceLink, carrier.takeIf { local }, back,
+                )
                 ShellPage.Account -> {
                     val origin = model.localOrigin
                     if (origin == null) EntryProblem(strings.phoneControlRemoteHost, strings, back)
@@ -462,7 +466,7 @@ private fun AgentOnlyHome(
     strings: L10n, model: ChatHostModel, carrier: DshCarrier, request: ShellDelivery?,
     onSettings: () -> Unit, openDestination: (Any) -> Unit,
 ) {
-    if (request != null && !request.entry.opensRemote() && (request.entry as? ShellEntry.Page)?.page?.phone == null) {
+    if (request != null && !request.entry.opensRemote() && (request.entry as? ShellEntry.Page)?.page?.availableBeforeLogin != true) {
         if ((request.entry as? ShellEntry.Page)?.page == ShellPage.Channels) {
             LaunchedEffect(request) {
                 if (model.carrier === carrier) {
@@ -593,7 +597,7 @@ private fun ChatListContent(
         }
         val labels = remember(strings) { ChatHomeLabels.from(strings) }
         val delivery = inbox.current?.takeIf {
-            it.routed && !it.entry.opensRemote() && (it.entry as? ShellEntry.Page)?.page?.phone == null
+            it.routed && !it.entry.opensRemote() && (it.entry as? ShellEntry.Page)?.page?.availableBeforeLogin != true
         }
         if (delivery != null) key(delivery) {
             val entry = delivery.entry
@@ -926,6 +930,22 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     val images = rememberChatImageInput(chat.key) {
         if (model.selection === chat) model.error = strings.stateChatAttachmentInvalid
     }
+    val host = model.carrier ?: return
+    val voice = rememberVoiceSession(
+        strings, owner = chat, localCarrier = host.takeIf { model.managedLocal },
+        onDraft = { text ->
+            if (chat === model.selection && model.owns(host) && text.isNotBlank()) {
+                chat.draft = if (chat.draft.isBlank()) text else chat.draft.trimEnd() + " " + text
+                chat.draftVersion++
+            }
+        },
+        onError = { if (chat === model.selection && model.owns(host)) model.error = it },
+    )
+    var call by remember(voice) { mutableStateOf(false) }
+    var reading by remember(voice) { mutableStateOf<String?>(null) }
+    val dictation = ChatComposerVoice(
+        ComposerVoiceState.valueOf(voice.phase.name), voice::start, voice::release, voice::stop, voice::cancel,
+    )
     var picking by remember(chat) { mutableStateOf(false) }
     if (picking) {
         DshBottomSheet(onDismissRequest = { picking = false }, modifier = Modifier.testTag("chat-add-attachment")) {
@@ -950,6 +970,19 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     val manualRequests = remember(chat, actions, requests, chat.grant) {
         model.manualRequests(chat, requests)
     }
+    LaunchedEffect(voice, manualRequests.isNotEmpty()) {
+        if (manualRequests.isNotEmpty()) {
+            call = false
+            voice.cancel()
+            voice.stopReading()
+        }
+    }
+    if (call) {
+        val reply = frame.items.asReversed().firstOrNull {
+            it is AssistantChatItem && !it.streaming && it.text.isNotBlank()
+        } as? AssistantChatItem
+        VoiceCallDialog(strings, voice, frame.title.orEmpty(), reply?.text) { call = false }
+    }
     LaunchedEffect(chat, actions, requests, chat.grant) {
         if (actions != null) model.approveGranted(chat, actions, requests, strings.stateChatAutoApproveFailed)
     }
@@ -957,6 +990,11 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = { chooseModel = true }, modifier = Modifier.weight(1f)) {
                 Text(currentModel ?: strings.activityModel, maxLines = 1)
+            }
+            if (voice.showCallButton && manualRequests.isEmpty()) {
+                TextButton(onClick = { call = true }, modifier = Modifier.weight(1f)) {
+                    Text(strings.speechCallTile, maxLines = 1)
+                }
             }
             Text(strings.chatAllowSessionBypass, style = MaterialTheme.typography.labelMedium,
                 modifier = Modifier.weight(1f))
@@ -1037,37 +1075,6 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             confirmButton = { TextButton(onClick = { chat.commandResult = null }) { Text(strings.commonClose) } })
     }
 
-    // The recognizer owns recording and consent. Only its final text becomes an editable draft.
-    var listeningFor by remember { mutableStateOf<Conversation?>(null) }
-    val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { response ->
-        val intended = listeningFor
-        listeningFor = null
-        if (intended === chat && chat === model.selection && response.resultCode == Activity.RESULT_OK) {
-            val result = response.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-            if (!result.isNullOrBlank() && chat.draft.isBlank()) {
-                chat.draft = result
-                chat.draftVersion++
-            } else if (result.isNullOrBlank()) model.error = strings.speechListenFailed
-        }
-    }
-    val dictation = ChatComposerVoice(
-        state = if (listeningFor == null) ComposerVoiceState.Idle else ComposerVoiceState.Starting,
-        onStart = {
-            if (listeningFor == null && model.selection === chat) {
-                listeningFor = chat
-                try {
-                    speech.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                        .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                        .putExtra(RecognizerIntent.EXTRA_LANGUAGE, strings.locale.tag)
-                        .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true))
-                } catch (_: RuntimeException) {
-                    listeningFor = null
-                    model.error = strings.speechListenFailed
-                }
-            }
-        },
-        onRelease = {}, onStop = {}, onCancel = { listeningFor = null },
-    )
     val entry = chat.pendingEntry
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(chat, entry, lifecycle) {
@@ -1080,9 +1087,20 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     }
     ChatScreen(state, strings, ChatScreenCallbacks(
         voice = dictation,
+        replyActions = { reply ->
+            val active = voice.reading && reading == reply.id
+            TextButton(onClick = {
+                if (active) voice.stopReading() else {
+                    reading = reply.id
+                    voice.read(reply.text)
+                }
+            }) { Text(if (active) strings.speechReadAloudStop else strings.speechReadAloud) }
+        },
         onSlashQuery = { slash = if (chat.importedText == chat.draft) null else it },
         onSend = { draft ->
             if (actions != null && !images.busy && images.attachments == draft.attachments) {
+                voice.cancel()
+                voice.stopReading()
                 val line = draft.text.trim()
                 if (draft.attachments.isEmpty() && draft.quote == null && line.startsWith("/") &&
                     draft.text != chat.importedText

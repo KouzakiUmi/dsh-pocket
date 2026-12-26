@@ -62,6 +62,7 @@ internal fun ChatTimelineItem(
     onImageAttachment: ((ImageAttachment) -> Unit)?,
     onFileAttachment: ((FileAttachment) -> Unit)?,
     imageModel: (ImageAttachment) -> Any?,
+    replyActions: (@Composable (AssistantChatItem) -> Unit)? = null,
 ) {
     Box(
         Modifier
@@ -85,6 +86,7 @@ internal fun ChatTimelineItem(
                 itemKey = itemKey,
                 labels = labels,
                 onFork = onFork,
+                replyActions = replyActions,
                 onQuote = onQuote,
                 onLink = onLink,
                 onImage = onImage,
@@ -178,11 +180,13 @@ private fun UserMessage(
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun AssistantMessage(
     item: AssistantChatItem,
     itemKey: String,
     labels: ChatTimelineLabels,
+    replyActions: (@Composable (AssistantChatItem) -> Unit)?,
     onFork: ((AssistantChatItem) -> Unit)?,
     onQuote: ((String) -> Unit)?,
     onLink: (String) -> Unit,
@@ -229,8 +233,8 @@ private fun AssistantMessage(
                             useReadingFont = true,
                         )
                     }
-                    if (onFork != null && item.seq != null || onQuote != null) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (onFork != null && item.seq != null || onQuote != null || replyActions != null) {
+                        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             if (onFork != null && item.seq != null) {
                                 TextButton(
                                     modifier = Modifier.testTag("$TIMELINE_ITEM_TAG-$itemKey-fork"),
@@ -243,6 +247,7 @@ private fun AssistantMessage(
                                     onClick = { onQuote(item.text) },
                                 ) { Text(labels.quote) }
                             }
+                            if (!item.streaming) replyActions?.invoke(item)
                         }
                     }
                 }

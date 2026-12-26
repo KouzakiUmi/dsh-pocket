@@ -79,6 +79,7 @@ fun ChatTimeline(
     onImageAttachment: ((ImageAttachment) -> Unit)? = null,
     onFileAttachment: ((FileAttachment) -> Unit)? = null,
     imageModel: (ImageAttachment) -> Any? = { null },
+    replyActions: (@Composable (AssistantChatItem) -> Unit)? = null,
 ) {
     val keys = remember(items) { chatTimelineKeys(items) }
     var previousKeys by remember { mutableStateOf(emptyList<String>()) }
@@ -161,6 +162,7 @@ fun ChatTimeline(
                     onImageAttachment = onImageAttachment,
                     onFileAttachment = onFileAttachment,
                     imageModel = imageModel,
+                    replyActions = replyActions,
                 )
             }
         }

@@ -128,6 +128,7 @@ data class ChatScreenCallbacks(
     val onSlashQuery: ((String?) -> Unit)? = null,
     val voice: ChatComposerVoice? = null,
     val onDismissError: (() -> Unit)? = null,
+    val replyActions: (@Composable (AssistantChatItem) -> Unit)? = null,
 )
 
 /** Stable test tags for Compose UI regressions. */
@@ -312,6 +313,7 @@ fun ChatScreen(
                         onImageAttachment = callbacks.onImageAttachment,
                         onFileAttachment = callbacks.onFileAttachment,
                         imageModel = callbacks.imageModel,
+                        replyActions = callbacks.replyActions,
                     )
                 }
 

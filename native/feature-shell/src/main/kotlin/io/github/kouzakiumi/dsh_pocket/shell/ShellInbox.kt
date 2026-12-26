@@ -29,7 +29,14 @@ internal enum class ShellPage(val engineNamespace: String? = null, val phone: Ph
     PhoneRecords(phone = PhonePage.History), PhoneChecks(phone = PhonePage.SelfCheck),
     PhoneRestore(phone = PhonePage.Restore), PhoneBackground(phone = PhonePage.Guide),
     PhoneAccessibility(phone = PhonePage.AccessibilityGuide),
-    Search, Interface, Notifications, Performance, Background, SystemAccess, Privacy, About, Licenses;
+    Search, Interface, Notifications, Performance, Background, SystemAccess, Privacy, About, Licenses, Voice, VoiceReading;
+
+    val voiceLink: String? get() = when (this) {
+        Voice -> "voice"
+        VoiceReading -> "voice-reading"
+        else -> null
+    }
+    val availableBeforeLogin get() = phone != null || voiceLink != null
 
     companion object {
         fun parse(link: String): ShellPage? {
@@ -54,6 +61,8 @@ internal enum class ShellPage(val engineNamespace: String? = null, val phone: Ph
                 "permission" -> Permissions
                 "agent-presets" -> Presets
                 "account" -> Account
+                "voice" -> Voice
+                "voice-reading" -> VoiceReading
                 "phone-auto-collapse", "phone-edge-glow", "phone-system-island", "phone-return" -> PhoneAdvanced
                 "web-search" -> WebSearch
                 "subagent-settings" -> Subagent

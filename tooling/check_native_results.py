@@ -36,7 +36,7 @@ SUITES = {
             "ShellNotificationAdapterTest", "ShellNotificationPublisherTest", "ShellNotificationAccessTest",
             "ShellInboxTest", "ShellShortcutPolicyTest", "ShellShortcutsTest", "ManagedEngineTest", "ChatConnectionTest", "PocketReleaseTest",
         ),
-        "feature-settings": ("SessionLibraryLogicTest", "PluginSettingsLogicTest", "McpSettingsLogicTest", "ScheduleSettingsLogicTest", "SkillSettingsLogicTest", "AgentSettingsLogicTest", "ModelRoutesTest", "WorkspaceReaderTest", "ProviderSettingsLogicTest", "EngineSettingsLogicTest", "AccountSettingsLogicTest", "PermissionSettingsLogicTest", "PresetSettingsLogicTest"),
+        "feature-settings": ("SessionLibraryLogicTest", "PluginSettingsLogicTest", "McpSettingsLogicTest", "ScheduleSettingsLogicTest", "SkillSettingsLogicTest", "AgentSettingsLogicTest", "ModelRoutesTest", "WorkspaceReaderTest", "ProviderSettingsLogicTest", "EngineSettingsLogicTest", "VoiceSettingsTest", "AccountSettingsLogicTest", "PermissionSettingsLogicTest", "PresetSettingsLogicTest"),
         "feature-agent": ("AgentTimelineTest", "AgentControllerTest", "AgentControlsTest", "AgentActivityTest", "AgentInitialSessionTest"),
         "feature-terminal": ("AnsiScreenTest", "TerminalAttachmentTest", "TerminalControllerTest", "TerminalKeysTest"),
         "smoke": ("NativeMainActivityTest",),

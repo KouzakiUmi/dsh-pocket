@@ -147,6 +147,7 @@ jobs:
             test/share/share_content_test.dart
             test/state/run_pulse_test.dart test/state/run_pulse_background_test.dart test/state/run_pulse_sampling_test.dart
             test/remote/ssh_recovery_ownership_test.dart test/remote/hosts_state_test.dart
+            test/account/account_state_test.dart test/account/account_update_test.dart test/account/account_widget_test.dart
             test/remote/relay_account_storage_scope_test.dart test/remote/relay_login_origin_test.dart
             test/remote/relay_cancellation_test.dart test/remote/relay_host_switch_ownership_test.dart
             test/remote/pairing_test.dart test/remote/webrtc_peer_cleanup_test.dart

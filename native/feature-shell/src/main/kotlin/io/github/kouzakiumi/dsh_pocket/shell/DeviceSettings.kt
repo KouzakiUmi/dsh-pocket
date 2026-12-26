@@ -44,6 +44,8 @@ private fun ShellPage.title(s: L10n): String = when (this) {
     ShellPage.Permissions -> s.featuresPermissions
     ShellPage.Presets -> s.featuresAgentPresets
     ShellPage.Account -> s.engineAccountTitle
+    ShellPage.Voice -> s.voiceSettingsTitle
+    ShellPage.VoiceReading -> s.speechVoiceTitle
     ShellPage.WebSearch -> s.engineSearchTitle
     ShellPage.AgentLoop -> s.engineAgentLoopTitle
     ShellPage.Subagent -> s.engineSubagentTitle
@@ -72,12 +74,15 @@ private fun ShellPage.keywords(s: L10n): String = when (this) {
     ShellPage.Background -> s.searchKwBackground
     ShellPage.Remote -> "${s.remoteSshHosts} ${s.computerSectionTitle} ${s.remotePathRelay}"
     ShellPage.Account -> s.searchKwAccount
+    ShellPage.Voice -> s.searchKwVoice
+    ShellPage.VoiceReading -> s.searchKwVoiceReading
     else -> ""
 }
 
 @Composable
 internal fun DeviceSettingsLinks(strings: L10n, device: DeviceSettingsHost?, navigate: (ShellPage) -> Unit) {
     DshSettingsSection(title = strings.commonSettings) {
+        DshSettingsRow(strings.voiceSettingsTitle, onClick = { navigate(ShellPage.Voice) })
         for (page in devicePages) {
             if (page == ShellPage.Search || page == ShellPage.Licenses) continue
             if (page == ShellPage.Background && device == null) continue

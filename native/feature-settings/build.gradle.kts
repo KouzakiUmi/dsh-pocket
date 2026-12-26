@@ -31,6 +31,7 @@ dependencies {
     implementation(libs.lifecycle.viewmodel)
     implementation(libs.coil.compose)
     implementation(libs.coil.gif)
+    implementation("androidx.media3:media3-exoplayer:1.8.0")
     implementation("org.yaml:snakeyaml:2.4")
     testImplementation(libs.junit)
     testImplementation(libs.json)

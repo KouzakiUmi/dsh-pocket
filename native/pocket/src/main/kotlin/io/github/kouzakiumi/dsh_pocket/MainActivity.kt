@@ -7,6 +7,8 @@ import android.webkit.WebView
 import io.github.kouzakiumi.dsh_pocket.islands.IslandWebViews
 import io.github.kouzakiumi.dsh_pocket.settings.PluginWebHost
 import io.github.kouzakiumi.dsh_pocket.settings.PluginWebViews
+import io.github.kouzakiumi.dsh_pocket.settings.VoicePlatform
+import io.github.kouzakiumi.dsh_pocket.speech.PocketVoicePlatform
 import io.github.kouzakiumi.dsh_pocket.phone.AppVisibility
 import io.github.kouzakiumi.dsh_pocket.phone.PhoneControl
 import io.github.kouzakiumi.dsh_pocket.phone.PocketPhoneSettingsHost
@@ -22,7 +24,7 @@ import io.github.kouzakiumi.dsh_pocket.shell.DeviceSettingsHost
 import io.github.kouzakiumi.dsh_pocket.shell.NativeMainActivity
 import io.github.kouzakiumi.dsh_pocket.shell.StandaloneChatHost
 
-class PocketApplication : Application(), StandaloneChatHost {
+class PocketApplication : Application(), StandaloneChatHost, VoicePlatform by PocketVoicePlatform() {
     override val workOnly = BuildConfig.ROOT_RELEASE
     override val managedEngine: ManagedEngineHost by lazy { PocketEngineSettings(this) }
     override val deviceSettings: DeviceSettingsHost by lazy { PocketDeviceSettings(this) }
