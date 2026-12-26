@@ -1,5 +1,22 @@
 # DSH Pocket Android 原生重构交接 · 2026-12-26
 
+## 工作区管理与会话置顶
+
+本轮按 [Phase 1 的接续顺序](android-native-phase-1.md) 推进独立壳的工作区读写和主壳交互。本地 `main` 从 `883e759b` 接续，集成和补修在 `b81eff6d`。远端 `main` 及正式版 2.3.23 仍为 `8245d304`，验证分支 `origin/ci/pocket-native-verify` 仍为 `334f0ef4`。未推送、发布或安装。正式应用入口、主聊天读取资格和发送审批路径保持不变。
+
+在独立壳登录后，从更多菜单或抽屉的工作区选择器进入管理面板。首次添加可以浏览主机目录或输入绝对路径，确认后抽屉切换到新工作区。移除前会显示路径并要求确认，主机保留文件和会话。长按会话可置顶或取消置顶。以上操作复用当前主机和工作区订阅。
+
+| 来源与本地主线落点 | 交付与复核 |
+| --- | --- |
+| `refactor/folder-picker` 的 `e8bc01d8` 经 `7153b22d` 合入 | [目录选择器](../../native/feature-chat/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/chat/WorkspaceFolderPicker.kt) 对照 [Dart 契约](../../packages/dsh_client/lib/src/workspaces_api.dart) 读取主机返回的绝对路径。原有文件浏览器限定已选会话，无法在新建首个工作区前使用 |
+| `refactor/workspace-manager` 的 `ee9fe76e` 经 `0f0a71bc` 合入 | [管理面板](../../native/feature-chat/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/chat/WorkspaceManager.kt) 支持添加、改名、上下移动和确认移除。沿用 `68f40f84` 的跨主机确认规则 |
+| `refactor/workspace-smoke` 的 `402615ab`、`e68eb413` 和 `5ece7ae2` 经 `b0b3a32e` 合入 | [设备回环](../../native/smoke/src/androidTest/kotlin/io/github/kouzakiumi/dsh_pocket/smoke/NativeChatDeviceTest.kt) 通过真实入口核对请求体和原订阅回流。集成时追加异常快照、旧归档按钮与只读重试用例 |
+| 主线 `b81eff6d` | [WorkspaceActions](../../native/feature-shell/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/shell/WorkspaceActions.kt) 复用 `c0bb8118` 的目录协议和 `d1cf6c30` 的工作区订阅。退后台、断线、访问范围替换时撤销旧确认。主机会话和抽屉分别由 [ChatHostModel](../../native/feature-shell/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/shell/ChatHostModel.kt) 与 [NativeConversations](../../native/feature-shell/src/main/kotlin/io/github/kouzakiumi/dsh_pocket/shell/NativeConversations.kt) 接入 |
+
+手机只做轻量检查，重型验证交给 CI。已核对全部 66 个远端分支、6 个原本地分支和 4 个原工作树，复查后清理了本轮 3 个已合入的分支及工作树。原有文档改动、参考树和两个 ukffv 工作树保留。已做 16 个 Kotlin 文件的语法解析、六种语言文案键核对、CI 接线检查及 `git diff --check`。新增 22 条用例，含 4 个新[必查测试类](../../tooling/check_native_results.py)。**待 CI 验证**，上批 CI 的两项失败见下节。
+
+主机应答后最多等 5 秒核对工作区订阅。若主机复用已移除的 ID，迟到更新保护可能拦下同 ID 的新增事件。界面会提示结果未确认，关闭面板后可以点工作区重试重新读取完整列表，客户端不会自动重发写入。仍需用真实主机验收此情况。下一步继续核对主壳的会话恢复和工作区偏好，尤其要区分主机持有的会话置顶和手机保存的工作区置顶、分组及最近目录。锁屏、长会话性能、输入法、进程恢复和覆盖升级仍待设备验收，正式入口尚未切换。
+
 ## 会话列表的登录恢复
 
 本地 `main` 从 `f15aa4d0` 接续。目录重构和回归在 `195ad95f`，后台联网测试修正在 `f22e7524`。远端 `main` 和正式版 2.3.23 仍为 `8245d304`，`origin/ci/pocket-native-verify` 为 `334f0ef4`。未推送、发布或安装。
