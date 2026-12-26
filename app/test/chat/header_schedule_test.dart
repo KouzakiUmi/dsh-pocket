@@ -2,11 +2,6 @@
 // tasks; one task opens its page (rule, next runs, 立即运行, 管理), more open
 // a list; a failed refresh keeps the clock; the key reads out what it opens.
 
-import 'dart:async';
-
-import 'package:dsh_app/state/android_features.dart';
-import 'package:dsh_app/state/agent_backend_state.dart';
-import 'package:dsh_app/ui/common/app_sheet.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/features_state.dart';
 import 'package:dsh_app/state/header_schedule_state.dart';
@@ -19,18 +14,15 @@ import 'package:dsh_app/ui/chat/model_sheet.dart';
 import 'package:dsh_app/ui/common/status_dot.dart';
 import 'package:dsh_app/ui/features/schedule_editor/time_zones.dart';
 import 'package:dsh_app/ui/features/schedules_page.dart';
-import 'package:dsh_app/ui/settings/native_settings_page.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../plugins/support/fake_plugin_host.dart';
-import '../support/native_settings_view.dart';
 import 'support/harness.dart';
 
 /// A Saturday afternoon on this machine's clock.
@@ -131,195 +123,6 @@ void main() {
     client = DshClient.withCarrier(carrier);
   });
   tearDown(() => client.close());
-
-  group('Android conversation schedule actions', () {
-    late MethodChannel channel;
-    late Map model;
-    late ProviderContainer container;
-    late _Schedules source;
-
-    Future<void> open(WidgetTester tester, List<ScheduleTask> tasks) async {
-      usePhoneView(tester);
-      source = _Schedules(tasks);
-      mockNativeSettingsView((c, m) {
-        channel = c;
-        model = m;
-      });
-      await tester.pumpWidget(
-        testApp(
-          Consumer(
-            builder: (context, ref, _) {
-              final header = ref.watch(headerSchedulesProvider);
-              return Scaffold(
-                body: TextButton(
-                  onPressed: () => unawaited(showHeaderSchedules(context, sessionId: 's1', tasks: header.tasks)),
-                  child: const Text('open'),
-                ),
-              );
-            },
-          ),
-          overrides: [
-            ..._overrides(client, source),
-            operatingSystemProvider.overrideWithValue('android'),
-            activeAgentBackendProvider.overrideWithValue(null),
-          ],
-        ),
-      );
-      await pumpFrames(tester);
-      container = ProviderScope.containerOf(tester.element(find.text('open')), listen: false);
-      await tester.tap(find.text('open'));
-      await pumpFrames(tester);
-      expect(find.byType(NativeSettingsPage), findsOneWidget);
-      expect(find.byType(HeaderScheduleSheet), findsNothing);
-    }
-
-    Map row(String id) => (model['groups'] as List)
-        .cast<Map>()
-        .expand((g) => (g['rows'] as List).cast<Map>())
-        .singleWhere((r) => r['id'] == id);
-
-    Future<void> tap(WidgetTester tester, String id, {int? epoch}) async {
-      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-        channel.name,
-        channel.codec.encodeMethodCall(
-          MethodCall(id == 'back' ? 'back' : 'row', {
-            'viewEpoch': epoch ?? model['viewEpoch'],
-            'id': id,
-            'value': true,
-          }),
-        ),
-        (_) {},
-      );
-      await pumpFrames(tester);
-    }
-
-    Future<void> refresh(WidgetTester tester) async {
-      container.invalidate(sessionSchedulesProvider(('s1', container.read(scheduleConnectionProvider))));
-      await pumpFrames(tester);
-    }
-
-    testWidgets('soonest first, stale list clicks are rejected, back and manage use the right route', (tester) async {
-      await open(tester, [_daily(), _every()]);
-      expect(row('task-0')['detail'], contains('已逾期 10 分钟'));
-      expect(row('task-1')['title'], '日报提醒');
-      expect(model.toString(), isNot(contains('整理今天的提交')));
-      final old = model['viewEpoch'] as int;
-      source.tasks = [_daily(id: 'other', title: '更新后的日报')];
-      await refresh(tester);
-      await tap(tester, 'task-0', epoch: old);
-      expect(row('task-0')['title'], '更新后的日报');
-      await tap(tester, 'task-0');
-      expect(row('next-0')['detail'], '6 小时后');
-      await tap(tester, 'back');
-      expect(row('task-0')['title'], '更新后的日报');
-      await tap(tester, 'task-0');
-      await tap(tester, 'manage');
-      expect(tester.widget<ScheduleDetailPage>(find.byType(ScheduleDetailPage)).task.id, 'other');
-      await tap(tester, 'back');
-      expect(find.text('open'), findsOneWidget);
-    });
-
-    testWidgets('failed refresh retains display only; retry and ended state do not reuse the old action', (
-      tester,
-    ) async {
-      await open(tester, [_daily()]);
-      final old = model['viewEpoch'] as int;
-      source.fail = true;
-      await refresh(tester);
-      expect(row('retry')['title'], '没能刷新');
-      expect(row('next-0')['title'], '今天 21:30');
-      expect(row('run-now')['enabled'], isFalse);
-      source.fail = false;
-      source.tasks = [];
-      await tap(tester, 'retry');
-      expect(row('ended')['title'], '已结束');
-      expect(row('manage')['enabled'], isTrue);
-      await tap(tester, 'run-now', epoch: old);
-      await tap(tester, 'run-now');
-      expect(carrier.argsOf('session/prompt'), isEmpty);
-    });
-
-    testWidgets('legacy run queues once; a covered success never pops the covering page or rearms', (tester) async {
-      final reply = Completer<Object?>();
-      carrier.handlers['session/prompt'] = (_) => reply.future;
-      await open(tester, [_daily()]);
-      await tap(tester, 'run-now');
-      expect(row('manage')['enabled'], isFalse);
-      await tap(tester, 'run-now');
-      final sent = carrier.argsOf('session/prompt').single['request'] as Map;
-      expect((sent['sessionId'], sent['mode']), ('s1', 'queue'));
-      final navigator = Navigator.of(tester.element(find.byType(NativeSettingsPage)));
-      unawaited(navigator.push<void>(MaterialPageRoute(builder: (_) => const Scaffold(body: Text('cover')))));
-      await pumpFrames(tester);
-      reply.complete({'accepted': true});
-      await pumpFrames(tester);
-      expect(find.text('cover'), findsOneWidget);
-      navigator.pop();
-      await pumpFrames(tester);
-      expect(row('sent')['title'], '已发进对话');
-      await tap(tester, 'run-now');
-      expect(carrier.argsOf('session/prompt'), hasLength(1));
-    });
-
-    testWidgets('back during send returns to the list; a late success does not pop or rearm it', (tester) async {
-      final reply = Completer<Object?>();
-      carrier.handlers['session/prompt'] = (_) => reply.future;
-      await open(tester, [_daily(), _every()]);
-      await tap(tester, 'task-0');
-      await tap(tester, 'run-now');
-      await tap(tester, 'back');
-      expect(row('task-0')['enabled'], isFalse);
-      reply.complete({'accepted': true});
-      await pumpFrames(tester);
-      expect(row('task-0')['detail'], '已发进对话');
-      await tap(tester, 'task-0');
-      expect(row('sent')['title'], '已发进对话');
-      await tap(tester, 'run-now');
-      expect(carrier.argsOf('session/prompt'), hasLength(1));
-      await tap(tester, 'back');
-      await tap(tester, 'task-1');
-      expect(row('run-now')['enabled'], isTrue);
-    });
-
-    testWidgets('target protocol uses schedule/run and permits explicit retry after a failure', (tester) async {
-      final task = ScheduleTask.fromJson({
-        'id': 'hidden-id',
-        'title': '新会话',
-        'status': 'active',
-        'kind': 'at',
-        'target': {'kind': 'new'},
-        'involvedSessionIds': ['s1'],
-      })!;
-      await open(tester, [task]);
-      expect(model.toString(), isNot(contains('hidden-id')));
-      carrier.handlers['schedule/run'] = (_) => throw const DshRemoteException('internal_error', 'failed');
-      await tap(tester, 'run-now');
-      expect(row('send-error')['title'], '没能发送');
-      carrier.handlers['schedule/run'] = (_) => {'ok': true};
-      await tap(tester, 'run-now');
-      expect(carrier.argsOf('schedule/run'), hasLength(2));
-      expect(carrier.argsOf('schedule/run').last['request'], {'id': 'hidden-id'});
-      expect(carrier.argsOf('session/prompt'), isEmpty);
-      expect(find.text('open'), findsOneWidget);
-    });
-
-    testWidgets('reselecting the same session retires a nested visit without trapping back', (tester) async {
-      await open(tester, [_daily(), _every()]);
-      await tap(tester, 'task-0');
-      container.read(currentSessionProvider.notifier).select('s1');
-      await tap(tester, 'run-now');
-      expect(carrier.argsOf('session/prompt'), isEmpty);
-      await tap(tester, 'back');
-      expect(find.text('open'), findsOneWidget);
-    });
-
-    testWidgets('legacy instruction-derived title fits the Android toolbar without splitting emoji', (tester) async {
-      final title = '${'a' * 510}🌐XYZ';
-      await open(tester, [_daily(title: title)]);
-      expect(model['title'], '${'a' * 510}…');
-      expect(row('manage')['enabled'], isTrue);
-    });
-  });
 
   testWidgets('no tasks: no clock, the pill keeps 16 on both sides', (tester) async {
     await _pump(tester, client, _Schedules([]));

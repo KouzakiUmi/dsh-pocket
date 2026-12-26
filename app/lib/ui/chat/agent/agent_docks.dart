@@ -17,7 +17,6 @@ import '../../../state/connection_state.dart';
 import '../../common/app_dialog.dart';
 import '../../common/app_sheet.dart';
 import '../../common/expand_reveal.dart';
-import '../../common/native_action_panel.dart' show NativeActionPanel, nativeActionsProvider;
 import '../../common/overscroll_forwarder.dart';
 import '../../common/sheet_title_bar.dart';
 import '../../common/smooth_size.dart';
@@ -38,8 +37,12 @@ import '../run_info.dart' show formatClock, formatSpan;
 import '../usage_sheet.dart' show formatPercent, formatTokens;
 import '../widgets/live_clock.dart';
 import 'agent_sheet_owner.dart';
-import 'agent_tasks_panel.dart';
 import 'agent_usage_sheet.dart';
+
+String _agentTaskName(AgentTask task) {
+  final description = goalHeadline(task.description);
+  return description.isNotEmpty ? description : task.command ?? task.kind;
+}
 
 /// The strips above an external agent's composer, top to bottom, as DSH's
 /// deck ([DockStack]: folded into the front card's row or spread, swiped):
@@ -354,7 +357,7 @@ class _TasksStrip extends StatelessWidget {
     final title = live.isNotEmpty
         ? l10n.agentControlTasksRunning(live.length)
         : l10n.agentControlTasksEnded(tasks.length);
-    final detail = agentTaskName(live.firstOrNull ?? tasks.last);
+    final detail = _agentTaskName(live.firstOrNull ?? tasks.last);
     void open() {
       final container = ProviderScope.containerOf(context, listen: false);
       final transcript = container.read(agentChatProvider).transcript;
@@ -621,9 +624,7 @@ class _QueuedRow extends StatelessWidget {
 ///   ╰──────────────────────────────────────╯
 /// ```
 ///
-/// Running tasks first, then the ended ones, latest first. Android shows
-/// them as native rows ([AgentTasksPanel]); a native render that fails offers
-/// retry there instead of falling back to these cards.
+/// Running tasks first, then the ended ones, latest first.
 class _TasksSheet extends ConsumerStatefulWidget {
   const _TasksSheet(this.owner);
   final Object owner;
@@ -656,7 +657,7 @@ class _TasksSheetState extends ConsumerState<_TasksSheet> {
     if (_confirming || _stopping != null || !eligible()) return;
     _confirming = true;
     final l10n = context.l10n;
-    final name = agentTaskName(task);
+    final name = _agentTaskName(task);
     try {
       final ok = await showAppDialog<bool>(
         context: context,
@@ -676,7 +677,7 @@ class _TasksSheetState extends ConsumerState<_TasksSheet> {
           ],
         ),
       );
-      if (ok != true || !eligible() || name != agentTaskName(task)) return;
+      if (ok != true || !eligible() || name != _agentTaskName(task)) return;
       Feel.tick();
       setState(() => _stopping = task);
       await ref.read(agentChatProvider.notifier).stopTask(task.id);
@@ -688,17 +689,14 @@ class _TasksSheetState extends ConsumerState<_TasksSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final native = ref.watch(nativeActionsProvider);
     listenForAgentSheetChanges(ref, () {
       if (!_retired) setState(() => _retired = true);
     });
     if (!_current) {
       final message = context.l10n.botsFullTextChanged;
-      return native
-          ? NativeActionPanel(detail: message)
-          : SafeArea(
-              child: Padding(padding: const EdgeInsets.all(24), child: Text(message)),
-            );
+      return SafeArea(
+        child: Padding(padding: const EdgeInsets.all(24), child: Text(message)),
+      );
     }
     // Never scan or hash task output for an unrelated assistant delta.
     final (transcript, _, controls) = ref.watch(
@@ -708,21 +706,6 @@ class _TasksSheetState extends ConsumerState<_TasksSheet> {
     final ordered = [...tasks.where((t) => t.live), ...tasks.where((t) => !t.live).toList().reversed];
     final online = _online;
     final stop = online && controls ? _stop : null;
-    if (native) {
-      return SafeArea(
-        top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SheetTitleBar(context.l10n.agentControlTasks),
-            Flexible(
-              child: AgentTasksPanel(tasks: ordered, current: _owns, online: online, stop: stop, stopping: _stopping),
-            ),
-          ],
-        ),
-      );
-    }
     return SafeArea(
       top: false,
       child: SingleChildScrollView(
@@ -774,7 +757,7 @@ class _TaskCardState extends ConsumerState<_TaskCard> {
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
     final task = widget.task;
-    final name = agentTaskName(task);
+    final name = _agentTaskName(task);
     final named = goalHeadline(task.description).isNotEmpty;
     final small = theme.textTheme.bodySmall!;
     final (tone, status) = switch (task.status) {

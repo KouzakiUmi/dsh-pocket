@@ -5,16 +5,13 @@
 
 import 'dart:convert';
 
-import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/ui/chat/widgets/message_menu.dart';
 import 'package:dsh_app/ui/common/app_sheet.dart';
 import 'package:dsh_app/ui/settings/settings_widgets.dart' show SettingsTile;
-import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../shell/native_action_harness.dart';
 import 'support/harness.dart';
 
 const _reply =
@@ -76,51 +73,6 @@ List<String> _labels(WidgetTester tester, Finder group) => [
 
 void main() {
   setUpAll(loadTestFonts);
-
-  testWidgets('Android image menu retries its themed actions without sending image data', (tester) async {
-    final native = NativeActionHarness(tester)..failRender = true;
-    const pack = ThemePack(
-      id: 'action-theme',
-      name: 'Action',
-      shapes: ThemeShapeSpec(cornerStyle: ThemeCornerStyle.bevel),
-    );
-    final theme = buildLightTheme(themePack: pack);
-    ImageAction? result;
-    usePhoneView(tester);
-    await tester.pumpWidget(
-      testApp(
-        Theme(
-          data: theme,
-          child: Scaffold(
-            body: Builder(
-              builder: (context) => TextButton(
-                onPressed: () async {
-                  result = await showImageMenu(context, image: _pixel, name: 'private.png');
-                },
-                child: const Text('open'),
-              ),
-            ),
-          ),
-        ),
-        overrides: [operatingSystemProvider.overrideWithValue('android')],
-      ),
-    );
-    await tester.tap(find.text('open'));
-    await tester.pumpAndSettle();
-    expect(find.byType(SettingsTile), findsNothing);
-    expect(find.text('private.png'), findsOneWidget);
-    native.failRender = false;
-    await tester.tap(find.byKey(const ValueKey('native-action-retry')));
-    await tester.pumpAndSettle();
-    expect(native.panel['cardStyle']['shape'], 'bevel');
-    expect(native.panel['accent'], theme.colorScheme.primary.toARGB32());
-    expect(native.panel, isNot(contains('preview')));
-    expect(native.panel.toString(), isNot(contains('private.png')));
-    expect(native.rows().map((row) => row['label']), [ImageAction.save.label, ImageAction.share.label]);
-    await native.pick(1);
-    await tester.pumpAndSettle();
-    expect(result, ImageAction.share);
-  });
 
   testWidgets('message actions first, then the ones that fork, in menu order', (tester) async {
     final result = <Object?>[];

@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:dsh_app/remote/relay/relay_backend.dart';
-import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/draft_store.dart';
 import 'package:dsh_app/state/hosts_state.dart';
@@ -10,8 +9,6 @@ import 'package:dsh_app/state/voice_settings.dart';
 import 'package:dsh_app/state/voice_state.dart';
 import 'package:dsh_app/ui/chat/chat_screen.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
-import 'package:dsh_app/ui/chat/native_composer_editor.dart';
-import 'package:dsh_app/ui/chat/native_composer_key.dart';
 import 'package:dsh_app/ui/chat/voice/voice_bridge.dart';
 import 'package:dsh_app/ui/chat/voice/voice_controller.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
@@ -25,7 +22,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../plugins/support/fake_plugin_host.dart' show FakeMuxLink;
 import '../remote/support/fake_relay.dart';
 import 'support/composer_fakes.dart';
-import 'support/composer_views.dart';
 import 'support/harness.dart';
 
 const _host = HostRef.relay('mac');
@@ -76,13 +72,12 @@ class _Bridge extends FakeVoiceBridge {
 }
 
 class _Scene {
-  _Scene(this.backend, this.link, this.bridge, this.container, this.published, {this.views});
+  _Scene(this.backend, this.link, this.bridge, this.container, this.published);
   final _Relay backend;
   final RelayHostLink link;
   final _Bridge bridge;
   final ProviderContainer container;
   final List<DshClient> published;
-  final ComposerViews? views;
 
   DshClient get client => container.read(activeConnectionProvider).requireValue!.client;
   Composer composer(WidgetTester tester) => tester.widget<Composer>(find.byType(Composer));
@@ -92,12 +87,10 @@ class _Scene {
     WidgetTester tester, {
     VoiceMode mode = VoiceMode.system,
     String? session = 'first-chat',
-    bool android = false,
   }) async {
     SharedPreferences.setMockInitialValues({VoiceSettingsController.preferenceKey: mode.name});
     usePhoneView(tester);
     mockClipboard(tester);
-    final views = android ? (ComposerViews()..install()) : null;
     final backend = _Relay();
     final link = RelayHostLink(backend: backend, hostId: _host.id, resolveHost: () async => sampleRelayHosts.first);
     final bridge = _Bridge();
@@ -116,7 +109,6 @@ class _Scene {
         overrides: [
           for (final override in harness.overrides)
             if (override.origin != activeConnectionProvider) override,
-          if (android) operatingSystemProvider.overrideWithValue('android'),
           activeHostProvider.overrideWith(_SelectedHost.new),
           hostLinkProvider.overrideWith((ref, host) => link),
           hostNameProvider.overrideWith((ref, host) => 'Workstation'),
@@ -127,7 +119,7 @@ class _Scene {
     final container = ProviderScope.containerOf(tester.element(find.byType(ChatScreen)));
     await container.read(remoteConnectionProvider(_host).future);
     await pumpFrames(tester);
-    final scene = _Scene(backend, link, bridge, container, published, views: views);
+    final scene = _Scene(backend, link, bridge, container, published);
     await scene.voice(tester).refresh();
     return scene;
   }
@@ -162,50 +154,34 @@ class _Scene {
 void main() {
   setUpAll(loadTestFonts);
 
-  final mic = find.byWidgetPredicate((widget) => widget is NativeComposerKey && widget.mode == 'mic');
-  for (final (android, session) in [(false, null), (true, null), (true, 'first-chat')]) {
+  for (final session in [null, 'first-chat']) {
     for (final focused in [false, true]) {
       testWidgets(
-        'long press pastes without starting voice (android: $android, session: $session, focused: $focused)',
+        'long press pastes without starting voice (session: $session, focused: $focused)',
         (tester) async {
-          final scene = await _Scene.mount(tester, session: session, android: android);
+          final scene = await _Scene.mount(tester, session: session);
           tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
             if (call.method == 'Clipboard.hasStrings') return {'value': true};
             if (call.method == 'Clipboard.getData') return {'text': 'first draft'};
             return null;
           });
-          final field = android ? find.byType(NativeComposerEditor) : find.byType(TextField);
-          expect(android ? mic : find.byIcon(AppIcons.voice), findsOneWidget);
+          final field = find.byType(TextField);
+          expect(find.byIcon(AppIcons.voice), findsOneWidget);
           if (focused) {
             await tester.tap(field);
-            if (android) {
-              await scene.views!.emitEditorFocus(true);
-              await tester.pump();
-            }
             await pumpFrames(tester);
           }
           expect(scene.composer(tester).focusNode!.hasFocus, focused);
           await tester.longPress(field);
           await pumpFrames(tester);
           expect(scene.bridge.calls, isEmpty);
-          if (android) {
-            // Android native EditText owns paste and selection; drive its channel
-            // result here and assert the clipboard text still lands in the draft.
-            await scene.views!.pasteEditorClipboard(tester);
-            await pumpFrames(tester);
-            expect(scene.composer(tester).controller.text, 'first draft');
-            expect(scene.container.read(currentSessionProvider), session);
-            await scene.views!.emitEditorEdit('first draft', selectionBase: 0, selectionExtent: 5);
-            await pumpFrames(tester);
-          } else {
-            final paste = MaterialLocalizations.of(tester.element(field)).pasteButtonLabel;
-            await tester.tap(find.text(paste));
-            await pumpFrames(tester);
-            expect(scene.composer(tester).controller.text, 'first draft');
-            expect(scene.container.read(currentSessionProvider), session);
-            await tester.longPressAt(tester.getTopLeft(find.byType(EditableText)) + const Offset(8, 10));
-            await pumpFrames(tester);
-          }
+          final paste = MaterialLocalizations.of(tester.element(field)).pasteButtonLabel;
+          await tester.tap(find.text(paste));
+          await pumpFrames(tester);
+          expect(scene.composer(tester).controller.text, 'first draft');
+          expect(scene.container.read(currentSessionProvider), session);
+          await tester.longPressAt(tester.getTopLeft(find.byType(EditableText)) + const Offset(8, 10));
+          await pumpFrames(tester);
           final draft = scene.composer(tester).controller;
           expect(draft.selection.textInside(draft.text), 'first');
           expect(scene.bridge.calls, isEmpty);
@@ -213,26 +189,6 @@ void main() {
       );
     }
   }
-
-  testWidgets('Android microphone holds through partial text and stops once on release', (tester) async {
-    final scene = await _Scene.mount(tester, android: true);
-    final touch = await tester.startGesture(tester.getCenter(mic));
-    await tester.pump(const Duration(milliseconds: 600));
-    expect(scene.bridge.calls, ['permission', 'recognizer']);
-    scene.bridge.emit(const VoicePartial('spoken'));
-    await pumpFrames(tester);
-    expect(scene.voice(tester).phase, VoicePhase.listening);
-    await touch.up();
-    await pumpFrames(tester);
-    expect(scene.bridge.calls, ['permission', 'recognizer', 'stop']);
-    scene.bridge.emit(const VoiceFinal('spoken words'));
-    await pumpFrames(tester);
-    expect(scene.composer(tester).controller.text, 'spoken words');
-    expect(
-      scene.backend.wires.values.expand((wire) => wire.calls).where((call) => call.$1 == 'session/prompt'),
-      isEmpty,
-    );
-  });
 
   testWidgets('a held dictation still stops on release after the same host reconnects', (tester) async {
     final scene = await _Scene.mount(tester);

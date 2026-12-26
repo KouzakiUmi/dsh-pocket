@@ -12,11 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/chat_state.dart';
-import '../../state/hosts_state.dart' show activeHostProvider;
-import '../common/native_action_panel.dart' show nativeActionsProvider;
-import '../common/native_panel_host.dart';
 import '../common/tool_glyph.dart';
-import '../theme/native_card_theme.dart';
 import '../common/app_sheet.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
@@ -33,8 +29,6 @@ import 'turn_summary.dart';
 import 'usage_sheet.dart' show formatTokens;
 import 'widgets/live_clock.dart';
 import '../common/brief_notice.dart';
-
-part 'native_step_detail.dart';
 
 /// 显示的输出上限;复制拿到的永远是全文。
 const _maxShownChars = 60000;
@@ -741,7 +735,7 @@ class _StepText extends _StepSection {
   }
 }
 
-class _StepPage extends ConsumerWidget {
+class _StepPage extends StatelessWidget {
   const _StepPage({
     required this.title,
     this.subtitle,
@@ -759,10 +753,7 @@ class _StepPage extends ConsumerWidget {
   final List<_StepSection> sections;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    if (ref.watch(nativeActionsProvider)) {
-      return _NativeStepDetail(key: ValueKey(ref.watch(activeHostProvider)), page: this);
-    }
+  Widget build(BuildContext context) {
     if (missing != null) return AppPage(title: title, slivers: const [_Missing()]);
     final theme = Theme.of(context);
     final muted = theme.colorScheme.onSurfaceVariant;

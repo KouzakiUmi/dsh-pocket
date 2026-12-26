@@ -25,8 +25,6 @@ import '../settings/voice_settings_page.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'fullscreen_draft.dart';
-import 'native_composer_editor.dart';
-import 'native_composer_key.dart';
 import 'voice/voice_controller.dart';
 import 'voice/voice_widgets.dart';
 import 'widgets/quote_chip.dart' show ClosingTrayChild;
@@ -130,7 +128,7 @@ class Composer extends StatefulWidget {
   /// 语音输入;null 或不可用时没有麦克风。
   final VoiceInputController? voice;
 
-  /// 其他平台可长按空框说话。Android 长按输入框始终留给粘贴和选字。
+  /// 在空白输入框长按时可启动语音输入。
   final bool holdToTalk;
 
   /// Hardware keys in the text field first go here (the `@` picker's
@@ -285,23 +283,6 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
     final line = scaledFontSize * _lineHeight;
     final textPad = math.max(4.0, (_keySize - line) / 2);
     final singleLine = line + 2 * textPad;
-    if (usesNativeComposer(context)) {
-      // NativeComposerEditor roots at a LayoutBuilder, which rejects dry layout.
-      // Measure with the same TextPainter metrics as its own height calculation.
-      final text = widget.controller.text;
-      final painter = TextPainter(
-        text: TextSpan(
-          text: text.isEmpty ? (widget.placeholder ?? context.l10n.chatComposerHint) : text,
-          style: TextStyle(fontSize: scaledFontSize, height: _lineHeight),
-        ),
-        textDirection: Directionality.of(context),
-        textScaler: TextScaler.noScaling,
-        maxLines: widget.maxLines < 1 ? 1 : widget.maxLines,
-      )..layout(maxWidth: rest);
-      final height = painter.height + 2 * textPad;
-      painter.dispose();
-      return height > singleLine + line * 0.5;
-    }
     final height = box.getDryLayout(BoxConstraints.tightFor(width: rest)).height;
     return height > singleLine + line * 0.5;
   }
@@ -614,11 +595,9 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
               (showStop && widget.stopping) ||
               phase == VoicePhase.transcribing ||
               phase == VoicePhase.starting;
-          // Android reserves long press for editing in every chat. Elsewhere keep
-          // the field's recognizer until release, even after partial text arrives.
+          // Keep the hold recognizer until release, even after partial text arrives.
           final holdTarget =
-              !usesNativeComposer(context) &&
-              (voice?.holding == true || (widget.holdToTalk && _draftEmpty.value && micAvailable && !keyBusy));
+              voice?.holding == true || (widget.holdToTalk && _draftEmpty.value && micAvailable && !keyBusy);
 
           final leadingKey = leading == null
               ? null
@@ -645,61 +624,45 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
               child: VoicePressTarget(
                 onStart: holdTarget && !fullscreen ? () => _startVoice(hold: true) : null,
                 onEnd: (interrupted) => voice?.releaseHold(interrupted: interrupted),
-                child: usesNativeComposer(context)
-                    ? NativeComposerEditor(
-                        controller: widget.controller,
-                        focusNode: widget.focusNode,
-                        hint: fullscreen ? l10n.chatComposerHint : hint,
-                        readOnly: !widget.sendAllowed || dictating || phase == VoicePhase.starting,
-                        expands: fullscreen,
-                        maxLines: widget.maxLines,
-                        onEdit: widget.onEditAnswer == null ? null : (_) => widget.onEditAnswer!(),
-                        onContentInserted: widget.onContentInserted,
-                        fontSize: _fontSize,
-                        lineHeight: _lineHeight,
-                        textColor: textStyle?.color ?? theme.colorScheme.onSurface,
-                        hintColor: dsh.textTertiary,
-                        cursorColor: theme.colorScheme.primary,
-                      )
-                    : TextField(
-                        groupId: widget.groupId,
-                        controller: widget.controller,
-                        onChanged: widget.onEditAnswer == null ? null : (_) => widget.onEditAnswer!(),
-                        focusNode: widget.focusNode,
-                        contentInsertionConfiguration: switch (widget.onContentInserted) {
-                          final onInserted? => ContentInsertionConfiguration(
-                            onContentInserted: onInserted,
-                            allowedMimeTypes: const ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
-                          ),
-                          null => null,
-                        },
-                        readOnly: !widget.sendAllowed || dictating || phase == VoicePhase.starting,
-                        expands: fullscreen,
-                        minLines: fullscreen ? null : 1,
-                        maxLines: fullscreen ? null : widget.maxLines,
-                        textAlignVertical: fullscreen ? TextAlignVertical.top : null,
-                        keyboardType: TextInputType.multiline,
-                        textInputAction: TextInputAction.newline,
-                        textCapitalization: TextCapitalization.sentences,
-                        style: textStyle,
-                        cursorColor: theme.colorScheme.primary,
-                        decoration: InputDecoration(
-                          hintText: fullscreen ? l10n.chatComposerHint : hint,
-                          hintMaxLines: 1,
-                          hintStyle: theme.textTheme.bodyLarge?.copyWith(
-                            fontSize: _fontSize,
-                            color: dsh.textTertiary,
-                            height: 1.45,
-                          ),
-                          filled: false,
-                          isDense: true,
-                          border: InputBorder.none,
-                          enabledBorder: InputBorder.none,
-                          focusedBorder: InputBorder.none,
-                          disabledBorder: InputBorder.none,
-                          contentPadding: EdgeInsets.symmetric(vertical: textPad),
-                        ),
-                      ),
+                child: TextField(
+                  groupId: widget.groupId,
+                  controller: widget.controller,
+                  onChanged: widget.onEditAnswer == null ? null : (_) => widget.onEditAnswer!(),
+                  focusNode: widget.focusNode,
+                  contentInsertionConfiguration: switch (widget.onContentInserted) {
+                    final onInserted? => ContentInsertionConfiguration(
+                      onContentInserted: onInserted,
+                      allowedMimeTypes: const ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
+                    ),
+                    null => null,
+                  },
+                  readOnly: !widget.sendAllowed || dictating || phase == VoicePhase.starting,
+                  expands: fullscreen,
+                  minLines: fullscreen ? null : 1,
+                  maxLines: fullscreen ? null : widget.maxLines,
+                  textAlignVertical: fullscreen ? TextAlignVertical.top : null,
+                  keyboardType: TextInputType.multiline,
+                  textInputAction: TextInputAction.newline,
+                  textCapitalization: TextCapitalization.sentences,
+                  style: textStyle,
+                  cursorColor: theme.colorScheme.primary,
+                  decoration: InputDecoration(
+                    hintText: fullscreen ? l10n.chatComposerHint : hint,
+                    hintMaxLines: 1,
+                    hintStyle: theme.textTheme.bodyLarge?.copyWith(
+                      fontSize: _fontSize,
+                      color: dsh.textTertiary,
+                      height: 1.45,
+                    ),
+                    filled: false,
+                    isDense: true,
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    disabledBorder: InputBorder.none,
+                    contentPadding: EdgeInsets.symmetric(vertical: textPad),
+                  ),
+                ),
               ),
             ),
           );
@@ -712,7 +675,6 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
             );
           }
           final sendKey = _SendButton(
-            scope: (widget.controller, widget.voice, widget.running, widget.waiting),
             mode: mode,
             busy: keyBusy,
             quiet: (showStop && waiting && !widget.stopping) || emptySend,
@@ -1080,7 +1042,6 @@ enum _KeyMode {
 /// 禁用时是 onSurface 12% 的底。
 class _SendButton extends StatefulWidget {
   const _SendButton({
-    required this.scope,
     required this.mode,
     required this.busy,
     required this.enabled,
@@ -1090,7 +1051,6 @@ class _SendButton extends StatefulWidget {
     this.sendLabel,
   });
 
-  final Object scope;
   final _KeyMode mode;
 
   /// In place of 发送, for what sending does just now.
@@ -1159,27 +1119,6 @@ class _SendButtonState extends State<_SendButton> {
       _KeyMode.mic => (AppIcons.voice, 20.0, l10n.chatVoiceInput),
       _KeyMode.stopVoice => (AppIcons.stopGenerating, 18.0, l10n.chatStopVoiceInput),
     };
-    if (usesNativeComposer(context)) {
-      return NativeComposerKey(
-        mode: mode.name,
-        scope: widget.scope,
-        icon: icon,
-        iconSize: size,
-        label: widget.busy && mode == _KeyMode.stopRun ? l10n.commonStopping : label,
-        enabled: enabled,
-        busy: widget.busy,
-        fill: bg,
-        foreground: fg,
-        outline: outline,
-        onPressed: widget.onTap,
-        onLongPress: widget.onLongPress == null
-            ? null
-            : () {
-                Feel.press();
-                widget.onLongPress!();
-              },
-      );
-    }
     final button = Semantics(
       button: true,
       enabled: enabled,

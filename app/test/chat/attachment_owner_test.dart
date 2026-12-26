@@ -6,8 +6,6 @@ import 'package:dsh_app/state/draft_store.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/ui/chat/chat_screen.dart';
-import 'package:dsh_app/ui/chat/widgets/plus_panel.dart';
-import 'package:dsh_app/ui/common/native_action_panel.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
@@ -18,7 +16,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/composer_fakes.dart';
 import 'support/harness.dart';
-import 'support/plus_grid.dart';
 
 class _Connection extends Notifier<HostConnection?> {
   _Connection(this.initial);
@@ -109,7 +106,7 @@ class _Rig {
   final second = HostConnection(client: DshClient.withCarrier(FakeRpcCarrier({})), isLocal: true);
   late ProviderContainer container;
 
-  Future<void> pump(WidgetTester tester, {bool nativeMenu = false}) async {
+  Future<void> pump(WidgetTester tester) async {
     usePhoneView(tester);
     mockClipboard(tester);
     SharedPreferences.setMockInitialValues({});
@@ -120,7 +117,6 @@ class _Rig {
         overrides: [
           for (final override in ui.overrides)
             if (override.origin != activeConnectionProvider) override,
-          if (nativeMenu) nativeActionsProvider.overrideWithValue(true),
           _connectionProvider.overrideWith(() => _Connection(first)),
           activeConnectionProvider.overrideWith((ref) => AsyncData(ref.watch(_connectionProvider))),
         ],
@@ -354,45 +350,6 @@ void main() {
     await closed;
     expect(rig.first.client.mux.generation, isNull);
     expect(rig.first.client.mux.lastReadyGenerationNumber, 1);
-    await rig.finish(tester);
-    rig.noAttachment();
-  });
-
-  testWidgets('an outgoing native grid cannot dismiss the permission page or start a picker', (tester) async {
-    final grid = PlusGridHarness();
-    final rig = _Rig();
-    await rig.pump(tester, nativeMenu: true);
-    await rig.menu(tester);
-    final index = grid.tiles.indexWhere((tile) => tile['label'] == '文件');
-    expect(index, isNonNegative);
-    await tester.tap(find.text('权限'));
-    // The previous platform view remains attached until the transition ends.
-    await grid.pick(index);
-    await pumpFrames(tester);
-    expect(find.byType(SessionPermissionPage), findsOneWidget);
-    expect(rig.picker.calls, isEmpty);
-  });
-
-  testWidgets('native menu retry isolates the failed view and keeps the picker tied to its draft', (tester) async {
-    final grid = PlusGridHarness()..failRender = true;
-    final rig = _Rig();
-    await rig.pump(tester, nativeMenu: true);
-    await rig.menu(tester);
-    expect(find.byType(PlusTile), findsNothing);
-    grid.failRender = false;
-    await tester.tap(find.byKey(const ValueKey('native-plus-grid-retry')));
-    await pumpFrames(tester);
-    expect(grid.channels, hasLength(2));
-    final index = grid.tiles.indexWhere((tile) => tile['label'] == '文件');
-    expect(index, isNonNegative);
-    await grid.pick(index, channel: grid.channels.first);
-    await pumpFrames(tester);
-    expect(rig.picker.calls, isEmpty);
-    await grid.pick(index);
-    await grid.pick(index);
-    await pumpFrames(tester);
-    expect(rig.picker.calls, ['files']);
-    await rig.session(tester, 'B');
     await rig.finish(tester);
     rig.noAttachment();
   });

@@ -18,7 +18,6 @@ import '../../../state/artifacts.dart';
 import '../../../state/connection_state.dart';
 import '../../../state/hosts_state.dart';
 import '../../common/app_sheet.dart';
-import '../../common/native_action_panel.dart';
 import '../../common/sheet_title_bar.dart';
 import '../../session/workspace_files.dart' show formatBytes;
 import '../../settings/settings_widgets.dart' show SettingsTile;
@@ -540,9 +539,7 @@ class _MenuHead extends StatelessWidget {
 }
 
 /// 一个产物的操作菜单。[canFetch] = false(连接读不了文件)时只能复制路径;
-/// [officeToPdf]:Host 能把 Office 文件转成 PDF 预览。Android uses the shared
-/// native action panel; its model follows the active Host and stale picks are
-/// ignored rather than falling back to Flutter controls.
+/// [officeToPdf] 表示 Host 能把 Office 文件转成 PDF 预览。
 Future<ArtifactAction?> showArtifactMenu(
   BuildContext context, {
   required Artifact artifact,
@@ -556,24 +553,14 @@ Future<ArtifactAction?> showArtifactMenu(
   // A turn snapshot can differ from the current file at its original path.
   final inDownloads = !harmony && !artifact.snapshotImage && artifact.inPhoneDownloads;
   Feel.tick();
-  if (container.read(nativeActionsProvider)) {
-    // The workspace browser and preview use this menu too. A host change
-    // permanently retires the result, even if the user switches back.
-    var retired = false;
-    final host = container.listen(activeHostProvider, (_, _) => retired = true);
-    final client = container.listen(
-      activeConnectionProvider.select((state) => state.value?.client),
-      (_, _) => retired = true,
-    );
-    return showAppSheet<ArtifactAction>(
-      context,
-      isScrollControlled: true,
-      builder: (_) => _NativeArtifactMenu(artifact: artifact, canFetch: canFetch, officeToPdf: officeToPdf),
-    ).then((action) => retired ? null : action).whenComplete(() {
-      client.close();
-      host.close();
-    });
-  }
+  // The workspace browser and preview use this menu too. A host change
+  // permanently retires the result, even if the user switches back.
+  var retired = false;
+  final host = container.listen(activeHostProvider, (_, _) => retired = true);
+  final client = container.listen(
+    activeConnectionProvider.select((state) => state.value?.client),
+    (_, _) => retired = true,
+  );
   return showAppSheet<ArtifactAction>(
     context,
     isScrollControlled: true,
@@ -649,60 +636,8 @@ Future<ArtifactAction?> showArtifactMenu(
         ),
       );
     },
-  );
-}
-
-class _NativeArtifactMenu extends ConsumerWidget {
-  const _NativeArtifactMenu({required this.artifact, required this.canFetch, required this.officeToPdf});
-
-  final Artifact artifact;
-  final bool canFetch;
-  final bool officeToPdf;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final l10n = context.l10n;
-    final connection = ref.watch(activeConnectionProvider).value;
-    final files = ref.watch(artifactFilesProvider);
-    final harmony = ref.watch(operatingSystemProvider) == 'ohos';
-    final readable = canFetch && files.canFetch;
-    final converts = officeToPdf || files.canConvertOffice;
-    final inDownloads = !harmony && !artifact.snapshotImage && artifact.inPhoneDownloads;
-    final actions = [
-      if (readable && artifactPreviewable(artifact, officeToPdf: converts)) ArtifactAction.preview,
-      if (readable) ...[ArtifactAction.open, ArtifactAction.openWith, ArtifactAction.share],
-      if (readable && !inDownloads) ArtifactAction.save,
-      ArtifactAction.copyPath,
-    ];
-    final owner = connection?.client;
-
-    void pick(BuildContext sheet, ArtifactAction action) {
-      if (!identical(ref.read(activeConnectionProvider).value?.client, owner)) return;
-      Feel.tap();
-      Navigator.pop(sheet, action);
-    }
-
-    return NativeActionPanel(
-      // Keep the panel's revision counter across Host changes so a late pick
-      // from the previous model cannot act on the next Host.
-      title: artifact.name,
-      detail: [
-        ?artifact.description,
-        artifact.path,
-        if (inDownloads) l10n.chatAlreadyInDownloads,
-        if (!readable) l10n.chatArtifactCopyPathOnly,
-      ].join('\n'),
-      groups: [
-        PanelActionGroup([
-          for (final action in actions)
-            PanelAction(
-              action.labelOn(harmony: harmony),
-              () => pick(context, action),
-              icon: action.icon,
-              hint: action.hintOn(harmony: harmony),
-            ),
-        ]),
-      ],
-    );
-  }
+  ).then((action) => retired ? null : action).whenComplete(() {
+    client.close();
+    host.close();
+  });
 }
