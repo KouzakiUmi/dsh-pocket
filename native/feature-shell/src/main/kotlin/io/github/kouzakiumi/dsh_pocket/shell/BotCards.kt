@@ -31,7 +31,7 @@ private fun JsonObject.memoryMeta(s: L10n) = listOfNotNull(
 @Composable
 internal fun BotMemory(
     client: BotClient, address: BotAddress, s: L10n, hello: JsonObject, revision: Int, readOnly: Boolean,
-    ready: Boolean, current: () -> Boolean, refresh: () -> Unit, close: () -> Unit,
+    ready: Boolean, current: () -> Boolean, refresh: () -> Unit, count: (Int) -> Unit,
 ) {
     val live by rememberUpdatedState(current)
     val scope = rememberCoroutineScope()
@@ -51,6 +51,7 @@ internal fun BotMemory(
                 val fresh = client.readBotMemory(address)
                 if (live()) {
                     if (editor?.source?.let { it != fresh } == true) editor = null
+                    count(fresh.entries.size)
                     view = fresh
                 }
             } catch (cancel: CancellationException) {
@@ -100,59 +101,65 @@ internal fun BotMemory(
         }
     }
 
-    DshBottomSheet(onDismissRequest = { if (!saving) close() }, title = title) {
+    DshSettingsSection(title = title) {
+        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (failed) DshSettingsRow(s.botsMemoryReadFailed, value = s.commonRetry,
+            modifier = Modifier.testTag("bot-memory-retry"), onClick = { retry++ })
+        if (last != null) {
+            last.summary?.let {
+                Text(s.botsSummary, Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.titleMedium)
+                Text(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            }
+            last.entries.forEachIndexed { index, entry ->
+                DshSettingsRow(entry.textValue("text").orEmpty(), Modifier.testTag("bot-memory-$index"),
+                    subtitle = entry.memoryMeta(s), showChevron = false, enabled = readOnly || enabled,
+                    onClick = if (readOnly) null else ({
+                        if (live() && canWrite && view == last) editor = MemoryEditor(last, entry, false)
+                    }))
+            }
+            if (last.entries.isEmpty()) DshSettingsRow(s.botsNoMemory)
+            if (canEdit) DshSettingsRow(s.botsAddMemory, Modifier.testTag("bot-memory-add"), enabled = enabled,
+                showChevron = false, onClick = {
+                    if (live() && canWrite && view == last) editor = MemoryEditor(last, null, true)
+                })
+        }
+    }
+    if (modal != null && !readOnly) DshBottomSheet(
+        onDismissRequest = { if (!saving) { editor = null; writeError = false } }, title = s.botsMemory,
+    ) {
         Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState())) {
             if (loading || saving) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (writeError) Text(s.commonSaveFailedRetry, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
-            if (failed) DshSettingsRow(s.botsMemoryReadFailed, value = s.commonRetry,
-                modifier = Modifier.testTag("bot-memory-retry"), onClick = { retry++ })
-            if (modal != null && !readOnly) {
-                val entry = modal.entry
-                if (modal.editing && canEdit) {
-                    val before = entry?.textValue("text").orEmpty()
-                    var text by remember(modal) { mutableStateOf(before) }
-                    val length = text.codePointCount(0, text.length)
-                    OutlinedTextField(text, { next ->
-                        if (next.codePointCount(0, next.length) <= 300) text = next
-                    }, modifier = Modifier.fillMaxWidth().padding(16.dp).testTag("bot-memory-input"), enabled = !saving,
-                        label = { Text(if (entry == null) s.botsAddMemory else s.botsEditMemory) },
-                        placeholder = { Text(if (address.room) s.botsMemoryDraftExample else s.botsMemoryReplyExample) },
-                        supportingText = { Text("$length / 300") }, minLines = 3)
-                    val after = text.trim()
-                    Button(onClick = { save(BotMemoryChange(entry, after)) },
-                        modifier = Modifier.padding(horizontal = 16.dp).testTag("bot-memory-save"),
-                        enabled = enabled && after.isNotEmpty() && after != before && length <= 300) {
-                        Text(if (entry == null) s.commonAdd else s.commonSave)
-                    }
-                } else if (entry != null) {
-                    Text(entry.textValue("text").orEmpty(), Modifier.padding(16.dp))
-                    if (canEdit) DshSettingsRow(s.commonEdit, modifier = Modifier.testTag("bot-memory-edit"),
-                        enabled = enabled, onClick = { if (live() && canWrite) editor = MemoryEditor(modal.source, entry, true) })
-                    DshSettingsRow(s.commonDelete, modifier = Modifier.testTag("bot-memory-delete"), danger = true,
-                        showChevron = false, enabled = enabled, onClick = { save(BotMemoryChange(entry, null)) })
+            if (failed) DshSettingsRow(s.botsMemoryReadFailed, value = s.commonRetry, onClick = { retry++ })
+            val entry = modal.entry
+            if (modal.editing && canEdit) {
+                val before = entry?.textValue("text").orEmpty()
+                var text by remember(modal) { mutableStateOf(before) }
+                val length = text.codePointCount(0, text.length)
+                OutlinedTextField(text, { next ->
+                    if (next.codePointCount(0, next.length) <= 300) text = next
+                }, modifier = Modifier.fillMaxWidth().padding(16.dp).testTag("bot-memory-input"), enabled = !saving,
+                    label = { Text(if (entry == null) s.botsAddMemory else s.botsEditMemory) },
+                    placeholder = { Text(if (address.room) s.botsMemoryDraftExample else s.botsMemoryReplyExample) },
+                    supportingText = { Text("$length / 300") }, minLines = 3)
+                val after = text.trim()
+                Button(onClick = { save(BotMemoryChange(entry, after)) },
+                    modifier = Modifier.padding(horizontal = 16.dp).testTag("bot-memory-save"),
+                    enabled = enabled && after.isNotEmpty() && after != before && length <= 300) {
+                    Text(if (entry == null) s.commonAdd else s.commonSave)
                 }
-                TextButton({ editor = null; writeError = false }, enabled = !saving, modifier = Modifier.padding(horizontal = 8.dp)) {
-                    Text(s.commonCancel)
-                }
-            } else if (last != null) {
-                last.summary?.let {
-                    Text(s.botsSummary, Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        style = MaterialTheme.typography.titleMedium)
-                    Text(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-                }
-                last.entries.forEachIndexed { index, entry ->
-                    DshSettingsRow(entry.textValue("text").orEmpty(), Modifier.testTag("bot-memory-$index"),
-                        subtitle = entry.memoryMeta(s), showChevron = false, enabled = readOnly || enabled,
-                        onClick = if (readOnly) null else ({
-                            if (live() && canWrite && view == last) editor = MemoryEditor(last, entry, false)
-                        }))
-                }
-                if (last.entries.isEmpty()) DshSettingsRow(s.botsNoMemory)
-                if (canEdit) DshSettingsRow(s.botsAddMemory, Modifier.testTag("bot-memory-add"), enabled = enabled,
-                    showChevron = false, onClick = {
-                        if (live() && canWrite && view == last) editor = MemoryEditor(last, null, true)
-                    })
+            } else if (entry != null) {
+                Text(entry.textValue("text").orEmpty(), Modifier.padding(16.dp))
+                if (canEdit) DshSettingsRow(s.commonEdit, modifier = Modifier.testTag("bot-memory-edit"),
+                    enabled = enabled, onClick = { if (live() && canWrite) editor = MemoryEditor(modal.source, entry, true) })
+                DshSettingsRow(s.commonDelete, modifier = Modifier.testTag("bot-memory-delete"), danger = true,
+                    showChevron = false, enabled = enabled, onClick = { save(BotMemoryChange(entry, null)) })
             }
+            TextButton({ editor = null; writeError = false }, enabled = !saving, modifier = Modifier.padding(horizontal = 8.dp)) {
+                Text(s.commonCancel)
+            }
+
         }
     }
 }
