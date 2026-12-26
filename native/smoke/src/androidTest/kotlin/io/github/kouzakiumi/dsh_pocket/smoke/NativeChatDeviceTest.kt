@@ -45,6 +45,9 @@ class NativeChatDeviceTest {
     private val follows = AtomicInteger()
     private val events = AtomicInteger()
     private val eventStreams = LinkedBlockingQueue<Pair<WebSocket, String>>()
+    private val followStreams = LinkedBlockingQueue<Pair<WebSocket, String>>()
+    // The fixture snapshot ends at cursor 0, so the first live log record is seq 1.
+    private val followSeq = AtomicInteger()
     private val controlStreams = LinkedBlockingQueue<String>()
     private val replies = LinkedBlockingQueue<JSONObject>()
     private val claims = LinkedBlockingQueue<JSONObject>()
@@ -87,6 +90,7 @@ class NativeChatDeviceTest {
                         .put("value", JSONObject().put("items", JSONArray()))
                     "session/follow" -> {
                         follows.incrementAndGet()
+                        followStreams.add(webSocket to frame.getString("streamId"))
                         JSONObject().put("type", "snapshot").put("cursor", 0).put("records", JSONArray())
                             .put("header", JSONObject().put("id", "main"))
                     }
@@ -475,5 +479,149 @@ class NativeChatDeviceTest {
             assertEquals(2, decisionCount.get())
             assertTrue(decisions.isEmpty())
             assertTrue(claims.isEmpty())
+        }
+
+    // Terminal alerts use the "shell.turn." tag and the done/failed channels. They share the
+    // generic content rules of request alerts.
+    private fun turnNotifications(): List<StatusBarNotification> =
+        notificationManager.activeNotifications.filter { it.tag?.startsWith("shell.turn.") == true }
+
+    private fun sendLogRecord(follow: Pair<WebSocket, String>, type: String, data: JSONObject) {
+        val record = JSONObject().put("seq", followSeq.incrementAndGet()).put("time", 1_700_000_000_000L + followSeq.get())
+            .put("type", type).put("data", data)
+        assertTrue(follow.first.send(JSONObject().put("type", "item").put("streamId", follow.second)
+            .put("value", JSONObject().put("type", "event").put("event", record)).toString()))
+    }
+
+    private fun startTurn(follow: Pair<WebSocket, String>, turn: Int) =
+        sendLogRecord(follow, "turn/start", JSONObject().put("turn", turn))
+
+    private fun endTurn(follow: Pair<WebSocket, String>, turn: Int, reason: JSONObject) =
+        sendLogRecord(follow, "turn/end", JSONObject().put("turn", turn).put("reason", reason))
+
+    private fun completedReason() = JSONObject().put("kind", "completed")
+
+    private fun failedReason() = JSONObject().put("kind", "error")
+        .put("error", JSONObject().put("message", "secret-failure-detail"))
+
+    private fun userStoppedReason() = JSONObject().put("kind", "aborted")
+        .put("reason", JSONObject().put("kind", "user"))
+
+    /**
+     * Records every (tag, channel, post time) of a terminal alert, so an alert that is posted and
+     * replaced between two assertions is still seen. Stop it before reading [seen].
+     */
+    private inner class TurnPostSampler : Thread("turn-post-sampler") {
+        val seen: MutableSet<String> = java.util.Collections.synchronizedSet(LinkedHashSet())
+        @Volatile private var running = true
+
+        override fun run() {
+            while (running) {
+                runCatching {
+                    turnNotifications().forEach { seen.add("${it.tag}|${it.notification.channelId}|${it.postTime}") }
+                }
+                sleep(10)
+            }
+        }
+
+        fun finish() {
+            running = false
+            join()
+        }
+    }
+
+    private fun assertTurnAlert(channel: String, vararg secrets: String): StatusBarNotification {
+        val posted = turnNotifications()
+        assertEquals("expected exactly one terminal alert but saw ${posted.map { it.tag }}", 1, posted.size)
+        assertEquals(channel, posted.single().notification.channelId)
+        assertGenericContent(posted.single(), *secrets)
+        return posted.single()
+    }
+
+    private fun awaitTurnAlert(channel: String) =
+        pollUntil(message = "no terminal alert on $channel") {
+            turnNotifications().singleOrNull()?.notification?.channelId == channel
+        }
+
+    @Test fun backgroundCompletedTurnNotifiesGenericallyOnTheDoneChannelAndForegroundClearsIt() =
+        withMainChat(expectedConnections = 1) {
+            val follow = take(followStreams)
+            moveToBackground()
+            startTurn(follow, 1)
+            endTurn(follow, 1, completedReason())
+            awaitTurnAlert("dsh-chat-done-2")
+            assertTurnAlert("dsh-chat-done-2", "secret-failure-detail")
+            assertSingleConnection()
+            assertTrue(requestNotifications().isEmpty())
+
+            returnToForeground()
+            compose.waitUntil(10_000) { turnNotifications().isEmpty() }
+            compose.waitForIdle()
+            assertTrue(turnNotifications().isEmpty())
+            assertSingleConnection()
+        }
+
+    @Test fun backgroundFailedTurnNotifiesGenericallyOnTheFailedChannelAndForegroundClearsIt() =
+        withMainChat(expectedConnections = 1) {
+            val follow = take(followStreams)
+            moveToBackground()
+            startTurn(follow, 1)
+            endTurn(follow, 1, failedReason())
+            awaitTurnAlert("dsh-chat-failed")
+            assertTurnAlert("dsh-chat-failed", "secret-failure-detail", "failure")
+            assertSingleConnection()
+
+            returnToForeground()
+            compose.waitUntil(10_000) { turnNotifications().isEmpty() }
+            assertSingleConnection()
+        }
+
+    @Test fun backgroundTurnOutcomesSwitchChannelsAndLeaveOnlyTheLatestAlert() =
+        withMainChat(expectedConnections = 1) {
+            val follow = take(followStreams)
+            moveToBackground()
+            startTurn(follow, 1)
+            endTurn(follow, 1, completedReason())
+            awaitTurnAlert("dsh-chat-done-2")
+            startTurn(follow, 2)
+            endTurn(follow, 2, failedReason())
+            awaitTurnAlert("dsh-chat-failed")
+            assertTurnAlert("dsh-chat-failed", "secret-failure-detail")
+            startTurn(follow, 3)
+            endTurn(follow, 3, completedReason())
+            awaitTurnAlert("dsh-chat-done-2")
+            assertTurnAlert("dsh-chat-done-2", "secret-failure-detail")
+            assertSingleConnection()
+
+            returnToForeground()
+            compose.waitUntil(10_000) { turnNotifications().isEmpty() }
+            assertSingleConnection()
+        }
+
+    @Test fun userStoppedBackgroundTurnDoesNotNotifyAndALaterTurnStillDoes() =
+        withMainChat(expectedConnections = 1) {
+            val follow = take(followStreams)
+            moveToBackground()
+            val sampler = TurnPostSampler().also { it.start() }
+            try {
+                startTurn(follow, 1)
+                endTurn(follow, 1, userStoppedReason())
+                // The same ordered stream carries the sentinel, so once its alert is up the
+                // stopped turn has been handled and a negative assertion is not vacuous.
+                startTurn(follow, 2)
+                endTurn(follow, 2, failedReason())
+                awaitTurnAlert("dsh-chat-failed")
+                Thread.sleep(200)
+            } finally {
+                sampler.finish()
+            }
+            assertTurnAlert("dsh-chat-failed", "secret-failure-detail")
+            assertTrue("the user stop alerted: ${sampler.seen}", sampler.seen.all { it.contains("|dsh-chat-failed|") })
+            assertTrue(sampler.seen.isNotEmpty())
+            assertSingleConnection()
+
+            returnToForeground()
+            compose.waitUntil(10_000) { turnNotifications().isEmpty() }
+            assertSingleConnection()
         }
 }
