@@ -8,6 +8,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.SystemClock
 import android.service.notification.StatusBarNotification
@@ -80,6 +81,12 @@ class NativeChatDeviceTest {
     private val listStatus = AtomicInteger(200)
     private val muxStatus = AtomicInteger(101)
 
+    // Only restoration tests expose a stable engine ID and manually release the first baseline.
+    private class RestoreHost {
+        val identities = LinkedBlockingQueue<JSONObject>()
+        val addresses = LinkedBlockingQueue<JSONObject>()
+    }
+
     private fun signIn(port: Int) {
         node("engine-port").performTextInput(port.toString())
         node("engine-token").performTextInput("fixture")
@@ -107,6 +114,7 @@ class NativeChatDeviceTest {
     private fun withChatHost(
         expectedConnections: Int,
         refuseFirstDecision: Boolean = false,
+        restore: RestoreHost? = null,
         exercise: (Int) -> Unit,
     ) {
         val app = compose.activity.application
@@ -136,10 +144,17 @@ class NativeChatDeviceTest {
                         claims.add(frame)
                         JSONObject().put("remainingMs", 60_000)
                     }
-                    "workspace/follow" -> JSONObject().put("type", "baseline")
-                        .put("value", JSONObject().put("items", JSONArray()))
+                    "workspace/follow" -> {
+                        if (restore != null) {
+                            workspaceStreams.add(webSocket to frame.getString("streamId"))
+                            return
+                        }
+                        JSONObject().put("type", "baseline").put("value", JSONObject().put("items", JSONArray()))
+                    }
                     "session/follow" -> {
                         follows.incrementAndGet()
+                        restore?.addresses?.add(frame.getJSONObject("payload").getJSONObject("args")
+                            .getJSONObject("request").getJSONObject("address"))
                         followStreams.add(webSocket to frame.getString("streamId"))
                         JSONObject().put("type", "snapshot").put("cursor", 0).put("records", JSONArray())
                             .put("header", JSONObject().put("id", "main"))
@@ -179,9 +194,16 @@ class NativeChatDeviceTest {
                     }
                     val rpc = JSONObject(request.body.readUtf8())
                     val value = when (val path = request.path) {
+                        "/api/deviceHub/list" -> {
+                            if (restore == null || request.method != "POST") return MockResponse().setResponseCode(404)
+                            restore.identities.add(rpc)
+                            JSONObject().put("hostId", "fixtureA").put("currentDeviceId", "phone")
+                                .put("pollIntervalMs", 15_000).put("devices", JSONArray())
+                        }
                         "/api/session/list" -> JSONObject().put("items", JSONArray()
                             .put(JSONObject().put("sessionId", "main"))
-                            .put(JSONObject().put("sessionId", "child").put("origin", "subagent")))
+                            .put(JSONObject().put("sessionId", "child").put("origin", "subagent"))
+                            .apply { if (restore != null) put(JSONObject().put("sessionId", "archived")) })
                         "/api/\$events/result" -> {
                             val args = rpc.getJSONObject("payload").getJSONObject("args")
                             val first = decisionCount.incrementAndGet() == 1
@@ -278,6 +300,170 @@ class NativeChatDeviceTest {
         assertTrue(workspaceStreams.isEmpty())
         node("chat-auto-approve").assertIsOff()
     }
+
+    private val workspaceKey = "flutter.workspaces.local.engine-fixtureA"
+    private val selectionKey = "flutter.last_session_selection"
+
+    private fun awaitSelection(prefs: SharedPreferences, expected: String?) {
+        compose.waitUntil(10_000) {
+            val selection = prefs.getString(selectionKey, null)?.let { JSONObject(it) }
+            selection != null && selection.optString("host") == "local:engine-fixtureA" &&
+                selection.has("sessionId") && selection.opt("sessionId") == (expected ?: JSONObject.NULL)
+        }
+    }
+
+    private fun restoreBaseline(): JSONObject {
+        fun row(id: String, title: String, sessions: JSONArray) =
+            JSONObject().put("workspaceId", id).put("title", title)
+                .put("path", "/root/$id").put("sessionIds", sessions)
+        val folders = JSONArray()
+            .put(row("a", "Alpha", JSONArray().put("main").put("archived").put("child")))
+            .put(row("b", "Beta", JSONArray()))
+        return JSONObject().put("type", "baseline").put("value", JSONObject()
+            .put("items", folders).put("pinnedSessionIds", JSONArray())
+            .put("archivedSessionIds", JSONArray().put("archived")))
+    }
+
+    private fun awaitFilter(title: String) {
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasTestTag("home-workspace") and hasText(title)).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    private fun withSavedView(
+        saved: String? = "main",
+        host: String = "local:engine-fixtureA",
+        retryList: Boolean = false,
+        changeFilterBeforeRetry: Boolean = false,
+        exercise: (SharedPreferences) -> Unit,
+    ) {
+        val app = compose.activity.application
+        check(app.packageName == "io.github.kouzakiumi.dsh_pocket.smoke")
+        val prefs = app.getSharedPreferences("FlutterSharedPreferences", 0)
+        val keys = listOf(workspaceKey, selectionKey, "flutter.last_session_id", "flutter.active_host",
+            "flutter.onboarding_welcome_seen", "flutter.onboarding_official_channels_seen",
+            "flutter.onboarding_setup_step", "flutter.onboarding_local_declined")
+        val previous = prefs.all.filterKeys { it in keys }
+        val selection = saved?.let {
+            JSONObject().put("host", host).put("sessionId", it)
+                .put("draft", "stale draft").put("autoApprove", true).toString()
+        }
+        // A persisted view may intentionally exclude the open chat. It is not an archive filter.
+        val folders = JSONObject().put("selected", if (retryList) "b" else "a").put("pinned", JSONArray().put("b"))
+            .put("groups", JSONObject().put("a", "Focus")).put("recent", JSONArray().put("/recent/project"))
+        try {
+            check(prefs.edit().putString(workspaceKey, folders.toString()).putString(selectionKey, selection)
+                .putString("flutter.active_host", """{"kind":"local","id":"local"}""")
+                .putString("flutter.last_session_id", "main").commit())
+            val fixture = RestoreHost()
+            withChatHost(1, restore = fixture) { port ->
+                if (retryList) listStatus.set(503)
+                signIn(port)
+                val identity = take(fixture.identities)
+                assertEquals("deviceHub/list", identity.getString("method"))
+                assertEquals(0, identity.getJSONObject("payload").getJSONObject("args").length())
+                val publish = workspacePublisher()
+                // No archive information has arrived yet, even if session/list already succeeded.
+                node(if (retryList) "directory-retry" else "directory-refresh").assertExists()
+                assertEquals(0, follows.get())
+                assertEquals(0, events.get())
+                publish(restoreBaseline())
+                if (retryList) {
+                    // Wait until the baseline and saved filter are both visible before retrying the list.
+                    node("open-session-list").performClick()
+                    awaitFilter("Beta")
+                    assertEquals(0, follows.get())
+                    if (changeFilterBeforeRetry) {
+                        node("home-workspace").performClick()
+                        node("home-workspace-a").performClick()
+                        awaitFilter("Alpha")
+                    }
+                    compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                    compose.waitUntil(10_000) { gone("home-sidebar") }
+                    listStatus.set(200)
+                    node("directory-retry").performClick()
+                    node("directory-refresh").assertExists()
+                }
+                exercise(prefs)
+                val address = take(fixture.addresses)
+                assertEquals("session", address.getString("kind"))
+                assertEquals("main", address.getString("sessionId"))
+                assertTrue(fixture.addresses.isEmpty())
+                assertEquals(if (retryList) 2 else 1, listRequests.get())
+                assertWorkspaceChatUnchanged()
+                awaitSelection(prefs, "main")
+            }
+            // A deliberate disconnect clears selection. Wait for that final write before cleanup.
+            awaitSelection(prefs, null)
+        } finally {
+            val restore = prefs.edit()
+            for (key in keys) {
+                when (val old = previous[key]) {
+                    is Boolean -> restore.putBoolean(key, old)
+                    is String -> restore.putString(key, old)
+                    else -> restore.remove(key)
+                }
+            }
+            check(restore.commit())
+        }
+    }
+
+    @Test fun matchingHostReopensOnlyTheLiveMainChatAndRestoresTheDrawerView() = withSavedView { prefs ->
+        node("chat-auto-approve").assertIsOff()
+        node("composer-field").assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
+        node("chat-nav-drawer").performClick()
+        awaitFilter("Alpha")
+        node("home-session-main").assertIsSelected()
+        node("home-workspace").performClick()
+        node("home-workspace-section-1").assert(hasText("Focus"))
+        node("home-workspace-b").performClick()
+        awaitFilter("Beta")
+        compose.onNodeWithTag("home-session-main").assertDoesNotExist()
+        compose.waitUntil(10_000) {
+            JSONObject(checkNotNull(prefs.getString(workspaceKey, null))).optString("selected") == "b"
+        }
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.waitUntil(10_000) { gone("home-sidebar") }
+        node("chat-tools").performClick()
+        enabledNode("open-workspaces").performClick()
+        workspaceRpc("workspace-browse", "directoryPicker/list", JSONObject().put("path", "/home")
+            .put("home", "/home").put("entries", JSONArray()))
+        node("folder-recent-0").assert(hasText("/recent/project"))
+        node("folder-cancel").performClick()
+        node("workspace-close").performClick()
+        compose.waitUntil(10_000) { gone("workspace-manager") }
+    }
+
+    @Test fun directoryRetryRestoresTheMainChatEvenWhenTheSavedFilterExcludesIt() = withSavedView(retryList = true) {
+        node("chat-auto-approve").assertIsOff()
+    }
+
+    private fun chooseMainAfterRejectedRestore() {
+        node("open-session-list").performClick()
+        // This label depends on matching fixtureA preferences and a received workspace baseline.
+        awaitFilter("Alpha")
+        assertEquals(0, follows.get())
+        assertEquals(0, events.get())
+        compose.onNodeWithTag("home-session-archived").assertDoesNotExist()
+        compose.onNodeWithTag("home-session-child").assertDoesNotExist()
+        node("home-session-main").assertIsNotSelected().performClick()
+        node("chat-auto-approve").assertIsOff()
+    }
+
+    @Test fun foreignHostCannotRestoreTheSameSessionId() =
+        withSavedView(host = "local:engine-fixtureB") { chooseMainAfterRejectedRestore() }
+
+    @Test fun anExplicitFilterChangeWinsOverAPendingSelectionOnRetry() =
+        withSavedView(retryList = true, changeFilterBeforeRetry = true) { chooseMainAfterRejectedRestore() }
+
+    @Test fun archivedSessionCannotBeRestored() =
+        withSavedView(saved = "archived") { chooseMainAfterRejectedRestore() }
+
+    @Test fun childCannotBeRestoredAsTheMainSession() =
+        withSavedView(saved = "child") { chooseMainAfterRejectedRestore() }
+
+    @Test fun anUnboundLegacyIdCannotRestoreOnAManuallyAuthenticatedEngine() =
+        withSavedView(saved = null) { chooseMainAfterRejectedRestore() }
 
     @Test fun invalidWorkspaceReplacementDismissesAnOpenSessionEditorAndOffersReadOnlyRetry() = withMainChat(1) {
         val publish = workspacePublisher()
