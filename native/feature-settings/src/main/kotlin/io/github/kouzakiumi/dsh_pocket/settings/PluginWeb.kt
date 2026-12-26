@@ -36,6 +36,9 @@ import kotlinx.serialization.json.jsonObject
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.WebSocketListener
 
 /** Implemented by the host's existing IslandWebViews. A preview without this binding has no web entry. */
 interface PluginWebViews {
@@ -83,6 +86,19 @@ class PluginWebHost(
     /** Scoped to this login and cleared when the details tab leaves composition. */
     internal var visiblePanes: VisibleConversationPlugins? = null
     internal var selectedPane: String? = null
+    private val channels = mutableMapOf<Pair<Boolean, String>, PluginStream>()
+
+    internal fun stream(local: Boolean, locale: String) = channels.getOrPut(local to locale) {
+        PluginStream(locale) { listener, current ->
+            var socket: okhttp3.WebSocket? = null
+            try {
+                withContext(Dispatchers.IO) { Reader(local, current).connect(listener).also { socket = it } }
+            } catch (cancel: CancellationException) {
+                socket?.cancel()
+                throw cancel
+            }
+        }
+    }
 
     internal fun sameHost(url: String): Boolean = url.startsWith(root)
 
@@ -93,14 +109,38 @@ class PluginWebHost(
             .callTimeout(10, TimeUnit.SECONDS).build()
         val inventory: JsonObject?
 
-        private fun read(path: String, signed: Boolean, query: Map<String, String> = emptyMap()) = http.newCall(
+        private fun request(path: String, signed: Boolean, query: Map<String, String> = emptyMap()) =
             Request.Builder().url((root + path).toHttpUrl().newBuilder().apply {
                 query.forEach { (key, value) -> addQueryParameter(key, value) }
             }.build()).apply {
                 remotePort?.let { header("Host", "127.0.0.1:$it") }
                 if (signed) header("Cookie", cookie)
-            }.build(),
-        ).also { check(current()) }.execute()
+            }
+
+        private fun read(path: String, signed: Boolean, query: Map<String, String> = emptyMap()) =
+            http.newCall(request(path, signed, query).build()).also { check(current()) }.execute()
+
+        fun connect(listener: WebSocketListener): okhttp3.WebSocket {
+            val request = request("dsh-go/v1/stream", true).build()
+            check(current())
+            return http.newWebSocket(request, listener)
+        }
+
+        fun invoke(body: JsonObject): JsonObject {
+            val payload = body.toString().toRequestBody("application/json".toMediaType())
+            val request = request("dsh-go/v1/invoke", true).post(payload).build()
+            // Repeating a POST could execute the same command twice.
+            val client = http.newBuilder().retryOnConnectionFailure(false).callTimeout(8, TimeUnit.SECONDS).build()
+            check(current())
+            return client.newCall(request).execute().use {
+                check(current() && it.code == 200)
+                val source = checkNotNull(it.body).source()
+                check(!source.request(96L * 1024 + 1))
+                val text = source.readUtf8()
+                check(current())
+                if (text.isBlank() || text == "null") JsonObject(emptyMap()) else Json.parseToJsonElement(text).jsonObject
+            }
+        }
 
         fun document(path: String, query: Map<String, String> = emptyMap(), optional: Boolean = false): JsonObject? =
             read(path, true, query).use {
@@ -149,6 +189,22 @@ class PluginWebHost(
         panel.lines(checkNotNull(Reader(local, current).document(path, query)))
     }
 
+    internal suspend fun pluginView(
+        scope: PaneScope, panel: ConversationPanelEntry, current: () -> Boolean,
+    ): PluginDocument = withContext(Dispatchers.IO) {
+        val path = panel.bridgePath()
+        val query = panelQuery(scope.locale, scope.session.takeIf { panel.sessionScoped }, scope.version)
+        val response = checkNotNull(Reader(scope.local, current).document(path, query))
+        panel.document(response)
+    }
+
+    internal suspend fun pluginInvoke(
+        local: Boolean, call: PluginInvocation, current: () -> Boolean,
+    ): JsonObject = withContext(Dispatchers.IO) {
+        val body = call.body()
+        Reader(local, current).invoke(body).also { check(current()) }
+    }
+
     internal suspend fun prepare(context: Context, local: Boolean, current: () -> Boolean): PluginPage =
         withContext(Dispatchers.IO) {
             val html = Reader(local, current).html()
@@ -158,7 +214,7 @@ class PluginWebHost(
     @SuppressLint("SetJavaScriptEnabled")
     internal fun open(
         view: WebView, platform: PluginWebViews, cookies: CookieManager, name: String?, page: PluginPage,
-        session: String?, cordis: Boolean, current: () -> Boolean, fail: () -> Unit,
+        session: String?, cordis: Boolean, sidebar: Boolean, current: () -> Boolean, fail: () -> Unit,
     ) {
         check(current() && (name == null || validPluginName(name)))
         val target = session?.takeIf { name == null && it.isNotBlank() }
@@ -205,6 +261,7 @@ class PluginWebHost(
                 val open = when {
                     name != null -> "window.__dshAppOpen({pluginItem:[${JsonPrimitive(name)}]});"
                     target != null && !opened -> webSessionTarget(target, cordis)
+                    sidebar && !opened -> "window.__dshAppOpen && window.__dshAppOpen({sidebar:true});"
                     else -> ""
                 }
                 opened = true
@@ -238,7 +295,7 @@ internal fun PluginWeb(
 @Composable
 fun SessionWeb(
     host: PluginWebHost?, session: String?, local: Boolean, relay: Boolean, strings: L10n,
-    current: () -> Boolean, onClose: () -> Unit, cordis: Boolean = false,
+    current: () -> Boolean, onClose: () -> Unit, cordis: Boolean = false, sidebar: Boolean = false,
 ) {
     val platform = PluginWebHost.views
     if (host == null || platform == null) {
@@ -248,13 +305,13 @@ fun SessionWeb(
         }
         return
     }
-    AuthenticatedWeb(host, platform, null, session, local, strings, current, onClose, cordis)
+    AuthenticatedWeb(host, platform, null, session, local, strings, current, onClose, cordis, sidebar)
 }
 
 @Composable
 private fun AuthenticatedWeb(
     host: PluginWebHost, views: PluginWebViews, name: String?, session: String?, local: Boolean, strings: L10n,
-    current: () -> Boolean, onClose: () -> Unit, cordis: Boolean = false,
+    current: () -> Boolean, onClose: () -> Unit, cordis: Boolean = false, sidebar: Boolean = false,
 ) {
     BackHandler(onBack = onClose)
     val context = LocalContext.current
@@ -266,7 +323,7 @@ private fun AuthenticatedWeb(
             TextButton(onClick = onClose) { Text(strings.commonBack) }
             Text(name ?: strings.commonWeb, maxLines = 1)
         }
-        key(host, name, session, cordis, retry) {
+        key(host, name, session, cordis, sidebar, retry) {
             var failed by remember { mutableStateOf(false) }
             var ready by remember { mutableStateOf<WebView?>(null) }
             var pending by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
@@ -310,7 +367,7 @@ private fun AuthenticatedWeb(
                             return true
                         }
                     }
-                    host.open(view, views, isolated, name, page, session, cordis, { live.get() && current() }) { failed = true }
+                    host.open(view, views, isolated, name, page, session, cordis, sidebar, { live.get() && current() }) { failed = true }
                     awaitCancellation()
                 } catch (cancel: CancellationException) {
                     throw cancel

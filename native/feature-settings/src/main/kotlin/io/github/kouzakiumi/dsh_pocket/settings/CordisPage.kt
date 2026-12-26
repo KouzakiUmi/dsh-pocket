@@ -26,7 +26,7 @@ private class CordisVisit(val id: CordisId)
 @Composable
 fun CordisPage(
     carrier: DshCarrier, sessionId: String?, strings: L10n, onBack: () -> Unit, current: () -> Boolean,
-    host: PluginWebHost?, local: Boolean, relay: Boolean,
+    host: PluginWebHost?, local: Boolean, relay: Boolean, refreshKey: Long = 0L,
 ) {
     key(PresetOwnerKey(carrier), sessionId, host, local, relay) {
         val owner by rememberUpdatedState(current)
@@ -45,10 +45,13 @@ fun CordisPage(
         var web by remember { mutableStateOf<CordisVisit?>(null) }
         var busy by remember { mutableStateOf<CordisAction?>(null) }
         var notice by remember { mutableStateOf<String?>(null) }
+        val revision by rememberUpdatedState(refreshKey)
+        var readRevision by remember { mutableLongStateOf(refreshKey) }
 
         fun refresh() {
             if (!source.live() || loading || busy != null || !client.supported || web != null) return
             loading = true
+            readRevision = revision
             scope.launch {
                 try {
                     val inventory = client.inventory()
@@ -70,6 +73,10 @@ fun CordisPage(
         LifecycleStartEffect(source) {
             refresh()
             onStopOrDispose { }
+        }
+        // A change arriving during an inventory read needs one more read once it finishes.
+        LaunchedEffect(refreshKey, busy, loading, web) {
+            if (readRevision != refreshKey) refresh()
         }
         val page = web
         if (page != null) {
