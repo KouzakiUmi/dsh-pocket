@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from xml.etree import ElementTree
 from zipfile import ZIP_STORED, ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -78,6 +79,31 @@ def verify_assets(apk):
     verify_record(apk, vendor + "agent-backends.mjs", record)
 
 
+def verify_launcher(xml):
+    # aapt2 badging omits launcher entries declared through an activity-alias.
+    manifest = ElementTree.fromstring(xml)
+    android = "{http://schemas.android.com/apk/res/android}"
+    app = manifest.find("application")
+    if app is None or app.get(android + "name") != PACKAGE + ".PocketApplication":
+        raise ValueError("Missing native application")
+    main = PACKAGE + ".MainActivity"
+    if not any(a.get(android + "name") == main and a.get(android + "exported") == "true"
+               for a in app.findall("activity")):
+        raise ValueError("Missing native activity")
+    enabled = []
+    for component in app:
+        if component.tag not in ("activity", "activity-alias") or component.get(android + "enabled") == "false":
+            continue
+        for intent in component.findall("intent-filter"):
+            if (any(action.get(android + "name") == "android.intent.action.MAIN" for action in intent.findall("action"))
+                    and any(category.get(android + "name") == "android.intent.category.LAUNCHER"
+                            for category in intent.findall("category"))):
+                enabled.append((component.get(android + "name"), component.get(android + "targetActivity"),
+                                component.get(android + "exported")))
+    if enabled != [(PACKAGE + ".LauncherMist", main, "true")]:
+        raise ValueError(f"Unexpected launcher aliases: {enabled}")
+
+
 def verify_manifest(badging, release_number=None):
     version, number = re.search(r"^version: ([0-9.]+)\+(\d+)$",
                                 (ROOT / "app/pubspec.yaml").read_text(), re.M).groups()
@@ -95,14 +121,9 @@ def verify_manifest(badging, release_number=None):
         if not 1 < release_number <= 2_100_000_000:
             raise ValueError("Invalid release build number")
         package, number = PACKAGE, release_number
-    expected = {
-        "package": f"name='{package}' versionCode='{number}' versionName='{version}'",
-        "launchable-activity": f"name='{PACKAGE}.LauncherMist'",
-    }
-    for key, prefix in expected.items():
-        actual = field(key)
-        if not (actual + " ").startswith(prefix + " "):
-            raise ValueError(f"Unexpected {key}: {actual}")
+    expected = f"name='{package}' versionCode='{number}' versionName='{version}'"
+    if not (field("package") + " ").startswith(expected + " "):
+        raise ValueError("Unexpected package name or version")
     for names, value in ((("minSdkVersion", "sdkVersion"), "26"), (("targetSdkVersion",), "28"),
                          (("native-code",), ABI)):
         actual = field(*names)
@@ -121,4 +142,6 @@ if __name__ == "__main__":
         verify_assets(archive)
     verify_manifest(subprocess.check_output([args.aapt2, "dump", "badging", args.apk], encoding="utf-8"),
                     args.release_number)
+    analyzer = args.aapt2.absolute().parents[2] / "cmdline-tools/latest/bin/apkanalyzer"
+    verify_launcher(subprocess.check_output([analyzer, "manifest", "print", args.apk]))
     print("Verified native launcher, service classes, guest archives, JNI libraries and absence of Flutter/Dart")

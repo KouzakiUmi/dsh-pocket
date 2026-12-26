@@ -97,7 +97,8 @@ class NativeChatDeviceTest {
     }
 
     private fun selectMain() {
-        node("open-session-list").performClick()
+        // The keyboard may still be closing and moving the viewport after sign-in.
+        node("open-session-list").performSemanticsAction(SemanticsActions.OnClick)
         node("home-session-main").assertExists()
         compose.onNodeWithTag("home-session-child").assertDoesNotExist()
         node("home-session-main").performClick()

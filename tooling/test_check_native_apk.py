@@ -4,7 +4,7 @@ import re
 import unittest
 import zipfile
 
-from check_native_apk import APP, NATIVE, PACKAGE, REQUIRED_CLASSES, ROOT, verify_code, verify_manifest, verify_record
+from check_native_apk import APP, NATIVE, PACKAGE, REQUIRED_CLASSES, ROOT, verify_code, verify_launcher, verify_manifest, verify_record
 from test_check_apk_jni import dex_fixture
 
 
@@ -14,8 +14,13 @@ class NativeApkTest(unittest.TestCase):
                                   (ROOT / "app/pubspec.yaml").read_text(), re.M).groups()
         badge = (f"package: name='{PACKAGE}.nativecheck' versionCode='{code}' versionName='{version}' "
                  "platformBuildVersionName='16'\nminSdkVersion:'26'\ntargetSdkVersion:'28'\n"
-                 f"launchable-activity: name='{PACKAGE}.LauncherMist' label='Pocket'\n"
                  "native-code: 'arm64-v8a'\n")
+        xml = (ROOT / "app/android/app/src/main/AndroidManifest.xml").read_text().replace(
+            'android:name=".', f'android:name="{PACKAGE}.'
+        ).replace('android:targetActivity=".', f'android:targetActivity="{PACKAGE}.')
+        verify_launcher(xml)
+        with self.assertRaises(ValueError):
+            verify_launcher(xml.replace(f'targetActivity="{PACKAGE}.MainActivity"', 'targetActivity="Other"'))
         verify_manifest(badge)
         production = badge.replace(".nativecheck", "").replace(f"versionCode='{code}'", "versionCode='12261814'")
         verify_manifest(production, release_number=12261814)
@@ -25,7 +30,7 @@ class NativeApkTest(unittest.TestCase):
         for changed in (
             badge.replace("minSdkVersion:'26'", ""), badge.replace("'26'", "'27'"),
             badge.replace("'28'", "'36'"), badge + "sdkVersion:'25'\n",
-            badge.replace(".nativecheck", ""), badge.replace("LauncherMist", "Legacy"),
+            badge.replace(".nativecheck", ""),
             badge.replace("'arm64-v8a'", "'arm64-v8a' 'x86_64'"),
         ):
             with self.subTest(changed=changed), self.assertRaises(ValueError):

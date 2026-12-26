@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.settings.AgentAvailability
 import kotlinx.coroutines.Dispatchers
@@ -944,6 +945,7 @@ private fun SessionEditor(
 
 @Composable
 private fun LocalSignIn(model: ChatHostModel, strings: L10n, onRemote: () -> Unit) {
+    val focus = LocalFocusManager.current
     // Deliberately not saveable. Neither Intent extras nor saved state may supply credentials.
     var port by remember { mutableStateOf("") }
     var token by remember { mutableStateOf("") }
@@ -960,7 +962,11 @@ private fun LocalSignIn(model: ChatHostModel, strings: L10n, onRemote: () -> Uni
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), singleLine = true)
         if (model.loginFailed) Text(strings.remoteErrSignIn, Modifier.testTag("login-error"),
             color = MaterialTheme.colorScheme.error)
-        Button(onClick = { model.connect(number, token); token = "" },
+        Button(onClick = {
+            focus.clearFocus()
+            model.connect(number, token)
+            token = ""
+        },
             enabled = !model.connecting && number in 1..65535 && token.isNotBlank(),
             modifier = Modifier.testTag("engine-login")) {
             Text(if (model.connecting) strings.chatConnecting else strings.commonSignIn)
