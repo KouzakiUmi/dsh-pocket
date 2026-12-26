@@ -94,6 +94,7 @@ data class ChatScreenCallbacks(
     val onQuestionEdit: (PendingHostRequest) -> Unit = {},
     val onHoldQuestion: (suspend (PendingHostRequest) -> Boolean)? = null,
     val onWatchQuestionTimeout: ((PendingHostRequest, QuestionTimeoutListener) -> Closeable?)? = null,
+    val onClaimQuestionWait: ((PendingHostRequest, QuestionTimeoutListener) -> Closeable?)? = null,
     val onAnswerContinued: (ContinuedQuestion, List<QuestionAnswer>) -> Unit = { _, _ -> },
     val onDraftChanged: (String) -> Unit = {},
     val onStop: () -> Unit = {},
@@ -369,6 +370,7 @@ fun ChatScreen(
                             key(request) {
                                 val holdAction = currentCallbacks.onHoldQuestion
                                 val watchAction = currentCallbacks.onWatchQuestionTimeout
+                                val claimWaitAction = currentCallbacks.onClaimQuestionWait
                                 ChatRequestCard(
                                     request = request,
                                     strings = strings,
@@ -378,6 +380,7 @@ fun ChatScreen(
                                     draftStore = draftStore,
                                     onHold = if (holdAction != null) ({ holdAction(request) }) else null,
                                     watchTimeout = if (watchAction != null) ({ listener -> watchAction(request, listener) }) else null,
+                                    claimWait = if (claimWaitAction != null) ({ listener -> claimWaitAction(request, listener) }) else null,
                                 )
                             }
                         }

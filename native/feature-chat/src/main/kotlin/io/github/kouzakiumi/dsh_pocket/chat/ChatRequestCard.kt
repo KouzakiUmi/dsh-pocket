@@ -109,6 +109,7 @@ fun ChatRequestCard(
     draftStore: QuestionDraftStore? = null,
     onHold: (suspend () -> Boolean)? = null,
     watchTimeout: ((QuestionTimeoutListener) -> Closeable?)? = null,
+    claimWait: ((QuestionTimeoutListener) -> Closeable?)? = null,
 ) {
     val currentOnRespond by rememberUpdatedState(onRespond)
     key(request) {
@@ -132,6 +133,7 @@ fun ChatRequestCard(
                 draftStore = draftStore,
                 onHold = onHold,
                 watchTimeout = watchTimeout,
+                claimWait = claimWait,
             )
             else -> Unit
         }
@@ -282,20 +284,28 @@ private fun QuestionRequestCardBody(
     draftStore: QuestionDraftStore?,
     onHold: (suspend () -> Boolean)?,
     watchTimeout: ((QuestionTimeoutListener) -> Closeable?)?,
+    claimWait: ((QuestionTimeoutListener) -> Closeable?)?,
 ) {
     val style = DshThemeTokens.style
     val scheme = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
+    val waitCallId = QuestionWaitLogic.claimableCallId(request)
+    val isTimedWait = waitCallId != null
+    val isWaitOrTimed = request.timed || !request.raw.isNull("wait")
+    val hasClaimWait = claimWait != null
     var drafts by remember(identityKey, draftStore) {
         mutableStateOf(draftStore?.initial(identityKey, request) ?: ChatRequestLogic.initialDrafts(request))
     }
     var deadlineState by remember(identityKey) { mutableStateOf(QuestionDeadlineState()) }
+    var waitState by remember(identityKey, waitCallId) { mutableStateOf(QuestionWaitState()) }
     var nowMs by remember(identityKey) { mutableStateOf(System.nanoTime() / 1_000_000L) }
     val currentOnHold by rememberUpdatedState(onHold)
     val currentWatch by rememberUpdatedState(watchTimeout)
+    val currentClaimWait by rememberUpdatedState(claimWait)
     val complete = ChatRequestLogic.isComplete(request, drafts)
 
-    LaunchedEffect(identityKey, request.timeoutId) {
+    LaunchedEffect(identityKey, request.timeoutId, isWaitOrTimed) {
+        if (isWaitOrTimed) return@LaunchedEffect
         val watch = currentWatch ?: return@LaunchedEffect
         if (request.timeoutId == null) return@LaunchedEffect
         val handle = try {
@@ -330,8 +340,66 @@ private fun QuestionRequestCardBody(
         }
     }
 
-    LaunchedEffect(deadlineState.remainingMs != null, deadlineState.held, identityKey) {
-        if (deadlineState.remainingMs != null && !deadlineState.held) {
+    LaunchedEffect(identityKey, waitCallId, hasClaimWait) {
+        val claim = currentClaimWait
+        if (waitCallId == null || claim == null) {
+            waitState = QuestionWaitState()
+            return@LaunchedEffect
+        }
+        val stateLock = Any()
+        var active = true
+        val handle = try {
+            claim(object : QuestionTimeoutListener {
+                override fun onRemaining(remainingMs: Long) {
+                    synchronized(stateLock) {
+                        if (!active) return
+                        waitState = QuestionWaitLogic.apply(
+                            waitState, QuestionTimeoutEvent.Remaining(remainingMs), System.nanoTime() / 1_000_000L,
+                        )
+                    }
+                }
+
+                override fun onHeld() {
+                    synchronized(stateLock) {
+                        if (!active) return
+                        waitState = QuestionWaitLogic.apply(waitState, QuestionTimeoutEvent.Held, 0L)
+                    }
+                }
+
+                override fun onEnd() {
+                    synchronized(stateLock) {
+                        if (!active) return
+                        waitState = QuestionWaitLogic.apply(waitState, QuestionTimeoutEvent.Ended, 0L)
+                    }
+                }
+
+                override fun onError() {
+                    synchronized(stateLock) {
+                        if (!active) return
+                        waitState = QuestionWaitLogic.apply(waitState, QuestionTimeoutEvent.Failed, 0L)
+                    }
+                }
+            })
+        } catch (cancelled: CancellationException) {
+            active = false
+            throw cancelled
+        } catch (_: Exception) {
+            active = false
+            null
+        }
+        try {
+            awaitCancellation()
+        } finally {
+            synchronized(stateLock) { active = false }
+            runCatching { handle?.close() }
+        }
+    }
+
+    val deadlineTicking = !isWaitOrTimed && deadlineState.remainingMs != null && !deadlineState.held
+    val waitTicking = isTimedWait && hasClaimWait && waitState.remainingMs != null && !waitState.closed
+    LaunchedEffect(deadlineTicking, waitTicking, identityKey) {
+        if (deadlineTicking || waitTicking) {
+            nowMs = System.nanoTime() / 1_000_000L
             while (true) {
                 delay(1_000L)
                 nowMs = System.nanoTime() / 1_000_000L
@@ -340,6 +408,7 @@ private fun QuestionRequestCardBody(
     }
 
     fun launchHold() {
+        if (isWaitOrTimed) return
         val hold = currentOnHold ?: return
         val started = QuestionDeadlineLogic.beginHold(deadlineState) ?: return
         deadlineState = started
@@ -390,7 +459,8 @@ private fun QuestionRequestCardBody(
                     color = scheme.onSurface,
                     modifier = Modifier.weight(1f),
                 )
-                val left = deadlineState.remainingAt(nowMs)
+                val left = if (isWaitOrTimed) null else deadlineState.remainingAt(nowMs)
+                val waitLeft = if (isTimedWait && hasClaimWait) waitState.remainingAt(nowMs) else null
                 if (left != null && left > 0L) {
                     TextButton(
                         onClick = { launchHold() },
@@ -403,6 +473,14 @@ private fun QuestionRequestCardBody(
                             modifier = Modifier.testTag("chat_request_question_countdown"),
                         )
                     }
+                } else if (waitLeft != null) {
+                    Text(
+                        text = strings.viewTimerAlarmSeconds((waitLeft + 999L) / 1000L),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        modifier = Modifier.testTag("chat_request_question_wait_countdown"),
+                    )
                 }
             }
 
@@ -417,7 +495,7 @@ private fun QuestionRequestCardBody(
                     enabled = enabled,
                     strings = strings,
                     onUpdate = { next ->
-                        if (enabled && next != draft) {
+                        if (enabled && next != draft && !isWaitOrTimed) {
                             if (onHold != null) launchHold() else onEdit()
                         }
                         val updated = drafts.toMutableList().also { list ->

@@ -250,3 +250,36 @@ object QuestionDeadlineLogic {
         if (confirmed) state.copy(remainingMs = null, held = true, holding = false)
         else state.copy(holding = false)
 }
+
+/** Pure wait countdown state of one foreground timed question (`userQuestions/attachWait`). */
+data class QuestionWaitState(
+    val remainingMs: Long? = null,
+    val anchoredAtMs: Long = 0L,
+    val closed: Boolean = false,
+) {
+    /** Remaining ms on the device clock at [nowMs], or null before first frame or after end/error. */
+    fun remainingAt(nowMs: Long): Long? =
+        if (closed || remainingMs == null) null
+        else (remainingMs - (nowMs - anchoredAtMs).coerceAtLeast(0L)).coerceAtLeast(0L)
+}
+
+object QuestionWaitLogic {
+    /** Non-blank `waitCallId` when the request is a foreground timed wait eligible for `attachWait`. */
+    fun claimableCallId(request: UserQuestionRequest): String? =
+        if (request.timed) request.waitCallId?.takeIf { it.isNotBlank() } else null
+
+    /**
+     * Applies one stream observation to a timed wait countdown.
+     * Unlike blocking deadlines, timed waits cannot be held and both normal end and failure
+     * remove the countdown without ever rejecting the request locally.
+     */
+    fun apply(state: QuestionWaitState, event: QuestionTimeoutEvent, nowMs: Long): QuestionWaitState =
+        when (event) {
+            is QuestionTimeoutEvent.Remaining ->
+                if (state.closed) state else state.copy(remainingMs = event.ms.coerceAtLeast(0L), anchoredAtMs = nowMs)
+            // Timed waits have no hold/pause action; ignore unexpected hold frames.
+            QuestionTimeoutEvent.Held -> state
+            QuestionTimeoutEvent.Ended,
+            QuestionTimeoutEvent.Failed -> QuestionWaitState(closed = true)
+        }
+}
