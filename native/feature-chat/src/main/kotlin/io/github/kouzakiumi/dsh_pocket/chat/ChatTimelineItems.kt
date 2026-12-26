@@ -9,12 +9,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -30,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -41,6 +47,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
@@ -58,6 +65,8 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
 internal fun ChatTimelineItem(
     item: ChatItem,
     itemKey: String,
+    timeline: ChatTimelineState,
+    showActions: Boolean,
     labels: ChatTimelineLabels,
     onFork: ((AssistantChatItem) -> Unit)?,
     onEdit: ((UserChatItem) -> Unit)?,
@@ -77,6 +86,7 @@ internal fun ChatTimelineItem(
 ) {
     Box(
         Modifier
+            .widthIn(max = DshSpace.readingWidth)
             .fillMaxWidth()
             .padding(vertical = 4.dp)
             .testTag("$TIMELINE_ITEM_TAG-$itemKey"),
@@ -84,6 +94,7 @@ internal fun ChatTimelineItem(
         when (item) {
             is UserChatItem -> UserMessage(
                 item = item,
+                timeline = timeline,
                 itemKey = itemKey,
                 labels = labels,
                 onEdit = onEdit,
@@ -94,6 +105,8 @@ internal fun ChatTimelineItem(
             )
             is AssistantChatItem -> AssistantMessage(
                 item = item,
+                timeline = timeline,
+                showActions = showActions,
                 itemKey = itemKey,
                 labels = labels,
                 onFork = onFork,
@@ -107,6 +120,7 @@ internal fun ChatTimelineItem(
             )
             is ToolChatItem -> ToolMessage(
                 item = item,
+                timeline = timeline,
                 itemKey = itemKey,
                 labels = labels,
                 onTool = onTool,
@@ -127,6 +141,7 @@ internal fun ChatTimelineItem(
 @Composable
 private fun UserMessage(
     item: UserChatItem,
+    timeline: ChatTimelineState,
     itemKey: String,
     labels: ChatTimelineLabels,
     onEdit: ((UserChatItem) -> Unit)?,
@@ -135,57 +150,74 @@ private fun UserMessage(
     onFileAttachment: ((FileAttachment) -> Unit)?,
     loadImage: (suspend (ImageAttachment) -> ByteArray)?,
 ) {
-    val colors = MaterialTheme.colorScheme
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = DshThemeTokens.style.bubbleShape(),
-        color = colors.primaryContainer,
-        contentColor = colors.onPrimaryContainer,
-        border = DshThemeTokens.style.userBubbleBorder?.let { androidx.compose.foundation.BorderStroke(1.dp, it) },
-    ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (item.text.isNotEmpty()) {
-                BoundedMessage(item.text, labels) {
-                    SelectionContainer {
-                        Text(
-                            text = item.text,
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                    }
-                }
-            }
+    val style = DshThemeTokens.style
+    val body = remember(item.text) { chatBubbleText(item.text) }
+    var menu by remember(item.text) { mutableStateOf(false) }
+    val edit = onEdit?.let { edit -> { edit(item) } }
+    val tag = "$TIMELINE_ITEM_TAG-$itemKey"
+    if (menu) MessageMenu(
+        itemKey, item.text, labels, onQuote, wholeQuote = body.body,
+        onEdit = edit, onClose = { menu = false },
+    )
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+        Column(
+            Modifier.fillMaxWidth(style.shapes.bubbleMaxWidth.toFloat()),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             ImageAttachments(item.images, labels.image, loadImage, onImageAttachment)
             item.files.forEach { file ->
-                FileAttachmentTile(
-                    file = file,
-                    label = labels.file,
-                    onClick = onFileAttachment?.let { callback -> { callback(file) } },
-                )
+                FileAttachmentTile(file, labels.file, onFileAttachment?.let { callback -> { callback(file) } })
             }
-            if (onEdit != null || onQuote != null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (onEdit != null) {
-                        TextButton(
-                            modifier = Modifier.testTag("$TIMELINE_ITEM_TAG-$itemKey-edit"),
-                            onClick = { onEdit(item) },
-                        ) { Text(labels.edit) }
-                    }
-                    if (onQuote != null) {
-                        TextButton(
-                            modifier = Modifier.testTag("$TIMELINE_ITEM_TAG-$itemKey-quote"),
-                            onClick = { onQuote(item.text) },
-                        ) { Text(labels.quote) }
+            if (item.text.isNotBlank() || (item.files.isEmpty() && item.images.isEmpty())) {
+                UserBubbleSurface(
+                    Modifier.testTag("$tag-bubble").messageGestures(
+                        labels, onTap = { timeline.toggleStamp(itemKey) }, onMenu = { menu = true }, onEdit = edit,
+                    ),
+                ) {
+                    BoundedMessage(item.text, labels, maskPreview = true) {
+                        body.quote?.let { quote ->
+                            val line = remember(quote) { chatQuotePreview(quote) }
+                            val ink = LocalContentColor.current
+                            Text(
+                                line,
+                                Modifier.testTag("$tag-passage").messageRule(ink.copy(alpha = 0.35f), 2.dp)
+                                    .padding(start = 8.dp),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = ink.copy(alpha = 0.85f), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (body.body.isNotEmpty()) {
+                            val masked = remember(body.body) { chatMaskedText(body.body) }
+                            var shown by remember(body.body) { mutableStateOf(false) }
+                            SelectionContainer {
+                                Text(
+                                    if (shown) body.body else masked,
+                                    Modifier.padding(top = if (body.quote == null) 0.dp else 6.dp),
+                                    style = style.readingTextStyle(MaterialTheme.typography.bodyLarge),
+                                )
+                            }
+                            if (masked != body.body) IconButton(onClick = { shown = !shown },
+                                modifier = Modifier.size(32.dp).testTag("$tag-visibility")) {
+                                Icon(if (shown) DshIcons.VisibilityOff else DshIcons.Visibility,
+                                    if (shown) labels.visualStrings?.activitySecretHide ?: labels.collapse
+                                    else labels.visualStrings?.activitySecretShow ?: labels.expand,
+                                    Modifier.size(18.dp))
+                            }
+                        }
                     }
                 }
             }
         }
+        if (timeline.stamp == itemKey && item.time > 0) MessageStamp(item.time)
     }
 }
 
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun AssistantMessage(
     item: AssistantChatItem,
+    timeline: ChatTimelineState,
+    showActions: Boolean,
     itemKey: String,
     labels: ChatTimelineLabels,
     replyActions: (@Composable (AssistantChatItem) -> Unit)?,
@@ -197,38 +229,29 @@ private fun AssistantMessage(
     onImageAttachment: ((ImageAttachment) -> Unit)?,
     loadImage: (suspend (ImageAttachment) -> ByteArray)?,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    var menu by remember(item.text, item.streaming) { mutableStateOf(false) }
+    val fork = onFork?.takeIf { item.settledReply && showActions }?.let { fork -> { fork(item) } }
+    val hasText = item.text.isNotBlank()
+    if (menu && hasText && !item.streaming) {
+        MessageMenu(itemKey, item.text, labels, onQuote, onFork = fork, onClose = { menu = false })
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (item.reasoning.isNotBlank()) {
-            ProcessCard(
-                key = "$itemKey-reasoning",
-                label = labels.thinking,
-                content = item.reasoning,
-                streaming = item.streaming,
-                labels = labels,
-                onLink = onLink,
-                onImage = onImage,
-            )
-        } else if (item.text.isBlank() && item.streaming) {
-            ProcessCard(
-                key = "$itemKey-thinking",
-                label = labels.thinking,
-                content = "",
-                streaming = true,
-                labels = labels,
-                onLink = onLink,
-                onImage = onImage,
-            )
+            ProcessCard(itemKey, item.reasoning, item.streaming, !hasText && item.streaming, labels,
+                timeline, onLink, onImage)
+        } else if (!hasText && item.streaming) {
+            Text(labels.visualStrings?.chatReplying ?: labels.streaming, style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (item.text.isNotBlank() || item.images.isNotEmpty()) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = DshThemeTokens.style.cardShape(),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                border = DshThemeTokens.style.assistantBorder?.let { androidx.compose.foundation.BorderStroke(1.dp, it) },
+        if (hasText) {
+            val modifier = Modifier.testTag("$TIMELINE_ITEM_TAG-$itemKey-reply")
+            AssistantSurface(
+                if (item.streaming) modifier else modifier.messageGestures(
+                    labels, onTap = { timeline.toggleStamp(itemKey) }, onMenu = { menu = true },
+                ),
             ) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (item.text.isNotBlank()) BoundedMessage(item.text, labels) {
+                Column {
+                    BoundedMessage(item.text, labels) {
                         ChatMarkdown(
                             labels = labels.markdown,
                             text = item.text,
@@ -241,86 +264,75 @@ private fun AssistantMessage(
                             onVisualDraft = onVisualDraft,
                         )
                     }
-                    ImageAttachments(item.images, labels.image, loadImage, onImageAttachment)
-                    if (onFork != null && item.seq != null || onQuote != null || replyActions != null) {
-                        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            if (onFork != null && item.seq != null) {
-                                TextButton(
-                                    modifier = Modifier.testTag("$TIMELINE_ITEM_TAG-$itemKey-fork"),
-                                    onClick = { onFork(item) },
-                                ) { Text(labels.fork) }
-                            }
-                            if (onQuote != null) {
-                                TextButton(
-                                    modifier = Modifier.testTag("$TIMELINE_ITEM_TAG-$itemKey-quote"),
-                                    onClick = { onQuote(item.text) },
-                                ) { Text(labels.quote) }
-                            }
-                            if (!item.streaming) replyActions?.invoke(item)
-                        }
-                    }
                 }
             }
+        }
+        ImageAttachments(item.images, labels.image, loadImage, onImageAttachment)
+        if (item.interrupted) labels.visualStrings?.let { strings ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(DshIcons.Warning, null, Modifier.size(16.dp), tint = DshThemeTokens.colors.warning)
+                Text(strings.chatInterrupted, style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (!item.streaming && timeline.stamp == itemKey) item.time?.takeIf { it > 0 }?.let { time ->
+            MessageStamp(time, item.model)
+        }
+        if (showActions) ReplyActions(itemKey, item.text, labels, fork, onMenu = { menu = true }) {
+            replyActions?.invoke(item)
         }
     }
 }
 
 @Composable
 private fun ProcessCard(
-    key: String,
-    label: String,
+    itemKey: String,
     content: String,
     streaming: Boolean,
+    active: Boolean,
     labels: ChatTimelineLabels,
+    timeline: ChatTimelineState,
     onLink: (String) -> Unit,
     onImage: (String) -> Unit,
 ) {
-    var expanded by rememberSaveable(key = key) { mutableStateOf(streaming) }
-    val colors = DshThemeTokens.colors
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = DshThemeTokens.style.cardShape(),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-    ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { expanded = !expanded },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.weight(1f),
-                )
-                if (streaming) {
-                    Text(
-                        text = labels.streaming,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.info,
-                    )
-                } else {
-                    Text(
-                        text = if (expanded) labels.collapse else labels.expand,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.info,
-                    )
-                }
+    // The saved reader uses a three-line live preview and folds when the turn settles.
+    var expanded by rememberSaveable(itemKey, streaming) { mutableStateOf(false) }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 36.dp)
+                .clickable {
+                    if (!expanded) timeline.holdExpansion()
+                    expanded = !expanded
+                }.testTag("$TIMELINE_ITEM_TAG-$itemKey-thinking"),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                if (active) labels.visualStrings?.chatThinkingActive ?: labels.thinking else labels.thinking,
+                style = MaterialTheme.typography.labelLarge, color = muted, maxLines = 1,
+            )
+            if (!active && !expanded) {
+                val preview = remember(content) { content.take(256).substringBefore('\n').replace("**", "").trim() }
+                Text(preview, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodySmall,
+                    color = DshThemeTokens.colors.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (content.isNotBlank() && (expanded || streaming)) {
-                BoundedMessage(content, labels) {
-                    ChatMarkdown(
-                        labels = labels.markdown,
-                        text = content,
-                        modifier = Modifier.fillMaxWidth(),
-                        onLink = onLink,
-                        onImage = onImage,
-                        secondary = true,
-                        useReadingFont = true,
-                    )
-                }
+            Icon(DshIcons.ChevronRight, if (expanded) labels.collapse else labels.expand,
+                Modifier.size(16.dp).rotate(if (expanded) -90f else 90f), tint = muted)
+        }
+        if (expanded) {
+            BoundedMessage(content, labels) {
+                ChatMarkdown(labels = labels.markdown, text = content, modifier = Modifier.fillMaxWidth(),
+                    onLink = onLink, onImage = onImage, secondary = true, useReadingFont = true)
+            }
+        } else if (active) {
+            val preview = remember(content) { chatThinkingTail(content) }
+            // Measure only the bounded tail. Place its last lines inside a clipped three-line window.
+            val style = MaterialTheme.typography.bodySmall
+            val height = with(androidx.compose.ui.platform.LocalDensity.current) { style.lineHeight.toDp() * 3 }
+            Box(Modifier.fillMaxWidth().heightIn(max = height).clip(androidx.compose.ui.graphics.RectangleShape)) {
+                Text(preview, Modifier.wrapContentHeight(align = Alignment.Bottom, unbounded = true),
+                    style = style, color = muted)
             }
         }
     }
@@ -329,6 +341,7 @@ private fun ProcessCard(
 @Composable
 private fun ToolMessage(
     item: ToolChatItem,
+    timeline: ChatTimelineState,
     itemKey: String,
     labels: ChatTimelineLabels,
     onTool: ((ToolChatItem) -> Unit)?,
@@ -364,6 +377,7 @@ private fun ToolMessage(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable {
+                        if (!expanded) timeline.holdExpansion()
                         expanded = !expanded
                         onTool?.invoke(item)
                     }

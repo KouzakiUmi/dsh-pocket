@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import androidx.compose.ui.unit.IntSize
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
@@ -13,6 +14,35 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatTimelineModelTest {
+    @Test fun upwardMovementRequiresTheSameRowsAndViewport() {
+        val position = TimelinePosition(first = 5, offset = 60, count = 40, viewport = IntSize(320, 580))
+        assertFalse(position.movedUpFrom(null))
+        assertFalse(position.movedUpFrom(position))
+        assertTrue(position.copy(first = 4).movedUpFrom(position))
+        assertTrue(position.copy(offset = 48).movedUpFrom(position))
+        assertFalse(position.copy(first = 4, count = 41).movedUpFrom(position))
+        assertFalse(position.copy(first = 4, viewport = IntSize(320, 760)).movedUpFrom(position))
+    }
+
+    @Test fun actionsFollowTheLastSettledReplyOfEachTurn() {
+        val step = AssistantChatItem("a", "starting", "", seq = 1, turn = 1)
+        val reply = AssistantChatItem("b", "answer", "", seq = 2, turn = 1)
+        val stream = AssistantChatItem("c", "draft", "", turn = 2, streaming = true)
+        val call = ToolChatItem("t", "read", "{}", ToolStatus.RUNNING)
+        val interrupted = UserChatItem(4, 0, "one more question", emptyList(), emptyList())
+        assertFalse(listOf(step, reply).endsReply(0))
+        assertTrue(listOf(step, reply, stream).endsReply(1))
+        assertFalse(listOf(step, reply, stream).endsReply(2))
+        assertFalse(listOf(step, call).endsReply(0))
+        assertTrue(listOf(step, interrupted, reply).endsReply(0))
+    }
+
+    @Test fun liveThinkingTailSkipsBlankLinesAndNeverStartsWithHalfAnEmoji() {
+        assertEquals("first\nlast", chatThinkingTail("**first**\n  \n\nlast  "))
+        val tail = chatThinkingTail("🧭" + "a".repeat(1_999))
+        assertEquals("a".repeat(1_999), tail)
+    }
+
     @Test fun userQuoteDoesNotRequotePreviousQuestionOrChangePlainText() {
         val bubble = chatBubbleText("  > old\r\n>\r\n> **question**\r\n\r\nmy answer")
         assertEquals("old\n\n**question**", bubble.quote)

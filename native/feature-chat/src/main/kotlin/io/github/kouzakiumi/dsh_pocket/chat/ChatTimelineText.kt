@@ -44,3 +44,10 @@ internal fun chatQuotePreview(text: String): String {
     val prefix = if (text.length > 4096) text.substring(0, if (text[4095].isHighSurrogate()) 4095 else 4096) else text
     return chatMaskedText(prefix).replace(quoteMark, "").replace(quoteEmphasis, "").replace(quoteWhitespace, " ").trim()
 }
+
+/** The live thinking ticker only lays out its last 2,000 UTF-16 units. */
+internal fun chatThinkingTail(text: String): String {
+    val start = (text.length - 2_000).coerceAtLeast(0)
+    val tail = text.substring(if (start > 0 && text[start].isLowSurrogate()) start + 1 else start)
+    return tail.replace("**", "").lineSequence().filterNot(String::isBlank).joinToString("\n").trim()
+}

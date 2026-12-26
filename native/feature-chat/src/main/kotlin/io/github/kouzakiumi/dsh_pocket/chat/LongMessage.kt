@@ -43,14 +43,20 @@ internal fun needsMessageReader(text: String): Boolean {
 
 /** Keep the timeline row small while preserving the original text for reading, edits and quotes. */
 @Composable
-internal fun BoundedMessage(text: String, labels: ChatTimelineLabels, render: @Composable () -> Unit) {
+internal fun BoundedMessage(
+    text: String,
+    labels: ChatTimelineLabels,
+    maskPreview: Boolean = false,
+    render: @Composable () -> Unit,
+) {
     if (!remember(text) { needsMessageReader(text) }) {
         render()
         return
     }
     val chunks = remember(text) { MessageChunks(text) }
     var open by remember { mutableStateOf(false) }
-    Text(chunks[0], maxLines = 12, overflow = TextOverflow.Ellipsis)
+    val preview = remember(chunks, maskPreview) { if (maskPreview) chatMaskedText(chunks[0]) else chunks[0] }
+    Text(preview, maxLines = 12, overflow = TextOverflow.Ellipsis)
     TextButton(onClick = { open = true }, modifier = Modifier.testTag("message-show-full")) {
         Text(labels.fullText)
     }

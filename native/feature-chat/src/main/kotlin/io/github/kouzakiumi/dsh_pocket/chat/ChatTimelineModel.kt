@@ -1,12 +1,42 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import androidx.compose.ui.unit.IntSize
 import io.github.kouzakiumi.dsh_pocket.core.protocol.validWorkspaceFilePath
+import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatFrame
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
+import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
 import org.json.JSONArray
 import org.json.JSONObject
+
+internal data class TimelinePosition(val first: Int, val offset: Int, val count: Int, val viewport: IntSize) {
+    fun movedUpFrom(previous: TimelinePosition?): Boolean =
+        previous != null && count == previous.count && viewport == previous.viewport &&
+            (first < previous.first || first == previous.first && offset < previous.offset)
+}
+
+/** The reply toolbar belongs to the last completed answer in a turn or before an interjection. */
+internal fun List<ChatItem>.endsReply(index: Int): Boolean {
+    val reply = get(index) as? AssistantChatItem ?: return false
+    if (reply.streaming || reply.screenLine || reply.text.isBlank()) return false
+    for (i in index + 1 until size) {
+        when (val next = get(i)) {
+            is UserChatItem -> return true
+            is AssistantChatItem -> {
+                if (next.turn != null && reply.turn != null && next.turn != reply.turn) return true
+                if (!next.screenLine && (next.streaming || next.text.isNotBlank())) return false
+            }
+            is ToolChatItem -> when (next.status) {
+                ToolStatus.STREAMING, ToolStatus.RUNNING, ToolStatus.AWAITING_APPROVAL -> return false
+                else -> Unit
+            }
+            else -> Unit
+        }
+    }
+    return true
+}
 
 /** [scrollOffset] is `LazyListState.firstVisibleItemScrollOffset`, not item.offset. */
 data class ChatTimelineAnchor(val key: String, val scrollOffset: Int)
