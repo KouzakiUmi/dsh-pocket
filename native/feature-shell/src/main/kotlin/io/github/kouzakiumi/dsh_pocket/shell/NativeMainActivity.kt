@@ -122,6 +122,7 @@ internal class ShellModel(app: Application, private val saved: SavedStateHandle)
 
     fun receive(source: Intent) {
         val app = getApplication<Application>()
+        sessionPublisher?.consumeBotTap(source)
         if (app is StandaloneChatHost) inbox.receive(app, source, viewModelScope)
     }
     val device = (app as? StandaloneChatHost)?.deviceSettings

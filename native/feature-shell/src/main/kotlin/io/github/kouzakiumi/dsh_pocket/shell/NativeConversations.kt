@@ -295,7 +295,7 @@ internal fun NativeConversations(
     // client's open editor must not be restored with a new host or a different service set.
     key(login) {
         val quick by quickPanel.state.collectAsStateWithLifecycle()
-        HostDestinations(strings, model, carrier, activityLifecycle, inbox, options, onVisualReplies,
+        HostDestinations(strings, model, carrier, activityLifecycle, publisher, inbox, options, onVisualReplies,
             onEngine, onSettings, onSettingsSearch, quick, onSetupPage)
     }
 }
@@ -303,6 +303,7 @@ internal fun NativeConversations(
 @Composable
 private fun HostDestinations(
     strings: L10n, model: ChatHostModel, carrier: DshCarrier, activityLifecycle: Lifecycle,
+    publisher: ShellNotificationPublisher,
     inbox: ShellInbox, options: ShellOptions, onVisualReplies: (Boolean) -> Unit,
     onEngine: () -> Unit, onSettings: () -> Unit, onSettingsSearch: () -> Unit, quick: QuickPanelState,
     onSetupPage: (ShellPage) -> Unit,
@@ -315,6 +316,10 @@ private fun HostDestinations(
         profile?.let { AgentAvailability(FlutterSharedPrefsStore(context), it.substringBefore(':'), it.substringAfter(':')) }
     }
     val nav = rememberNavController()
+    val botAlerts = rememberBotAlerts(carrier, model.loginIdentity, profile, !model.agentOnly && !model.safeMode,
+        strings, options.alerts, publisher, activityLifecycle, current = { model.owns(carrier) }) {
+        nav.navigate(BotsRoute) { launchSingleTop = true }
+    }
     var preview by remember(carrier) { mutableStateOf<ChatFilePreview?>(null) }
     val back: () -> Unit = { nav.popBackStack() }
     val active by nav.currentBackStackEntryAsState()
@@ -347,7 +352,8 @@ private fun HostDestinations(
                 preview = file
                 if (route == AgentRoutePage) model.setMemberChat(carrier, null)
                 routeLeaving = true
-                model.foreground(false, keepSession = false)
+                // Cordis consumes dynamic-package and request-run events from this same registration.
+                model.foreground(false, keepSession = route == CordisRoute)
                 nav.navigate(if (file == null) route else WorkspaceBrowserPage) { launchSingleTop = true }
             }
             val request = inbox.current?.takeIf { it.routed }
@@ -426,7 +432,8 @@ private fun HostDestinations(
             val web = remember(carrier) { model.pluginWeb(carrier) }
             PluginSettings(carrier, strings, back, current = { model.owns(carrier) },
                 local = model.managedLocal, web = web, safeMode = model.safeMode,
-                linked = entry.toRoute<PluginSettingsPage>().plugin)
+                linked = entry.toRoute<PluginSettingsPage>().plugin, preferenceHost = model.pluginPreferenceHost,
+                sessionId = model.selection?.id)
         }
         composable<MediaSettingsPage> { entry ->
             MediaSettings(carrier, strings, back, current = { model.owns(carrier) }, onPlugins = {
@@ -565,11 +572,13 @@ private fun HostDestinations(
             io.github.kouzakiumi.dsh_pocket.settings.CordisPage(
                 carrier, selected?.id, strings, onBack = { if (nav.currentBackStackEntry === entry) back() },
                 current = { model.selection === selected && model.owns(carrier) && nav.currentBackStackEntry === entry },
-                host = web, local = model.managedLocal, relay = model.relayHost)
+                host = web, local = model.managedLocal, relay = model.relayHost,
+                refreshKey = selected?.session?.state?.collectAsStateWithLifecycle()?.value?.cordisRevision ?: 0L)
         }
         composable<BotsRoute> { entry ->
             fun active() = model.owns(carrier) && nav.currentBackStackEntry === entry
             BotPage(carrier, strings, back, ::active, directory = model.chatDirectory,
+                hostKind = model.hostKind, alerts = botAlerts,
                 web = remember(entry) { model.pluginWeb(carrier) }, local = model.managedLocal, relay = model.relayHost) {
                 if (active()) nav.navigate(PluginSettingsPage("ds-bot"))
             }
@@ -1380,7 +1389,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     )
     var reading by remember(voice) { mutableStateOf<String?>(null) }
     val dictation = ChatComposerVoice(
-        ComposerVoiceState.valueOf(voice.phase.name), voice::start, voice::release, voice::stop, voice::cancel,
+        ComposerVoiceState.valueOf(voice.phase.name), voice::start, voice::release, voice::stop, voice::cancel, partial = voice.partial,
     )
     var picking by remember(chat) { mutableStateOf(false) }
     var chooseMedia by remember(chat, actions) { mutableStateOf(false) }

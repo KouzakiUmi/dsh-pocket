@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.view.KeyEvent as AndroidKey
 import android.view.View
-import androidx.test.platform.app.InstrumentationRegistry
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import androidx.compose.foundation.layout.Box
@@ -368,6 +367,18 @@ class ChatComposerTest {
         compose.onNodeWithText(preview).assertExists()
         compose.onNodeWithTag(ChatComposerTags.Quote).assertContentDescriptionEquals(labels.quote(preview))
         compose.onNodeWithText(quote).assertDoesNotExist()
+    }
+
+    @Test fun liveDictationIsOnlyAPreviewUntilTheRecognizerCommits() {
+        val partial = mutableStateOf("interim words")
+        compose.setContent {
+            Composer(voice = voice(ComposerVoiceState.Listening).copy(partial = partial.value))
+        }
+        compose.onNodeWithText("interim words").assertExists()
+        assertEquals("", text())
+        compose.runOnIdle { partial.value = "" }
+        compose.onNodeWithText("interim words").assertDoesNotExist()
+        assertEquals("", text())
     }
 
     private fun voice(state: ComposerVoiceState) = ChatComposerVoice(

@@ -170,6 +170,7 @@ class SessionOwner(
     private var registrations = 0
     private var foreground = true
     private var paused = false
+    private var cordisRevision = 0L
     private var epoch = 0L
     private var connectionEpoch = -1L
     private var connections = 0
@@ -556,6 +557,14 @@ class SessionOwner(
                     control.host(event, unary, opener) { it in sessions }
                     if (event == null) onInterrupted?.invoke()
                     if (event is HostReadyEvent) sessions.values.forEach { it.activation = null }
+                    if (onFrame != null && (event is HostReadyEvent || event is UnknownHostEvent &&
+                        event.event in setOf("cordis/dynamic-package", "cordis/dynamic-retract",
+                            "cordis/request-run", "cordis/request-run-resolved"))) {
+                        cordisRevision++
+                        sessions.forEach { (id, holder) ->
+                            if (!holder.watch.awaitingSnapshot && !holder.watch.terminal) publishFrame(id, holder.watch)
+                        }
+                    }
                     if (event is UnknownHostEvent && onFrame != null) {
                         NativeGoalActivation.parse(event)?.let { edge ->
                             val holder = sessions[edge.sessionId]
@@ -615,7 +624,7 @@ class SessionOwner(
             cwd = log.header?.cwd, presentedFiles = log.presentedFiles,
             artifactLog = if (phase == NativeChatFrame.Phase.READY) log.artifactLog else null,
             progress = if (turns != null) log.progress else NativeChatProgress(),
-            goalActivation = holder.activation))
+            goalActivation = holder.activation, cordisRevision = cordisRevision))
     }
 
     @Synchronized

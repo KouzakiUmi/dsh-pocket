@@ -153,6 +153,7 @@ data class ChatComposerVoice(
     val onRelease: (interrupted: Boolean) -> Unit,
     val onStop: () -> Unit,
     val onCancel: () -> Unit,
+    val partial: String = "",
 )
 
 object ChatComposerTags {
@@ -232,7 +233,7 @@ fun ChatComposer(
     val draftBlank by remember(draft) { derivedStateOf { draft.text.isBlank() } }
     val controls = composerControls(status, draftBlank, attachments.isNotEmpty(), voiceState)
     val hint = when (composerHint(status, voiceState, waitHint != null)) {
-        ComposerHint.Listening -> labels.listening
+        ComposerHint.Listening -> voice?.partial?.takeIf(String::isNotBlank) ?: labels.listening
         ComposerHint.Transcribing -> labels.transcribing
         ComposerHint.Disconnected -> labels.connectToSend
         ComposerHint.Synchronizing -> labels.synchronizing

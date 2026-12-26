@@ -66,7 +66,7 @@ if [[ "$stage" == test || "$stage" == all ]]; then
       --tests 'io.github.kouzakiumi.dsh_pocket.runtime.RootRestartHandoffTest' \
       --tests 'io.github.kouzakiumi.dsh_pocket.runtime.DemandWakeLockTest' \
       --tests 'io.github.kouzakiumi.dsh_pocket.remote.RemoteWakeLockPolicyTest' \
-      --tests 'io.github.kouzakiumi.dsh_pocket.runtime.NetworkAccessTest' --tests '*VoiceCallServiceStateTest' \
+      --tests 'io.github.kouzakiumi.dsh_pocket.runtime.NetworkAccessTest' --tests '*VoiceCallServiceStateTest' --tests '*SpeechCaptionReaderTest' \
       --tests 'io.github.kouzakiumi.dsh_pocket.files.LegacyDownloadsTest' \
       --tests 'io.github.kouzakiumi.dsh_pocket.web.WebFilePolicyTest' \
       --tests 'io.github.kouzakiumi.dsh_pocket.runtime.AutoRestartPolicyTest' \

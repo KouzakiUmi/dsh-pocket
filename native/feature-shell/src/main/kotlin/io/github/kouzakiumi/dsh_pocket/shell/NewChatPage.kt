@@ -147,7 +147,7 @@ internal fun NewChatPage(
             attachments = images.attachments, onRemoveAttachment = images::remove,
             onPlus = { if (current() && !draft.busy) picker = Picker.Attachments }, onReceiveImages = images::receive,
             voice = ChatComposerVoice(ComposerVoiceState.valueOf(voice.phase.name),
-                voice::start, voice::release, voice::stop, voice::cancel),
+                voice::start, voice::release, voice::stop, voice::cancel, partial = voice.partial),
             focusRequester = focus, onSlashQuery = { slash = it }, footer = chooseModel)
     }
     when (picker) {

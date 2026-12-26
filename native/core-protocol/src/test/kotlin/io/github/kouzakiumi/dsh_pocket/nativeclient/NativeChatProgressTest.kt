@@ -152,6 +152,12 @@ class NativeChatProgressTest {
                 peer.item(host, edge("s"))
                 val paused = withTimeout(5000) { chat.state.first { it.goalActivation != null } }
                 assertEquals("disarmed", paused.goalActivation?.activation)
+                assertEquals(ready.cordisRevision, paused.cordisRevision)
+                for ((i, name) in listOf("dynamic-package", "dynamic-retract", "request-run", "request-run-resolved").withIndex()) {
+                    peer.item(host, JSONObject("""{"type":"emit","event":"cordis/$name","args":[]}"""))
+                    val updated = withTimeout(5000) { chat.state.first { it.cordisRevision == ready.cordisRevision + i + 1 } }
+                    assertSame(paused.actions, updated.actions)
+                }
                 assertEquals(2L, paused.goalActivation?.revision)
                 assertEquals(1, peer.receivedFrames.count { it.optString("endpoint") == "session/follow" })
                 peer.item(follow, JSONObject("""{"type":"event","event":{"seq":6,"type":"turn/start",
