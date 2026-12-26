@@ -24,6 +24,9 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
@@ -31,6 +34,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.isActive
 
 internal data class PaneScope(
     val owner: PresetOwnerKey, val session: String, val locale: String, val local: Boolean, val preferenceHost: String?,
@@ -345,41 +349,58 @@ private fun ConversationWebLinks(panes: ConversationPlugins, strings: L10n, onWe
 @Composable
 internal fun NativeConversationPanel(panel: ConversationPanelEntry, runtime: PluginRuntime) {
     val scope = runtime.scope
-    NativeConversationPanel(panel, runtime.strings, runtime.host) {
-        runtime.web.conversationView(scope.local, scope.locale, panel, scope.session, scope.version, runtime.host::live)
-    }
-}
-
-@Composable
-private fun NativeConversationPanel(
-    panel: ConversationPanelEntry, strings: L10n, host: PresetHost, read: suspend () -> List<PanelLine>,
-) {
-    var retry by remember { mutableIntStateOf(0) }
-    var lines by remember { mutableStateOf<List<PanelLine>?>(null) }
-    LaunchedEffect(retry) {
-        lines = null
-        lines = try {
-            host.verify()
-            val content = read()
-            host.verify()
-            content
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            emptyList()
+    val s = runtime.strings
+    key(runtime, panel) {
+        var revision by remember { mutableIntStateOf(0) }
+        var model by remember { mutableStateOf<Pair<PluginDocument, ControlNode>?>(null, neverEqualPolicy()) }
+        var failed by remember { mutableStateOf(false) }
+        fun refresh() { if (runtime.host.live()) revision++ }
+        LaunchedEffect(revision) {
+            failed = false
+            try {
+                runtime.host.verify()
+                val doc = runtime.web.pluginView(scope, panel, runtime.host::live)
+                val tree = withContext(Dispatchers.Default) { pluginTree(doc.view, s) }
+                runtime.host.verify()
+                model = doc to tree
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                if (runtime.host.live()) failed = true
+            }
         }
-    }
-    val rows = lines
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp)) {
-        item {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 4.dp, bottom = 16.dp)) {
             DshSettingsSection(title = panel.source, modifier = Modifier.testTag(panel.key)) {
-                when {
-                    rows == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                    rows.isEmpty() -> PluginReadFailure(strings.plugslotsPanelOffline, strings) { if (host.live()) retry++ }
-                    else -> rows.forEach { row ->
-                        if (row.unsupported) Text(strings.plugslotsCodeUnknownSurface, Modifier.padding(16.dp))
-                        else DshSettingsRow(row.label, subtitle = row.value)
+                val content = model
+                if (failed) PluginReadFailure(s.plugslotsPanelOffline, s, ::refresh)
+                if (content == null && !failed) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (content != null) key(content.first.view) {
+                    val jobs = rememberCoroutineScope()
+                    val target = pluginScope(scope.session.takeIf { panel.sessionScoped })
+                    val drafts = remember {
+                        PluginDrafts(content.first.data, s, jobs) { action, gesture ->
+                            val call = PluginInvocation(panel.pkg, panel.id, "panel", target, scope.locale, action.id, action.args)
+                            runtime.invoke(call, gesture, panel) { jobs.isActive && runtime.host.live() }
+                        }
                     }
+                    DisposableEffect(runtime, drafts) {
+                        val remove = runtime.observe(panel) { effect ->
+                            if (effect.data != null) drafts.patch(effect.data) else refresh()
+                        }
+                        onDispose { remove() }
+                    }
+                    val lifecycle = LocalLifecycleOwner.current.lifecycle
+                    LaunchedEffect(content, lifecycle) {
+                        val doc = content.first
+                        drafts.receive(doc.data)
+                        if (doc.live || panel.live) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                            runtime.stream.watch(panel.pkg, panel.id, target, runtime.host::live, doc.data, doc.rev,
+                                onData = { failed = false; drafts.receive(it) },
+                                onStale = { failed = true },
+                                onChanged = ::refresh)
+                        }
+                    }
+                    Box(Modifier.fillMaxWidth().padding(16.dp)) { PluginControl(content.second, drafts) }
                 }
             }
         }
