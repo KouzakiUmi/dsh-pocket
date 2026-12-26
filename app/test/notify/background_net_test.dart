@@ -309,6 +309,18 @@ void main() {
       expect((await SharedPreferences.getInstance()).getInt('background_net.shown.blocked'), isNull);
     });
 
+    test('invalidating the provider during the exemption check cancels the earlier return', () async {
+      final c = container();
+      final pending = await returnWhileChecking(c);
+      c.invalidate(backgroundNetProvider);
+      expect(c.read(backgroundNetProvider), isNull);
+      pending.complete(false);
+      await settle();
+      expect(c.read(backgroundNetProvider), isNull);
+      expect((await SharedPreferences.getInstance()).getInt('background_net.shown.blocked'), isNull);
+      expect(await leaveBlockedAndReturn(c), BackgroundNetReason.blocked);
+    });
+
     test('only a live local connection and a known app-owned engine qualify', () async {
       final c = container();
       final active = c.read(_active.notifier);

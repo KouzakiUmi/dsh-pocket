@@ -121,15 +121,16 @@ class BackgroundNetController extends Notifier<BackgroundNetReason?> {
   final Set<String> _running = {};
   StreamSubscription<HostEvent>? _events;
 
-  RuntimeBridge get _bridge => ref.read(runtimeBridgeProvider);
-
   @override
   BackgroundNetReason? build() {
     _loading ??= _load();
     ref.listen(_networkOwnerProvider, (_, _) => _retireWindow());
     // Turn ends on the on-device engine: when to introduce 后台保活.
     ref.listen(localHostEventsProvider, (_, next) => _follow(next), fireImmediately: true);
-    ref.onDispose(() => unawaited(_events?.cancel()));
+    ref.onDispose(() {
+      _window = null;
+      unawaited(_events?.cancel());
+    });
     return null;
   }
 
@@ -198,11 +199,13 @@ class BackgroundNetController extends Notifier<BackgroundNetReason?> {
   }
 
   Future<void> _onReturn(_BackgroundWindow window, DateTime until) async {
-    bool current() => ref.mounted && _visible && _window == window && ref.read(_networkOwnerProvider) == window.owner;
+    // A provider rebuild may reuse this notifier with a different ref.
+    final r = ref;
+    bool current() => r.mounted && _visible && _window == window && r.read(_networkOwnerProvider) == window.owner;
 
     await _loading;
     if (!current()) return;
-    final exempt = await _bridge.batteryExempt();
+    final exempt = await r.read(runtimeBridgeProvider).batteryExempt();
     if (!current()) return;
     _resetCountsIfExempt(exempt);
     final reason = BackgroundNetPolicy.onReturn(
@@ -210,7 +213,7 @@ class BackgroundNetController extends Notifier<BackgroundNetReason?> {
       until: until,
       exempt: exempt,
       shown: _shown,
-      blockedAt: ref.read(localRuntimeProvider).status.networkBlockedAt,
+      blockedAt: r.read(localRuntimeProvider).status.networkBlockedAt,
       transportFailed: () => _transportFailed(window, until),
     );
     if (reason != null) _show(reason);
@@ -225,13 +228,14 @@ class BackgroundNetController extends Notifier<BackgroundNetReason?> {
   }
 
   Future<void> _onTurnEnded() async {
-    bool eligible() => ref.mounted && !_introduced && _visible && state == null;
+    final r = ref;
+    bool eligible() => r.mounted && !_introduced && _visible && state == null;
 
     await _loading;
     if (!eligible()) return;
-    final vendor = (await ref.read(backgroundSettingsProvider.future))?.vendor;
+    final vendor = (await r.read(backgroundSettingsProvider.future))?.vendor;
     if (!eligible()) return;
-    final exempt = await _bridge.batteryExempt();
+    final exempt = await r.read(runtimeBridgeProvider).batteryExempt();
     if (!eligible()) return;
     _resetCountsIfExempt(exempt);
     final due = BackgroundNetPolicy.introDue(
