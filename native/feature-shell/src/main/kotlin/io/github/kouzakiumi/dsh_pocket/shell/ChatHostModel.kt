@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import io.github.kouzakiumi.dsh_pocket.chat.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatCommandCompactionPrevious
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatConnectToSend
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatTurnEnded
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonUntitledChat
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAttachmentUploadFailed
@@ -23,6 +24,9 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsS
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSecureSecretStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
+import io.github.kouzakiumi.dsh_pocket.relay.RelayCompaction
+import io.github.kouzakiumi.dsh_pocket.relay.relayCompaction
+import io.github.kouzakiumi.dsh_pocket.relay.tracksCompaction
 import io.github.kouzakiumi.dsh_pocket.phoneui.PhoneSettingsHost
 import io.github.kouzakiumi.dsh_pocket.core.platform.phone.LocalSkillGateway
 import io.github.kouzakiumi.dsh_pocket.settings.PermissionLocalHost
@@ -1146,6 +1150,18 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         }
         if (draft == null && saved?.imported == true) next.importedText = saved.text
         selection = next
+        if (source.connection.remote?.kind == "relay") {
+            next.compaction = source.carrier.relayCompaction(
+                id, FlutterSecureSecretStore(getApplication<Application>()), viewModelScope,
+                labels = { shortcutStrings ?: L10n.forTag("en") },
+                current = {
+                    host === source && current(next) && source.current() && next.session.state.value.let {
+                        it.phase == NativeChatFrame.Phase.READY && it.actions != null
+                    }
+                },
+                publish = next::commandResult,
+            )
+        }
         source.view.versions.select(id)
         if (!restoring) source.view.state.select(id)
         syncViewedNotificationTarget()
@@ -1191,12 +1207,23 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         chat: Conversation, actions: SessionActions, line: String, failure: String, draft: ChatDraftSubmission? = null,
     ) {
         checkCurrent(chat, actions)
+        val tracked = if (relayHost && carrier?.tracksCompaction(line) == true) {
+            chat.compaction ?: run {
+                error = shortcutStrings?.chatConnectToSend ?: failure
+                return
+            }
+        } else null
         if (draft != null) {
             if (chat.draft != draft.text || draft.attachments.isNotEmpty() || draft.quote != null) return
             // A Host command consumes its own editor once. Its result can arrive after the user
             // starts another draft and must never clear or resubmit that new text.
             chat.retry = null
             chat.accept(draft.text)
+        }
+        error = null
+        if (tracked != null) {
+            tracked.submit()
+            return
         }
         val result = try {
             actions.commands.executeCommandResult(line)
@@ -1207,7 +1234,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         }
         checkCurrent(chat, actions)
         val row = commandNotice(line, result, shortcutStrings?.stateCommandMissing ?: failure)
-        chat.commandResults = chat.commandResults.filterNot { it.id == row.id } + row
+        chat.commandResult(row)
     }
 
     // A plugin's explicit slash command must never fall back to sending an ordinary prompt,
@@ -1840,6 +1867,12 @@ internal class Conversation private constructor(
     val questionDrafts = QuestionDraftStore()
     val replyingContinued = mutableSetOf<Pair<SessionActions, String>>()
     var commandResults by mutableStateOf(emptyList<SessionCommandNotice>())
+        private set
+    var compaction: RelayCompaction? = null
+    fun commandResult(row: SessionCommandNotice) {
+        val at = commandResults.indexOfFirst { it.id == row.id && it.tracked == row.tracked }
+        commandResults = if (at < 0) commandResults + row else commandResults.toMutableList().also { it[at] = row }
+    }
     var pendingEntry by mutableStateOf<ShellEntry.Compose?>(null)
     var importedText: String? = null
     var restoredQuote by mutableStateOf<String?>(null)
@@ -1879,6 +1912,7 @@ internal class Conversation private constructor(
 
     fun foreground(visible: Boolean, keepSession: Boolean = false, run: ManagedEngineRun? = null) {
         if (!visible) {
+            compaction?.foreground(false)
             permissionRequest?.accepted?.complete(false)
             saveDraft()
         }
@@ -1899,6 +1933,9 @@ internal class Conversation private constructor(
 
     fun close() {
         saveDraft()
+        compaction?.foreground(false)
+        compaction = null
+        commandResults = emptyList()
         permissionRequest?.accepted?.complete(false)
         active = false
         replyTray?.ready?.complete(null)

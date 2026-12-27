@@ -29,9 +29,10 @@ private fun ChatItem.commandPosition(): Int? = when (this) {
  * may run the same command concurrently. Result-only entries stay at the tail until a run arrives. */
 internal fun commandTimeline(
     items: List<ChatItem>, durable: List<SessionCommandNotice>, replies: List<SessionCommandNotice>, hidden: Set<String>,
+    disconnected: String? = null,
 ): List<ChatItem> {
     if (durable.isEmpty() && replies.isEmpty()) return items
-    val local = replies.associateByTo(linkedMapOf()) { it.id }
+    val local = replies.filterNot { it.tracked }.associateByTo(linkedMapOf()) { it.id }
     val notices = buildList {
         for (run in durable) {
             val reply = local.remove(run.id)
@@ -42,7 +43,13 @@ internal fun commandTimeline(
                 else -> run.copy(done = true, success = reply.success, text = reply.text)
             })
         }
-        addAll(local.values.filterNot { it.name == "permission" && it.id in hidden })
+        for (row in replies) {
+            if (row.tracked) {
+                add(if (disconnected != null && (!row.done || row.action != null)) {
+                    row.copy(done = true, success = false, neutral = true, text = disconnected, action = null)
+                } else row)
+            } else if (local[row.id] === row && (row.name != "permission" || row.id !in hidden)) add(row)
+        }
     }
     if (notices.isEmpty()) return items
     return buildList(items.size + notices.size) {

@@ -4,6 +4,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NoticeChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionCommandAction
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionCommandNotice
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
 import java.lang.reflect.Proxy
@@ -41,6 +42,17 @@ class ComposerReferencesTest {
         val terminal = durable.last().copy(done = true, success = true, text = "durable")
         val settled = commandTimeline(emptyList(), listOf(terminal), replies.take(1), emptySet())
         assertEquals(terminal, (settled.single() as NoticeChatItem).command)
+        val tracked = terminal.copy(tracked = true, name = "compact", seq = null, text = "tracked")
+        val concurrent = commandTimeline(emptyList(), listOf(terminal), listOf(tracked), emptySet())
+        assertEquals(listOf(terminal, tracked), concurrent.map { (it as NoticeChatItem).command })
+        assertEquals(2, concurrent.map { it.key }.distinct().size)
+        val active = tracked.copy(done = false, action = SessionCommandAction("Cancel") { fail() })
+        val offline = commandTimeline(emptyList(), listOf(terminal), listOf(active), emptySet(), "offline")
+        assertEquals(terminal, (offline.first() as NoticeChatItem).command)
+        val unknown = checkNotNull((offline.last() as NoticeChatItem).command)
+        assertEquals("offline", unknown.text)
+        assertTrue(unknown.neutral && unknown.done)
+        assertNull(unknown.action)
     }
 
     @Test fun queryRespectsCursorQuotesPunctuationAndWireBoundaries() {

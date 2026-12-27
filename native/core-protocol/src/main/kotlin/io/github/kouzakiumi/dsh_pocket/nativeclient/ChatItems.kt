@@ -95,5 +95,5 @@ class NoticeChatItem(
     val senderSessionId: String? = null,
     val command: SessionCommandNotice? = null,
 ) : ChatItem {
-    override val key: String = command?.let { "cmd${it.id}" } ?: "n$seq"
+    override val key: String = command?.let { if (it.tracked) "remote-${it.id}" else "cmd${it.id}" } ?: "n$seq"
 }

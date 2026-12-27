@@ -188,7 +188,10 @@ internal class RelayRpc private constructor(
                     if (message.frame.type == "rpc.error") {
                         validateError(payload, true)
                         val code = payload.str("code", 256)
-                        rpc.result.completeExceptionally(DshRemoteException(code, code, payload["details"] as? JsonObject))
+                        val failure = if (CompactMethod.entries.any { it.wire == rpc.method }) {
+                            CompactRefusal(code, payload["retryable"].flag() == true)
+                        } else DshRemoteException(code, code, payload["details"] as? JsonObject)
+                        rpc.result.completeExceptionally(failure)
                         continue
                     }
                     val value = payload["result"]

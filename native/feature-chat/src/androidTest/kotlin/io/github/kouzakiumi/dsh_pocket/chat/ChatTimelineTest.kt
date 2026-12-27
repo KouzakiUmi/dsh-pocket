@@ -38,6 +38,7 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.FileAttachment
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NoticeChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionCommandAction
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionCommandNotice
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
@@ -72,6 +73,27 @@ class ChatTimelineTest {
         rule.onNodeWithText("Plan mode off.").assertDoesNotExist()
         rule.runOnIdle { command.value = command.value.copy(success = false, text = "Plugin says done.") }
         rule.onNodeWithText("Plugin says done.").assertExists()
+    }
+
+    @Test fun trackedCompactionShowsProgressAndOnlyCancelsViaItsOwnAction() {
+        var taps = 0
+        var cancelling by mutableStateOf(false)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                val notice = SessionCommandNotice("compact-1", "compact", tracked = true,
+                    text = if (cancelling) "Waiting for the host" else "In progress",
+                    action = if (cancelling) null else SessionCommandAction("Cancel") { taps++; cancelling = true })
+                ChatTimeline(listOf(NoticeChatItem(-1, "command", notice.line, command = notice)),
+                    buildChatTimelineLabels(L10n.forTag("en")))
+            }
+        }
+        rule.onNodeWithText("In progress").assertExists()
+        rule.runOnIdle { assertEquals(0, taps) }
+        rule.onNodeWithTag("chat-command-action").performClick()
+        rule.onNodeWithText("Waiting for the host").assertExists()
+        rule.onNodeWithTag("chat-command-running").assertExists()
+        rule.onNodeWithTag("chat-command-action").assertDoesNotExist()
+        rule.runOnIdle { assertEquals(1, taps) }
     }
 
     @Test fun errorCodeAndRawTextOnlyShowOnExplicitDisclosure() {
