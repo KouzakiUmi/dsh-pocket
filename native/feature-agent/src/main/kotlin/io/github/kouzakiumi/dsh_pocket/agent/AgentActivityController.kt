@@ -49,6 +49,8 @@ data class AgentActivityState(
     val failed: AgentAction? = null,
     val resent: Set<AgentWorkId> = emptySet(),
     val uncertain: Set<AgentWorkId> = emptySet(),
+    /** A stop requested for one turn may continue only from that turn's own idle transition. */
+    val endedInputTurn: AgentWorkId? = null,
 ) {
     fun stopping(ref: AgentWorkId) = pending.any {
         (it is AgentAction.StopTask && it.ref === ref) || (it is AgentAction.StopLane && it.ref === ref)

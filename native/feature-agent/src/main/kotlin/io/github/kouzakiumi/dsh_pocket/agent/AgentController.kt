@@ -111,11 +111,13 @@ data class AgentChat(
 
     val takesInputNow: Boolean get() = !timeline.running || steers || capabilities.queues
 
-    internal val sendModeOwner: AgentWorkId?
+    internal val interruptOwner: AgentWorkId?
         get() = activity.inputTurn.takeIf {
-            steers && timeline.running && connection == AgentConnection.Connected && key != null &&
+            timeline.running && connection == AgentConnection.Connected && key != null &&
                 !sending && !configuring && !stopping
         }
+
+    internal val sendModeOwner: AgentWorkId? get() = interruptOwner?.takeIf { takesInputNow }
 
     internal val placement: AgentPlacement
         get() = if (!steers && capabilities.queues || timeline.running) AgentPlacement.FOLLOW_UP else AgentPlacement.TURN
@@ -370,6 +372,10 @@ class AgentController(
         turn: AgentWorkId?, steer: Boolean, text: String, images: List<PromptImage>, files: List<ChatFileDraft>,
     ) = submit(text, images, retry = null, selectedTurn = turn, steer = steer, files = files)
 
+    internal fun interruptAndSend(
+        turn: AgentWorkId, text: String, images: List<PromptImage>, files: List<ChatFileDraft>, current: () -> Boolean,
+    ) = submit(text, images, retry = null, selectedTurn = turn, files = files, interrupt = current)
+
     private fun submit(
         text: String,
         images: List<PromptImage>,
@@ -377,22 +383,26 @@ class AgentController(
         selectedTurn: AgentWorkId? = null,
         steer: Boolean = false,
         files: List<ChatFileDraft> = emptyList(),
+        interrupt: (() -> Boolean)? = null,
     ) {
         val chat = mutable.value.chat ?: return
-        if (selectedTurn != null && selectedTurn !== chat.sendModeOwner) return
+        if (interrupt != null) {
+            if (selectedTurn == null || selectedTurn !== chat.interruptOwner || !interrupt() || mutable.value.history != null) return
+        } else if (selectedTurn != null && (selectedTurn !== chat.sendModeOwner || steer && !chat.steers)) return
         // A message must not overtake a switch of the model it should run on.
         if (chat.sending || chat.configuring || (text.isBlank() && images.isEmpty() && files.isEmpty())) return
         val ended = chat.connection == AgentConnection.Ended
         if (!ended && chat.connection != AgentConnection.Connected) return
         val login = retry == null && selectedTurn == null && images.isEmpty() && files.isEmpty() &&
             text.trim() == "/login" && chat.capabilities.login
-        if (!ended && !chat.takesInputNow && !login) {
+        if (!ended && !chat.takesInputNow && !login && interrupt == null) {
             mutable.update { it.copy(notice = AgentNotice.Busy) }
             return
         }
         val owner = generation
         fun currentSubmission(): Boolean {
             if (owner != generation) return false
+            if (interrupt != null && (!interrupt() || mutable.value.history != null)) return false
             if (retry == null && selectedTurn == null) return true
             val current = mutable.value.chat ?: return false
             return current.activity.attachment === chat.activity.attachment &&
@@ -471,6 +481,39 @@ class AgentController(
                     return@launch
                 }
                 if (!attached()) return@launch
+                if (interrupt != null) {
+                    // Prepare the attachments before cancelling. An unsupported image or failed
+                    // upload must leave both the running Agent and the editor untouched.
+                    val requested = selectedTurn ?: return@launch
+                    updateChat(owner) { it.copy(stopping = true) }
+                    try {
+                        val target = turn ?: operations.list(lang).live.singleOrNull { it.key == key }?.turn
+                        if (!attached()) return@launch
+                        if (target == null || chat.instanceId != null && target.instanceId != chat.instanceId) {
+                            notice(AgentNotice.SessionChanged)
+                            return@launch
+                        }
+                        operations.cancel(key, target)
+                        // A cancel receipt can precede the authoritative end push by several
+                        // seconds. As on the original client, wait up to eight seconds before
+                        // trying the ordinary send path with the backend's current capabilities.
+                        withTimeoutOrNull(8_000) { state.first { !attached() || it.chat?.timeline?.running != true } }
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (error: Exception) {
+                        if (currentSubmission()) notice(AgentNotice.Failed(error.message.orEmpty()))
+                        return@launch
+                    } finally {
+                        updateChat(owner) {
+                            if (it.activity.attachment === chat.activity.attachment) it.copy(stopping = false) else it
+                        }
+                    }
+                    val live = mutable.value.chat ?: return@launch
+                    if (!currentSubmission() || live.key != key || live.instanceId != chat.instanceId ||
+                        live.connection != AgentConnection.Connected || live.capabilities != source.capabilities ||
+                        (if (live.timeline.running) live.activity.inputTurn else live.activity.endedInputTurn) !== requested
+                    ) return@launch
+                }
                 val current = mutable.value.chat ?: return@launch
                 if (current.connection != AgentConnection.Connected || current.key != key) return@launch
                 if (!current.takesInputNow) {
@@ -905,6 +948,9 @@ class AgentController(
                     refreshCommands(owner, chat)
                 }
                 val snapshot = timeline.snapshot()
+                val becameIdle = chat.timeline.running && !snapshot.running && push.events.none { event ->
+                    event.text("parentCallId") == null && event.text("type") == "turn.start"
+                }
                 val open = if (chat.answering.isEmpty()) emptySet() else buildSet {
                     for (p in snapshot.permissions) if (chat.timeline.permissions.any { it === p }) add(p.requestId)
                     for (q in snapshot.questions) if (chat.timeline.questions.any { it === q }) add(q.requestId)
@@ -916,7 +962,10 @@ class AgentController(
                         answering = if (reset) emptySet() else it.answering intersect open,
                         activity = when {
                             reset -> AgentActivityState()
-                            changedTurn || snapshot.running != it.timeline.running -> it.activity.copy(inputTurn = AgentWorkId())
+                            changedTurn || snapshot.running != it.timeline.running -> it.activity.copy(
+                                inputTurn = AgentWorkId(),
+                                endedInputTurn = if (becameIdle) it.activity.inputTurn else null,
+                            )
                             else -> it.activity
                         },
                     )

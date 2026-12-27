@@ -120,6 +120,17 @@ class EngineSettingsLogicTest {
     private val peer = SettingsPeer()
     private val api = EngineSettingsApi(peer, "en")
 
+    @Test fun agentBusyModeReadsOnlyTheExplicitHostChoiceAndDropsReplacedHosts(): Unit = runBlocking {
+        assertFalse(api.busySteer())
+        peer.change("ui-conversation", "busyEnter", JsonPrimitive("steer"))
+        assertTrue(api.busySteer())
+        assertTrue(peer.mutations.isEmpty())
+        assertEquals(0, peer.secretCalls)
+        peer.afterRead = { api.retire() }
+        fails(EngineIssue.Host) { api.busySteer() }
+        assertFalse(EngineSettingsApi(SettingsPeer(), "en").busySteer())
+    }
+
     private suspend fun fails(issue: EngineIssue, block: suspend () -> Unit) {
         val failure = runCatching { block() }.exceptionOrNull()
         assertTrue(failure is EngineFailure)

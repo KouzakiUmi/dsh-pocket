@@ -143,6 +143,8 @@ data class AgentScreenActions(
     val channelPicker: AgentChannelPicker? = null,
     val onRestart: ((AgentChat, List<AgentLiveSession>, String) -> Unit)? = null,
     val keyPage: (@Composable (String, () -> Boolean, () -> Unit) -> Unit)? = null,
+    val onInterrupt: ((AgentWorkId, String, List<PromptImage>, List<ChatFileDraft>) -> Unit)? = null,
+    val busySteer: Boolean = false,
 )
 
 object AgentTags {
@@ -422,7 +424,8 @@ private fun ChatPage(
     val images = rememberChatImageInput("agent:${chat.draftKey}", drafts.media, destination) { attachFailed = true }
 
     var menu by remember { mutableStateOf<AgentSendMenu?>(null) }
-    val turn = chat.sendModeOwner
+    val turn = if (actions.onInterrupt != null) chat.interruptOwner else chat.sendModeOwner
+    val canSelect = actions.onSendMode != null && chat.sendModeOwner != null
     val answer = chat.timeline.composerQuestion?.takeIf {
         actions.onComposerAnswer != null && images.attachments.isEmpty() && quote == null &&
             chat.connection == AgentConnection.Connected
@@ -434,7 +437,7 @@ private fun ChatPage(
             !images.busy && !chat.sending && !chat.stopping && !chat.configuring && page.history == null &&
             chat.connection == AgentConnection.Connected && chat.activity.panel == null
     }
-    fun send(choice: AgentSendMenu? = null, steer: Boolean = false, picked: Boolean = false) {
+    fun send(choice: AgentSendMenu? = null, steer: Boolean = false, interrupt: Boolean = false, picked: Boolean = false) {
         if (!actions.ownsComposer(chat)) return
         val text = draft.text.toString()
         if (choice == null && !picked && palette?.pick() == true) return
@@ -448,10 +451,14 @@ private fun ChatPage(
         editor.submittedQuote = quote
         editor.submittedImages = images.attachments.map { it.id }
         val message = withChatQuote(quote, text)
-        if (images.files.isNotEmpty()) {
-            actions.onSendAttachments?.invoke(choice?.turn, steer, message, images.images, images.files)
-        } else if (choice == null) actions.onSend(message, images.images)
-        else actions.onSendMode?.invoke(choice.turn, steer, message, images.images)
+        val hostSteer = choice == null && actions.busySteer && chat.timeline.running
+        val owner = if (hostSteer) turn ?: return else choice?.turn
+        if (interrupt || hostSteer && !chat.steers) {
+            actions.onInterrupt?.invoke(owner ?: return, message, images.images, images.files)
+        } else if (images.files.isNotEmpty()) {
+            actions.onSendAttachments?.invoke(owner, steer || hostSteer, message, images.images, images.files)
+        } else if (owner == null) actions.onSend(message, images.images)
+        else actions.onSendMode?.invoke(owner, steer || hostSteer, message, images.images)
     }
 
     val sendMenu = menu?.let { choice ->
@@ -463,12 +470,15 @@ private fun ChatPage(
             null
         } else {
             DisposableEffect(choice) { onDispose { dismiss() } }
-            fun choose(steer: Boolean) {
+            fun choose(steer: Boolean = false, interrupt: Boolean = false) {
                 if (menu !== choice) return
                 dismiss()
-                if (current()) send(choice, steer)
+                if (current()) send(choice, steer, interrupt)
             }
-            ChatSendMenu(strings, ::dismiss, onSteer = { choose(true) }, onQueue = { choose(false) })
+            ChatSendMenu(strings, ::dismiss,
+                onSteer = if (canSelect && chat.steers) ({ choose(steer = true) }) else null,
+                onInterrupt = if (actions.onInterrupt != null) ({ choose(interrupt = true) }) else null,
+                onQueue = if (canSelect) ({ choose() }) else null)
         }
     }
 
@@ -718,10 +728,16 @@ private fun ChatPage(
                 log.questions.isNotEmpty() -> strings.commonWaitingAnswer
                 else -> null
             },
-            runningHint = if (chat.takesInputNow) strings.agentRunningHintQueue else strings.agentBackendBusy,
+            runningHint = when {
+                actions.busySteer && chat.steers -> null
+                actions.busySteer && actions.onInterrupt != null -> strings.agentRunningHintInterrupt
+                chat.takesInputNow -> strings.agentRunningHintQueue
+                actions.onInterrupt != null -> strings.agentRunningHintBusy
+                else -> strings.agentBackendBusy
+            },
             onSend = { send() },
             sendMenu = sendMenu,
-            onSendOptions = if (turn != null && actions.onSendMode != null && !images.busy) {
+            onSendOptions = if (turn != null && (canSelect || actions.onInterrupt != null) && !images.busy) {
                 { menu = AgentSendMenu(turn, draft.text.toString(), images.attachments.map { it.id }, quote) }
             } else null,
             onStop = { if (actions.ownsComposer(chat)) actions.onStop() },

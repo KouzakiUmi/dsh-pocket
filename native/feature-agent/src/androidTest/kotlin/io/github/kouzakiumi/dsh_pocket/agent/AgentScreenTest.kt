@@ -3,6 +3,7 @@ package io.github.kouzakiumi.dsh_pocket.agent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
@@ -46,7 +48,7 @@ class AgentScreenTest {
     private val events = mutableListOf<String>()
     private var state by mutableStateOf(AgentUiState())
 
-    private fun show(initial: AgentUiState, drafts: AgentDrafts? = null) {
+    private fun show(initial: AgentUiState, drafts: AgentDrafts? = null, busySteer: Boolean = false) {
         state = initial
         compose.setContent {
             DshTheme(darkTheme = false) {
@@ -65,6 +67,9 @@ class AgentScreenTest {
                         onHistory = { events += "history:$it" },
                         onGoal = { _, action, objective -> events += "goal:$action:$objective" },
                         onSend = { text, _ -> events += "send:$text" },
+                        busySteer = busySteer,
+                        onSendMode = { _, steer, text, _ -> events += "mode:$steer:$text" },
+                        onInterrupt = { _, text, _, _ -> events += "interrupt:$text" },
                         onSendAttachments = { _, _, _, _, _ -> events += "files" },
                         onRespond = { id, decision, _ -> events += "respond:$id:${decision.wire}" },
                         onAnswer = { id, answers -> events += "answer:$id:${answers?.map { it.selected }}" },
@@ -197,6 +202,33 @@ class AgentScreenTest {
         assertEquals(listOf("refresh", "model:m2"), recorded())
         compose.onNodeWithText(strings.riskFullAccessAction).performClick()
         assertEquals("mode:bypassPermissions:true", recorded().last())
+    }
+
+    @Test fun nonQueueingAcpOffersOnlyInterruptWhileTheAgentIsBusy() {
+        val acp = AgentChat("acp:qwen", id = 1, key = "acp:qwen/s1", connection = AgentConnection.Connected,
+            timeline = AgentTimelineSnapshot(running = true))
+        show(AgentUiState(chat = acp))
+        compose.onNodeWithTag(ChatComposerTags.Field).performTextInput("first")
+        compose.onNodeWithTag(ChatComposerTags.Primary).performSemanticsAction(SemanticsActions.OnLongClick)
+        compose.onNodeWithTag("send-mode-steer").assertDoesNotExist()
+        compose.onNodeWithTag("send-mode-queue").assertDoesNotExist()
+        compose.onNodeWithTag("send-mode-interrupt").performClick()
+        assertEquals(listOf("interrupt:first"), recorded())
+    }
+
+    @Test fun aHostSteerPreferenceSelectsSteerOrInterruptOnlyForARunningPrompt() {
+        val active = chat(AgentTimelineSnapshot(running = true))
+        show(AgentUiState(chat = active), busySteer = true)
+        compose.onNodeWithTag(ChatComposerTags.Field).performTextInput("first")
+        compose.onNodeWithTag(ChatComposerTags.Primary).performClick()
+        assertEquals(listOf("mode:true:first"), recorded())
+        compose.runOnIdle {
+            state = state.copy(chat = AgentChat("acp:qwen", id = 2, key = "acp:qwen/s1",
+                connection = AgentConnection.Connected, timeline = AgentTimelineSnapshot(running = true)))
+        }
+        compose.onNodeWithTag(ChatComposerTags.Field).performTextInput("second")
+        compose.onNodeWithTag(ChatComposerTags.Primary).performClick()
+        assertEquals("interrupt:second", recorded().last())
     }
 
     @Test fun theDraftClearsOnlyOnceAccepted() {

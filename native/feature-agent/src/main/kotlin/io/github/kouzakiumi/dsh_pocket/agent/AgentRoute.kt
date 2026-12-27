@@ -119,6 +119,7 @@ fun AgentRoute(
     onChannels: (() -> Unit)? = null,
     onBackendChannels: ((String) -> Unit)? = null,
     channelPicker: AgentChannelPicker? = null,
+    busySteer: Boolean = false,
 ) {
     val model: AgentRouteModel = viewModel { AgentRouteModel() }
     // bind compares carrier identity. Equal-valued replacements still own different sockets.
@@ -158,7 +159,7 @@ fun AgentRoute(
                 })
         } else {
             AgentScreen(state.copy(backends = visible), strings, controller.actions(images, { it !in hidden }, current, onBack)
-                .copy(palette = palette, checklist = checklist, channelPicker = channelPicker,
+                .copy(palette = palette, checklist = checklist, channelPicker = channelPicker, busySteer = busySteer,
                     keyPage = { id, valid, back ->
                         val channel = model.channel(controller)
                         if (channel != null) AgentKeyPage(channel, id, strings, current = {
@@ -200,6 +201,9 @@ internal fun AgentController.actions(
     onSend = this::send,
     onSendMode = this::sendWithMode,
     onSendAttachments = this::sendAttachments,
+    onInterrupt = { turn, message, images, files ->
+        interruptAndSend(turn, message, images, files) { current() && state.value.chat?.backendId?.let(enabled) == true }
+    },
     ownsRequest = this.activity::ownsRequest,
     ownsComposer = { shown -> current() && activity.ownsComposer(shown) },
     onStop = this::stop,
