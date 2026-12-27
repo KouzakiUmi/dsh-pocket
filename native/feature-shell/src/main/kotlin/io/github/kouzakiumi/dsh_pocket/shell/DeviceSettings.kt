@@ -16,6 +16,7 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import io.github.kouzakiumi.dsh_pocket.chat.ChatHomeStatus
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -162,7 +163,7 @@ internal fun DeviceSettingsLinks(strings: L10n, device: DeviceSettingsHost?, sim
 internal fun DeviceSettingsPage(
     page: ShellPage, strings: L10n, model: ShellModel, options: ShellOptions, hasEngine: Boolean,
     navigate: (ShellPage) -> Unit, back: () -> Unit,
-    diagnosticsChat: ChatHostModel? = null,
+    settingsChat: ChatHostModel? = null, returnHome: () -> Unit = back,
 ) {
     val saving by model.saving.collectAsState()
     val failed by model.saveFailed.collectAsState()
@@ -170,6 +171,21 @@ internal fun DeviceSettingsPage(
     var license by remember { mutableStateOf<String?>(null) }
     var problem by remember { mutableStateOf(false) }
     val device = model.device
+    val source = settingsChat?.carrier
+    fun ownsLogin() = source != null && settingsChat != null && settingsChat.owns(source) &&
+        !settingsChat.safeMode && !settingsChat.agentOnly && settingsChat.status != ChatHomeStatus.SignInRequired
+    val available = ownsLogin()
+    var preview by remember(source, available) { mutableStateOf(false) }
+    if (preview && available && source != null && settingsChat != null) {
+        val close = { preview = false }
+        if (settingsChat.relayHost) RelayWebPage(source, strings, ::ownsLogin, close)
+        else {
+            val host = remember(source) { settingsChat.pluginWeb(source) }
+            io.github.kouzakiumi.dsh_pocket.settings.SessionWeb(host, null, settingsChat.managedLocal,
+                false, strings, ::ownsLogin, close)
+        }
+        return
+    }
     if (page == ShellPage.Launcher && model.launcherIcons != null) {
         LauncherSettings(strings, model.launcherIcons, back)
         return
@@ -186,7 +202,7 @@ internal fun DeviceSettingsPage(
         return
     }
     if (page == ShellPage.Diagnostics && device != null) {
-        DiagnosticsPage(device, strings, back, diagnosticsChat)
+        DiagnosticsPage(device, strings, back, settingsChat)
         return
     }
     fun launch(intent: Intent) {
@@ -218,8 +234,12 @@ internal fun DeviceSettingsPage(
                             trailing = { RadioButton(active, onClick = null, enabled = !saving) })
                     }
                 }
-                DshSettingsSection {
-                    DshSettingsSwitchRow(strings.hubSettingsWebPhoneLayout, options.webPhoneLayout,
+                DshSettingsSection(title = strings.commonWeb) {
+                    DshSettingsRow(strings.hubInterfaceOpenWeb, Modifier.testTag("settings-open-web"),
+                        enabled = options.webHome || available,
+                        subtitle = if (options.webHome || available) null else strings.webHostUnavailable,
+                        onClick = { if (options.webHome) returnHome() else if (ownsLogin()) preview = true })
+                    DshSettingsSwitchRow(strings.hubInterfacePhoneLayout, options.webPhoneLayout,
                         { value -> model.change { phoneLayout(value) } }, enabled = !saving,
                         subtitle = strings.hubSettingsWebPhoneLayoutHint)
                 }
@@ -253,6 +273,10 @@ internal fun DeviceSettingsPage(
                 }
                 QuickPanelSettings(model.quickPanel, strings)
                 HostUiStatus(model.hostUi, strings)
+                if (available && settingsChat != null && source != null) {
+                    io.github.kouzakiumi.dsh_pocket.settings.InlineEngineSettings(
+                        source, strings, settingsChat.managedLocal, privacy = false, current = ::ownsLogin)
+                }
             }
             ShellPage.Notifications -> item {
                 val a = options.alerts
@@ -312,8 +336,16 @@ internal fun DeviceSettingsPage(
                 DshSettingsSection(title = strings.shellUsagePrivacyTitle, footer = strings.shellUsagePrivacyBody) {
                     DshSettingsRow(strings.remoteHostedMyLinks, Modifier.testTag("settings-SharedLinks"),
                         onClick = { navigate(ShellPage.SharedLinks) })
+                    if (available) DshSettingsRow(strings.hubSettingsShareConfig, Modifier.testTag("settings-share-profile"),
+                        onClick = {
+                            if (ownsLogin() && model.inbox.current == null) model.inbox.offer(ShellEntry.Share(profileOnly = true, source = source))
+                        })
                     DshSettingsRow(strings.accessPageTitle, onClick = { navigate(ShellPage.SystemAccess) })
                     DshSettingsRow(strings.pluginsNotifications, onClick = { navigate(ShellPage.Notifications) })
+                }
+                if (available && settingsChat != null && source != null) {
+                    io.github.kouzakiumi.dsh_pocket.settings.InlineEngineSettings(
+                        source, strings, settingsChat.managedLocal, privacy = true, current = ::ownsLogin)
                 }
                 DshSettingsSection(title = strings.shellUsageDisclaimerTitle) {
                     Text(strings.shellUsageDisclaimerBody, Modifier.padding(16.dp))

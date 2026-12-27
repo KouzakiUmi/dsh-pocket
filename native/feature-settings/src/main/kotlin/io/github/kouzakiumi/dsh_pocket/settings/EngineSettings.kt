@@ -154,15 +154,7 @@ fun EngineSettings(
     current: () -> Boolean = { true },
     local: Boolean = false,
 ) {
-    key(EngineOwner(carrier), local, initialNamespace, strings.locale) {
-        val scope = rememberCoroutineScope()
-        val currentHost by rememberUpdatedState(current)
-        val state = remember {
-            EngineScreen(EngineSettingsApi(carrier, strings.locale.tag, local) { currentHost() }, scope, initialNamespace)
-        }
-        DisposableEffect(state) { onDispose { state.api.retire() } }
-        LaunchedEffect(state) { state.load() }
-        val data = state.snapshot
+    EngineScope(carrier, strings, local, initialNamespace, current) { state, data ->
         val page = state.page
         val models = data?.sections?.get(SUBAGENT_MODELS)
         val showModels = page == "subagent" && (models?.enabled("enabled") == true || state.pendingModels)
@@ -197,27 +189,77 @@ fun EngineSettings(
                 }
             }
         }
-        state.edit?.let { edit ->
-            EngineEditor(
-                strings, edit, state.busy, state.problem, state.api.local,
-                configured = data?.configured(edit.field) == true,
-                canClear = state.api.writable(edit.snapshot, edit.section, edit.field, clear = true),
-                onDismiss = { if (!state.busy) { state.edit = null; state.problem = null } },
-                onSubmit = { state.submit(edit, it) },
-            )
+        EngineDialogs(state, data, strings)
+    }
+}
+
+@Composable
+private fun EngineScope(
+    carrier: DshCarrier, strings: L10n, local: Boolean, initialNamespace: String?, current: () -> Boolean,
+    content: @Composable (EngineScreen, EngineSnapshot?) -> Unit,
+) {
+    key(EngineOwner(carrier), local, initialNamespace, strings.locale) {
+        val scope = rememberCoroutineScope()
+        val currentHost by rememberUpdatedState(current)
+        val state = remember {
+            EngineScreen(EngineSettingsApi(carrier, strings.locale.tag, local) { currentHost() }, scope, initialNamespace)
         }
-        state.confirmLogs?.let { target ->
-            DshConfirmDialog(
-                title = strings.engineChatLogTitle,
-                message = strings.engineChatLogUpload,
-                confirmLabel = strings.commonConfirm, dismissLabel = strings.commonCancel,
-                onDismiss = { state.confirmLogs = null },
-                onConfirm = {
-                    state.confirmLogs = null
-                    state.change(target.snapshot, target.section, listOf(EngineChange(target.field.path, JsonPrimitive(true))))
-                },
-            )
+        DisposableEffect(state) { onDispose { state.api.retire() } }
+        LaunchedEffect(state) { state.load() }
+        val data = state.snapshot
+        content(state, data)
+    }
+}
+
+@Composable
+private fun EngineDialogs(state: EngineScreen, data: EngineSnapshot?, strings: L10n) {
+    state.edit?.let { edit ->
+        EngineEditor(
+            strings, edit, state.busy, state.problem, state.api.local,
+            configured = data?.configured(edit.field) == true,
+            canClear = state.api.writable(edit.snapshot, edit.section, edit.field, clear = true),
+            onDismiss = { if (!state.busy) { state.edit = null; state.problem = null } },
+            onSubmit = { state.submit(edit, it) },
+        )
+    }
+    state.confirmLogs?.let { target ->
+        DshConfirmDialog(
+            title = strings.engineChatLogTitle,
+            message = strings.engineChatLogUpload,
+            confirmLabel = strings.commonConfirm, dismissLabel = strings.commonCancel,
+            onDismiss = { state.confirmLogs = null },
+            onConfirm = {
+                state.confirmLogs = null
+                state.change(target.snapshot, target.section, listOf(EngineChange(target.field.path, JsonPrimitive(true))))
+            },
+        )
+    }
+}
+
+/** Original Interface and Privacy pages embed only the fields served by this login. */
+@Composable
+fun InlineEngineSettings(
+    carrier: DshCarrier, strings: L10n, local: Boolean, privacy: Boolean, current: () -> Boolean,
+) {
+    EngineScope(carrier, strings, local, "general", current) { state, data ->
+        if (data != null) {
+            for (ns in enginePages.getValue("general")) {
+                if ((ns == "session-log-deepseek") != privacy) continue
+                val section = data.sections[ns] ?: continue
+                if (section.fields.isEmpty()) continue
+                val footer = when {
+                    section.locked || ns in state.denied -> strings.engineFieldLocked
+                    !section.writable -> strings.engineSettingsReadOnly
+                    !privacy -> strings.engineGeneralWebOnlyHint
+                    else -> null
+                }
+                DshSettingsSection(title = strings.enginePageTitle(ns, section.title), footer = footer) {
+                    for (field in section.fields) EngineRow(strings, data, section, field, state) {}
+                }
+            }
         }
+        EngineNotice(strings, state)
+        EngineDialogs(state, data, strings)
     }
 }
 

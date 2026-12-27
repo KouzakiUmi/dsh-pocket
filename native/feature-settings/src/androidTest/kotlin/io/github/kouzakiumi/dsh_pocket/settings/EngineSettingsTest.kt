@@ -47,6 +47,29 @@ class EngineSettingsTest {
         rule.onNode(wanted).performClick()
     }
 
+    @Test fun interfaceAndPrivacyEmbedDifferentFieldsAndLogsStillRequireConfirmation() {
+        first.showGeneral = true
+        val privacy = mutableStateOf(false)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                androidx.compose.foundation.layout.Column {
+                    InlineEngineSettings(first, s, local = true, privacy = privacy.value) { true }
+                }
+            }
+        }
+        val web = "engine.field.ui-settings.enabled"
+        val logs = "engine.field.session-log-deepseek.enabled"
+        visible(web)
+        rule.onNodeWithTag(logs).assertDoesNotExist()
+        rule.runOnIdle { privacy.value = true }
+        visible(logs)
+        rule.onNodeWithTag(web).assertDoesNotExist()
+        rule.onNodeWithTag(logs).performClick()
+        rule.onNodeWithText(s.engineChatLogTitle).assertExists()
+        rule.onNodeWithText(s.commonCancel).performClick()
+        rule.runOnIdle { assertTrue(first.writes.isEmpty()) }
+    }
+
     @Test fun runtimeRejectedSaveRetainsDraftAndResetWaitsForConfirmation() {
         first.reject = true
         show("agent-loop")
@@ -128,6 +151,7 @@ private class EngineHost : DshCarrier {
     override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("Unexpected watch")
     val writes = CopyOnWriteArrayList<JsonObject>()
     @Volatile var offline = false
+    var showGeneral = false
     @Volatile var reject = false
     @Volatile var limit = 2
     private var allow = false
@@ -142,6 +166,9 @@ private class EngineHost : DshCarrier {
     private fun describe() = buildJsonObject {
         put("writable", true)
         putJsonArray("namespaces") {
+            if (showGeneral) for (ns in listOf("ui-settings", "session-log-deepseek")) {
+                add(row(ns, """{"enabled":{"type":"boolean"}}""", """{"enabled":false}"""))
+            }
             add(row("agent-loop", """{"maxParallelToolCalls":{"type":"number","meta":{"min":1,"step":1}}}""",
                 """{"maxParallelToolCalls":$limit}""", """{"maxParallelToolCalls":2}"""))
             val web = """{"searchProvider":"deepseek-official","fetchProvider":"http"}"""

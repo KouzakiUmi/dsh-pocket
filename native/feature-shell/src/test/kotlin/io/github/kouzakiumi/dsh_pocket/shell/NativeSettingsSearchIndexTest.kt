@@ -15,6 +15,10 @@ class NativeSettingsSearchIndexTest {
         val full = SettingsAvailability(true, true, true, false)
         val index = settingsSearchIndex(s, full)
         fun result(query: String, title: String) = index.search(query).first { it.title == title }
+        assertEquals(ShellPage.Interface, result(en.hubInterfaceOpenWeb, s.hubInterfaceOpenWeb).targetPage())
+        assertEquals(ShellPage.Interface, result(en.engineGeneralBusySend, s.engineGeneralBusySend).targetPage())
+        assertEquals(ShellPage.Privacy, result(en.engineChatLogUpload, s.engineChatLogUpload).targetPage())
+        assertEquals(ShellPage.Privacy, result(en.hubSettingsShareConfig, s.hubSettingsShareConfig).targetPage())
         assertEquals(ShellPage.Engine, result(en.phoneEngineReset, s.phoneEngineReset).targetPage())
         assertEquals(ShellPage.Phone, result(en.phoneAutoCollapse, s.phoneAutoCollapse).targetPage())
         assertEquals(ShellPage.Rules, result("blocklist", ShellPage.Rules.title(s)).targetPage())

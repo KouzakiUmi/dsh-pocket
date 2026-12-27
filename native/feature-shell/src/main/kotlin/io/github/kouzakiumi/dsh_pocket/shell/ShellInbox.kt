@@ -115,7 +115,7 @@ internal sealed interface ShellEntry {
     class Forum(val link: String) : ShellEntry
     class Share(
         val link: String? = null, val file: Uri? = null, val conversation: Conversation? = null,
-        val hostedOnly: Boolean = false,
+        val hostedOnly: Boolean = false, val profileOnly: Boolean = false,
         val replyKey: String? = null,
         val source: DshCarrier? = null,
         val sessionId: String? = null,

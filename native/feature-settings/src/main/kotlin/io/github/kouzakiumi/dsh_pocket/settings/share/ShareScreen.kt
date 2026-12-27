@@ -56,6 +56,7 @@ fun L10n.ShareScreen(
     publish: (suspend (java.io.File, String) -> String)? = null,
     profileCarrier: DshCarrier? = null,
     gist: GistSession? = null,
+    profileOnly: Boolean = false,
 ) {
     val strings = this
     val context = LocalContext.current
@@ -97,7 +98,7 @@ fun L10n.ShareScreen(
     val canAct = live() && !busy && !picking
 
     LaunchedEffect(attempts) {
-        if (!attached || initial != null || file != null || hostedOnly || !live()) return@LaunchedEffect
+        if (!attached || initial != null || file != null || hostedOnly || profileOnly || !live()) return@LaunchedEffect
         loadError = null
         try {
             val frame = if (registration != null && session?.state?.value?.actions === registration)
@@ -277,6 +278,10 @@ fun L10n.ShareScreen(
         return
     }
     val page = preview
+    if (profileOnly && profileCarrier != null) {
+        ProfilePanel(strings, profileCarrier, personalization, live, null, gist, onBack)
+        return
+    }
     if (profileOpen && profileCarrier != null) {
         ProfilePanel(strings, profileCarrier, personalization, live, page?.profile, gist) { profileOpen = false }
         return

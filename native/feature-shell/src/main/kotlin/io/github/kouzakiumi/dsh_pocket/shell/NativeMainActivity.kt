@@ -425,11 +425,13 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                         )
                     } else if (standalone && destination in devicePages) {
                         CompositionLocalProvider(LocalSettingFocus provides page.focus) {
-                            val chat = if (managed && destination == ShellPage.Diagnostics) remember(entry) {
+                            val chat = if (managed && destination in setOf(ShellPage.Diagnostics, ShellPage.Interface,
+                                ShellPage.Privacy)) remember(entry) {
                                 runCatching { nav.getBackStackEntry<Conversations>() }.getOrNull()
                             } else null
                             DeviceSettingsPage(destination, strings, model, options, engine != null, ::go, ::leave,
-                                diagnosticsChat = if (chat != null) viewModel<ChatHostModel>(viewModelStoreOwner = chat) else null)
+                                settingsChat = if (chat != null) viewModel<ChatHostModel>(viewModelStoreOwner = chat) else null,
+                                returnHome = { if (nav.currentBackStackEntry === entry) showChat() })
                         }
                     }
                 }
@@ -437,7 +439,11 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                     // The payload never enters the back stack. Process recreation cannot reopen a file or a key.
                     val request = remember(route) { model.inbox.current }
                     val share = request?.entry as? ShellEntry.Share
-                    val previous = remember(route) { nav.previousBackStackEntry }
+                    val previous = remember(route) {
+                        if (share?.profileOnly == true && managed) {
+                            runCatching { nav.getBackStackEntry<Conversations>() }.getOrNull()
+                        } else nav.previousBackStackEntry
+                    }
                     val host = if (previous?.destination?.hasRoute<Conversations>() == true)
                         viewModel<ChatHostModel>(viewModelStoreOwner = previous) else null
                     fun close() {
@@ -456,7 +462,9 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                             carrier?.takeIf { host != null && host.owns(it) && !host.agentOnly &&
                                 !host.safeMode && host.status != ChatHomeStatus.SignInRequired }
                         }
-                        fun current() = model.inbox.current === request && (carrier == null ||
+                        fun current() = model.inbox.current === request &&
+                            (!share.profileOnly || profileCarrier != null && profileCarrier === share.source) &&
+                            (carrier == null ||
                             (host?.owns(carrier) == true && host.selection === selected)) &&
                             (profileCarrier == null || host != null && !host.safeMode && !host.agentOnly &&
                                 host.status != ChatHomeStatus.SignInRequired) &&
@@ -482,7 +490,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                             personalization = profile,
                             profileCarrier = profileCarrier,
                             gist = profileCarrier?.let { host?.gistSession(it) },
-                            hostedOnly = share.hostedOnly, current = ::current, onContinue = { text, attachment ->
+                            hostedOnly = share.hostedOnly, profileOnly = share.profileOnly, current = ::current, onContinue = { text, attachment ->
                                 if (current() && nav.currentBackStackEntry === route) {
                                     // A replay always becomes a new editable draft. The existing chat
                                     // and its draft stay intact, and the Markdown never leaves memory.

@@ -157,13 +157,15 @@ private fun searchRows(strings: L10n, locales: List<L10n>, availability: Setting
     row(AppearancePage, "hubSettingsMonoFont") { it.hubSettingsMonoFont to it.searchKwMonoFont }
     row(Interface, "hubInterfaceHome") { it.hubInterfaceHome to it.searchKwUiMode }
     row(Interface, "commonWeb") { it.commonWeb to it.searchKwGeneral }
-    row(Interface, "hubSettingsWebPhoneLayout") { it.hubSettingsWebPhoneLayout to it.searchKwWebPhoneLayout }
-    row(EngineSettings, "engineGeneralShowCodingView") { it.engineGeneralShowCodingView to it.searchKwWebCodingView }
-    row(EngineSettings, "engineGeneralCollapseTiming") { it.engineGeneralCollapseTiming to it.searchKwWebCollapse }
-    row(EngineSettings, "engineGeneralBusySend") { it.engineGeneralBusySend to it.searchKwWebBusySend }
+    row(Interface, "hubInterfaceOpenWeb") { it.hubInterfaceOpenWeb to it.searchKwOpenWeb }
+    row(Interface, "hubInterfacePhoneLayout") { it.hubInterfacePhoneLayout to it.searchKwWebPhoneLayout }
+    row(Interface, "engineGeneralShowCodingView") { it.engineGeneralShowCodingView to it.searchKwWebCodingView }
+    row(Interface, "engineGeneralCollapseTiming") { it.engineGeneralCollapseTiming to it.searchKwWebCollapse }
+    row(Interface, "engineGeneralBusySend") { it.engineGeneralBusySend to it.searchKwWebBusySend }
     row(Performance, "performanceRefresh") { it.performanceRefresh to it.searchKwRefreshRate }
     row(Notifications, "pluginsSystemSettings") { it.pluginsSystemSettings to it.searchKwNotifySystem }
-    row(EngineSettings, "engineChatLogUpload") { it.engineChatLogUpload to it.searchKwChatLogUpload }
+    row(Privacy, "hubSettingsShareConfig") { it.hubSettingsShareConfig to it.searchKwShareConfig }
+    row(Privacy, "engineChatLogUpload") { it.engineChatLogUpload to it.searchKwChatLogUpload }
     row(Engine, "phoneSafeAutoSettings") { it.phoneSafeAutoSettings to it.searchKwAutoSafe }
     row(Engine, "phoneSafeStartSettings") { it.phoneSafeStartSettings to it.searchKwSafeMode }
     row(Engine, "workspaceRecoveryEnable") { it.workspaceRecoveryEnable to it.searchKwWorkspaceRecovery }
