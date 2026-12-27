@@ -6,6 +6,30 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatMarkdownParserTest {
+    @Test fun miniAppUsesTheOriginalStorageNamespaceAndBlocksLocalNavigations() {
+        val origin = miniAppOrigin("abc")
+        assertEquals("https://a9993e364706816a.app.dsh-go.invalid/", origin.toString())
+        assertEquals(AppNavigation.Stay, miniAppNavigation(origin, origin.toString() + "#step2"))
+        assertEquals(AppNavigation.Confirm, miniAppNavigation(origin, "https://example.org/docs"))
+        for (target in listOf("http://example.org", "https://127.0.0.1", "https://127.1", "https://10.0.0.1/",
+            "https://local.test.local.", "https://[::1]/", "https://localhost", "file:///sdcard/", "content://app",
+            "https://name@example.org", "https://192.168.0.2/", origin.toString() + "other")) {
+            assertEquals(target, AppNavigation.Block, miniAppNavigation(origin, target))
+        }
+    }
+
+    @Test fun appFenceHonoursUtf8BudgetThemeTitleAndEarlyGuards() {
+        val raw = "<script>let title = '<h1>ignored</h1>';</script><h2>A &amp; <b>B</b></h2>"
+        assertEquals("A & B", miniAppTitle(raw))
+        assertEquals("Chosen", miniAppTitle(raw + "<title>Chosen</title>"))
+        val doc = miniAppDocument(raw, "token", "css", false)
+        assertTrue(doc.indexOf(APP_POLICY) in 0 until doc.indexOf(raw))
+        assertTrue(doc.contains("dshapp:token:") && doc.contains("Q=false"))
+        assertTrue(doc.endsWith(raw))
+        assertTrue(runCatching { miniAppDocument("测".repeat(45000), "token", "css", false) }.isFailure)
+        assertEquals(401, miniAppError("bad".repeat(500))!!.length)
+    }
+
     @Test fun workspaceImagesNeedAnOwnerAndNeverResolveWebOrCodeExamples() {
         val text = "Before ![portrait](img/a.png) after\n\n> ![two](<dir/photo 2.jpg>)\n\n" +
             "![web](https://example.com/secret.png)\n\n~~~md\n![example](skip.png)\n~~~"

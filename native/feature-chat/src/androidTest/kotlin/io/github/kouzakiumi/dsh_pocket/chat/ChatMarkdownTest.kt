@@ -15,6 +15,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -32,6 +33,42 @@ class ChatMarkdownTest {
 
     @get:Rule
     val rule = createComposeRule()
+
+    @Test fun miniAppReportsErrorsAndOnlyRequestsADraftOnExplicitAction() {
+        val strings = L10n.forTag("en")
+        var draft = ""
+        val source = "<title>Small test</title><h1>Hello</h1><script>console.error('sample error')</script>"
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatMarkdown("~~~dsh-app\n$source\n~~~", visualStrings = strings, onVisualDraft = { draft = it })
+            }
+        }
+        rule.onNodeWithText("Small test").assertExists()
+        rule.waitUntil(15000) {
+            rule.onAllNodesWithText(strings.viewAppErrors(1)).fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithText(strings.viewAppFullscreen).performClick()
+        rule.onNodeWithContentDescription(strings.commonClose).performClick()
+        rule.onNodeWithText(strings.viewAppSource).performClick()
+        rule.onNodeWithText(strings.chatPreview).performClick()
+        rule.onNodeWithText(strings.viewAppErrors(1)).performClick()
+        rule.onNodeWithText("sample error").assertExists()
+        assertEquals("", draft)
+        rule.onNodeWithText(strings.viewAppFix).performClick()
+        rule.runOnIdle { assertEquals(strings.viewAppFixMessage("Small test", "sample error"), draft) }
+    }
+
+    @Test fun plainHtmlWaitsForPreviewAndIncompleteAppCannotRun() {
+        val strings = L10n.forTag("en")
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatMarkdown("~~~html\n<h1>Page</h1>\n~~~\n\n~~~dsh-app\n<h1>Stopped</h1>", visualStrings = strings)
+            }
+        }
+        rule.onNodeWithText(strings.chatPreview).assertExists()
+        rule.onNodeWithText(strings.viewAppIncomplete).assertExists()
+        rule.onNodeWithTag("chat-app-viewport").assertDoesNotExist()
+    }
 
     @Test fun functionPlotReusesFullscreenFigureAndReadsTheSelectedAbscissa() {
         val strings = L10n.forTag("en")

@@ -309,7 +309,14 @@ private fun MarkdownBlockList(
                     val card = if (visualStrings != null && block.language == "dsh-ui" && cardCount++ < 2) {
                         remember(block) { parseVisualReply(block) }
                     } else null
-                    if (card != null && visualStrings != null) {
+                    val appStrings = visualStrings ?: labels.strings?.takeIf { LocalAppStreaming.current && !block.closed }
+                    if (appStrings != null && block.language in listOf("dsh-app", "html", "htm")) {
+                        key(block.code) {
+                            ChatAppCard(block, appStrings, block.language != "dsh-app", onVisualDraft, onLink) {
+                                MarkdownCodeBlock(block, labels)
+                            }
+                        }
+                    } else if (card != null && visualStrings != null) {
                         key(block.code) {
                             VisualReplyCard(card, visualStrings, onVisualDraft) { MarkdownCodeBlock(block, labels) }
                         }

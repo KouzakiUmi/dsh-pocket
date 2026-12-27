@@ -322,7 +322,9 @@ private fun AssistantMessage(
                     BoundedMessage(item.text, labels) {
                         val workspace = LocalChatWorkspacePictures.current
                         val passages = passageActions(item.text, item.messageId, labels, onQuote, replyMenu?.onReadSelection)
-                        androidx.compose.runtime.CompositionLocalProvider(LocalPassageActions provides passages) {
+                        androidx.compose.runtime.CompositionLocalProvider(
+                            LocalPassageActions provides passages, LocalAppStreaming provides item.streaming,
+                        ) {
                             ChatMarkdown(
                                 labels = labels.markdown,
                                 text = item.text,
