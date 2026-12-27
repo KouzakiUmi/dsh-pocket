@@ -149,6 +149,7 @@ internal fun timelineRows(
     items: List<ChatItem>, keys: List<String>, turns: List<SessionTurn>, running: Boolean,
     foldCompleted: Boolean, expanded: Set<String>, previous: ToolBatch? = null, artifactEnds: Set<Int> = emptySet(),
     cards: Map<ToolChatItem, ChatPluginToolCard?> = emptyMap(),
+    withHistory: Boolean = false,
 ): TimelineRows {
     val rows = ArrayList<TimelineRow>()
     val positions = IntArray(items.size)
@@ -160,6 +161,7 @@ internal fun timelineRows(
         while (!occupied.add(candidate)) candidate += ":"
         return candidate
     }
+    if (withHistory) rows.add(TimelineRow(header("history"), source = -1))
     var mergeEdits = false
     val talks = mutableMapOf<Int, PeerTalk>()
     val grouped = mutableMapOf<Int, Int>()

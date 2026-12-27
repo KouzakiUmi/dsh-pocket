@@ -792,6 +792,81 @@ class ChatTimelineTest {
         rule.onNodeWithText("last detail", substring = true).assertIsDisplayed()
     }
 
+    @Test fun historyHeaderScrollsWithRowsAndPrependPreservesTheFirstRealMessageTop() {
+        var start by mutableStateOf(21)
+        lateinit var timeline: ChatTimelineState
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                timeline = rememberChatTimelineState()
+                val rows = (start..80).map { UserChatItem(it, 0, "row $it", emptyList(), emptyList()) }
+                ChatTimeline(rows, labels(), Modifier.height(360.dp), state = timeline, historyHeader = {
+                    androidx.compose.material3.Text("Load older", Modifier.height(56.dp))
+                })
+            }
+        }
+        val height = rule.runOnIdle { timeline.listState.layoutInfo.viewportSize.height }
+        rule.onNodeWithTag(TIMELINE_TAG).performScrollToIndex(0)
+        rule.onNodeWithText("Load older").assertIsDisplayed()
+        val top = rule.runOnIdle {
+            assertFalse(timeline.pinned)
+            assertEquals(height, timeline.listState.layoutInfo.viewportSize.height)
+            timeline.listState.layoutInfo.visibleItemsInfo.single { it.key == "u21" }.offset
+        }
+        rule.runOnIdle { start = 1 }
+        rule.runOnIdle {
+            assertEquals(top, timeline.listState.layoutInfo.visibleItemsInfo.single { it.key == "u21" }.offset)
+            assertEquals(height, timeline.listState.layoutInfo.viewportSize.height)
+            assertFalse(timeline.pinned)
+            assertEquals(0, timeline.unreadRows)
+        }
+    }
+
+    @Test fun aTemporarilyShortReplyDoesNotTakeBackTheReadersScrollPosition() {
+        var body by mutableStateOf("line\n".repeat(90))
+        lateinit var timeline: ChatTimelineState
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                timeline = rememberChatTimelineState()
+                ChatTimeline(listOf(AssistantChatItem("a", body, "", streaming = true)), labels(),
+                    Modifier.height(280.dp), state = timeline)
+            }
+        }
+        rule.runOnIdle { timeline.listState.requestScrollToItem(0, 50) }
+        rule.runOnIdle { assertFalse(timeline.pinned); body = "short" }
+        rule.runOnIdle {
+            assertFalse(timeline.listState.canScrollForward)
+            assertFalse(timeline.pinned)
+            body = "new line\n".repeat(90)
+        }
+        rule.runOnIdle {
+            assertTrue(timeline.listState.canScrollForward)
+            assertEquals(0, timeline.listState.firstVisibleItemScrollOffset)
+            assertFalse(timeline.pinned)
+            assertTrue(timeline.showJump)
+        }
+    }
+
+    @Test fun appendingToLongFencedCodeKeepsItsFormattedBlockAndReadingOffset() {
+        var body by mutableStateOf("~~~kotlin\n" + "val setting = 1234567890\n".repeat(100))
+        lateinit var timeline: ChatTimelineState
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                timeline = rememberChatTimelineState()
+                ChatTimeline(listOf(AssistantChatItem("a", body, "", streaming = true)), labels(),
+                    Modifier.height(280.dp), state = timeline)
+            }
+        }
+        rule.runOnIdle { timeline.listState.requestScrollToItem(0, 16) }
+        repeat(4) {
+            rule.runOnIdle { assertFalse(timeline.pinned); body += "val more = $it\n" }
+            rule.onNodeWithTag("markdown_code_copy").assertExists()
+        }
+        rule.runOnIdle {
+            assertEquals(16, timeline.listState.firstVisibleItemScrollOffset)
+            assertTrue(timeline.hasNewContent)
+        }
+    }
+
     @Test fun viewportShrinkAndGrowingReplyFollowUnlessAReaderIsHoldingOrScrolling() {
         val history = (1..30).map { UserChatItem(it, 0, "line $it", emptyList(), emptyList()) }
         var last by mutableStateOf("short")

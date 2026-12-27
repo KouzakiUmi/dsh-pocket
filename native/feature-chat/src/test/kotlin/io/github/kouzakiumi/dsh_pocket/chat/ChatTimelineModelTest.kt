@@ -20,6 +20,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatTimelineModelTest {
+    @Test fun sessionRenderCacheHasAnIndependentLifetimeAndEvictsOldLargeReplies() {
+        val text = "# Heading\n\n" + "table value ".repeat(500)
+        val cache = TimelineMarkdownCache()
+        val old = cache.read(text, false)
+        assertTrue(old === cache.read(text, false))
+        assertFalse(old === cache.read(text, true))
+        assertFalse(old === TimelineMarkdownCache().read(text, false))
+        repeat(25) { cache.read(text + it, false) }
+        assertFalse(old === cache.read(text, false))
+    }
+
     @Test fun onlyChildToolsCanProposeAnIdAndTheRecordedIdWinsOverPrintedOutput() {
         fun child(name: String, meta: Any? = null, args: String = "{}", result: String = "started subagent alt-1") =
             ToolChatItem("id", name, args, ToolStatus.SUCCEEDED, resultParts = listOf(TextPart(result)), meta = meta).childId()

@@ -864,9 +864,9 @@ private fun ImageAttachmentTile(
 ): Unit = key(loadImage, image.attachmentId) {
     val side = if (single) 208.dp else 88.dp
     val thumbnail = attachmentBitmap(image, loadImage, with(LocalDensity.current) { side.roundToPx().coerceIn(1, 1024) })
-    val width = image.width?.takeIf { it > 0 } ?: thumbnail?.width ?: 1
-    val height = image.height?.takeIf { it > 0 } ?: thumbnail?.height ?: 1
-    val aspect = if (single) width.toFloat() / height else 1f
+    val width = image.width?.takeIf { it > 0 }
+    val height = image.height?.takeIf { it > 0 }
+    val aspect = if (single && width != null && height != null) width.toFloat() / height else 1f
     val modifier = Modifier
         .size(width = (side * minOf(aspect, 1f)).coerceAtLeast(1.dp),
             height = (side / maxOf(aspect, 1f)).coerceAtLeast(1.dp))

@@ -156,8 +156,10 @@ class ChatMarkdownTest {
             rule.waitUntil(5_000) { rule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
         }
         waitFor("markdown_workspace_retry")
+        val before = rule.onNodeWithTag("chat_item-a1").fetchSemanticsNode().size.height
         rule.onNodeWithTag("markdown_workspace_retry").performClick()
         waitFor("markdown_workspace_image")
+        assertEquals(before, rule.onNodeWithTag("chat_item-a1").fetchSemanticsNode().size.height)
         rule.onNodeWithTag("markdown_workspace_image").performClick()
         waitFor("attachment-picture-0")
         rule.runOnIdle { owner.value = null }
