@@ -6,6 +6,9 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelInUse
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelRestartNow
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelRestartLater
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLiveEnd
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelNeedsAddressAndKey
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonConfirm
@@ -54,6 +57,41 @@ class ChannelSettingsTest {
         assertEquals(JsonPrimitive("claude"), change["backend"])
         assertEquals(JsonPrimitive("c1"), change["channelId"])
         assertEquals(JsonPrimitive(false), change["restartLive"])
+    }
+
+    @Test fun restartingWorkingSessionsRequiresAnExtraConfirmationAndLaterNeverEndsThem() {
+        var used = false
+        var switched = false
+        val routes = ModelRoutes(object : AgentChannel {
+            override suspend fun request(op: String, args: JsonObject, timeout: Duration): JsonElement {
+                return when (op) {
+                    "channels" -> snapshot(channelRow(uses = if (used) setOf("claude") else emptySet()))
+                    "list" -> Json.parseToJsonElement(
+                        """{"live":[{"key":"claude/s","sessionId":"s","backendId":"claude","status":"running"}]}""")
+                    "channel-use" -> {
+                        assertEquals(JsonPrimitive(false), args["restartLive"])
+                        used = true
+                        buildJsonObject { put("restartRequired", true) }
+                    }
+                    else -> error("unexpected operation")
+                }
+            }
+        })
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                AgentChannelChoices(routes, strings, "claude", { true }, {}, { switched = true }, {},
+                    onRestart = { _, _ -> error("not authorized") })
+            }
+        }
+        await("channel-choice-c1")
+        compose.onNodeWithTag("channel-choice-c1").performScrollTo().performClick()
+        compose.onNodeWithText(strings.channelRestartNow).performClick()
+        compose.onNodeWithText(strings.agentLiveEnd).assertExists()
+        compose.onNodeWithText(strings.commonCancel).performClick()
+        compose.runOnIdle { assertTrue(!used) }
+        compose.onNodeWithTag("channel-choice-c1").performScrollTo().performClick()
+        compose.onNodeWithText(strings.channelRestartLater).performClick()
+        compose.runOnIdle { assertTrue(used && switched) }
     }
 
     @Test fun newChannelNeedsAKeyAndCancelClearsIt() {

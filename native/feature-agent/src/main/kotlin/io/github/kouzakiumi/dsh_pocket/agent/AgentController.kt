@@ -26,9 +26,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 
 enum class AgentConnection { Opening, Connected, Reconnecting, Disconnected, Ended }
@@ -56,6 +58,8 @@ sealed interface AgentNotice {
 
     /** A handoff no longer identifies one live session on this connection. */
     data object SessionChanged : AgentNotice
+    data class ChannelRestarted(val name: String) : AgentNotice
+    data object ChannelRestartFailed : AgentNotice
 
     /** The agent turned the model down. */
     data object ModelRefused : AgentNotice
@@ -189,6 +193,65 @@ class AgentController(
     }
 
     fun refresh() = loadList(null)
+
+    /** Only an explicit switch with "restart now" may end live processes. Never use close-all, and
+     * never resume a conversation until the matching Host close push put this visit to sleep. */
+    internal fun restartForChannel(
+        shown: AgentChat, confirmed: List<AgentLiveSession>, name: String, current: () -> Boolean,
+    ) {
+        val owner = generation
+        fun active(): Boolean {
+            val chat = mutable.value.chat ?: return false
+            return generation == owner && current() && mutable.value.history == null &&
+                chat.id == shown.id && chat.backendId == shown.backendId && chat.key == shown.key &&
+                chat.instanceId == shown.instanceId && !chat.sending &&
+                chat.connection in setOf(AgentConnection.Connected, AgentConnection.Ended)
+        }
+        if (!active() || !activity.canRunCommand(shown) || confirmed.isEmpty()) return
+        if (confirmed.any { it.backendId != shown.backendId || it.key != "${it.backendId}/${it.sessionId}" ||
+                it.sessionId.isBlank() } || confirmed.distinctBy { it.key }.size != confirmed.size) return
+        updateChat(owner) { it.copy(configuring = true) }
+        scope.launch {
+            try {
+                val ordered = confirmed.sortedBy { it.key == shown.key }
+                for (expected in ordered) {
+                    if (!active()) return@launch
+                    val now = operations.list(lang).live.singleOrNull { it.key == expected.key }
+                    if (!active()) return@launch
+                    check(now != null && matches(expected, now) && now.startedAt == expected.startedAt &&
+                        (expected.startedAt != null || !expected.instanceId.isNullOrBlank()) &&
+                        (now.status != "running" || expected.status == "running" && expected.turn != null &&
+                            now.turn == expected.turn) &&
+                        (now.key != shown.key || shown.instanceId == null || now.instanceId == shown.instanceId))
+                    operations.close(now.key)
+                }
+                if (!active()) return@launch
+                val after = operations.list(lang).live
+                check(after.none { session -> session.status != "disposed" && confirmed.any { it.key == session.key } })
+                if (confirmed.any { it.key == shown.key }) {
+                    val asleep = withTimeoutOrNull(10_000) {
+                        state.first { !active() || it.chat?.connection == AgentConnection.Ended }
+                    }
+                    if (!active()) return@launch
+                    if (asleep == null) {
+                        notice(AgentNotice.ChannelRestartFailed)
+                        return@launch
+                    }
+                    if (resumeEnded(owner, shown) == null || !current() || owner != generation) return@launch
+                }
+                if (current() && owner == generation) notice(AgentNotice.ChannelRestarted(name))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (current() && owner == generation) notice(AgentNotice.ChannelRestartFailed)
+            } finally {
+                if (owner == generation) {
+                    updateChat(owner) { it.copy(configuring = false) }
+                    if (current()) loadList(null, refresh = true)
+                }
+            }
+        }
+    }
 
     internal fun loadList(initialSessionKey: String?, refresh: Boolean = false) {
         val read = ++listRead
@@ -742,10 +805,15 @@ class AgentController(
         buffered = mutableListOf()
         updateChat(owner) { it.copy(connection = AgentConnection.Opening) }
         try {
-            val attachment = operations.resume(chat.backendId, sessionId, lang = lang)
+            val attachment = operations.resume(chat.backendId, sessionId, cwd = chat.cwd.ifBlank { null }, lang = lang)
             if (owner != generation) {
                 discard(attachment.session.key)
                 return null
+            }
+            if (attachment.session.backendId != chat.backendId || attachment.session.sessionId != sessionId ||
+                attachment.session.key != chat.key) {
+                discard(attachment.session.key)
+                throw DshRemoteException("agent-backends/resume-failed", "Unexpected session")
             }
             adopt(owner, attachment)
             return attachment.session.key

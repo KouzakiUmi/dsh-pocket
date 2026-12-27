@@ -101,7 +101,12 @@ data class AgentControlActions(
     val onMode: (String, Boolean) -> Unit = { _, _ -> },
 )
 
-typealias AgentChannelPicker = @Composable (String, () -> Boolean, () -> Unit, () -> Unit) -> Unit
+class AgentChannelActions(
+    val backend: String, val current: () -> Boolean, val switched: () -> Unit,
+    val restart: (List<AgentLiveSession>, String) -> Unit, val login: (() -> Unit)?, val dismiss: () -> Unit,
+)
+
+typealias AgentChannelPicker = @Composable (AgentChannelActions) -> Unit
 
 @Immutable
 data class AgentScreenActions(
@@ -135,6 +140,7 @@ data class AgentScreenActions(
     val onSignIn: ((AgentBackendInfo) -> Unit)? = null,
     val ownsComposer: (AgentChat) -> Boolean = { true },
     val channelPicker: AgentChannelPicker? = null,
+    val onRestart: ((AgentChat, List<AgentLiveSession>, String) -> Unit)? = null,
     val keyPage: (@Composable (String, () -> Boolean, () -> Unit) -> Unit)? = null,
 )
 
@@ -234,6 +240,8 @@ private fun NoticeBar(notice: AgentNotice?, strings: L10n, onDismiss: () -> Unit
         is AgentNotice.ImagesUnsupported -> strings.agentImagesUnsupported(notice.backend)
         is AgentNotice.ImageLimit -> strings.chatAttachmentLimit(notice.count.toLong())
         AgentNotice.SessionChanged -> strings.chatCommandHistoryChanged
+        is AgentNotice.ChannelRestarted -> strings.channelRestarted(notice.name)
+        AgentNotice.ChannelRestartFailed -> strings.agentLiveEndFailed(strings.chatCommandHistoryChanged)
         AgentNotice.ModelRefused -> strings.stateChatModelSwitchFailed
         is AgentNotice.ConfigUnconfirmed -> when {
             notice.backendId == "acp:pi" -> strings.piConfigUnconfirmed
@@ -538,13 +546,26 @@ private fun ChatPage(
         choosingChannel = true
     }
     val picker = actions.channelPicker
-    if (choosingChannel && routes && picker != null) picker(chat.backendId, { choosingChannel && current() }, {
-        if (choosingChannel && current()) {
-            choosingChannel = false
-            actions.onRefresh()
-            actions.controls.onRefresh()
-        }
-    }, { choosingChannel = false })
+    if (choosingChannel && routes && picker != null) {
+        fun valid() = choosingChannel && current()
+        picker(AgentChannelActions(chat.backendId, ::valid, switched = {
+            if (valid()) {
+                choosingChannel = false
+                actions.onRefresh()
+                actions.controls.onRefresh()
+            }
+        }, restart = { sessions, name ->
+            if (valid()) {
+                choosingChannel = false
+                actions.onRestart?.invoke(chat, sessions, name)
+            }
+        }, login = if (info == null || actions.onSignIn == null) null else ({
+            if (valid()) {
+                choosingChannel = false
+                actions.onSignIn.invoke(info)
+            }
+        }), dismiss = { choosingChannel = false }))
+    }
     if (controls) {
         val live = page.live.singleOrNull { it.backendId == chat.backendId && it.key == chat.key }
         val name = if (live != null) live.activeChannel?.text("name")

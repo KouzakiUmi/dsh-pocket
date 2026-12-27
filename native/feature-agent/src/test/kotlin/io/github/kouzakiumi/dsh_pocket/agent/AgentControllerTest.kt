@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 import io.github.kouzakiumi.dsh_pocket.chat.ChatFileDraft
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPermissionDecision
@@ -537,6 +538,40 @@ class AgentControllerTest {
         assertEquals(2, opens.size)
         assertEquals(opens[0].second, opens[1].second)
         assertEquals(0, ops("submit"))
+    }
+
+    @Test fun confirmedChannelRestartWaitsForThisVisitsCloseAndNeverSubmitsText() {
+        replies["open"] = { attachment().replace("\"capabilities\"", "\"cwd\":\"/work\",\"capabilities\"") }
+        controller.startNew("claude")
+        val shown = chat
+        val confirmed = AgentLiveSession("claude/s1", "claude", "s1", "/work", "idle", instanceId = "i")
+        replies["list"] = { if (ops("close") == 0) """{"live":[${attachment()}]}""" else """{"live":[]}""" }
+        controller.restartForChannel(shown, listOf(confirmed), "Work") { true }
+        assertEquals(1, ops("close"))
+        assertEquals(0, ops("close-all"))
+        assertEquals(1, ops("open"))
+        pushes.tryEmit(AgentPush.Closed("other/session", "ended"))
+        assertEquals(1, ops("open"))
+        pushes.tryEmit(AgentPush.Closed("claude/s1", "ended"))
+        assertEquals(2, ops("open"))
+        assertEquals("/work", sent.last { it.first == "open" }.second["cwd"]?.jsonPrimitive?.content)
+        assertEquals(AgentConnection.Connected, chat.connection)
+        assertEquals(AgentNotice.ChannelRestarted("Work"), controller.state.value.notice)
+        assertEquals(0, ops("submit"))
+    }
+
+    @Test fun channelRestartCannotCloseANewProcessOrANewTurnOnTheSameKey() {
+        open()
+        val expected = AgentLiveSession("claude/s1", "claude", "s1", "", "idle", instanceId = "i")
+        replies["list"] = { """{"live":[${attachment().replace("\"i\"", "\"new\"")}]}""" }
+        controller.restartForChannel(chat, listOf(expected), "Work") { true }
+        assertEquals(AgentNotice.ChannelRestartFailed, controller.state.value.notice)
+        replies["list"] = { """{"live":[${attachment().dropLast(1)},"status":"running"}]}""" }
+        controller.restartForChannel(chat, listOf(expected), "Work") { true }
+        assertEquals(AgentNotice.ChannelRestartFailed, controller.state.value.notice)
+        assertEquals(0, ops("close"))
+        assertEquals(0, ops("close-all"))
+        assertEquals(1, ops("open"))
     }
 
     @Test fun anEndedSessionIsResumedByTheNextMessage() {

@@ -509,13 +509,14 @@ private fun HostDestinations(
                     local = model.managedLocal,
                     onLoginTerminal = { command, valid -> terminal.open("", valid, command) },
                     onBackendChannels = { if (current()) nav.navigate(AgentChannelsPage(it)) },
-                    channelPicker = { backend, valid, switched, dismiss ->
-                        io.github.kouzakiumi.dsh_pocket.settings.AgentChannelSheet(agentHost, strings, backend,
-                            current = { current() && valid() }, onSwitched = switched, onDismiss = dismiss,
+                    channelPicker = { route ->
+                        io.github.kouzakiumi.dsh_pocket.settings.AgentChannelSheet(agentHost, strings, route.backend,
+                            current = { current() && route.current() }, onSwitched = route.switched,
+                            onDismiss = route.dismiss, onRestart = route.restart, onLogin = route.login,
                             onManage = {
-                                if (current() && valid()) {
-                                    dismiss()
-                                    nav.navigate(AgentChannelsPage(backend))
+                                if (current() && route.current()) {
+                                    route.dismiss()
+                                    nav.navigate(AgentChannelsPage(route.backend))
                                 }
                             })
                     },
