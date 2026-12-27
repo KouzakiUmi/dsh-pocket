@@ -41,6 +41,37 @@ internal class DockTodos(val rows: List<NativeProgressTodo>, running: Boolean, s
 
 internal data class DockActivity(val title: String, val detail: String = "", val copy: ActivityCopy? = null)
 
+internal fun NativeChatProgress.dockClock(sameClock: Boolean, running: Boolean): NativeChatProgress {
+    val skew = if (sameClock) 0L else clockSkewMs
+    val turn = turnStartedAt.takeIf { running } ?: compactingSince
+    return copy(
+        turnStartedAt = turn?.plus(skew),
+        stepStartedAt = (compactingSince ?: stepStartedAt)?.plus(skew),
+        rate = rate.takeIf { running },
+    )
+}
+
+/** Retain the original rate hysteresis so short bursts do not toggle Umi's playback. */
+internal class DockSpeedGauge {
+    private var level = 1
+    private var changed: Long? = null
+
+    fun update(tps: Double, now: Long): Int {
+        val target = when {
+            tps <= 0 -> 1
+            tps >= 75 || level == 4 && tps >= 60 -> 4
+            tps >= 30 || level >= 3 && tps >= 24 -> 3
+            else -> 2
+        }
+        val previous = changed
+        if (target != level && (previous == null || now - previous >= 900)) {
+            level = target
+            changed = now
+        }
+        return level
+    }
+}
+
 internal fun dockActivity(
     s: L10n, stopping: Boolean, requests: List<HostEvent>, items: List<ChatItem>, retry: Int?,
 ): DockActivity {

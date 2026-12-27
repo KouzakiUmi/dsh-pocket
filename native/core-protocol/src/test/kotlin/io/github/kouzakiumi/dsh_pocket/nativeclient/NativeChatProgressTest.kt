@@ -119,6 +119,69 @@ class NativeChatProgressTest {
             events.toList(), false, projections, null))
     }
 
+    @Test fun liveClockUsesTheFastestRecentLogEdgeAndRateNeverReplaysHistory() {
+        var now = 8100L
+        val pulse = NativeRunPulse { now }
+        fun frame() = pulse.project(NativeChatProgress())
+        fun chunk(index: Int, value: StreamChunk) =
+            pulse.chunk(AssistantChunkEvent("a", 1, index, 6000, value))
+        pulse.logEvent(event(4, "turn/start"))
+        pulse.logEvent(event(6, "step/start"))
+        pulse.logEvent(event(3, "tool/result"))
+        pulse.logEvent(event(4000, "step/end"))
+        assertEquals(2100L, frame().clockSkewMs)
+        chunk(0, TextDeltaChunk(0, " a "))
+        chunk(1, ReasoningDeltaChunk(0, "中"))
+        chunk(1, ReasoningDeltaChunk(0, "duplicate"))
+        chunk(2, ToolCallDeltaChunk(0, "call", argumentsDelta = "b"))
+        val old = checkNotNull(frame().rate)
+        assertEquals(2.4, old.tokensPerSecond(now, false), .001)
+        assertEquals(0.0, old.tokensPerSecond(now, true), .001)
+        assertEquals(1.2, old.tokensPerSecond(now + 1000, false), .001)
+        assertEquals(0.0, old.tokensPerSecond(now + 1201, false), .001)
+        pulse.reset(true)
+        chunk(2, TextDeltaChunk(0, "resync"))
+        assertNull(frame().rate)
+        now += 200
+        chunk(3, TextDeltaChunk(0, "again"))
+        assertEquals(3.0, checkNotNull(frame().rate).tokensPerSecond(now, false), .001)
+        assertEquals(2.4, old.tokensPerSecond(now, false), .001)
+        pulse.logEvent(event(7, "turn/start"))
+        assertNull(frame().rate)
+    }
+
+    @Test fun rateCalibratesPerAttemptAndTheNextBurstKeepsOnlyTheSessionScale() {
+        var now = 12_000L
+        val pulse = NativeRunPulse { now }
+        fun rate() = checkNotNull(pulse.project(NativeChatProgress()).rate).tokensPerSecond(now, false)
+        pulse.chunk(AssistantChunkEvent("one", 1, 0, 1, TextDeltaChunk(0, "中".repeat(100))))
+        assertEquals(120.0, rate(), .001)
+        pulse.chunk(AssistantChunkEvent("one", 1, 1, 2, UsageChunk(TokenUsage(0, 600))))
+        assertEquals(210.0, rate(), .001)
+        pulse.end("one")
+        now += 1250
+        pulse.chunk(AssistantChunkEvent("two", 1, 0, 3, TextDeltaChunk(0, "中")))
+        pulse.chunk(AssistantChunkEvent("two", 1, 1, 4, UsageChunk(TokenUsage(0, 300))))
+        assertEquals(2.1, rate(), .001)
+    }
+
+    @Test fun compactionCanSpanASnapshotOrRunOutsideATurnAndMustNotSurviveTurnEnd() {
+        val log = ChatTranscript()
+        seed(log, "{}", event(4, "compaction/start"))
+        assertEquals(4000L, log.progress.compactingSince)
+        assertFalse(log.running)
+        log.apply(event(5, "compaction/end"))
+        assertNull(log.progress.compactingSince)
+        log.apply(event(6, "turn/start"))
+        log.apply(event(7, "compaction/start"))
+        assertEquals(7000L, log.progress.compactingSince)
+        log.apply(event(8, "turn/end"))
+        assertNull(log.progress.compactingSince)
+        log.apply(event(9, "compaction/start"))
+        seed(log, "{}")
+        assertNull(log.progress.compactingSince)
+    }
+
     @Test fun pluginMessageIdsComeFromTheLogAndNeverFromRowKeys() {
         val log = ChatTranscript()
         seed(log, "{}", event(1, "user/message",

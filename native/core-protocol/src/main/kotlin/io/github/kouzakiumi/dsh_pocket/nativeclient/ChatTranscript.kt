@@ -26,10 +26,11 @@ class ChatTranscript(val showSyntheticUserMessages: Boolean = false) {
     private var runningOverride: Boolean? = null
     private var latestTitle: String? = null
     private var progressFold: NativeProgressFold? = null
+    private val pulse = NativeRunPulse()
     internal val progress: NativeChatProgress get() = (progressFold ?: NativeProgressFold(projections).also {
         log.values.forEach(it::append)
         progressFold = it
-    }).value
+    }).value.let(pulse::project)
 
     var header: SessionHeader? = null
         private set
@@ -148,6 +149,7 @@ class ChatTranscript(val showSyntheticUserMessages: Boolean = false) {
     fun apply(event: DshEvent): Boolean {
         return when (event) {
             is SessionSnapshotEvent -> {
+                pulse.reset(event.isResync)
                 if (!event.isResync) log.clear()
                 header = event.header
                 projections = event.projections
@@ -177,7 +179,10 @@ class ChatTranscript(val showSyntheticUserMessages: Boolean = false) {
                 val appended = previousLast == null || event.seq > previousLast
                 val fresh = event.seq > cursor
                 log[event.seq] = event
-                if (fresh) cursor = event.seq
+                if (fresh) {
+                    cursor = event.seq
+                    pulse.logEvent(event)
+                }
                 when (event) {
                     is InboxSplicedEvent -> if (fresh) spliceInbox(event)
                     is TitleChangedEvent -> recomputeTitle()
@@ -208,12 +213,14 @@ class ChatTranscript(val showSyntheticUserMessages: Boolean = false) {
             is AssistantChunkEvent -> {
                 val draft = drafts[event.attemptId] ?: return false
                 if (event.index < draft.nextIndex) return false
+                pulse.chunk(event)
                 draft.apply(event.chunk)
                 draft.nextIndex = event.index + 1
                 invalidateLive()
                 true
             }
             is AssistantStreamEnded -> {
+                pulse.end(event.attemptId)
                 val draft = drafts[event.attemptId] ?: return false
                 val seq = event.committedSeq
                 if (!event.committed || (seq != null && log.containsKey(seq))) {

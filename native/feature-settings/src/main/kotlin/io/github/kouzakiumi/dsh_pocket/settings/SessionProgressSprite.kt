@@ -70,7 +70,7 @@ internal object ProgressSprites {
 }
 
 @Composable
-internal fun ProgressActivitySprite(activity: DockActivity, s: L10n, reducedMotion: Boolean) {
+internal fun ProgressActivitySprite(activity: DockActivity, s: L10n, reducedMotion: Boolean, speed: Int = 1) {
     val context = LocalContext.current.applicationContext
     var resumed by remember { mutableStateOf(false) }
     LifecycleResumeEffect(Unit) {
@@ -86,9 +86,14 @@ internal fun ProgressActivitySprite(activity: DockActivity, s: L10n, reducedMoti
     }
     val slow = activity.title == s.commonWaitingApproval || activity.title == s.commonWaitingAnswer ||
         activity.title == s.commonStopping
+    val rate = when {
+        slow -> 0.6f
+        pose == 4 && speed >= 4 -> 1.15f
+        else -> 1f
+    }
     Crossfade(sheet, Modifier.size(35.dp, 28.dp), animationSpec = tween(if (moving) 160 else 0),
         label = "Umi") { visible ->
-        if (visible != null) SpriteFrame(visible, resumed && moving, if (slow) 0.6f else 1f)
+        if (visible != null) SpriteFrame(visible, resumed && moving, rate)
     }
 }
 
