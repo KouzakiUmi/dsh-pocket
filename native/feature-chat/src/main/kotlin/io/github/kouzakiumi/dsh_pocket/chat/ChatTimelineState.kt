@@ -28,6 +28,39 @@ class ChatTimelineState internal constructor(
     internal var stamp by mutableStateOf<String?>(null)
         private set
     private var expandingFrom: LazyListLayoutInfo? = null
+    private var sourceToRow = IntArray(0)
+    private var visibleKeys: List<String> = emptyList()
+    private var visibleSources = IntArray(0)
+    private var sourceKeys: List<String> = emptyList()
+
+    /** External jumps identify an item in the unmodified session frame. */
+    suspend fun scrollToSourceItem(index: Int) {
+        listState.scrollToItem(sourceToRow.getOrNull(index) ?: index)
+    }
+
+    /** When a just-finished turn folds away the current reading row, anchor its new header.
+     * Unchanged keys, including a prepend, are handled by LazyColumn itself. */
+    internal fun updateRows(keys: List<String>, next: TimelineRows) {
+        if (sourceToRow === next.sourceToRow) return
+        if (!pinned && !touching && !listState.isScrollInProgress && visibleKeys != next.keys) {
+            val first = listState.firstVisibleItemIndex
+            val old = visibleKeys.getOrNull(first)
+            if (old != null && old !in next.keys) {
+                val source = visibleSources.getOrNull(first)?.let { sourceKeys.getOrNull(it) }
+                val index = source?.let { keys.indexOf(it) } ?: -1
+                val target = next.sourceToRow.getOrNull(index)
+                if (target != null) listState.requestScrollToItem(target)
+            }
+        }
+        sourceToRow = next.sourceToRow
+        sourceKeys = keys
+        if (visibleKeys != next.keys || visibleSources.size != next.rows.size || next.rows.indices.any {
+            visibleSources[it] != next.rows[it].source
+        }) {
+            visibleKeys = next.keys
+            visibleSources = IntArray(next.rows.size) { next.rows[it].source }
+        }
+    }
 
     /** A tap can release before its row has grown. Wait for the next layout to test the gap. */
     internal fun holdExpansion() {

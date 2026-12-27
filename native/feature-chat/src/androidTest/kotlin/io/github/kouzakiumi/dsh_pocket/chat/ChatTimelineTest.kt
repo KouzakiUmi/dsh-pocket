@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.chat
 
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -43,6 +44,40 @@ import org.junit.Test
 class ChatTimelineTest {
     @get:Rule
     val rule = createComposeRule()
+
+    @Test fun foldedToolsExpandInTheSameLazyListAndTheNextPromptUsesItsVisiblePosition() {
+        val items = (1..3).map { ToolChatItem("cmd" + it, "bash", "{}", ToolStatus.SUCCEEDED, seq = it + 1) } +
+            AssistantChatItem("answer", "answer", "reasoning", seq = 5) +
+            (7..38).map { UserChatItem(it, 0, "prompt " + it, emptyList(), emptyList()) }
+        val turns = sessionTurnsOf(listOf(SessionTraceEvent(Kind.Start, 1, 1, 1),
+            SessionTraceEvent(Kind.End, 6, 100, 1, reason = "completed")))
+        val layout = ChatTurnLayout(items, turns, running = false, foldCompletedTurns = true)
+        lateinit var timeline: ChatTimelineState
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                timeline = rememberChatTimelineState()
+                CompositionLocalProvider(LocalChatTurnLayout provides layout) {
+                    ChatTimeline(items, labels(), Modifier.height(320.dp), state = timeline)
+                }
+            }
+        }
+        rule.onNodeWithTag(TIMELINE_TAG).performScrollToIndex(0)
+        rule.onNodeWithTag("chat_item-answer-thinking").assertDoesNotExist()
+        rule.onNodeWithTag("chat-disclosure-fold:turn:1:tcmd1").performClick()
+        rule.onNodeWithTag("chat-disclosure-fold:tools:tcmd1").performClick()
+        rule.onNodeWithTag("chat_item-tcmd1-tool").assertIsDisplayed()
+        rule.onNodeWithTag("chat-disclosure-fold:turn:1:tcmd1").performClick()
+        rule.runOnIdle {
+            timeline.onUserScroll()
+            CoroutineScope(Dispatchers.Main).launch { timeline.scrollToSourceItem(10) }
+        }
+        rule.waitForIdle()
+        rule.runOnIdle {
+            val top = timeline.listState.firstVisibleItemIndex
+            assertEquals(8, top)
+            assertEquals("u13", timeline.listState.layoutInfo.visibleItemsInfo.first { it.index == top }.key)
+        }
+    }
 
     @Test fun compactFooterRetainsSpokenPluginNotesAndOpensItsOwnTurn() {
         val s = L10n.forTag("en")

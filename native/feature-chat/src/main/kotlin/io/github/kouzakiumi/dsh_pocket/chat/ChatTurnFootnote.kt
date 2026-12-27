@@ -24,7 +24,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
 
-private val ChatItem.turnPoint: Int? get() = when (this) {
+internal val ChatItem.turnPoint: Int? get() = when (this) {
     is UserChatItem -> seq
     is AssistantChatItem -> seq?.takeUnless { streaming || screenLine }
     is ToolChatItem -> callSeq ?: seq
