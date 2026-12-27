@@ -153,7 +153,9 @@ internal fun HiveWorkSheet(
             if (creating) {
                 HiveRoomSetupFields(host, roster, localNode, strings, setup, saved, !busy && prefs != null) { draft = it }
             } else {
-                target.task?.let { id -> view?.tasks?.get(id)?.let { Text(it.title) } }
+                if (view != null && target.task != null) view.tasks[target.task]?.let {
+                    Text(view.taskLabel(it, strings))
+                }
                 if (!assigning) FilterChip(selected = seat == null, enabled = !busy,
                     onClick = { seat = null }, label = { Text(strings.hiveNobodyYet) })
                 for (member in view?.seats.orEmpty().values) FilterChip(
