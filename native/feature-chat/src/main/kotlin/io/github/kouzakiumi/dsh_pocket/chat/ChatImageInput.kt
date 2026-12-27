@@ -127,7 +127,17 @@ internal fun interface ChatImageLoader {
     fun load(uri: Uri): LoadedChatImage?
 }
 
-private class ChatInputEntry(val attachment: ChatComposerAttachment, val loaded: LoadedChatPart)
+internal class ChatInputEntry(val attachment: ChatComposerAttachment, val loaded: LoadedChatPart)
+
+/** Immutable, in-memory originals for a prompt the phone itself sent. A removed file needs a fresh upload. */
+class QueuedChatAttachments internal constructor(internal val entries: List<ChatInputEntry>) {
+    val attachments = entries.map { it.attachment }
+    val images = entries.mapNotNull { (it.loaded as? LoadedChatImage)?.image }
+    val files = entries.mapNotNull { entry ->
+        val file = (entry.loaded as? LoadedChatFile)?.file ?: return@mapNotNull null
+        ChatFileDraft(entry.attachment.id, file.name, file.bytes)
+    }
+}
 
 /**
  * One shared count and memory budget for the images and files of this conversation.
@@ -223,7 +233,12 @@ class ChatImageInput internal constructor(
 
     fun retainQueued(requestId: String, ids: List<String>) {
         if (closed || ids.isEmpty() || ids != entries.map { it.attachment.id }) return
-        queued[requestId] = entries
+        retainQueued(requestId, QueuedChatAttachments(entries))
+    }
+
+    fun retainQueued(requestId: String, payload: QueuedChatAttachments) {
+        if (closed) return
+        queued[requestId] = payload.entries
         while (queued.values.sumOf { parts -> parts.sumOf { it.loaded.byteCount.toLong() } } > MaxChatImagesTotalBytes ||
             queued.size > MaxChatImages) discardQueued(queued.keys.first())
     }
@@ -231,6 +246,15 @@ class ChatImageInput internal constructor(
     fun discardQueued(requestId: String) {
         queued.remove(requestId)
         seenQueued.remove(requestId)
+    }
+
+    fun queuedAttachments(requestId: String, count: Int): QueuedChatAttachments? =
+        queued[requestId]?.takeIf { !closed && it.size == count }?.let(::QueuedChatAttachments)
+
+    fun restoreQueued(payload: QueuedChatAttachments): Boolean {
+        if (closed || busy || entries.isNotEmpty() || cameraFile != null) return false
+        entries = payload.entries
+        return true
     }
 
     fun reconcileQueued(inbox: Set<String>, items: List<ChatItem>) {
@@ -243,13 +267,9 @@ class ChatImageInput internal constructor(
 
     /** Capture an immutable receipt before removeQueueItem. Its event can arrive ahead of the RPC response. */
     fun queuedRestore(requestId: String, count: Int): (() -> Boolean)? {
-        val previous = queued[requestId]?.takeIf { it.size == count } ?: return null
+        val previous = queuedAttachments(requestId, count) ?: return null
         return {
-            if (closed || busy || entries.isNotEmpty() || cameraFile != null) false else {
-                entries = previous
-                discardQueued(requestId)
-                true
-            }
+            restoreQueued(previous).also { if (it) discardQueued(requestId) }
         }
     }
 

@@ -1,0 +1,223 @@
+package io.github.kouzakiumi.dsh_pocket.shell
+
+import io.github.kouzakiumi.dsh_pocket.chat.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import io.github.kouzakiumi.dsh_pocket.nativeclient.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+internal fun uncertainDelivery(error: Exception, attached: Boolean) =
+    error is DshTransportException || error is DshCarrierLostException ||
+        attached && error is DshRemoteException && error.code == "RESPONSE_TOO_LARGE"
+
+/** A host inbox id cannot be reused as a send id. Keep the new id only for an unresolved response. */
+internal class QueueDelivery(
+    val source: QueuedPrompt,
+    val payload: QueuedChatAttachments?,
+    val text: String = source.text,
+    val attempt: Attempt = Attempt(text, payload?.attachments.orEmpty().map { it.id }),
+    val mode: PromptMode = if (source.steering) PromptMode.STEER else PromptMode.QUEUE,
+) {
+    val display get() = withoutAppNotes(text)
+    val preview get() = (payload?.attachments.orEmpty().map { it.name } + display).filter { it.isNotBlank() }.joinToString(" · ")
+
+    fun delivered(items: List<ChatItem>, queue: List<QueuedPrompt>): Boolean =
+        attempt.observed(items, queue) || source.requestId?.let { id ->
+            items.any { it is UserChatItem && it.requestId == id }
+        } == true
+
+    fun retry(edited: String): QueueDelivery? {
+        val body = edited.trim()
+        if (body.isEmpty() && payload == null) return null
+        val same = body == display.trim()
+        if (same && attempt.submittedText != null) return this
+        val next = when {
+            same -> text
+            body.isEmpty() -> ""
+            else -> leadingNotes.find(text)?.value.orEmpty() + body
+        }
+        return QueueDelivery(source, payload, next, mode = PromptMode.QUEUE)
+    }
+
+    private companion object {
+        val leadingNotes = Regex("""^(?:<dsh-note>[\s\S]*?</dsh-note>\n?)+""")
+    }
+}
+
+internal fun QueuedPrompt.canReissue(images: ChatImageInput?): Boolean {
+    if (!message.source.isHuman || id.isBlank() || message.parts.any { it !is TextPart && it !is FilePart && it !is ImagePart }) {
+        return false
+    }
+    val count = message.parts.count { it !is TextPart }
+    if (count == 0) return withoutAppNotes(text).isNotBlank()
+    return requestId?.let { images?.queuedAttachments(it, count) } != null
+}
+
+/** Capture the selected item and only the replayable next-turn items behind it. Never take a second interjection. */
+internal fun queuePlan(queue: List<QueuedPrompt>, selected: QueuedPrompt, images: ChatImageInput?): List<QueueDelivery> {
+    val at = queue.indexOf(selected)
+    if (at < 0 || !selected.canReissue(images)) return emptyList()
+    return queue.drop(at).mapNotNull { item ->
+        if (item != selected && item.steering || !item.canReissue(images)) return@mapNotNull null
+        val count = item.message.parts.count { it !is TextPart }
+        val payload = item.requestId?.let { images?.queuedAttachments(it, count) }
+        if (count > 0 && payload == null) null else QueueDelivery(item, payload)
+    }
+}
+
+/** The cancel RPC acknowledges the request only. The idle event is the barrier before any later removal or resend. */
+internal suspend fun moveQueued(
+    plan: List<QueueDelivery>,
+    takeOut: suspend (QueueDelivery) -> Boolean,
+    idle: suspend () -> Boolean,
+    deliver: suspend (QueueDelivery) -> Unit,
+) {
+    val first = plan.firstOrNull() ?: return
+    if (!takeOut(first) || !idle()) return
+    val moved = mutableListOf(first)
+    for (next in plan.drop(1)) if (takeOut(next)) moved += next
+    for (item in moved) deliver(item)
+}
+
+internal fun ChatHostModel.sendQueuedNow(
+    chat: Conversation, owner: SessionActions, selected: QueuedPrompt, images: ChatImageInput?,
+    strings: L10n, canRestore: () -> Boolean,
+) = updateQueue(chat, owner, strings.stateSendFailed) {
+    fun current() = selection === chat && chat.owns(owner)
+    val plan = queuePlan(chat.session.state.value.inbox, selected, images)
+    if (plan.isEmpty() || chat.queuedRecovery.any { it.source.id == selected.id }) return@updateQueue
+    suspend fun takeOut(row: QueueDelivery): Boolean {
+        if (!current() || chat.session.state.value.inbox.singleOrNull { it.id == row.source.id } != row.source) return false
+        try {
+            owner.commands.removeQueueItem(row.source.id)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            if (current() && (e !is DshRemoteException || e.code != "session/queue-item-not-found")) {
+                error = strings.stateSendFailed
+            }
+            return false
+        }
+        // A replacement follow can predate the response. Retain the removed bytes in this chat only.
+        if (selection === chat) chat.queuedRecovery = chat.queuedRecovery + row
+        row.source.requestId?.let { images?.discardQueued(it) }
+        return current()
+    }
+    suspend fun awaitIdle(): Boolean {
+        if (!current()) return false
+        if (!chat.session.state.value.running) return true
+        chat.stopping = true
+        try {
+            owner.commands.cancel()
+            val settled = withTimeoutOrNull(10_000) {
+                chat.session.state.first { it.actions !== owner || !it.running }
+            }
+            if (settled != null && !settled.running && current()) return true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // The removed row stays editable. A late idle event must never resume this send.
+        } finally {
+            chat.stopping = false
+        }
+        if (current()) error = strings.stateChatStopFailed
+        return false
+    }
+    chat.movingQueue = true
+    try {
+        moveQueued(plan, ::takeOut, ::awaitIdle) { row ->
+            if (!current()) return@moveQueued
+            val delivered = putBack(chat, owner, row, images, strings)
+            if (!delivered && current() && canRestore() && chat.draft.isEmpty() && chat.retry == null) {
+                val draft = restoreChatDraft(row.display)
+                if (row.payload == null || images?.restoreQueued(row.payload) == true) {
+                    chat.draft = draft.text
+                    chat.restoredQuote = draft.quote
+                    chat.importedText = draft.text.takeIf { it.trimStart().startsWith("/") }
+                    chat.draftVersion++
+                    // Preserve the reissued id after a lost acknowledgement, including stripped private notes.
+                    if (row.attempt.submittedText != null) {
+                        row.attempt.started(draft, original = true)
+                        chat.retry = row.attempt
+                    }
+                    chat.queuedRecovery = chat.queuedRecovery - row
+                }
+            }
+        }
+    } finally {
+        chat.movingQueue = false
+    }
+}
+
+internal fun ChatHostModel.retryQueued(
+    chat: Conversation, owner: SessionActions, failed: QueueDelivery, edited: String,
+    images: ChatImageInput?, strings: L10n,
+) = updateQueue(chat, owner, strings.stateSendFailed) {
+    val frame = chat.session.state.value
+    if (failed !in chat.queuedRecovery || failed.delivered(frame.items, frame.inbox) ||
+        frame.inbox.any { it.id == failed.source.id }) return@updateQueue
+    val next = failed.retry(edited) ?: return@updateQueue
+    chat.queuedRecovery = chat.queuedRecovery.map { if (it === failed) next else it }
+    chat.movingQueue = true
+    try {
+        putBack(chat, owner, next, images, strings)
+    } finally {
+        chat.movingQueue = false
+    }
+}
+
+private suspend fun ChatHostModel.putBack(
+    chat: Conversation, owner: SessionActions, row: QueueDelivery, images: ChatImageInput?, strings: L10n,
+): Boolean {
+    fun current() = selection === chat && chat.owns(owner)
+    fun observed() = chat.session.state.value.let { row.delivered(it.items, it.inbox) }
+    val attempt = row.attempt
+    val payload = row.payload
+    val retrying = attempt.submittedText != null
+    if (!current() || row !in chat.queuedRecovery) return false
+    if (observed()) {
+        chat.queuedRecovery = chat.queuedRecovery - row
+        return true
+    }
+    var sending = false
+    try {
+        val receipts = attempt.stage(payload?.files.orEmpty()) { file ->
+            if (!current()) throw RetiredSessionOperation()
+            withContext(Dispatchers.Default) { owner.commands.stageFile(file.name, file.bytes) }
+        }
+        if (!current()) return false
+        val mode = checkNotNull(attempt.modeForDispatch(row.mode))
+        sending = true
+        attempt.started(ChatDraftSubmission(row.text, attachments = payload?.attachments.orEmpty()))
+        chatView?.versions?.dispatch(chat.id, attempt.requestId)
+        if (payload != null) images?.retainQueued(attempt.requestId, payload)
+        withContext(Dispatchers.Default) {
+            owner.commands.prompt(row.text, images = payload?.images.orEmpty(), fileReceiptIds = receipts,
+                requestId = attempt.requestId, mode = mode, timeZone = java.util.TimeZone.getDefault().id)
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (e: Exception) {
+        if (!current()) return false
+        if (!observed()) {
+            val uncertain = retrying || sending && uncertainDelivery(e, payload != null)
+            if (!uncertain) {
+                attempt.rejected()
+                chatView?.versions?.reject(chat.id, attempt.requestId)
+                images?.discardQueued(attempt.requestId)
+            }
+            error = when {
+                uncertain -> strings.chatTimelineReceiptUnknown
+                !sending -> strings.stateAttachmentUploadFailed
+                else -> strings.stateSendFailed
+            }
+            return false
+        }
+    }
+    if (current()) chat.queuedRecovery = chat.queuedRecovery - row
+    return true
+}

@@ -178,6 +178,13 @@ internal class ReplyVersions(initial: ReplyIndex = ReplyIndex(), private val sav
         if (index.needsPrompt(id)) dispatched.getOrPut(id) { mutableSetOf() } += requestId
     }
 
+    fun reject(id: String, requestId: String) {
+        dispatched[id]?.let { requests ->
+            requests.remove(requestId)
+            if (requests.isEmpty()) dispatched.remove(id)
+        }
+    }
+
     fun observe(id: String, items: List<ChatItem>) {
         val pending = dispatched[id] ?: return
         val prompt = items.firstOrNull { it is UserChatItem && it.requestId in pending } as? UserChatItem ?: return

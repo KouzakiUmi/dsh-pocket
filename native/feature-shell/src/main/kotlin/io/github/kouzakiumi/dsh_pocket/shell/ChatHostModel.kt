@@ -1029,27 +1029,22 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                     actions.commands.prompt(attempt.text, images = images, fileReceiptIds = receipts, requestId = attempt.requestId,
                         mode = mode, timeZone = java.util.TimeZone.getDefault().id)
                 }
-            } catch (e: DshRemoteException) {
-                if (!retrying) {
-                    attempt.rejected()
-                    tray?.discardQueued(attempt.requestId)
-                }
-                if (e.code != "session/steer-unavailable") throw e
-                checkCurrent(chat, actions)
-                // A rejection now cannot settle an earlier lost response.
-                if (!retrying) chat.retry = null
-                error = if (retrying) strings.chatCommandCompactionPrevious else strings.stateChatTurnEnded
-                return@runOperation
-            } catch (e: DshHttpException) {
-                if (!retrying) {
-                    attempt.rejected()
-                    tray?.discardQueued(attempt.requestId)
-                }
-                throw e
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                if (current(chat, actions)) error = strings.chatTimelineReceiptUnknown
+            } catch (e: Exception) {
+                checkCurrent(chat, actions)
+                // A rejection now cannot settle an earlier lost response.
+                val uncertain = uncertainDelivery(e, ids.isNotEmpty())
+                if (!retrying && !uncertain) {
+                    attempt.rejected()
+                    tray?.discardQueued(attempt.requestId)
+                    host?.view?.versions?.reject(chat.id, attempt.requestId)
+                }
+                if (e is DshRemoteException && e.code == "session/steer-unavailable") {
+                    if (!retrying) chat.retry = null
+                    error = if (retrying) strings.chatCommandCompactionPrevious else strings.stateChatTurnEnded
+                } else if (uncertain || retrying) error = strings.chatTimelineReceiptUnknown
+                else throw e
                 return@runOperation
             }
             checkCurrent(chat, actions)
@@ -1064,6 +1059,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     fun reconcileReceipt(chat: Conversation, actions: SessionActions, images: ChatImageInput, strings: L10n) {
         if (!current(chat, actions) || chat.busy) return
         val frame = chat.session.state.value
+        chat.queuedRecovery = chat.queuedRecovery.filterNot { it.delivered(frame.items, frame.inbox) }
         images.reconcileQueued(frame.inbox.mapNotNullTo(mutableSetOf()) { it.requestId }, frame.items)
         val attempt = chat.retry ?: return
         val text = attempt.submittedText ?: return
@@ -1492,6 +1488,8 @@ internal class Conversation private constructor(
     var restoredQuote by mutableStateOf<String?>(null)
     var regenerating by mutableStateOf(false)
     var replyTray by mutableStateOf<ReplyTray?>(null)
+    var queuedRecovery by mutableStateOf(emptyList<QueueDelivery>())
+    var movingQueue by mutableStateOf(false)
     var forkNotice by mutableStateOf<ForkNotice?>(null)
     var revealReply by mutableStateOf<ReplyReveal?>(null)
     var draftVersion by mutableIntStateOf(0)
@@ -1540,6 +1538,7 @@ internal class Conversation private constructor(
         active = false
         replyTray?.ready?.complete(null)
         replyTray = null
+        queuedRecovery = emptyList()
         pendingEntry = null
         importedText = null
         grant = null
