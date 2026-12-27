@@ -610,9 +610,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         if (source.home.web) {
             source.home.resolve(source.view.state, sessions, workspace ?: return)
             syncViewedNotificationTarget()
-        } else source.view.state.takeRestore(sessions, workspace) { id ->
-            source.view.pendingSetup.contains(id) && source.view.drafts.hasText(id)
-        }?.let { select(it, restoring = true) }
+        } else source.view.takeChatRestore(sessions, workspace)?.let { select(it, restoring = true) }
     }
 
     fun filterWorkspace(actions: WorkspaceActions, id: String?) {

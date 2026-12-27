@@ -35,9 +35,10 @@ private val revisions = AtomicInteger()
 
 /** The native palette dispatches an index including group headings. Reject taps from a retired listing. */
 @Composable
-private fun PaletteView(
-    rows: List<Pair<Map<String, Any?>, Candidate?>>, choose: (Candidate, Boolean) -> Unit,
+internal fun PaletteView(
+    rows: List<Pair<Map<String, Any?>, Candidate?>>, dismiss: () -> Unit, choose: (Candidate, Boolean) -> Unit,
 ) {
+    androidx.activity.compose.BackHandler(onBack = dismiss)
     val colors = MaterialTheme.colorScheme
     val assets = LocalContext.current.assets
     val icons = remember(assets) {
@@ -105,7 +106,7 @@ internal fun ComposerCandidates(
         if (token != input) {
             val exact = resolveCommand(commands, input)?.takeIf { it.hint != null } ?: return
             PaletteView(listOf(mapOf("kind" to "hint", "title" to exact.title,
-                "detail" to (exact.hint?.takeIf(String::isNotBlank) ?: exact.description)) to null)) { _, _ -> }
+                "detail" to (exact.hint?.takeIf(String::isNotBlank) ?: exact.description)) to null), dismiss = { dismissed = true }) { _, _ -> }
             return
         }
         matchingCommands(commands, input).groupBy { it.group ?: s.activitySlashCommands }.map { (group, rows) ->
@@ -203,5 +204,5 @@ internal fun ComposerCandidates(
             }
         }
     }
-    PaletteView(rows, ::choose)
+    PaletteView(rows, { dismissed = true }, ::choose)
 }

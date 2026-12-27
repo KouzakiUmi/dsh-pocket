@@ -152,6 +152,11 @@ internal class ChatViewPersistence private constructor(
     val versions = ReplyVersions(replies) { index -> save { writeReplies(index) } }
     val attachmentDrafts = io.github.kouzakiumi.dsh_pocket.chat.ChatDraftMedia()
     val drafts = SessionDrafts(draftTexts) { id, text -> save { saveDraft(id, text) } }
+    // Creation moves the first prompt before the first frame arrives. The user may
+    // have kept the defaults or the host may already have applied the initial picks.
+    fun takeChatRestore(rows: List<SessionSummary>?, registry: WorkspaceSnapshot?): String? =
+        state.takeRestore(rows, registry) { id -> id != NEW_DRAFT && drafts.hasText(id) }
+
     val state = ChatViewState(
         workspace, sessionId,
         saveWorkspace = { value -> save { saveWorkspace(value) } },

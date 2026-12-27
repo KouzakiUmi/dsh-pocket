@@ -32,6 +32,28 @@ class SetupPagesTest {
     private val strings = L10n.forTag("en")
     private fun click(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
 
+    @Test fun backDismissesCandidatesAndArgumentHintsBeforeLeavingTheConversation() {
+        var left = false
+        var stage by mutableIntStateOf(0)
+        lateinit var back: androidx.activity.OnBackPressedDispatcher
+        compose.setContent {
+            back = checkNotNull(androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+            androidx.activity.compose.BackHandler { left = true }
+            if (stage < 2) {
+                val kind = if (stage == 0) "empty" else "hint"
+                PaletteView(listOf(mapOf("kind" to kind, "title" to "Preview") to null),
+                    dismiss = { stage++ }) { _, _ -> fail("Back must not pick a command") }
+            }
+        }
+        for (next in 1..2) {
+            compose.onNodeWithTag("composer-candidates").assertExists()
+            compose.runOnIdle { back.onBackPressed() }
+            compose.runOnIdle { assertEquals(next, stage); assertFalse(left) }
+        }
+        compose.onNodeWithTag("composer-candidates").assertDoesNotExist()
+        compose.runOnIdle { back.onBackPressed(); assertTrue(left) }
+    }
+
     @Test fun tableTintPreviewFollowsTheSelectedRadioRow() {
         compose.setContent {
             var choice by remember { mutableStateOf(ChatTableTint.Follow) }

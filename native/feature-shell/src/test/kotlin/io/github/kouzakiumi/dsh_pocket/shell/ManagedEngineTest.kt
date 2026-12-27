@@ -411,6 +411,24 @@ class ManagedEngineTest {
         assertFalse(model.firstLogin)
     }
 
+    @Test fun firstPromptSurvivesRestartAfterAllocationEvenWithoutPendingOptions(): Unit = runBlocking {
+        val store = FlutterSharedPrefsStore(app)
+        val owner = ChatViewPrefs(store, "ssh", "one")
+        assertTrue(owner.saveSelection("allocated"))
+        assertTrue(owner.saveDraft("allocated", "unsent"))
+        val rows = listOf(SessionSummary("allocated", Instant.EPOCH, running = false, blank = true, agentAvailable = true))
+        val live = WorkspaceSnapshot(emptyList(), emptyList(), emptySet())
+        val view = ChatViewPersistence.remote(store, this, RemoteProfile("ssh", "one"))
+        assertFalse(view.pendingSetup.contains("allocated"))
+        assertNull(view.takeChatRestore(rows, null))
+        assertEquals("allocated", view.takeChatRestore(rows, live))
+        assertEquals("unsent", view.drafts.take("allocated")?.text)
+        assertNull(view.takeChatRestore(rows, live))
+        assertTrue(ChatViewPrefs(store, "computer", "other").saveSelection("allocated"))
+        val other = ChatViewPersistence.remote(store, this, RemoteProfile("computer", "other"))
+        assertNull(other.takeChatRestore(rows, live))
+    }
+
     @Test fun remoteProfilesWithTheSameDeviceIdAreSeparatedByKind(): Unit = runBlocking {
         val store = FlutterSharedPrefsStore(app)
         for (kind in listOf("ssh", "relay", "computer")) {
