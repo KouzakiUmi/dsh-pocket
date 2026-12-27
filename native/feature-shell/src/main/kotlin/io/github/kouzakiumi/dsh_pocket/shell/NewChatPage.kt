@@ -120,6 +120,21 @@ internal fun NewChatPage(
                 (draft.permission ?: permissions.firstOrNull { it.isDefault } ?: permissions.firstOrNull())?.let {
                     option("new-chat-permission", 0xe083, strings.featuresPermissions, it.title) { picker = Picker.Permission }
                 }
+                val view = model.chatView
+                val folders = view?.folders?.layout?.folders.orEmpty()
+                if (view != null && folders.isNotEmpty()) {
+                    val selected = folders.firstOrNull { it.id == view.pendingFolder }
+                    var choosing by remember(view, draft, enabled) { mutableStateOf(false) }
+                    option("new-chat-folder", 0xe01c, strings.viewNewChatFolder,
+                        selected?.let { strings.shellFolderLabel(it.name) } ?: strings.shellFolders) {
+                        if (current() && !draft.busy) choosing = true
+                    }
+                    if (choosing) ChatMoveFolderSheet(strings, folders, setOf(selected?.id), enabled,
+                        onDismiss = { choosing = false }) { folder ->
+                        if (choosing && current() && model.chatView === view) model.chooseDraftFolder(draft, folder?.id)
+                        choosing = false
+                    }
+                }
             }
         }
         if (draft.generation == null) {

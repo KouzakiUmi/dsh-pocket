@@ -22,6 +22,46 @@ import androidx.compose.ui.input.pointer.pointerInput
 import java.util.UUID
 import kotlin.math.roundToInt
 
+/** Both the drawer and a first-send draft use the same folder list. Drafts cannot create folders. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChatMoveFolderSheet(
+    strings: L10n,
+    folders: List<ChatFolder>,
+    current: Set<String?>,
+    enabled: Boolean,
+    onDismiss: () -> Unit,
+    onCreate: (() -> Unit)? = null,
+    onChoose: (ChatFolder?) -> Unit,
+) {
+    DshBottomSheet(onDismissRequest = onDismiss,
+        title = if (onCreate == null) strings.shellFolders else strings.shellMoveToFolder,
+        closeContentDescription = strings.commonClose, showDragHandle = false) {
+        Column(Modifier.fillMaxWidth().weight(1f, fill = false).imePadding()
+            .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 18.dp)) {
+            for (folder in folders) key(folder.id) {
+                val selected = current.singleOrNull() == folder.id
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("home-move-to-${folder.id}")
+                    .clickable(enabled = enabled, role = Role.Button) {
+                        if (selected) onDismiss() else onChoose(folder)
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                    FolderMark(folder.tint, folder.emoji)
+                    Text(folder.name, Modifier.weight(1f).padding(horizontal = 10.dp),
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (folder.sessions.isNotEmpty()) Text(folder.sessions.size.toString(),
+                        Modifier.padding(end = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall)
+                    if (selected) ChatGlyph(0xe02f, size = 20, color = MaterialTheme.colorScheme.primary)
+                    else Spacer(Modifier.width(20.dp))
+                }
+            }
+            if (onCreate != null) DrawerAction(strings.shellNewFolder, 0xe040, "home-new-folder", enabled) { onCreate() }
+            if (current.any { it != null }) DrawerAction(strings.shellMoveOutOfFolder, 0xe071,
+                "home-move-out", enabled) { onChoose(null) }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun DrawerSheets(
@@ -36,6 +76,13 @@ internal fun DrawerSheets(
     val layout = controller.layout
     val enabled = controller.live() && !controller.busy && controller.hidden.isEmpty()
     fun dismiss() { if (!controller.busy) controller.sheet = null }
+    if (dialog is DrawerSheet.Move) {
+        ChatMoveFolderSheet(s, layout.folders, layout.assignments(dialog.ids).values.toSet(), enabled,
+            onDismiss = ::dismiss, onCreate = { controller.sheet = DrawerSheet.Edit(move = dialog.ids) }) {
+            controller.move(dialog.ids, it)
+        }
+        return
+    }
     if (dialog is DrawerSheet.Delete) {
         val ids = dialog.ids
         val reason = controller.disabledReason(ids, rows)
@@ -59,7 +106,7 @@ internal fun DrawerSheets(
         DrawerSheet.Options -> s.shellChatList
         DrawerSheet.Manage -> s.shellManageFolders
         is DrawerSheet.Folder -> dialog.folder.name
-        is DrawerSheet.Move -> s.shellMoveToFolder
+        is DrawerSheet.Move -> return
         is DrawerSheet.Edit -> if (dialog.folder != null) s.shellEditFolder else s.shellNewFolder
         is DrawerSheet.Session -> dialog.row.title ?: s.commonUntitledChat
         is DrawerSheet.Delete -> return
@@ -132,24 +179,7 @@ internal fun DrawerSheets(
                         TextButton(::dismiss, Modifier.fillMaxWidth().testTag("session-cancel"),
                             enabled = !controller.busy) { Text(s.commonCancel) }
                     }
-                    is DrawerSheet.Move -> {
-                        val ids = dialog.ids
-                        DrawerAction(s.shellNewFolder, 0xe040, "home-new-folder", enabled) {
-                            controller.sheet = DrawerSheet.Edit(move = ids)
-                        }
-                        val current = layout.assignments(ids).values.toSet()
-                        if (current.any { it != null }) DrawerAction(s.shellMoveOutOfFolder, 0xe071,
-                            "home-move-out", enabled) { controller.move(ids, null) }
-                        for (folder in layout.folders) {
-                            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("home-move-to-${folder.id}")
-                                .clickable(enabled = enabled && current != setOf(folder.id)) { controller.move(ids, folder) },
-                                verticalAlignment = Alignment.CenterVertically) {
-                                FolderMark(folder.tint, folder.emoji)
-                                Text(folder.name, Modifier.weight(1f).padding(start = 10.dp))
-                                if (current == setOf(folder.id)) ChatGlyph(0xe02f, size = 20)
-                            }
-                        }
-                    }
+                    is DrawerSheet.Move -> Unit
                     is DrawerSheet.Folder -> {
                         DrawerAction(s.commonNewChat, 0xe03f, "home-folder-chat", enabled) {
                             if (controller.live() && dialog.folder in layout.folders) {

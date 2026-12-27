@@ -612,7 +612,8 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     /** The + key returns to the unsent draft. It is not a session/create request. */
     fun showNewChat(expected: Conversation?, folderId: String? = null) {
         val source = directoryHost ?: return
-        if (expected !== selection) return
+        if (expected !== selection || (expected == null && source.newChat.busy)) return
+        if (folderId != null && source.view.folders.layout.folders.none { it.id == folderId }) return
         source.view.pendingFolder = folderId
         source.view.state.cancelRestore()
         requestedSession = null
@@ -623,6 +624,13 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         error = null
         source.view.state.select(null)
         syncViewedNotificationTarget()
+    }
+
+    fun chooseDraftFolder(draft: NewConversation, folderId: String?) {
+        val source = directoryHost ?: return
+        if (selection != null || source.newChat !== draft || draft.busy || status != ChatHomeStatus.Ready) return
+        if (folderId != null && source.view.folders.layout.folders.none { it.id == folderId }) return
+        source.view.pendingFolder = folderId
     }
 
     fun submitFirst(draft: NewConversation, images: ChatImageInput, strings: L10n) {
@@ -652,10 +660,12 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         val preset = draft.effectivePreset()
         val permission = draft.permission
         val model = draft.model
+        val targetFolder = source.view.pendingFolder
         source.view.state.cancelRestore()
         requestedSession = null
         fun ownsDraft() = source === directoryHost && selection == null && source.newChat === draft &&
             actions === workspaceActions && source.drawer.workspaceId == workspaceId && draft.model == model &&
+            source.view.pendingFolder == targetFolder &&
             draft.permission === permission && draft.generation === generation && draft.effectivePreset() == preset &&
             draft.field.text.toString() == submission.text && !images.busy && images.attachments == submission.attachments
         error = null
@@ -689,7 +699,6 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             currentCoroutineContext().ensureActive()
             if (!ownsDraft()) return null
             failure = strings.stateChatSyncRequired
-            val targetFolder = source.view.pendingFolder
             select(id, submission.text)
             val chat = selection?.takeIf { it.id == id && it.hostKey == source.key } ?: return null
             if (targetFolder != null) source.view.folders.let { it.update(it.layout.move(setOf(id), targetFolder)) }
