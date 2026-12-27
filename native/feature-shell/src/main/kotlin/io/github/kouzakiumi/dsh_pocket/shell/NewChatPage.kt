@@ -36,6 +36,7 @@ internal fun NewChatPage(
     model: ChatHostModel, draft: NewConversation, strings: L10n, ready: Boolean, images: ChatImageInput, hostLabel: String,
     drawer: (() -> Unit)?, onFeatures: () -> Unit, hive: @Composable () -> Unit, onAgents: () -> Unit,
     openCall: () -> Unit, openTerminal: () -> Unit, workspaceTitle: String?, onWorkspace: () -> Unit, onMediaSettings: () -> Unit,
+    onPhoneConfirmation: () -> Unit,
 ) {
     val host = model.carrier ?: return
     val directory = model.chatDirectory ?: return
@@ -113,6 +114,12 @@ internal fun NewChatPage(
         } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { /* Host default */ }
     }
     val enabled = ready && !draft.busy
+    fun beginCall() {
+        if (!current() || model.status != ChatHomeStatus.Ready || draft.busy) return
+        voice.cancel()
+        voice.stopReading()
+        openCall()
+    }
     fun runApp(name: String) {
         if (!current() || !enabled) return
         voice.cancel()
@@ -136,7 +143,7 @@ internal fun NewChatPage(
                 subtitle = if (ready) hostLabel else strings.viewEmptyConnecting),
             strings, onOpenDrawer = drawer, menuTag = "open-session-list",
             headerActions = hive, modelPicker = if (enabled) chooseModel else null,
-            onCall = if (voice.showCallButton && enabled) ({ voice.cancel(); voice.stopReading(); openCall() }) else null,
+            onCall = if (voice.showCallButton && enabled) ::beginCall else null,
         )
         ChatWelcome(strings, ready, ::insert, Modifier.weight(1f)) {
             @Composable fun option(tag: String, icon: Int, name: String, text: String, open: () -> Unit) {
@@ -215,17 +222,7 @@ internal fun NewChatPage(
                 TextButton({ draft.generation = null }, enabled = enabled) { Text(strings.mediaModeExit) }
             }
         }
-        val fire = LocalHostUiAction.current
-        val buttons = LocalHostUiConfig.current.quickActions.orEmpty().filter { it.action?.type != "command" }
-        if (fire != null && buttons.isNotEmpty()) {
-            androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp)) {
-                items(buttons.size) { index ->
-                    val item = buttons[index]
-                    SuggestionChip(onClick = { item.action?.let(fire) }, enabled = enabled, label = { Text(item.label) })
-                }
-            }
-        }
+        ComposerExtensions(null, strings, plugins = null, enabled = enabled) { draft.field.text.toString() }
         draft.guideNote?.let { note ->
             if (draft.field.text.isNotBlank()) Text(note, Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -257,9 +254,17 @@ internal fun NewChatPage(
             focusRequester = focus, onSlashQuery = { slash = it }, footer = chooseModel.takeIf { viewport.composerOpens })
     }
     when (picker) {
-        Picker.Attachments -> ChatAttachmentSheet(strings, images, includeFiles = true, onDismiss = { picker = null },
+        Picker.Attachments -> ChatAttachmentSheet(strings, images, includeFiles = host.acceptsGuide(), onDismiss = { picker = null },
             onGenerate = if (enabled && host.allowsEndpoint("settings/describe")) ({ picker = Picker.Media }) else null,
-            current = { current() && !draft.busy && picker == Picker.Attachments })
+            onCall = if (enabled) ::beginCall else null,
+            pluginTools = composerTools { draft.field.text.toString() },
+            tools = {
+                ComposerPhoneConfirmation(model, strings, { current() && !draft.busy && picker == Picker.Attachments }) {
+                    picker = null
+                    onPhoneConfirmation()
+                }
+            },
+            current = { current() && model.status == ChatHomeStatus.Ready && !draft.busy && picker == Picker.Attachments })
         Picker.Media -> MediaGenerationSheet(host, strings, initial = draft.generation,
             current = { current() && !draft.busy && picker == Picker.Media }, onClose = { picker = null },
             onSettings = { picker = null; if (current()) onMediaSettings() },

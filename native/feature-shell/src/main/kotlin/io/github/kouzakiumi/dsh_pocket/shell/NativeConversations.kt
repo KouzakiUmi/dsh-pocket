@@ -1379,6 +1379,7 @@ private fun ChatListContent(
                                         },
                                     onWorkspace = { if (workspaceActions != null) chooseWorkspace = true },
                                     onMediaSettings = { navigate(MediaSettingsPage) },
+                                    onPhoneConfirmation = { visit(HostSettingsPage(ShellPage.PhoneConfirm)) },
                                 )
                             } else {
                                 ActiveChat(model, chat, strings, if (shell.sidebarPersistent) null else drawer, inbox,
@@ -1386,6 +1387,7 @@ private fun ChatListContent(
                                     front = !shortcuts && !expanded && !features && (details == null || beside),
                                     liveJobs = jobs?.liveCount ?: 0, hostLabel = hostLabel, narrow = narrowChat,
                                     openCall = { call = true }, callOpen = call, editor = extensionEditor,
+                                    onPhoneConfirmation = { visit(HostSettingsPage(ShellPage.PhoneConfirm)) },
                                     openPlugins = { showDetails(DetailTab.Plugins) },
                                     translationSettings = { visit(PluginSettingsPage("@deepseek-ai/dsh-experimental-cot-translation-bundle")) },
                                     manageSchedule = { visit(ScheduleSettingsPage(it)) },
@@ -1667,6 +1669,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                        images: ChatImageInput, timeline: ChatTimelineState, reducedMotion: Boolean,
                        liveJobs: Int, hostLabel: String, narrow: Boolean, front: Boolean,
                        openCall: () -> Unit, callOpen: Boolean, editor: ExtensionEditor, openPlugins: () -> Unit,
+                       onPhoneConfirmation: () -> Unit,
                        manageSchedule: (String) -> Unit, translationSettings: () -> Unit,
                        openDetails: () -> Unit, headerActions: @Composable () -> Unit, onTrajectory: (Int?) -> Unit,
                        openFeatures: () -> Unit, openTerminal: () -> Unit, openExport: () -> Unit, create: (() -> Unit)?) {
@@ -1704,28 +1707,46 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         ComposerVoiceState.valueOf(voice.phase.name), voice::start, voice::release, voice::stop, voice::cancel, partial = voice.partial,
     )
     val row = model.sessions.firstOrNull { it.sessionId == chat.id }
-    var picking by remember(chat) { mutableStateOf(false) }
+    var picking by remember(chat, actions) { mutableStateOf(false) }
     var showUsage by remember(chat, actions) { mutableStateOf(false) }
     var chooseMedia by remember(chat, actions) { mutableStateOf(false) }
     val generation = chat.generation
-    if (picking) ChatAttachmentSheet(strings, images, includeFiles = true, onDismiss = { picking = false },
+    val manualRequests = remember(chat, actions, requests, chat.grant) {
+        model.manualRequests(chat, requests)
+    }
+    fun stillCurrent() = chat === model.selection && model.owns(host) && chat.session.state.value.actions === actions
+    fun writable() = stillCurrent() && actions != null && chat.owns(actions) && !chat.busy &&
+        !chat.stopping && !callOpen && manualRequests.isEmpty() && chat.session.state.value.phase == Phase.READY
+    fun beginCall() {
+        if (!writable() || actions == null || model.manualRequests(chat, actions.pending.value).isNotEmpty()) return
+        voice.cancel()
+        voice.stopReading()
+        openCall()
+    }
+    if (picking) ChatAttachmentSheet(strings, images, includeFiles = host.acceptsGuide(), onDismiss = { picking = false },
         onGenerate = if (actions != null && host.allowsEndpoint("settings/describe")) ({ chooseMedia = true }) else null,
+        onCall = if (actions != null && manualRequests.isEmpty()) ::beginCall else null,
+        pluginTools = composerTools { chat.draft },
         tools = {
             val local = LocalContext.current.applicationContext as? StandaloneChatHost
-            fun available() = picking && model.selection === chat && model.owns(host) &&
-                actions != null && chat.owns(actions) && !chat.busy
-            SessionUsageChoice(frame, strings) {
-                if (available()) {
-                    picking = false
-                    showUsage = true
+            fun available() = picking && writable()
+            DshSettingsSection(Modifier.padding(horizontal = 16.dp), title = strings.nearbyThisChat) {
+                SessionUsageChoice(frame, strings) {
+                    if (available()) {
+                        picking = false
+                        showUsage = true
+                    }
                 }
+                io.github.kouzakiumi.dsh_pocket.settings.SessionModeRows(host, frame, strings,
+                    row?.projections?.permissionPreset, under = false, readOnly = row?.isSubagent == true,
+                    local = local?.localPermissions.takeIf { model.managedLocal && !model.safeMode }, current = ::available)
             }
-            io.github.kouzakiumi.dsh_pocket.settings.SessionModeRows(host, frame, strings,
-                row?.projections?.permissionPreset, under = false, readOnly = row?.isSubagent == true,
-                local = local?.localPermissions.takeIf { model.managedLocal && !model.safeMode }, current = ::available)
-            ComposerTools(chat, ::available) { picking = false }
+            ComposerPhoneConfirmation(model, strings, ::available) {
+                picking = false
+                onPhoneConfirmation()
+            }
         },
-        current = { picking && model.selection === chat && !chat.busy })
+        current = { picking && writable() })
     if (chooseMedia && actions != null) {
         fun active() = chooseMedia && model.selection === chat && chat.owns(actions) && !chat.busy
         MediaGenerationSheet(host, strings, initial = generation, current = ::active, onClose = { chooseMedia = false },
@@ -1748,9 +1769,6 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     val folder = (row?.cwd ?: frame.cwd)?.trimEnd('/', '\\')?.substringAfterLast('/')?.substringAfterLast('\\')
         ?.takeIf { row?.isSubagent != true && it.isNotBlank() }
     val editScope = rememberCoroutineScope()
-    val manualRequests = remember(chat, actions, requests, chat.grant) {
-        model.manualRequests(chat, requests)
-    }
     LaunchedEffect(voice, manualRequests.isNotEmpty()) {
         if (manualRequests.isNotEmpty()) {
             voice.cancel()
@@ -1907,9 +1925,6 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     val turns = remember(sourceTurns, items) { sourceTurns.withCommandNotices(items) }
     val recovery = sourceTurns.recovery(requests.isNotEmpty() || frame.inbox.isNotEmpty(),
         row?.projections?.conversationContinuation, model.managedLocal)
-    fun stillCurrent() = chat === model.selection && model.owns(host) && chat.session.state.value.actions === actions
-    fun writable() = stillCurrent() && actions != null && chat.owns(actions) && !chat.busy &&
-        !chat.stopping && !callOpen && manualRequests.isEmpty() && chat.session.state.value.phase == Phase.READY
     val openTranslation by rememberUpdatedState(translationSettings)
     val translator = remember(chat, actions, strings.locale.tag) {
         if (actions == null) null else ReasoningTranslator(host, chat.id, strings.locale.tag,
@@ -2020,7 +2035,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                 notes = { turn -> io.github.kouzakiumi.dsh_pocket.settings.LocalConversationExtensions.current
                     ?.turnNotes(turn).orEmpty() },
                 onOpen = { turn -> onTrajectory(turn) }),
-            onCall = if (voice.showCallButton && manualRequests.isEmpty() && actions != null) ({ voice.cancel(); voice.stopReading(); openCall() }) else null,
+            onCall = if (voice.showCallButton && manualRequests.isEmpty() && actions != null) ::beginCall else null,
             modelPicker = {
                 ModelPickerButton(currentModel, strings, actions != null && !chat.busy) {
                     chooseModel = true

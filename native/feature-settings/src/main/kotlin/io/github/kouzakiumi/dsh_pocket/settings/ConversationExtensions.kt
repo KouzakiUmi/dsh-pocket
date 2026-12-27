@@ -148,18 +148,26 @@ class ConversationExtensions internal constructor(
     }
 }
 
+/** Unsent drafts have no message, turn or session surfaces. Keep the live plugin catalog
+ * for panels the composer tools can open, without manufacturing a placeholder session id. */
+internal fun ConversationPlugins.newComposerOnly() = copy(
+    actions = actions.filter { it.surface == "composer.actions" || it.surface == "composer.strip" || it.surface == "composer.tools" },
+    turnNotes = emptyMap(), overlays = emptyList(),
+)
+
 @Composable
 fun rememberConversationExtensions(
-    carrier: DshCarrier, sessionId: String, strings: L10n, current: () -> Boolean,
+    carrier: DshCarrier, sessionId: String?, strings: L10n, current: () -> Boolean,
     local: Boolean, web: PluginWebHost?, safeMode: Boolean, preferenceHost: String?,
     onInsert: (String) -> Unit, onCommand: (String) -> Unit, onOpenPage: (String) -> Unit,
 ): ConversationExtensions? {
-    if (safeMode || web == null || sessionId.isBlank() || !current()) return null
-    val scope = paneScope(carrier, sessionId, strings.locale.tag, local, preferenceHost)
+    if (safeMode || web == null || sessionId?.isBlank() == true || !current()) return null
+    val scope = paneScope(carrier, sessionId.orEmpty(), strings.locale.tag, local, preferenceHost)
     return key(scope, web) {
         val host = rememberPaneHost(carrier, current)
         var revision by remember { mutableIntStateOf(0) }
-        val panes = loadPanes(scope, host, web, publish = false, retry = revision).panes
+        val catalog = loadPanes(scope, host, web, publish = false, retry = revision).panes
+        val panes = remember(catalog, sessionId) { if (sessionId == null) catalog?.newComposerOnly() else catalog }
         val runtime = rememberPluginRuntime(host, scope, web, strings, panes, PluginHandlers(onInsert, onCommand, onOpenPage))
         val jobs = rememberCoroutineScope()
         if (panes == null) null else remember(runtime, panes) {

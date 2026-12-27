@@ -9,6 +9,18 @@ import org.junit.Test
 class PluginExtensionsTest {
     private fun json(raw: String) = Json.parseToJsonElement(raw).jsonObject
 
+    @Test fun unsubmittedDraftOnlyOffersComposerActionsAndDoesNotInventASessionId() {
+        val actions = listOf("composer.tools", "message.actions", "composer.actions", "session.actions", "composer.strip")
+            .map { PluginActionSpec("tools", "Tools", it, "id", "Tool", null, emptySet(), emptyList(), null, false, true) }
+        val source = ConversationPlugins(actions = actions, turnNotes = mapOf("tools" to "note"))
+        val draft = source.newComposerOnly()
+        assertEquals(listOf("composer.tools", "composer.actions", "composer.strip"), draft.actions.map { it.surface })
+        assertTrue(draft.turnNotes.isEmpty())
+        assertTrue(pluginScope("").isEmpty())
+        assertEquals(actions, source.actions)
+        assertEquals(json("""{"sessionId":"actual"}"""), pluginScope("actual"))
+    }
+
     @Test fun turnNotesUseTheFirstReadyFeedPerEnabledPackageAndCannotActAsButtons() {
         val declarations = json("""{"v":1,"plugins":[
             {"pkg":"tools","contributes":{"turn.note":[{"id":"not-ready"},{"id":"note","ready":true},

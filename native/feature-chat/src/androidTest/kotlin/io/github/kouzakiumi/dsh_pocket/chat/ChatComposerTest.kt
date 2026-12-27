@@ -23,6 +23,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -35,6 +37,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -61,6 +64,57 @@ class ChatComposerTest {
     private val draft = TextFieldState()
     private val events = mutableListOf<String>()
     private lateinit var view: View
+
+    @Test fun plusPresentsCallAndGenerationAsIndependentTilesAndChecksOwnershipOnPick() {
+        val open = mutableStateOf(true)
+        var live = false
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                val tray = rememberChatImageInput("session") { error("Unexpected attachment") }
+                if (open.value) ChatAttachmentSheet(
+                    L10n.of(L10nLocale.Zh), tray, includeFiles = true,
+                    onDismiss = { open.value = false; events += "closed" },
+                    onGenerate = { events += "generate" }, onCall = { events += "call" },
+                    tools = { repeat(40) { Text("Tool $it") } },
+                    current = { live },
+                )
+            }
+        }
+        compose.onNodeWithTag("chat-pick-images").assertIsEnabled()
+        compose.onNodeWithTag("chat-take-photo").assertIsEnabled()
+        compose.onNodeWithTag("chat-pick-files").assertIsEnabled()
+        compose.onNodeWithTag("chat-generate").assertTextEquals("生成").performScrollTo().performClick()
+        compose.runOnIdle { assertTrue(events.isEmpty()); live = true }
+        compose.onNodeWithText("Tool 39").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("chat-picker-close").assertIsDisplayed()
+        compose.onNodeWithTag("chat-call-tile").assertTextEquals("语音通话").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf("closed", "call"), events); open.value = true }
+        compose.onNodeWithTag("chat-generate").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(listOf("closed", "call", "closed", "generate"), events) }
+    }
+
+    @Test fun plusRejectsAnOutdatedPluginAndOmitsUnnegotiatedChoices() {
+        var available = false
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                val tray = rememberChatImageInput("relay") { error("Unexpected attachment") }
+                ChatAttachmentSheet(
+                    L10n.of(L10nLocale.Zh), tray, includeFiles = false,
+                    onDismiss = { events += "closed" },
+                    pluginTools = listOf(ChatAttachmentTool("extension", "Tool", 0xe0a0,
+                        available = { available }) { events += "plugin" }),
+                    current = { true },
+                )
+            }
+        }
+        compose.onNodeWithTag("chat-pick-files").assertDoesNotExist()
+        compose.onNodeWithTag("chat-generate").assertDoesNotExist()
+        compose.onNodeWithTag("chat-call-tile").assertDoesNotExist()
+        compose.onNodeWithTag("extension").performScrollTo().performClick()
+        compose.runOnIdle { assertTrue(events.isEmpty()); available = true }
+        compose.onNodeWithTag("extension").performClick()
+        compose.runOnIdle { assertEquals(listOf("closed", "plugin"), events) }
+    }
 
     @Composable
     private fun Composer(
