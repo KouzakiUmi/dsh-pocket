@@ -66,8 +66,10 @@ internal data class HiveSeatPick(
 )
 
 /** The 2.3.25 picker prefers the most populated device and takes its first three available agents. */
-internal fun HiveHostView.initialSetup(disabled: Set<String>, cwd: String?): HiveRoomSetup {
-    val byHost = candidates(disabled).keys.groupBy { it.node }.values
+internal fun HiveHostView.initialSetup(
+    disabled: Set<String>, cwd: String?, available: Set<HiveCandidate> = candidates(disabled).keys,
+): HiveRoomSetup {
+    val byHost = available.groupBy { it.node }.values
     val seats = byHost.reversed().maxByOrNull { it.size }.orEmpty().take(3).map { HiveSeatPick(it) }
     return HiveRoomSetup(seats = seats, cwd = cwd?.takeIf {
         it.length <= 4096 && it.none(Char::isISOControl)
@@ -127,7 +129,10 @@ internal data class HiveRoomSetup(
         }
     }
 
-    fun validFor(host: HiveHostView, disabled: Set<String>, isLocalHost: Boolean): Boolean {
+    fun validFor(
+        host: HiveHostView, disabled: Set<String>, isLocalHost: Boolean,
+        localOwner: String? = if (isLocalHost) host.id else null,
+    ): Boolean {
         val offered = host.candidates(disabled)
         val selected = seats.map { it.candidate }.toSet()
         return seats.size in 1..MAX_ROOM_AGENTS && selected.size == seats.size &&
@@ -136,11 +141,24 @@ internal data class HiveRoomSetup(
                 node != host.id && selected.any { it.node == node } && path.trim().length <= 4096
             } && seats.all { pick ->
                 val member = pick.candidate
-                val localRoom = isLocalHost && seats.first().candidate.node == host.id
-                member in offered && pick.mode in hiveModes(member.agent, localRoom && member.node == host.id) &&
+                val localRoom = localOwner != null && seats.first().candidate.node == localOwner
+                member in offered && pick.mode in hiveModes(member.agent, localRoom && member.node == localOwner) &&
                     (!skipsHiveApproval(pick.mode) || pick.riskAccepted)
             }
     }
+}
+
+/**
+ * The first selected direct device owns the room. createRoom qualifies every address (including
+ * modes and starters) against that owner's id. Only a participating active host needs a folder
+ * override. A mesh-only first pick can still use the original watch without losing its suffix.
+ */
+internal fun HiveRoomSetup.forHost(origin: String, selected: String): HiveRoomSetup {
+    require(origin.isNotBlank() && selected.isNotBlank())
+    require(selected == origin || selected == seats.firstOrNull()?.candidate?.node)
+    val overrides = folders - selected
+    val useOrigin = cwd.isNotBlank() && selected != origin && seats.any { it.candidate.node == origin }
+    return copy(folders = if (useOrigin) overrides + (origin to cwd) else overrides)
 }
 
 internal data class HiveWorkTarget(

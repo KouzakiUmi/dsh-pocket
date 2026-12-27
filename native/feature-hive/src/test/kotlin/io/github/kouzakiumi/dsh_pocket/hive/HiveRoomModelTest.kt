@@ -130,6 +130,22 @@ class HiveRoomModelTest {
     }
 
     @Test
+    fun rosterPreferencesAreScopedToAuthenticatedDevicesNotRepeatedBackendNames() {
+        val candidates = listOf("phone", "pc", "neighbour").map { HiveCandidate(it, "codex") }
+        val prefs = Saved(mapOf(
+            "agent_defaults.local.local.codex" to """{"mode":"read-only"}""",
+            "agent_defaults.ssh.box.codex" to """{"mode":"auto"}""",
+            "agent_defaults.local.local.dsh" to """{"mode":"danger-full-access"}""",
+        ), mapOf("agent_disabled.ssh.box" to listOf("codex")))
+        val saved = readHiveRoomPreferences(
+            prefs, mapOf("phone" to "local.local", "pc" to "ssh.box"),
+            candidates.toSet() + HiveCandidate("phone", "dsh"),
+        )
+        assertEquals(mapOf(candidates[0] to "read-only", candidates[1] to "auto"), saved.modes)
+        assertEquals(setOf(candidates[1]), saved.disabled)
+    }
+
+    @Test
     fun onlyExplicitOneTimePermissionOptionsCanBeBatched() {
         val always = HiveAskOption("save", "Save", "allow-always")
         val once = HiveAskOption("yes", "OK", "allow_once")
