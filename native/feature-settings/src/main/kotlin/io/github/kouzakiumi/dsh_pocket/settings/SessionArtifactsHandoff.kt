@@ -27,6 +27,7 @@ internal fun artifactActions(
     owner: WorkspaceFileOwner,
     files: WorkspaceFileClient,
     file: SessionArtifact,
+    source: ArtifactCopy?,
     strings: L10n,
     current: () -> Boolean,
 ): ArtifactActions {
@@ -35,7 +36,7 @@ internal fun artifactActions(
     var job by remember { mutableStateOf<Job?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
     val base = workspaceFileActions(owner.carrier, owner.sessionId, files, strings,
-        current = current, uploaded = {})
+        current = current, image = source, uploaded = {})
     val active = job
     val progress = WorkspaceFileActions(
         busy = base.busy || active != null,
@@ -48,7 +49,8 @@ internal fun artifactActions(
         share = if (note == null) base.share else null,
     )
     return ArtifactActions(progress) { target ->
-        if (!current() || !files.canDownload || base.busy || job != null) return@ArtifactActions
+        if (!current() || (file.phone == null && !files.canDownload) || base.busy || job != null) return@ArtifactActions
+        if (file.phone != null && source == null) return@ArtifactActions
         val operation = scope.launch(start = CoroutineStart.LAZY) {
             var staged: File? = null
             var handedOff = false
@@ -68,10 +70,13 @@ internal fun artifactActions(
                     val output = File(directory, file.name)
                     staged = output
                     output.outputStream().use { stream ->
-                        files.copyTo(file.path, stream) { done, total ->
+                        fun progress(done: Long, total: Long?) {
+                            ensureActive()
                             if (!current()) throw CancellationException()
                             if (total != null && total > 0) note = strings.chatDownloadingPercent(done * 100L / total)
                         }
+                        if (source != null) source.copyTo(file.path, stream, ::progress)
+                        else files.copyTo(file.path, stream, progress = ::progress)
                     }
                     FileProvider.getUriForFile(context, "${context.packageName}.files", output)
                 }

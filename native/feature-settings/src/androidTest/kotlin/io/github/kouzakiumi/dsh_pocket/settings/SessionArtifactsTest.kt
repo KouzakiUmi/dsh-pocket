@@ -9,6 +9,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Rule
@@ -23,10 +24,20 @@ class SessionArtifactsTest {
         override val kind = "fixture"
         override fun allowsEndpoint(endpoint: String) = readable
         val calls = CopyOnWriteArrayList<Triple<String, String, String>>()
+        val cancelled = AtomicBoolean()
         override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("unexpected follow")
         override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
             calls += Triple(endpoint, args.getValue("workspaceFileScopeId").jsonPrimitive.content,
                 args.getValue("path").jsonPrimitive.content)
+            if (endpoint == "workspaceFiles/stat") return DshRpcResult.Ok(Json.parseToJsonElement(
+                """{"version":"v","bytes":2}"""))
+            if (endpoint == "workspaceFiles/readBytes") {
+                try {
+                    awaitCancellation()
+                } finally {
+                    cancelled.set(true)
+                }
+            }
             check(endpoint == "workspaceFiles/read")
             return DshRpcResult.Ok(Json.parseToJsonElement("""{"text":"report body","lines":1,"eof":true}"""))
         }
@@ -36,6 +47,24 @@ class SessionArtifactsTest {
 
     private fun waitFor(matcher: SemanticsMatcher) {
         compose.waitUntil(5_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun cancellingAnImagePreviewRetiresTheDownloadAndOffersRetry() {
+        val host = Host()
+        val images = listOf(ArtifactTurn(3, 17, true, listOf(SessionArtifact("out/photo.png"))))
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                SessionArtifactsContent(WorkspaceFileOwner(host, "s"), "/work", images, strings, { true }, {})
+            }
+        }
+        compose.onNodeWithTag("artifact-17-0").performClick()
+        compose.waitUntil(5_000) { host.calls.any { it.first == "workspaceFiles/readBytes" } }
+        compose.onNodeWithTag("artifact-cancel").performClick()
+        waitFor(hasTestTag("workspace-retry"))
+        compose.onNodeWithTag("workspace-save").assertIsNotEnabled()
+        compose.onNodeWithText(strings.commonCancelled).assertExists()
+        assertTrue(host.cancelled.get())
+        assertEquals(listOf("workspaceFiles/stat", "workspaceFiles/readBytes"), host.calls.map { it.first })
     }
 
     @Test fun emptyAndDeliveredRowsUseTheSessionScopeAndBackReturnsToTheList() {

@@ -20,6 +20,8 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.WorkspaceFileClient
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatFrame
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -34,6 +36,8 @@ fun SessionArtifactsPage(
     current: () -> Boolean,
     onBack: () -> Unit,
     renderMarkdown: (@Composable (String) -> Unit)? = null,
+    artifactHost: String? = null,
+    local: PermissionLocalHost? = null,
 ) {
     val owner = WorkspaceFileOwner(carrier, sessionId)
     if (sessionId.isBlank() || frame.session != sessionId || !current() ||
@@ -42,13 +46,24 @@ fun SessionArtifactsPage(
         LaunchedEffect(owner) { onBack() }
         return
     }
-    key(owner, frame.cwd, frame.artifactLog) {
+    key(owner, frame.cwd, frame.artifactLog, artifactHost, local) {
         val groups by produceState<List<ArtifactTurn>?>(null) {
+            val log = frame.artifactLog
+            val outputs = if (local == null || log == null) emptyList() else withContext(Dispatchers.IO) {
+                try {
+                    phoneArtifacts(phoneDownloads(), local, current)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            }
             value = withContext(Dispatchers.Default) {
-                sessionArtifacts(frame.artifactLog?.inputs().orEmpty(), frame.cwd)
+                val windows = if (outputs.isEmpty()) emptyMap() else phoneArtifactWindows(log?.trajectory().orEmpty())
+                sessionArtifacts(log?.inputs().orEmpty(), frame.cwd, outputs, windows)
             }
         }
-        SessionArtifactsContent(owner, frame.cwd, groups, strings, current, onBack, renderMarkdown)
+        SessionArtifactsContent(owner, frame.cwd, groups, strings, current, onBack, renderMarkdown, artifactHost, local)
     }
 }
 
@@ -58,6 +73,13 @@ private data class ArtifactRow(val group: ArtifactTurn, val index: Int) {
 }
 
 private fun SessionArtifact.previewable(owner: WorkspaceFileOwner, files: WorkspaceFileClient): Boolean {
+    if (phone != null) return when (workspaceFileKind(path)) {
+        WorkspaceFileKind.Office, WorkspaceFileKind.Zip -> false
+        WorkspaceFileKind.Text -> kind in setOf(ArtifactKind.Text, ArtifactKind.Web) || name.endsWith(".svg", true)
+        else -> true
+    }
+    if (kind == ArtifactKind.Image) return files.canDownload &&
+        (workspaceFileKind(path) == WorkspaceFileKind.Image || name.endsWith(".svg", true))
     val text = owner.carrier.allowsEndpoint("workspaceFiles/read")
     return when (workspaceFileKind(path)) {
         WorkspaceFileKind.Office -> files.canConvertOffice
@@ -82,9 +104,18 @@ internal fun SessionArtifactsContent(
     current: () -> Boolean,
     onBack: () -> Unit,
     renderMarkdown: (@Composable (String) -> Unit)? = null,
+    artifactHost: String? = null,
+    local: PermissionLocalHost? = null,
 ) {
-    key(owner, cwd, groups) {
-        SessionArtifactsContentBody(owner, cwd, groups, strings, current, onBack, renderMarkdown)
+    val identity: String = remember(owner, artifactHost) {
+        when (artifactHost) {
+            "local:local" -> "local:" // Flutter HostConnection has a null id on the managed engine.
+            null, "" -> UUID.randomUUID().toString()
+            else -> checkNotNull(artifactHost)
+        }
+    }
+    key(owner, cwd, groups, identity, local) {
+        SessionArtifactsContentBody(owner, cwd, groups, strings, current, onBack, renderMarkdown, identity, local)
     }
 }
 
@@ -98,16 +129,29 @@ private fun SessionArtifactsContentBody(
     current: () -> Boolean,
     onBack: () -> Unit,
     renderMarkdown: (@Composable (String) -> Unit)?,
+    artifactHost: String,
+    local: PermissionLocalHost?,
 ) {
     var present by remember { mutableStateOf(true) }
     DisposableEffect(Unit) { onDispose { present = false } }
     val activeOwner by rememberUpdatedState(current)
     fun valid() = present && activeOwner()
     val list = rememberSaveableStateHolder()
+    val files = remember { WorkspaceFileClient(owner.carrier, owner.sessionId) }
+    val root = LocalContext.current.applicationContext.filesDir
+    val snapshots = remember(root) { SessionImageSnapshots(root) }
+    fun source(row: ArtifactRow, valid: () -> Boolean): ArtifactCopy? {
+        if (row.file.phone == null && row.file.kind != ArtifactKind.Image) return null
+        return ArtifactCopy(files, artifactHost, owner.sessionId, cwd, row.group.turn, row.file, local, snapshots, valid)
+    }
     var preview by remember { mutableStateOf<ArtifactRow?>(null) }
     val opened = preview
     if (opened != null) {
-        WorkspaceArtifactPreview(
+        fun active() = valid() && preview === opened
+        val pinned = remember(opened) { source(opened, ::active) }
+        if (pinned != null) SessionArtifactPreview(owner, files, opened.file, pinned, strings, ::active) {
+            preview = null
+        } else WorkspaceArtifactPreview(
             owner, cwd, opened.group, opened.file, strings,
             current = { valid() && preview === opened },
             onBack = { preview = null },
@@ -116,14 +160,13 @@ private fun SessionArtifactsContentBody(
         return
     }
 
-    val files = remember { WorkspaceFileClient(owner.carrier, owner.sessionId) }
     var selected by remember { mutableStateOf<ArtifactRow?>(null) }
     var menu by remember { mutableStateOf(false) }
     var open by remember { mutableStateOf(false) }
     val row = selected
     val actions = if (row == null) null else key(row) {
-        artifactActions(owner, files, row.file, strings,
-            current = { valid() && selected == row && preview == null })
+        fun active() = valid() && selected == row && preview == null
+        artifactActions(owner, files, row.file, remember { source(row, ::active) }, strings, ::active)
     }
     val enabled = actions?.workspace?.busy != true
     if (open && actions != null) LaunchedEffect(row) {
@@ -169,7 +212,7 @@ private fun SessionArtifactsContentBody(
                         if (index > 0) DshSettingsDivider(indented = true)
                         val item = ArtifactRow(group, index)
                         val detail = file.detail(strings)
-                        val ready = enabled && sessionArtifactPath(file.path, cwd) == file.path
+                        val ready = enabled && file.scoped(cwd) && (file.phone == null || local != null)
                         DshSettingsRow(
                             file.name,
                             modifier = Modifier.testTag(item.id).semantics {
@@ -182,7 +225,7 @@ private fun SessionArtifactsContentBody(
                                 if (ready && valid()) {
                                     if (file.previewable(owner, files)) preview = item else {
                                         selected = item
-                                        if (files.canDownload) open = true else menu = true
+                                        if (file.phone != null || files.canDownload) open = true else menu = true
                                     }
                                 }
                             },
@@ -217,14 +260,15 @@ private fun SessionArtifactsContentBody(
                 action()
             }
         }
-        val path = artifactCopyPath(file.path, cwd)
+        val path = file.absolute(cwd)
         val canPreview = file.previewable(owner, files)
-        val hint = if (!canPreview && !files.canDownload) strings.chatArtifactCopyPathOnly else null
+        val canOpen = file.phone != null || files.canDownload
+        val hint = if (!canPreview && !canOpen) strings.chatArtifactCopyPathOnly else null
         DshBottomSheet(onDismissRequest = { menu = false }, title = file.name,
             subtitle = listOfNotNull(file.description, path, hint).joinToString("\n")) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 if (canPreview) ArtifactMenuRow("preview", strings.chatPreview, 0xe02e) { choose { preview = row } }
-                if (files.canDownload) {
+                if (canOpen) {
                     ArtifactMenuRow("open", strings.commonOpen, 0xe00a, strings.chatOpenInDefaultApp) {
                         choose { actions.launch(ArtifactTarget.Open) }
                     }
@@ -232,7 +276,7 @@ private fun SessionArtifactsContentBody(
                         choose { actions.launch(ArtifactTarget.OpenWith) }
                     }
                     ArtifactMenuRow("share", strings.commonShare, 0xe020) { choose { actions.launch(ArtifactTarget.Share) } }
-                    ArtifactMenuRow("save", strings.pluginsSaveAsFile, 0xe02d) {
+                    if (file.phone == null) ArtifactMenuRow("save", strings.pluginsSaveAsFile, 0xe02d) {
                         choose { actions.workspace.save(file.path, null) }
                     }
                 }
