@@ -1,6 +1,9 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.ui.text.input.ImeAction
 import io.github.kouzakiumi.dsh_pocket.chat.chatToolLabel
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -238,30 +241,38 @@ internal fun HiveMapMemberPanel(
     member.doing(s, now)?.let { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) }
     HiveMemberTalk(member.id, snapshot, s, now)
     if (map != null && writable) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(draft, { if (it.length <= 100_000) draft = it },
-                Modifier.weight(1f).testTag("hive-map-input"), maxLines = 4, enabled = !sending,
-                placeholder = { Text(s.hiveSayTo(member.name)) })
-            Button({
-                val message = draft
-                if (!sending && message.isNotBlank()) {
-                    sending = true
-                    error = false
-                    scope.launch {
-                        try {
-                            map.send(member, message)
-                            if (draft == message) draft = ""
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            error = true
-                        } finally {
-                            sending = false
-                        }
-                    }
+        fun send() {
+            val message = draft.trim()
+            if (sending || message.isEmpty()) return
+            sending = true
+            error = false
+            scope.launch {
+                try {
+                    map.send(member, message)
+                    if (draft.trim() == message) draft = ""
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    error = true
+                } finally {
+                    sending = false
                 }
-            }, Modifier.testTag("hive-map-send"), enabled = !sending && draft.isNotBlank()) { Text(s.hiveSend) }
+            }
+        }
+        val name = if (s.locale == L10nLocale.Zh && member.name.all { it in ' '..'~' }) " ${member.name} " else member.name
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.Bottom) {
+            OutlinedTextField(draft, { if (it.length <= 100_000) draft = it },
+                Modifier.weight(1f).testTag("hive-map-input"), maxLines = 5, enabled = !sending,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { send() }),
+                shape = MaterialTheme.shapes.extraLarge, textStyle = MaterialTheme.typography.bodyMedium,
+                placeholder = { Text(s.hiveSayTo(name), maxLines = 1, overflow = TextOverflow.Ellipsis) })
+            FilledIconButton(::send, enabled = !sending && draft.isNotBlank(),
+                modifier = Modifier.size(42.dp).testTag("hive-map-send").semantics { contentDescription = s.hiveSend }) {
+                if (sending) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                else Text("↑", style = MaterialTheme.typography.titleLarge)
+            }
         }
         if (error) Text(s.hiveAskFailed, color = MaterialTheme.colorScheme.error)
     }

@@ -68,13 +68,21 @@ internal fun HiveHome(state: HiveRoomScreenState, s: L10n, actions: HiveRoomCall
     val pending = remember(live) { live.members.filter { it.device == 0 }.flatMap { member ->
         member.session?.let { session -> session.asks.map { session to it } }.orEmpty()
     } }
-    fun pick(id: String?) {
+    // Local function references compare by declaration even if their captured selection changed.
+    // Use a lambda so the canvas's long-lived gesture handlers always see the current selection.
+    val pick: (String?) -> Unit = select@{ id ->
         focus.clearFocus()
         pickedDevice = null
-        if (id != null && id == state.selectedCellId) {
+        if (id != null && (picked?.id == id || you && id == HIVE_ROOM_YOU)) {
             val open = if (hour.head == null) picked?.chatAction(state, actions, map) else null
-            if (open != null) open() else actions.onSelectCell(null)
-            return
+            if (open != null) {
+                open()
+            } else {
+                pickedHost = null
+                pickedSession = null
+                actions.onSelectCell(null)
+            }
+            return@select
         }
         if (id != null) feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         val member = live.members.firstOrNull { it.id == id }
@@ -82,7 +90,7 @@ internal fun HiveHome(state: HiveRoomScreenState, s: L10n, actions: HiveRoomCall
         pickedSession = member?.session?.key
         actions.onSelectCell(id)
     }
-    fun chooseDevice(i: Int) {
+    val chooseDevice: (Int) -> Unit = { i ->
         focus.clearFocus()
         actions.onSelectCell(null)
         pickedHost = null
@@ -98,7 +106,7 @@ internal fun HiveHome(state: HiveRoomScreenState, s: L10n, actions: HiveRoomCall
         if (hour.head == null) HivePendingAsks(pending, state, s, actions, shown = shown)
     }
     val panel: @Composable BoxScope.() -> Unit = {
-        HiveMapPanel(selected, snapshot, state, actions, s, hour, ::pick)
+        HiveMapPanel(selected, snapshot, state, actions, s, hour, pick)
     }
     val canvas: @Composable (Modifier, Boolean) -> Unit = { modifier, wide ->
         val cell = if (you) HIVE_ROOM_YOU else picked?.id
@@ -117,7 +125,7 @@ internal fun HiveHome(state: HiveRoomScreenState, s: L10n, actions: HiveRoomCall
                 related = cell?.let(snapshot::mates),
             )
         }
-        HiveAnimatedMap(figure, snapshot, hour, labels, modifier.testTag(HiveRoomTags.Canvas), ::pick, ::chooseDevice)
+        HiveAnimatedMap(figure, snapshot, hour, labels, modifier.testTag(HiveRoomTags.Canvas), pick, chooseDevice)
     }
     val create = actions.onCreateRoom?.takeIf { live.members.isNotEmpty() }
     val empty: @Composable () -> Unit = {
@@ -191,7 +199,7 @@ internal fun HiveHome(state: HiveRoomScreenState, s: L10n, actions: HiveRoomCall
                     HiveHourStrip(live, hour, s)
                     if (active.isNotEmpty()) {
                         HiveHeading(s.hiveNowTitle, active.size)
-                        HiveActive(active, snapshot, hour, s, ::pick)
+                        HiveActive(active, snapshot, hour, s, pick)
                     }
                     if (rooms.isNotEmpty()) {
                         HiveHeading(s.desktopHiveRooms, rooms.size)
