@@ -374,7 +374,12 @@ fun HiveRoomScreen(
                         host = state.host,
                         roomView = roomView,
                         strings = strings,
-                        onManage = callbacks.onManageMember,
+                        onManage = if (callbacks.onOpenMemberChat == null) callbacks.onManageMember else ({ id, seat ->
+                            val session = roomSessions.singleOrNull { it.room == id && it.seat == seat }
+                            if (session != null) callbacks.onOpenMemberChat.invoke(session)
+                            else callbacks.onManageMember?.invoke(id, seat)
+                            Unit
+                        }),
                     )
                 }
             }

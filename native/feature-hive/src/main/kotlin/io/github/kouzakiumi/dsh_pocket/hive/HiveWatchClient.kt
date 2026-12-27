@@ -674,7 +674,12 @@ class HiveWatchClient internal constructor(
                 }
                 publishView()
             },
-            onGone = {},
+            onGone = {
+                // The direct copy is no longer ours to mutate. A mesh copy, if
+                // there is one, can still be shown read-only by the overview.
+                synchronized(lock) { rooms.remove(roomId) }
+                publishView()
+            },
         )
     }
 

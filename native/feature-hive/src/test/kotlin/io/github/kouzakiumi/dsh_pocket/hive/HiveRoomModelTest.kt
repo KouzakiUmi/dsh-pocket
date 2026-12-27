@@ -45,6 +45,36 @@ class HiveRoomModelTest {
     }
 
     @Test
+    fun timelineKeepsQuotesAndDirectTalkLocalToCurrentRoomAndSkipsCompletedClaims() {
+        val log = HiveRoomLog()
+        fun insert(body: String) { log.know(record(body)) }
+        insert("""{"id":"o","at":[1],"time":10,"by":"you","open":{"title":"Plan"},"say":"Start"}""")
+        insert("""{"id":"s","at":[2],"time":11,"seat":{"id":"s","node":"phone","agent":"codex"}}""")
+        insert("""{"id":"d","at":[3],"time":11,"seat":{"id":"d","node":"phone","agent":"dsh"}}""")
+        insert("""{"id":"a","at":[4],"time":12,"by":"s","say":"Question","to":["d"],"kind":"ask","ask":"q"}""")
+        insert("""{"id":"b","at":[5],"time":13,"by":"d","say":"Answer","to":["s"],"ask":"q"}""")
+        insert("""{"id":"add","at":[6],"time":14,"by":"s","add":{"id":"t","title":"Write"}}""")
+        insert("""{"id":"claim","at":[7],"time":15,"by":"s","task":"t","on":"add","change":{"state":"doing","who":"s"}}""")
+        insert("""{"id":"done","at":[8],"time":16,"by":"s","task":"t","on":"claim","change":{"state":"done","result":"OK"}}""")
+        val exchange = HiveHostTalk(12, "codex/live", "dsh/live", "note", "visible", null)
+        val host = HiveHostView.fromJson(Json.parseToJsonElement("""
+            {"id":"phone","sessions":[
+                {"key":"codex/live","seat":"s","room":"r"},
+                {"key":"dsh/live","seat":"d","room":"r"},
+                {"key":"dsh/other","seat":"d","room":"other"}
+            ]}
+        """).jsonObject, rooms = mapOf("r" to log), talk = listOf(exchange, exchange,
+            exchange.copy(time = 9, text = "before"), exchange.copy(to = "dsh/other", text = "outside")))
+        val rows = log.view().lines(host, "r")
+        assertEquals("visible", rows.single { it.memberChat }.text)
+        assertEquals("Question", rows.single { it.id == "b" }.quote)
+        assertEquals("done", rows.last().event)
+        assertTrue(rows.none { it.id == "claim" })
+        assertEquals(8, log.size)
+        assertEquals("Headline", hiveHeadline("\n## **Headline**\nbody"))
+    }
+
+    @Test
     fun newRoomDefaultsToThreeOnTheLargestAvailableDeviceAndTheCurrentWorkspace() {
         val desk = HiveHostView.empty.copy(id = "desk", agents = listOf("a", "b", "c", "d").map { HiveHostAgent(it, it) })
         val phone = HiveHostView.empty.copy(id = "phone", agents = listOf(HiveHostAgent("dsh", "DSH")),
