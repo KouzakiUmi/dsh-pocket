@@ -19,6 +19,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.kouzakiumi.dsh_pocket.agent.SubagentNode
+import io.github.kouzakiumi.dsh_pocket.agent.SubagentRow
+import io.github.kouzakiumi.dsh_pocket.agent.SubagentVisit
+import io.github.kouzakiumi.dsh_pocket.agent.subagentLineage
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import io.github.kouzakiumi.dsh_pocket.core.design.DshHoldToConfirmDialog
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
@@ -44,6 +48,7 @@ import io.github.kouzakiumi.dsh_pocket.settings.QuickPanelDestination
 import io.github.kouzakiumi.dsh_pocket.settings.SessionJobs
 import io.github.kouzakiumi.dsh_pocket.settings.SessionJobsOverview
 import io.github.kouzakiumi.dsh_pocket.settings.SessionModeRows
+import io.github.kouzakiumi.dsh_pocket.settings.SessionOverviewCard
 import io.github.kouzakiumi.dsh_pocket.settings.SessionOverviewPreset
 import io.github.kouzakiumi.dsh_pocket.settings.SessionOverviewSetting
 import io.github.kouzakiumi.dsh_pocket.settings.SessionOverviewVersion
@@ -204,7 +209,7 @@ internal fun ConversationQuickPanel(
                             }
                         }
                         IconButton(terminal, Modifier.testTag("panel-terminal")) { ChatGlyph(0xe04d, s.hubTerminal) }
-                        IconButton({ details(if (plugins) DetailTab.Plugins else DetailTab.Trajectory) }, Modifier.testTag("panel-full")) {
+                        IconButton({ details(DetailTab.Trajectory) }, Modifier.testTag("panel-full")) {
                             ChatGlyph(0xe00a, s.shellPanelOpenFull)
                         }
                     }
@@ -296,7 +301,9 @@ internal fun ConversationQuickPanel(
                                 }
                                 SessionProgressOverview(frame.progress, frame.running, s) { details(DetailTab.Progress) }
                                 SessionJobsOverview(jobs, s) { details(DetailTab.Jobs) }
-                                DshSettingsRow(s.hubTabSubagents, onClick = { details(DetailTab.Subagents) })
+                                OverviewSubagents(model, frame, carrier, s, { registration != null && mounted() }) {
+                                    details(DetailTab.Subagents)
+                                }
                             }
                         }
                     }
@@ -307,6 +314,42 @@ internal fun ConversationQuickPanel(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OverviewSubagents(
+    model: ChatHostModel, frame: NativeChatFrame, carrier: DshCarrier, s: L10n,
+    current: () -> Boolean, openList: () -> Unit,
+) {
+    val nodes = remember(frame.session, model.hostSessions) { subagentLineage(frame.session, model.hostSessions) }
+    val direct = nodes.filter { it.depth == 0 }
+    if (direct.isEmpty()) return
+    val running = nodes.count { it.running }
+    val nested = nodes.size - direct.size
+    val summary = listOfNotNull(
+        running.takeIf { it > 0 }?.let { s.botsRunningCount(it.toLong()) },
+        nested.takeIf { it > 0 }?.let { s.botsNestedCount(it.toLong()) },
+    ).joinToString(" · ").ifEmpty { s.botsSubagentCount(direct.size.toLong()) }
+    var selection by remember(frame.session, frame.actions) { mutableStateOf<SubagentNode?>(null) }
+    SessionOverviewCard(s.hubTabSubagents, summary, openList, "overview-subagents") {
+        for (node in direct.take(3)) {
+            SubagentRow(node, s, Modifier.testTag("overview-subagent|" + node.id), enabled = current()) {
+                if (current()) selection = node
+            }
+        }
+        if (direct.size > 3) DshSettingsRow(s.shellPanelMore((direct.size - 3).toLong()), onClick = openList)
+    }
+    val selected = selection
+    if (selected != null && current()) {
+        fun close() { if (selection === selected) selection = null }
+        Dialog(onDismissRequest = ::close,
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+            Surface(Modifier.fillMaxSize()) {
+                SubagentVisit(carrier, nodes, frame, selected, s, current = { current() && selection === selected },
+                    drafts = model.childDrafts, back = ::close)
             }
         }
     }

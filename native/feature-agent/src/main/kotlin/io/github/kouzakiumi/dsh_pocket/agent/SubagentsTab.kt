@@ -64,6 +64,44 @@ fun subagentLineage(root: String, rows: List<SessionSummary>): List<SubagentNode
 }
 
 @Composable
+fun SubagentRow(
+    node: SubagentNode, strings: L10n, modifier: Modifier = Modifier, enabled: Boolean = true, open: () -> Unit,
+) {
+    val subtitle = listOfNotNull(node.title, node.model, when {
+        node.mode == "external" -> null
+        node.running -> strings.commonRunning
+        node.mode == "one-shot" -> strings.chatReadOnlySubagent
+        else -> strings.agentLiveIdle
+    }).joinToString(" · ")
+    DshSettingsRow(node.label ?: strings.stateSubagent, modifier,
+        subtitle = subtitle.takeIf { it.isNotBlank() }, enabled = enabled && node.mode != "external",
+        onClick = if (node.mode == "external") null else open)
+}
+
+internal fun List<SubagentNode>.visited(before: SubagentNode): SubagentNode? =
+    singleOrNull { it.id == before.id && it.parent == before.parent && it.mode == before.mode && it.mode != "external" }
+
+/** Overview and full tree share the same child reader and visit-scoped grant.
+ * A replacement identity, parent or mode requires another explicit visit. */
+@Composable
+fun SubagentVisit(
+    carrier: DshCarrier, nodes: List<SubagentNode>, frame: NativeChatFrame, address: SubagentNode,
+    strings: L10n, current: () -> Boolean, drafts: ChildDrafts?, back: () -> Unit,
+) {
+    val selected = nodes.visited(address)
+    if (selected == null) {
+        LaunchedEffect(address) { back() }
+        return
+    }
+    val name = selected.label ?: strings.stateSubagent
+    val member = TeamMember(selected.id, name, false, "active", null, selected.running, selected.model, null, selected.mode)
+    key(TeamConnection(carrier), frame.actions, selected.parent, selected.id, selected.mode) {
+        ChildPreview(carrier, selected.parent, member, strings, load = { childTranscript(carrier, selected.parent, member) },
+            onBack = back, current = current, drafts = drafts)
+    }
+}
+
+@Composable
 fun SubagentsTab(
     carrier: DshCarrier, nodes: List<SubagentNode>, frame: NativeChatFrame, calls: List<ToolChatItem>,
     strings: L10n, current: () -> Boolean, drafts: ChildDrafts? = null,
@@ -72,36 +110,18 @@ fun SubagentsTab(
         mutableStateOf<SubagentNode?>(null, referentialEqualityPolicy())
     }
     val address = preview
-    val selected = address?.let { before ->
-        nodes.singleOrNull { it.id == before.id && it.parent == before.parent && it.mode != "external" }
-    }
-    LaunchedEffect(address, selected == null) {
-        if (address != null && selected == null && preview === address) preview = null
-    }
-    if (selected != null) {
-        val name = selected.label ?: strings.stateSubagent
-        val member = TeamMember(selected.id, name, false, "active", null, selected.running, selected.model, null, selected.mode)
-        key(TeamConnection(carrier), frame.actions, selected.parent, selected.id, selected.mode) {
-            ChildPreview(carrier, selected.parent, member, strings, load = { childTranscript(carrier, selected.parent, member) },
-                onBack = { preview = null }, current = { current() && preview === address }, drafts = drafts)
-        }
+    if (address != null) {
+        SubagentVisit(carrier, nodes, frame, address, strings, { current() && preview === address }, drafts,
+            back = { if (preview === address) preview = null })
         return
     }
     val delegations = rememberDelegationRows(frame, calls, strings)
     LazyColumn(Modifier.fillMaxSize().testTag("session-subagents")) {
         if (nodes.isEmpty() && calls.isEmpty()) item { Text(strings.hubSessionNoSubagents, Modifier.padding(24.dp)) }
         items(nodes, key = { it.id }) { node ->
-            val subtitle = listOfNotNull(node.title, node.model, when {
-                node.mode == "external" -> null
-                node.running -> strings.commonRunning
-                node.mode == "one-shot" -> strings.chatReadOnlySubagent
-                else -> strings.agentLiveIdle
-            }).joinToString(" · ")
-            DshSettingsRow(node.label ?: strings.stateSubagent,
-                Modifier.padding(start = (node.depth * 14).dp).testTag("subagent-" + node.id),
-                subtitle = subtitle.takeIf { it.isNotBlank() }, enabled = node.mode != "external", onClick = {
-                    if (current() && node.mode != "external" && node in nodes) preview = node
-                })
+            SubagentRow(node, strings, Modifier.padding(start = (node.depth * 14).dp).testTag("subagent-" + node.id)) {
+                if (current() && nodes.visited(node) != null) preview = node
+            }
         }
         if (nodes.isNotEmpty() && calls.isNotEmpty()) item {
             Text(strings.hubSessionDelegations, Modifier.padding(16.dp), style = MaterialTheme.typography.titleMedium)
