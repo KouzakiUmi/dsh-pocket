@@ -104,7 +104,7 @@ internal fun HiveRoomFrame(
             Box(Modifier.fillMaxSize().then(slide)) {
                 Row(Modifier.fillMaxSize()) {
                     Column(Modifier.weight(1f).fillMaxHeight()) { content(show) }
-                    if (wide && id != null && view != null) {
+                    if (wide && id != null) {
                         Box(Modifier.width(360.dp).fillMaxHeight().systemBarsPadding()) {
                             HiveTaskBoardContent(id, view, strings, callbacks.onAnswerTask, callbacks.onAssign,
                                 state.inactiveTasks, onAddTask = callbacks.onAddTask,

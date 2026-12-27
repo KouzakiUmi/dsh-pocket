@@ -74,11 +74,12 @@ internal class HiveRecipientDial(
     val choices: List<HiveDialChoice>,
     val selected: String?,
     val ring: HiveDialRing,
+    memberList: MutableState<Boolean>,
     val pick: (String?) -> Unit,
 ) {
     var origin by mutableStateOf(Offset.Zero)
     var key by mutableStateOf(Offset.Zero)
-    var menu by mutableStateOf(false)
+    var menu by memberList
     var open by mutableStateOf(false)
     var over by mutableStateOf<Int?>(null)
     var aim by mutableFloatStateOf(ring.start)
@@ -114,8 +115,10 @@ internal fun rememberHiveDial(state: HiveRoomScreenState, view: HiveRoomView?, s
     val choices = hiveDialChoices(seats, state.recipient, s.hiveEverybody, s.commonMore)
     val density = LocalDensity.current.density
     val latest by rememberUpdatedState(callbacks)
+    // Updating a permission or model from the roster must not dismiss the roster beneath it.
+    val memberList = remember(room) { mutableStateOf(false) }
     return remember(room, choices, density, state.recipient) {
-        HiveRecipientDial(choices, state.recipient, HiveDialRing(choices.size, density)) { id ->
+        HiveRecipientDial(choices, state.recipient, HiveDialRing(choices.size, density), memberList) { id ->
             if (room != null) {
                 if (id == null) latest.onClearRecipient?.invoke(room) else latest.onSelectRecipient?.invoke(room, id)
             }

@@ -1,11 +1,13 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.hasTestTag
@@ -134,6 +136,33 @@ class HiveRoomScreenTest {
         assertEquals(HivePreview.Text, kind("config.toml", "open = true"))
         assertEquals(HivePreview.Binary, kind("data.bin", "a\u0000b"))
         assertEquals(HivePreview.Image, kind("logo.webp", "image"))
+    }
+
+    @Test
+    fun fourthTaskProductOpensInTheFullListAndCanRetryOrCopyItsPath() {
+        val made = (1..4).map { HiveRoomMade("out/item$it.toml", 6, true) }
+        val task = buildHost().rooms.getValue("room-1").view().tasks.getValue("t1").copy(
+            state = HiveRoomTaskState.Done, made = made,
+        )
+        var calls = 0
+        val binding = HiveFiles(null, emptyList(), { true }, {}, { product ->
+            calls++
+            if (calls == 1) error("Offline")
+            HiveDownload(product.name, "application/octet-stream", "x=true".encodeToByteArray())
+        })
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalHiveFiles provides binding) { HiveMadeChips(task, en, 3) }
+            }
+        }
+        rule.onNodeWithTag("hive-document-item4.toml").assertDoesNotExist()
+        rule.onNodeWithTag("hive-made-more-t1").performClick()
+        rule.onNodeWithTag("hive-document-item4.toml").performScrollTo().performClick()
+        rule.onNodeWithTag("hive-file-retry").performScrollTo().performClick()
+        rule.onNodeWithText("x=true").assertIsDisplayed()
+        rule.onNodeWithTag("hive-copy-made").performClick()
+        rule.onNodeWithTag("hive-file-close").performClick()
+        rule.runOnIdle { assertEquals(2, calls) }
     }
 
     @Test
