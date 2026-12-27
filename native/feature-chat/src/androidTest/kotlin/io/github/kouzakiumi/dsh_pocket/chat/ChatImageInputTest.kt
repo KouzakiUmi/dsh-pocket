@@ -201,6 +201,27 @@ class ChatImageInputTest {
         assertEquals(listOf("next"), names(input))
     }
 
+    @Test fun completedDraftFollowsTheSameLoginAndFirstSendOwnerButNeverADeletedChat() {
+        val holder = ChatImageHolder()
+        val media = ChatDraftMedia()
+        fun open(input: String, id: String, store: ChatDraftMedia = media) = compose.runOnUiThread {
+            holder.forSession(input, store, id) { ChatImageInput(input, ChatImageLoader { loaded("kept") }) }
+        }
+        val draft = open("initial", "new")
+        ui { draft.receive(listOf(uri("kept"))) }
+        settle(draft)
+        assertSame(draft, open("initial", "session/one"))
+        assertTrue(names(open("second", "session/two")).isEmpty())
+        assertEquals(listOf("kept"), names(open("reopened", "session/one")))
+        ui { media.forget("session/one") }
+        open("second", "session/two")
+        assertTrue(names(open("new-owner", "session/one")).isEmpty())
+        val current = open("third", "session/three")
+        ui { current.receive(listOf(uri("private"))) }
+        settle(current)
+        assertTrue(names(open("third", "session/three", ChatDraftMedia())).isEmpty())
+    }
+
     @Test fun anotherSessionNeverReceivesTheOldRead() {
         val started = CountDownLatch(1)
         val release = CountDownLatch(1)

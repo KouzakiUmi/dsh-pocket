@@ -27,7 +27,9 @@
 | 续迁接线 | `e717f574e`、`b23546d8e` → `917e2b13a`，`b72a8d710`、`c8cd86b4f` → `98b60373f`、`70465f11b`，`08921d6cf`、`d155a59c1` → `c34b02155`、`69a3b8504` | 抽屉待处理及已读，主机配置缓存恢复后按授权展示浮层，回答分享、图片输出与回放节拍。NativeChatSessionTest、ConversationPluginsTest、ShareScreenTest、ReplayTimelineTest。`4794e6244` → `b4271f05d` 修正两份与 2.3.25 parser_test.dart 不符的旧宠物期望，保留全部 27 组样例。 |
 | 远程页和工作区 | `031a720da`，`54bab89f1` → `76c66120f` | 远程服务发现和登录入口、工作区长按。RelaySettingsTest、WorkspaceManagerTest。仍需带真实账户验证重定向和切换。 |
 | 自动化任务与扩展 | `147aa2cb0` 的 header_schedule.dart 及原生 ScheduleSettingsLogic，插件 `4a6195361` → `91f2b81bc` | HeaderScheduleTest、NativeChatDeviceTest、PluginExtensionsTest。时钟跟随主订阅刷新，选择任务立即运行或管理。插件页面由登录持有。 |
-| 执行主机 | `24eb06401` → `c7d786bd3`，`f6acca7ee` → `f4c9e1e5b`、`cf28bd46f` → `1e0756bf1` | ExecHostOptionTest、HttpWsCarrierTest、ChatConnectionTest、SshBookTest。仅限已登录的本机引擎及授权 SSH 档案。桥接、切换与断开待验。 |
+| 执行主机 | `24eb06401` → `c7d786bd3`，`f6acca7ee` → `f4c9e1e5b`、`cf28bd46f` → `1e0756bf1` | ExecHostOptionTest、HttpWsCarrierTest、ChatConnectionTest、SshBookTest。仅限已登录的本机引擎及授权 SSH 档案。`9390cc8b2` → `f51220d3e`，`2e3d2fc7b` → `8ee8c2f91`。ExecHostBridgeTest 覆盖桥接。实际主机切换与断开待验。 |
+| 配置分享、PR 信息 | `7423fd275` → `4e354b41a`，`5415c5bde` → `0cebb4f13` | ShareProfileTest、PullRequestTest。Gist 与完整 PR 面板仍待接入。 |
+| 附件草稿 | `147aa2cb0` 原版 draft_store.dart 和切换会话逻辑 | ChatImageInputTest。仅保留已完成读取的附件，登录变更、删除、在途选择与过期回调隔离。 |
 
 前两次模拟器验证发现 Compose 内联返回导致 D8 报错和全屏换行失败。前者由 `c2108d7b1` 修正。运行 52027973384 的 verify、android-tests 与 smoke 通过，完整 Compose 矩阵仍有一条全屏输入断言失败。52031461089 的无签名 APK 检查及设置、平台组通过，聊天组和冒烟组发现硬件键盘、文件换行偏好、重复拉取目录与工作区弹层状态问题，已安排复测。52033900005 的聊天组仅全屏第一次回车失败，冒烟、平台、设置、无签名 APK 通过。`ff456e37d` 补充等待编辑器实际窗口与输入法关联，保留按键、光标、两次换行与退出后发送断言。起始页同时恢复问候、28 条提示、主题与建议偏好。`3aac5df2c` → `041652d93` 将文件夹选择接入新对话，`1a097f539` → `e2d8cd4ea` 接插件详情页。后续构建在 `ci/pocket-flutter25` 进行，分支结果只代表对应提交。正式发布必须单独核对版本、签名、升级和功能差异。
 

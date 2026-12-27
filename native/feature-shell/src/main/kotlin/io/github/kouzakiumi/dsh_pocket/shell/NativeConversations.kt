@@ -976,7 +976,8 @@ private fun ChatListContent(
             }
         }
         val draft = model.newChat ?: return@Surface
-        val images = rememberChatImageInput(chat?.inputKey ?: draft.key) {
+        val images = rememberChatImageInput(chat?.inputKey ?: draft.key, view.attachmentDrafts,
+            draftKey = if (chat == null) "new/" + draft.key else "session/" + chat.id) {
             if (model.selection === chat && model.drawer === shell) model.error = strings.stateChatAttachmentInvalid
         }
         val voiceKey = chat?.inputKey ?: draft.key
@@ -1135,6 +1136,7 @@ private fun ChatListContent(
                     ConversationQuickPanel(chat, model, selectedHost, strings, hostLabel, quick.items,
                         current = { active() && shortcuts }, close = ::closePanels,
                         open = ::quickAction, details = ::showDetails, terminal = { visit(TerminalRoutePage) },
+                        onAddSsh = if (model.managedLocal) ({ visit(AddSshHostPage) }) else null,
                         rename = model.sessions.firstOrNull { it.sessionId == chat?.id }?.let { row ->
                             { closePanels(); editing = row }
                         })
@@ -1523,6 +1525,11 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     var chooseModel by remember(actions, model.modelRevision) { mutableStateOf(false) }
     val row = model.sessions.firstOrNull { it.sessionId == chat.id }
     val currentModel = chat.chosenModel ?: row?.projections?.nextModel
+    val execution = rememberExecHostSubtitle(model, host, chat.id, strings) {
+        chat === model.selection && model.owns(host) && chat.session.state.value.actions === actions
+    }
+    val folder = (row?.cwd ?: frame.cwd)?.trimEnd('/', '\\')?.substringAfterLast('/')?.substringAfterLast('\\')
+        ?.takeIf { row?.isSubagent != true && it.isNotBlank() }
     val editScope = rememberCoroutineScope()
     val manualRequests = remember(chat, actions, requests, chat.grant) {
         model.manualRequests(chat, requests)
@@ -1548,7 +1555,8 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         subtitle = when {
             frame.phase != Phase.READY -> strings.viewEmptyConnecting
             frame.running -> strings.commonRunning
-            else -> currentModel?.model ?: strings.remoteConnected
+            execution != null -> execution
+            else -> folder ?: currentModel?.model ?: strings.remoteConnected
         },
         items = frame.items,
         pendingRequests = manualRequests,

@@ -143,6 +143,7 @@ private class LoginDrawerActions(
         if (!current()) return strings.shellDeleteOwnerChanged
         closeSelected(setOf(id))
         view.drafts.save(id, "", null)
+        view.attachmentDrafts.forget("session/" + id)
         folders.update(folders.layout.move(setOf(id), null))
         return null
     }

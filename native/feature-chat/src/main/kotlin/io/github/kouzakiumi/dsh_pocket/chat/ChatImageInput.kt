@@ -267,6 +267,9 @@ class ChatImageInput internal constructor(
     fun queuedAttachments(requestId: String, count: Int): QueuedChatAttachments? =
         queued[requestId]?.takeIf { !closed && it.size == count }?.let(::QueuedChatAttachments)
 
+    internal fun completedDraft(): QueuedChatAttachments? =
+        if (closed || entries.isEmpty()) null else QueuedChatAttachments(entries)
+
     fun restoreQueued(payload: QueuedChatAttachments): Boolean {
         if (closed || busy || entries.isNotEmpty() || cameraFile != null) return false
         entries = payload.entries
@@ -373,30 +376,74 @@ class ChatImageInput internal constructor(
 }
 
 /** Keeps the pending images across activity recreation. */
+/** Login-private, memory-only attachment drafts. Never cache a URI grant, camera
+ * request, in-flight read, submission receipt or remote upload reference. */
+class ChatDraftMedia {
+    private val saved = linkedMapOf<String, QueuedChatAttachments>()
+    private val forgotten = mutableSetOf<String>()
+
+    internal fun save(key: String, draft: QueuedChatAttachments?) {
+        saved.remove(key)
+        if (draft == null || key in forgotten) return
+        saved[key] = draft
+        while (saved.size > 30 || saved.values.sumOf { row ->
+                row.entries.sumOf { it.loaded.byteCount.toLong() }
+            } > MaxChatImagesTotalBytes) {
+            saved.remove(saved.keys.first())
+        }
+    }
+
+    internal fun take(key: String) = saved.remove(key)
+
+    fun forget(key: String) {
+        saved.remove(key)
+        forgotten += key
+    }
+}
+
 internal class ChatImageHolder : ViewModel() {
     private var input: ChatImageInput? = null
+    private var media: ChatDraftMedia? = null
+    private var key = ""
 
-    fun forSession(sessionKey: String, create: () -> ChatImageInput): ChatImageInput {
-        input?.let { if (it.sessionKey == sessionKey) return it else it.close() }
-        return create().also { input = it }
+    fun forSession(
+        sessionKey: String, drafts: ChatDraftMedia? = null, draftKey: String = sessionKey,
+        create: () -> ChatImageInput,
+    ): ChatImageInput {
+        input?.let { previous ->
+            if (media === drafts && previous.sessionKey == sessionKey) {
+                // The first send moves the editor from the pending draft to a real session.
+                key = draftKey
+                return previous
+            }
+            if (media === drafts) drafts?.save(key, previous.completedDraft())
+            previous.close()
+        }
+        media = drafts
+        key = draftKey
+        return create().also { next ->
+            input = next
+            drafts?.take(key)?.let { next.restoreQueued(it) }
+        }
     }
 
     override fun onCleared() {
         input?.close()
         input = null
+        media = null
     }
 }
 
-/**
- * Pending images for [sessionKey]; a different key discards them and any read or picker
- * result still on its way. [onFailure] is called when something could not be attached.
- */
+/** Only completed attachments can return to the same login and conversation.
+ * A changed key always invalidates reads and pending system picker results. */
 @Composable
-fun rememberChatImageInput(sessionKey: String, onFailure: () -> Unit): ChatImageInput {
+fun rememberChatImageInput(
+    sessionKey: String, drafts: ChatDraftMedia? = null, draftKey: String = sessionKey, onFailure: () -> Unit,
+): ChatImageInput {
     val app = LocalContext.current.applicationContext
     val holder: ChatImageHolder = viewModel { ChatImageHolder() }
-    val input = remember(holder, sessionKey) {
-        holder.forSession(sessionKey) {
+    val input = remember(holder, sessionKey, drafts, draftKey) {
+        holder.forSession(sessionKey, drafts, draftKey) {
             ChatImageInput(sessionKey, ContentChatImageLoader(app.contentResolver),
                 readFile = { uri, budget -> NativeShareIntake.readFile(app, uri, budget) })
         }

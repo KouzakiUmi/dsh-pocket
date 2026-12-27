@@ -135,6 +135,7 @@ internal class ChatViewPersistence private constructor(
     // The selected destination belongs to this login's empty draft, never to a restored session.
     var pendingFolder by mutableStateOf<String?>(null)
     val versions = ReplyVersions(replies) { index -> save { writeReplies(index) } }
+    val attachmentDrafts = io.github.kouzakiumi.dsh_pocket.chat.ChatDraftMedia()
     val drafts = SessionDrafts(draftTexts) { id, text -> save { saveDraft(id, text) } }
     val state = ChatViewState(
         workspace, sessionId,
