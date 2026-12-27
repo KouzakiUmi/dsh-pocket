@@ -39,6 +39,8 @@ interface SetupAccessHost {
     fun storageGranted(): Boolean
     fun storageFallback(): Intent?
     fun vendorPages(switch: String): List<Intent>
+    /** A first-run engine already launched before the access summary used the previous mounts. */
+    suspend fun refreshMounts()
 }
 
 internal enum class AccessFeature { files, phone, background, voice }
@@ -48,7 +50,10 @@ internal enum class AccessItem(val vendorKey: String? = null) {
     autostart("autostart"), accessibility, popup("popup")
 }
 
-internal data class AccessWalk(val features: Set<AccessFeature>, val skipped: Set<AccessItem> = emptySet()) {
+internal data class AccessWalk(
+    val features: Set<AccessFeature>, val skipped: Set<AccessItem> = emptySet(),
+    val mountsPending: Boolean = false,
+) {
     fun items(vendor: String?): List<AccessItem> {
         val phone = AccessFeature.phone in features
         val background = AccessFeature.background in features
@@ -67,7 +72,8 @@ internal data class AccessWalk(val features: Set<AccessFeature>, val skipped: Se
         }
     }
     fun record(): String = JSONObject().put("features", JSONArray(features.map { it.name }))
-        .put("skipped", JSONArray(skipped.map { it.name })).toString()
+        .put("skipped", JSONArray(skipped.map { it.name }))
+        .apply { if (mountsPending) put("mountsPending", true) }.toString()
 
     companion object {
         const val key = "onboarding_access"
@@ -78,7 +84,7 @@ internal data class AccessWalk(val features: Set<AccessFeature>, val skipped: Se
             val features = row.optJSONArray("features")?.names() ?: return null
             val skipped = row.optJSONArray("skipped")?.names().orEmpty()
             return AccessWalk(AccessFeature.entries.filter { it.name in features }.toSet(),
-                AccessItem.entries.filter { it.name in skipped }.toSet())
+                AccessItem.entries.filter { it.name in skipped }.toSet(), row.optBoolean("mountsPending", false))
         }
     }
 }
@@ -191,7 +197,7 @@ internal fun SetupAccess(s: L10n, enabled: Boolean, next: () -> Unit) {
         loadFailed = false
         try {
             val stored = withContext(Dispatchers.IO) {
-                Triple(AccessWalk.parse(store.string(AccessWalk.key)), store.stringList("system_access_visited").orEmpty(),
+                Triple(OnboardingPrefs(store).resumeAccess(), store.stringList("system_access_visited").orEmpty(),
                     store.boolean("phone_disclosure_v1") == true)
             }
             walk = stored.first
@@ -212,18 +218,32 @@ internal fun SetupAccess(s: L10n, enabled: Boolean, next: () -> Unit) {
         }
     }
     fun finish(value: AccessWalk?) = update {
+        var changes = value
+        suspend fun markPending() {
+            val current = checkNotNull(changes)
+            if (current.mountsPending) return
+            val pending = current.copy(mountsPending = true)
+            withContext(Dispatchers.IO) { check(store.putString(AccessWalk.key, pending.record())) }
+            walk = pending
+            changes = pending
+        }
         // Re-read real grants after returning from Settings. A selection alone never grants storage.
-        if (value != null && AccessFeature.files in value.features && host?.storageGranted() == true) {
-            withContext(Dispatchers.IO) { check(store.putBoolean("phone_storage", true)) }
+        if (value != null && AccessFeature.files in value.features && host?.storageGranted() == true &&
+            withContext(Dispatchers.IO) { store.boolean("phone_storage") != true }) {
+            markPending()
+            withContext(Dispatchers.IO) {
+                check(host.storageGranted() && store.putBoolean("phone_storage", true))
+            }
         }
         if (value != null && AccessFeature.phone in value.features) {
             val service = checkNotNull(app?.phoneSettings())
             val state = service.read()
             if (!state.status.enabled) {
-                check(!state.engine.safeMode && service.apply(PhoneChange.Master(true, consent = true)).ok)
+                markPending()
+                check(state.options.disclosureAccepted && !state.engine.safeMode && service.apply(PhoneChange.Master(true)).ok)
             }
         }
-        withContext(Dispatchers.IO) { if (store.contains(AccessWalk.key)) check(store.remove(AccessWalk.key)) }
+        if (changes?.mountsPending == true) withContext(Dispatchers.IO) { checkNotNull(host).refreshMounts() }
         next()
     }
     if (!loaded) {
@@ -270,13 +290,10 @@ internal fun SetupAccess(s: L10n, enabled: Boolean, next: () -> Unit) {
         Spacer(Modifier.height(22.dp))
         SetupButton(s.accessPickConfirm, "access-enable", canAct && picked.isNotEmpty()) {
             val start = AccessWalk(picked)
+            val mode = confirmation
             update {
                 withContext(Dispatchers.IO) {
-                    if (AccessFeature.phone in start.features) {
-                        check(store.putString("phone_confirm_pending", checkNotNull(confirmation).wire))
-                    }
-                    check(store.putBoolean("onboarding_wants_voice", AccessFeature.voice in start.features))
-                    check(store.putString(AccessWalk.key, start.record()))
+                    OnboardingPrefs(store).chooseAccess(start, mode)
                 }
                 walk = start
             }
@@ -352,6 +369,7 @@ internal fun SetupAccess(s: L10n, enabled: Boolean, next: () -> Unit) {
                 }, enabled = canAct, onClick = { open(row, summary = true) })
         }
         Spacer(Modifier.height(24.dp))
+        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 12.dp))
         SetupButton(s.commonContinue, "access-finish", canAct) { finish(selected) }
         return
     }

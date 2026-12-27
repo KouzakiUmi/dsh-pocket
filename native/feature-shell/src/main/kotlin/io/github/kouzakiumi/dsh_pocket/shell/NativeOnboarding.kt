@@ -18,6 +18,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.storage.ChatViewPrefs
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSecureSecretStore
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
+import io.github.kouzakiumi.dsh_pocket.phoneui.Confirmation
 import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -99,6 +100,30 @@ internal class OnboardingPrefs(private val store: PrefsStore) {
     fun saveStep(step: SetupStep?) = if (step == null) store.remove("onboarding_setup_step")
         else store.putString("onboarding_setup_step", step.wire)
     fun skipKey(value: Boolean) = store.putBoolean("onboarding_key_skipped", value)
+    fun resumeAccess(): AccessWalk? {
+        val walk = AccessWalk.parse(store.string(AccessWalk.key)) ?: return null
+        // A saved feature list alone is not proof of phone-control disclosure.
+        if (AccessFeature.phone in walk.features && store.boolean("phone_disclosure_v1") != true) return null
+        return walk
+    }
+
+    fun chooseAccess(walk: AccessWalk, mode: Confirmation?) {
+        if (AccessFeature.phone in walk.features) {
+            check(store.boolean("phone_disclosure_v1") == true)
+            val choice = checkNotNull(mode)
+            require(choice == Confirmation.Ask || choice == Confirmation.Always)
+            check(store.putString("phone_confirm_pending", choice.wire))
+        }
+        check(store.putBoolean("onboarding_wants_voice", AccessFeature.voice in walk.features))
+        check(store.putString(AccessWalk.key, walk.record()))
+    }
+
+    fun finishAccess() {
+        // Persist the next page before removing the walk. A killed process must never return to
+        // the unselected permission list after the user already applied the summary.
+        check(saveStep(SetupStep.Connect))
+        if (store.contains(AccessWalk.key)) check(store.remove(AccessWalk.key))
+    }
     fun declineLocal(value: Boolean) = store.putBoolean("onboarding_local_declined", value)
 
     fun previousRemote(): RemoteProfile? {
@@ -167,7 +192,7 @@ internal fun BeforeLocalLogin(
                         LaunchPage.Runtime -> if (choosing) model.beginSetup(true)
                         LaunchPage.Slim -> check(prefs.saveStep(SetupStep.Appearance))
                         LaunchPage.Appearance -> check(prefs.saveStep(SetupStep.Access))
-                        LaunchPage.Access -> check(prefs.saveStep(SetupStep.Connect))
+                        LaunchPage.Access -> prefs.finishAccess()
                         LaunchPage.Key -> when (choice) {
                             SetupConnection.Skip -> check(prefs.skipKey(true))
                             SetupConnection.ApiKey -> {

@@ -72,6 +72,9 @@ class NativeOnboardingTest {
         val all = AccessWalk(AccessFeature.entries.toSet(), setOf(AccessItem.battery))
         assertEquals(AccessItem.entries, all.items("vivo"))
         assertEquals(all, AccessWalk.parse(all.record()))
+        val pending = all.copy(mountsPending = true)
+        assertEquals(pending, AccessWalk.parse(pending.record()))
+        assertEquals(false, AccessWalk.parse("""{"features":["files"]}""")?.mountsPending)
         assertEquals(listOf(AccessItem.notifications, AccessItem.accessibility),
             AccessWalk(setOf(AccessFeature.phone)).items("huawei"))
         assertEquals(listOf(AccessItem.notifications, AccessItem.battery, AccessItem.vendorBackground),
