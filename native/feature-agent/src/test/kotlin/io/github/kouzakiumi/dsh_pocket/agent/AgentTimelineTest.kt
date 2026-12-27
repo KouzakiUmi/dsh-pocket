@@ -223,6 +223,16 @@ class AgentTimelineTest {
         assertEquals(1, timeline.snapshot().items.size)
     }
 
+    @Test fun hostPeerToolNamesCanComeFromAcpTitlesButNeverFromArbitraryAgentText() {
+        apply(
+            """{"type":"tool.call","callId":"a","name":"mcp__peers__send"}""",
+            """{"type":"tool.call","callId":"b","name":"other","presentation":{"title":"mcp__peers__wait"}}""",
+            """{"type":"tool.call","callId":"c","name":"other","presentation":{"title":"list_agents"}}""",
+        )
+        assertEquals(listOf("peers_send", "peers_wait", "other"),
+            timeline.snapshot().items.filterIsInstance<ToolChatItem>().map { it.name })
+    }
+
     @Test fun toolsWaitForPermissionAndShowTheirResult() {
         apply(
             """{"type":"tool.call","callId":"c","name":"shell","argsJson":"{\"command\":\"ls\"}"}""",

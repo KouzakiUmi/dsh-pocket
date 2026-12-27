@@ -37,6 +37,7 @@ internal data class TimelineRow(
     val key: String, val source: Int, val disclosure: TimelineDisclosure? = null,
     val hideReasoning: Boolean = false,
     val changes: List<ToolChatItem>? = null, val groupedEdit: Boolean = false,
+    val peerTalk: PeerTalk? = null,
 )
 
 /** The last live batch stays in place between the final result and the next dispatch. */
@@ -53,7 +54,9 @@ internal class TimelineRows(
         return buildMap {
             for (source in items.indices) {
                 val row = sourceToRow[source]
-                if (rows[row].disclosure != null) footnotes.forItem(items[source])?.let { put(row, it) }
+                if (rows[row].disclosure != null || rows[row].peerTalk != null) {
+                    footnotes.forItem(items[source])?.let { put(row, it) }
+                }
             }
         }
     }
@@ -73,7 +76,7 @@ private fun ToolChatItem.hasMeta(name: String) = when (val data = meta) {
 // An interactive result must never be lost behind a collapsed tool group or turn.
 private fun ToolChatItem.hasVisibleCard() =
     hasMeta("dsh-go/view") || hasMeta("dsh-go/media") ||
-        name == "ask_user_question" || name.startsWith("peers_") ||
+        name == "ask_user_question" || name == "peers" || name.startsWith("peers_") ||
         resultParts.any { it is FilePart || it is ImagePart }
 
 private val fileTools = setOf("write", "edit", "apply_patch", "str_replace_editor")
@@ -106,8 +109,33 @@ internal fun timelineRows(
         return candidate
     }
     var mergeEdits = false
+    val talks = mutableMapOf<Int, PeerTalk>()
+    val grouped = mutableMapOf<Int, Int>()
+    fun collectTalks(start: Int, end: Int, knownTurn: Boolean) {
+        var turn = PeerTurn()
+        var at = start
+        while (at < end) {
+            val item = items[at]
+            if (item !is ToolChatItem || !item.canJoinPeerTalk()) {
+                if (item is UserChatItem && !knownTurn) turn = PeerTurn()
+                at++
+                continue
+            }
+            val first = at++
+            while (at < end && (items[at] as? ToolChatItem)?.canJoinPeerTalk() == true) at++
+            val talk = turn.talk(items.subList(first, at).filterIsInstance<ToolChatItem>(), running && at == items.size)
+                ?: continue
+            talks[first] = talk
+            for (index in first + 1 until at) grouped[index] = first
+        }
+    }
     fun ToolChatItem.separate() = hasVisibleCard() || (!mergeEdits && edit)
     fun raw(index: Int, hideReasoning: Boolean = false) {
+        val group = grouped[index]
+        if (group != null) {
+            positions[index] = positions[group]
+            return
+        }
         val item = items[index]
         if (item is NoticeChatItem && item.kind == "aborted" &&
             (items.getOrNull(index - 1) as? AssistantChatItem)?.interrupted == true) {
@@ -115,7 +143,7 @@ internal fun timelineRows(
             return
         }
         positions[index] = rows.size
-        rows.add(TimelineRow(keys[index], index, hideReasoning = hideReasoning,
+        rows.add(TimelineRow(keys[index], index, hideReasoning = hideReasoning, peerTalk = talks[index],
             groupedEdit = mergeEdits && item is ToolChatItem && item.edit))
     }
     fun toolRun(start: Int, end: Int) {
@@ -200,6 +228,7 @@ internal fun timelineRows(
         val turn = turns.owner(items[first])
         var end = first + 1
         while (end < items.size && turns.owner(items[end]) === turn) end++
+        collectTalks(first, end, turn != null)
         mergeEdits = turn?.endSeq != null
         while (cursor < end) {
             val start = cursor++

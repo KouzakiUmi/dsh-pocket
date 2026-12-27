@@ -561,6 +561,7 @@ private fun ChatPage(
                 else -> ChatTimeline(
                     log.items, remember(strings) { buildChatTimelineLabels(strings) }, Modifier.fillMaxSize(),
                     state = timeline,
+                    peerSelf = chat.backendId,
                     reader = ChatReaderSource(
                         owner = Triple(chat.draftKey, chat.key, chat.activity.attachment),
                         running = log.running, agent = true,

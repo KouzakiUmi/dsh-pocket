@@ -299,9 +299,14 @@ class AgentTimeline(private val lane: Boolean = false) {
         markRunning()
         val callId = event.text("callId") ?: return
         val awaiting = permissionCalls.containsValue(callId)
+        // ACP can expose the host's MCP tool only as a presentation title.
+        val name = event.text("name").orEmpty()
+        val title = (event["presentation"] as? JsonObject)?.text("title")
+        val peer = listOfNotNull(name, title).firstOrNull { it.startsWith("mcp__peers__") }
+            ?.removePrefix("mcp__peers__")?.takeIf { it.isNotBlank() }
         rows["tool:$callId"] = ToolChatItem(
             callId = callId,
-            name = event.text("name").orEmpty(),
+            name = when (peer) { null -> name; "peers" -> peer; else -> "peers_$peer" },
             arguments = event.text("argsJson") ?: "{}",
             status = if (awaiting) ToolStatus.AWAITING_APPROVAL else ToolStatus.RUNNING,
             seq = ++cursor,

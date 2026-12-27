@@ -20,6 +20,47 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatTimelineModelTest {
+    @Test fun peerToolRunsShareEarlierAsksButNeverHideApprovalOrMixTurns() {
+        fun call(id: String, name: String, args: String = "{}", result: String = "",
+                 status: ToolStatus = ToolStatus.SUCCEEDED) =
+            ToolChatItem(id, name, args, status,
+                resultParts = if (result.isEmpty()) emptyList() else listOf(TextPart(result)))
+        val first = call("a", "peers_send", """{"to":"codex","message":"Review"}""",
+            "a1 is with room/r1/codex@pc. Call wait if you need the answer now.")
+        val second = call("b", "peers_send", """{"to":"acp:custom","message":"Check"}""",
+            "a2 is with Goose v1.2 (acp:custom/s1). Call wait if needed.")
+        val reply = call("r", "peers_wait", result = "acp:custom/s1 answered a2:\n\nOK")
+        val waiting = call("w", "peers_wait", status = ToolStatus.RUNNING)
+        val approval = call("p", "peers_send", status = ToolStatus.AWAITING_APPROVAL)
+        val items = listOf(first, second, call("middle", "read"), reply, waiting, approval)
+        val display = timelineRows(items, items.map { it.key }, emptyList(), true, false, emptySet())
+        assertEquals(listOf(0, 0, 1, 2, 2, 3), display.sourceToRow.toList())
+        assertEquals("Goose v1.2", display.rows.first().peerTalk!!.lines.last().entry.label)
+        val open = display.rows[2].peerTalk!!
+        assertTrue(open.live)
+        assertEquals(setOf("room/r1/codex@pc"), open.awaited)
+        assertEquals("OK", open.lines.single().entry.text)
+        assertNull(display.rows.last().peerTalk)
+        assertFalse(call("d", "peers_send", status = ToolStatus.DENIED).canJoinPeerTalk())
+        assertFalse(call("f", "peers_wait", status = ToolStatus.FAILED).canJoinPeerTalk())
+        val next = listOf(first, UserChatItem(3, 0, "Another", emptyList(), emptyList()), waiting)
+        val fresh = timelineRows(next, next.map { it.key }, emptyList(), true, false, emptySet())
+        assertTrue(fresh.rows.last().peerTalk!!.awaited.isEmpty())
+    }
+
+    @Test fun peerWaitCombinesRepeatedAsksButRetainsBothNotesAndNamesTheReplyTarget() {
+        val ask = "a3 from Codex (codex/1), another agent working for the same person:\n\nBranch?\n\n" +
+            "What you say last in this turn goes back as the answer; one line."
+        fun wait(id: String, note: String) = ToolChatItem(id, "peers_wait", "{}", ToolStatus.SUCCEEDED,
+            resultParts = listOf(TextPart("$ask\n\nA note from dsh/s1:\n$note")))
+        val reply = ToolChatItem("c", "peers_send", """{"reply_to":"a3","message":"main"}""", ToolStatus.SUCCEEDED)
+        val talk = PeerTurn().talk(listOf(wait("a", "one"), wait("b", "two"), reply), live = false)!!
+        assertEquals(listOf("Branch?", "one", "two", "main"), talk.lines.map { it.entry.text })
+        assertEquals("codex/1", talk.lines.last().entry.address)
+        assertTrue(talk.lines.last().mine)
+        assertFalse(talk.live)
+    }
+
     private val peerView = "room/r1 \"Review\", in /work/dsh.go. You are claude \"Tea\". " +
         "Also here: codex-2 \"Lime\", the person. The names in quotes are what the person calls each of you.\n"
 
