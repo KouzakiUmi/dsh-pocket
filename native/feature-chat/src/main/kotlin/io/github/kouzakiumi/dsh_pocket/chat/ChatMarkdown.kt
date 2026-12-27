@@ -74,6 +74,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatImage
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCopied
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCopy
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewUiUnavailablePart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Base64
@@ -268,7 +269,13 @@ private fun MarkdownBlockList(
                         key(block.code) {
                             VisualReplyCard(card, visualStrings, onVisualDraft) { MarkdownCodeBlock(block, labels) }
                         }
-                    } else MarkdownCodeBlock(block, labels)
+                    } else {
+                        if (block.closed && visualStrings != null && block.language == "dsh-ui") {
+                            Text(visualStrings.viewUiUnavailablePart, style = MaterialTheme.typography.labelMedium,
+                                color = colors.textTertiary)
+                        }
+                        MarkdownCodeBlock(block, labels)
+                    }
                 }
 
                 is MarkdownBlock.BlockQuote -> {

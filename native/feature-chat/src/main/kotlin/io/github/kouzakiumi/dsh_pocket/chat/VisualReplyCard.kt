@@ -1,6 +1,10 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
@@ -17,6 +21,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
@@ -24,6 +29,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlin.math.abs
@@ -137,7 +143,7 @@ internal fun VisualPart(part: ReplyPart, s: L10n, draft: ((String, String?) -> U
                 }
             }
         }
-        is ReplyPart.Chart -> ReplyChart(part, s)
+        is ReplyPart.Chart, is ReplyPart.Table -> VisualFigure(part, title, s)
         is ReplyPart.Timer -> ReplyTimer(part, title, s)
         is ReplyPart.Checklist -> ReplyChecklist(part, s)
         is ReplyPart.Options -> ReplyChoices(part, s, draft)
@@ -226,7 +232,7 @@ private fun ReplyChoices(part: ReplyPart.Options, s: L10n, draft: ((String, Stri
 }
 
 @Composable
-private fun ReplyChart(chart: ReplyPart.Chart, s: L10n) {
+internal fun ReplyChart(chart: ReplyPart.Chart, s: L10n, fullHeight: Dp? = null, capture: Boolean = false) {
     val scheme = MaterialTheme.colorScheme
     val colors = DshThemeTokens.colors
     val palette = listOf(scheme.primary, colors.success, colors.warning, scheme.tertiary, colors.danger, colors.info)
@@ -239,71 +245,45 @@ private fun ReplyChart(chart: ReplyPart.Chart, s: L10n) {
     }
     val donut = chart.kind == "donut"
     val count = chart.categories.size
-    val low = minOf(0.0, chart.series.minOf { it.values.min() })
-    val high = maxOf(0.0, chart.series.maxOf { it.values.max() })
-    fun ratio(v: Double) = if (high == low) 0f else ((v - low) / (high - low)).toFloat()
+    val horizontal = chart.kind == "hbar"
+    val wide = fullHeight != null && !horizontal && count > 12
+    var picked by remember(chart) { mutableStateOf<Int?>(null) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(if (chart.unit.isBlank()) kind else "$kind · ${s.viewChartUnit(chart.unit)}",
             style = MaterialTheme.typography.labelLarge)
-        Canvas(Modifier.fillMaxWidth().height(150.dp).padding(4.dp)) {
-            val w = size.width
-            val h = size.height
-            val n = chart.series.size
-            val horizontal = chart.kind == "hbar"
-            fun point(index: Int, value: Double): Offset {
-                val a = (index + .5f) / count
-                return if (horizontal) Offset(w * ratio(value), h * a) else Offset(w * a, h * (1 - ratio(value)))
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val fit = maxWidth.value / count
+            val initial = maxOf(fit, 24f, if (chart.kind == "bar") chart.series.size * 8f + 12f else 0f)
+            var slot by remember(chart) { mutableFloatStateOf(initial) }
+            val scale = rememberTransformableState { factor, _, _ ->
+                slot = (factor * slot).coerceIn(fit, maxOf(fit, 96f))
             }
-            if (!donut) {
-                val zero = point(0, 0.0)
-                if (horizontal) drawLine(scheme.outlineVariant, Offset(zero.x, 0f), Offset(zero.x, h))
-                else drawLine(scheme.outlineVariant, Offset(0f, zero.y), Offset(w, zero.y))
+            val width = if (wide) maxOf(maxWidth, (slot * count).dp) else maxWidth
+            val height = when {
+                fullHeight == null -> 150.dp
+                horizontal -> maxOf(32.dp, (chart.series.size * 10 + 14).dp, minOf(56.dp, fullHeight / count)).times(count)
+                else -> fullHeight
             }
-            chart.series.forEachIndexed { i, series ->
-                val color = palette[i]
-                when (chart.kind) {
-                    "donut" -> {
-                        val radius = size.minDimension * .39f
-                        val origin = center - Offset(radius, radius)
-                        val total = series.values.sum()
-                        var angle = -90f
-                        series.values.forEachIndexed { j, v ->
-                            val sweep = (360 * v / total).toFloat()
-                            drawArc(palette[j % palette.size], angle, sweep, false, origin, Size(radius * 2, radius * 2),
-                                style = Stroke(radius * .44f))
-                            angle += sweep
-                        }
-                    }
-                    "line", "area" -> {
-                        val points = series.values.mapIndexed { j, value -> point(j, value) }
-                        val path = Path().apply {
-                            moveTo(points.first().x, points.first().y)
-                            for (j in 1 until count) lineTo(points[j].x, points[j].y)
-                        }
-                        drawPath(path, color, style = Stroke(2.dp.toPx()))
-                        if (chart.kind == "area") {
-                            val y = point(0, 0.0).y
-                            path.lineTo(points.last().x, y)
-                            path.lineTo(points.first().x, y)
-                            path.close()
-                            drawPath(path, color.copy(alpha = .12f))
-                        }
-                        points.forEach { drawCircle(color, 3.dp.toPx(), it) }
-                    }
-                    else -> {
-                        val slot = (if (horizontal) h else w) * .78f / count / n
-                        series.values.forEachIndexed { j, value ->
-                            val p = point(j, value)
-                            val zero = point(j, 0.0)
-                            val delta = slot * (i - n / 2f)
-                            if (horizontal) drawRect(color, Offset(minOf(p.x, zero.x), p.y + delta),
-                                Size(abs(p.x - zero.x), slot * .92f))
-                            else drawRect(color, Offset(p.x + delta, minOf(p.y, zero.y)),
-                                Size(slot * .92f, abs(p.y - zero.y)))
-                        }
-                    }
+            val gestures = if (wide) Modifier.transformable(scale, canPan = { false })
+                .horizontalScroll(rememberScrollState()) else Modifier
+            val readout = if (capture || donut) Modifier else Modifier.pointerInput(chart) {
+                detectTapGestures { tap ->
+                    val ratio = if (horizontal) tap.y / size.height else tap.x / size.width
+                    val hit = (ratio * count).toInt().coerceIn(0, count - 1)
+                    picked = if (picked == hit) null else hit
                 }
             }
+            Box(gestures) {
+                Canvas(Modifier.width(width).height(height).padding(4.dp).then(readout).testTag("dsh-ui-chart")) {
+                    drawReplyChart(chart, palette, scheme, picked)
+                }
+            }
+        }
+        if (wide && picked == null) Text(s.viewFullChartHint, style = MaterialTheme.typography.labelSmall)
+        picked?.let { j ->
+            Text(chart.categories[j] + "   " + chart.series.joinToString("   ") { line ->
+                (line.name?.let { "$it " } ?: "") + line.values[j].toString().removeSuffix(".0") + chart.unit
+            }, style = MaterialTheme.typography.labelLarge, modifier = Modifier.testTag("dsh-ui-readout"))
         }
         fun dot(index: Int) = palette[index % palette.size]
         if (chart.series.size > 1 || chart.series.first().name != null) {
@@ -316,7 +296,7 @@ private fun ReplyChart(chart: ReplyPart.Chart, s: L10n) {
             }, style = MaterialTheme.typography.labelMedium)
         }
         // Exact values remain selectable and available to accessibility services without canvas hit targets.
-        Column(Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState())) {
+        Column(if (fullHeight != null || capture) Modifier else Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState())) {
             chart.categories.forEachIndexed { j, category ->
                 Text(buildAnnotatedString {
                     if (donut) withStyle(SpanStyle(color = dot(j))) { append("● ") }
@@ -331,5 +311,79 @@ private fun ReplyChart(chart: ReplyPart.Chart, s: L10n) {
             }
         }
         chart.caption?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawReplyChart(
+    chart: ReplyPart.Chart, palette: List<Color>, scheme: ColorScheme, picked: Int?,
+) {
+    val donut = chart.kind == "donut"
+    val horizontal = chart.kind == "hbar"
+    val count = chart.categories.size
+    val low = minOf(0.0, chart.series.minOf { it.values.min() })
+    val high = maxOf(0.0, chart.series.maxOf { it.values.max() })
+    fun ratio(v: Double) = if (high == low) 0f else ((v - low) / (high - low)).toFloat()
+    val w = size.width
+    val h = size.height
+    val n = chart.series.size
+    fun point(index: Int, value: Double): Offset {
+        val a = (index + .5f) / count
+        return if (horizontal) Offset(w * ratio(value), h * a) else Offset(w * a, h * (1 - ratio(value)))
+    }
+    if (!donut) {
+        picked?.let { selected ->
+            if (horizontal) drawRect(scheme.primary.copy(alpha = .12f),
+                Offset(0f, selected * h / count), Size(w, h / count))
+            else drawRect(scheme.primary.copy(alpha = .12f),
+                Offset(selected * w / count, 0f), Size(w / count, h))
+        }
+        val zero = point(0, 0.0)
+        if (horizontal) drawLine(scheme.outlineVariant, Offset(zero.x, 0f), Offset(zero.x, h))
+        else drawLine(scheme.outlineVariant, Offset(0f, zero.y), Offset(w, zero.y))
+    }
+    chart.series.forEachIndexed { i, series ->
+        val color = palette[i]
+        when (chart.kind) {
+            "donut" -> {
+                val radius = size.minDimension * .39f
+                val origin = center - Offset(radius, radius)
+                val total = series.values.sum()
+                var angle = -90f
+                series.values.forEachIndexed { j, v ->
+                    val sweep = (360 * v / total).toFloat()
+                    drawArc(palette[j % palette.size], angle, sweep, false, origin, Size(radius * 2, radius * 2),
+                        style = Stroke(radius * .44f))
+                    angle += sweep
+                }
+            }
+            "line", "area" -> {
+                val points = series.values.mapIndexed { j, value -> point(j, value) }
+                val path = Path().apply {
+                    moveTo(points.first().x, points.first().y)
+                    for (j in 1 until count) lineTo(points[j].x, points[j].y)
+                }
+                drawPath(path, color, style = Stroke(2.dp.toPx()))
+                if (chart.kind == "area") {
+                    val y = point(0, 0.0).y
+                    path.lineTo(points.last().x, y)
+                    path.lineTo(points.first().x, y)
+                    path.close()
+                    drawPath(path, color.copy(alpha = .12f))
+                }
+                points.forEach { drawCircle(color, 3.dp.toPx(), it) }
+            }
+            else -> {
+                val slot = (if (horizontal) h else w) * .78f / count / n
+                series.values.forEachIndexed { j, value ->
+                    val p = point(j, value)
+                    val zero = point(j, 0.0)
+                    val delta = slot * (i - n / 2f)
+                    if (horizontal) drawRect(color, Offset(minOf(p.x, zero.x), p.y + delta),
+                        Size(abs(p.x - zero.x), slot * .92f))
+                    else drawRect(color, Offset(p.x + delta, minOf(p.y, zero.y)),
+                        Size(slot * .92f, abs(p.y - zero.y)))
+                }
+            }
+        }
     }
 }

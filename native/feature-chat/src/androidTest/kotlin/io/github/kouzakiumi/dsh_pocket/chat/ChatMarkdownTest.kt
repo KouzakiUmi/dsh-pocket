@@ -4,9 +4,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -28,6 +32,46 @@ class ChatMarkdownTest {
 
     @get:Rule
     val rule = createComposeRule()
+
+    @Test fun chartOpensFullScreenWithTapReadoutAndExplicitExportActions() {
+        val strings = L10n.forTag("en")
+        val json = """{"type":"chart","kind":"bar","categories":["A","B"],"series":[{"values":[1,2]}]}"""
+        val actions = mutableListOf<Boolean>()
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalVisualImageActions provides VisualImageActions { save, _ -> actions += save }) {
+                    ChatMarkdown("~~~dsh-ui\n$json\n~~~", visualStrings = strings)
+                }
+            }
+        }
+        rule.onNodeWithContentDescription(strings.viewFullOpen).performClick()
+        rule.onNodeWithTag("dsh-ui-fullscreen").assertIsDisplayed()
+        rule.onNode(hasTestTag("dsh-ui-chart") and hasAnyAncestor(hasTestTag("dsh-ui-fullscreen")))
+            .performTouchInput { click() }
+        rule.onNodeWithTag("dsh-ui-readout").assertExists()
+        rule.onNodeWithContentDescription(strings.chatSaveToPhotos).performClick()
+        rule.onNodeWithContentDescription(strings.viewCardShareImage).performClick()
+        rule.onNodeWithContentDescription(strings.commonClose).performClick()
+        rule.onNodeWithTag("dsh-ui-fullscreen").assertDoesNotExist()
+        rule.runOnIdle { assertEquals(listOf(true, false), actions) }
+    }
+
+    @Test fun fullscreenTableKeepsItsOriginalValuesWhileTheInlinePluginRefreshes() {
+        val strings = L10n.forTag("en")
+        val value = mutableStateOf("old")
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                PluginVisualTable(listOf("A", "B", "C", "D"), emptyList(), listOf(listOf(value.value)), strings)
+            }
+        }
+        rule.onNodeWithContentDescription(strings.viewFullOpen).performClick()
+        rule.onNodeWithTag("dsh-ui-table-full").assertIsDisplayed()
+        rule.runOnIdle { value.value = "new" }
+        rule.onNodeWithText("old").assertIsDisplayed()
+        rule.onNodeWithContentDescription(strings.commonClose).performClick()
+        rule.onNodeWithText("old").assertDoesNotExist()
+        rule.onNodeWithText("new").assertIsDisplayed()
+    }
 
     @Test fun singleChoiceWithFreeTextWaitsForSubmitAndCanBeDeselected() {
         val strings = L10n.forTag("en")

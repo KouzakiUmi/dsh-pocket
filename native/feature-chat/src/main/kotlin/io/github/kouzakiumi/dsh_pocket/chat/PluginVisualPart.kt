@@ -26,3 +26,11 @@ fun PluginVisualPart(raw: JsonObject, strings: L10n) {
         else -> strings.viewUiUnavailablePart
     })
 }
+
+/** A bound plugin table is already clipped and resolved by the owner. Never reparse cells as a view. */
+@Composable
+fun PluginVisualTable(columns: List<String>, alignment: List<String?>, rows: List<List<String>>, strings: L10n) {
+    if (columns.isEmpty() || rows.isEmpty()) return
+    val part = remember(columns, alignment, rows) { visualTable(columns, alignment, rows) }
+    VisualFigure(part, null, strings)
+}

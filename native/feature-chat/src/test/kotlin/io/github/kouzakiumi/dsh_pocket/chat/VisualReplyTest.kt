@@ -11,6 +11,29 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VisualReplyTest {
+    @Test fun onlyRoomyTablesAndNonDonutChartsGetTheFullscreenKey() {
+        fun table(n: Int, m: Int) = visualTable(List(n) { "Column $it" }, emptyList(), List(m) { listOf("1") })
+        assertFalse(table(3, 6).expands())
+        assertTrue(table(3, 7).expands())
+        assertTrue(table(4, 6).expands())
+        val data = ReplyPart.Chart("donut", listOf("Jan"), listOf(ReplyPart.Series(null, listOf(2.0))), "", null)
+        assertFalse(data.expands())
+        assertTrue(data.copy(kind = "line").expands())
+        val trimmed = table(9, 51)
+        assertTrue(trimmed.trimmedRows && trimmed.trimmedColumns)
+        assertEquals(8, trimmed.columns.size)
+        assertEquals(50, trimmed.rows.size)
+    }
+
+    @Test fun tableFillsMissingCellsHonoursAlignmentAndRejectsActionsInValues() {
+        val text = """{"v":2,"type":"table","columns":["Name","Price",{"label":"Count","align":"start"}],"rows":[["A","¥5,000",3],["B","12.5%"]]}"""
+        val block = MarkdownBlock.CodeBlock("dsh-ui", text)
+        val table = requireNotNull(parseVisualReply(block)).body as ReplyPart.Table
+        assertEquals(setOf(1), table.right)
+        assertEquals(listOf("B", "12.5%", ""), table.rows.last())
+        assertNull(parseVisualReply(block.copy(code = text.replace("\"A\"", """{"action":"open"}"""))))
+    }
+
     @Test fun optionalFreeTextIsASeparateVisibleReplyLineAndCannotSupplyAnAction() {
         val json = """{"type":"options","title":"选一个","options":["北京","上海"],"freetext":"其他城市"}"""
         val block = MarkdownBlock.CodeBlock("dsh-ui", json)
