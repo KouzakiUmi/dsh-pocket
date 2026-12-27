@@ -48,6 +48,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsScaffold
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsValueRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
+import io.github.kouzakiumi.dsh_pocket.core.design.LocalFeatureTileStyle
 import io.github.kouzakiumi.dsh_pocket.core.design.FontConfig
 import io.github.kouzakiumi.dsh_pocket.core.design.MonoFontChoice
 import io.github.kouzakiumi.dsh_pocket.core.design.UiFontChoice
@@ -332,7 +333,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                 if (model.inbox.current == null) model.inbox.offer(ShellEntry.Guide(topic, question))
             }
         }
-        CompositionLocalProvider(LocalAskGuide provides guide) {
+        CompositionLocalProvider(LocalAskGuide provides guide, LocalFeatureTileStyle provides options.tiles) {
         HostUiBox(ui, model.hostUi.restored) {
             NavHost(navController = nav, startDestination = if (managed) Conversations else Home,
                 enterTransition = { if (options.animations) fadeIn() else EnterTransition.None },

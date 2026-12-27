@@ -17,6 +17,7 @@ android {
     if (fontPrefix == null) {
         sourceSets.getByName("main").assets.srcDir("../../app/assets/fonts")
     }
+    sourceSets.getByName("main").assets.srcDir("../../app/assets/tiles")
     buildFeatures {
         compose = true
         buildConfig = true

@@ -1,5 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import io.github.kouzakiumi.dsh_pocket.core.design.FeatureTile
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -96,7 +98,9 @@ internal fun AllFeaturesPage(
                                     modifier = Modifier.weight(1f).fillMaxHeight().testTag("feature-" + feature.id),
                                     shape = RoundedCornerShape(20.dp), color = colors.surfaceContainerLow) {
                                     Column(Modifier.padding(14.dp)) {
-                                        ChatGlyph(feature.icon, color = if (enabled) colors.primary else colors.outline)
+                                        val kind = featureKind(feature.id)
+                                        if (kind != null) FeatureTile(kind, 36.dp)
+                                        else ChatGlyph(feature.icon, color = if (enabled) colors.primary else colors.outline)
                                         Spacer(Modifier.height(12.dp))
                                         Text(feature.title, fontWeight = FontWeight.Medium,
                                             color = if (enabled) colors.onSurface else colors.outline)

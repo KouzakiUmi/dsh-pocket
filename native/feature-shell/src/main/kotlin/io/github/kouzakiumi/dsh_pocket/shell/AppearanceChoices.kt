@@ -119,6 +119,9 @@ internal fun AppearanceChoices(
             MonoFontPreference.JET_BRAINS -> strings.hubSettingsFontJetBrains
         }
     }) { model.save { setMonoFont(it) } }
+    TileStylePicker(strings, io.github.kouzakiumi.dsh_pocket.core.design.LocalFeatureTileStyle.current, !saving) {
+        model.change { tileStyle(it) }
+    }
     if (failed) Text(strings.commonSaveFailedRetry)
 }
 

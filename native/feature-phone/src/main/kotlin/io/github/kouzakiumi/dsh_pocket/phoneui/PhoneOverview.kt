@@ -26,6 +26,7 @@ internal fun LazyListScope.master(scope: PhoneScope, snapshot: PhoneSnapshot): U
             DshSettingsSection(footer = phoneControlSubtitle) {
                 DshSettingsSwitchRow(
                     phoneControlTitle, status.enabled, { change(toggle) }, Modifier.testTag("phone-master"),
+                    leading = { FeatureTile(FeatureKind.phone, 48.dp) },
                     enabled = state.canSubmit(toggle),
                     subtitle = when {
                         !status.enabled -> phoneControlNotEnabled

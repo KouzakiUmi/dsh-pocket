@@ -3,6 +3,8 @@ package io.github.kouzakiumi.dsh_pocket.shell
 import android.app.Application
 import android.os.Looper
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.ChatViewPrefs
+import io.github.kouzakiumi.dsh_pocket.core.design.TileStyle
+import io.github.kouzakiumi.dsh_pocket.core.design.FeatureKind
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.SecretStore
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
@@ -37,6 +39,22 @@ class ManagedTestApplication : Application(), StandaloneChatHost {
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [30], application = ManagedTestApplication::class)
 class ManagedEngineTest {
+    @Test fun originalTileStylePersistsAndOnlyTheNineHeadlineFeaturesUseArtwork() {
+        val prefs = FlutterSharedPrefsStore(app)
+        assertTrue(prefs.putString("tile_style", "unknown"))
+        assertEquals(TileStyle.duotone, ShellPreferences(prefs, null).read().tiles)
+        for (style in TileStyle.entries) {
+            assertTrue(ShellPreferences(prefs, null).tileStyle(style))
+            assertEquals(style.name, prefs.string("tile_style"))
+            assertEquals(style, ShellPreferences(FlutterSharedPrefsStore(app), null).read().tiles)
+        }
+        val ids = listOf("files", "terminal", "subagents", "schedules", "plugins",
+            "community", "workspaces", "models", "phone")
+        assertEquals(FeatureKind.entries.toSet(), ids.mapNotNull(::featureKind).toSet())
+        assertNull(featureKind("forum"))
+        assertNull(featureKind("agent-team"))
+    }
+
     @Test fun simulatedUninstallPublishesDeclineBeforeResetAndOnlyRollsBackAProvenPrecommitFailure(): Unit =
         runBlocking {
             val store = FlutterSharedPrefsStore(app)

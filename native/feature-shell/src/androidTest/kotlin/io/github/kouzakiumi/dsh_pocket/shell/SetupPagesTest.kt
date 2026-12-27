@@ -9,6 +9,10 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
+import io.github.kouzakiumi.dsh_pocket.core.design.FeatureKind
+import io.github.kouzakiumi.dsh_pocket.core.design.FeatureTile
+import io.github.kouzakiumi.dsh_pocket.core.design.TileStyle
+import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.phoneModeAutoUnlockNote
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
@@ -24,6 +28,23 @@ class SetupPagesTest {
     @get:Rule val compose = createComposeRule()
     private val strings = L10n.forTag("en")
     private fun click(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
+
+    @Test fun pickerUsesTheSameThreeSetsAsTheFeatureCardsAndCanSwitchWhileDark() {
+        compose.setContent {
+            var choice by remember { mutableStateOf(TileStyle.duotone) }
+            DshTheme(darkTheme = choice != TileStyle.duotone) {
+                Column {
+                    TileStylePicker(strings, choice, true) { choice = it }
+                    androidx.compose.foundation.layout.Row {
+                        for (kind in FeatureKind.entries) FeatureTile(kind, 20.dp, choice)
+                    }
+                }
+            }
+        }
+        for (style in TileStyle.entries) {
+            compose.onNodeWithTag("tile-style-" + style.name).performClick().assertIsSelected()
+        }
+    }
 
     @Test fun logSearchFollowsNewRowsAndCloseRestoresTheOriginalView() {
         val stream = kotlinx.coroutines.flow.MutableStateFlow(listOf("startup", "ready"))
