@@ -61,6 +61,10 @@
 | Agent、Bot 与子代理 | `befa15eba` → `ce7ee95b7`、`fc7546176` 和 `638e2a2e0` → `c90562185`、`b24776574` → `c63167c90`、`5722e8ed5` → `19c5a706e`、`8202a7262` → `59621062c` | AgentControllerTest、BotCardsTest、ChildPromptScreenTest。MCP、CLI、不同登录方式、草稿恢复与断线后授权隔离。 |
 | 图片、表格和代码 | `227d00588` → `c10a100ab`、`bdbaf4f7a` → `bcc52fed7`、`c0b7b42fc` → `6dbea5fa7`、`892feda1c` → `406ffc1e8` | ChatMarkdownTest、PluginControlsComposeTest、PluginBridgeTest。预览、导出、复制、差异和 Mermaid 图。 |
 | 引导、语音和主机 | `d083fbfeb`、`a698e0770`、`ad50fd737` → `b1a1dfc75`、`453a216a8` → `66f04f474` | ShellShortcutPolicyTest、NativeChatDeviceTest、VoiceEngineModelTest、SetupPagesTest、NativeOnboardingTest。实际计时提醒、语音下载与本机授权仍需设备复核。 |
+| 升级和首次设置 | `233e2976d` → `59da6942c`，`5a91caf0a` → `89adbb7df`，`fbb972e24` → `84c7ed463` | SetupPagesTest、NativeOnboardingTest、ManagedEngineTest、ChatViewPrefsTest、SshBookTest、RelaySettingsTest、RelayAccountTest。授权实际生效、保留上次远程、删除和注销按身份清理。 |
+| 聊天图文 | `a33accbd3` → `71a759265`、`3c542dca9` → `49c2a4d71`，`b72ee0b9f` | ChatTimelineTest、VisualReplyTest、ShareSelectionTest、MediaGenerationTest、GenerateHeaderTest。整条操作使用可见摘要，图片布局和长按，直接读取 Flutter 的 header_grammar_v1.json。 |
+| 主聊天与外部 Agent | `168d48782`、`8aa2cd5ee` → `181a35953`、`0bb0076e7`，`0de8cd30f` → `9348ba9dd`，`7fa100e44` | BotFeedTest、BotAlertsTest、AgentControllerTest、ShellNotificationPublisherTest。独立补拉与群聊实时刷新、迟到点击、通知仅回到当前登录。2.3.25 的 dsbot_api.dart 只支持 text 发送，房间长帖按原 file-text 受限预览。 |
+| 失败恢复与阅读 | `07654e3ba`、`5056e84b5` → `9b238ef26` | ChatReplyActionsTest、SessionCommandsTest、ChatRequestCardTest、ChatTimelineTest、NativeChatReaderTest、NativeChatSearchTest、NativeChatScrollStateTest。区分主机 continuation 和兼容重试，复用 Flutter 时期的原生阅读器。 |
 
 `52044330305`（`f44fd8955`）的 verify、android-tests、platform、smoke 和未签名包通过。settings 的切换主机关闭预览见 `e2ef1d320`，chat 的子代理断线见 `59621062c`，由集成负责人跟进设备复验。`003b9bc2e` 增加独立模拟器的实际启动器测试，含全新安装、重开及合成 Flutter 偏好，不替代 ARM64 覆盖升级。手机只做轻量检查，重型验证交给 CI。
 
