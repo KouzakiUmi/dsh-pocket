@@ -9,169 +9,183 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
-import kotlinx.coroutines.delay
-import java.text.DateFormat
-import java.util.Date
 
-private fun hiveTime(time: Long) = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(time))
-
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun HiveHome(state: HiveRoomScreenState, s: L10n, actions: HiveRoomCallbacks, scroll: ScrollState) {
     if (state.host.id.isBlank()) return
-    val configuration = LocalConfiguration.current
     val live = remember(state.host, state.disabledLocally) { state.host.overview(state.disabledLocally) }
-    var head by remember { mutableStateOf<Long?>(null) }
-    var seeking by remember { mutableStateOf(false) }
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { delay(15_000L); now = System.currentTimeMillis() } }
-    LaunchedEffect(seeking, head != null) {
-        if (!seeking) while (head != null) {
-            delay(120)
-            head = head?.plus(12_000L)?.takeIf { it < now }
-        }
+    val hour = rememberHiveHour(live)
+    val snapshot = remember(live, hour.head) {
+        if (hour.head == null) live else state.host.overview(state.disabledLocally, hour.head)
     }
-    val snapshot = remember(live, head) { if (head == null) live else state.host.overview(state.disabledLocally, head) }
     val labels = remember(s) { hiveCanvasLabels(s) }
     val active = snapshot.members.filter { it.status != HiveCellStatus.Idle }
-    val busy = active.count { it.status == HiveCellStatus.Busy }.toLong()
+    val busy = active.count { it.session?.busy == true || it.status == HiveCellStatus.Busy }.toLong()
     val members = snapshot.members.size.toLong()
     val devices = snapshot.canvas.devices.size.toLong()
-    var pickedDevice by remember { mutableStateOf<Int?>(null) }
-    val picked = snapshot.members.firstOrNull { it.id == state.selectedCellId }
-    val device = pickedDevice?.let { snapshot.canvas.devices.getOrNull(it) }
+    val map = LocalHiveMapActions.current
+    val feedback = LocalHapticFeedback.current
+    var pickedDevice by rememberSaveable { mutableStateOf<String?>(null) }
+    var pickedHost by rememberSaveable { mutableStateOf<String?>(null) }
+    val picked = snapshot.members.firstOrNull { it.id == state.selectedCellId && (pickedHost == null || it.node == pickedHost) }
+    val index = snapshot.canvas.devices.indexOfFirst { it.id == pickedDevice }.takeIf { it >= 0 }
+    val you = state.selectedCellId == HIVE_ROOM_YOU
+    val selected = if (you || picked != null || index != null) HiveMapSelection(picked, index, you) else null
     val pending = remember(live) { live.members.filter { it.device == 0 }.flatMap { member ->
         member.session?.let { session -> session.asks.map { session to it } }.orEmpty()
     } }
-    fun closePanel() { actions.onSelectCell(null); pickedDevice = null }
-    Column(
-        Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(scroll)
-            .padding(vertical = 10.dp).testTag("hive-home"),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(if (busy > 0) s.hiveCounts(devices, members, busy) else s.hiveCountsQuiet(devices, members),
-            Modifier.align(Alignment.CenterHorizontally), style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (head == null) HivePendingAsks(pending, state, s, actions)
-        HiveCanvas(
-            state = snapshot.canvas.copy(selectedCellId = picked?.id, selectedDeviceIndex = pickedDevice),
-            labels = labels,
-            modifier = Modifier.fillMaxWidth().height((configuration.screenHeightDp * .38f).coerceIn(270f, 360f).dp)
-                .testTag(HiveRoomTags.Canvas),
-            onSelectCell = { pickedDevice = null; actions.onSelectCell(it) },
-            onSelectDevice = { actions.onSelectCell(null); pickedDevice = it },
-        )
-        if (live.activity.isNotEmpty()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(s.hiveLastHour, style = MaterialTheme.typography.labelMedium)
-                Slider(
-                    modifier = Modifier.weight(1f).testTag("hive-seek"),
-                    value = (1f - (now - (head ?: now)) / 3_600_000f).coerceIn(0f, 1f),
-                    onValueChange = { seeking = true; head = now - ((1f - it) * 3_600_000L).toLong() },
-                    onValueChangeFinished = { seeking = false },
-                )
-                head?.let { TextButton({ seeking = false; head = null }) { Text(s.hiveBackToNow(hiveTime(it))) } }
-            }
+    fun pick(id: String?) {
+        pickedDevice = null
+        if (id != null && id == state.selectedCellId) {
+            val open = if (hour.head == null) picked?.chatAction(state, actions, map) else null
+            if (open != null) open() else actions.onSelectCell(null)
+            return
         }
-        if (active.isNotEmpty()) {
-            HiveHeading(s.hiveNowTitle, active.size)
-            active.forEach { member ->
-                HiveActivityLine(member.name, member.detail ?: labels.statusLabel(member.status)) {
-                    actions.onSelectCell(member.id)
-                }
-            }
+        if (id != null) feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        pickedHost = snapshot.members.firstOrNull { it.id == id }?.node
+        actions.onSelectCell(id)
+    }
+    fun chooseDevice(i: Int) {
+        actions.onSelectCell(null)
+        pickedHost = null
+        pickedDevice = snapshot.canvas.devices[i].id.takeUnless { it == pickedDevice }
+        if (pickedDevice != null) feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    }
+    val header: @Composable () -> Unit = {
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Text(if (busy > 0) s.hiveCounts(devices, members, busy) else s.hiveCountsQuiet(devices, members),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        val rooms = snapshot.rooms.entries.toList()
-        if (rooms.isNotEmpty()) {
-            HiveHeading(s.desktopHiveRooms, rooms.size)
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth().testTag(HiveRoomTags.RoomList),
-            ) {
-                items(rooms, key = { it.key }) { (id, view) ->
-                    val width = if (rooms.size == 1) (configuration.screenWidthDp - 32).dp
-                        else (configuration.screenWidthDp * .74f).coerceIn(240f, 320f).dp
-                    Card(onClick = { actions.onSelectRoom(id) },
-                        modifier = Modifier.width(width).heightIn(min = 178.dp).testTag(HiveRoomTags.roomItem(id))) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                            Text(view.title.ifBlank { id }, style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            val done = view.tasks.values.count { it.state == HiveRoomTaskState.Done }
-                            Text(when {
-                                view.paused -> s.roomPaused
-                                view.allFinished -> s.hiveAllDone
-                                view.tasks.isNotEmpty() -> s.roomProgress(view.tasks.size.toLong(), done.toLong())
-                                else -> s.roomMembers(view.seats.size.toLong())
-                            }, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
-                            Text(view.seats.values.joinToString(" · ") { it.displayName },
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            val latest = view.records.lastOrNull { it.say != null || it.trouble != null }
-                            val task = view.tasks.values.firstOrNull { it.state == HiveRoomTaskState.Need }
-                            Text(task?.question ?: latest?.say ?: latest?.trouble.orEmpty(),
-                                style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-            }
+        if (hour.head == null) HivePendingAsks(pending, state, s, actions)
+    }
+    val panel: @Composable BoxScope.() -> Unit = {
+        HiveMapPanel(selected, snapshot, state, actions, s, hour, ::pick)
+    }
+    val canvas: @Composable (Modifier, Boolean) -> Unit = { modifier, wide ->
+        val cell = if (you) HIVE_ROOM_YOU else picked?.id
+        val figure = remember(snapshot, cell, index, s, wide) {
+            val base = snapshot.canvas
+            base.copy(
+                selectedCellId = cell, selectedDeviceIndex = index, roomy = wide,
+                cells = base.cells.map { if (it.id == HIVE_ROOM_YOU) it.copy(label = s.hiveYou) else it },
+                related = cell?.let(snapshot::mates),
+            )
         }
-        if (snapshot.activity.isNotEmpty()) {
-            HiveHeading(s.desktopHiveActivity)
-            snapshot.activity.take(24).forEach { event ->
-                val sender = if (event.name == HIVE_ROOM_YOU) s.hiveYou else event.name
-                val room = event.room?.let { snapshot.rooms[it]?.title }?.takeIf { rooms.size > 1 }
-                HiveActivityLine(listOfNotNull(sender, room, event.time.takeIf { it > 0 }?.let(::hiveTime)).joinToString(" · "),
-                    event.text) {
-                    if (event.room != null) actions.onSelectRoom(event.room) else actions.onSelectCell(event.cell)
-                }
-            }
-        } else if (rooms.isEmpty() && !state.loading) {
+        HiveAnimatedMap(figure, snapshot, hour, labels, modifier.testTag(HiveRoomTags.Canvas), ::pick, ::chooseDevice)
+    }
+    val create = actions.onCreateRoom?.takeIf { live.members.isNotEmpty() }
+    val empty: @Composable () -> Unit = {
+        if (!state.loading) {
+            val none = live.members.isEmpty()
             Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                val empty = live.members.isEmpty()
-                Text(if (empty) s.hiveNoAgents else s.hiveEmptyTitle, style = MaterialTheme.typography.titleMedium)
-                Text(if (empty) s.hiveNoAgentsText else s.hiveEmptyText, style = MaterialTheme.typography.bodyMedium)
-                actions.onCreateRoom?.let { Button(it) { Text(s.hiveNewRoom) } }
+                Text(if (none) s.hiveNoAgents else s.hiveEmptyTitle, style = MaterialTheme.typography.titleMedium)
+                Text(if (none) s.hiveNoAgentsText else s.hiveEmptyText, style = MaterialTheme.typography.bodyMedium)
+                if (create != null) Button(create) { Text(s.hiveNewRoom) }
             }
         }
     }
-    if (picked != null || device != null) {
-        DshBottomSheet(onDismissRequest = ::closePanel, title = picked?.name ?: device?.name.orEmpty()) {
-            Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (picked != null) {
-                    Text(snapshot.canvas.devices[picked.device].name + " · " + labels.statusLabel(picked.status))
-                    picked.detail?.let { Text(it) }
-                    picked.room?.let { id ->
-                        Button({ closePanel(); actions.onSelectRoom(id) }) {
-                            Text(snapshot.rooms[id]?.title?.ifBlank { id } ?: id)
-                        }
-                    }
-                    if (head == null) key(picked.id, picked.node) {
-                        HiveMapMemberPanel(picked, snapshot, state, actions, s, ::closePanel)
-                    }
-                } else {
-                    snapshot.members.filter { it.device == pickedDevice }.forEach { member ->
-                        HiveActivityLine(member.name, member.detail ?: labels.statusLabel(member.status)) {
-                            pickedDevice = null
-                            actions.onSelectCell(member.id)
-                        }
-                    }
-                    LocalHiveAcross.current?.let { mesh ->
-                        // With discovery disabled the local device remains the route to turn it on again.
-                        if (devices > 1 || !mesh.enabled || mesh.failed) HiveAcrossRow(mesh, s)
-                    }
+    val events: @Composable () -> Unit = {
+        val names = snapshot.members.associate { it.id to it.name } + (HIVE_ROOM_YOU to s.hiveYou)
+        if (snapshot.listed.isNotEmpty()) {
+            HiveHeading(s.desktopHiveActivity)
+            for (event in snapshot.listed) key(event.id) {
+                val name = if (event.name == HIVE_ROOM_YOU) s.hiveYou else event.name
+                val to = if (!event.all) names[event.to.firstOrNull()] else null
+                val room = event.room?.let { snapshot.rooms[it]?.title }?.takeIf { snapshot.rooms.size > 1 }
+                val sender = if (to == null) name else "$name → $to"
+                HiveActivityLine(listOfNotNull(sender, room, s.hiveAgo(event.time, hour.now)).joinToString(" · "),
+                    event.localized(s), "hive-event-${event.id}") {
+                    if (event.room != null) actions.onSelectRoom(event.room) else pick(event.cell)
                 }
             }
         }
     }
+    val rooms = snapshot.rooms.entries.toList()
+    val mapHeight = (LocalConfiguration.current.screenHeightDp * .38f).coerceIn(270f, 360f).dp
+    BoxWithConstraints(Modifier.fillMaxSize().navigationBarsPadding().testTag("hive-home"), contentAlignment = Alignment.TopCenter) {
+        val width = minOf(1760.dp, maxWidth)
+        if (width >= 960.dp) {
+            Row(Modifier.width(width).fillMaxHeight().padding(horizontal = 28.dp, vertical = 12.dp).testTag("hive-wide"),
+                horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+                Column(Modifier.width((width * .22f).coerceIn(256.dp, 340.dp)).verticalScroll(scroll),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    header()
+                    HiveHeading(s.desktopHiveRooms, rooms.size)
+                    if (rooms.isEmpty()) empty() else {
+                        Column(Modifier.testTag(HiveRoomTags.RoomList), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            for ((id, view) in rooms) key(id) {
+                                HiveRoomCard(id, view, snapshot, s, hour.now, Modifier.fillMaxWidth(), actions.onSelectRoom)
+                            }
+                        }
+                        if (create != null) OutlinedButton(create, Modifier.fillMaxWidth()) { Text(s.hiveNewRoom) }
+                    }
+                }
+                Box(Modifier.weight(1f).fillMaxHeight()) {
+                    Column(Modifier.fillMaxSize()) {
+                        canvas(Modifier.fillMaxWidth().weight(1f), true)
+                        HiveHourStrip(live, hour, s)
+                    }
+                    panel()
+                }
+                Column(Modifier.width((width * .22f).coerceIn(256.dp, 340.dp)).verticalScroll(rememberScrollState())) {
+                    events()
+                }
+            }
+        } else {
+            Box(Modifier.fillMaxSize()) {
+                Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    header()
+                    canvas(Modifier.fillMaxWidth().height(mapHeight), false)
+                    HiveHourStrip(live, hour, s)
+                    if (active.isNotEmpty()) {
+                        HiveHeading(s.hiveNowTitle, active.size)
+                        for (member in active) key(member.id) {
+                            val place = snapshot.canvas.devices[member.device].name.takeIf { devices > 1 }
+                            HiveActivityLine(listOfNotNull(member.name, place).joinToString(" · "),
+                                member.doing(s, hour.now) ?: member.detail ?: labels.statusLabel(member.status),
+                                "hive-active-${member.id}") { pick(member.id) }
+                        }
+                    }
+                    if (rooms.isNotEmpty()) {
+                        HiveHeading(s.desktopHiveRooms, rooms.size)
+                        val itemWidth = if (rooms.size == 1) width - 32.dp else (width * .74f).coerceIn(240.dp, 320.dp)
+                        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth().testTag(HiveRoomTags.RoomList)) {
+                            items(rooms, key = { it.key }) { (id, view) ->
+                                HiveRoomCard(id, view, snapshot, s, hour.now, Modifier.width(itemWidth), actions.onSelectRoom)
+                            }
+                        }
+                    } else if (snapshot.listed.isEmpty()) empty()
+                    events()
+                    if (selected != null) Spacer(Modifier.height(260.dp))
+                }
+                panel()
+            }
+        }
+    }
+}
+
+private fun HiveOverviewEvent.localized(s: L10n) = when (kind) {
+    HiveEventKind.Say -> hiveHeadline(text)
+    HiveEventKind.Claim -> s.hiveClaimed(text)
+    HiveEventKind.Step -> text
+    HiveEventKind.Done -> s.hiveFinished(text)
+    HiveEventKind.Need -> s.hiveAsksYou(hiveHeadline(text))
+    HiveEventKind.Back -> s.hiveGaveBack(text)
+    HiveEventKind.Trouble -> s.hiveTrouble(hiveHeadline(text))
+    HiveEventKind.Afresh -> s.hiveAfresh
 }
 
 @Composable
@@ -181,8 +195,8 @@ private fun HiveHeading(label: String, count: Int? = null) {
 }
 
 @Composable
-private fun HiveActivityLine(title: String, detail: String, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 5.dp)) {
+private fun HiveActivityLine(title: String, detail: String, tag: String, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().testTag(tag).clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 5.dp)) {
         Text(title, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(detail, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
