@@ -95,6 +95,7 @@ internal fun ChatTimelineItem(
     pluginCard: ChatPluginToolCard? = null,
     brokenCard: Boolean = false,
     cardOutside: Boolean = false,
+    slice: ReplySlice? = null,
     replyMenu: ChatReplyMenu? = null,
 ) {
     Column(
@@ -122,6 +123,7 @@ internal fun ChatTimelineItem(
             )
             is AssistantChatItem -> AssistantMessage(
                 item = item,
+                slice = slice,
                 hideReasoning = hideReasoning,
                 timeline = timeline,
                 showActions = showActions,
@@ -280,6 +282,7 @@ private fun UserMessage(
 @Composable
 private fun AssistantMessage(
     item: AssistantChatItem,
+    slice: ReplySlice?,
     hideReasoning: Boolean,
     timeline: ChatTimelineState,
     showActions: Boolean,
@@ -302,6 +305,7 @@ private fun AssistantMessage(
         (actions == null || item.seq in actions.branchable) }?.let { fork -> { fork(item) } }
     val regenerate = actions?.takeIf { showActions && it.regenerateSeq != null && it.regenerateSeq == item.seq }
     val hasText = item.text.isNotBlank()
+    val answerKey = slice?.owner ?: itemKey
     if (menu && hasText && !item.streaming) {
         val review = LocalChatSecondLook.current?.takeIf {
             item.settledReply && (it.canReview?.invoke(item) ?: (regenerate != null && !regenerate.regenerating))
@@ -309,7 +313,7 @@ private fun AssistantMessage(
         val plain = remember(item.text, labels.visualStrings) {
             labels.visualStrings?.let { chatReplyPlainText(item.text, it) } ?: item.text
         }
-        MessageMenu(itemKey, plain, labels, onQuote, onFork = fork, messageId = item.messageId,
+        MessageMenu(answerKey, plain, labels, onQuote, onFork = fork, messageId = item.messageId,
             pluginText = item.text, reading = replyMenu?.reading == item.id,
             onShare = replyMenu?.takeIf { item.settledReply }?.let { actions -> { actions.onShare(item) } },
             onRead = replyMenu?.let { actions -> { actions.onRead(item, plain) } },
@@ -328,11 +332,23 @@ private fun AssistantMessage(
             val modifier = Modifier.testTag("$TIMELINE_ITEM_TAG-$itemKey-reply")
             AssistantSurface(
                 if (item.streaming) modifier else modifier.messageGestures(
-                    labels, onTap = { timeline.toggleStamp(itemKey) }, onMenu = { menu = true },
+                    labels, onTap = { timeline.toggleStamp(answerKey) }, onMenu = { menu = true },
                 ),
             ) {
                 Column {
-                    BoundedMessage(item.text, labels) {
+                    if (slice != null) {
+                        val part = remember(item.text, slice) {
+                            item.text.substring(slice.start, slice.end ?: item.text.length)
+                        }
+                        val passages = passageActions(item.text, item.messageId, labels, onQuote, replyMenu?.onReadSelection)
+                        androidx.compose.runtime.CompositionLocalProvider(LocalPassageActions provides passages) {
+                            MessageSelection {
+                                Text(part, style = DshThemeTokens.style.readingTextStyle(MaterialTheme.typography.bodyLarge),
+                                    modifier = Modifier.fillMaxWidth().testTag("chat-reply-part-" + slice.start))
+                            }
+                        }
+                        if (slice.end == null && slice.fullReader) LongMessageReader(item.text, labels)
+                    } else BoundedMessage(item.text, labels) {
                         val workspace = LocalChatWorkspacePictures.current
                         val passages = passageActions(item.text, item.messageId, labels, onQuote, replyMenu?.onReadSelection)
                         androidx.compose.runtime.CompositionLocalProvider(
@@ -357,25 +373,25 @@ private fun AssistantMessage(
                 }
             }
         }
-        ImageAttachments(item.images, labels, loadImage, onImageAttachment)
-        if (item.interrupted) labels.visualStrings?.let { strings ->
+        if (slice?.end == null) ImageAttachments(item.images, labels, loadImage, onImageAttachment)
+        if (slice?.end == null && item.interrupted) labels.visualStrings?.let { strings ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(DshIcons.Warning, null, Modifier.size(16.dp), tint = DshThemeTokens.colors.warning)
                 Text(strings.chatInterrupted, style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        if (!item.streaming && timeline.stamp == itemKey) item.time?.takeIf { it > 0 }?.let { time ->
+        if (slice?.end == null && !item.streaming && timeline.stamp == answerKey) item.time?.takeIf { it > 0 }?.let { time ->
             MessageStamp(time, item.model)
         }
-        if (!item.streaming && !item.interrupted && item.seq != null && item.text.contains("action-card")) {
+        if (slice?.end == null && !item.streaming && !item.interrupted && item.seq != null && item.text.contains("action-card")) {
             replyMenu?.hostCard?.invoke(item)
         }
-        if (showActions) ReplyActions(itemKey, item.text, labels, fork, onMenu = { menu = true },
+        if (slice?.end == null && showActions) ReplyActions(answerKey, item.text, labels, fork, onMenu = { menu = true },
             regenerate = regenerate, footnote = footnote) {
             replyActions?.invoke(item)
         }
-        VersionNavigation(item.seq?.let { actions?.byReply?.get(it) }, labels.visualStrings, "$TIMELINE_ITEM_TAG-$itemKey")
+        if (slice?.end == null) VersionNavigation(item.seq?.let { actions?.byReply?.get(it) }, labels.visualStrings, "$TIMELINE_ITEM_TAG-$answerKey")
     }
 }
 

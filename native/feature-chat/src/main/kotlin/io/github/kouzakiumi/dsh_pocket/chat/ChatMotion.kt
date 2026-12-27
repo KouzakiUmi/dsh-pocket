@@ -25,7 +25,6 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 import kotlin.random.Random
 
 private const val Han = "一二三文语思行点线光风影时明清静合序解"
@@ -216,7 +215,9 @@ internal fun TimelineEntry(
         bounds.layout { measurable, constraints ->
             val row = measurable.measure(constraints)
             val fraction = height.value.coerceIn(0f, 1f)
-            layout(row.width, (row.height * fraction).roundToInt().coerceAtLeast(1)) {
+            // Animate paint only. A stack of 1 px placeholders defeats LazyColumn's
+            // viewport budget and repeatedly moves the anchor during a burst.
+            layout(row.width, row.height) {
                 row.placeRelativeWithLayer(0, 0) {
                     alpha = fraction
                     if (rise) {

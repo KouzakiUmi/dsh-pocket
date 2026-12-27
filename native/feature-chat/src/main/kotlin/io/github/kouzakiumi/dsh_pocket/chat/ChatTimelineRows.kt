@@ -57,6 +57,7 @@ internal data class TimelineRow(
     val changes: List<ToolChatItem>? = null, val groupedEdit: Boolean = false,
     val peerTalk: PeerTalk? = null, val artifactEnd: Int? = null,
     val cardOnly: ChatPluginToolCard? = null, val cardOutside: Boolean = false,
+    val slice: ReplySlice? = null,
 )
 
 /** The last live batch stays in place between the final result and the next dispatch. */
@@ -93,7 +94,7 @@ internal fun newTimelineRows(
     return buildMap {
         for (index in edge + 1 until next.rows.size) {
             val row = next.rows[index]
-            if (row.disclosure != null || row.peerTalk != null) continue
+            if (row.disclosure != null || row.peerTalk != null || (row.slice?.start ?: 0) > 0) continue
             if (row.changes != null || row.artifactEnd != null) {
                 if (row.key in previousRows) continue
             } else if (row.source <= end) continue
@@ -150,6 +151,7 @@ internal fun timelineRows(
     foldCompleted: Boolean, expanded: Set<String>, previous: ToolBatch? = null, artifactEnds: Set<Int> = emptySet(),
     cards: Map<ToolChatItem, ChatPluginToolCard?> = emptyMap(),
     withHistory: Boolean = false,
+    slices: Map<Int, List<ReplySlice>> = emptyMap(),
 ): TimelineRows {
     val rows = ArrayList<TimelineRow>()
     val positions = IntArray(items.size)
@@ -197,6 +199,14 @@ internal fun timelineRows(
             return
         }
         positions[index] = rows.size
+        val parts = slices[index]
+        if (parts != null && item is AssistantChatItem && parts.isNotEmpty()) {
+            for (part in parts) {
+                val key = if (part.start == 0) keys[index] else header("part:" + keys[index] + ":" + part.start)
+                rows.add(TimelineRow(key, index, hideReasoning = hideReasoning || part.start != 0, slice = part))
+            }
+            return
+        }
         rows.add(TimelineRow(keys[index], index, hideReasoning = hideReasoning, peerTalk = talks[index],
             groupedEdit = mergeEdits && item is ToolChatItem && item.edit, cardOutside = cardOutside))
     }

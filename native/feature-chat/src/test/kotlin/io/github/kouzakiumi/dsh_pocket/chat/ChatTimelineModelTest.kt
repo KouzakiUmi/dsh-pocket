@@ -31,6 +31,25 @@ class ChatTimelineModelTest {
         assertFalse(old === cache.read(text, false))
     }
 
+    @Test fun replySlicesKeepTheOriginalSourceAndNeverSplitCrLfOrASurrogate() {
+        val prefix = "a".repeat(3999) + "🌸" + "row\r\n".repeat(270)
+        val parts = replySlices("a", prefix)
+        assertTrue(parts.size >= 3)
+        assertTrue(parts.all { it.fullReader })
+        assertEquals(prefix, parts.joinToString("") { prefix.substring(it.start, it.end ?: prefix.length) })
+        for (part in parts) {
+            assertFalse(prefix[part.start].isLowSurrogate())
+            assertFalse(prefix[part.start] == '\n' && prefix[part.start - 1] == '\r')
+        }
+        assertEquals(parts, replySlices("a", prefix + "more"))
+        val rows = listOf(AssistantChatItem("a", prefix, ""), UserChatItem(4, 0, "after", emptyList(), emptyList()))
+        val shown = timelineRows(rows, chatTimelineKeys(rows), emptyList(), false, false, emptySet(), slices = mapOf(0 to parts))
+        assertEquals(listOf(0, parts.size), shown.sourceToRow.toList())
+        assertEquals(shown.rows.size, shown.keys.toSet().size)
+        assertTrue(replySlices("chart", "~~~dsh-ui\n" + "a".repeat(6000) + "\n~~~").isEmpty())
+        assertTrue(replySlices("giant", "b".repeat(512_001)).isEmpty())
+    }
+
     @Test fun onlyChildToolsCanProposeAnIdAndTheRecordedIdWinsOverPrintedOutput() {
         fun child(name: String, meta: Any? = null, args: String = "{}", result: String = "started subagent alt-1") =
             ToolChatItem("id", name, args, ToolStatus.SUCCEEDED, resultParts = listOf(TextPart(result)), meta = meta).childId()
