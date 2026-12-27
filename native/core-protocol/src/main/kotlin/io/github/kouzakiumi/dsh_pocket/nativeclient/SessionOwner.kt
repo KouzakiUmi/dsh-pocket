@@ -173,6 +173,7 @@ class SessionOwner(
     private var paused = false
     private var cordisRevision = 0L
     private var directoryRevision = 0L
+    private var scheduleRevision = 0L
     private var refreshOnReconnect = false
     private var epoch = 0L
     private var connectionEpoch = -1L
@@ -573,7 +574,9 @@ class SessionOwner(
                         "cordis/request-run-resolved" -> true
                         else -> false
                     }
-                    if (onFrame != null && (directoryChange || cordisChange)) {
+                    val scheduleChange = event is HostReadyEvent || name == "schedule/changed"
+                    if (onFrame != null && (directoryChange || cordisChange || scheduleChange)) {
+                        if (scheduleChange) scheduleRevision++
                         if (directoryChange) directoryRevision++
                         if (cordisChange) cordisRevision++
                         sessions.forEach { (id, holder) ->
@@ -640,7 +643,8 @@ class SessionOwner(
             cwd = log.header?.cwd, presentedFiles = log.presentedFiles,
             artifactLog = if (phase == NativeChatFrame.Phase.READY) log.artifactLog else null,
             progress = if (turns != null) log.progress else NativeChatProgress(),
-            goalActivation = holder.activation, cordisRevision = cordisRevision, directoryRevision = directoryRevision))
+            goalActivation = holder.activation, cordisRevision = cordisRevision, directoryRevision = directoryRevision,
+            scheduleRevision = scheduleRevision))
     }
 
     @Synchronized

@@ -90,6 +90,7 @@ import kotlinx.coroutines.flow.first
 
 @Serializable internal object ChatListRoute
 @Serializable internal object RemoteHostsPage
+@Serializable internal object AddSshHostPage
 @Serializable internal data class RoomsRoute(val room: String? = null)
 @Serializable internal object WorkspaceBrowserPage
 // File paths and conversation references stay in memory, outside the saved navigation stack.
@@ -109,7 +110,7 @@ private class ChatFilePreview(val chat: Conversation, val cwd: String?, val path
 @Serializable internal object JobsRoute
 @Serializable internal object ExportRoutePage
 @Serializable internal object TerminalRoutePage
-@Serializable internal object ScheduleSettingsPage
+@Serializable internal data class ScheduleSettingsPage(val task: String? = null)
 @Serializable internal object McpSettingsPage
 @Serializable internal data class PluginSettingsPage(val plugin: String? = null)
 @Serializable internal object MediaSettingsPage
@@ -420,6 +421,11 @@ private fun HostDestinations(
                 }
             }
         }
+        composable<AddSshHostPage> {
+            RemoteHostPicker(strings, model, carrier, null, addSsh = true) {
+                if (model.carrier === carrier) nav.popBackStack()
+            }
+        }
         composable<RemoteHostsPage> {
             RemoteHostPicker(strings, model, carrier, model.pairing(carrier)) {
                 model.stagePairing(carrier, null)
@@ -529,12 +535,13 @@ private fun HostDestinations(
                 }
             }
         }
-        composable<ScheduleSettingsPage> {
+        composable<ScheduleSettingsPage> { entry ->
             LifecycleStartEffect(model) {
                 model.schedules(true)
                 onStopOrDispose { model.schedules(false) }
             }
-            ScheduleSettings(carrier, strings, back, initialSession = model.selection?.id, queue = model::queueSchedule)
+            ScheduleSettings(carrier, strings, back, initialSession = model.selection?.id,
+                initialTask = entry.toRoute<ScheduleSettingsPage>().task, queue = model::queueSchedule)
         }
         composable<SessionWebRoute> { entry ->
             val selected = remember(entry) { model.selection }
@@ -908,7 +915,7 @@ private fun ChatListContent(
                 "agent-team" -> navigate(TeamRoute)
                 "skills" -> navigate(SkillSettingsPage)
                 "reference", "voice-input" -> Unit // Return to the editor as in feature_catalog.dart.
-                "schedules" -> navigate(ScheduleSettingsPage)
+                "schedules" -> navigate(ScheduleSettingsPage())
                 "agents" -> navigate(AgentRoutePage)
                 "plugins" -> navigate(PluginSettingsPage())
                 "hive" -> navigate(RoomsRoute())
@@ -955,7 +962,7 @@ private fun ChatListContent(
                             ShellPage.Media -> navigate(MediaSettingsPage)
                             ShellPage.Channels -> navigate(ChannelSettingsPage)
                             ShellPage.Providers -> navigate(ProviderSettingsPage)
-                            ShellPage.Schedules -> navigate(ScheduleSettingsPage)
+                            ShellPage.Schedules -> navigate(ScheduleSettingsPage())
                             ShellPage.Permissions, ShellPage.Presets, ShellPage.Account,
                             ShellPage.Personalization, ShellPage.ReplyPrefs -> navigate(HostSettingsPage(entry.page))
                             ShellPage.EngineSettings, ShellPage.WebSearch, ShellPage.Subagent,
@@ -1045,7 +1052,7 @@ private fun ChatListContent(
                 properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
             ) {
                 AllFeaturesPage(strings, chat != null, model.sessions.firstOrNull { it.sessionId == chat?.id }?.title,
-                    simple, back = { features = false }, more = ::showMore) { id ->
+                    simple, back = { features = false }, more = ::showMore, host = model) { id ->
                     if (model.drawer !== shell || model.selection !== chat) return@AllFeaturesPage
                     features = false
                     openFeature(id)
@@ -1087,7 +1094,7 @@ private fun ChatListContent(
                 DropdownMenuItem(text = { Text(strings.agentInventoryMcp) },
                     onClick = { expanded = false; navigate(McpSettingsPage) }, modifier = Modifier.testTag("open-mcp"))
                 DropdownMenuItem(text = { Text(strings.viewScheduleTitle) },
-                    onClick = { expanded = false; navigate(ScheduleSettingsPage) }, modifier = Modifier.testTag("open-schedules"))
+                    onClick = { expanded = false; navigate(ScheduleSettingsPage()) }, modifier = Modifier.testTag("open-schedules"))
                 if (chat != null) DropdownMenuItem(text = { Text(strings.catalogTerminal) },
                     onClick = { expanded = false; navigate(TerminalRoutePage) }, modifier = Modifier.testTag("open-terminal"))
                 DropdownMenuItem(text = { Text(strings.catalogSkills) },
@@ -1184,6 +1191,7 @@ private fun ChatListContent(
                                     images = images, timeline = timeline, reducedMotion = reducedMotion,
                                     openCall = { call = true }, callOpen = call, editor = extensionEditor,
                                     openPlugins = { showDetails(DetailTab.Plugins) },
+                                    manageSchedule = { visit(ScheduleSettingsPage(it)) },
                                     openDetails = { if (beside) closePanels() else showDetails(DetailTab.Trajectory) },
                                     headerActions = {
                                         SessionHeaderAgents(model, chat, strings,
@@ -1461,6 +1469,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                        drawer: (() -> Unit)?, inbox: ShellInbox, previewFile: (String?, String) -> Unit,
                        images: ChatImageInput, timeline: ChatTimelineState, reducedMotion: Boolean,
                        openCall: () -> Unit, callOpen: Boolean, editor: ExtensionEditor, openPlugins: () -> Unit,
+                       manageSchedule: (String) -> Unit,
                        openDetails: () -> Unit, headerActions: @Composable () -> Unit, onTrajectory: (Int?) -> Unit,
                        openFeatures: () -> Unit, openTerminal: () -> Unit, openExport: () -> Unit, create: (() -> Unit)?) {
     val frame by key(chat) { chat.session.state.collectAsStateWithLifecycle() }
@@ -1636,6 +1645,16 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             onWorkspaceFile = { path -> previewFile(workspaceCwd, path) },
             voice = dictation,
             onOpenDetails = openDetails, headerActions = headerActions,
+            schedule = {
+                io.github.kouzakiumi.dsh_pocket.settings.HeaderSchedule(
+                    host, chat.id, frame.scheduleRevision, actions != null && frame.phase == Phase.READY, strings,
+                    current = { chat === model.selection && model.owns(host) },
+                    queue = { id, text, zone ->
+                        check(chat.id == id && chat === model.selection && model.owns(host) &&
+                            actions != null && chat.owns(actions))
+                        actions.commands.prompt(text, timeZone = zone)
+                    }, manage = manageSchedule)
+            },
             turnFootnotes = if (LocalHostUiConfig.current.hides("turnFooter")) null
             else rememberChatTurnFootnotes(frame, showTokens = !LocalHostUiConfig.current.hides("tokenCount"),
                 notes = { turn -> io.github.kouzakiumi.dsh_pocket.settings.LocalConversationExtensions.current

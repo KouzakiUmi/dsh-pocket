@@ -188,13 +188,14 @@ fun ScheduleSettings(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     initialSession: String? = null,
+    initialTask: String? = null,
     queue: suspend (String, String, String?) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val controller = remember(carrier, scope, strings) {
         ScheduleSettingsController(
             gateway = CarrierScheduleSettingsGateway(carrier, queue),
-            initialSession = initialSession,
+            initialSession = initialSession, initialTask = initialTask,
             scope = scope,
             strings = strings,
         )

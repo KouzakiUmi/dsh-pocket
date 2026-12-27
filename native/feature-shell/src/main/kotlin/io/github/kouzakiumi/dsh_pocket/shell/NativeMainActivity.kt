@@ -299,7 +299,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                             viewModel<ChatHostModel>(viewModelStoreOwner = previous) else null
                         SettingsHome(
                             strings, model, config, mode.label(strings), checkNotNull(engine),
-                            remote = host?.remoteHost == true,
+                            remote = host?.remoteHost == true, host = host,
                             navigate = { if (nav.currentBackStackEntry === entry) openPage(it) },
                             back = { if (nav.currentBackStackEntry === entry) nav.popBackStack() },
                         )

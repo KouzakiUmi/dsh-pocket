@@ -60,8 +60,10 @@ internal fun featureGroups(s: L10n, simple: Boolean): List<Pair<String, List<Poc
 
 @Composable
 internal fun AllFeaturesPage(
-    strings: L10n, hasChat: Boolean, title: String?, simple: Boolean, back: () -> Unit, more: () -> Unit, open: (String) -> Unit,
+    strings: L10n, hasChat: Boolean, title: String?, simple: Boolean, back: () -> Unit, more: () -> Unit,
+    host: ChatHostModel? = null, open: (String) -> Unit,
 ) {
+    val plugins = rememberPluginEntries(host, strings, features = true)
     val sections = remember(strings, simple) { featureGroups(strings, simple) }
     val colors = MaterialTheme.colorScheme
     SettingsFrame(strings.catalogAllFeatures, strings, back, "all-features") {
@@ -108,6 +110,7 @@ internal fun AllFeaturesPage(
                     }
                 }
             }
+            if (plugins != null) item(key = "feature-plugins") { plugins() }
             item {
                 TextButton(onClick = { open("settings-search") }, modifier = Modifier.fillMaxWidth().testTag("all-settings")) {
                     Text(strings.catalogAllSettings)

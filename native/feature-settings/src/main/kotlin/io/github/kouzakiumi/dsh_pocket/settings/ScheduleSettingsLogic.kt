@@ -1240,6 +1240,7 @@ internal class ScheduleSettingsController(
     private val strings: L10n? = null,
     private val initialSession: String? = null,
     private val defaultTimeZone: String = TimeZone.getDefault().id.ifBlank { "UTC" },
+    private var initialTask: String? = null,
 ) {
     private val _state = MutableStateFlow(ScheduleSettingsState())
     val state: StateFlow<ScheduleSettingsState> = _state.asStateFlow()
@@ -1276,6 +1277,11 @@ internal class ScheduleSettingsController(
                         loading = false,
                         loadError = null,
                     )
+                }
+                val requested = initialTask
+                initialTask = null
+                if (requested != null && initialSession != null) {
+                    filterSessionSchedules(list, initialSession).singleOrNull { it.id == requested }?.let(::openDetail)
                 }
             } catch (c: CancellationException) {
                 throw c

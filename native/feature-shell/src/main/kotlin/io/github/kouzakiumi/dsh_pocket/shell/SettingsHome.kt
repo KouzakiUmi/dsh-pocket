@@ -70,10 +70,11 @@ private fun engineOverview(host: EngineSettingsHost): EngineReport? {
 @Composable
 internal fun SettingsHome(
     strings: L10n, model: ShellModel, config: ShellConfiguration, mode: String, engine: EngineSettingsHost,
-    remote: Boolean, navigate: (ShellPage) -> Unit, back: () -> Unit,
+    remote: Boolean, navigate: (ShellPage) -> Unit, back: () -> Unit, host: ChatHostModel? = null,
 ) {
     val context = LocalContext.current
     val options = config.options
+    val plugins = rememberPluginEntries(host, strings, features = false)
     val availability = SettingsAvailability(true, model.device != null, model.launcherIcons != null, options.simple)
     val report = engineOverview(engine)
     val phase = report?.statusLabel(strings)
@@ -160,6 +161,7 @@ internal fun SettingsHome(
             }
             if (failed) item { Text(strings.commonSaveFailedRetry, Modifier.padding(horizontal = 16.dp),
                 color = MaterialTheme.colorScheme.error) }
+            if (plugins != null) item(key = "host-plugins") { plugins() }
             for (group in SettingsGroup.entries) {
                 val links = availability.visibleLinks(group)
                 if (links.isEmpty()) continue

@@ -148,6 +148,7 @@ data class ChatScreenCallbacks(
     val onCall: (() -> Unit)? = null,
     val onHive: (() -> Unit)? = null,
     val headerActions: (@Composable () -> Unit)? = null,
+    val schedule: (@Composable () -> Unit)? = null,
     val compactHeaderModel: Boolean = false,
     val modelPicker: (@Composable () -> Unit)? = null,
     val progressDock: (@Composable () -> Unit)? = null,
@@ -328,7 +329,7 @@ fun ChatScreen(
         ) {
             ChatTopBar(
                 onTitle = callbacks.onOpenDetails, onHive = callbacks.onHive, onCall = callbacks.onCall,
-                modelPicker = callbacks.modelPicker, headerActions = callbacks.headerActions,
+                modelPicker = callbacks.modelPicker, headerActions = callbacks.headerActions, schedule = callbacks.schedule,
                 compactModel = callbacks.compactHeaderModel,
                 state = state,
                 strings = strings,
@@ -552,6 +553,7 @@ fun ChatTopBar(
     menuTag: String = ChatScreenTags.Drawer,
     headerActions: (@Composable () -> Unit)? = null,
     compactModel: Boolean = onNewChat == null,
+    schedule: (@Composable () -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val chrome = DshThemeTokens.surfaces.chrome
@@ -585,17 +587,20 @@ fun ChatTopBar(
                     role = Role.Button, onClickLabel = strings.chatViewChatDetails, onClick = onTitle,
                 )
                 Surface(shape = CircleShape, color = chrome.fallbackFill, border = BorderStroke(1.dp, chrome.hairline)) {
-                    Column(Modifier.heightIn(min = 44.dp).testTag("chat-title-pill").then(click)
-                        .padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.Center) {
-                        Text(state.title.ifBlank { strings.chatChat }, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
-                        state.subtitle?.takeIf { it.isNotBlank() }?.let { subtitle ->
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Box(Modifier.size(6.dp).background(status, CircleShape))
-                                Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant,
-                                    style = MaterialTheme.typography.labelSmall)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f, fill = false).heightIn(min = 44.dp).testTag("chat-title-pill").then(click)
+                            .padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.Center) {
+                            Text(state.title.ifBlank { strings.chatChat }, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                            state.subtitle?.takeIf { it.isNotBlank() }?.let { subtitle ->
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Box(Modifier.size(6.dp).background(status, CircleShape))
+                                    Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant,
+                                        style = MaterialTheme.typography.labelSmall)
+                                }
                             }
                         }
+                        if (this@BoxWithConstraints.maxWidth >= 310.dp) schedule?.invoke()
                     }
                 }
             }

@@ -60,6 +60,7 @@ class NativeChatDeviceTest {
     }
 
     private val prompts = LinkedBlockingQueue<JSONObject>()
+    private val withSchedule = AtomicBoolean()
     private val follows = AtomicInteger()
     private val events = AtomicInteger()
     private val eventStreams = LinkedBlockingQueue<Pair<WebSocket, String>>()
@@ -238,6 +239,11 @@ class NativeChatDeviceTest {
                             if (failAfterCreate.getAndSet(false)) listStatus.set(503)
                             JSONObject().put("sessionId", "shared")
                         }
+                        "/api/schedule/catalog" -> if (withSchedule.get()) JSONArray()
+                            .put(JSONObject().put("id", "other").put("sessionId", "child").put("prompt", "foreign schedule"))
+                            .put(JSONObject().put("id", "one").put("sessionId", "main").put("prompt", "run fixture")
+                                .put("title", "Same session").put("scheduledAt", "2030-01-01T12:00:00Z"))
+                            else JSONArray()
                         "/api/session/list" -> JSONObject().put("items", JSONArray()
                             .put(JSONObject().put("sessionId", "main"))
                             .put(JSONObject().put("sessionId", "child").put("origin", "subagent"))
@@ -768,6 +774,25 @@ class NativeChatDeviceTest {
             node("session-detail").assertExists()
         }
         node("chat-more").performClick()
+    }
+
+    @Test fun scheduleClockUsesOnlyTheVisibleConversationAndKeepsItsDraftAndReader() {
+        withSchedule.set(true)
+        withMainChat(1) {
+            node("composer-field").performTextInput("keep this draft")
+            node("chat-schedule").performClick()
+            compose.onNodeWithText("foreign schedule").assertDoesNotExist()
+            assertTrue(prompts.isEmpty())
+            node("schedule-run-now").performScrollTo().performClick()
+            val sent = take(prompts)
+            assertEquals("main", sent.getString("sessionId"))
+            assertEquals("run fixture", sent.getJSONArray("content").getJSONObject(0).getString("text"))
+            compose.waitUntil(10_000) { gone("schedule-run-now") }
+            node("composer-field").assert(hasText("keep this draft"))
+            assertEquals(1, follows.get())
+            assertEquals(1, events.get())
+            assertTrue(prompts.isEmpty())
+        }
     }
 
     @Test fun titleOpensTrajectoryAndTabsWithoutReplacingTheEditorOrSubscription() = withMainChat(1) {

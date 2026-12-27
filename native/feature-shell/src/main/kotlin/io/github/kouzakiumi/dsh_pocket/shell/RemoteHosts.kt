@@ -44,10 +44,12 @@ internal fun RemoteHostPicker(
     reopenRelay: Boolean = false,
     previous: RemoteProfile? = null,
     onAccepted: () -> Unit = {},
+    addSsh: Boolean = false,
     onBack: () -> Unit,
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val initial = when {
+        addSsh -> Destination.SSH
         offer != null -> Destination.COMPUTER
         reopenRelay -> Destination.RELAY
         previous?.kind == "ssh" -> Destination.SSH
@@ -55,10 +57,10 @@ internal fun RemoteHostPicker(
         previous?.kind == "relay" -> Destination.RELAY
         else -> null
     }
-    var page by remember(source, offer) { mutableStateOf(if (source == null) initial else null) }
-    var confirm by remember(source, offer) { mutableStateOf(if (source == null) null else initial) }
+    var page by remember(source, offer) { mutableStateOf(if (source == null || addSsh) initial else null) }
+    var confirm by remember(source, offer) { mutableStateOf(if (source == null || addSsh) null else initial) }
     var initialId by remember(source, offer) { mutableStateOf(previous?.id.takeIf { source == null && offer == null && !reopenRelay }) }
-    var editSsh by remember(source) { mutableStateOf(false) }
+    var editSsh by remember(source) { mutableStateOf(addSsh) }
     var attempted by remember(source) { mutableStateOf(false) }
     if (source != null) LifecycleStartEffect(model, source) {
         onStopOrDispose { model.cancelSwitch(source) }
@@ -89,7 +91,7 @@ internal fun RemoteHostPicker(
     fun leavePage() {
         initialId = null
         editSsh = false
-        if (offer != null) onBack() else page = null
+        if (addSsh || offer != null) onBack() else page = null
     }
     BackHandler {
         when {
