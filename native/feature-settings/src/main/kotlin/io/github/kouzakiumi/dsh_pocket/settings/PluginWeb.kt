@@ -58,6 +58,7 @@ interface PluginWebViews {
     fun acceptedTypes(raw: List<String>): List<String> = listOf("*/*")
     fun acceptsDocument(uri: Uri): Boolean = false
     val pluginFileBudget: ((Int, Int, Int) -> PluginFileBudget)? get() = null
+    val pluginMedia: PluginMediaHost? get() = null
 }
 
 internal class PluginPage(val html: ByteArray, val opener: String, val island: IslandAssets? = null) {
