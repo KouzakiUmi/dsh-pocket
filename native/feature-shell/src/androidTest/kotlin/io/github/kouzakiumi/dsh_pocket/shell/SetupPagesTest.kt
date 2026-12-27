@@ -7,6 +7,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.phoneModeAutoUnlockNote
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.phoneui.Confirmation
 import org.junit.Assert.*
@@ -17,6 +18,57 @@ class SetupPagesTest {
     @get:Rule val compose = createComposeRule()
     private val strings = L10n.forTag("en")
     private fun click(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
+
+    @Test fun diagnosticsWaitsForDeliberateLaunchChangesAndGuardianCancelNeverTouchesRuntime() {
+        val engine = object : EngineLaunchHost {
+            @Volatile var value = EngineLaunchOptions(
+                EngineReport("installed", "arm64", "1", "1", false, true, false),
+                root = true, direct = true, tawc = false, directAvailable = true, tawcAvailable = false,
+                actual = null, selected = "direct", failed = true, fallback = null,
+            )
+            val writes = java.util.concurrent.CopyOnWriteArrayList<Pair<LaunchMethod, Boolean>>()
+            override fun launchOptions() = value
+            override fun changeLaunch(expected: EngineLaunchOptions, method: LaunchMethod, enabled: Boolean): EngineLaunchOptions {
+                check(expected == value && expected.canChange(method))
+                writes.add(method to enabled)
+                value = when (method) {
+                    LaunchMethod.Root -> value.copy(root = enabled)
+                    LaunchMethod.Direct -> value.copy(direct = enabled)
+                    LaunchMethod.Tawc -> error("Unavailable")
+                }
+                return value
+            }
+            override fun read() = value.engine
+            override fun observe(onChange: () -> Unit): () -> Unit = {}
+            override fun currentRun(): ManagedEngineRun? = null
+            override fun automaticSafeMode(enabled: Boolean) = error("Recovery is independent")
+            override suspend fun perform(action: EngineAction, expected: EngineReport) = error("Never launch")
+        }
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsScaffold(title = "Test") {
+                    item { EngineLaunchSection(engine, strings) }
+                }
+            }
+        }
+        fun waitFor(tag: String) = compose.waitUntil(5_000L) {
+            compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+        }
+        waitFor("personal-root-enabled")
+        compose.onNodeWithTag("ordinary-direct-enabled").assertIsNotEnabled()
+        compose.onNodeWithTag("return-compatible").assertDoesNotExist()
+        click("export-root-guardian")
+        compose.onNodeWithTag("export-root-confirm").assertExists()
+        compose.onNodeWithText(strings.commonCancel).performClick()
+        assertTrue(engine.writes.isEmpty())
+        click("personal-root-enabled")
+        waitFor("return-compatible")
+        compose.onNodeWithTag("ordinary-direct-enabled").assertIsEnabled()
+        compose.onNodeWithTag("tawc-engine").assertIsNotEnabled()
+        click("return-compatible")
+        compose.waitUntil(5_000L) { engine.writes.size == 2 }
+        assertEquals(listOf(LaunchMethod.Root to false, LaunchMethod.Direct to false), engine.writes.toList())
+    }
 
     private class MaintenanceEngine : RootMaintenanceHost {
         @Volatile var snapshot = EngineReport("installed", "arm64", "2", "2", true, true, true)

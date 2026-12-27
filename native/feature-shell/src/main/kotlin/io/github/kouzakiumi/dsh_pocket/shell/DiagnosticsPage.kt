@@ -52,6 +52,7 @@ class DeviceReport(val info: Map<String, Any?>, val logs: List<String>) {
 @Composable
 internal fun DiagnosticsPage(device: DeviceSettingsHost, strings: L10n, back: () -> Unit) {
     val context = LocalContext.current
+    val engine = (context.applicationContext as? StandaloneChatHost)?.managedEngine as? EngineLaunchHost
     val scope = rememberCoroutineScope()
     var report by remember { mutableStateOf<DeviceReport?>(null) }
     var ime by remember { mutableStateOf<Map<String, Any?>?>(null) }
@@ -169,6 +170,7 @@ internal fun DiagnosticsPage(device: DeviceSettingsHost, strings: L10n, back: ()
                     enabled = !working, onClick = { capturing?.cancel(); ime = null })
             }
         }
+        if (engine != null) item("launch-options") { EngineLaunchSection(engine, strings) }
         item {
             OutlinedTextField(query, { query = it.take(128) }, label = { Text(strings.phoneEngineLogs) },
                 singleLine = true, modifier = Modifier.fillMaxWidth().padding(16.dp))
