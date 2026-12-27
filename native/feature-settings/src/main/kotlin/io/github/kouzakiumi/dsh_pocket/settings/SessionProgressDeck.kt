@@ -44,7 +44,8 @@ internal fun ProgressDeck(
     s: L10n, cards: List<DockCard>, folded: Boolean, onFold: (Boolean) -> Unit,
     progress: NativeChatProgress, todos: DockTodos?, goal: ProgressGoal?, activity: DockActivity?,
     busy: Boolean, reducedMotion: Boolean, onGoal: () -> Unit, onTrajectory: () -> Unit,
-    sameClock: Boolean = false, running: Boolean = activity != null,
+    sameClock: Boolean = false, running: Boolean = activity != null, showWhale: Boolean = true,
+    showTokens: Boolean = true,
 ) {
     val haptic = LocalHapticFeedback.current
     val stacked = folded && cards.size > 1
@@ -110,7 +111,7 @@ internal fun ProgressDeck(
                             DockCard.Goal -> if (goal != null) GoalPill(s, goal, stacked, busy, onGoal)
                             DockCard.Activity -> if (activity != null) ActivityPill(
                                 s, progress, activity, todos.takeIf { folded && running }, stacked, reducedMotion,
-                                sameClock, onTrajectory,
+                                sameClock, showWhale, showTokens, onTrajectory,
                             )
                         }
                     }
@@ -241,7 +242,8 @@ private fun ProgressLine(fraction: Float) {
 @Composable
 private fun ActivityPill(
     s: L10n, progress: NativeChatProgress, activity: DockActivity,
-    todos: DockTodos?, stacked: Boolean, reducedMotion: Boolean, sameClock: Boolean, onClick: () -> Unit,
+    todos: DockTodos?, stacked: Boolean, reducedMotion: Boolean, sameClock: Boolean, showWhale: Boolean,
+    showTokens: Boolean, onClick: () -> Unit,
 ) {
     var stats by remember { mutableStateOf(false) }
     LaunchedEffect(stats) { if (stats) { delay(4000); stats = false } }
@@ -262,14 +264,15 @@ private fun ActivityPill(
     val action = if (stacked) Modifier else Modifier.testTag("progress-activity")
         .combinedClickable(role = Role.Button, onClickLabel = s.chatViewTurnTrace,
             onLongClick = { stats = true }, onClick = onClick)
-    Row(action.fillMaxWidth().heightIn(min = 36.dp).padding(start = 5.dp, end = 14.dp, top = 4.dp, bottom = 4.dp),
+    Row(action.fillMaxWidth().heightIn(min = 36.dp).padding(start = if (showWhale) 5.dp else 14.dp,
+        end = 14.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        ProgressActivitySprite(activity, s, reducedMotion, level)
+        if (showWhale) ProgressActivitySprite(activity, s, reducedMotion, level)
         val step = progress.stepStartedAt
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             PillText(activity.title, title = true)
-            if (stats && (step != null || rate != null)) {
-                ActivityClock(step, Modifier.weight(1f).padding(start = 6.dp), s, speed.takeIf { rate != null })
+            if (stats && (step != null || (showTokens && rate != null))) {
+                ActivityClock(step, Modifier.weight(1f).padding(start = 6.dp), s, speed.takeIf { showTokens && rate != null })
             } else {
                 ActivityDetail(s, activity, progress, Modifier.weight(1f).padding(start = 6.dp))
             }

@@ -41,6 +41,11 @@ internal class DockTodos(val rows: List<NativeProgressTodo>, running: Boolean, s
 
 internal data class DockActivity(val title: String, val detail: String = "", val copy: ActivityCopy? = null)
 
+internal fun NativeChatProgress.visibleCards(hide: Set<String>) = if (hide.isEmpty()) this else copy(
+    goal = goal.takeUnless { "goalBar" in hide },
+    todos = if ("todoPill" in hide) emptyList() else todos,
+)
+
 internal fun NativeChatProgress.dockClock(sameClock: Boolean, running: Boolean): NativeChatProgress {
     val skew = if (sameClock) 0L else clockSkewMs
     val turn = turnStartedAt.takeIf { running } ?: compactingSince

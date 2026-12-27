@@ -9,6 +9,16 @@ class SessionProgressDockLogicTest {
     private val s = L10n.of(L10nLocale.En)
     private val first = NativeProgressGoal("g", 2, "\n  title   \nmore", "active", 2, 5, null)
 
+    @Test fun hiddenCardsDoNotMutateTheLiveGoalOrTodoCollection() {
+        val progress = NativeChatProgress(goal = first, todos = listOf(NativeProgressTodo("running", "in_progress")))
+        assertSame(progress, progress.visibleCards(emptySet()))
+        val hidden = progress.visibleCards(setOf("goalBar", "todoPill"))
+        assertNull(hidden.goal)
+        assertTrue(hidden.todos.isEmpty())
+        assertEquals(first, progress.goal)
+        assertEquals(1, progress.todos.size)
+    }
+
     @Test fun dockClocksTranslateRemoteTimeOnlyAndManualCompactionHasItsOwnDuration() {
         val row = NativeChatProgress(turnStartedAt = 1000, stepStartedAt = 1200, clockSkewMs = -400)
         assertEquals(1000L, row.dockClock(sameClock = true, running = true).turnStartedAt)

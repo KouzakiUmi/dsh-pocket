@@ -37,6 +37,7 @@ fun SessionProgressDock(
     pending: List<PendingHostRequest> = emptyList(),
     reducedMotion: Boolean = false,
     sameClock: Boolean = false,
+    hide: Set<String> = emptySet(),
 ) {
     val actions = frame.actions ?: return
     if (frame.phase != NativeChatFrame.Phase.READY || actions.sessionId != frame.session || !current()) return
@@ -57,8 +58,9 @@ fun SessionProgressDock(
         val host = remember { PresetHost(carrier) { owner() } }
         DisposableEffect(host) { onDispose { host.retire() } }
         val client = remember { SessionProgressClient(host, frame.session) }
-        val progress = rememberTimelineProgress(frame).dockClock(sameClock, frame.running)
-        val activity = if (progress.compactingSince != null) DockActivity(strings.activityCompacting,
+        val progress = rememberTimelineProgress(frame).dockClock(sameClock, frame.running).visibleCards(hide)
+        val activity = if ("activityStrip" in hide) null
+        else if (progress.compactingSince != null) DockActivity(strings.activityCompacting,
             copy = activityCopy(emptyList(), ActivityPhase.Compaction))
         else if (frame.running) dockActivity(
             strings, stopping, pending.filter { it.sessionId == frame.session }.map { it.event },
@@ -76,6 +78,8 @@ fun SessionProgressDock(
                 modifier = modifier,
                 reducedMotion = reducedMotion,
                 sameClock = sameClock, running = frame.running,
+                showWhale = "whaleTail" !in hide,
+                showTokens = "tokenCount" !in hide,
             )
         }
     }
@@ -98,6 +102,8 @@ internal fun SessionProgressDockContent(
     reducedMotion: Boolean = false,
     sameClock: Boolean = false,
     running: Boolean = activity != null,
+    showWhale: Boolean = true,
+    showTokens: Boolean = true,
 ) {
     val scope = rememberCoroutineScope()
     val raw = remember(progress.goal) { progress.goal?.toDockGoal() }
@@ -153,6 +159,8 @@ internal fun SessionProgressDockContent(
                 s, cards, folded, onFold, progress, todos, goal, activity, busy,
                 reducedMotion = reducedMotion,
                 sameClock = sameClock, running = running,
+                showWhale = showWhale,
+                showTokens = showTokens,
                 onGoal = { error = null; dialog = GoalDialog.Actions },
                 onTrajectory = onTrajectory,
             )
