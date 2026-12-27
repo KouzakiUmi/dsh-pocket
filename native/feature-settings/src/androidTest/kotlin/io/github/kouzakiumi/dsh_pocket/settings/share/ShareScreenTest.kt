@@ -33,6 +33,8 @@ class ShareScreenTest {
         compose.onNodeWithText(s.viewShareScopePicked).assertIsSelected()
         compose.onNodeWithText(s.viewShareThinking).assertIsNotSelected()
         compose.onNodeWithText(s.viewSharePreview).performClick()
+        compose.waitUntil(5000) { compose.onAllNodesWithText(s.viewReplayFull).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(s.viewReplayFull).performClick()
         compose.onNodeWithText("second").assertExists()
         compose.onNodeWithText("first").assertDoesNotExist()
     }
