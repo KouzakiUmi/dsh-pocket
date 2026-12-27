@@ -30,7 +30,7 @@ SUITES = {
         "feature-phone": ("PhoneStatusTest", "PhoneSkillModelsTest", "PhoneOperatorModelsTest"),
         "feature-relay": ("WorkspaceBackupTest", "RelayAccountTest", "RelayProtocolTest", "RelayWebTest", "RelayTransportTest", "RelayCarrierTest"),
         "feature-chat": ("ChatMarkdownParserTest", "VisualReplyTest", "ChatComposerModelTest", "ChatRequestStateTest", "SessionDetailTest", "ChatReplyActionsTest", "GenerateHeaderTest", "NativeChatReaderTest", "NativeChatSearchTest", "NativeChatScrollStateTest", "WorkspaceImportLogicTest", "SessionOutputTextTest", "ChatTimelineModelTest", "ChatScreenStateTest", "ChatReplyFeedbackTest", "ReasoningTranslationTest", "ChatHomeShellModelTest", "ChatModelSheetLogicTest", "ChatImageRulesTest", "HostUiConfigTest"),
-        "feature-hive": ("HiveCanvasLayoutTest", "HiveRoomModelTest", "HiveWatchClientTest", "HiveBridgeTest", "HiveSeatControlsTest", "HiveSeatClientTest"),
+        "feature-hive": ("HiveCanvasLayoutTest", "HiveRoomModelTest", "HiveNetworkTest", "HiveMeshTest", "HiveWatchClientTest", "HiveBridgeTest", "HiveSeatControlsTest", "HiveSeatClientTest"),
         "feature-shell": (
             "AgentCommandsTest", "BotInteractionsTest", "BotFeedTest", "BotDetailsTest", "BotAlertsTest", "BotFilesTest", "ChatHostModelTest", "HostActionCardsTest", "AutomaticDiagnosticsTest", "DiagnosticSessionSenderTest", "ComposerReferencesTest", "ReplyVersionsTest", "ChatQueueTest", "ChatViewStateTest", "WorkspaceActionsTest", "EngineReportTest", "PhoneTraceReportTest", "NativeOnboardingTest", "SystemAccessTest", "VisitDaysTest", "NativeShellBackgroundTest", "HostUiSourceTest",
             "ShellNotificationAdapterTest", "ShellNotificationPublisherTest", "ShellNotificationAccessTest",

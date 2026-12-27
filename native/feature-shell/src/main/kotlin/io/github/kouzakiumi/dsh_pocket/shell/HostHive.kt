@@ -61,8 +61,8 @@ internal fun WithHostHive(model: ChatHostModel, carrier: DshCarrier, content: @C
                     }
                 }
         }
-        for (id in devices) key(id) {
-            if (remote?.kind == "computer" && remote.id == id) return@key
+        val selectedComputer = remote?.takeIf { it.kind == "computer" }?.id
+        for (id in devices) if (id != selectedComputer) key(id) {
             LaunchedEffect(network, id) {
                 while (isActive && owns()) {
                     var peer: ComputerForward? = null

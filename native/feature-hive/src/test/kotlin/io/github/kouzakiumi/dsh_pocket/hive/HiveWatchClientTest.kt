@@ -179,7 +179,8 @@ class HiveWatchClientTest {
             assertTrue(receive(phone, """["ack",1,"e",8]"""))
             assertEquals("""["ack",80,"e",8]""", b.last().toString())
             mesh.leave(desktop)
-            assertTrue(a.any { it.toString() == """["data",1,null]""" })
+            // Only the denied private feed was terminated. A temporary disconnect is resumable.
+            assertEquals(1, a.count { it.toString() == """["data",1,null]""" })
             assertTrue(receive(desktop, """["data",80,[[9,"late"]]]"""))
             assertFalse(a.any { it.toString().contains("late") })
         } finally {

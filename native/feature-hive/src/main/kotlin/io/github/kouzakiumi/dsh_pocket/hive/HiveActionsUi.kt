@@ -86,25 +86,27 @@ internal fun HivePendingAsks(
             ) { Text(strings.hiveAsksApproveAllOnce(once.size.toLong())) }
         }
         val listed = if (all) pendingAsks else pendingAsks.take(shown)
-        for (item in listed) key(item.key, item.session.room, item.session.seat, owners[item.nodeId]) {
+        for (item in listed) {
             val (node, session, ask) = item
-            val source = state.host.place(node) ?: return@key
-            val local = node == state.host.id
-            val room = session.room?.let { source.rooms[it]?.view() }
-            val name = room?.seats?.get(session.seat)?.displayName ?: session.label
-            val where = listOfNotNull(room?.title, source.name.ifBlank { node }).filter { it.isNotBlank() }.joinToString(" · ")
-            val allow = callbacks.onAllowInRoom
-            val canAllow = ask.kind == "permission" && session.agent != "acp:perch" &&
-                source.allowsAgent(session.agent, if (local) state.disabledLocally else emptySet()) &&
-                !skipsHiveApproval(session.mode)
-            HiveAskCard(
-                nodeId = node, session = session, name = name, where = where, ask = ask, strings = strings,
-                enabled = state.answersEnabled && item.key !in state.inactiveAsks,
-                onAnswer = { answer -> focus.clearFocus(); callbacks.onAnswerAsk(answer) },
-                onAllowInRoom = if (allow != null && canAllow) ({ allow(node, session.key, ask) }) else null,
-                onOpen = if (local) callbacks.onOpenMemberChat?.let { open -> { open(session) } }
-                    else callbacks.onPeerChat?.let { open -> { open(node, session) } },
-            )
+            val source = state.host.place(node) ?: continue
+            key(item.key, item.session.room, item.session.seat, owners[item.nodeId]) {
+                val local = node == state.host.id
+                val room = session.room?.let { source.rooms[it]?.view() }
+                val name = room?.seats?.get(session.seat)?.displayName ?: session.label
+                val where = listOfNotNull(room?.title, source.name.ifBlank { node }).filter { it.isNotBlank() }.joinToString(" · ")
+                val allow = callbacks.onAllowInRoom
+                val canAllow = ask.kind == "permission" && session.agent != "acp:perch" &&
+                    source.allowsAgent(session.agent, if (local) state.disabledLocally else emptySet()) &&
+                    !skipsHiveApproval(session.mode)
+                HiveAskCard(
+                    nodeId = node, session = session, name = name, where = where, ask = ask, strings = strings,
+                    enabled = state.answersEnabled && item.key !in state.inactiveAsks,
+                    onAnswer = { answer -> focus.clearFocus(); callbacks.onAnswerAsk(answer) },
+                    onAllowInRoom = if (allow != null && canAllow) ({ allow(node, session.key, ask) }) else null,
+                    onOpen = if (local) callbacks.onOpenMemberChat?.let { open -> { open(session) } }
+                        else callbacks.onPeerChat?.let { open -> { open(node, session) } },
+                )
+            }
         }
         if (more > 0) TextButton(
             { all = !all }, Modifier.align(Alignment.CenterHorizontally).testTag("hive-asks-more"),
