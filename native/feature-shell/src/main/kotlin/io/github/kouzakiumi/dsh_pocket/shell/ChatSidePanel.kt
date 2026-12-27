@@ -30,6 +30,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.SessionHero
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.settings.ConversationPluginsPane
 import io.github.kouzakiumi.dsh_pocket.settings.ExecHostRow
+import io.github.kouzakiumi.dsh_pocket.settings.PullRequestRow
 import io.github.kouzakiumi.dsh_pocket.settings.QuickPanelDestination
 import io.github.kouzakiumi.dsh_pocket.settings.selectedExecHostLabel
 
@@ -218,6 +219,12 @@ internal fun ConversationQuickPanel(
                                                 s.shellPanelWorkspace, Modifier.testTag("overview-workspace"),
                                                 subtitle = folder.takeIf { under }, value = folder.takeUnless { under },
                                                 leading = { ChatGlyph(0xe089) }, onClick = { details(DetailTab.Files) })
+                                            if (registration != null) key(registration) {
+                                                PullRequestRow(carrier, chat.id, workspace, frame.running, s, under) {
+                                                    mounted() && (chat.session.state.value.cwd ?:
+                                                        model.sessions.firstOrNull { it.sessionId == chat.id }?.cwd) == workspace
+                                                }
+                                            }
                                         }
                                         for ((name, value) in listOf(s.shellPanelModel to selectedModel?.model,
                                             s.engineFieldReasoningEffort to selectedModel?.reasoningEffort,
