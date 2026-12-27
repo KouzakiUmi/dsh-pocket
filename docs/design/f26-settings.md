@@ -22,6 +22,12 @@
 | --- | --- | --- | --- |
 | 已安装、市场和详情 | `ui/plugins/plugin_detail_sheet.dart`、`plugin_actions.dart`、`state/plugins/installed_plugins.dart` | 已有本机导入、安装/更新确认、允许构建重试、卸载撤销与配置编辑。修复仅中继主机不允许安装时的添加与移除命令复制页。只展示受信任来源的固定版本或可移除包名，不执行命令。为本机正常模式补安装、更新、卸载、开关写入后需要重启时的确认和受控重启请求。实际重启复用引擎恢复入口，拒绝后不补发 | `MarketEngagementTest`、`PluginSettingsTest`、`EngineReportTest` 新增模拟命令、取消、拒绝和归属变化回归，待 CI。连接器专页、消息插件和远程真实安装未实测 |
 
+### 远程主机和备份
+
+| 页 | Flutter 对照 | 代码核查结果 | 验收 |
+| --- | --- | --- | --- |
+| 备份与远程偏好 | `ui/remote/native_session_backup_page.dart`、`remote/session_backup/backup_store.dart`、`ui/settings/index/spots.dart` | 已有远程主机「更多」入口、离线读取/确认删除、v1 加密目录、合资格中继工作区和主会话筛选、恢复确认、待查回执、提交后防取消防重发。修复设置搜索中备份、自动连接、紧凑历史仅作为页面别名，补独立结果 ID，定位由外壳路由接续 | `NativeSettingsSearchIndexTest` 核对五个中文与英文远程条目，已有 `WorkspaceBackupPageTest` 和 `WorkspaceBackupTest` 覆盖离线删除、失效确认和待查回执。待 CI，未使用真实历史数据 |
+
 ## 回归和验收
 
 - `feature-shell` 的 `SystemAccessTest` 检查分组、厂商、不可读取项与受限制设置的步骤判定。设备测试 `SystemAccessPageTest` 从真实 Compose 列表操作，覆盖取消披露、同意、系统返回、状态更新、厂商跳过与确认后重进。隔离偏好文件和系统跳转，不更改真实权限。
