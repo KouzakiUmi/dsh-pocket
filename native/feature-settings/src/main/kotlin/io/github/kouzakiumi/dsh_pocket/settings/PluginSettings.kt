@@ -136,7 +136,8 @@ fun PluginSettings(
     linked: String? = null,
     preferenceHost: String? = if (local) "local:local" else null,
     sessionId: String? = null,
-) = key(PresetOwnerKey(carrier), safeMode, linked, preferenceHost, sessionId) {
+    initialBundle: String? = null,
+) = key(PresetOwnerKey(carrier), safeMode, linked, preferenceHost, sessionId, initialBundle) {
     val scope = rememberCoroutineScope()
     val gateway = remember { CarrierPluginSettingsGateway(carrier, current) }
     val controller = remember { PluginSettingsController(gateway, scope) }
@@ -146,9 +147,11 @@ fun PluginSettings(
     var seam by remember { mutableStateOf<PluginSeam?>(null) }
     var webPlace by remember { mutableStateOf<PluginWebPlace?>(null) }
     val state by controller.state.collectAsState()
+    val accounts = rememberConnectorAccounts(carrier, current, safeMode)
 
     LaunchedEffect(controller) {
         controller.load()
+        initialBundle?.let(controller::openDetail)
     }
     DisposableEffect(controller) {
         onDispose { controller.cancel() }
@@ -185,20 +188,24 @@ fun PluginSettings(
         PluginMarket(strings, state, onBack = { if (linked == null) market = false else onBack() },
             reload = controller::load, linked = linked) { change = it }
     } else {
-        BackHandler(enabled = state.page != PluginScreenPage.List) { controller.navigateBack() }
+        val closeDetail = initialBundle != null && state.page is PluginScreenPage.Detail
+        BackHandler(enabled = state.page != PluginScreenPage.List) {
+            if (closeDetail) onBack() else controller.navigateBack()
+        }
         PluginSettingsContent(
             state = state,
             onMarket = { market = true },
             onChange = if (blocked == null) { next -> change = next } else null,
             onWeb = if (web != null && views != null && !safeMode) { name -> island = name } else null,
-            pluginDetails = if (web != null && !safeMode) { bundle ->
-                PluginDetailExtensions(carrier, bundle, strings, local, preferenceHost, web, current, { seam = it }) {
+            pluginDetails = { bundle ->
+                ConnectorSection(accounts, accounts.rows.values.filter { it.pkg == bundle.name }, strings, hint = true)
+                if (web != null && !safeMode) PluginDetailExtensions(carrier, bundle, strings, local, preferenceHost, web, current, { seam = it }) {
                     if (it == PluginWebPlace.Plugins) island = bundle.name else webPlace = it
                 }
-            } else null,
+            },
             strings = strings,
             onBack = {
-                if (!controller.navigateBack()) onBack()
+                if (closeDetail || !controller.navigateBack()) onBack()
             },
             onRefresh = controller::load,
             onQueryChange = controller::updateQuery,

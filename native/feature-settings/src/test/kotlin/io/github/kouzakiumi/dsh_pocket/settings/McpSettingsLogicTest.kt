@@ -23,7 +23,7 @@ class McpSettingsLogicTest {
     private class Watch(
         private val snapshot: JsonElement? = null, private val error: JsonObject? = null,
         private val expected: String = "connectors/watchServers",
-        private val op: ((String, JsonObject) -> DshRpcResult)? = null,
+        private val op: (suspend (String, JsonObject) -> DshRpcResult)? = null,
     ) : DshCarrier, DshMuxLink {
         override val kind = "remote-relay"
         private lateinit var frame: DshMuxFrameHandler
@@ -195,6 +195,87 @@ class McpSettingsLogicTest {
         val valid = plan(item)
         val wrong = Json.parseToJsonElement("""[{"id":"another","status":"imported"}]""")
         assertTrue(runCatching { valid.results(valid.defaults, wrong) }.exceptionOrNull() is DshProtocolException)
+    }
+
+    @Test(timeout = 10_000) fun connectorActionsMustBelongToTheCurrentDisplayAndOnlyOpenTheirOwnBrowserOnce(): Unit = runBlocking {
+        fun account(operation: String? = null) = Json.parseToJsonElement(
+            """{"accounts":[{"key":"mcp:mail","copy":{"title":"Mail"},"display":{
+                "phase":"disconnected","buttons":[{"label":"Sign in","confirm":{"title":"Continue?","body":"Sign in","label":"OK"},
+                    "command":{"kind":"start","operation":"connect"}}]}
+                ${operation?.let { ""","operation":{"id":"$it","authorizationUrl":"https://auth.example.test/login"}""" }.orEmpty()}
+            }]}"""
+        )
+        val calls = mutableListOf<String>()
+        val launched = mutableListOf<String>()
+        val reply = CompletableDeferred<Unit>()
+        val watch = Watch(account("other-device"), expected = "connectorAccounts/watch") { method, args ->
+            calls += method
+            when (method) {
+                "connectorAccounts/start" -> {
+                    assertEquals(Json.parseToJsonElement("""{"key":"mcp:mail","operation":"connect"}"""), args)
+                    reply.await()
+                    DshRpcResult.Ok(JsonPrimitive("mine"))
+                }
+                "connectorAccounts/cancel" -> {
+                    assertEquals(Json.parseToJsonElement("""{"key":"mcp:mail","id":"mine"}"""), args)
+                    DshRpcResult.Ok(null)
+                }
+                else -> error("Unexpected operation")
+            }
+        }
+        val owner = SupervisorJob(coroutineContext.job)
+        var current = true
+        val accounts = ConnectorAccounts(PresetHost(watch) { current }, CoroutineScope(coroutineContext + owner), { false }) {
+            launched.add(it)
+        }
+        try {
+            accounts.load()
+            watch.opened.await()
+            yield()
+            val other = accounts.rows.getValue("mcp:mail")
+            accounts.press(other, null)
+            assertTrue(launched.isEmpty())
+            watch.emit(account())
+            yield()
+            val idle = accounts.rows.getValue("mcp:mail")
+            accounts.press(idle, other.buttons.single(), true)
+            accounts.press(idle, idle.buttons.single())
+            yield()
+            assertTrue(calls.isEmpty())
+            accounts.press(idle, idle.buttons.single(), true)
+            accounts.press(idle, idle.buttons.single(), true)
+            yield()
+            watch.emit(account("other-device"))
+            yield()
+            assertTrue(launched.isEmpty())
+            watch.emit(account("mine"))
+            yield()
+            assertTrue(launched.isEmpty())
+            reply.complete(Unit)
+            yield()
+            repeat(2) { watch.emit(account("mine")); yield() }
+            val mine = accounts.rows.getValue("mcp:mail")
+            assertTrue(accounts.mine(mine))
+            assertEquals(listOf("https://auth.example.test/login"), launched)
+            accounts.press(mine, null)
+            yield()
+            current = false
+            accounts.press(mine, mine.buttons.single(), true)
+            yield()
+            assertEquals(listOf("connectorAccounts/start", "connectorAccounts/cancel"), calls)
+        } finally {
+            accounts.dispose()
+            owner.cancel()
+            owner.join()
+        }
+    }
+
+    @Test fun connectorHandoffRejectsUntrustedSchemesAndCredentialBearingUrls() {
+        for (value in listOf("intent://app", "file:///private", "https://key@auth.example", "http://auth.example/login")) {
+            assertEquals(null, connectorAuthorizationUrl(value))
+        }
+        val local = "http://127.0.0.1:8080/login"
+        assertEquals(local, connectorAuthorizationUrl(local))
     }
 
     @Test fun advancedCustomUpdatesOnlyEditedLeavesAndChecksTheInheritedReconnectWindow() {

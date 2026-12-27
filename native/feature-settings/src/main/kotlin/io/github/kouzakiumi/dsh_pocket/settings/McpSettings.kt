@@ -22,6 +22,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -165,13 +166,16 @@ fun McpSettings(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     current: () -> Boolean = { true },
-) = key(EngineOwner(carrier)) {
-    McpSettingsPage(carrier, strings, onBack, modifier, current)
+    local: Boolean = false,
+    safeMode: Boolean = true,
+) = key(EngineOwner(carrier), local, safeMode) {
+    McpSettingsPage(carrier, strings, onBack, modifier, current, local, safeMode)
 }
 
 @Composable
 private fun McpSettingsPage(
     carrier: DshCarrier, strings: L10n, onBack: () -> Unit, modifier: Modifier, current: () -> Boolean,
+    local: Boolean, safeMode: Boolean,
 ) {
     val scope = rememberCoroutineScope()
     val active by rememberUpdatedState(current)
@@ -180,6 +184,8 @@ private fun McpSettingsPage(
     var importing by remember { mutableStateOf(false) }
     var advanced by remember { mutableStateOf<CustomMcpServer?>(null) }
     val plugins = remember(carrier) { CarrierPluginSettingsGateway(carrier) { active() } }
+    val accounts = rememberConnectorAccounts(carrier, current, safeMode)
+    var bundle by remember { mutableStateOf<String?>(null) }
     val state by controller.state.collectAsState()
     val hosted = remember(carrier, scope) { McpHostPage(PresetHost(carrier) { active() }, scope) }
     val runtime = remember(carrier, scope) {
@@ -200,7 +206,13 @@ private fun McpSettingsPage(
 
     val hostEditor = hosted.editor
     val row = advanced
-    if (row != null) {
+    val selected = bundle
+    if (selected != null) {
+        CompositionLocalProvider(LocalConnectorAccounts provides accounts) {
+            PluginSettings(carrier, strings, onBack = { bundle = null }, current = { active() }, local = local,
+                safeMode = safeMode, initialBundle = selected)
+        }
+    } else if (row != null) {
         McpAdvancedPage(plugins, controller, row, strings, modifier) { advanced = null }
     } else if (hostEditor != null) {
         val names = state.servers.map { it.name } + runtime.rows.keys + hostEditor.before.rows.map { it.name }
@@ -213,6 +225,7 @@ private fun McpSettingsPage(
             controller.load()
             runtime.load()
             hosted.refresh()
+            accounts.load()
         },
         onStartAdd = controller::startAdd,
         onStartEdit = controller::startEdit,
@@ -225,6 +238,8 @@ private fun McpSettingsPage(
         modifier = modifier,
         runtime = runtime,
         hosted = hosted,
+        accounts = accounts,
+        openPlugin = { if (active() && validPluginName(it)) bundle = it },
         onAdvanced = if (plugins.capabilities().canConfigure) ({ server ->
             if (active() && controller.state.value.acceptsRuntime(server.name) &&
                 controller.state.value.servers.any { it === server }) advanced = server
@@ -255,6 +270,8 @@ internal fun McpSettingsContent(
     modifier: Modifier = Modifier,
     runtime: McpRuntime? = null,
     hosted: McpHostPage? = null,
+    accounts: ConnectorAccounts? = null,
+    openPlugin: ((String) -> Unit)? = null,
     onAdvanced: ((CustomMcpServer) -> Unit)? = null,
     onImport: (() -> Unit)? = null,
 ) {
@@ -350,6 +367,9 @@ internal fun McpSettingsContent(
         }
         when (val page = state.page) {
             McpPageMode.List -> {
+                if (accounts != null) item("accounts") {
+                    ConnectorSection(accounts, accounts.rows.values.toList(), strings, open = openPlugin)
+                }
                 val customNames = state.servers.mapTo(mutableSetOf()) { it.name }
                 val hostRows = hosted?.snapshot?.rows.orEmpty()
                 hostRows.mapTo(customNames) { it.name }
@@ -358,7 +378,7 @@ internal fun McpSettingsContent(
                 val empty = others.isEmpty() && state.servers.isEmpty() && hostRows.isEmpty()
                 val canImport = onImport != null && state.available && (state.revision != null || state.canEnable)
                 if (!state.available && empty && !addHost && runtime?.loading != true && runtime?.failed != true &&
-                    hosted?.busy != true && hosted?.issue == null) {
+                    hosted?.busy != true && hosted?.issue == null && accounts?.rows.isNullOrEmpty() && accounts?.failed != true) {
                     item(key = "unsupported") {
                         Box(
                             modifier = Modifier
@@ -608,6 +628,9 @@ internal fun McpSettingsContent(
                         }
 
                         val existing = state.servers.singleOrNull { it.id == page.editingId && it.enabled }
+                        if (accounts != null && existing != null && existing.editableDraft?.auth == McpAuthentication.OAuth) {
+                            ConnectorSection(accounts, listOfNotNull(accounts.rows["mcp:${existing.name}"]), strings, hint = true)
+                        }
                         if (onAdvanced != null && existing != null) {
                             DshSettingsSection {
                                 DshSettingsRow(strings.mcpAdvanced, Modifier.testTag("mcp-advanced"),
