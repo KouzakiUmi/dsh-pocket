@@ -190,6 +190,8 @@ internal class WebHomeBridge(
     private var script = ""
     private var stateScript = ""
     private var target: String? = null
+    @Volatile var openingSession = false
+        private set
     private var ready = CompletableDeferred<WebView>()
     private var pending: Pair<String, CompletableDeferred<JsonObject>>? = null
     var covered by mutableStateOf(false)
@@ -223,6 +225,7 @@ internal class WebHomeBridge(
         check(WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER))
         view = page
         target = initial
+        openingSession = false
         live = current
         started()
         missing = null
@@ -241,7 +244,8 @@ internal class WebHomeBridge(
             val event = runCatching { Json.parseToJsonElement(input).jsonObject }.getOrNull()
             val ok = (event?.get("ok") as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
             if (ok != null) {
-                missing = if (ok) null else (event?.get("step") as? JsonPrimitive)?.contentOrNull.orEmpty()
+                missing = if (ok) null else (event["step"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                openingSession = false
                 ready.complete(page)
                 target = null
             }
@@ -290,6 +294,25 @@ internal class WebHomeBridge(
         if (target == null) ready.complete(page)
     }
 
+    /** Dispatch once, after any initial selection has completed. The numeric
+     * same-origin session hop remains closed for targets without a session. */
+    suspend fun open(request: WebLaunch): Boolean {
+        if (!isHome || loading || !live()) return false
+        if (request.target.isEmpty()) return true
+        val page = withTimeoutOrNull(30_000L) { ready.await() }
+        if (page == null) {
+            missing = "boot"
+            return true
+        }
+        if (view !== page || loading || !live()) return false
+        target = request.session
+        openingSession = target != null
+        missing = null
+        ready = CompletableDeferred()
+        page.evaluateJavascript(request.script(), null)
+        return true
+    }
+
     suspend fun paste(draft: WebHomeDraft): JsonObject? = withTimeoutOrNull(30_000L) {
         val page = ready.await()
         if (view !== page || !live() || pending != null || !draft.claim()) return@withTimeoutOrNull null
@@ -306,6 +329,7 @@ internal class WebHomeBridge(
     fun detach(page: WebView) {
         if (view !== page) return
         view = null
+        openingSession = false
         ready.completeExceptionally(IllegalStateException("Web page closed"))
         started()
         live = { false }
@@ -367,12 +391,22 @@ fun WebHome(
     pending: Boolean = false, retry: (() -> Unit)? = null, saveFailed: Boolean = false,
     draft: WebHomeDraft? = null, onDraftResult: (WebHomeDraft, String?) -> Unit = { _, _ -> },
     restore: () -> String? = { initial },
+    launch: WebLaunch? = null, onLaunched: (WebLaunch) -> Unit = {},
 ) {
     val session by rememberUpdatedState(onSession)
     val reopen by rememberUpdatedState(restore)
     val bridge = remember(host, adapt, initial, newChat) { WebHomeBridge(adapt, { reopen() }) { session(it) } }
     val platform = PluginWebHost.views
     val remote = LocalRelayWeb.current
+    if (!relay && launch != null && !bridge.loading) LaunchedEffect(bridge, launch) {
+        try {
+            if (bridge.open(launch)) onLaunched(launch)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: IllegalStateException) {
+            // A detached browser has no authority to consume the pending request.
+        }
+    }
     LaunchedEffect(bridge, draft, pending, retry == null) {
         if (draft != null && !pending && retry == null) {
             val result = try {

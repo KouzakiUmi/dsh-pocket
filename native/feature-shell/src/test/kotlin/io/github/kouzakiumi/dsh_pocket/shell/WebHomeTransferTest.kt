@@ -3,6 +3,7 @@ package io.github.kouzakiumi.dsh_pocket.shell
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.WorkspaceSnapshot
+import io.github.kouzakiumi.dsh_pocket.settings.WebLaunch
 import java.time.Instant
 import org.junit.Assert.*
 import org.junit.Test
@@ -64,6 +65,36 @@ class WebHomeTransferTest {
         home.start(true, null, {}, {})
         assertTrue(requireNotNull(home.visit).newChat)
         assertNull(home.visit?.session)
+    }
+
+    @Test fun webTargetsSurviveASettingsDetourButCannotCrossVisitsOrConsumeANewerRequest() {
+        val home = WebHomeTransfer()
+        home.start(true, null, {}, {})
+        home.resolve(state, rows, registry)
+        val page = requireNotNull(home.visit)
+        home.pause()
+        val first = WebLaunch.home()
+        val second = WebLaunch.home()
+        page.request(first)
+        home.start(true, null, {}, {})
+        assertSame(page, home.visit)
+        assertSame(first, page.launch)
+        page.request(second)
+        page.delivered(first)
+        assertSame(second, page.launch)
+        page.delivered(second)
+        assertNull(page.launch)
+        page.request(first)
+        home.navigate("other")
+        assertNull(requireNotNull(home.visit).launch)
+        assertEquals("other", home.visit?.session)
+        val next = requireNotNull(home.visit)
+        next.request(second)
+        home.start(false, null, {}, {})
+        home.start(true, null, {}, {})
+        assertNotSame(next, home.visit)
+        assertNull(requireNotNull(home.visit).launch)
+        assertTrue(writes.isEmpty())
     }
 
     @Test fun pageReportsCannotRouteToForeignArchivedChildOrUnverifiedIds() {

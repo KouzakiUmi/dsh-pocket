@@ -5,10 +5,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.WorkspaceSnapshot
+import io.github.kouzakiumi.dsh_pocket.settings.WebLaunch
 
 /** The token changes only for an explicit navigation. A web page reporting its selection must
  * never cause a re-load or start a second, native main-session reader. */
-internal class WebVisit(var session: String?, val newChat: Boolean = false)
+internal class WebVisit(var session: String?, val newChat: Boolean = false) {
+    // The visit survives a settings detour. Discard this request with the visit
+    // on login or mode changes, even if the same host is selected again later.
+    var launch by mutableStateOf<WebLaunch?>(null)
+        private set
+
+    fun request(value: WebLaunch) { launch = value }
+    fun delivered(value: WebLaunch) { if (launch === value) launch = null }
+}
 
 /** Owned by one authenticated login. No WebView storage or navigation crosses login generations. */
 internal class WebHomeTransfer {
