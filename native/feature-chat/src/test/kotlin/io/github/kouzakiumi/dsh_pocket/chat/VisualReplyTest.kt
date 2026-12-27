@@ -327,7 +327,12 @@ class VisualReplyTest {
         assertEquals(4520.0, (group.items.last() as ReplyPart.Chart).series.single().values[2], 0.0)
         assertNull(parseVisualReply(block.copy(closed = false)))
         assertNull(parseVisualReply(block.copy(language = "json")))
-        assertNull(parseVisualReply(block.copy(code = json.replace("4520,", ""))))
+        val short = parseVisualReply(block.copy(code = json.replace("4520,", "")))!!.body as ReplyPart.Group
+        val line = (short.items.last() as ReplyPart.Chart).series.single()
+        assertEquals(4300.0, line.at(2)!!, 0.0)
+        assertNull(line.at(3))
+        assertNull(parseVisualReply(block.copy(code = json.replace("4520", """{"action":"send"}"""))))
+        assertNull(parseVisualReply(block.copy(code = json.replace("3800,4100,4520,4300", "null,null,null,null"))))
         assertNull(parseVisualReply(block.copy(code = json + " ".repeat(16_384))))
         assertNull(parseVisualReply(block.copy(code = """{"type":"options","options":[{"label":"A","action":"run"}]}""")))
     }
