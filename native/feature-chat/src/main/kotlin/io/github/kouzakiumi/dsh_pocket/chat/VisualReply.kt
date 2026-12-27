@@ -195,7 +195,8 @@ internal fun parseVisualReply(
                         }
                     }
                 }
-                "options", "quiz" -> choices(obj, type == "quiz")
+                "options" -> choices(obj)
+                "quiz" -> quiz(obj, title.takeIf { depth == 1 })
                 "confirm" -> {
                     obj.only("id", "confirmLabel", "cancelLabel")
                     obj["id"]?.label()
@@ -233,12 +234,9 @@ internal fun ReplyPart.expands() = when (this) {
     else -> false
 }
 
-private fun choices(obj: JsonObject, quiz: Boolean): ReplyPart.Options {
-    if (quiz) obj.only("question", "options", "answer", "explain")
-    else {
-        obj.only("options", "id", "multi", "freetext")
-        obj["id"]?.label()
-    }
+private fun choices(obj: JsonObject): ReplyPart.Options {
+    obj.only("options", "id", "multi", "freetext")
+    obj["id"]?.label()
     val choices = obj.itemsOf("options", 8).map {
         if (it is JsonPrimitive) ReplyPart.Entry(it.label(80))
         else with(it.jsonObject) {
@@ -247,22 +245,41 @@ private fun choices(obj: JsonObject, quiz: Boolean): ReplyPart.Options {
         }
     }
     require(choices.distinctBy { flat(it.label) }.size == choices.size)
-    if (!quiz) {
-        val freeText = obj["freetext"]?.jsonPrimitive?.let {
-            when {
-                it.isString && it.content.isNotBlank() -> it.label()
-                !it.isString && it.boolean -> ""
-                else -> null
-            }
+    val freeText = obj["freetext"]?.jsonPrimitive?.let {
+        when {
+            it.isString && it.content.isNotBlank() -> it.label()
+            !it.isString && it.boolean -> ""
+            else -> null
         }
-        return ReplyPart.Options(choices, obj["multi"]?.jsonPrimitive?.boolean ?: false, freeText = freeText)
     }
-    val answer = obj.getValue("answer")
-    val correct = (answer as? JsonArray ?: listOf(answer)).map { value ->
-        if (value.jsonPrimitive.isString) choices.indexOfFirst { it.label == value.label() } else value.jsonPrimitive.int
+    return ReplyPart.Options(choices, obj["multi"]?.jsonPrimitive?.boolean ?: false, freeText = freeText)
+}
+
+/** Source indices refer to the unfiltered array, and text answers to the full label.
+ * A correct answer outside the eight visible slots cannot be graded. */
+private fun quiz(obj: JsonObject, title: String?): ReplyPart.Options {
+    obj.only("question", "text", "title", "options", "answer", "answers", "correct", "explain", "explanation")
+    val question = obj.firstValue("question", "text", "title")?.label(CARD_BYTES)?.controlCut(2000) ?: requireNotNull(title)
+    val labels = obj.getValue("options").jsonArray.map {
+        val label = if (it is JsonObject) {
+            it.only("label", "description")
+            it["label"]
+        } else it
+        if (label?.jsonPrimitive?.contentOrNull.isNullOrBlank()) null else label?.label(CARD_BYTES)
+    }
+    val visible = labels.indices.take(8).filter { labels[it] != null }
+    require(visible.size >= 2)
+    val answers = requireNotNull(obj.firstValue("answer", "answers", "correct"))
+    val correct = (answers as? JsonArray ?: listOf(answers)).mapNotNull { raw ->
+        val value = raw.jsonPrimitive
+        val index = if (value.isString) labels.indexOf(value.content.trim()) else value.intOrNull ?: -1
+        require(index < 8 || labels.getOrNull(index) == null)
+        visible.indexOf(index).takeIf { it >= 0 }
     }.toSet()
-    require(correct.isNotEmpty() && correct.all { it in choices.indices })
-    return ReplyPart.Options(choices, correct.size > 1, obj.value("question", 2000), correct, obj["explain"]?.label(2000))
+    require(correct.isNotEmpty())
+    val options = visible.map { ReplyPart.Entry(requireNotNull(labels[it]).controlCut(200)) }
+    return ReplyPart.Options(options, correct.size > 1, question, correct,
+        obj.firstValue("explain", "explanation")?.label(CARD_BYTES)?.controlCut(2000))
 }
 
 private fun flat(text: String) = text.replace(Regex("[\\r\\n\\t\\u2028\\u2029]+"), " ").trim()

@@ -120,7 +120,7 @@ internal fun VisualPart(part: ReplyPart, s: L10n, draft: ((String, String?) -> U
         is ReplyPart.Chart, is ReplyPart.Table, is ReplyPlot, is ReplyGraph -> VisualFigure(part, title, s)
         is ReplyPart.Timer -> ReplyTimer(part, title, s)
         is ReplyPart.Checklist -> ReplyChecklist(part, s)
-        is ReplyPart.Options -> ReplyChoices(part, s, draft)
+        is ReplyPart.Options -> if (part.answer != null) ReplyQuiz(part, s) else ReplyChoices(part, s, draft)
         is ReplyPart.Confirm -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val positive = part.yes ?: s.commonConfirm
             val negative = part.no ?: s.commonCancel
@@ -143,14 +143,12 @@ internal fun VisualPart(part: ReplyPart, s: L10n, draft: ((String, String?) -> U
 @Composable
 private fun ReplyChoices(part: ReplyPart.Options, s: L10n, draft: ((String, String?) -> Unit)?) {
     var selected by remember(part) { mutableStateOf(emptySet<Int>()) }
-    var checked by remember(part) { mutableStateOf(false) }
     var typed by remember(part) { mutableStateOf("") }
-    val answer = part.answer
     val mode = LocalVisualInteraction.current
     val saved = (mode as? VisualInteraction.Answered)?.takeIf { it.part === part }
-    val settled = answer == null && (mode is VisualInteraction.Answered || mode == VisualInteraction.Expired)
-    val enabled = !checked && (answer != null || draft != null)
-    val immediate = LocalVisualReplyImmediate.current && answer == null
+    val settled = mode is VisualInteraction.Answered || mode == VisualInteraction.Expired
+    val enabled = draft != null
+    val immediate = LocalVisualReplyImmediate.current
     val sendSingle = immediate && !part.multi && part.freeText == null
     val canSubmit = enabled && (selected.isNotEmpty() || typed.isNotBlank())
     fun submit() {
@@ -160,7 +158,6 @@ private fun ReplyChoices(part: ReplyPart.Options, s: L10n, draft: ((String, Stri
             typed.trim().takeIf { it.isNotEmpty() }?.let { s.viewUiReplyOther(it) })
     }
     Column(Modifier.fillMaxWidth()) {
-        part.question?.let { Text(it, style = MaterialTheme.typography.titleSmall) }
         if (part.multi && !settled) Text(s.viewUiMultiple, style = MaterialTheme.typography.labelMedium)
         part.choices.forEachIndexed { index, choice ->
             val picked = if (settled) index in saved?.selected.orEmpty() else index in selected
@@ -184,7 +181,7 @@ private fun ReplyChoices(part: ReplyPart.Options, s: L10n, draft: ((String, Stri
                 if (sendSingle && enabled) Text(s.commonSend, style = MaterialTheme.typography.labelMedium)
             }
         }
-        if (answer == null && !sendSingle && draft != null) {
+        if (!sendSingle && draft != null) {
             part.freeText?.let { hint ->
                 OutlinedTextField(
                     value = typed, onValueChange = { typed = it }, enabled = enabled,
@@ -197,21 +194,9 @@ private fun ReplyChoices(part: ReplyPart.Options, s: L10n, draft: ((String, Stri
             OutlinedButton(enabled = canSubmit, onClick = ::submit, modifier = Modifier.testTag("dsh-ui-choice-submit")) {
                 Text(if (immediate) s.commonSend else "→ ${s.pullRequestDraft}")
             }
-        } else if (answer == null) {
+        } else {
             saved?.typed?.let { Text(s.viewUiChosenOther(it), style = MaterialTheme.typography.bodyMedium) }
             mode.caption(s)?.let { Text(it, style = MaterialTheme.typography.labelMedium) }
-        } else {
-            if (checked) {
-                val correct = selected == answer
-                Text(if (correct) s.viewUiQuizCorrect else s.viewUiQuizWrong,
-                    color = tone(if (correct) "good" else "bad"))
-                Text(s.viewUiQuizAnswerIs(answer.sorted().joinToString("、") { part.choices[it].label }))
-                part.explain?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-            }
-            OutlinedButton(enabled = selected.isNotEmpty(), onClick = {
-                if (checked) selected = emptySet()
-                checked = !checked
-            }) { Text(if (checked) s.viewUiQuizRetry else s.viewUiQuizCheck) }
         }
     }
 }

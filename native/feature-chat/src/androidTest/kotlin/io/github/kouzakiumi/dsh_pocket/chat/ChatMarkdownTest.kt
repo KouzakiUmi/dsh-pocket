@@ -242,6 +242,39 @@ class ChatMarkdownTest {
         rule.onNodeWithText("new").assertIsDisplayed()
     }
 
+    @Test fun singleQuizChecksOnTapAndKeepsLocalVerdictAcrossSourceViewWithoutSending() {
+        val s = L10n.forTag("en")
+        val raw = """{"type":"quiz","question":"1 + 1","options":["3","2"],"correct":1,"explanation":"**Two**"}"""
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatMarkdown("~~~dsh-ui\n$raw\n~~~", visualStrings = s, onVisualDraft = { error("Quiz is local") })
+            }
+        }
+        rule.onNodeWithText(s.viewUiQuizCheck).assertDoesNotExist()
+        rule.onNodeWithTag("dsh-ui-quiz-0").performClick()
+        rule.onNodeWithText(s.viewUiQuizAnswerIs("2")).assertExists()
+        rule.onNodeWithText(s.viewShowSource).performClick()
+        rule.onNodeWithText(s.commonClose).performClick()
+        rule.onNodeWithText(s.viewUiQuizAnswerIs("2")).assertExists()
+        rule.onNodeWithText(s.viewUiQuizRetry).performClick()
+        rule.onNodeWithTag("dsh-ui-quiz-1").performClick()
+        rule.onNodeWithText(s.viewUiQuizCorrect).assertExists()
+    }
+
+    @Test fun multiQuizChecksOnlyAfterExplicitSelectionAndCheck() {
+        val s = L10n.forTag("en")
+        val raw = """{"type":"quiz","question":"Pick two","options":["A","B","C"],"answer":["A","C"]}"""
+        rule.setContent {
+            DshTheme(darkTheme = false) { ChatMarkdown("~~~dsh-ui\n$raw\n~~~", visualStrings = s) }
+        }
+        rule.onNodeWithText(s.viewUiQuizCheck).assertDoesNotExist()
+        rule.onNodeWithTag("dsh-ui-quiz-0").performClick()
+        rule.onNodeWithTag("dsh-ui-quiz-2").performClick()
+        rule.onNodeWithText(s.viewUiQuizCorrect).assertDoesNotExist()
+        rule.onNodeWithText(s.viewUiQuizCheck).performClick()
+        rule.onNodeWithText(s.viewUiQuizCorrect).assertExists()
+    }
+
     @Test fun singleChoiceWithFreeTextWaitsForSubmitAndCanBeDeselected() {
         val strings = L10n.forTag("en")
         val actions = mutableListOf<String>()
