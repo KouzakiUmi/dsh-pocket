@@ -6,14 +6,19 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import java.net.URI
@@ -32,10 +37,12 @@ internal data class PluginHandlers(
 internal class PluginRuntime(
     val host: PresetHost, val scope: PaneScope, val web: PluginWebHost, val strings: L10n,
     private val context: Context, private val panes: State<ConversationPlugins?>,
-    private val handlers: State<PluginHandlers?>,
+    private val handlers: State<PluginHandlers?>, activity: android.app.Activity?, jobs: CoroutineScope,
 ) {
     val stream = web.stream(scope.local, scope.locale)
     val files = PluginFiles(context.contentResolver, strings)
+    val voice = PluginVoiceConsent(context, scope.preferenceHost)
+    val media = PluginMediaRuntime(this, activity, jobs) { panes.value }
     var prompt by mutableStateOf<PluginPrompt?>(null)
     var openPanel by mutableStateOf<ConversationPanelEntry?>(null)
     private val notices = mutableMapOf<String, Long>()
@@ -121,20 +128,23 @@ internal class PluginRuntime(
         fun fresh() = tapped != null && System.nanoTime() - tapped in 0L..3_000_000_000L
         var authorised = false
         val catalog = panes.value
+        val foreground = media.foreground
         val response = stream.invoke(current) { connection ->
             authorised = fresh()
             val connected = stream.fileOwner(connection)
+            val sameWelcome = stream.owner(connection)
             val result = web.pluginInvoke(scope.local, call.copy(stream = connection, gesture = authorised), current)
             authorised = authorised && fresh()
+            val effects = result["effects"].pluginEffects()
+            val job = currentCoroutineContext().job
+            fun visible() = job.isActive && current() && catalog != null &&
+                panes.value === catalog && catalog.revision == pluginSurfaceRevision.longValue &&
+                (panel == null || (catalog.panels + catalog.pluginPanels).any { it.key == panel.key })
             // Keep this exact socket subscribed throughout the OS picker, including when the
             // last UI observer stops in the background. A deferred or static action has no picker.
             if (connection != null && connected()) {
-                val picks = result["effects"].pluginEffects().mapNotNull { it.pluginPick() }.distinctBy { it.request }
-                val job = currentCoroutineContext().job
-                fun owner() = job.isActive && connected() && current() && catalog != null &&
-                    panes.value === catalog && catalog.revision == pluginSurfaceRevision.longValue &&
-                    call.pkg in catalog.filePlugins &&
-                    (panel == null || (catalog.panels + catalog.pluginPanels).any { it.key == panel.key })
+                val picks = effects.mapNotNull { it.pluginPick() }.distinctBy { it.request }
+                fun owner() = connected() && visible() && catalog != null && call.pkg in catalog.filePlugins
                 for ((index, pick) in picks.withIndex()) {
                     val answer = files.run(pick, ::owner, {
                         index == 0 && authorised && fresh() && result["pending"] == null && result.field("t") != "done"
@@ -147,6 +157,14 @@ internal class PluginRuntime(
                         if (!owner()) break
                         effect.fileCallbackEffect()?.let { apply(call.pkg, it, panel) }
                     }
+                }
+            }
+            val caps = catalog?.media?.get(call.pkg)
+            if (authorised && caps != null && sameWelcome() && visible() && result["pending"] == null &&
+                result.field("t") != "done") {
+                val requested = effects.mapNotNull { it.pluginMediaEffect() }
+                if (requested.isNotEmpty()) media.execute(call, caps, requested, sameWelcome) {
+                    media.foreground === foreground && visible()
                 }
             }
             result
@@ -206,9 +224,37 @@ internal fun rememberPluginRuntime(
     handlers: PluginHandlers? = null,
 ): PluginRuntime {
     val context = LocalContext.current
+    val activity = LocalActivity.current
     val latest = rememberUpdatedState(panes)
     val callbacks = rememberUpdatedState(handlers)
-    val runtime = remember(host, scope, web, context) { PluginRuntime(host, scope, web, strings, context, latest, callbacks) }
+    val jobs = rememberCoroutineScope()
+    val runtime = remember(host, scope, web, context, activity) {
+        PluginRuntime(host, scope, web, strings, context, latest, callbacks, activity, jobs)
+    }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(runtime, lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) runtime.media.dispose()
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            runtime.media.dispose()
+        }
+    }
+    if (panes?.media?.isNotEmpty() == true) {
+        val density = LocalDensity.current
+        val top = WindowInsets.statusBars.getTop(density) / density.density +
+            maxOf(44f, density.fontScale * (15f * 1.3f + 11f * 1.25f) + 8f) + 20f
+        SideEffect { runtime.media.topDp = top }
+        runtime.voice.Dialogs(strings)
+    }
+    // Observe both the latest catalog and per-package opt-outs while the runtime survives navigation.
+    LaunchedEffect(runtime) {
+        snapshotFlow { pluginSurfaceRevision.longValue to latest.value?.media?.keys?.filter(runtime.voice::allowed) }
+            .collect { runtime.media.revalidate() }
+    }
+    SideEffect { runtime.media.revalidate() }
     PluginSelectionLauncher(runtime.files)
     runtime.openPanel?.let { panel ->
         key(panel) {

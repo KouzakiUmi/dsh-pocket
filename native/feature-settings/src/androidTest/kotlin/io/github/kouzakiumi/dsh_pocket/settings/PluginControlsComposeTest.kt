@@ -15,6 +15,20 @@ class PluginControlsComposeTest {
     @get:Rule val compose = createComposeRule()
     private val strings = L10n.forTag("en")
 
+    @Test fun listeningNamesThePluginAndDenialDoesNotImplyAGrant() {
+        val answers = mutableListOf<Boolean?>()
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                PluginVoiceQuestion(strings, "Reader") { answers.add(it) }
+            }
+        }
+        compose.onNodeWithText(strings.plugslotsVoiceAsk("Reader")).assertIsDisplayed()
+        compose.onNodeWithText(strings.plugslotsVoiceWhen).assertExists()
+        compose.onNodeWithText(strings.plugslotsAllow).assertHasClickAction()
+        compose.onNodeWithText(strings.plugslotsVoiceDeny).performClick()
+        compose.runOnIdle { assertEquals(listOf(false), answers) }
+    }
+
     @Test fun boundGalleryRowsCanPreviewButCannotInventPluginActions() {
         val view = Json.parseToJsonElement("""{"v":2,"type":"gallery","items":{"$":"data.rows"}}""").jsonObject
         val model = Json.parseToJsonElement("""{"rows":[{"src":"asset:a.png","action":"not-declared","alt":"Tiny"}]}""")

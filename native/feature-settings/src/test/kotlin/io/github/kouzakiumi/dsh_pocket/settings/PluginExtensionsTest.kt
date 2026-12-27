@@ -8,6 +8,52 @@ import org.junit.Test
 class PluginExtensionsTest {
     private fun json(raw: String) = Json.parseToJsonElement(raw).jsonObject
 
+    @Test fun speechEventsRequireLocalSilenceAndCannotRestartAnInterruptedDownload() {
+        val roles = PluginMediaRoles()
+        assertTrue(roles.start("audio"))
+        assertFalse(roles.start("audio"))
+        assertFalse(roles.edge("voice.speechStart", true))
+        assertTrue(roles.start("voice"))
+        assertTrue(roles.start("overlay"))
+        assertFalse(roles.edge("voice.speechStart", false))
+        assertTrue("audio" in roles)
+        assertTrue(roles.edge("voice.speechStart", true))
+        assertTrue(roles.speaking && roles.audioFinished)
+        assertFalse(roles.edge("voice.speechStart", true))
+        assertFalse("audio" in roles)
+        assertFalse(roles.start("audio"))
+        assertEquals(listOf("voice.stopped", "overlay.closed"), roles.terminals())
+        assertTrue(roles.edge("voice.speechEnd", false))
+        assertFalse(roles.edge("voice.speechEnd", false))
+        assertTrue(roles.end("voice") && roles.end("overlay") && roles.empty)
+    }
+
+    @Test fun declinedOrBusyMicEndsOnlyListeningAndEachRoleEndsOnce() {
+        val roles = PluginMediaRoles()
+        assertTrue(roles.start("audio") && roles.start("voice"))
+        assertTrue(roles.end("voice"))
+        assertFalse(roles.start("voice"))
+        assertFalse(roles.end("voice"))
+        assertFalse(roles.audioFinished)
+        assertEquals(listOf("audio.stopped"), roles.terminals())
+        assertTrue(roles.end("audio"))
+        assertTrue(roles.audioFinished && roles.empty)
+        assertFalse(roles.end("audio"))
+    }
+
+    @Test fun listeningConsentRetainsExplicitRefusalsAndSeparatesHostsAndPlugins() {
+        val original = listOf("1:ssh:other|tools", "0:local:local|reader", "future")
+        val key = "local:local|tools"
+        assertNull(pluginConsent(original, key))
+        val saved = updatedPluginConsent(original, key, false)
+        assertEquals(false, pluginConsent(saved, key))
+        assertEquals(true, pluginConsent(saved, "ssh:other|tools"))
+        assertEquals(false, pluginConsent(saved, "local:local|reader"))
+        val enabled = updatedPluginConsent(saved, key, true)
+        assertEquals(original + "1:$key", enabled)
+        assertEquals(true, pluginConsent(enabled, key))
+    }
+
     @Test fun clipCaptionAndSpeechNeedBothADeclaredResourceAndNegotiatedFeature() {
         val guest = PluginBundle("tools", enabled = true, installed = true)
         val native = json("""{"v":1,"plugins":[{"pkg":"tools","capabilities":["audio","micro","overlay","voice"],
