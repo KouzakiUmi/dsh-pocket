@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.core.protocol
 
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
 import java.math.BigDecimal
 import java.time.Instant
 import kotlinx.serialization.json.JsonArray
@@ -251,6 +252,10 @@ data class WorkspaceCreation(val workspace: Workspace, val created: Boolean)
  * to the session-generation integration layer.
  */
 class SessionDirectory internal constructor(private val rpc: SessionRpc) {
+    /** Read an attachment in a stored session without activating a chat or exposing write commands. */
+    suspend fun image(sessionId: String, reference: ImageAttachment) =
+        SessionCommands(sessionId, rpc).image(reference)
+
     /** `session/list`: every stored session, newest first, including archived and subagent rows. */
     suspend fun listSessions(): List<SessionSummary> {
         val result = callObject(

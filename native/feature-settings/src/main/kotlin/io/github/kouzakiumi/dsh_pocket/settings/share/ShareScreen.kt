@@ -21,6 +21,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
 import io.github.kouzakiumi.dsh_pocket.core.platform.entry.NativeShareIntake
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSecureSecretStore
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatSession
 import io.github.kouzakiumi.dsh_pocket.settings.PersonalizationHost
@@ -49,6 +50,8 @@ fun L10n.ShareScreen(
     hostedOnly: Boolean = false,
     personalization: PersonalizationHost? = null,
     session: NativeChatSession? = null,
+    sourceCarrier: DshCarrier? = null,
+    sourceSession: String? = null,
     replyKey: String? = null,
     publish: (suspend (java.io.File, String) -> String)? = null,
 ) {
@@ -59,10 +62,16 @@ fun L10n.ShareScreen(
     val owner = remember { current }
     val live = { scope.isActive && owner() && current() }
     val snapshot = remember { items.toList() }
-    val attached = session != null || snapshot.isNotEmpty()
+    val storedSession = remember(sourceCarrier, sourceSession) {
+        if (session == null && sourceCarrier != null && sourceSession != null)
+            ShareStoredSession(sourceCarrier, sourceSession, live) else null
+    }
+    val attached = session != null || snapshot.isNotEmpty() || storedSession != null
     val registration = remember(session) { session?.state?.value?.actions }
     val attachments = remember(session) { ShareAttachments() }
     var source by remember { mutableStateOf<Replay?>(null) }
+    var attempts by remember { mutableIntStateOf(0) }
+    var loadError by remember { mutableStateOf<String?>(null) }
     var selection by remember { mutableStateOf(if (replyKey == null) ShareScope.Whole else ShareScope.Reply) }
     var picked by remember { mutableStateOf<Set<String>?>(null) }
     var editing by remember { mutableStateOf(emptySet<String>()) }
@@ -83,20 +92,28 @@ fun L10n.ShareScreen(
     var undo by remember { mutableStateOf<HostedDeletion?>(null) }
     val canAct = live() && !busy && !picking
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(attempts) {
         if (!attached || initial != null || file != null || hostedOnly || !live()) return@LaunchedEffect
-        val frame = if (registration != null && session?.state?.value?.actions === registration)
-            session?.shareHistory(live) else null
-        val ready = withContext(Dispatchers.Default) {
-            shareSource(frame?.items ?: snapshot, frame?.title ?: title, strings, frame?.artifactLog?.trajectory().orEmpty())
-        }
-        if (live()) {
-            source = ready
-            if (frame?.hasMore == true) notice = stateChatEarlierHistoryFailed
+        loadError = null
+        try {
+            val frame = if (registration != null && session?.state?.value?.actions === registration)
+                session?.shareHistory(live) else null
+            val ready = storedSession?.read(strings) ?: withContext(Dispatchers.Default) {
+                shareSource(frame?.items ?: snapshot, frame?.title ?: title, strings, frame?.artifactLog?.trajectory().orEmpty())
+            }
+            if (live()) {
+                source = ready
+                if (frame?.hasMore == true) notice = stateChatEarlierHistoryFailed
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            if (live()) loadError = stateChatHistoryFailed
         }
     }
 
     suspend fun prepare(data: Replay): Replay {
+        if (storedSession != null) return attachments.prepare(data, live, storedSession::image)
         val owner = registration ?: return data
         val active = { live() && session?.state?.value?.actions === owner }
         return attachments.prepare(data, active, owner.commands::image)
@@ -426,7 +443,8 @@ fun L10n.ShareScreen(
         }
         if (!attached) return@DshSettingsScaffold
         if (data == null || share == null) {
-            item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            if (loadError == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            else item { DshSettingsRow(commonRetry, subtitle = loadError, onClick = { attempts++ }) }
             return@DshSettingsScaffold
         }
         if (rows.isEmpty()) {
