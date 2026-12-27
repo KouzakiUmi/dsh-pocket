@@ -330,6 +330,35 @@ class ChatTimelineTest {
         rule.runOnIdle { assertFalse(dismissed) }
     }
 
+    @Test fun toolCardArrivingAfterDispatchOpensAndManualFoldsOutliveUpdates() {
+        fun tool(raw: String?) = ToolChatItem("forecast", "weather", "{}", if (raw == null) ToolStatus.RUNNING else ToolStatus.SUCCEEDED,
+            meta = raw?.let { mapOf("dsh-go/view" to it) }, resultParts = listOf(TextPart("raw details")))
+        var current by mutableStateOf(tool(null))
+        val render: (Any) -> ChatPluginToolCard? = { raw ->
+            if (raw == "bad") null else ChatPluginToolCard("Tokyo") { androidx.compose.material3.Text("Forecast " + raw) }
+        }
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalChatPluginToolCard provides render) {
+                    ChatTimeline(listOf(current), buildChatTimelineLabels(L10n.forTag("en")))
+                }
+            }
+        }
+        rule.onNodeWithTag("chat_item-tforecast-tool-details").assertDoesNotExist()
+        rule.runOnIdle { current = tool("21°") }
+        rule.onNodeWithText("Forecast 21°").assertIsDisplayed()
+        rule.onNodeWithText("raw details").assertDoesNotExist()
+        rule.onNodeWithTag("chat_item-tforecast-tool-details").performClick()
+        rule.onNodeWithText("raw details").assertExists()
+        rule.onNodeWithTag("chat_item-tforecast-tool").performClick()
+        rule.runOnIdle { current = tool("22°") }
+        rule.onNodeWithText("Tokyo").assertExists()
+        rule.onNodeWithText("Forecast 22°").assertDoesNotExist()
+        rule.runOnIdle { current = tool("bad") }
+        rule.onNodeWithTag("chat_item-tforecast-tool").performClick()
+        rule.onNodeWithText("raw details").assertExists()
+    }
+
     @Test fun aSavedQuestionAnswerShowsMaskedContentWithoutOpeningRawDetails() {
         val secret = "sk-" + "12345678".repeat(4)
         val question = ToolChatItem("q", "ask_user_question",

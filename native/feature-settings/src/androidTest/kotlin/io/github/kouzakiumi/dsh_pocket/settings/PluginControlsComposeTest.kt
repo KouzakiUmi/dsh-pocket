@@ -18,6 +18,24 @@ class PluginControlsComposeTest {
     @get:Rule val compose = createComposeRule()
     private val strings = L10n.forTag("en")
 
+    @Test fun toolResultKeepsAccessibleBodyAndSelectionsWithoutOfferingLivePluginActions() {
+        val card = requireNotNull(pluginToolCard(Json.parseToJsonElement("""
+            {"title":"Tokyo forecast","type":"stack","children":[
+              {"type":"row","children":[{"type":"metric","label":"High","value":"21°"}]},
+              {"type":"list","items":[{"title":"Tomorrow","action":{"id":"execute"}}]},
+              {"type":"options","id":"execute","options":["Morning","Night"],"selected":"Night"},
+              {"type":"actions","items":[{"label":"Buy","action":{"id":"buy"}}]}
+            ]}
+        """.trimIndent()), strings))
+        compose.setContent { DshTheme(darkTheme = false) { card.content() } }
+        compose.onNodeWithText("Tokyo forecast").assertIsDisplayed()
+        compose.onNodeWithText("High").assertExists()
+        compose.onNodeWithText("21°").assertExists()
+        compose.onNodeWithText("Tomorrow").assertHasNoClickAction()
+        compose.onNodeWithText("Night").assertIsNotEnabled()
+        compose.onNodeWithText("Buy").assertDoesNotExist()
+    }
+
     @Test fun unavailableMermaidRendererCanBeReopenedAndRetiresWithItsSession() {
         var open: (String) -> Unit = { error("not composed") }
         val live = mutableStateOf(true)

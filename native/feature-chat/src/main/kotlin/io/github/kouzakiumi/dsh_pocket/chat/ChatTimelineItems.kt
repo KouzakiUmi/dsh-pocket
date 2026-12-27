@@ -92,6 +92,9 @@ internal fun ChatTimelineItem(
     footnote: ChatTurnFootnote? = null,
     hideReasoning: Boolean = false,
     groupedEdit: Boolean = false,
+    pluginCard: ChatPluginToolCard? = null,
+    brokenCard: Boolean = false,
+    cardOutside: Boolean = false,
     replyMenu: ChatReplyMenu? = null,
 ) {
     Column(
@@ -138,6 +141,9 @@ internal fun ChatTimelineItem(
             is ToolChatItem -> ToolMessage(
                 item = item,
                 groupedEdit = groupedEdit,
+                pluginCard = pluginCard,
+                brokenCard = brokenCard,
+                cardOutside = cardOutside,
                 timeline = timeline,
                 itemKey = itemKey,
                 labels = labels,
@@ -432,6 +438,9 @@ private fun ProcessCard(
 private fun ToolMessage(
     item: ToolChatItem,
     groupedEdit: Boolean,
+    pluginCard: ChatPluginToolCard?,
+    brokenCard: Boolean,
+    cardOutside: Boolean,
     timeline: ChatTimelineState,
     itemKey: String,
     labels: ChatTimelineLabels,
@@ -451,7 +460,10 @@ private fun ToolMessage(
         else ChatToolSummary(plan.title, plan.summary.takeIf { it.isNotBlank() })
     }
     val changes = remember(item.callId, item.name, item.arguments, item.status, item.meta) { chatFileChanges(item) }
-    var expanded by rememberSaveable(key = itemKey) { mutableStateOf(false) }
+    var manual by rememberSaveable(key = itemKey) { mutableStateOf<Boolean?>(null) }
+    val inlineCard = pluginCard?.takeUnless { cardOutside }
+    val expanded = manual ?: (inlineCard != null)
+    var showDetails by rememberSaveable(itemKey) { mutableStateOf(false) }
     val media = remember(item, workspaceCwd) { chatMediaResult(item, workspaceCwd) }
     val render = LocalMediaCard.current
     if (media != null && render != null) {
@@ -487,6 +499,7 @@ private fun ToolMessage(
         output.blocked && language != null -> language.chatToolNeedsApproval
         replies.isNotEmpty() -> null
         media != null && language != null -> media.description(language)
+        pluginCard?.title != null && (!expanded || cardOutside) -> pluginCard.title
         else -> summary.detail?.takeUnless { it == "{}" }
     }
     Surface(modifier = Modifier.fillMaxWidth(), color = androidx.compose.ui.graphics.Color.Transparent,
@@ -497,7 +510,7 @@ private fun ToolMessage(
                     .clickable {
                         if (child != null && children?.open?.invoke(child) == true) return@clickable
                         if (!expanded) timeline.holdExpansion()
-                        expanded = !expanded
+                        manual = !expanded
                         onTool?.invoke(item)
                     }
                     .semantics { stateDescription = when {
@@ -543,7 +556,21 @@ private fun ToolMessage(
             if (!groupedEdit && changes.isNotEmpty()) {
                 FileChangeCard(itemKey = itemKey, changes = changes, labels = labels, onFileChange = onFileChange)
             }
-            if (expanded) {
+            if (expanded && inlineCard != null) {
+                inlineCard.content()
+                TextButton(
+                    onClick = { if (!showDetails) timeline.holdExpansion(); showDetails = !showDetails },
+                    modifier = Modifier.testTag("$TIMELINE_ITEM_TAG-$itemKey-tool-details")
+                        .semantics { stateDescription = if (showDetails) labels.collapse else labels.expand },
+                ) {
+                    Text(language?.commonDetails ?: labels.tool)
+                    Icon(DshIcons.ChevronRight, null, Modifier.size(16.dp).rotate(if (showDetails) 90f else 0f))
+                }
+            }
+            if (expanded && (inlineCard == null || showDetails)) {
+                if (brokenCard && language != null) {
+                    Text(language.plugViewInvalid, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
                 val arguments = plan?.arguments?.takeIf(String::isNotBlank) ?: item.arguments
                 if (arguments.isNotBlank()) {
                     BoundedMessage(arguments, labels) {

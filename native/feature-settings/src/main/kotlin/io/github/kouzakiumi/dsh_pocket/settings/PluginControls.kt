@@ -84,13 +84,14 @@ internal fun JsonElement?.controlAction(data: JsonElement): PluginControlAction?
 internal typealias ControlNode = VisualControl
 internal fun inputDate(raw: String?) = visualInputDate(raw)
 
-internal fun pluginTree(view: JsonObject, s: L10n): ControlNode {
+internal fun pluginTree(view: JsonObject, s: L10n, toolCard: Boolean = false): ControlNode {
     val v2 = view["v"].presetNumber() == 2L
     val bindings = mutableSetOf<String>()
-    var budget = 120
+    var budget = if (toolCard) 40 else 120
+    val maxDepth = if (toolCard) 6 else 8
     var inputs = 0
     fun node(raw: JsonObject, path: String, depth: Int, form: Boolean, section: Boolean = false): ControlNode {
-        check(depth <= 8 && --budget >= 0)
+        check(depth <= maxDepth && --budget >= 0)
         val type = if (section) "#section" else raw.field("type").orEmpty()
         val item = ControlNode(path, type, raw)
         fun invalid(why: String) = item.copy(error = why)
@@ -127,6 +128,7 @@ internal fun pluginTree(view: JsonObject, s: L10n): ControlNode {
             type in controlContainers || type in setOf("stack", "row", "#section") -> raw.rows("children").take(32)
             else -> emptyList()
         }
+        if (toolCard) check(children.size <= 16)
         return item.copy(children = children.mapIndexed { index, child ->
             node(child, "$path.$index", if (sections) depth else depth + 1, form || type == "form", sections)
         })
