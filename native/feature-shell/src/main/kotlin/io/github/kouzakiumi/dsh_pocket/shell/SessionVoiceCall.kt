@@ -41,8 +41,11 @@ internal fun SessionVoiceCall(
     VoiceCallDialog(strings, voice, chat?.session?.state?.value?.title.orEmpty().ifBlank { strings.commonNewChat },
         session = {
             withContext(Dispatchers.Main.immediate) {
-                if (!current()) null else model.selection?.session ?: model.newChat?.let {
-                    model.prepareVoice(it, images, strings)?.session
+                val selected = model.selection
+                when {
+                    !current() -> null
+                    selected != null -> model.prepareExistingVoice(selected, strings)
+                    else -> model.newChat?.let { model.prepareVoice(it, images, strings)?.session }
                 }
             }
         }, reducedMotion = reducedMotion, requests = {

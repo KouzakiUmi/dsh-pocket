@@ -11,6 +11,33 @@ class PresetSettingsLogicTest {
     private val strings = L10n.forTag("en")
     private fun fixture(id: String) = File(System.getProperty("preset.fixtures"), "preset_$id.yaml").readText()
 
+    @Test fun pendingPresetMayOnlySwitchTheSameBlankSessionAndNeverPrompts(): Unit = runBlocking {
+        var blank = false
+        var selected = "standard"
+        val carrier = PresetTestCarrier { endpoint, args ->
+            when (endpoint) {
+                "settings/describe" -> Json.parseToJsonElement("""{"namespaces":[]}""")
+                "agentPresets/list" -> Json.parseToJsonElement("""{"presets":[{"id":"minimal"},{"id":"broken","broken":"x"}]}""")
+                "session/projections" -> Json.parseToJsonElement(
+                    """{"values":{"sessionListMetadata":{"blank":$blank},"agentPreset":"$selected"}}""")
+                "agentPresets/select" -> {
+                    assertEquals(Json.parseToJsonElement("""{"agentId":"draft","agentPreset":"minimal"}"""), args)
+                    selected = "minimal"
+                    JsonNull
+                }
+                else -> error(endpoint)
+            }
+        }
+        suspend fun apply(id: String) = restoreNewChatPreset(carrier, "draft", id) { true }
+        assertTrue(runCatching { apply("minimal") }.isFailure)
+        blank = true
+        for (bad in listOf("missing", "broken", "dsh-go-companion")) assertTrue(runCatching { apply(bad) }.isFailure)
+        apply("minimal")
+        apply("minimal")
+        assertEquals(1, carrier.calls.count { it == "agentPresets/select" })
+        assertFalse("session/prompt" in carrier.calls)
+    }
+
     @Test fun shippedDocumentsPreservePredicatesPersonaAndUntouchedRows() {
         for (id in listOf("standard", "minimal", "ptc", "cordis")) {
             val yaml = fixture(id)

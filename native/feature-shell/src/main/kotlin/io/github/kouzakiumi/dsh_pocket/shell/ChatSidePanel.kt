@@ -244,7 +244,7 @@ internal fun ConversationQuickPanel(
                             })
                             if (pick && registration != null && !readOnly) ChatModelSheet(registration, s,
                                 onDismiss = { pick = false }, onSelected = {
-                                    if (mounted() && chat.owns(registration)) chat.chosenModel = it
+                                    if (mounted() && chat.owns(registration)) model.confirmedModel(chat, it, s)
                                     pick = false
                                 })
                             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
@@ -295,7 +295,8 @@ internal fun ConversationQuickPanel(
                                                 HeaderSchedule(carrier, chat.id, frame.scheduleRevision,
                                                     frame.phase == NativeChatFrame.Phase.READY,
                                                     s, ::mounted, queue = { id, text, zone ->
-                                                        check(mounted() && id == chat.id && chat.owns(registration))
+                                                        check(mounted() && id == chat.id && chat.owns(registration) &&
+                                                            !model.hasPendingSetup(chat))
                                                         registration.commands.prompt(text, timeZone = zone)
                                                     }, manage = manageSchedule, overviewUnder = under)
                                             }

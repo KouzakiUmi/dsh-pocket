@@ -2,6 +2,10 @@ package io.github.kouzakiumi.dsh_pocket.settings
 
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionDirectory
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /** New-chat picks are session-scoped. Never change the host's defaults from the empty state. */
 class NewChatChoice internal constructor(
@@ -11,6 +15,34 @@ class NewChatChoice internal constructor(
 )
 
 private val hidden = setOf("dsh-go-companion", "dsh-go-companion-full", "dsh-go-diagnostics")
+
+internal suspend fun PresetHost.selectSessionPreset(id: String, preset: String) {
+    val selected = request("agentPresets/select", buildJsonObject {
+        put("agentId", id)
+        put("agentPreset", preset)
+    })
+    if (selected?.presetString() != preset) {
+        if (selected != null && selected != JsonNull || !allows("session/projections")) presetFail(PresetIssue.Unconfirmed)
+        verify()
+        if (SessionDirectory.from(carrier).projections(id)?.agentPreset != preset) presetFail(PresetIssue.Unconfirmed)
+    }
+    verify()
+}
+
+/** Only a still-available choice on the same blank session may precede the kept prompt. */
+suspend fun restoreNewChatPreset(carrier: DshCarrier, sessionId: String, preset: String, current: () -> Boolean) {
+    val host = PresetHost(carrier, current)
+    host.verify()
+    check(preset !in hidden && host.allows("session/projections"))
+    val catalog = PresetSettingsApi(host, null).read()
+    check(catalog.entries.any { it.id == preset && it.broken == null })
+    val state = checkNotNull(SessionDirectory.from(carrier).projections(sessionId))
+    host.verify()
+    if (state.agentPreset != preset) {
+        check(state.blank != false)
+        host.selectSessionPreset(sessionId, preset)
+    }
+}
 
 suspend fun newChatPresets(carrier: DshCarrier, s: L10n, current: () -> Boolean): List<NewChatChoice> {
     val entries = PresetSettingsApi(PresetHost(carrier, current), null).read().entries.filterNot { it.id in hidden }
@@ -31,6 +63,7 @@ suspend fun newChatPermissions(carrier: DshCarrier, s: L10n, current: () -> Bool
 /** The confirmation was for the exact option shown. Re-read after creation, including custom descriptions. */
 suspend fun applyNewChatPermission(
     carrier: DshCarrier, sessionId: String, choice: NewChatChoice, current: () -> Boolean,
+    reconfirm: suspend () -> Boolean = { true },
 ) {
     val host = PresetHost(carrier, current)
     val api = PermissionSettingsApi(host, sessionId, null)
@@ -38,6 +71,7 @@ suspend fun applyNewChatPermission(
     val wanted = checkNotNull(choice.permission)
     check(wanted in snapshot.options)
     if (snapshot.selected != wanted.id) {
+        if (wanted.requiresHold) check(reconfirm())
         val after = api.apply(snapshot, PermissionAction.Session(wanted))
         check(after.selected == wanted.id)
     }

@@ -16,6 +16,15 @@ class ChatViewStateTest {
     private fun view(saved: WorkspacePrefs = WorkspacePrefs(), sessionId: String? = "main") =
         ChatViewState(saved, sessionId, { writes.add(it) }, { old, next -> selections.add(old to next) })
 
+    @Test fun blankRecoveryNeedsTheSameFirstPromptAndNeverResurrectsAChildOrArchive() {
+        val fresh = main.copy(blank = true)
+        assertNull(view().takeRestore(listOf(fresh), live) { it == "other" })
+        assertEquals("main", view().takeRestore(listOf(fresh), live) { it == "main" })
+        assertNull(view().takeRestore(listOf(fresh), live.copy(archivedIds = setOf("main"))) { true })
+        assertNull(view().takeRestore(listOf(fresh.copy(origin = "subagent")), live) { true })
+        assertNull(view().takeRestore(listOf(fresh, fresh), live) { true })
+    }
+
     @Test fun detailChoicesFollowChatSelectionOnlyInsideThisLogin() {
         val view = view()
         view.overviewPlugins = true
