@@ -373,6 +373,7 @@ class HiveSeatScreenTest {
         node("hive-recipient-clear").assertTextContains("Idle", substring = true)
         node(HiveRoomTags.ComposerInput).performTextInput("for one")
         node(HiveRoomTags.ComposerSend).performClick()
+        node("hive-recipient-clear").assertTextContains("Idle", substring = true).performClick()
         node("hive-recipient-clear").assertDoesNotExist()
         node("hive-members-key").performClick()
         click("hive-side-seat-d")
