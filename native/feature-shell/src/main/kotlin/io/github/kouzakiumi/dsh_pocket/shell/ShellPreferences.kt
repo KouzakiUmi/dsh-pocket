@@ -1,5 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import io.github.kouzakiumi.dsh_pocket.core.design.TileStyle
+
 import android.content.Intent
 import io.github.kouzakiumi.dsh_pocket.chat.ChatPreferences
 import io.github.kouzakiumi.dsh_pocket.chat.ChatMotion
@@ -81,6 +83,7 @@ internal data class ShellOptions(
     val webHome: Boolean = false,
     val webPhoneLayout: Boolean = true,
     val feedback: FeedbackPreferences = FeedbackPreferences(),
+    val tiles: TileStyle = TileStyle.duotone,
 )
 
 internal data class ShellConfiguration(
@@ -139,8 +142,11 @@ internal class ShellPreferences(private val store: PrefsStore, private val devic
             feedback = FeedbackPreferences(flag(SwitchKey.Haptics), flag(SwitchKey.StreamHaptics), flag(SwitchKey.Sounds)),
             webHome = optional { store.string(INTERFACE) } == "web",
             webPhoneLayout = optional { store.boolean(WEB_PHONE) } ?: true,
+            tiles = TileStyle.from(optional { store.string("tile_style") }),
         )
     }
+
+    fun tileStyle(style: TileStyle): Boolean = store.putString("tile_style", style.name)
 
     fun set(key: SwitchKey, value: Boolean?): Boolean {
         if (value == null) {
