@@ -143,6 +143,7 @@ fun PluginSettings(
     var market by remember { mutableStateOf(false) }
     var change by remember { mutableStateOf<PluginChange?>(null) }
     var island by remember { mutableStateOf<String?>(null) }
+    var seam by remember { mutableStateOf<PluginSeam?>(null) }
     var webPlace by remember { mutableStateOf<PluginWebPlace?>(null) }
     val state by controller.state.collectAsState()
 
@@ -162,6 +163,7 @@ fun PluginSettings(
     }
     val views = PluginWebHost.views
     val page = island
+    val selected = seam
     val place = webPlace
     change?.let { selection ->
         PluginChangeDialog(selection, strings, local, blocked, gateway, controller::load) {
@@ -174,6 +176,11 @@ fun PluginSettings(
             onClose = { webPlace = null }, sidebar = place == PluginWebPlace.Sidebar, place = place)
     } else if (web != null && views != null && page != null) {
         PluginWeb(web, views, page, local, strings, current) { island = null; controller.load() }
+    } else if (web != null && views != null && selected != null && !safeMode) {
+        val available = state.bundles.any { it.name == selected.spec.pkg && it.canOpenInPane() }
+        PluginSeamPage(selected, preferenceHost, available, web, views, local, strings, current,
+            onBack = { seam = null },
+            onWeb = { if (it == PluginWebPlace.Plugins) island = selected.spec.pkg else webPlace = it })
     } else if (market || linked != null) {
         PluginMarket(strings, state, onBack = { if (linked == null) market = false else onBack() },
             reload = controller::load, linked = linked) { change = it }
@@ -185,7 +192,7 @@ fun PluginSettings(
             onChange = if (blocked == null) { next -> change = next } else null,
             onWeb = if (web != null && views != null && !safeMode) { name -> island = name } else null,
             pluginDetails = if (web != null && !safeMode) { bundle ->
-                PluginDetailExtensions(carrier, bundle, strings, local, preferenceHost, web, current) {
+                PluginDetailExtensions(carrier, bundle, strings, local, preferenceHost, web, current, { seam = it }) {
                     if (it == PluginWebPlace.Plugins) island = bundle.name else webPlace = it
                 }
             } else null,

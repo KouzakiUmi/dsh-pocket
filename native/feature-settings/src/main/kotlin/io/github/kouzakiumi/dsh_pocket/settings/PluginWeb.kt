@@ -417,6 +417,7 @@ class PluginWebHost(
                     target != null && !opened -> webSessionTarget(target, cordis)
                     sidebar && !opened -> "window.__dshAppOpen && window.__dshAppOpen({sidebar:true});"
                     place == PluginWebPlace.Settings && !opened -> "window.__dshAppOpen({settings:'general'});"
+                    place == PluginWebPlace.SettingsPlugins && !opened -> "window.__dshAppOpen({settings:'plugins'});"
                     place == PluginWebPlace.NewChat && !opened -> "window.__dshAppOpen({newSession:true});"
                     else -> ""
                 }

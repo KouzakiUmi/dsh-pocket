@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.*
@@ -168,6 +169,31 @@ class PluginExtensionsTest {
         assertEquals(listOf(PluginWebPlace.Messages), slots.pluginWebPlaces("other"))
         assertTrue(PluginWebPlace.Messages.scoped)
         assertFalse(PluginWebPlace.Sidebar.scoped)
+        assertEquals(listOf(PluginWebPlace.Composer, PluginWebPlace.Files), slots.pluginWebPlaces("tools", true))
+    }
+
+    @Test fun isolatedDetailPagesRequireExactOccupiedCellsAndPreserveTheirRegisteredWebDestination() {
+        val bundle = PluginBundle("tools", enabled = true, installed = true)
+        val strings = L10n.forTag("en")
+        val slots = json("""{
+            "settings.plugins.tab":[{"package":"tools","cell":"setup","label":{"en":"Controls"}}],
+            "sidebar.footer.action":[{"package":"tools","cell":"one"},{"package":"tools","cell":"two","official":true}],
+            "plugins.detail.section":[{"package":"tools","cell":"detail"},{"package":"tools","cell":"old","inferred":true}]
+        }""")
+        val pages = slots.detailPages(bundle, PluginSeats(), strings)
+        assertEquals(listOf("one", "setup", "detail"), pages.map { it.spec.cell })
+        assertEquals("Controls", pages[1].title)
+        assertEquals(json("""{"web":{"sidebar":true},"then":{"sidebar":true}}"""), pages[0].spec.target())
+        assertEquals(json("""{"web":{"settings":"plugins"},"then":{"settingsPlugin":"setup"}}"""), pages[1].spec.target())
+        assertEquals("#dsh-go-island=settings.plugins.tab,settings.onboarding", pages[1].spec.fragment)
+        assertEquals(json("""{"web":{"panel":"plugins"},"then":{"plugin":"tools"}}"""), pages[2].spec.target())
+        assertTrue(slots.pluginWebPlaces("tools").isEmpty())
+        assertTrue(slots.detailPages(bundle.copy(enabled = false), PluginSeats(), strings).isEmpty())
+        val seats = PluginSeats(mapOf(SIDEBAR_FOOTER to mapOf("tools" to "hidden"), SETTINGS_TAB to mapOf("tools" to "web")))
+        val remaining = slots.detailPages(bundle, seats, strings)
+        assertEquals(2, remaining.size)
+        assertTrue(remaining.first().webOnly)
+        assertEquals(PluginWebPlace.SettingsPlugins, remaining.first().place)
     }
 
     @Test fun declarationsRequireEnabledBundlesAndSurfaceSpecificConsent() {

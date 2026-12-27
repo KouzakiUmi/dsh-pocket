@@ -31,7 +31,7 @@ internal fun updatePluginSurface(raw: String?, host: String, pkg: String, surfac
 
 internal enum class PluginWebPlace(val scoped: Boolean = false) {
     Composer(true), Header(true), Messages(true), Overlay, Sidebar, RightBar(true), Files(true), Settings, Plugins,
-    NewChat, Elsewhere;
+    NewChat, Elsewhere, SettingsPlugins;
 
     fun title(s: L10n) = when (this) {
         Composer -> s.plugslotsPlaceBesideComposer
@@ -45,16 +45,18 @@ internal enum class PluginWebPlace(val scoped: Boolean = false) {
         Plugins -> s.plugslotsPlacePlugins
         NewChat -> s.plugslotsPlaceNewChat
         Elsewhere -> s.plugslotsPlaceElsewhere
+        SettingsPlugins -> s.seamsSettingsPage
     }
 }
 
-private val detailSlots = setOf("plugins.detail.section", "plugins.bundle.config", "plugins.row.config")
+internal val configSlots = listOf("plugins.bundle.config", "plugins.row.config")
 
-internal fun JsonObject.pluginWebPlaces(pkg: String): List<PluginWebPlace> {
+internal fun JsonObject.pluginWebPlaces(pkg: String, overlaySeated: Boolean = false): List<PluginWebPlace> {
     val seated = setOf("main", "sidebar.panellist", "sidebar.right.pane.tab", "sidebar.right.pane.tab.title",
-        "tool.view.cordis", "dsh-go.panel", "conversation.view") + chatSlots + detailSlots
+        "tool.view.cordis", "dsh-go.panel", "conversation.view") + chatSlots + isolatedPluginPages + configSlots
     return keys.filter { slot ->
-        slot !in seated && rows(slot).any { it.field("package") == pkg && !it.flag("official") }
+        slot !in seated && !(overlaySeated && slot == OVERLAY) &&
+            rows(slot).any { it.field("package") == pkg && !it.flag("official") }
     }.map { slot ->
         when {
             slot.startsWith("conversation.input.") || slot.startsWith("conversation.composer") -> PluginWebPlace.Composer
@@ -76,7 +78,7 @@ internal fun JsonObject.pluginWebPlaces(pkg: String): List<PluginWebPlace> {
 @Composable
 internal fun PluginDetailExtensions(
     carrier: DshCarrier, bundle: PluginBundle, strings: L10n, local: Boolean, preferenceHost: String?,
-    web: PluginWebHost, current: () -> Boolean, open: (PluginWebPlace) -> Unit,
+    web: PluginWebHost, current: () -> Boolean, page: (PluginSeam) -> Unit, open: (PluginWebPlace) -> Unit,
 ) {
     val scope = paneScope(carrier, "", strings.locale.tag, local, preferenceHost)
     val context = LocalContext.current
@@ -173,33 +175,12 @@ internal fun PluginDetailExtensions(
                 val slots = all.webSlots
                 if (views != null && slots != null) {
                     val seats = LocalHostUiConfig.current.pluginSeats(owner)
-                    val places = slots.pluginWebPlaces(pkg)
+                    val enabled = PluginSeamControls(all, bundle, runtime, prefs, seats, page)
+                    val places = slots.pluginWebPlaces(pkg, overlaySeated = enabled)
                     if (places.isNotEmpty()) DshSettingsSection(title = strings.plugslotsWebPlacesTitle) {
                         places.forEach { place ->
                             DshSettingsRow(place.title(strings), value = strings.commonWeb,
                                 onClick = { if (host.live()) open(place) })
-                        }
-                    }
-                    val entries = detailSlots.filterNot { seats[it, pkg] == "hidden" }.flatMap { slot ->
-                        slots.rows(slot).filter { it.field("package") == pkg && !it.flag("official") && !it.flag("masked") }
-                            .map { PluginIsland(slot, pkg, it.field("cell").orEmpty(), null) }
-                    }.distinct()
-                    for (entry in entries) key(entry, seats[entry.slot, pkg]) {
-                        if (!seats.embed(entry.slot, pkg)) {
-                            val label = if (entry.slot == "plugins.row.config") entry.cell.substringAfter('#') else strings.commonSettings
-                            DshSettingsRow(label, value = strings.commonWeb,
-                                onClick = { if (host.live()) open(PluginWebPlace.Plugins) })
-                        } else if (entry.slot == "plugins.detail.section") {
-                            Box(Modifier.fillMaxWidth().height(320.dp).padding(horizontal = 16.dp)) {
-                                PluginWebFrame(web, views, null, null, local, strings, host::live, island = entry)
-                            }
-                        } else {
-                            var expanded by remember { mutableStateOf(false) }
-                            val label = if (entry.slot == "plugins.row.config") entry.cell.substringAfter('#') else strings.commonSettings
-                            DshSettingsRow(label, onClick = { expanded = !expanded })
-                            if (expanded) Box(Modifier.fillMaxWidth().height(360.dp).padding(horizontal = 16.dp)) {
-                                PluginWebFrame(web, views, null, null, local, strings, host::live, island = entry)
-                            }
                         }
                     }
                 }
