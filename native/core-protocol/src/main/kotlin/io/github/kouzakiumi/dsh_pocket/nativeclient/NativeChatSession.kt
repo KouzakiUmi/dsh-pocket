@@ -8,6 +8,20 @@ import java.io.Closeable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+/** Refresh on the same host events as Flutter's modelCatalogProvider. */
+private fun HostEvent?.changesModelCatalog(): Boolean = when (this) {
+    is HostReadyEvent -> true
+    is UnknownHostEvent -> when (event) {
+        "credentials/reference-updated", "llm/adapters-updated" -> true
+        "settings/document-updated" -> when (jArr(jsonObject(raw), "args")?.opt(0)) {
+            "llm-pi-ai", "agent-default-model" -> true
+            else -> false
+        }
+        else -> false
+    }
+    else -> false
+}
+
 /** Presentation only. These records cannot be used to answer another session's request. */
 enum class DrawerAttention { Approval, Plan, Question }
 internal class DrawerRequest(val id: String, val kind: DrawerAttention, val visibleAt: Long)
@@ -155,6 +169,8 @@ class NativeChatSession private constructor(
     val state = frames.asStateFlow()
     private val work = MutableStateFlow(HostWork())
     val hostWork = work.asStateFlow()
+    private val modelChanges = MutableStateFlow(0L)
+    val modelCatalogRevision = modelChanges.asStateFlow()
     private val owner = SessionOwner.interactive(
         eligible = eligible,
         onPublish = {},
@@ -169,7 +185,12 @@ class NativeChatSession private constructor(
     init {
         require(binding > 0) { "binding must be positive" }
         require(eligible(session)) { "Session is not eligible for a native owner" }
-        owner.onHostWork = { edge -> if (!closed && !background) work.value = work.value.accept(edge) }
+        owner.onHostWork = { edge ->
+            if (!closed && !background) {
+                if (edge.changesModelCatalog()) modelChanges.value++
+                work.value = work.value.accept(edge)
+            }
+        }
         owner.onFrame = { frame -> if (!closed && !background) frames.value = frame }
         owner.onInterrupted = {
             if (!closed && !background) unavailable(NativeChatFrame.Phase.RECONNECTING)

@@ -20,6 +20,29 @@ import org.junit.Test
 import java.util.concurrent.TimeUnit
 
 class NativeChatSessionTest {
+    @Test(timeout = 15_000) fun modelCatalogRefreshesOnlyForHostReadyAndRouteChanges(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            val peer = SessionPeer(server)
+            NativeChatSession("s", server.url("/").toString(), "test=fixture") { true }.use { chat ->
+                peer.ready()
+                peer.follow("s")
+                val host = peer.receivedFrames.first().getString("streamId")
+                fun emit(name: String, arg: String) = peer.item(host, JSONObject()
+                    .put("type", "emit").put("event", name).put("args", JSONArray().put(arg)))
+                emit("settings/document-updated", "appearance")
+                emit("credentials/reference-updated", "key")
+                emit("settings/document-updated", "llm-pi-ai")
+                emit("llm/adapters-updated", "adapter")
+                emit("settings/document-updated", "agent-default-model")
+                // A later host event is the barrier, even if extra revisions were published.
+                peer.item(host, JSONObject().put("type", "emit").put("event", "api-session/status")
+                    .put("args", JSONArray().put("other").put(true)))
+                awaitCondition { chat.hostWork.value.hasWork(emptyList(), "s") }
+                assertEquals(5L, chat.modelCatalogRevision.value)
+            }
+        }
+    }
+
     @Test fun drawerAttentionBelongsToOneLoginAndFoldsSettledChildrenIntoTheirParent() {
         fun ask(id: String, plan: Boolean = false) = UserQuestionRequestedEvent(UserQuestionRequest(
             id, "child", listOf(UserQuestion("q", "hidden",
