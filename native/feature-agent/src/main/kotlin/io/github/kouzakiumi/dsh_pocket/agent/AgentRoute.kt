@@ -18,6 +18,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSocketChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
+import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeProgressTodo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -106,6 +107,7 @@ fun AgentRoute(
     onInitialSessionHandled: () -> Unit = {},
     drafts: AgentDrafts? = null,
     palette: AgentPalette? = null,
+    checklist: (@Composable (List<NativeProgressTodo>, Boolean) -> Unit)? = null,
 ) {
     val model: AgentRouteModel = viewModel { AgentRouteModel() }
     // bind compares carrier identity. Equal-valued replacements still own different sockets.
@@ -132,7 +134,7 @@ fun AgentRoute(
         val images = remember(chat?.activity?.attachment) { chat?.let(model::images) }
         val hidden by rememberUpdatedState(disabled)
         AgentScreen(state.copy(backends = visible), strings,
-            controller.actions(images, { it !in hidden }, onBack).copy(palette = palette), drafts = drafts)
+            controller.actions(images, { it !in hidden }, onBack).copy(palette = palette, checklist = checklist), drafts = drafts)
     }
 }
 
@@ -148,6 +150,7 @@ internal fun AgentController.actions(
     onRefresh = this::refresh,
     onNew = this::startNew,
     onInit = this::initialize,
+    onGoal = this::goal,
     onHistory = this::openHistory,
     onCloseHistory = this::closeHistory,
     onResume = this::resume,

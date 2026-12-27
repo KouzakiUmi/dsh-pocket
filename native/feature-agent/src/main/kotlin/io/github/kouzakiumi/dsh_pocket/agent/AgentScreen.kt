@@ -87,6 +87,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentQuestionAnswer
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PromptImage
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
+import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeProgressTodo
 
 /** Switches of the open session's model, effort and permission mode. */
 @Immutable
@@ -125,6 +126,8 @@ data class AgentScreenActions(
     val ownsRequest: (AgentWorkId) -> Boolean = { true },
     val palette: AgentPalette? = null,
     val onInit: (AgentChat) -> Unit = {},
+    val onGoal: ((AgentChat, AgentGoalAction, String?) -> Unit)? = null,
+    val checklist: (@Composable (List<NativeProgressTodo>, Boolean) -> Unit)? = null,
 )
 
 object AgentTags {
@@ -467,6 +470,13 @@ private fun ChatPage(
     }
 
     val log = chat.timeline
+    var goalEditor by remember(chat.activity.visit, log.goal?.ticket) { mutableStateOf(false) }
+    if (goalEditor && chat.capabilities.goals) AgentGoalEditor(log.goal, strings, dismiss = { goalEditor = false }) {
+        if (goalEditor) {
+            goalEditor = false
+            actions.onGoal?.invoke(chat, AgentGoalAction.Set, it)
+        }
+    }
     val pending = log.permissions.size + log.questions.size
     val welcome = log.items.isEmpty() && !log.running && pending == 0 && log.queue.isEmpty() &&
         !chat.awaitingHistory && chat.connection != AgentConnection.Ended
@@ -550,6 +560,8 @@ private fun ChatPage(
             }
         }
         val available = (config.screenHeightDp.dp - keyboard).coerceAtLeast(0.dp)
+        if (!typingLandscape && log.todos.isNotEmpty()) actions.checklist?.invoke(log.todos, log.running)
+        if (!typingLandscape && log.goal != null) AgentGoalStrip(chat, log.goal, strings, actions) { goalEditor = true }
         Requests(chat, strings, actions, minOf(320.dp, available * 0.45f))
         if (attachFailed) {
             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -601,6 +613,7 @@ private fun ChatPage(
                         "context", "usage", "cost" -> actions.activity.open(chat, AgentPanel.Usage)
                         "agents" -> actions.activity.open(chat, AgentPanel.Lanes)
                         "compact" -> actions.activity.askCompact(chat)
+                        "goal" -> goalEditor = true
                         "init" -> actions.onInit(chat)
                         "status" -> details = true
                         "resume" -> actions.onHistory(chat.backendId)

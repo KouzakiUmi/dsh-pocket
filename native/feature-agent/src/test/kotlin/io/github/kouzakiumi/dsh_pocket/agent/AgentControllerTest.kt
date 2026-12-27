@@ -83,6 +83,35 @@ class AgentControllerTest {
         controller.startNew(backend)
     }
 
+    @Test fun liveGoalsRespectCapabilitiesAndIgnoreOldControlsAndNestedEvents() {
+        val goal = """{"type":"goal.change","goal":{"objective":"port","phase":"active","budget":{"tokensUsed":4,"tokenBudget":80}}}"""
+        open()
+        pushes.tryEmit(events(goal))
+        controller.goal(chat, AgentGoalAction.Pause, null)
+        assertEquals(0, ops("goal"))
+        replies["open"] = { attachment().replace("\"capabilities\":{}", "\"capabilities\":{\"goals\":true}") }
+        controller.startNew("claude")
+        controller.goal(chat, AgentGoalAction.Set, "  port  ")
+        assertEquals("port", sent.last().second["objective"]!!.jsonPrimitive.content)
+        assertNull(chat.timeline.goal)
+        pushes.tryEmit(events(goal, """{"type":"todo.write","items":[{"content":"work","status":"in_progress"}]}"""))
+        val shown = chat
+        assertEquals(80L, chat.timeline.goal?.budget)
+        assertEquals("work", chat.timeline.todos.single().content)
+        pushes.tryEmit(events("""{"type":"goal.change","operation":"clear","parentCallId":"c"}"""))
+        assertEquals("port", chat.timeline.goal?.objective)
+        controller.goal(shown, AgentGoalAction.Pause, null)
+        assertEquals("pause", sent.last().second["action"]!!.jsonPrimitive.content)
+        pushes.tryEmit(events(goal.replace("active", "blocked")))
+        controller.goal(shown, AgentGoalAction.Clear, null)
+        assertEquals(2, ops("goal"))
+        controller.goal(chat, AgentGoalAction.Resume, null)
+        assertEquals("resume", sent.last().second["action"]!!.jsonPrimitive.content)
+        pushes.tryEmit(events("""{"type":"session.reset"}"""))
+        assertTrue(chat.timeline.todos.isEmpty())
+        assertNull(chat.timeline.goal)
+    }
+
     @Test fun loginIsACapabilityBoundActionAndDoesNotSubmitAPrompt() {
         replies["open"] = { attachment().replace("\"capabilities\":{}", "\"capabilities\":{\"auth\":{\"login\":true}}") }
         controller.startNew("claude")

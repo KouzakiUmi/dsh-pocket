@@ -498,6 +498,28 @@ class AgentController(
         }
     }
 
+    internal fun goal(shown: AgentChat, action: AgentGoalAction, objective: String?) {
+        val goal = shown.timeline.goal
+        fun ownsGoal(now: AgentChat) = now.capabilities.goals && now.timeline.goal?.ticket === goal?.ticket
+        if (!activity.canRunCommand(shown) || mutable.value.chat?.let(::ownsGoal) != true) return
+        val resume = goal?.phase in listOf("paused", "blocked")
+        if (action == AgentGoalAction.Set && objective.isNullOrBlank() ||
+            action != AgentGoalAction.Set && goal == null ||
+            action == AgentGoalAction.Pause && (resume || goal?.phase == "complete") ||
+            action == AgentGoalAction.Resume && !resume
+        ) return
+        configure(null) { key, _ ->
+            if (mutable.value.chat?.let(::ownsGoal) == true) when (action) {
+                AgentGoalAction.Set -> operations.setGoal(key, objective.orEmpty().trim())
+                AgentGoalAction.Pause -> operations.pauseGoal(key)
+                AgentGoalAction.Resume -> operations.resumeGoal(key)
+                AgentGoalAction.Clear -> operations.clearGoal(key)
+            }
+            // As with background tasks, only the stream changes the visible goal.
+            unchanged to null
+        }
+    }
+
     fun controlActions() = AgentControlActions(::refreshCapabilities, ::setModel, ::setEffort, ::setMode)
 
     /** Reads what the session is set to now. */

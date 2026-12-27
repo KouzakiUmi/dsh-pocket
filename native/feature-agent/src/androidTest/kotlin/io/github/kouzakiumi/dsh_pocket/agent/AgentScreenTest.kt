@@ -20,6 +20,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentSuggestExplainPrompt
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentGoalPause
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAllowOnce
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSubmit
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentAuthSubmit
@@ -62,6 +63,7 @@ class AgentScreenTest {
                         ),
                         onNew = { events += "new:$it" },
                         onHistory = { events += "history:$it" },
+                        onGoal = { _, action, objective -> events += "goal:$action:$objective" },
                         onSend = { text, _ -> events += "send:$text" },
                         onSendAttachments = { _, _, _, _, _ -> events += "files" },
                         onRespond = { id, decision, _ -> events += "respond:$id:${decision.wire}" },
@@ -76,6 +78,17 @@ class AgentScreenTest {
     private fun recorded() = compose.runOnIdle { events.toList() }
     private fun chat(timeline: AgentTimelineSnapshot = AgentTimelineSnapshot()) =
         AgentChat("claude", id = 1, key = "claude/s1", connection = AgentConnection.Connected, timeline = timeline)
+
+    @Test fun blockedGoalOpensItsReasonAndOffersContinueInsteadOfPause() {
+        val goal = AgentGoal("finish", "blocked", used = 99L, budget = 100L, blocked = "awaiting review")
+        val shown = chat(AgentTimelineSnapshot(goal = goal))
+        show(AgentUiState(chat = shown.copy(capabilities = shown.capabilities.copy(goals = true))))
+        compose.onNodeWithTag("agent-goal").performClick()
+        compose.onNodeWithText("finish").assertExists()
+        compose.onNodeWithText(strings.agentGoalPause).assertDoesNotExist()
+        compose.onNodeWithTag("agent-goal-pause").performScrollTo().performClick()
+        assertEquals(listOf("goal:Resume:null"), recorded())
+    }
 
     @Test fun backendsOfferWhatTheyCanDo() {
         show(
