@@ -57,6 +57,28 @@ internal fun JsonObject.addressFor(id: String, room: Boolean): BotAddress? {
     return BotAddress.from(match, room)
 }
 
+internal fun botStateRequest(locale: String, previous: JsonObject?): JsonObject = buildJsonObject {
+    put("locale", locale)
+    put("avatars", "ref")
+    previous?.intField("revision")?.let { put("since", it) }
+    previous?.textValue("modelsKey")?.let { put("models", it) }
+}
+
+/** A conditional state answer replaces all volatile fields. Absent work means no pending
+ * approvals, not permission to keep displaying the previous turn's controls. */
+internal fun botTeamSnapshot(previous: JsonObject?, answer: JsonObject): JsonObject {
+    if (!answer.flag("unchanged")) return answer
+    val saved = checkNotNull(previous)
+    val revision = checkNotNull(saved.intField("revision"))
+    check("revision" !in answer || answer.intField("revision") == revision)
+    return buildJsonObject {
+        val live = setOf("activity", "work", "memoryReviews")
+        saved.forEach { (key, value) -> if (key !in live && key != "unchanged") put(key, value) }
+        live.forEach { key -> answer[key]?.let { put(key, it) } }
+        answer.textValue("readOnly")?.let { put("readOnly", it) }
+    }
+}
+
 internal class BotClient(val carrier: DshCarrier, val current: () -> Boolean) {
     private suspend fun verify() {
         currentCoroutineContext().ensureActive()
@@ -90,9 +112,8 @@ internal class BotClient(val carrier: DshCarrier, val current: () -> Boolean) {
         putJsonArray("api") { add(1) }
     }) as JsonObject
 
-    suspend fun state(locale: String) = call("state", buildJsonObject {
-        put("locale", locale); put("avatars", "ref")
-    }) as JsonObject
+    suspend fun state(locale: String, previous: JsonObject? = null) =
+        botTeamSnapshot(previous, call("state", botStateRequest(locale, previous)) as JsonObject)
 
     suspend fun chat(address: BotAddress, cursor: JsonElement? = null): JsonObject {
         val page = call(if (address.room) "room-chat" else "chat", buildJsonObject {
