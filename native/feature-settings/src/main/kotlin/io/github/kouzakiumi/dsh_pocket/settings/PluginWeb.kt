@@ -42,6 +42,13 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.WebSocketListener
 
+/** Implemented by the existing Android SelectedFileBudget. No file capability without that host policy. */
+interface PluginFileBudget {
+    fun metadata(sizes: List<Long?>)
+    fun chunkSize(handle: String): Int
+    fun accept(handle: String, bytes: Int)
+}
+
 /** Implemented by the host's existing IslandWebViews. A preview without this binding has no web entry. */
 interface PluginWebViews {
     fun setDark(webView: WebView, dark: Boolean)
@@ -50,6 +57,7 @@ interface PluginWebViews {
     fun destroy(webView: WebView)
     fun acceptedTypes(raw: List<String>): List<String> = listOf("*/*")
     fun acceptsDocument(uri: Uri): Boolean = false
+    val pluginFileBudget: ((Int, Int, Int) -> PluginFileBudget)? get() = null
 }
 
 internal class PluginPage(val html: ByteArray, val opener: String, val island: IslandAssets? = null) {
