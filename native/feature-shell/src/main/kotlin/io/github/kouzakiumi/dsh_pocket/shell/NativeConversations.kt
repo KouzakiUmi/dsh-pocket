@@ -1669,8 +1669,14 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         else if (narrow && folder != null) add(folder)
     }
     val initialPermissions = model.initialPermissionCommands(chat)
-    val items = remember(frame.items, frame.commands, chat.commandResults, initialPermissions) {
-        commandTimeline(frame.items, frame.commands, chat.commandResults, initialPermissions)
+    LifecycleStartEffect(chat, actions) {
+        val compaction = chat.compaction
+        compaction?.foreground(actions != null && chat.owns(actions))
+        onStopOrDispose { compaction?.foreground(false) }
+    }
+    val disconnected = if (actions == null) strings.chatCommandCompactionUnconfirmed else null
+    val items = remember(frame.items, frame.commands, chat.commandResults, initialPermissions, disconnected) {
+        commandTimeline(frame.items, frame.commands, chat.commandResults, initialPermissions, disconnected)
     }
     val state = ChatScreenState(
         sessionKey = chat.key,

@@ -45,6 +45,22 @@ internal class RelayCarrier(
     private val closed = AtomicBoolean()
     internal val backup = backupPeer?.let { WorkspaceBackupTransfer(rpc, negotiated, it, ::current) }
     internal val web = RelayWebService(rpc, negotiated, ::current)
+    internal val compactionPeer = backupPeer?.takeIf { COMPACTION_CAPABILITY in negotiated }
+
+    /** The authenticated v3 connection alone owns this API. Keep its methods out of the generic
+     * endpoint allowlist, including relay calls from extensions. */
+    internal suspend fun compact(method: CompactMethod, session: String, id: String): JsonObject {
+        if (!current() || compactionPeer == null) throw DshClosedException()
+        val args = buildJsonObject {
+            put("sessionId", session)
+            put(if (method == CompactMethod.Submit) "requestId" else "operationId", id)
+        }
+        val result = rpc.request(method.wire, args, 30.seconds)
+        currentCoroutineContext().ensureActive()
+        if (!current()) throw DshClosedException()
+        enforce(result.binary == null)
+        return result.value.obj()
+    }
     private val streams = mutableMapOf<String, Stream>()
     private val links = mutableSetOf<Link>()
     private val buffered = AtomicInteger()

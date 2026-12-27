@@ -136,7 +136,7 @@ private fun commandGlyph(name: String) = when (name) {
 }
 
 internal fun SessionCommandNotice.displayResult(s: L10n): String? {
-    if (!done) return null
+    if (!done && !tracked) return null
     val result = text?.trim().orEmpty()
     if (result.isEmpty()) return if (success) s.commonCompleted else s.chatCommandFailed
     return commandResultCopy(name, result, s) ?: result
@@ -146,7 +146,7 @@ internal fun SessionCommandNotice.displayResult(s: L10n): String? {
 internal fun ChatCommandRow(notice: SessionCommandNotice, s: L10n) {
     val colors = MaterialTheme.colorScheme
     val result = remember(notice, s) { notice.displayResult(s) }
-    val failed = notice.done && !notice.success
+    val failed = notice.done && !notice.success && !notice.neutral
     Row(Modifier.fillMaxWidth().testTag("chat-command"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(Modifier.size(24.dp).background(colors.surfaceContainerHigh, RoundedCornerShape(8.dp)), Alignment.Center) {
             ChatGlyph(commandGlyph(notice.name), size = 15, color = colors.onSurfaceVariant)
@@ -160,6 +160,9 @@ internal fun ChatCommandRow(notice: SessionCommandNotice, s: L10n) {
                 Text(result, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodySmall, lineHeight = 18.sp,
                     color = if (failed) colors.error else DshThemeTokens.colors.textTertiary)
             }
+        }
+        notice.action?.let { action ->
+            TextButton(action.invoke, Modifier.testTag("chat-command-action")) { Text(action.label) }
         }
         Box(Modifier.height(24.dp), contentAlignment = Alignment.Center) {
             if (!notice.done) CircularProgressIndicator(Modifier.size(14.dp).testTag("chat-command-running"), strokeWidth = 1.8.dp)

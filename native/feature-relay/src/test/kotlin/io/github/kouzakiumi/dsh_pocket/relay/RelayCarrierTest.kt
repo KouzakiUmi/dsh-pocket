@@ -4,6 +4,11 @@
 package io.github.kouzakiumi.dsh_pocket.relay
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatCommandCompactionBusy
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatCommandCompactionStorage
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.SecretStore
+import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionCommandNotice
 import java.io.ByteArrayInputStream
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
@@ -34,6 +39,184 @@ internal class FakeRpc(
 }
 
 class RelayCarrierTest {
+    private val compactPeer = BackupPeer("https://example.invalid", "host", "Host", "test", "phone")
+    private val compactCaps = setOf(REMOTE_V3, COMPACTION_CAPABILITY)
+    private val strings = L10n.forTag("en")
+    private fun compactReply(state: String, session: String = "s") = RpcReply(buildJsonObject {
+        put("sessionId", session); put("operationId", "op"); put("state", state)
+    })
+
+    @Test fun compactionRequiresBothTheExactCapabilityAndVerifiedPeer(): Unit = runBlocking {
+        val rpc = FakeRpc()
+        val legacy = RelayCarrier(rpc, setOf(REMOTE_V3, "remote.history.compact.v1"), null, backupPeer = compactPeer)
+        assertFalse(legacy.tracksCompaction("/compact"))
+        assertNull(legacy.relayCompaction("s", MemorySecrets(), this, { strings }, { true }) {})
+        assertTrue(legacy.call(CompactMethod.Submit.wire, EMPTY) is DshRpcResult.Error)
+        assertTrue(runCatching { legacy.compact(CompactMethod.Submit, "s", "id") }.isFailure)
+        assertTrue(rpc.calls.isEmpty())
+        legacy.close()
+        val unknown = RelayCarrier(FakeRpc(), compactCaps, null)
+        assertTrue(unknown.tracksCompaction(" /compact  "))
+        assertFalse(unknown.tracksCompaction("/compact now"))
+        assertFalse(unknown.tracksCompaction("/compaction"))
+        assertNull(unknown.relayCompaction("s", MemorySecrets(), this, { strings }, { true }) {})
+        unknown.close()
+    }
+
+    @Test fun remoteCancelSupersedesLateStatusAndForegroundOnlyObservesTheVerifiedOperation(): Unit = runBlocking {
+        val secrets = MemorySecrets()
+        val rows = mutableListOf<SessionCommandNotice>()
+        val late = CompletableDeferred<RpcReply>()
+        var polled = false
+        val rpc = FakeRpc { method, params ->
+            assertEquals("s", params.str("sessionId"))
+            when (method) {
+                CompactMethod.Submit.wire -> {
+                    val saved = Json.parseToJsonElement(secrets.records.values.single()).obj()
+                    assertEquals(params.str("requestId"), saved.str("requestId"))
+                    assertFalse("operationId" in saved)
+                    compactReply("accepted")
+                }
+                CompactMethod.Cancel.wire -> compactReply("cancelling")
+                CompactMethod.Status.wire -> {
+                    assertEquals("op", params.str("operationId"))
+                    if (polled) compactReply("cancelled") else { polled = true; late.await() }
+                }
+                else -> error(method)
+            }
+        }
+        val carrier = RelayCarrier(rpc, compactCaps, null, backupPeer = compactPeer)
+        val scope = CoroutineScope(coroutineContext + Dispatchers.Unconfined)
+        val controller = checkNotNull(carrier.relayCompaction("s", secrets, scope, { strings }, { true }) { rows += it })
+        controller.submit()
+        controller.submit()
+        assertEquals(2, rpc.calls.size)
+        val stop = checkNotNull(rows.last().action)
+        stop.invoke()
+        late.complete(compactReply("running"))
+        stop.invoke()
+        assertNull(rows.last().action)
+        assertFalse(rows.last().done)
+        assertEquals("cancelling", Json.parseToJsonElement(secrets.records.values.single()).obj().str("state"))
+        controller.foreground(false)
+        assertEquals(3, rpc.calls.size)
+        controller.foreground(true)
+        assertEquals(listOf("submit", "status", "cancel", "status"), rpc.calls.map { it.first.substringAfterLast('.') })
+        assertTrue(rows.last().neutral && rows.last().done)
+        assertEquals(1, rows.map { it.id }.distinct().size)
+        assertTrue(secrets.records.isEmpty())
+        controller.foreground(false)
+        carrier.close()
+    }
+
+    @Test fun lostSubmitOnlyResumesTheStoredIdWithinTheOriginalWindow(): Unit = runBlocking {
+        val key = compactRecordKey(compactPeer, "s")
+        assertNotEquals(key, compactRecordKey(compactPeer.copy(deviceId = "other"), "s"))
+        assertNotEquals(key, compactRecordKey(compactPeer.copy(hostId = "other"), "s"))
+        assertNotEquals(key, compactRecordKey(compactPeer, "other"))
+        for (age in listOf(120_000L, 120_001L, -1L)) {
+            val secrets = MemorySecrets()
+            val rows = mutableListOf<SessionCommandNotice>()
+            val rpc = FakeRpc { method, _ ->
+                if (rows.size == 1) throw DshTransportException("RPC_TIMEOUT")
+                if (method == CompactMethod.Submit.wire) compactReply("accepted") else compactReply("succeeded")
+            }
+            val carrier = RelayCarrier(rpc, compactCaps, null, backupPeer = compactPeer)
+            var time = 500_000L
+            val scope = CoroutineScope(coroutineContext + Dispatchers.Unconfined)
+            fun controller() = RelayCompaction(carrier, key, "s", secrets, scope, { strings }, { true }, { rows += it }, { time })
+            val first = controller()
+            first.submit()
+            val resume = checkNotNull(rows.last().action)
+            first.foreground(false)
+            resume.invoke()
+            assertEquals(1, rpc.calls.size)
+            time += age
+            val next = controller()
+            next.foreground(true)
+            if (age == 120_000L) {
+                assertEquals(3, rpc.calls.size)
+                assertEquals(rpc.calls[0], rpc.calls[1])
+                assertTrue(rows.last().success)
+            } else {
+                assertEquals(1, rpc.calls.size)
+                assertTrue(rows.last().neutral)
+            }
+            assertTrue(secrets.records.isEmpty())
+            next.foreground(false)
+            carrier.close()
+        }
+    }
+
+    @Test fun storageFailureRefusalAndForeignStatusNeverTriggerAFallbackOrBlindResubmit(): Unit = runBlocking {
+        val secret = MemorySecrets()
+        val broken = object : SecretStore by secret {
+            override suspend fun write(key: String, value: String): Unit = error("locked")
+        }
+        val rows = mutableListOf<SessionCommandNotice>()
+        var refused = true
+        val rpc = FakeRpc { method, _ ->
+            if (refused) throw CompactRefusal("AGENT_BUSY", false)
+            if (method == CompactMethod.Submit.wire) compactReply("accepted") else compactReply("succeeded", "other")
+        }
+        val carrier = RelayCarrier(rpc, compactCaps, null, backupPeer = compactPeer)
+        val scope = CoroutineScope(coroutineContext + Dispatchers.Unconfined)
+        var current = true
+        fun connect(store: SecretStore) = checkNotNull(carrier.relayCompaction("s", store, scope, { strings }, { current }) { rows += it })
+        connect(broken).submit()
+        assertEquals(strings.chatCommandCompactionStorage, rows.last().text)
+        assertTrue(rpc.calls.isEmpty())
+        val controller = connect(secret)
+        controller.submit()
+        assertEquals(strings.chatCommandCompactionBusy, rows.last().text)
+        assertTrue(secret.records.isEmpty())
+        refused = false
+        controller.submit()
+        assertTrue(rows.last().neutral && !rows.last().success)
+        val check = checkNotNull(rows.last().action)
+        check.invoke()
+        assertEquals(listOf("submit", "submit", "status", "status"), rpc.calls.map { it.first.substringAfterLast('.') })
+        current = false
+        checkNotNull(rows.last().action).invoke()
+        assertEquals(4, rpc.calls.size)
+        assertTrue(secret.records.isNotEmpty())
+        controller.foreground(false)
+        carrier.close()
+    }
+
+    @Test fun lateReplyAfterLoginChangeCannotReplaceCurrentReceiptOrOfferACancel(): Unit = runBlocking {
+        val secrets = MemorySecrets()
+        val old = mutableListOf<SessionCommandNotice>()
+        val active = mutableListOf<SessionCommandNotice>()
+        val late = CompletableDeferred<RpcReply>()
+        val rpc = FakeRpc { method, _ ->
+            if (method == CompactMethod.Submit.wire) compactReply("accepted") else late.await()
+        }
+        val next = FakeRpc { _, _ -> compactReply("failed") }
+        val scope = CoroutineScope(coroutineContext + Dispatchers.Unconfined)
+        var current = true
+        val one = RelayCarrier(rpc, compactCaps, null, valid = { current }, backupPeer = compactPeer)
+        val two = RelayCarrier(next, compactCaps, null, backupPeer = compactPeer)
+        val previous = checkNotNull(one.relayCompaction("s", secrets, scope, { strings }, { current }) { old += it })
+        previous.submit()
+        val running = old.last()
+        current = false
+        val replacement = checkNotNull(two.relayCompaction("s", secrets, scope, { strings }, { true }) { active += it })
+        replacement.foreground(true)
+        late.complete(compactReply("succeeded"))
+        checkNotNull(running.action).invoke()
+        assertSame(running, old.last())
+        assertEquals(2, rpc.calls.size)
+        assertEquals(listOf(CompactMethod.Status.wire), next.calls.map { it.first })
+        assertEquals(running.id, active.last().id)
+        assertTrue(active.last().done && !active.last().success && !active.last().neutral)
+        assertTrue(secrets.records.isEmpty())
+        previous.foreground(false)
+        replacement.foreground(false)
+        one.close()
+        two.close()
+    }
+
     @Test fun freshV3DescriptorAndNegotiatedLimitsAreRequired() = runBlocking {
         val limit = fixture("protocol-v1/negotiation/secure-message-limit.json").obj()
         val rpc = FakeRpc { method, params ->

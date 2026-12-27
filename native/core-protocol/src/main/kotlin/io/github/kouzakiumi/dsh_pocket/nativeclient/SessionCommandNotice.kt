@@ -1,5 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.nativeclient
 
+/** Only a local, connection-bound operation can offer an action. Wire commands never create one. */
+class SessionCommandAction(val label: String, val invoke: () -> Unit)
+
 /** Commands are a separate projection. They do not become user prompts, sharing or context input. */
 data class SessionCommandNotice(
     val id: String,
@@ -9,6 +12,9 @@ data class SessionCommandNotice(
     val done: Boolean = false,
     val success: Boolean = true,
     val text: String? = null,
+    val tracked: Boolean = false,
+    val neutral: Boolean = false,
+    val action: SessionCommandAction? = null,
 ) {
     val line: String get() = "/" + name + args?.trim()?.takeIf { it.isNotEmpty() }?.let { " $it" }.orEmpty()
 }
