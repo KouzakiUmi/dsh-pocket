@@ -245,6 +245,8 @@ class RuntimeController private constructor(private val app: Context) : DshProce
             "dshVersion" to runCatching { manifest.dshVersion }.getOrNull(),
             "nodeVersion" to runCatching { manifest.nodeVersion }.getOrNull(),
             "phase" to runtimePhase.wire,
+            // Bind a confirmation to one local run without sharing the service owner or its login.
+            "engineGeneration" to generation,
             "baseUrl" to url,
             "token" to credential,
             "managedSkillGeneration" to managedSkillGate.generationFor(credential),

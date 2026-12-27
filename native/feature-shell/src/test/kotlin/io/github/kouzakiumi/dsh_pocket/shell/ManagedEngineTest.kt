@@ -37,6 +37,46 @@ class ManagedTestApplication : Application(), StandaloneChatHost {
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [30], application = ManagedTestApplication::class)
 class ManagedEngineTest {
+    @Test fun simulatedUninstallPublishesDeclineBeforeResetAndOnlyRollsBackAProvenPrecommitFailure(): Unit =
+        runBlocking {
+            val store = FlutterSharedPrefsStore(app)
+            val setup = OnboardingPrefs(store)
+            val remote = ChatViewPrefs(store, "ssh", "server")
+            assertTrue(remote.saveSelection("remote-chat"))
+            assertTrue(setup.declineLocal(false))
+            for (intact in listOf(true, false)) {
+                val result = runCatching {
+                    resetLocalRuntime(store, uninstall = true, originalIntact = { intact }) {
+                        assertTrue(setup.read().localDeclined)
+                        error("fake reset failed")
+                    }
+                }
+                assertEquals("fake reset failed", result.exceptionOrNull()?.message)
+                assertEquals(!intact, setup.read().localDeclined)
+                assertEquals("remote-chat", remote.loadSelection())
+            }
+            resetLocalRuntime(store, uninstall = true, originalIntact = { false }) {}
+            assertEquals("remote-chat", remote.loadSelection())
+            assertTrue(setup.read().localDeclined)
+        }
+
+    @Test fun simulatedResetRetiresOnlyTheConfirmedLocalSelectionAndPreservesRemotePreferences(): Unit = runBlocking {
+        val store = FlutterSharedPrefsStore(app)
+        val local = ChatViewPrefs(store, "local", "local")
+        val remote = ChatViewPrefs(store, "ssh", "server")
+        val setup = OnboardingPrefs(store)
+        assertTrue(setup.declineLocal(false))
+        assertTrue(local.saveSelection("old-chat"))
+        resetLocalRuntime(store, uninstall = false, originalIntact = { false }) {}
+        assertNull(local.loadSelection())
+        assertFalse(setup.read().localDeclined)
+        assertTrue(local.saveSelection("old-chat"))
+        resetLocalRuntime(store, uninstall = false, originalIntact = { false }) {
+            assertTrue(remote.saveSelection("new-selection"))
+        }
+        assertEquals("new-selection", remote.loadSelection())
+    }
+
     private val app get() = RuntimeEnvironment.getApplication()
     private val url = "http://127.0.0.1:2323"
 
