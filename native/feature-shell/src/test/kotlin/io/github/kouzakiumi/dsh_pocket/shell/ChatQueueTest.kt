@@ -125,7 +125,10 @@ class ChatQueueTest {
             put("remote", remote)
         })
         for (failure in listOf(missing(false), DshTransportException("lost"), DshHttpException(403, "denied"))) {
-            assertSame(failure, runCatching { delivery(failure).prepare() }.exceptionOrNull())
+            // Coroutine stack-trace recovery may copy an exception with the original as cause.
+            val thrown = runCatching { delivery(failure).prepare() }.exceptionOrNull()
+            assertEquals(failure.javaClass, thrown?.javaClass)
+            assertTrue(thrown === failure || thrown?.cause === failure)
         }
         assertTrue(methods.isEmpty())
         val direct = delivery(missing(true))
