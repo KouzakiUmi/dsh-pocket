@@ -84,17 +84,26 @@ internal fun WebChrome.layout(keyboard: Int = 0): String {
     // still needs a *definite* height for the nested percentage-height DSH flex panels.
     // Mirror WebPageInsets in 2.3.25 without applying those insets a second time.
     val dialog = """:where(body,body>[data-document-portal])>[role="presentation"]:has(>[role="dialog"][aria-modal="true"])"""
-    val stage = """:where(body,body>[data-document-portal])>[role="dialog"][aria-modal="true"][class*="_backdrop"]>[class*="_stage"]"""
+    // Android 11's original WebView can drop an entire selector list containing
+    // :has() / :where(). Keep the root, lightbox and legacy modal rules independent.
+    val lightbox = """[role="dialog"][aria-modal="true"][class*="_backdrop"]>[class*="_stage"]"""
+    val stage = "body>$lightbox,body>[data-document-portal]>$lightbox"
+    val edges = "top:var(--dsh-app-inset-top)!important;bottom:0!important;left:0!important;right:0!important;height:auto!important"
     val css = """:root{--dsh-app-inset-top:${top}px;--dsh-app-inset-bottom:0px;--dsh-app-inset-left:0px;
         --dsh-app-inset-right:0px;--dsh-app-lead:${lead}px;--dsh-app-lead-h:${maxOf(0, top - 6)}px;
         --dsh-app-status:0px;--dsh-app-band:${band}px;--dsh-app-frame-bottom:0px;}
-        #root{position:fixed!important;inset:0!important;height:auto!important;min-height:0!important;margin:0!important}
+        #root{position:fixed!important;inset:0!important;top:0!important;bottom:0!important;left:0!important;right:0!important;
+            height:auto!important;min-height:0!important;margin:0!important}
         html,body{overflow:hidden!important;overscroll-behavior:none!important}
-        $dialog,$stage{top:var(--dsh-app-inset-top)!important;bottom:0!important;left:0!important;right:0!important;height:auto!important}
+        $dialog{$edges}
+        [data-dsh-app-modal],$stage{$edges}
         $dialog>[role="dialog"]{max-height:100%}
+        [data-dsh-app-modal]>[role="dialog"]{max-height:100%}
         $seat"""
     val typing = if (keyboard <= 0) "" else """
-        :root #root,:root body>[class*="_overlay"],$dialog,$stage{bottom:${keyboard}px!important}
+        :root #root,:root body>[class*="_overlay"]{bottom:${keyboard}px!important}
+        $dialog{bottom:${keyboard}px!important}
+        [data-dsh-app-modal],$stage{bottom:${keyboard}px!important}
         :root:root[data-dsh-app-layout="drawer"] [class*="_sidebarCol"] [data-slot="sidebar"]>[class*="_root"]
             {padding-bottom:${keyboard}px!important}
         @media (max-width:760px),(max-height:600px){
@@ -114,6 +123,46 @@ internal fun WebChrome.layout(keyboard: Int = 0): String {
                 style=document.createElement('style'); style.id=id; document.head.appendChild(style);
             }
             if (style.textContent !== css) style.textContent=css;
+        }
+        if (!window.__dshAppModalWatch && document.body &&
+                !(window.CSS && CSS.supports && CSS.supports('selector(:where(body):has(>div))'))) {
+            // Mirror the direct-child modal selector for legacy Chromium. Never
+            // mark a whole portal, an anchored menu or a nested plugin dialog.
+            var marked=[];
+            function scanModals(){
+                var next=[];
+                function scan(parent){
+                    for (var n=parent.firstElementChild;n;n=n.nextElementSibling) {
+                        if (parent===document.body && n.hasAttribute('data-document-portal')) scan(n);
+                        if (n.getAttribute('role')!=='presentation') continue;
+                        for (var c=n.firstElementChild;c;c=c.nextElementSibling) {
+                            if (c.matches('[role="dialog"][aria-modal="true"]')) {
+                                next.push(n);
+                                break;
+                            }
+                        }
+                    }
+                }
+                scan(document.body);
+                marked.forEach(function(n){if (next.indexOf(n)<0) n.removeAttribute('data-dsh-app-modal')});
+                next.forEach(function(n){if (marked.indexOf(n)<0) n.setAttribute('data-dsh-app-modal','')});
+                marked=next;
+            }
+            var observer=new MutationObserver(function(records){
+                for (var i=0;i<records.length;i++) {
+                    var n=records[i].target;
+                    if (n===document.body || n.parentElement===document.body ||
+                        n.matches('[role="presentation"],[data-dsh-app-modal]') ||
+                        n.parentElement && n.parentElement.matches('[role="presentation"],[data-document-portal]')) {
+                        scanModals();
+                        break;
+                    }
+                }
+            });
+            observer.observe(document.body,{subtree:true,childList:true,attributes:true,
+                attributeFilter:['role','aria-modal','data-document-portal']});
+            window.__dshAppModalWatch=observer;
+            scanModals();
         }
         sheet('dsh-app-insets',${JsonPrimitive(css)});
         sheet('dsh-app-keyboard',${JsonPrimitive(typing)});
