@@ -116,8 +116,14 @@ internal fun PluginDetailExtensions(
             val runtime = rememberPluginRuntime(host, scope, web, strings, all)
             val jobs = rememberCoroutineScope()
             var saving by remember { mutableStateOf(false) }
+            val voice = all.media[pkg]?.features?.contains("voice") == true
+            if (voice && owner != null) LaunchedEffect(runtime, pkg) {
+                try { runtime.voice.read(pkg) }
+                catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { runtime.notice(strings.pluginsListReadFailed) }
+            }
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (surfaces.isNotEmpty() && owner != null) DshSettingsSection(title = strings.plugslotsNativeUi) {
+                if ((surfaces.isNotEmpty() || voice) && owner != null) DshSettingsSection(title = strings.plugslotsNativeUi) {
                     for ((surface, title) in surfaces) {
                         val enabled = pkg !in hiddenConversationPanels(hidden, owner, surface)
                         DshSettingsSwitchRow(title, enabled, { on ->
@@ -142,6 +148,17 @@ internal fun PluginDetailExtensions(
                             }
                         }, Modifier.testTag("native-switch-$surface"), enabled = !saving)
                     }
+                    if (voice) DshSettingsSwitchRow(strings.plugslotsVoiceSwitch, runtime.voice.allowed(pkg), { on ->
+                        if (!saving && host.live()) {
+                            saving = true
+                            jobs.launch {
+                                try { runtime.voice.save(pkg, on, host::live) }
+                                catch (cancel: CancellationException) { throw cancel }
+                                catch (_: Exception) { runtime.notice(strings.pluginsWriteFailed) }
+                                finally { saving = false }
+                            }
+                        }
+                    }, Modifier.testTag("native-switch-voice"), enabled = !saving)
                 }
                 if (pkg !in hiddenConversationPanels(hidden, owner)) {
                     all.pluginPanels.forEach { panel ->
