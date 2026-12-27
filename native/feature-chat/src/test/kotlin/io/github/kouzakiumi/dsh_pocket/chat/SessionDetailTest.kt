@@ -7,6 +7,34 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SessionDetailTest {
+    @Test fun readThenSuccessiveEditsUseTheUpdatedWindowAndCommandsInvalidateIt() {
+        val read = ToolChatItem("r", "read", """{"file_path":"/root/workspace/test"}""", ToolStatus.SUCCEEDED,
+            resultParts = listOf(TextPart("<content>\n8: A\n9: B\n10: C\n</content>")))
+        fun edit(old: String, new: String) = ToolChatItem("e", "edit",
+            JSONObject().put("path", "./test").put("old_string", old).put("new_string", new).toString(), ToolStatus.SUCCEEDED)
+        val shell = ToolChatItem("sh", "bash", "{}", ToolStatus.SUCCEEDED)
+        val change = sessionChanges(listOf(read, edit("B", "B1\nB2"), edit("C", "C2"), shell, edit("A", "A2")),
+            emptyList()).single().change
+        assertEquals(listOf(1, 2, 3), change.hunks.map { it.edit })
+        assertEquals(listOf(9, 11, null), change.hunks.map { it.newStart })
+        assertTrue(checkNotNull(change.unifiedPatch()).contains("@@ -9,1 +9,2 @@"))
+        assertTrue(checkNotNull(change.unifiedPatch()).contains("@@ -11,1 +11,1 @@"))
+        val duplicate = ToolChatItem("r", "read", """{"path":"test"}""", ToolStatus.SUCCEEDED,
+            meta = mapOf("lines" to listOf(mapOf("number" to 1, "text" to "A"), mapOf("number" to 2, "text" to "A"))))
+        assertNull(sessionChanges(listOf(duplicate, edit("A", "new")), emptyList()).single().change.hunks.single().newStart)
+    }
+
+    @Test fun wholeWriteLocatesMultipleHunksAndKeepsOldAndNewCoordinatesSeparate() {
+        val tool = ToolChatItem("w", "write", """{"file_path":"p","content":"a\nb\nb2\nc\nd"}""", ToolStatus.SUCCEEDED,
+            meta = mapOf("diffs" to listOf(mapOf("oldText" to "B", "newText" to "b\nb2"),
+                mapOf("oldText" to "D", "newText" to "d"))))
+        val change = sessionChanges(listOf(tool), emptyList()).single().change
+        assertEquals(listOf(2 to 2, 4 to 5), change.hunks.map { it.oldStart to it.newStart })
+        val insert = ToolChatItem("i", "str_replace_editor",
+            """{"path":"p","command":"insert","insert_line":3,"new_str":"inserted"}""", ToolStatus.SUCCEEDED)
+        assertEquals(4, chatFileChanges(insert).single().hunks.single().newStart)
+    }
+
     @Test fun tracesUseActualStartTimesAndCachedInputEvenForRepliesWithNoVisibleText() {
         val transcript = ChatTranscript()
         fun append(seq: Int, time: Int, type: String, data: String = "{}") {

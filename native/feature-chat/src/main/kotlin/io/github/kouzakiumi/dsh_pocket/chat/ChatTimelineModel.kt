@@ -117,6 +117,9 @@ data class ChatFileHunk(
     val rows: List<String>,
     val limited: Boolean = false,
     val preview: String? = null,
+    val edit: Int = 1,
+    val oldStart: Int? = null,
+    val newStart: Int? = null,
 ) {
     override fun toString() = "ChatFileHunk(${rows.size} rows, limited=$limited)"
 }
@@ -269,7 +272,12 @@ internal fun chatFileChanges(tool: ToolChatItem, includeDiff: Boolean): List<Cha
             diffRows(old, new, remainingLines)
         } else null
         if (rows != null) remainingLines -= rows.size + rows.count { it.startsWith(' ') }
-        val hunk = if (rows != null) ChatFileHunk(rows, limited = diffs.size > MAX_DIFF_HUNKS) else {
+        val start = when {
+            created -> 1
+            action == "insert" -> (args?.opt("insert_line") as? Int)?.takeIf { it in 0..Int.MAX_VALUE - 1024 }?.plus(1)
+            else -> null
+        }
+        val hunk = if (rows != null) ChatFileHunk(rows, limited = diffs.size > MAX_DIFF_HUNKS, newStart = start) else {
             // Keep at most one Unicode-safe chunk from each supplied side.
             val preview = buildString {
                 if (!old.isNullOrEmpty()) append("---\n").append(MessageChunks(old)[0])
@@ -308,7 +316,7 @@ internal fun chatFileChanges(tool: ToolChatItem, includeDiff: Boolean): List<Cha
     return grouped.values.toList()
 }
 
-/** Match the previous clipboard format. Host snippets do not identify their line offsets. */
+/** Use verified offsets. The original patch format defaults unplaced snippets to line one. */
 internal fun ChatFileChange.unifiedPatch(): String? {
     if (added == null || removed == null || hunks.any { it.limited || it.preview != null } ||
         hunks.none { it.rows.isNotEmpty() }) return null
@@ -321,7 +329,9 @@ internal fun ChatFileChange.unifiedPatch(): String? {
             if (hunk.rows.isEmpty()) continue
             val old = hunk.rows.count { !it.startsWith('+') }
             val new = hunk.rows.count { !it.startsWith('-') }
-            appendLine("@@ -${minOf(old, 1)},$old +${minOf(new, 1)},$new @@")
+            val oldStart = if (old == 0) 0 else hunk.oldStart ?: 1
+            val newStart = if (new == 0) 0 else hunk.newStart ?: 1
+            appendLine("@@ -$oldStart,$old +$newStart,$new @@")
             for (row in hunk.rows) appendLine(row)
         }
     }
