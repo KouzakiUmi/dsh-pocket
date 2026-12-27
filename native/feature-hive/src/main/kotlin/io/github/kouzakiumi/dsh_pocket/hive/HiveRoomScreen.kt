@@ -92,7 +92,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveBusy
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveEmptyTitle
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveEverybody
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveIdle
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveNewRoomHint
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveSayTo
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveNobodyYet
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveSend
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonMore
