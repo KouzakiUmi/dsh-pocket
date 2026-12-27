@@ -16,6 +16,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.Call
@@ -29,6 +31,8 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
+
+private object PluginConfigRequest
 
 /**
  * Default HTTP + WebSocket carrier for one `dsh web` Host.
@@ -116,6 +120,17 @@ class HttpWsCarrier(
                 call.enqueue(callback)
             }
         }
+    }
+
+    /** The DSH Go bridge exposes plugin configuration only on the authenticated HTTP mount. */
+    suspend fun pluginConfig(entryId: String? = null, update: JsonObject? = null): JsonElement? {
+        checkOpen()
+        return unary.pluginConfig(entryId, update) { call, callback ->
+            synchronized(closed) {
+                checkOpen()
+                call.enqueue(callback)
+            }
+        }.also { checkOpen() }
     }
 
     /** A fresh authenticated capability read. A missing bridge never grants deletion. */
@@ -323,6 +338,7 @@ class HttpWsCarrier(
             // running GET. Cancelling it would tear down the socket before its close frame.
             (client.dispatcher.queuedCalls() + client.dispatcher.runningCalls())
                 .filter { it.request().method == "POST" || it.request().tag() === WebBoot ||
+                    it.request().tag() === PluginConfigRequest ||
                     it.request().url.encodedPath.endsWith("/dsh-go/v1/sessions/deletion") ||
                     it.request().url.encodedPath.endsWith("/api/session.export") ||
                     it.request().url.encodedPath.endsWith("/api/bot/feed") }
@@ -553,6 +569,58 @@ internal class HttpUnary(
             is DshRpcResult.Ok -> (result.value as? JsonObject)?.takeIf { it["action"] == action }
                 ?: throw DshProtocolException("timeline: invalid edit result action")
         }
+    }
+
+    suspend fun pluginConfig(
+        entryId: String?, update: JsonObject?, enqueue: (Call, Callback) -> Unit,
+    ): JsonElement? {
+        val path = "dsh-go/v1/plugin-config"
+        val base = host.request(path, credential).tag(PluginConfigRequest).build()
+        val builder = base.newBuilder()
+        if (entryId != null) {
+            require(entryId.isNotBlank() && entryId.length <= 512 && entryId !in setOf(".", "..") &&
+                entryId.none { it.isISOControl() })
+            builder.url(base.url.newBuilder().addPathSegment(entryId).build())
+        }
+        if (update != null) {
+            require(entryId != null && update.keys == setOf("revision", "ops") &&
+                (update["revision"] as? JsonPrimitive)?.isString == true &&
+                (update["ops"] as? JsonArray)?.isNotEmpty() == true)
+            val bytes = update.toString().encodeToByteArray()
+            require(bytes.size <= 512 * 1024)
+            builder.post(oneShot(bytes, DshWire.JSON))
+        }
+        val result = exchange(builder.build(), path, if (update == null) 10.seconds else 60.seconds, enqueue) { response ->
+            response.use {
+                val body = it.body
+                val json = if (body != null && body.contentType()?.type == "application" &&
+                    body.contentType()?.subtype == "json" && !body.source().request(8L * 1024 * 1024 + 1)) {
+                    runCatching { kotlinx.serialization.json.Json.parseToJsonElement(body.string()) }.getOrNull()
+                } else null
+                val map = json as? JsonObject
+                if (it.code != 200) {
+                    val error = map?.get("error") as? JsonObject ?: map
+                    val code = (error?.get("code") as? JsonPrimitive)?.takeIf { c -> c.isString }?.content
+                    if (entryId == null && it.code == 404 && code == null) return@use DshRpcResult.Ok(null)
+                    if (code != null && code.matches(Regex("[a-z][a-z0-9-]{0,79}"))) {
+                        throw DshRemoteException("plugin-config/$code", "Host refused plugin configuration")
+                    }
+                    throw DshHttpException(it.code, "Plugin configuration unavailable")
+                }
+                if (entryId == null) {
+                    val rows = json as? JsonArray ?: map?.get("entries") as? JsonArray
+                        ?: throw DshProtocolException("Invalid plugin configuration list")
+                    DshRpcResult.Ok(rows)
+                } else {
+                    val row = (map?.get("entry") as? JsonObject) ?: map
+                    if (row == null || row["v"] != JsonPrimitive(1) || row["entryId"] != JsonPrimitive(entryId)) {
+                        throw DshProtocolException("Mismatched plugin configuration")
+                    }
+                    DshRpcResult.Ok(row)
+                }
+            }
+        }
+        return (result as DshRpcResult.Ok).value
     }
 
     /** Dedicated bridge, without the RPC envelope. Never retry an inconclusive permanent write. */

@@ -100,6 +100,10 @@ class PluginSettingsLogicTest {
             }
         }
         val gateway = CarrierPluginSettingsGateway(carrier)
+        assertFalse(gateway.capabilities().canConfigure)
+        assertEquals(null, gateway.listPluginConfig())
+        assertTrue(runCatching { gateway.readPluginConfig("entry") }.isFailure)
+        assertTrue(writes.isEmpty())
         assertTrue(runCatching { action.apply(gateway, emptyList(), "bad") { _, _ -> "mismatch" } }.isFailure)
         assertTrue(runCatching { action.apply(gateway, emptyList(), "stale") { _, _ -> entry.integrity } }.isFailure)
         assertTrue(writes.isEmpty())
