@@ -1,10 +1,14 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentFeedLink
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshClosedException
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.*
 
 /**
@@ -20,6 +24,8 @@ internal class HiveMesh {
     private val cards = mutableMapOf<String, JsonArray>()
     private val streams = mutableMapOf<Pair<Port, Int>, Stream>()
     private val incoming = mutableMapOf<Pair<Port, Int>, Stream>()
+    private val discovery = MutableStateFlow(0L)
+
     /** The downstream read survives the loss of its upstream. A forwarded message may
      * have arrived at the next hop without being acknowledged by the final recipient. */
     private class Stream(val reader: Port, val channel: Int, val feed: String, from: JsonObject) {
@@ -31,6 +37,29 @@ internal class HiveMesh {
         private var mark = (from["mark"] as? JsonPrimitive)?.contentOrNull
         private var after = (from["after"] as? JsonPrimitive)?.longOrNull ?: 0L
         private var done = (from["done"] as? JsonPrimitive)?.longOrNull ?: after
+        private var host: String? = null
+        private var agents = emptySet<String>()
+        private var advertised = Long.MAX_VALUE
+
+        fun knows(id: String, required: Set<String>) =
+            host == id && agents.containsAll(required) && done >= advertised
+
+        private fun presence(entries: JsonArray) {
+            for (raw in entries) {
+                val entry = raw as? JsonArray ?: continue
+                val position = (entry.getOrNull(0) as? JsonPrimitive)?.longOrNull ?: continue
+                val body = entry.getOrNull(1) as? JsonObject ?: continue
+                val here = body["here"] as? JsonObject ?: continue
+                val id = (here["id"] as? JsonPrimitive)?.contentOrNull ?: continue
+                val available = (here["agents"] as? JsonArray).orEmpty().mapNotNull {
+                    ((it as? JsonObject)?.get("id") as? JsonPrimitive)?.contentOrNull
+                }.toSet()
+                // Activity updates on the same roster need not postpone an already safe write.
+                if (host != id || agents != available) advertised = position
+                agents = available
+                host = id
+            }
+        }
 
         fun open() = buildJsonArray {
             add("open"); add(upstream); add(feed)
@@ -54,7 +83,11 @@ internal class HiveMesh {
                 after = (meta?.get("floor") as? JsonPrimitive)?.longOrNull ?: 0L
                 done = 0
                 mark = null
+                host = null
+                agents = emptySet()
+                advertised = Long.MAX_VALUE
             }
+            if (feed == "$owner/hive") presence(entries)
             val last = entries.lastOrNull() as? JsonArray ?: return
             after = (last.getOrNull(0) as? JsonPrimitive)?.longOrNull ?: return
             val notes = last.getOrNull(2) as? JsonObject
@@ -69,6 +102,7 @@ internal class HiveMesh {
     }
 
     private class Port(val link: AgentFeedLink, val next: () -> Int) {
+        var hostId: String? = null
         val queue = Channel<JsonArray>(Channel.UNLIMITED)
         fun send(frame: JsonArray) { queue.trySend(frame) }
     }
@@ -76,6 +110,55 @@ internal class HiveMesh {
     private fun JsonArray.field(at: Int) = (getOrNull(at) as? JsonPrimitive)?.contentOrNull
     private fun JsonArray.channel(value: Int) = JsonArray(toMutableList().also { it[1] = JsonPrimitive(value) })
     private fun gone(ch: Int) = buildJsonArray { add("data"); add(ch); add(JsonNull) }
+
+    @Synchronized
+    fun identify(link: AgentFeedLink, hostId: String) {
+        val port = ports[link.host]?.takeIf { it.link === link } ?: return
+        port.hostId = hostId
+    }
+
+    /**
+     * A direct watch can see a desktop before the host that will create a room has
+     * consumed its presence. The latter admits agents only after Neighbours.#told.
+     * Wait for that host's real feed ack, before the one and only room-open RPC.
+     */
+    suspend fun awaitAgents(link: AgentFeedLink, agents: List<String>, direct: Set<String>) {
+        val requested = agents.filter { '@' in it }.groupBy({ it.substringAfterLast('@') }, { it.substringBeforeLast('@') })
+        if (requested.isEmpty()) return
+        val targets = synchronized(this) {
+            requested.mapNotNull { (host, members) ->
+                val matches = ports.values.filter { it.hostId == host }
+                // A non-direct neighbour can be reached by the host's own mesh.
+                if (matches.isEmpty() && host !in direct) return@mapNotNull null
+                val peer = matches.singleOrNull() ?: throw DshClosedException("Hive peer changed")
+                Triple(peer, host, members.toSet())
+            }
+        }
+        if (targets.isEmpty()) return
+        val ready = withTimeoutOrNull(12_000L) {
+            discovery.first {
+                synchronized(this@HiveMesh) {
+                    val reader = ports[link.host]?.takeIf { it.link === link }
+                        ?: throw DshClosedException("Hive room owner changed")
+                    targets.all { (peer, host, members) ->
+                        if (ports[peer.link.host] !== peer || peer.hostId != host) {
+                            throw DshClosedException("Hive peer changed")
+                        }
+                        // Adjacent hosts already exchange their feeds on their own link.
+                        adjacent(reader.link.host, peer.link.host) || streams.values.any { stream ->
+                            stream.reader === reader && stream.source === peer && stream.owner == peer.link.host &&
+                                stream.knows(host, members)
+                        }
+                    }
+                }
+            }
+        }
+        if (ready == null) throw DshClosedException("Hive agent discovery timed out")
+    }
+
+    private fun adjacent(a: String, b: String): Boolean =
+        (cards[a]?.getOrNull(3) as? JsonArray)?.contains(JsonPrimitive(b)) == true &&
+            (cards[b]?.getOrNull(3) as? JsonArray)?.contains(JsonPrimitive(a)) == true
 
     @Synchronized
     fun join(link: AgentFeedLink, scope: CoroutineScope, next: () -> Int, fail: () -> Unit) {
@@ -115,6 +198,7 @@ internal class HiveMesh {
         for (stream in streams.values.toList()) if (stream.reader === port) forget(stream)
         if (ports.isEmpty()) cards.clear() else announce()
         reroute()
+        discovery.value++
     }
 
     private fun unlink(stream: Stream, close: Boolean = true) {
@@ -176,6 +260,7 @@ internal class HiveMesh {
                 cards[host] = frame
                 for (peer in ports.values) if (peer !== port) peer.send(frame)
                 reroute()
+                discovery.value++
             }
             return false
         }
@@ -203,7 +288,9 @@ internal class HiveMesh {
             "close" -> streams[port to ch]?.let { forget(it) }
             "ack" -> {
                 val position = frame.field(3)?.toLongOrNull() ?: return true
-                streams[port to ch]?.acknowledge(frame.field(2), position)
+                val stream = streams[port to ch] ?: return true
+                stream.acknowledge(frame.field(2), position)
+                if (stream.feed == "${stream.owner}/hive") discovery.value++
             }
             else -> return false
         }

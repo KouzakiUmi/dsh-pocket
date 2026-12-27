@@ -61,6 +61,8 @@ class HiveBridgeTest {
                 val original = first.view.first { view ->
                     view.rooms[room]?.all?.any { it.say == "Answered by desktop" } == true
                 }
+                assertEquals(1, phone.roomOpens.get())
+                assertEquals(0, desktop.roomOpens.get())
                 assertEquals("Shared", copy.rooms.getValue(room).view().title)
                 assertEquals(1, original.rooms.getValue(room).all.count { it.say == "Answered by desktop" })
             }
@@ -74,6 +76,7 @@ class HiveBridgeTest {
 
     private class Bridge(name: String = "host") : DshCarrier {
         override val kind = "fixture"
+        val roomOpens = java.util.concurrent.atomic.AtomicInteger()
         private val root = generateSequence(File(System.getProperty("user.dir"))) { it.parentFile }
             .first { it.resolve("runtime/tests/fixtures/native-hive.mjs").isFile }
         private val process = ProcessBuilder("node", "runtime/tests/fixtures/native-hive.mjs", name).directory(root)
@@ -107,6 +110,7 @@ class HiveBridgeTest {
         }
 
         override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+            if (args["request"]?.jsonObject?.get("op")?.jsonPrimitive?.content == "room-open") roomOpens.incrementAndGet()
             val id = UUID.randomUUID().toString()
             val result = CompletableDeferred<JsonElement>()
             pending[id] = result
