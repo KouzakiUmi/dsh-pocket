@@ -55,6 +55,7 @@ fun L10n.ShareScreen(
     replyKey: String? = null,
     publish: (suspend (java.io.File, String) -> String)? = null,
     profileCarrier: DshCarrier? = null,
+    gist: GistSession? = null,
 ) {
     val strings = this
     val context = LocalContext.current
@@ -122,7 +123,7 @@ fun L10n.ShareScreen(
         return attachments.prepare(data, active, owner.commands::image)
     }
 
-    fun perform(failure: String, action: suspend () -> Unit) {
+    fun perform(failure: String, gistRead: Boolean = false, action: suspend () -> Unit) {
         if (busy || !live()) return
         busy = true
         notice = null
@@ -136,15 +137,16 @@ fun L10n.ShareScreen(
             } catch (_: SecurityException) {
                 notice = if (failure == commonSaveFailed) viewShareNoPermission else failure
             } catch (e: ShareHttpError) {
-                notice = when (e.status) {
+                notice = if (gistRead) strings.gistProblem(e, false) else when (e.status) {
                     404 -> remoteHostedErrGone
                     413 -> remoteHostedErrTooLarge
                     429 -> remoteHostedErrRateLimited
                     in 500..599 -> remoteHostedErrUnavailable
                     else -> failure
                 }
-            } catch (_: Exception) {
-                notice = failure
+            } catch (e: Exception) {
+                notice = if (gistRead && (e is GistFailure || e is java.io.IOException))
+                    strings.gistProblem(e, false) else failure
             } finally {
                 busy = false
             }
@@ -155,10 +157,11 @@ fun L10n.ShareScreen(
         val link = text?.takeUnless { it.startsWith('{') }?.lineSequence()?.firstNotNullOfOrNull(::parseLink)
         val failure = when {
             uri != null -> pluginsShareFileReadFailed
+            link?.id != null && link.kind == "profile" -> pluginsShareDamaged
             link?.id != null -> remoteHostedCannotOpen
             else -> pluginsShareDamaged
         }
-        perform(failure) {
+        perform(failure, gistRead = link?.id != null && link.kind == "profile") {
             val result = withContext(Dispatchers.IO) {
                 check(live())
                 val raw = when {
@@ -275,7 +278,7 @@ fun L10n.ShareScreen(
     }
     val page = preview
     if (profileOpen && profileCarrier != null) {
-        ProfilePanel(strings, profileCarrier, personalization, live, page?.profile) { profileOpen = false }
+        ProfilePanel(strings, profileCarrier, personalization, live, page?.profile, gist) { profileOpen = false }
         return
     }
     if (page != null) {

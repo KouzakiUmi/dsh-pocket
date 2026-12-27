@@ -23,6 +23,38 @@ class ShareScreenTest {
     @get:Rule val compose = createComposeRule()
     private val s = L10n.of(L10nLocale.En)
 
+    @Test fun longProfileRequiresExplicitConsentAndProtectsAnUnusedTokenOnBack() {
+        val posts = java.util.concurrent.atomic.AtomicInteger(0)
+        val publisher = GistPublisher(okhttp3.OkHttpClient.Builder().addInterceptor {
+            posts.incrementAndGet()
+            throw java.io.IOException("No external requests")
+        }.build())
+        val login = GistSession()
+        val output = ProfileOutput("Reader", "x".repeat(2000) + ".BBBBBBBB")
+        var closed = false
+        compose.setContent { DshTheme(darkTheme = false) {
+            ProfileSharePanel(s, output, login, { true }, publisher) { closed = true }
+        } }
+        compose.onNodeWithTag("share-code-copy").assertIsNotEnabled()
+        compose.onNodeWithTag("share-code-qr").assertIsNotEnabled()
+        compose.onNodeWithTag("share-code-share").assertIsEnabled()
+        compose.onNodeWithTag("share-code-save").assertIsEnabled()
+        compose.onNodeWithTag("share-code-gist").performClick()
+        compose.onNodeWithTag("share-code-gist-token").performTextInput("fixture-token")
+        compose.onNodeWithTag("share-code-gist-make").performScrollTo().performClick()
+        compose.onNodeWithText("api.github.com", substring = true).assertExists()
+        compose.onNodeWithText(s.commonCancel).performClick()
+        compose.onNodeWithContentDescription(s.commonBack).performClick()
+        compose.onNodeWithText(s.botsKeepEditing).performClick()
+        compose.onNodeWithContentDescription(s.commonBack).performClick()
+        compose.onNodeWithText(s.botsDiscard).performClick()
+        compose.runOnIdle {
+            assertTrue(closed)
+            assertNull(login.token)
+            assertEquals(0, posts.get())
+        }
+    }
+
     @Test fun skillReviewRequiresConsentAndSupportsUndoWithoutAnyRemoteCalls() {
         val carrier = object : DshCarrier {
             override val kind = "fixture"

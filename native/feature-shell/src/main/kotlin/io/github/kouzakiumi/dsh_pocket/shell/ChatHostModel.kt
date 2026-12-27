@@ -118,6 +118,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             read = { view.drafts.take(it)?.text }, write = { id, text -> view.drafts.save(id, text, null) })
         val drawer = ChatHomeShellState()
         val home = WebHomeTransfer()
+        val gist = io.github.kouzakiumi.dsh_pocket.settings.share.GistSession()
         var newChat by mutableStateOf(NewConversation(view.drafts.take(NEW_DRAFT)?.text.orEmpty()))
         var firstSend: Job? = null
         // Private to this login. Never serialize a member key as a route or an Intent.
@@ -173,6 +174,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     }
     val safeMode get() = host?.run?.safeMode == true
     fun pluginWeb(source: DshCarrier) = host?.takeIf { it.carrier === source }?.connection?.pluginWeb()
+    fun gistSession(source: DshCarrier) = host?.takeIf { it.carrier === source && it.current() }?.gist
     fun voiceAccount(source: DshCarrier) = host?.takeIf { it.carrier === source }?.connection?.voiceAccount()
     var modelRevision by mutableIntStateOf(0)
         private set
@@ -472,6 +474,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         }
         shortcutStrings = null
         host?.childDrafts?.close()
+        host?.gist?.clear()
         if (signOut) host?.view?.state?.signOut()
         sessionAlerts?.stop()
         schedules(false)

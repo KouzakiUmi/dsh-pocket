@@ -6,7 +6,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.*
@@ -21,16 +20,15 @@ private class Review(val title: String, val body: String, val action: suspend ()
 @Composable
 internal fun ProfilePanel(
     s: L10n, carrier: DshCarrier, local: PersonalizationHost?, current: () -> Boolean,
-    proposed: ProfileBundle?, back: () -> Unit,
-) = key(PresetOwnerKey(carrier), local, proposed) { s.ProfileReview(carrier, local, current, proposed, back) }
+    proposed: ProfileBundle?, gist: GistSession? = null, back: () -> Unit,
+) = key(PresetOwnerKey(carrier), local, proposed) { s.ProfileReview(carrier, local, current, proposed, gist, back) }
 
 @Composable
 private fun L10n.ProfileReview(
     carrier: DshCarrier, local: PersonalizationHost?, current: () -> Boolean,
-    proposed: ProfileBundle?, back: () -> Unit,
+    proposed: ProfileBundle?, gist: GistSession?, back: () -> Unit,
 ) {
     val s = this
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val live = { scope.isActive && current() }
     val importing = proposed != null
@@ -48,7 +46,8 @@ private fun L10n.ProfileReview(
     var checked by remember(model) { mutableStateOf(emptySet<String>()) }
     var decision by remember(model) { mutableStateOf<Review?>(null) }
     var install by remember { mutableStateOf<PluginChange?>(null) }
-    var qr by remember { mutableStateOf<String?>(null) }
+    var output by remember { mutableStateOf<ProfileOutput?>(null) }
+    val approval = remember(gist) { gist ?: GistSession() }
     val backIfIdle = { if (!busy) back() }
     BackHandler(onBack = backIfIdle)
     LaunchedEffect(model) {
@@ -100,9 +99,10 @@ private fun L10n.ProfileReview(
         AlertDialog(onDismissRequest = { notice = null }, text = { Text(message) },
             confirmButton = { TextButton(onClick = { notice = null }) { Text(commonClose) } })
     }
-    qr?.let { value ->
-        AlertDialog(onDismissRequest = { qr = null }, text = { ShareQr(value, pluginsShareQrCode, s) },
-            confirmButton = { TextButton(onClick = { qr = null }) { Text(commonClose) } })
+    val prepared = output
+    if (prepared != null) {
+        ProfileSharePanel(s, prepared, approval, live) { output = null }
+        return
     }
     val bundle = loaded
     val enabled = !busy && live() && install == null && decision == null && bundle != null
@@ -110,17 +110,10 @@ private fun L10n.ProfileReview(
     fun export(label: String) {
         if (bundle == null || !enabled) return
         val selected = checked
-        val caption = name.trim().ifBlank { pluginsProfileTitle }
+        val caption = redactShare(name.trim()).ifBlank { pluginsProfileTitle }.limit(40)
         decision = Review(label, "$caption\n\n" + selected.joinToString("\n")) {
             val code = withContext(Dispatchers.Default) { profileCode(bundle.body(selected, caption)) }
-            if (live()) {
-                val link = "$ORIGIN/share/#p=$code"
-                when (label) {
-                    pluginsQrCode -> if (link.length <= 1800) qr = link else throw TooLarge()
-                    commonCopy -> if (code.length <= 200_000) copyLink(context, code) else throw TooLarge()
-                    else -> shareProfile(context, s, caption, code, label == pluginsSaveAsFile, live)
-                }
-            }
+            if (live()) output = ProfileOutput(caption, code)
         }
     }
     val changes = model.changes.values.filter { "settings:${it.ns}" in checked }
@@ -264,9 +257,8 @@ private fun L10n.ProfileReview(
             }
             if (!importing && !bundle.empty) item {
                 DshSettingsSection(title = stateShareCode) {
-                    for (label in listOf(pluginsShareLink, commonCopy, pluginsQrCode, pluginsSaveAsFile)) {
-                        DshSettingsRow(label, enabled = enabled && checked.isNotEmpty(), onClick = { export(label) })
-                    }
+                    DshSettingsRow(pluginsShareProfile, enabled = enabled && checked.isNotEmpty(),
+                        onClick = { export(commonShare) })
                 }
             }
         }
