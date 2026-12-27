@@ -11,7 +11,7 @@ internal fun pluginVisual(raw: JsonObject): ReplyPart? {
     val type = (raw["type"] as? JsonPrimitive)?.content
     if (type !in setOf("chart", "compare", "steps", "callout")) return null
     val body = JsonObject(raw - "role" - "style")
-    return parseVisualReply(MarkdownBlock.CodeBlock("dsh-ui", body.toString()))?.body
+    return parseVisualReply(MarkdownBlock.CodeBlock("dsh-ui", body.toString()), model = false)?.body
 }
 
 @Composable

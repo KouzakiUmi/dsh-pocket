@@ -143,7 +143,7 @@ internal fun VisualPart(part: ReplyPart, s: L10n, draft: ((String, String?) -> U
                 }
             }
         }
-        is ReplyPart.Chart, is ReplyPart.Table -> VisualFigure(part, title, s)
+        is ReplyPart.Chart, is ReplyPart.Table, is ReplyPlot -> VisualFigure(part, title, s)
         is ReplyPart.Timer -> ReplyTimer(part, title, s)
         is ReplyPart.Checklist -> ReplyChecklist(part, s)
         is ReplyPart.Options -> ReplyChoices(part, s, draft)
@@ -234,8 +234,7 @@ private fun ReplyChoices(part: ReplyPart.Options, s: L10n, draft: ((String, Stri
 @Composable
 internal fun ReplyChart(chart: ReplyPart.Chart, s: L10n, fullHeight: Dp? = null, capture: Boolean = false) {
     val scheme = MaterialTheme.colorScheme
-    val colors = DshThemeTokens.colors
-    val palette = listOf(scheme.primary, colors.success, colors.warning, scheme.tertiary, colors.danger, colors.info)
+    val palette = visualPalette()
     val kind = when (chart.kind) {
         "line" -> s.viewChartLine
         "area" -> s.viewChartArea

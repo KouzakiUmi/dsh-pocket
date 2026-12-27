@@ -48,7 +48,7 @@ private fun boundedJson(text: String): Boolean {
     return !string && depth == 0
 }
 
-private fun JsonObject.only(vararg names: String) = require(keys.all { it in names })
+internal fun JsonObject.only(vararg names: String) = require(keys.all { it in names })
 private fun JsonElement.label(limit: Int = 200): String = checkNotNull(jsonPrimitive.contentOrNull).trim().also {
     require(it.length in 1..limit && it.none { c ->
         c.category == CharCategory.FORMAT || c.isISOControl() && c !in "\r\n\t"
@@ -58,12 +58,14 @@ private fun JsonObject.value(key: String, limit: Int = 200) = getValue(key).labe
 private fun JsonObject.itemsOf(key: String, max: Int) = getValue(key).jsonArray.also { require(it.size in 1..max) }
 private fun JsonObject.tone() = get("tone")?.label()?.also { require(it in setOf("good", "warn", "bad", "info")) }
 
-internal fun parseVisualReply(block: MarkdownBlock.CodeBlock): VisualReply? {
+internal fun parseVisualReply(block: MarkdownBlock.CodeBlock, model: Boolean = true): VisualReply? {
     if (!block.closed || block.language != "dsh-ui" || !boundedJson(block.code)) return null
     return try {
         val json = Json.parseToJsonElement(block.code)
-        val root = if (json is JsonArray) buildJsonObject { put("type", "stack"); put("children", json) }
+        val source = if (json is JsonArray) buildJsonObject { put("type", "stack"); put("children", json) }
             else json.jsonObject
+        val data = if (model) visualData(source) else null
+        val root = if (data == null) source else resolveVisualValues(JsonObject(source - "data" - "calc"), data)
         if ("v" in root) require(root.getValue("v").jsonPrimitive.int in 1..2)
         val title = root["title"]?.label(80)
         var nodes = 0
@@ -119,7 +121,10 @@ internal fun parseVisualReply(block: MarkdownBlock.CodeBlock): VisualReply? {
                         }
                     })
                 }
-                "chart" -> chart(obj)
+                "chart" -> if (model && (obj["kind"] as? JsonPrimitive)?.content in setOf("scatter", "bubble", "points")) {
+                    visualScatter(obj)
+                } else chart(obj)
+                "plot" -> visualPlot(obj, requireNotNull(data))
                 "table" -> {
                     obj.only("columns", "rows")
                     fun cell(value: JsonElement?, limit: Int) = value?.jsonPrimitive?.contentOrNull
@@ -200,6 +205,7 @@ internal fun visualTable(headers: List<String>, align: List<String?>, input: Lis
 }
 
 internal fun ReplyPart.expands() = when (this) {
+    is ReplyPlot -> true
     is ReplyPart.Table -> columns.size > 3 || rows.size > 6
     is ReplyPart.Chart -> kind != "donut" && kind != "gauge"
     else -> false
