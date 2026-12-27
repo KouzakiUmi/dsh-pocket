@@ -185,6 +185,7 @@ private fun McpSettingsPage(
     var advanced by remember { mutableStateOf<CustomMcpServer?>(null) }
     val plugins = remember(carrier) { CarrierPluginSettingsGateway(carrier) { active() } }
     val accounts = rememberConnectorAccounts(carrier, current, safeMode)
+    val official = remember(plugins, scope) { OfficialConnectors(plugins, scope, local, safeMode) { active() } }
     var bundle by remember { mutableStateOf<String?>(null) }
     val state by controller.state.collectAsState()
     val hosted = remember(carrier, scope) { McpHostPage(PresetHost(carrier) { active() }, scope) }
@@ -200,6 +201,7 @@ private fun McpSettingsPage(
         controller.load()
         runtime.load()
         hosted.refresh()
+        official.load()
     }
     DisposableEffect(controller) { onDispose { controller.cancel(); hosted.dispose() } }
     BackHandler(enabled = state.page is McpPageMode.Edit && advanced == null) { controller.navigateBack() }
@@ -209,7 +211,7 @@ private fun McpSettingsPage(
     val selected = bundle
     if (selected != null) {
         CompositionLocalProvider(LocalConnectorAccounts provides accounts) {
-            PluginSettings(carrier, strings, onBack = { bundle = null }, current = { active() }, local = local,
+            PluginSettings(carrier, strings, onBack = { bundle = null; official.load() }, current = { active() }, local = local,
                 safeMode = safeMode, initialBundle = selected)
         }
     } else if (row != null) {
@@ -226,6 +228,7 @@ private fun McpSettingsPage(
             runtime.load()
             hosted.refresh()
             accounts.load()
+            official.load()
         },
         onStartAdd = controller::startAdd,
         onStartEdit = controller::startEdit,
@@ -239,6 +242,7 @@ private fun McpSettingsPage(
         runtime = runtime,
         hosted = hosted,
         accounts = accounts,
+        official = official,
         openPlugin = { if (active() && validPluginName(it)) bundle = it },
         onAdvanced = if (plugins.capabilities().canConfigure) ({ server ->
             if (active() && controller.state.value.acceptsRuntime(server.name) &&
@@ -271,6 +275,7 @@ internal fun McpSettingsContent(
     runtime: McpRuntime? = null,
     hosted: McpHostPage? = null,
     accounts: ConnectorAccounts? = null,
+    official: OfficialConnectors? = null,
     openPlugin: ((String) -> Unit)? = null,
     onAdvanced: ((CustomMcpServer) -> Unit)? = null,
     onImport: (() -> Unit)? = null,
@@ -368,7 +373,8 @@ internal fun McpSettingsContent(
         when (val page = state.page) {
             McpPageMode.List -> {
                 if (accounts != null) item("accounts") {
-                    ConnectorSection(accounts, accounts.rows.values.toList(), strings, open = openPlugin)
+                    val listing = accounts.rows.values.filterNot { official?.inCatalog(it.pkg) == true }
+                    ConnectorSection(accounts, listing, strings, open = openPlugin)
                 }
                 val customNames = state.servers.mapTo(mutableSetOf()) { it.name }
                 val hostRows = hosted?.snapshot?.rows.orEmpty()
@@ -378,7 +384,8 @@ internal fun McpSettingsContent(
                 val empty = others.isEmpty() && state.servers.isEmpty() && hostRows.isEmpty()
                 val canImport = onImport != null && state.available && (state.revision != null || state.canEnable)
                 if (!state.available && empty && !addHost && runtime?.loading != true && runtime?.failed != true &&
-                    hosted?.busy != true && hosted?.issue == null && accounts?.rows.isNullOrEmpty() && accounts?.failed != true) {
+                    hosted?.busy != true && hosted?.issue == null && accounts?.rows.isNullOrEmpty() && accounts?.failed != true &&
+                    official?.version == null && official?.failed != true) {
                     item(key = "unsupported") {
                         Box(
                             modifier = Modifier
@@ -454,6 +461,9 @@ internal fun McpSettingsContent(
                             }
                         }
                     }
+                }
+                if (official != null && accounts != null && openPlugin != null) {
+                    item("official-connectors") { OfficialConnectorSection(official, accounts, strings, openPlugin) }
                 }
             }
 

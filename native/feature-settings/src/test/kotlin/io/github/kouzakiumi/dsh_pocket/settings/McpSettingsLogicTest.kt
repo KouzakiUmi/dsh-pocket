@@ -270,6 +270,60 @@ class McpSettingsLogicTest {
         }
     }
 
+    @Test fun officialTargetsUseThePublishedConnectorBundleVersionAndNeverAcceptArbitrarySpecs() {
+        val strings = L10n.of(L10nLocale.En)
+        val bundle = PluginBundle(CarrierMcpSettingsGateway.CONNECTORS, official = true, availability = "installation",
+            optional = true, installed = false, version = "0.3.0-rc.4")
+        val names = OfficialConnector.entries.map { it.install(listOf(bundle), strings)?.entry?.target?.spec }
+        assertEquals(7, names.distinct().size)
+        assertEquals("@deepseek-ai/dsh-feishu@0.3.0-rc.4", names.first())
+        assertEquals("@deepseek-ai/dsh-linear@0.3.0-rc.4", names.last())
+        assertEquals(null, OfficialConnector.Feishu.install(emptyList(), strings))
+        assertEquals(null, OfficialConnector.Feishu.install(listOf(bundle.copy(version = "https://example.test")), strings))
+        assertEquals(null, OfficialConnector.Feishu.install(listOf(bundle,
+            PluginBundle(OfficialConnector.Feishu.pkg, installed = true, version = "0.3.0-rc.2")), strings))
+    }
+
+    @Test(timeout = 10_000) fun connectorActivationIsRequestedOnlyForAnEnabledUnchangedInstall(): Unit = runBlocking {
+        var enabled = false
+        var version = "0.3.0-rc.4"
+        var writes = 0
+        val carrier = Watch { method, args ->
+            when (method) {
+                "pluginManager/listBundles" -> DshRpcResult.Ok(Json.parseToJsonElement(
+                    """[{"name":"@deepseek-ai/dsh-client-ui-connectors","version":"$version","availability":"installation"},
+                       {"name":"@deepseek-ai/dsh-notion","version":"0.3.0-rc.4","installed":true,"enabled":$enabled}]"""
+                ))
+                "pluginManager/setBundleEnabled" -> {
+                    assertEquals(Json.parseToJsonElement("""{"name":"@deepseek-ai/dsh-notion","enabled":true}"""), args)
+                    enabled = true
+                    writes++
+                    DshRpcResult.Ok(Json.parseToJsonElement("""{"application":"applied"}"""))
+                }
+                else -> error("Unexpected host action")
+            }
+        }
+        val catalog = OfficialConnectors(CarrierPluginSettingsGateway(carrier), this, true, false) { true }
+        catalog.load()
+        yield()
+        val old = catalog.bundles.last()
+        assertEquals(null, catalog.offer)
+        version = "0.4.0"
+        catalog.toggle(old, true)
+        yield()
+        assertEquals(0, writes)
+        assertTrue(catalog.failed)
+        catalog.load()
+        yield()
+        catalog.toggle(old, true)
+        yield()
+        assertEquals(0, writes)
+        catalog.toggle(catalog.bundles.last(), true)
+        yield()
+        assertEquals(1, writes)
+        assertEquals(OfficialConnector.Notion.pkg, catalog.offer)
+    }
+
     @Test fun connectorHandoffRejectsUntrustedSchemesAndCredentialBearingUrls() {
         for (value in listOf("intent://app", "file:///private", "https://key@auth.example", "http://auth.example/login")) {
             assertEquals(null, connectorAuthorizationUrl(value))
