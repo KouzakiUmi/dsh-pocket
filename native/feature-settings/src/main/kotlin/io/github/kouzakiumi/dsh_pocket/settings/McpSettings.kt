@@ -30,6 +30,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.activity.compose.BackHandler
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.connectorsFailed
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpEnableFailed
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpNotEditable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -149,15 +155,25 @@ fun McpSettings(
     strings: L10n,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    current: () -> Boolean = { true },
+) = key(EngineOwner(carrier)) {
+    McpSettingsPage(carrier, strings, onBack, modifier, current)
+}
+
+@Composable
+private fun McpSettingsPage(
+    carrier: DshCarrier, strings: L10n, onBack: () -> Unit, modifier: Modifier, current: () -> Boolean,
 ) {
     val scope = rememberCoroutineScope()
+    val active by rememberUpdatedState(current)
     val controller = remember(carrier, scope) {
-        McpSettingsController(CarrierMcpSettingsGateway(carrier), scope)
+        McpSettingsController(CarrierMcpSettingsGateway(carrier) { active() }, scope)
     }
     val state by controller.state.collectAsState()
 
     LaunchedEffect(controller) { controller.load() }
     DisposableEffect(controller) { onDispose { controller.cancel() } }
+    BackHandler(enabled = state.page is McpPageMode.Edit) { controller.navigateBack() }
 
     McpSettingsContent(
         state = state,
@@ -194,8 +210,8 @@ internal fun McpSettingsContent(
 ) {
     val colors = MaterialTheme.colorScheme
     val dshColors = DshThemeTokens.colors
-    var pendingDelete by remember { mutableStateOf<CustomMcpServer?>(null) }
-    var pendingRiskConfirm by remember { mutableStateOf(false) }
+    var pendingDelete by remember(state.revision, state.page) { mutableStateOf<CustomMcpServer?>(null) }
+    var pendingRiskConfirm by remember(state.page, state.draft) { mutableStateOf(false) }
 
     val title = when (state.page) {
         McpPageMode.List -> "MCP"
@@ -208,15 +224,16 @@ internal fun McpSettingsContent(
         onNavigateBack = onBack,
         backContentDescription = strings.commonBack,
         actions = {
-            if (state.page == McpPageMode.List && state.available && state.capabilities.canListCustom) {
+            if (state.page == McpPageMode.List && state.capabilities.canListCustom) {
                 TextButton(
                     onClick = onRefresh,
-                    enabled = !state.loading,
+                    enabled = !state.loading && state.busyIds.isEmpty(),
                     modifier = Modifier.testTag(McpSettingsTags.Refresh),
                 ) { Text(strings.pluginsRefresh) }
-                if (state.capabilities.canSave) {
+                if (state.available && state.capabilities.canSave && (state.revision != null || state.canEnable)) {
                     TextButton(
                         onClick = onStartAdd,
+                        enabled = !state.loading && state.busyIds.isEmpty(),
                         modifier = Modifier.testTag(McpSettingsTags.Add),
                     ) { Text(strings.commonAdd) }
                 }
@@ -229,7 +246,8 @@ internal fun McpSettingsContent(
                 val message = when {
                     state.conflict -> strings.mcpConflict
                     state.savedNotice -> strings.commonSaved
-                    else -> state.error?.ifBlank { strings.mcpUnsupported } ?: strings.mcpUnsupported
+                    state.canEnable -> strings.mcpEnableFailed
+                    else -> strings.connectorsFailed
                 }
                 val bg = when {
                     state.savedNotice -> dshColors.successContainer
@@ -254,7 +272,7 @@ internal fun McpSettingsContent(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(message, style = MaterialTheme.typography.bodySmall, color = fg, modifier = Modifier.weight(1f))
-                        if (state.conflict) {
+                        if ((state.conflict || state.error != null) && state.page == McpPageMode.List) {
                             TextButton(onClick = onRefresh) { Text(strings.commonRetry) }
                         }
                         IconButton(onClick = onDismissBanner, modifier = Modifier.size(28.dp)) {
@@ -312,9 +330,9 @@ internal fun McpSettingsContent(
                                 McpServerRow(
                                     server = server,
                                     busy = server.id in state.busyIds,
-                                    canToggle = state.capabilities.canToggle,
-                                    canEdit = state.capabilities.canSave && server.raw != null,
-                                    canDelete = state.capabilities.canRemove && !server.inherited,
+                                    canToggle = state.capabilities.canToggle && !state.loading && state.busyIds.isEmpty(),
+                                    canEdit = state.capabilities.canSave && server.raw != null && !state.loading && state.busyIds.isEmpty(),
+                                    canDelete = state.capabilities.canRemove && !server.inherited && !state.loading && state.busyIds.isEmpty(),
                                     strings = strings,
                                     onToggle = { enabled -> onToggle(server, enabled) },
                                     onEdit = { onStartEdit(server) },
@@ -588,7 +606,7 @@ private fun McpServerRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 val subtitle = when {
-                    server.error != null -> server.error
+                    server.error != null -> strings.mcpNotEditable
                     server.raw == null -> strings.mcpUnrecognized
                     server.inherited -> strings.mcpInheritedNote
                     !server.enabled -> strings.mcpOff

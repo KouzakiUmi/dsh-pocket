@@ -1,14 +1,15 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
-import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import kotlin.time.Duration
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -16,6 +17,84 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class McpSettingsLogicTest {
+
+    private class Watch(private val snapshot: JsonObject? = null, private val error: JsonObject? = null) :
+        DshCarrier, DshMuxLink {
+        override val kind = "remote-relay"
+        private lateinit var frame: DshMuxFrameHandler
+        private var stream = ""
+        var cancelled = false
+        var released = false
+        val opened = CompletableDeferred<Unit>()
+        override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult =
+            error("watch endpoints must never use unary RPC")
+        override suspend fun openLink(options: DshMuxOptions): DshMuxLink = this
+        override fun start(onFrame: DshMuxFrameHandler, onLost: DshMuxLossHandler) { frame = onFrame }
+        override fun open(streamId: String, endpoint: String, payload: JsonObject) {
+            assertEquals("connectors/watchServers", endpoint)
+            assertEquals(Json.parseToJsonElement("""{"args":{}}"""), payload)
+            stream = streamId
+            opened.complete(Unit)
+            frame(buildJsonObject { put("streamId", "another"); put("type", "end") })
+            snapshot?.let { frame(buildJsonObject { put("streamId", stream); put("type", "item"); put("value", it) }) }
+            error?.let { frame(buildJsonObject { put("streamId", stream); put("type", "error"); put("error", it) }) }
+        }
+        override fun sendItem(streamId: String, value: JsonElement?) = error("no uplink")
+        override fun endUplink(streamId: String) = error("no uplink")
+        override fun cancel(streamId: String) { assertEquals(stream, streamId); cancelled = true }
+        override suspend fun close(code: Int, reason: String) { released = true }
+    }
+
+    @Test(timeout = 10_000) fun snapshotsUseTheOwnedStreamAndCleanUpOnReadAndCancellation(): Unit = runBlocking {
+        val row = Watch(Json.parseToJsonElement("""{"available":true,"revision":"r","servers":[]}""").jsonObject)
+        assertEquals("r", CarrierMcpSettingsGateway(row).listCustomServers()?.revision)
+        assertTrue(row.cancelled && row.released)
+        val idle = Watch()
+        val pending = async { CarrierMcpSettingsGateway(idle).listCustomServers() }
+        idle.opened.await()
+        pending.cancel()
+        pending.join()
+        assertTrue(idle.cancelled && idle.released)
+    }
+
+    @Test(timeout = 10_000) fun missingExportAndPermissionRefusalAreDistinctAndNeverEnableOnRead(): Unit = runBlocking {
+        fun failure(remote: Boolean) = Watch(error = buildJsonObject {
+            put("code", "METHOD_NOT_ALLOWED")
+            putJsonObject("details") { put("remote", remote); put("endpoint", "connectors/watchServers") }
+        })
+        assertEquals(null, CarrierMcpSettingsGateway(failure(true)).listCustomServers())
+        assertTrue(runCatching { CarrierMcpSettingsGateway(failure(false)).listCustomServers() }
+            .exceptionOrNull() is DshRemoteException)
+        val bad = Watch(Json.parseToJsonElement("""{"available":true,"revision":"r","servers":[{}]}""").jsonObject)
+        assertTrue(runCatching { CarrierMcpSettingsGateway(bad).listCustomServers() }
+            .exceptionOrNull() is DshProtocolException)
+    }
+
+    @Test(timeout = 10_000) fun anEditorCannotOverwriteChangesEvenWhenTheListRefreshed(): Unit = runBlocking {
+        val old = CustomMcpServer("i", "work", false, "on",
+            Json.parseToJsonElement("""{"transport":"stdio","command":"one"}""").jsonObject)
+        var rows = CustomMcpServerList(true, "r1", listOf(old))
+        val gateway = FakeGateway(onList = { rows })
+        val controller = McpSettingsController(gateway, this)
+        controller.load()
+        yield()
+        controller.startEdit(old)
+        controller.updateDraft { it.copy(command = "edited") }
+        rows = CustomMcpServerList(true, "r2", listOf(old.copy(raw =
+            Json.parseToJsonElement("""{"transport":"stdio","command":"new"}""").jsonObject)))
+        controller.saveDraft()
+        yield()
+        assertTrue(controller.state.value.conflict)
+        assertTrue(gateway.saves.isEmpty())
+        assertEquals("edited", controller.state.value.draft.command)
+        controller.navigateBack()
+        yield()
+        assertEquals("", controller.state.value.draft.command)
+        controller.removeServer(old)
+        yield()
+        assertTrue(gateway.removes.isEmpty())
+        controller.cancel()
+    }
 
     private class FakeGateway(
         var caps: McpHostCapabilities = McpHostCapabilities(
@@ -124,11 +203,12 @@ class McpSettingsLogicTest {
         val gateway = FakeGateway(
             onList = { currentList },
             onToggle = { _, _, _ ->
-                currentList = currentList.copy(revision = "rev-2")
+                currentList = currentList.copy(revision = "rev-2", servers = listOf(inherited, custom.copy(state = "on")))
             },
             onSave = { _, _, _ ->
                 if (failConflict) throw DshRemoteException("connectors/conflict", "Changed elsewhere")
-                currentList = currentList.copy(revision = "rev-3")
+                currentList = currentList.copy(revision = "rev-3", servers = currentList.servers +
+                    CustomMcpServer("c2", "srv2", false, "on"))
             },
             onRemove = { _, _ ->
                 currentList = currentList.copy(revision = "rev-4", servers = listOf(inherited))
@@ -170,7 +250,7 @@ class McpSettingsLogicTest {
             assertTrue(controller.state.value.savedNotice)
 
             // Delete non-inherited server sends latest revision.
-            controller.removeServer(custom)
+            controller.removeServer(controller.state.value.servers.single { it.id == "c1" })
             yield()
             assertEquals(listOf("c1" to "rev-3"), gateway.removes)
             assertEquals("rev-4", controller.state.value.revision)
