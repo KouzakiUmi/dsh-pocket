@@ -11,9 +11,15 @@ internal class CallOutput(val notice: String? = null, val service: VoiceService?
 /** Resolve before opening the mic. A confirmed route is held for this call only. Never retry
  * recorded audio against another host, profile, or billing method after a failed request. */
 internal class VoiceCallServices(private val session: VoiceSession, private val s: L10n) {
-    private suspend fun cloud(input: Boolean, custom: Boolean, name: String = ""): Pair<VoiceService, String>? {
+    private suspend fun cloud(
+        input: Boolean, custom: Boolean, name: String = "", output: String? = null,
+    ): Pair<VoiceService, String>? {
         val profiles = session.profiles
-        val profile = if (custom) profiles.service(input) else null
+        val profile = when {
+            !custom -> null
+            input -> profiles.service(true)
+            else -> profiles.output(output) ?: throw VoiceNotConfigured()
+        }
         val managed = if (!custom && session.current()) session.account?.takeIf { it.available() } else null
         if (managed == null && !custom && profiles.deepSeekKey() == null) return null
         val service = VoiceService.resolve(profile, profiles, managed, name, session.current)
@@ -84,9 +90,9 @@ internal class VoiceCallServices(private val session: VoiceSession, private val 
         val raw = withContext(Dispatchers.IO) { session.prefs.string(OUTPUT_KEY) }
         val source = voiceSource(raw)
         if (source == "system") return CallOutput()
-        if (source != "openai" && source != "deepseek") return CallOutput(unavailable = true)
+        if (source !in setOf("openai", "deepseek", "preset", "custom")) return CallOutput(unavailable = true)
         return try {
-            val route = cloud(false, source == "openai", deepSeekVoice(raw))
+            val route = cloud(false, source != "deepseek", deepSeekVoice(raw), raw)
             if (route == null) CallOutput() else CallOutput(route.second, route.first)
         } catch (cancel: CancellationException) {
             throw cancel

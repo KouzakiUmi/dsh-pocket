@@ -468,7 +468,9 @@ class VoiceSession internal constructor(
         clearInput()
     }
 
-    fun read(text: String) {
+    fun read(text: String) = preview(text) {}
+
+    internal fun preview(text: String, completed: () -> Unit) {
         if (!active() || phase != VoicePhase.Idle) return
         stopReading()
         error = null
@@ -483,10 +485,10 @@ class VoiceSession internal constructor(
                     report(strings.speechNothingToRead)
                     return@launch
                 }
-                when (val source = voiceSource(raw)) {
+                when (voiceSource(raw)) {
                     "system" -> speakOnDevice(app, strings, clean, ::active, evidence = evidence)
-                    "openai", "deepseek" -> {
-                        val profile = if (source == "openai") profiles.service(input = false) else null
+                    "openai", "deepseek", "preset", "custom" -> {
+                        val profile = profiles.output(raw)
                         val service = cloud(profile, input = false, voice = deepSeekVoice(raw))
                         for (part in speechChunks(clean, 600)) {
                             ensureActive()
@@ -498,8 +500,10 @@ class VoiceSession internal constructor(
                             playCloudVoice(app, audio, service.deepSeek, ::active, evidence = evidence)
                         }
                     }
-                    else -> report(strings.speechNotSetUp)
+                    else -> { report(strings.speechNotSetUp); return@launch }
                 }
+                ensureActive()
+                if (active()) completed()
             } catch (_: TimeoutCancellationException) {
                 evidence.failed()
                 report(strings.speechReadFailed)
