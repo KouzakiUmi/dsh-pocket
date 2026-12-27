@@ -12,7 +12,15 @@ import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
+import kotlin.io.path.ExperimentalPathApi
+import kotlin.io.path.deleteRecursively
 import kotlinx.serialization.json.*
+
+// Only called on private staging, backup and trash folders. Path deletion never follows links.
+@OptIn(ExperimentalPathApi::class)
+private fun File.discardThemeFolder() {
+    runCatching { toPath().deleteRecursively() }
+}
 
 /** Flutter's application-support directory is filesDir. Call only on the IO dispatcher. */
 internal class LocalThemeLibrary(private val filesDir: File) {
@@ -44,10 +52,12 @@ internal class LocalThemeLibrary(private val filesDir: File) {
 
     // Flutter left .old-<timestamp>-user-<id> between renaming an old pack and publishing
     // its replacement. Recover only a missing destination and never follow a symbolic link.
+    private fun backups(id: String) = root.listFiles().orEmpty().filter {
+        it.isDirectory && it.canonicalFile == it && it.name.matches(Regex("""\.old-\d+-$id"""))
+    }
+
     private fun recover(id: String, target: File) {
-        val backup = root.listFiles().orEmpty().filter {
-            it.isDirectory && it.canonicalFile == it && it.name.matches(Regex("""\.old-\d+-$id"""))
-        }.maxByOrNull { it.name.substringAfter(".old-").substringBefore('-').toLongOrNull() ?: 0L }
+        val backup = backups(id).maxByOrNull { it.name.substringAfter(".old-").substringBefore('-').toLongOrNull() ?: 0L }
         if (backup != null) Files.move(backup.toPath(), target.toPath())
     }
 
@@ -70,7 +80,7 @@ internal class LocalThemeLibrary(private val filesDir: File) {
         return readBytes().decodeToString(throwOnInvalidSequence = true)
     }
 
-    private fun validateAssets(dir: File, pack: ThemePack) {
+    private fun validateAssets(dir: File, pack: ThemePack, complete: Boolean = false) {
         var total = 0L
         val names = mutableSetOf<String>()
         for (name in pack.referencedFonts + pack.referencedImages) {
@@ -84,18 +94,20 @@ internal class LocalThemeLibrary(private val filesDir: File) {
                 require(tag == 0x00010000 || tag == 0x4f54544f || tag == 0x74727565)
             } else {
                 require(file.length() in 1..IMAGE_LIMIT)
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(file.path, bounds)
-                require(bounds.outMimeType == "image/" + name.substringAfterLast('.').lowercase())
-                require(bounds.outWidth in 1..4096 && bounds.outHeight in 1..4096 &&
-                    bounds.outWidth * bounds.outHeight <= 4 * 1024 * 1024)
+                val image = inspectThemeArtwork(file.inputStream(), complete)
+                require(name.endsWith(image.suffix, ignoreCase = true))
+                if (complete && image.suffix == ".png") {
+                    val decoded = checkNotNull(BitmapFactory.decodeFile(file.path))
+                    try { require(decoded.width == image.width && decoded.height == image.height) }
+                    finally { decoded.recycle() }
+                }
             }
         }
     }
 
     class Stage internal constructor(internal val dir: File, val pack: ThemePack) : Closeable {
         override fun close() = synchronized(this) {
-            if (dir.exists() && dir.canonicalFile == dir && dir.name.startsWith(".staging-")) dir.deleteRecursively()
+            if (dir.exists() && dir.canonicalFile == dir && dir.name.startsWith(".staging-")) dir.discardThemeFolder()
             Unit
         }
     }
@@ -144,10 +156,10 @@ internal class LocalThemeLibrary(private val filesDir: File) {
                 parsed
             }
             check(file.delete())
-            validateAssets(stage, pack)
+            validateAssets(stage, pack, complete = true)
             return Stage(stage, pack)
         } catch (failure: Throwable) {
-            stage.deleteRecursively()
+            stage.discardThemeFolder()
             throw failure
         }
     }
@@ -170,7 +182,7 @@ internal class LocalThemeLibrary(private val filesDir: File) {
             copyAssets(initial, initial.folderPath?.let(::File), dir)
             return Stage(dir, initial)
         } catch (failure: Throwable) {
-            dir.deleteRecursively()
+            dir.discardThemeFolder()
             throw failure
         }
     }
@@ -187,16 +199,7 @@ internal class LocalThemeLibrary(private val filesDir: File) {
                     0x4f54544f -> ".otf"
                     else -> error("font")
                 }
-            } else {
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(tmp.path, bounds)
-                when (bounds.outMimeType) {
-                    "image/gif" -> ".gif"
-                    "image/webp" -> ".webp"
-                    "image/png" -> ".png"
-                    else -> error("image")
-                }
-            }
+            } else inspectThemeArtwork(tmp.inputStream(), complete = false).suffix
             val base = requestedName.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9_-]+"), "-")
                 .trim('-', '_').take(60).ifEmpty { if (font) "font" else "art" }
             val used = dir.listFiles().orEmpty().map { it.name.lowercase() }.toSet()
@@ -208,8 +211,7 @@ internal class LocalThemeLibrary(private val filesDir: File) {
             try {
                 val probe = if (font) ThemePack("test", "Test", typography = ThemeTypographySpec(uiFont = name))
                     else ThemePack("test", "Test", surfaces = ThemeSurfaceSpec(backdropImage = name))
-                validateAssets(dir, probe)
-                if (!font && suffix == ".png") checkNotNull(BitmapFactory.decodeFile(asset.path)).recycle()
+                validateAssets(dir, probe, complete = true)
                 name
             } catch (failure: Throwable) {
                 asset.delete()
@@ -238,7 +240,7 @@ internal class LocalThemeLibrary(private val filesDir: File) {
             require(work.dir.parentFile == root && work.dir.canonicalFile == work.dir)
             val pack = ThemePackParser.parse(File(work.dir, MANIFEST).manifestText())
             check(pack == work.pack)
-            validateAssets(work.dir, pack)
+            validateAssets(work.dir, pack, complete = true)
             val id = userThemeIdFor(pack.id)
             val target = File(root, id)
             val existing = selected(id)
@@ -260,24 +262,32 @@ internal class LocalThemeLibrary(private val filesDir: File) {
                 if (existing != null) Files.move(backup.toPath(), target.toPath())
                 throw failure
             }
-            if (existing != null) backup.deleteRecursively()
+            if (existing != null) backup.discardThemeFolder()
             id
         }
 
     @Synchronized fun remove(pack: ThemePack, clear: () -> Boolean) {
         require(isUserThemeId(pack.id) && selected(pack.id) == pack)
         val target = File(root, pack.id)
-        val trash = File(root, ".trash-${java.util.UUID.randomUUID()}")
-        Files.move(target.toPath(), trash.toPath())
-        try { check(clear()) } catch (failure: Throwable) {
-            Files.move(trash.toPath(), target.toPath())
+        // Move backups first. Otherwise an interrupted Flutter update can reappear after deletion.
+        val moved = mutableListOf<Pair<File, File>>()
+        try {
+            for (original in backups(pack.id) + target) {
+                val trash = File(root, ".trash-${java.util.UUID.randomUUID()}")
+                Files.move(original.toPath(), trash.toPath())
+                moved += original to trash
+            }
+            check(clear())
+        } catch (failure: Throwable) {
+            for ((original, trash) in moved.asReversed()) Files.move(trash.toPath(), original.toPath())
             throw failure
         }
-        trash.deleteRecursively()
+        for ((_, trash) in moved) trash.discardThemeFolder()
     }
 
     @Synchronized fun export(pack: ThemePack, output: OutputStream) {
         check(pack == selected(pack.id))
+        if (pack.folderPath != null) validateAssets(File(root, pack.id), pack, complete = true)
         val text = ThemePackParser.encodeToString(pack.copy(id = pack.publicId))
         val checked = ThemePackParser.parse(text)
         ZipOutputStream(output).use { zip ->
