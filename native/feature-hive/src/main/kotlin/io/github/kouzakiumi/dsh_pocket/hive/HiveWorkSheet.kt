@@ -24,6 +24,7 @@ internal fun HiveWorkSheet(
     connected: Boolean,
     onDismiss: () -> Unit,
     isLocalHost: Boolean = false,
+    defaultCwd: String? = null,
     submit: suspend (HiveWorkRequest) -> Unit,
 ) {
     val creating = target.room == null
@@ -31,7 +32,7 @@ internal fun HiveWorkSheet(
     val view = target.room?.let { host.rooms[it]?.view() }
     val scope = rememberCoroutineScope()
     var text by remember(target) { mutableStateOf("") }
-    var setup by remember(target, isLocalHost) { mutableStateOf(HiveRoomSetup()) }
+    var setup by remember(target, isLocalHost) { mutableStateOf(host.initialSetup(disabled, defaultCwd)) }
     var seat by remember(target) { mutableStateOf(target.seat) }
     var busy by remember(target) { mutableStateOf(false) }
     var failed by remember(target) { mutableStateOf(false) }

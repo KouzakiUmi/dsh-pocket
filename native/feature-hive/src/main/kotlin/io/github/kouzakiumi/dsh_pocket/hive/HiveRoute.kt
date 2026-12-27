@@ -33,10 +33,12 @@ fun HiveRoute(
     disabledLocally: Set<String> = emptySet(),
     isLocalHost: Boolean = false,
     initialRoom: String? = null,
+    defaultCwd: String? = null,
+    across: Boolean = true,
 ) {
-    val client = remember(HiveCarrierKey(carrier)) { HiveWatchClient(carrier) }
+    val client = remember(HiveCarrierKey(carrier), across) { HiveWatchClient(carrier, across) }
     key(client) {
-        HiveConnected(client, strings, onBack, modifier, onOpenMemberChat, disabledLocally, isLocalHost, initialRoom)
+        HiveConnected(client, strings, onBack, modifier, onOpenMemberChat, disabledLocally, isLocalHost, initialRoom, defaultCwd)
     }
 }
 
@@ -53,6 +55,7 @@ internal fun HiveConnected(
     disabledLocally: Set<String> = emptySet(),
     isLocalHost: Boolean = false,
     initialRoom: String? = null,
+    defaultCwd: String? = null,
 ) {
     // Capture the displayed snapshot in callbacks, including ask identity and room revision.
     val host = client.view.collectAsState().value
@@ -169,6 +172,7 @@ internal fun HiveConnected(
         work?.let { target ->
             HiveWorkSheet(
                 target, host, disabledLocally, strings, true, onDismiss = { work = null }, isLocalHost = isLocalHost,
+                defaultCwd = defaultCwd,
             ) { input ->
                 val latest = client.current(owner)
                 check(latest.id == target.hostId)

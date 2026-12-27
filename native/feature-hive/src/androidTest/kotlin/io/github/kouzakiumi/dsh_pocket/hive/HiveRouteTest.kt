@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -66,6 +67,9 @@ class HiveRouteTest {
         rule.onNodeWithTag("hive-pick-hidden").assertDoesNotExist()
         rule.onNodeWithTag("hive-work-submit").assertIsNotEnabled()
         rule.onNodeWithTag("hive-work-text").performTextInput("  review  ")
+        rule.onNodeWithTag("hive-pick-dsh").assertIsSelected().performScrollTo().performClick()
+        rule.onNodeWithTag("hive-pick-codex").assertIsSelected().performScrollTo().performClick()
+        rule.onNodeWithTag("hive-work-submit").assertIsNotEnabled()
         rule.onNodeWithTag("hive-pick-dsh").performScrollTo().performClick()
         rule.onNodeWithTag("hive-pick-codex").performScrollTo().performClick()
         rule.onNodeWithTag("hive-work-submit").performScrollTo().performClick()

@@ -288,6 +288,26 @@ class HiveWatchClientTest {
     }
 
     @Test(timeout = 30_000)
+    fun localOnlyWatchDoesNotRequestAnyNeighbourFeed(): Unit = runBlocking {
+        val scope = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext.job))
+        val transport = FakeTransport()
+        val client = HiveWatchClient(transport, scope, across = false)
+        try {
+            client.start()
+            yield()
+            val hive = transport.openChannelFor("host-a/hive")
+            transport.emitFrame("""["data",$hive,[[1,{"here":{"id":"phone","agents":[{"id":"dsh"}]}}]]]""")
+            transport.emitFrame("""["node","peer",1,["host-a"],"boot"]""")
+            yield()
+            assertTrue(transport.sentFrames.none { it.toString().contains("peer/") })
+            assertNotNull(client.connection.value)
+            assertTrue(client.view.value.neighbours.isEmpty())
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test(timeout = 30_000)
     fun roomFilesRequireLiveOwnershipAndDeliveredPathsAndEnforceTheAdvertisedLimits(): Unit = runBlocking {
         val scope = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext.job))
         val transport = FakeTransport { _, _ ->

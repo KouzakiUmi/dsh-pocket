@@ -45,6 +45,19 @@ class HiveRoomModelTest {
     }
 
     @Test
+    fun newRoomDefaultsToThreeOnTheLargestAvailableDeviceAndTheCurrentWorkspace() {
+        val desk = HiveHostView.empty.copy(id = "desk", agents = listOf("a", "b", "c", "d").map { HiveHostAgent(it, it) })
+        val phone = HiveHostView.empty.copy(id = "phone", agents = listOf(HiveHostAgent("dsh", "DSH")),
+            neighbours = listOf(desk))
+        val initial = phone.initialSetup(emptySet(), "/work")
+        assertEquals(listOf("a@desk", "b@desk", "c@desk"), initial.seats.map { it.candidate.address(phone.id) })
+        assertEquals("/work", initial.cwd)
+        assertEquals(listOf(HiveCandidate("desk", "a")), initial.starters)
+        assertTrue(initial.seats.none { it.riskAccepted || skipsHiveApproval(it.mode) })
+        assertEquals("dsh", phone.copy(neighbours = emptyList()).initialSetup(emptySet(), null).seats.single().candidate.agent)
+    }
+
+    @Test
     fun newRoomRosterHonoursHostOverridesAndExcludesIndirectOrDuplicateIds() {
         val roster = listOf("dsh", "codex", "other", "other", "agent@peer").map { HiveHostAgent(it, it) }
         val view = HiveHostView.empty.copy(agents = roster)
