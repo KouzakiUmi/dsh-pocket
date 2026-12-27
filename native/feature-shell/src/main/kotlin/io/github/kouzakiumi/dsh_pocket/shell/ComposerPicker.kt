@@ -72,22 +72,24 @@ private fun PaletteView(
 @Composable
 internal fun ComposerCandidates(
     picker: ComposerPicker, model: ChatHostModel, chat: Conversation?, field: TextFieldState?,
-    s: L10n, slash: String?, commands: List<ComposerCommand>, enabled: Boolean, run: (String) -> Unit,
+    s: L10n, slash: String?, commands: List<ComposerCommand>, enabled: Boolean,
+    agentCurrent: (() -> Boolean)? = null, run: (String) -> Unit,
 ) {
     val jobs = rememberCoroutineScope()
     if (field == null || !enabled || picker.expanded) return
     val carrier = model.carrier ?: return
     val context = LocalContext.current.applicationContext
     val prefs = remember(context) { FlutterSharedPrefsStore(context) }
-    val source = remember(carrier, chat) { ReferenceSource(carrier, chat?.id, prefs) }
-    val q = if (!field.selection.collapsed || !carrier.supportsReferences()) null
+    // An external Agent never resolves mentions or files through a DSH conversation.
+    val q = if (agentCurrent != null || !field.selection.collapsed || !carrier.supportsReferences()) null
         else referenceQuery(field.text.toString(), field.selection.end)
     val command = if (q == null) slash else null
     var dismissed by remember(q?.start, command) { mutableStateOf(false) }
     if ((q == null && command == null) || dismissed) return
-    var previous by remember(source) { mutableStateOf<Int?>(null) }
-    var sections by remember(source, q) { mutableStateOf<List<CandidateSection>?>(null) }
     val listing = if (q != null) {
+        val source = remember(carrier, chat) { ReferenceSource(carrier, chat?.id, prefs) }
+        var previous by remember(source) { mutableStateOf<Int?>(null) }
+        var sections by remember(source, q) { mutableStateOf<List<CandidateSection>?>(null) }
         LaunchedEffect(source, q) {
             if (previous == q.start) delay(120)
             previous = q.start
@@ -106,17 +108,22 @@ internal fun ComposerCandidates(
                 "detail" to (exact.hint?.takeIf(String::isNotBlank) ?: exact.description)) to null)) { _, _ -> }
             return
         }
-        listOf(CandidateSection(s.activitySlashCommands, matchingCommands(commands, input).map {
-            Candidate("cmd:" + it.name, ReferenceKind.Command, "/" + it.name, it.name,
-                listOf(it.title.takeUnless { label -> label == it.name }, it.description)
-                    .filterNotNull().filter(String::isNotBlank).joinToString(" · "))
-        }))
+        matchingCommands(commands, input).groupBy { it.group ?: s.activitySlashCommands }.map { (group, rows) ->
+            CandidateSection(group, rows.map {
+                Candidate("cmd:" + it.name, ReferenceKind.Command, "/" + it.name, it.name,
+                    listOf(it.title.takeUnless { label -> label == it.name }, it.description)
+                        .filterNotNull().filter(String::isNotBlank).joinToString(" · "))
+            })
+        }
     }
     val choices = listing.orEmpty().flatMap { it.items }
     var index by remember(q, command, choices) { mutableIntStateOf(if (q?.text == "" || choices.isEmpty()) -1 else 0) }
     val active = choices.getOrNull(index)
     fun choose(item: Candidate, drill: Boolean) {
-        if (!model.owns(carrier) || model.selection !== chat || !choices.contains(item)) return
+        if (!model.owns(carrier) || !choices.contains(item)) return
+        if (agentCurrent != null) {
+            if (!agentCurrent()) return
+        } else if (model.selection !== chat) return
         if (q != null) {
             if (!field.selection.collapsed || referenceQuery(field.text.toString(), field.selection.end) != q) return
             val folder = drill && item.kind == ReferenceKind.Folder
@@ -157,8 +164,13 @@ internal fun ComposerCandidates(
         }
     }
     val pick by rememberUpdatedState<() -> Boolean> {
-        if (active == null || q == null || q.text.isEmpty() || field.composition != null) false
-        else { choose(active, false); true }
+        when {
+            field.composition != null -> false
+            agentCurrent != null && !command.isNullOrEmpty() && choices.isNotEmpty() &&
+                field.text.toString().trimStart() == "/" + command -> { choose(choices.first(), false); true }
+            active == null || q == null || q.text.isEmpty() -> false
+            else -> { choose(active, false); true }
+        }
     }
     DisposableEffect(picker) {
         picker.preview = { handle(it) }
@@ -183,8 +195,9 @@ internal fun ComposerCandidates(
                     ReferenceKind.Folder -> s.chatFolder
                     else -> s.chatChat
                 }
+                val icon = if (agentCurrent == null) null else commands.firstOrNull { it.name == item.wire }?.glyph
                 add(mapOf("kind" to "item", "title" to item.label, "detail" to item.detail,
-                    "icon" to item.kind.glyph, "drillLabel" to s.chatOpenFolder.takeIf { folder },
+                    "icon" to (icon ?: item.kind.glyph), "drillLabel" to s.chatOpenFolder.takeIf { folder },
                     "semantics" to if (q == null) item.label else s.chatMentionSemantics(kind, item.label),
                     "selected" to (item == active)) to item)
             }

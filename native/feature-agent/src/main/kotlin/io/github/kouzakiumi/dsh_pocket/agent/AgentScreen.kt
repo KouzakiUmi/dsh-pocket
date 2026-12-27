@@ -75,6 +75,8 @@ import io.github.kouzakiumi.dsh_pocket.chat.rememberChatImageInput
 import io.github.kouzakiumi.dsh_pocket.chat.rememberChatTimelineState
 import io.github.kouzakiumi.dsh_pocket.chat.shouldClearDraftAfterAccept
 import io.github.kouzakiumi.dsh_pocket.chat.shouldClearQuoteAfterAccept
+import io.github.kouzakiumi.dsh_pocket.chat.slashQuery
+import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.chat.withChatQuote
 import io.github.kouzakiumi.dsh_pocket.chat.ChatFileDraft
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -121,6 +123,8 @@ data class AgentScreenActions(
     val onHandoff: ((AgentChat, String, String) -> Boolean)? = null,
     val onSendAttachments: ((AgentWorkId?, Boolean, String, List<PromptImage>, List<ChatFileDraft>) -> Unit)? = null,
     val ownsRequest: (AgentWorkId) -> Boolean = { true },
+    val palette: AgentPalette? = null,
+    val onInit: (AgentChat) -> Unit = {},
 )
 
 object AgentTags {
@@ -153,6 +157,10 @@ fun AgentScreen(
         if (chat != null) {
             key(drafts, chat.draftKey) {
                 ChatPage(chat, backendName(chat.backendId), state, strings, actions, drafts ?: remember { AgentDrafts() })
+                if (history != null) DshBottomSheet(
+                    title = strings.agentBackendHistoryTitle(backendName(history.backendId)),
+                    closeContentDescription = strings.commonClose, onDismissRequest = actions.onCloseHistory,
+                ) { HistoryPage(history, strings, actions) }
             }
             return@Column
         }
@@ -394,8 +402,15 @@ private fun ChatPage(
             chat.connection == AgentConnection.Connected
     }
 
-    fun send(choice: AgentSendMenu? = null, steer: Boolean = false) {
+    var expanded by remember { mutableStateOf(false) }
+    val palette = actions.palette?.takeIf {
+        !expanded && answer == null && quote == null && images.attachments.isEmpty() &&
+            !images.busy && !chat.sending && !chat.stopping && !chat.configuring && page.history == null &&
+            chat.connection == AgentConnection.Connected && chat.activity.panel == null
+    }
+    fun send(choice: AgentSendMenu? = null, steer: Boolean = false, picked: Boolean = false) {
         val text = draft.text.toString()
+        if (!picked && palette?.pick() == true) return
         if (answer != null && choice == null && quote == null && images.attachments.isEmpty()) {
             actions.onComposerAnswer?.invoke(answer, text) {
                 if (draft.text.toString() == text) draft.clearText()
@@ -567,8 +582,35 @@ private fun ChatPage(
                 }
             },
             current = { picking && (takesImages || takesFiles) && !chat.sending && !chat.configuring })
+        val query = if (palette != null && draft.selection.collapsed) slashQuery(draft.text) else null
+        if (query != null && palette != null) {
+            val info = page.backends.firstOrNull { it.id == chat.backendId }
+            palette.Candidates(chat, info, draft, query, current = {
+                actions.activity.canRunCommand(chat) && !expanded && quote == null &&
+                    images.attachments.isEmpty() && !images.busy && draft.selection.collapsed
+            }) { name, app ->
+                if (!app || name == "login" && chat.capabilities.login) {
+                    draft.setTextAndPlaceCursorAtEnd("/$name")
+                    send(picked = true)
+                } else {
+                    draft.clearText()
+                    when (name) {
+                        "new" -> actions.onNew(chat.backendId)
+                        "model", "mode", "permissions", "approvals" -> openControls()
+                        "context", "usage", "cost" -> actions.activity.open(chat, AgentPanel.Usage)
+                        "agents" -> actions.activity.open(chat, AgentPanel.Lanes)
+                        "compact" -> actions.activity.askCompact(chat)
+                        "init" -> actions.onInit(chat)
+                        "status" -> details = true
+                        "resume" -> actions.onHistory(chat.backendId)
+                    }
+                }
+            }
+        }
         ChatComposer(
             draft = draft,
+            onExpand = { expanded = it },
+            onPreviewKey = palette?.let { it::key },
             labels = remember(strings) { ChatComposerLabels.from(strings) },
             focusRequester = focus,
             placeholder = strings.agentBackendPlaceholder(backend),

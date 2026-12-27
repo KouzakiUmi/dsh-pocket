@@ -97,6 +97,47 @@ class AgentControllerTest {
         assertEquals(1, chat.acceptedCount)
     }
 
+    @Test fun onlyTheLatestCommandInventoryOnTheSameAttachmentIsApplied() {
+        open()
+        val changed = """{"type":"commands.changed"}"""
+        pushes.tryEmit(events("""{"type":"commands.changed","parentCallId":"child"}"""))
+        assertEquals(0, ops("commands"))
+        val first = CompletableDeferred<String>()
+        replies["commands"] = { first.await() }
+        pushes.tryEmit(events(changed, changed))
+        assertEquals(1, ops("commands"))
+        replies["commands"] = { """{"commands":[{"name":"review"}]}""" }
+        pushes.tryEmit(events(changed))
+        first.complete("""{"commands":[{"name":"old"}]}""")
+        assertEquals("review", chat.capabilities.commands.single().name)
+        val second = CompletableDeferred<String>()
+        replies["commands"] = { second.await() }
+        pushes.tryEmit(events(changed))
+        open()
+        second.complete("""{"commands":[{"name":"previous"}]}""")
+        assertTrue(chat.capabilities.commands.isEmpty())
+    }
+
+    @Test fun initAndCompactMustStillBelongToTheDisplayedAgent() {
+        replies["open"] = { attachment().replace("\"capabilities\":{}", "\"capabilities\":{\"init\":true,\"compact\":true}") }
+        controller.startNew("claude")
+        val old = chat
+        controller.startNew("claude")
+        controller.initialize(old)
+        controller.activity.askCompact(old)
+        assertEquals(0, ops("init"))
+        assertNull(chat.activity.panel)
+        controller.initialize(chat)
+        assertEquals(1, ops("init"))
+        controller.activity.askCompact(chat)
+        assertEquals(AgentPanel.Usage, chat.activity.panel)
+        assertTrue(chat.activity.confirmation is AgentAction.Compact)
+        assertEquals(0, ops("compact"))
+        controller.activity.confirm(chat)
+        assertEquals(1, ops("compact"))
+        assertEquals(0, ops("submit"))
+    }
+
     @Test fun reusingARequestIdCannotCarryAnApprovalOrAnswerToTheNewCard() {
         open()
         val request = """{"type":"permission.request","request":{"requestId":"r","toolName":"shell"}}"""

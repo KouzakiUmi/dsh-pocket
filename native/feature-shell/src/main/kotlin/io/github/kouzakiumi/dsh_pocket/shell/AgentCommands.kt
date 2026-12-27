@@ -1,0 +1,131 @@
+package io.github.kouzakiumi.dsh_pocket.shell
+
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.input.key.KeyEvent
+import io.github.kouzakiumi.dsh_pocket.agent.AgentChat
+import io.github.kouzakiumi.dsh_pocket.agent.AgentPalette
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
+
+private data class Face(val title: String, val detail: String, val glyph: Int)
+
+private fun face(name: String, s: L10n): Face? =
+    when (name) {
+        "new" -> Face(s.commonNewChat, s.agentSlashNewHint, 0xe03f)
+        "clear" -> Face(s.agentSlashClearLabel, s.agentSlashNewHint, 0xe036)
+        "login" -> Face(s.agentSlashLoginLabel, s.agentSlashLoginHint, 0xe0b9)
+        "channel" -> Face(s.channelSlashLabel, s.channelSlashHint, 0xe087)
+        "model" -> Face(s.stateModelLabel, s.agentSlashModelHint, 0xe077)
+        "mode", "permissions", "approvals" -> Face(s.agentControlMode, s.agentSlashModeHint, 0xe083)
+        "context" -> Face(s.agentSlashContextLabel, s.agentSlashContextHint, 0xe0bd)
+        "compact" -> Face(s.stateCompactLabel, s.stateCommandCompactDescription, 0xe052)
+        "init" -> Face(s.agentSlashInitLabel, s.agentSlashInitHint, 0xe04c)
+        "status" -> Face(s.agentSlashDetailsLabel, s.agentSlashDetailsHint, 0xe0af)
+        "resume" -> Face(s.agentBackendHistory, s.agentSlashHistoryHint, 0xe0ae)
+        "settings" -> Face(s.agentSettingsTitle, s.agentSettingsEntryHint, 0xe03c)
+        "terminal" -> Face(s.botsTerminal, s.terminalCommandHint, 0xe04d)
+        "cost" -> Face(s.agentCmdCost, s.agentCmdCostHint, 0xe0bc)
+        "usage" -> Face(s.agentCmdUsage, s.agentCmdUsageHint, 0xe0bd)
+        "agents" -> Face(s.agentCmdAgents, s.agentCmdAgentsHint, 0xe0a3)
+        "mcp" -> Face(s.agentCmdMcp, s.agentCmdMcpHint, 0xe0a1)
+        "review" -> Face(s.agentCmdReview, s.agentCmdReviewHint, 0xe0ed)
+        "security-review" -> Face(s.agentCmdSecurityReview, s.agentCmdSecurityReviewHint, 0xe082)
+        "pr-comments" -> Face(s.agentCmdPrComments, s.agentCmdPrCommentsHint, 0xe0b3)
+        "memory" -> Face(s.agentCmdMemory, s.agentCmdMemoryHint, 0xe059)
+        "todos" -> Face(s.agentCmdTodos, s.agentCmdTodosHint, 0xe02a)
+        "export" -> Face(s.agentCmdExport, s.agentCmdExportHint, 0xe043)
+        "hooks" -> Face(s.agentCmdHooks, s.agentCmdHooksHint, 0xe0a8)
+        "plugin" -> Face(s.agentCmdPlugin, s.agentCmdPluginHint, 0xe0a0)
+        "add-dir" -> Face(s.agentCmdAddDir, s.agentCmdAddDirHint, 0xe040)
+        "diff" -> Face(s.agentCmdDiff, s.agentCmdDiffHint, 0xe091)
+        "plan" -> Face(s.agentCmdPlan, s.agentCmdPlanHint, 0xe0a6)
+        "mention" -> Face(s.agentCmdMention, s.agentCmdMentionHint, 0xe0ac)
+        "undo" -> Face(s.agentCmdUndo, s.agentCmdUndoHint, 0xe039)
+        "goal" -> Face(s.agentCmdGoal, s.agentCmdGoalHint, 0xe0a5)
+        "schedule" -> Face(s.agentCmdSchedule, s.agentCmdScheduleHint, 0xe018)
+        "browser" -> Face(s.agentCmdBrowser, s.agentCmdBrowserHint, 0xe00d)
+        else -> null
+    }
+
+/** Agent commands come from the attachment, never commands/list or skills/list of the selected DSH chat. */
+internal fun agentCommands(s: L10n, chat: AgentChat, backend: AgentBackendInfo?): List<ComposerCommand> {
+    val caps = chat.capabilities
+    val usage = chat.timeline.usage
+    val acp = chat.backendId.startsWith("acp:")
+    val mode = when (chat.backendId) {
+        "codex" -> "approvals"
+        "claude" -> "permissions"
+        else -> "mode"
+    }
+    val own = buildList {
+        add("new")
+        if (caps.models.isNotEmpty() || caps.efforts.isNotEmpty() || acp && chat.key != null) add("model")
+        if (caps.modes.isNotEmpty()) add(mode)
+        if (caps.context || caps.compact || usage.max != null || usage.limits.isNotEmpty()) add("context")
+        if (caps.compact) add("compact")
+        if (caps.init) add("init")
+        add("status")
+        add("resume")
+        if (caps.login) add("login")
+        if (backend != null && backend.id != "acp:dsh" && (backend.activeChannel != null || backend.oauth != null)) add("channel")
+        add("settings")
+    }
+    val vendor = caps.commands.filter { command ->
+        command.name.isNotBlank() && command.name.none { it.isWhitespace() || it.isISOControl() || it == '/' }
+    }.distinctBy { it.name }
+    return buildList {
+        for (name in own) {
+            if (acp && name != "model" && name != mode && vendor.any { it.name == name }) continue
+            val label = face(name, s) ?: continue
+            add(ComposerCommand(name, label.title, label.detail, app = true, group = s.agentSlashGroupApp, glyph = label.glyph))
+        }
+        for (command in vendor) {
+            val name = command.name
+            if (if (acp) name == "model" || name == "mode" else name in own) continue
+            val opens = !acp && when (name) {
+                "cost", "usage", "agents" -> true
+                "mode", "permissions", "approvals" -> caps.modes.isNotEmpty()
+                else -> false
+            }
+            val label = face(name, s)
+            val detail = command.description.orEmpty().trim()
+            val localized = detail.isEmpty() || !s.locale.tag.startsWith("en") && detail.none { it in '㐀'..'鿿' }
+            val hint = command.argumentHint?.trim()?.takeIf { !opens && it.isNotEmpty() }
+            add(ComposerCommand(name, label?.title ?: name, if (localized && label != null) label.detail else detail,
+                hint, app = opens, group = backend?.label ?: chat.backendId, glyph = label?.glyph))
+        }
+    }
+}
+
+internal class AgentCommandPalette(
+    private val model: ChatHostModel,
+    private val strings: L10n,
+    private val active: () -> Boolean,
+    private val open: (AgentChat, String) -> Unit,
+) : AgentPalette {
+    private val picker = ComposerPicker()
+    override fun key(event: KeyEvent) = picker.key(event)
+    override fun pick() = picker.pick()
+
+    @Composable
+    override fun Candidates(
+        chat: AgentChat, backend: AgentBackendInfo?, field: TextFieldState, query: String,
+        current: () -> Boolean, run: (String, Boolean) -> Unit,
+    ) {
+        val usage = chat.timeline.usage
+        val commands = remember(chat.backendId, chat.key, chat.capabilities, usage.max, usage.limits, backend) {
+            agentCommands(strings, chat, backend)
+        }
+        ComposerCandidates(picker, model, null, field, strings, query, commands, true,
+            agentCurrent = { active() && current() }) { name ->
+            val command = commands.firstOrNull { it.name == name } ?: return@ComposerCandidates
+            if (command.app && (name == "channel" || name == "settings")) {
+                field.clearText()
+                open(chat, name)
+            } else run(name, command.app)
+        }
+    }
+}

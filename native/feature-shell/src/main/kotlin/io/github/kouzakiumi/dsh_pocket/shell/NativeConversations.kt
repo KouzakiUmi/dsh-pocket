@@ -457,7 +457,17 @@ private fun HostDestinations(
                 back()
             }
         }
-        composable<AgentRoutePage> {
+        composable<AgentRoutePage> { entry ->
+            val palette = remember(entry, agentHost, strings) {
+                AgentCommandPalette(model, strings, active = {
+                    model.owns(carrier) && model.agentCarrier === agentHost && nav.currentBackStackEntry === entry
+                }) { _, name ->
+                    when (name) {
+                        "channel" -> nav.navigate(ChannelSettingsPage)
+                        "settings" -> nav.navigate(AgentSettingsPage)
+                    }
+                }
+            }
             val disabled by produceState<Set<String>?>(null, availability) {
                 value = withContext(Dispatchers.IO) { availability?.disabledBackends().orEmpty() }
             }
@@ -465,6 +475,7 @@ private fun HostDestinations(
             if (hidden == null) LinearProgressIndicator() else {
                 val member = model.memberChat(carrier)
                 AgentRoute(agentHost, strings, back, hidden, initialSessionKey = member, drafts = model.agentDrafts,
+                    palette = palette,
                     onInitialSessionHandled = {
                         if (model.memberChat(carrier) == member) model.setMemberChat(carrier, null)
                     })
