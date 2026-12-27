@@ -156,6 +156,28 @@ class ChatHomeShellTest {
         override suspend fun delete(id: String): String? = error("unsupported")
     }
 
+    @Test fun draftFolderPickerOffersCountsAndClearingWithoutCreatingOrEditingFolders() {
+        val actions = drawerActions()
+        val folders = actions.folders.layout.folders
+        var selected by mutableStateOf<String?>(null)
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                ChatMoveFolderSheet(actions.strings, folders, setOf(selected), true,
+                    onDismiss = { events += "close" }) { selected = it?.id }
+            }
+        }
+        tag("home-new-folder").assertDoesNotExist()
+        tag("home-move-out").assertDoesNotExist()
+        compose.onNodeWithText("1").assertExists()
+        tag("home-move-to-work").performClick()
+        compose.runOnIdle { assertEquals("work", selected) }
+        tag("home-move-out").performClick()
+        compose.runOnIdle {
+            assertNull(selected)
+            assertEquals(folders, actions.folders.layout.folders)
+        }
+    }
+
     @Test fun allExcludesCollapsedChildrenAndMovingIntoAFolderCanBeUndone() {
         val actions = drawerActions()
         compose.setContent { Shell(host = true, actions = actions) }
