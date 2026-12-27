@@ -46,6 +46,7 @@ internal fun VisualFigure(part: ReplyPart, title: String?, s: L10n) {
         Box(Modifier.padding(top = if (expands) 28.dp else 0.dp)) {
             when (part) {
                 is ReplyPart.Chart -> ReplyChart(part, s)
+                is ReplyPlot -> PlotFigure(part, s)
                 is ReplyPart.Table -> FigureTable(part, s)
                 else -> Unit
             }
@@ -66,6 +67,12 @@ internal fun VisualFigure(part: ReplyPart, title: String?, s: L10n) {
                     FigureHeader(node, heading, s) { opened = null }
                     when (node) {
                         is ReplyPart.Table -> FigureTable(node, s, full = true)
+                        is ReplyPlot -> BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+                            val height = maxOf(180.dp, maxHeight * .66f)
+                            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                                PlotFigure(node, s, fullHeight = height)
+                            }
+                        }
                         is ReplyPart.Chart -> BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
                             val height = maxOf(220.dp, maxHeight * .66f)
                             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -83,7 +90,11 @@ internal fun VisualFigure(part: ReplyPart, title: String?, s: L10n) {
 @Composable
 private fun FigureHeader(node: ReplyPart, title: String?, s: L10n, close: () -> Unit) {
     val actions = LocalVisualImageActions.current
-    val name = title ?: if (node is ReplyPart.Table) s.viewFullTable else s.viewFullChart
+    val name = title ?: when {
+        node is ReplyPart.Table -> s.viewFullTable
+        node is ReplyPlot && !node.scatter -> s.viewFullPlot
+        else -> s.viewFullChart
+    }
     val layer = rememberGraphicsLayer()
     var pending by remember { mutableStateOf<CompletableDeferred<Unit>?>(null) }
     fun export(save: Boolean) {
@@ -122,6 +133,7 @@ private fun FigureHeader(node: ReplyPart, title: String?, s: L10n, close: () -> 
                 when (node) {
                     is ReplyPart.Table -> FigureTable(node, s, capture = true)
                     is ReplyPart.Chart -> ReplyChart(node, s, capture = true)
+                    is ReplyPlot -> PlotFigure(node, s, capture = true)
                     else -> Unit
                 }
                 Text(appName, style = MaterialTheme.typography.labelSmall)

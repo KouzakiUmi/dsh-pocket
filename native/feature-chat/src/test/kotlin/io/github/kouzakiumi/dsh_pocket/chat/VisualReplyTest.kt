@@ -11,6 +11,66 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VisualReplyTest {
+    @Test fun boundedFormulaUsesTheOriginalPrecedenceDataLimitsAndLazyConditionals() {
+        val data = Json.parseToJsonElement("""{"qty":"4","items":[{"price":5}],"ready":true}""")
+        fun evaluate(text: String) = VisualFormula.compile(text, data)?.at(3.0)
+        assertEquals(-4.0, evaluate("-2^2")!!, 0.0)
+        assertEquals(512.0, evaluate("2^3^2")!!, 0.0)
+        assertEquals(20.0, evaluate("data.items[0].price * qty")!!, 0.0)
+        assertEquals(5.0, evaluate("sin(pi/2) + ln(e) + log(1000)")!!, 1e-9)
+        assertEquals(6.35, evaluate("sqrt(16)+round(2.345,2)")!!, 1e-9)
+        assertEquals(9.0, evaluate("if(ready==1,x^2,1/0)")!!, 0.0)
+        assertEquals(1.0, evaluate("-5%3")!!, 0.0)
+        for (invalid in listOf("missing", "1/0", "sqrt(-1)", "x<2<3", "x=0", "unknown(x)", "data.open()",
+            "1e900", "round(3,7)", "clamp(x,8,1)", "(".repeat(16) + "1" + ")".repeat(16), "1+".repeat(65) + "2",
+            "x".repeat(257))) assertNull(invalid, evaluate(invalid))
+        assertEquals("0.0", visualNumber(-.001, 1))
+        assertEquals("12,345.68", visualNumber(12345.678, 2))
+    }
+
+    @Test fun plotKeepsExplicitDomainsHolesAndLimitsAndDoesNotExtendThePluginSchema() {
+        val raw = """{"v":2,"type":"stack","data":{"price":5000,"qty":2},"calc":{"total":"price*qty","half":"total/2"},
+            "children":[{"type":"metric","label":"Total","value":{"=":"total","prefix":"¥","digits":0}},
+             {"type":"plot","x":[-2,2],"fn":[{"name":"Half","fn":"half*x","domain":[0,2]},"1/x"],
+             "points":[[0,2]],"marks":[{"x":1,"y":3,"label":"P"}]}]}"""
+        val group = parseVisualReply(MarkdownBlock.CodeBlock("dsh-ui", raw))!!.body as ReplyPart.Group
+        assertEquals("¥10,000", (group.items.first() as ReplyPart.Metric).value)
+        val plot = group.items.last() as ReplyPlot
+        assertTrue(plot.expands())
+        val ys = plot.curves.first().sample(plot.x)
+        assertEquals(161, ys.size)
+        assertNull(ys.first())
+        assertEquals(10000.0, ys.last()!!, 0.0)
+        assertNull(plot.curves.last().sample(plot.x)[80])
+        assertEquals("P", plot.points.last().label)
+        assertEquals(PlotAxis(-1.0, 1.0), plot.x.zoom(plot.x, .5, 0.0, 2.0))
+        assertEquals(plot.x, plot.x.zoom(plot.x, .5, 0.0, Double.NaN))
+        val flat = plotFit(listOf(1e20))
+        assertTrue(flat.low < 1e20 && flat.high > 1e20)
+        val many = """{"type":"plot","fn":["x","x","x","x","x"]}"""
+        val limited = parseVisualReply(MarkdownBlock.CodeBlock("dsh-ui", many))!!.body as ReplyPlot
+        assertEquals(4, limited.curves.size)
+        assertNull(pluginVisual(Json.parseToJsonElement(many).jsonObject))
+        assertNull(parseVisualReply(MarkdownBlock.CodeBlock("dsh-ui", """{"type":"plot","fn":"run()"}""")))
+        assertNull(parseVisualReply(MarkdownBlock.CodeBlock("dsh-ui", """{"type":{"=":"x"},"value":0}""")))
+    }
+
+    @Test fun scatterSharesThePlotViewportButHonorsTheSharedPointBudget() {
+        val raw = """{"type":"chart","kind":"bubble","series":[{"name":"A","points":[[1,2,4,"first"],
+            {"x":3,"y":5,"size":9,"label":"last"}]},{"points":[[4,8]]}],"trend":true}"""
+        val plot = parseVisualReply(MarkdownBlock.CodeBlock("dsh-ui", raw))!!.body as ReplyPlot
+        assertTrue(plot.trend)
+        assertTrue(plot.scatter)
+        assertEquals(listOf(0, 0, 1), plot.points.map { it.series })
+        assertEquals("last", plot.points[1].label)
+        assertEquals(9.0, plot.points[1].magnitude!!, 0.0)
+        assertNull(pluginVisual(Json.parseToJsonElement(raw).jsonObject))
+        val many = """{"type":"chart","kind":"scatter","points":[""" + List(350) { "[0,1]" }.joinToString(",") + "]}"
+        val limited = parseVisualReply(MarkdownBlock.CodeBlock("dsh-ui", many))!!.body as ReplyPlot
+        assertEquals(300, limited.points.size)
+        assertEquals(300L, limited.clippedPoints)
+    }
+
     @Test fun visualCopyUsesTheFlutterSummaryForBareAndFencedCardsWithoutEatingCodeExamples() {
         val zh = L10n.of(L10nLocale.Zh)
         val value = """{"type":"stack","title":"支出","children":[{"type":"metric","label":"月均","value":"¥4,180"}]}"""

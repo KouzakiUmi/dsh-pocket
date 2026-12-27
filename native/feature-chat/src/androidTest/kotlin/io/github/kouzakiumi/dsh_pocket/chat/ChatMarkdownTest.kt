@@ -33,6 +33,21 @@ class ChatMarkdownTest {
     @get:Rule
     val rule = createComposeRule()
 
+    @Test fun functionPlotReusesFullscreenFigureAndReadsTheSelectedAbscissa() {
+        val strings = L10n.forTag("en")
+        val json = """{"type":"plot","x":[-2,2],"fn":[{"fn":"x^2+1","name":"f"}]}"""
+        rule.setContent {
+            DshTheme(darkTheme = false) { ChatMarkdown("~~~dsh-ui\n$json\n~~~", visualStrings = strings) }
+        }
+        rule.onNodeWithTag("dsh-ui-plot").assertExists()
+        rule.onNodeWithContentDescription(strings.viewFullOpen).performClick()
+        rule.onNode(hasTestTag("dsh-ui-plot") and hasAnyAncestor(hasTestTag("dsh-ui-fullscreen")))
+            .performTouchInput { click() }
+        rule.onNodeWithTag("dsh-ui-readout").assertExists()
+        rule.onNodeWithContentDescription(strings.commonClose).performClick()
+        rule.onNodeWithTag("dsh-ui-readout").assertDoesNotExist()
+    }
+
     @Test fun workspaceImageRetriesUnderTheSameOwnerAndDropsItsGalleryWhenReplaced() {
         val strings = L10n.forTag("en")
         val source = java.io.ByteArrayOutputStream().also {
