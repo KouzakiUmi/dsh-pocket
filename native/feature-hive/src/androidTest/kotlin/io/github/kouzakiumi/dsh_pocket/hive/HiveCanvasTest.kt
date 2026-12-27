@@ -2,6 +2,8 @@ package io.github.kouzakiumi.dsh_pocket.hive
 
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -13,9 +15,15 @@ import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -105,5 +113,87 @@ class HiveCanvasTest {
             .assertContentDescriptionEquals("Phone, 2 agents")
             .performClick()
         assertEquals(listOf(0), selectedDevices)
+    }
+
+    @Test
+    fun mapStaysInteractiveThroughSelectionAndOnlyEntersADirectSessionOnSecondTap() {
+        val peer = HiveHostView.fromJson(Json.parseToJsonElement("""
+            {"id":"peer","name":"Office","agents":[{"id":"codex"}],"sessions":[{"key":"codex/s","busy":true}]}
+        """).jsonObject)
+        val phone = HiveHostView.fromJson(Json.parseToJsonElement("""
+            {"id":"phone","name":"Phone","agents":[{"id":"codex"},{"id":"dsh"}],
+             "sessions":[{"key":"codex/s","busy":true},{"key":"codex/extra","busy":true}]}
+        """).jsonObject, neighbours = listOf(peer, HiveHostView.empty.copy(id = "none", name = "Empty")))
+        val opened = mutableListOf<String>()
+        val fresh = mutableListOf<String>()
+        val commands = HiveMapActions({ true }, { _, _ -> }, { fresh.add(it.agent) })
+        val strings = L10n.of(L10nLocale.En)
+        var selected by mutableStateOf<String?>(null)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalHiveMapActions provides commands) {
+                    HiveHome(HiveRoomScreenState(host = phone, selectedCellId = selected), strings,
+                        HiveRoomCallbacks(onSelectCell = { selected = it }, onOpenMemberChat = { opened.add(it.key) }),
+                        rememberScrollState())
+                }
+            }
+        }
+        fun cell(id: String) = rule.onNodeWithTag(HiveCanvasTags.cell(id))
+        cell("0/codex").performScrollTo().performClick()
+        rule.onNodeWithTag("hive-map-chat").assertExists()
+        cell("0/codex/extra").performClick()
+        cell("0/codex/extra").assertIsSelected().performClick()
+        cell("1/codex").performClick()
+        rule.onNodeWithTag("hive-map-chat").assertDoesNotExist()
+        rule.onNodeWithTag("hive-map-new-chat").assertDoesNotExist()
+        cell("1/codex").performClick()
+        rule.onNodeWithTag("hive-map-panel").assertDoesNotExist()
+        cell("you").performClick()
+        rule.onNodeWithTag("hive-map-input").assertDoesNotExist()
+        cell("you").performClick()
+        cell("empty-device:2").performClick()
+        rule.onNodeWithText(strings.hiveNoAgents).assertIsDisplayed()
+        rule.onNodeWithTag(HiveCanvasTags.device("phone")).performClick()
+        rule.onNodeWithTag("hive-roster-0/dsh").performScrollTo().performClick()
+        cell("0/dsh").performClick()
+        rule.runOnIdle {
+            assertEquals(listOf("codex/extra"), opened)
+            assertEquals(listOf("dsh"), fresh)
+        }
+        rule.onNodeWithTag("hive-map-handle").performTouchInput { swipeDown(durationMillis = 95) }
+        rule.onNodeWithTag("hive-map-panel").assertDoesNotExist()
+    }
+
+    @Test
+    fun hourHistogramExcludesFutureAndExpiredEventsAndReplayCannotSend() {
+        val now = System.currentTimeMillis()
+        val bins = hiveHourBins(listOf(now, now + 1, now - 3_599_999, now - 3_600_000), now)
+        assertEquals(44, bins.size)
+        assertEquals(1, bins.first())
+        assertEquals(1, bins.last())
+        assertEquals(2, bins.sum())
+        val phone = HiveHostView.empty.copy(id = "phone", agents = listOf(HiveHostAgent("dsh", "DSH")),
+            talk = listOf(HiveHostTalk(now - 10, "dsh/a", "dsh/b", "note", "new", null)))
+        var selected by mutableStateOf<String?>(null)
+        val commands = HiveMapActions({ true }, { _, _ -> }, {})
+        val strings = L10n.of(L10nLocale.En)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalHiveMapActions provides commands) {
+                    HiveHome(HiveRoomScreenState(host = phone, selectedCellId = selected), strings,
+                        HiveRoomCallbacks(onSelectCell = { selected = it }), rememberScrollState())
+                }
+            }
+        }
+        rule.onNodeWithTag("hive-seek").performScrollTo().performTouchInput { click(center) }
+        rule.onNodeWithTag("hive-live").assertExists()
+        val dsh = rule.onNodeWithTag(HiveCanvasTags.cell("0/dsh"))
+        dsh.performScrollTo().performClick()
+        rule.onNodeWithTag("hive-map-input").assertDoesNotExist()
+        rule.onNodeWithTag("hive-map-new-chat").assertDoesNotExist()
+        rule.onNodeWithTag("hive-map-close").performClick()
+        rule.onNodeWithTag("hive-live").performScrollTo().performClick()
+        dsh.performClick()
+        rule.onNodeWithTag("hive-map-input").assertExists()
     }
 }

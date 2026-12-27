@@ -1,18 +1,25 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import io.github.kouzakiumi.dsh_pocket.chat.ChatAgentMark
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -138,6 +145,9 @@ data class HiveCanvasState(
     val gesturesEnabled: Boolean = true,
     val minScale: Float = 0.75f,
     val maxScale: Float = 2.5f,
+    val related: Set<String>? = null,
+    val signals: List<HiveCanvasSignal> = emptyList(),
+    val scrubbing: Boolean = false,
 )
 
 /**
@@ -216,9 +226,9 @@ fun HiveCanvas(
             state.across,
             state.roomy,
         ) {
-            val effectiveLargest = if (state.roomy) max(state.largestCellRadius, 38f) else state.largestCellRadius
-            val effectiveSpread = if (state.roomy) state.spread * 0.78f else state.spread
-            val effectiveAcross = if (state.roomy) max(10f, state.across * 0.85f) else state.across
+            val effectiveLargest = if (state.roomy) 50f else state.largestCellRadius
+            val effectiveSpread = if (state.roomy) 0.62f else state.spread
+            val effectiveAcross = if (state.roomy) 15.2f else state.across
             HiveCanvasLayout.of(
                 size = logicalSize,
                 devices = deviceCellLists,
@@ -230,7 +240,13 @@ fun HiveCanvas(
         }
 
         val cellById = remember(state.cells) { state.cells.associateBy { it.id } }
-        val mates = remember(layout, state.selectedCellId) { layout.matesOf(state.selectedCellId) }
+        val mates = state.related ?: remember(layout, state.selectedCellId) { layout.matesOf(state.selectedCellId) }
+        val motion = rememberHiveMotion(layout, state.signals, state.scrubbing)
+        val routes = remember(layout, state.selectedCellId, mates) {
+            val from = state.selectedCellId
+            if (from == null || from !in layout.cells) emptyList() else mates.filter { it in layout.cells }
+                .map { buildPolylinePath(layout.route(from, it).points) }
+        }
         var viewport by remember { mutableStateOf(HiveCanvasViewport()) }
         val currentViewport by rememberUpdatedState(viewport)
         val currentLogicalSize by rememberUpdatedState(logicalSize)
@@ -276,7 +292,9 @@ fun HiveCanvas(
                             val screenDp = HivePoint(px.x / density.density, px.y / density.density)
                             val hitCell = hiveHitTestCell(layout, screenDp, currentViewport)
                             if (hitCell != null) {
-                                currentOnSelectCell?.invoke(hitCell)
+                                val hit = cellById[hitCell]
+                                if (hit?.devicePlaceholder == true) currentOnSelectDevice?.invoke(hit.deviceIndex)
+                                else currentOnSelectCell?.invoke(hitCell)
                                 return@detectTapGestures
                             }
                             val hitDevice = hiveHitTestDevice(layout, screenDp, currentViewport)
@@ -311,7 +329,24 @@ fun HiveCanvas(
                     )
                 }) {
                     drawHiveBackground(layout, tint, innerHexPath, linkPaths, state.links)
+                    for (route in routes) drawPath(route, tint.accent.copy(alpha = .65f),
+                        style = Stroke(width = 1.8f, pathEffect = dashedEffect))
                     drawHivePulses(layout, state.pulses, tint)
+                    for (flight in motion.flights) {
+                        val elapsed = flight.elapsed.value
+                        val signal = flight.signal
+                        if (elapsed < flight.duration) {
+                            val t = elapsed / flight.duration
+                            val eased = if (t < .5f) 2 * t * t else 1 - 2 * (1 - t) * (1 - t)
+                            val pulse = HiveCanvasPulse(signal.id, signal.from, flight.to, eased)
+                            drawHivePulses(layout, listOf(pulse), tint, signal.ask)
+                        } else if (signal.done || signal.to.isNotEmpty()) {
+                            val at = layout.cells[flight.to] ?: continue
+                            val t = ((elapsed - flight.duration) / 1500f).coerceIn(0f, 1f)
+                            drawCircle(tint.honey.copy(alpha = (1 - t) * .65f), layout.radius * (1 + t * 1.8f),
+                                Offset(at.x, at.y), style = Stroke(width = 2f))
+                        }
+                    }
                     drawHiveCells(
                         layout = layout,
                         cellById = cellById,
@@ -330,7 +365,8 @@ fun HiveCanvas(
                 val cell = cellById[cellId] ?: continue
                 val screen = hiveWorldToScreen(center, viewport)
                 val sizeDp = (layout.radius * 1.9f * viewport.scale).coerceAtLeast(24f)
-                val isSelected = state.selectedCellId == cellId
+                val isSelected = if (cell.devicePlaceholder) state.selectedDeviceIndex == cell.deviceIndex
+                    else state.selectedCellId == cellId
                 val statusText = labels.statusLabel(cell.status)
                 val description = buildString {
                     append(labels.cellDescription(cell, statusText))
@@ -348,6 +384,7 @@ fun HiveCanvas(
                             )
                         }
                         .size(sizeDp.dp)
+                        .alpha(if (state.selectedCellId != null && !isSelected && cellId !in mates) .32f else 1f)
                         .testTag(HiveCanvasTags.cell(cellId))
                         .semantics {
                             contentDescription = description
@@ -356,12 +393,27 @@ fun HiveCanvas(
                         }
                         .combinedClickable(
                             enabled = state.gesturesEnabled,
-                            onClick = { currentOnSelectCell?.invoke(cellId) },
+                            onClick = {
+                                if (cell.devicePlaceholder) currentOnSelectDevice?.invoke(cell.deviceIndex)
+                                else currentOnSelectCell?.invoke(cellId)
+                            },
                             onLongClick = onLongPressCell?.let { cb -> { cb(cellId) } },
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (state.showCellLabels && cell.label.isNotBlank()) {
+                    val mark = (sizeDp * .48f).roundToInt().coerceIn(13, 42)
+                    if (cell.devicePlaceholder) {
+                        HiveDeviceIcon(state.devices[cell.deviceIndex].phone, mark, tint.ink)
+                    } else if (cell.agent == HIVE_ROOM_YOU) {
+                        Canvas(Modifier.size(mark.dp)) {
+                            val stroke = Stroke(width = size.width * .07f, cap = StrokeCap.Round)
+                            drawCircle(tint.ink, size.width * .17f, Offset(size.width * .5f, size.height * .29f), style = stroke)
+                            drawArc(tint.ink, 180f, 180f, false, Offset(size.width * .18f, size.height * .58f),
+                                Size(size.width * .64f, size.height * .55f), style = stroke)
+                        }
+                    } else if (cell.agent != null) {
+                        ChatAgentMark(cell.agent, cell.label, mark)
+                    } else if (state.showCellLabels && cell.label.isNotBlank()) {
                         Text(
                             text = cell.label,
                             style = MaterialTheme.typography.labelSmall.copy(
@@ -386,19 +438,23 @@ fun HiveCanvas(
                 for (index in layout.names.indices) {
                     val device = state.devices.getOrNull(index) ?: continue
                     val anchor = hiveWorldToScreen(layout.names[index], viewport)
-                    val cellCount = deviceCellLists.getOrNull(index)?.size ?: 0
+                    val group = deviceCellLists[index].mapNotNull(cellById::get).filter { !it.devicePlaceholder && it.id != HIVE_ROOM_YOU }
+                    val cellCount = group.size
+                    val working = group.count { it.status == HiveCellStatus.Busy || it.status == HiveCellStatus.Asked }
+                    val waits = group.any { it.status == HiveCellStatus.Waiting }
                     val isDeviceSelected = state.selectedDeviceIndex == index
-                    val labelWidth = 104f
+                    val labelWidth = if (working > 0 || waits) 138f else 104f
                     val labelHeight = 28f
                     Box(
                         modifier = Modifier
                             .offset {
                                 IntOffset(
-                                    x = ((anchor.x - labelWidth / 2f) * density.density).roundToInt(),
+                                    x = ((anchor.x - labelWidth / 2f).coerceIn(0f, max(0f, widthDp - labelWidth)) *
+                                        density.density).roundToInt(),
                                     y = ((anchor.y - labelHeight / 2f) * density.density).roundToInt(),
                                 )
                             }
-                            .widthIn(min = 48.dp, max = labelWidth.dp)
+                            .size(labelWidth.dp, labelHeight.dp)
                             .testTag(HiveCanvasTags.device(device.id))
                             .semantics {
                                 contentDescription = labels.deviceDescription(device, cellCount)
@@ -412,23 +468,59 @@ fun HiveCanvas(
                             .padding(horizontal = DshSpace.xs, vertical = 2.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            text = device.name,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = if (isDeviceSelected) FontWeight.Bold else FontWeight.Medium,
-                            ),
-                            color = when {
-                                isDeviceSelected -> tint.accent
-                                !device.online -> tint.ink.copy(alpha = 0.5f)
-                                else -> tint.ink
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center,
-                        )
+                        Row(Modifier.background(tint.plate, CircleShape).padding(horizontal = 6.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            HiveDeviceIcon(device.phone, 13, tint.ink)
+                            Text(
+                                text = device.name,
+                                modifier = Modifier.weight(1f, fill = false),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = if (isDeviceSelected) FontWeight.Bold else FontWeight.Medium,
+                                ),
+                                color = when {
+                                    isDeviceSelected -> tint.accent
+                                    !device.online -> tint.ink.copy(alpha = 0.5f)
+                                    else -> tint.ink
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                            )
+                            if (working > 0) Text("$working " + labels.statusLabel(HiveCellStatus.Busy),
+                                color = tint.honey, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            if (waits) Box(Modifier.size(6.dp).background(tint.accent, CircleShape))
+                        }
                     }
                 }
             }
+            for ((id, signal) in motion.captions) {
+                val origin = layout.cells[id] ?: continue
+                val center = hiveWorldToScreen(origin, viewport)
+                val width = min(172f, widthDp - 8f).coerceAtLeast(1f)
+                val x = (center.x - width / 2).coerceIn(0f, max(0f, widthDp - width))
+                val reach = layout.radius * viewport.scale + 4
+                val y = if (center.y > reach + 36f) center.y - reach - 36 else center.y + reach
+                Text(signal.text, Modifier.offset(x.dp, y.dp).size(width.dp, 36.dp)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.medium)
+                    .padding(horizontal = 8.dp, vertical = 6.dp).testTag("hive-caption-$id"),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun HiveDeviceIcon(phone: Boolean, scale: Int, color: Color) {
+    Canvas(Modifier.size(scale.dp)) {
+        val u = size.width / 24
+        val line = Stroke(2 * u, cap = StrokeCap.Round)
+        if (phone) {
+            drawRoundRect(color, Offset(6 * u, 2 * u), Size(12 * u, 20 * u), CornerRadius(2 * u), style = line)
+            drawCircle(color, 1.2f * u, Offset(12 * u, 18 * u))
+        } else {
+            drawRoundRect(color, Offset(2 * u, 4 * u), Size(20 * u, 13 * u), CornerRadius(2 * u), style = line)
+            drawLine(color, Offset(12 * u, 17 * u), Offset(12 * u, 21 * u), 2 * u)
+            drawLine(color, Offset(7 * u, 21 * u), Offset(17 * u, 21 * u), 2 * u)
         }
     }
 }
@@ -494,7 +586,9 @@ private fun DrawScope.drawHivePulses(
     layout: HiveCanvasLayout,
     pulses: List<HiveCanvasPulse>,
     tint: HiveCanvasTint,
+    ask: Boolean = false,
 ) {
+    val ink = if (ask) tint.accent else tint.honey
     val tailStroke = Stroke(width = 3f, cap = StrokeCap.Round, join = StrokeJoin.Round)
     for (pulse in pulses) {
         val path = layout.route(pulse.fromCellId, pulse.toCellId)
@@ -507,13 +601,13 @@ private fun DrawScope.drawHivePulses(
         if (segment.size >= 2) {
             drawPath(
                 path = buildPolylinePath(segment),
-                color = tint.honey.copy(alpha = 0.55f),
+                color = ink.copy(alpha = 0.55f),
                 style = tailStroke,
             )
         }
         val head = path.at(headDist)
         drawCircle(
-            color = tint.honey,
+            color = ink,
             radius = 4.2f,
             center = Offset(head.x, head.y),
         )

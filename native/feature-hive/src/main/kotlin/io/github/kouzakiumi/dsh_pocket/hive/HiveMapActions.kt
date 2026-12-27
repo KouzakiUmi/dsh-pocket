@@ -11,6 +11,8 @@ import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 internal val LocalHiveMapActions = compositionLocalOf<HiveMapActions?> { null }
 
@@ -18,7 +20,72 @@ internal class HiveMapActions(
     val canSend: (HiveOverviewMember) -> Boolean,
     val send: suspend (HiveOverviewMember, String) -> Unit,
     val newChat: ((HiveOverviewMember) -> Unit)?,
+    val local: Boolean = false,
+    val changeMode: (suspend (HiveOverviewMember, String, Boolean) -> Unit)? = null,
 )
+
+internal fun HiveOverviewMember.chatAction(
+    state: HiveRoomScreenState, actions: HiveRoomCallbacks, map: HiveMapActions?,
+): (() -> Unit)? {
+    if (device != 0 || node != state.host.id) return null
+    if (session != null) {
+        val open = actions.onOpenMemberChat ?: return null
+        return { open(session) }
+    }
+    val create = map?.newChat ?: return null
+    if (state.host.roomCandidates(state.disabledLocally).none { it.id == agent }) return null
+    return { create(this) }
+}
+
+internal suspend fun HiveWatchClient.setMapMode(
+    owner: HiveConnection, cell: HiveOverviewMember, mode: String, risk: Boolean, local: Boolean,
+) {
+    val host = current(owner)
+    val localDsh = local && cell.node == host.id && cell.agent == "dsh"
+    require(mode in hiveModes(cell.agent, localDsh))
+    require(!skipsHiveApproval(mode) || risk)
+    if (cell.room != null) {
+        val target = checkNotNull(host.seatTarget(cell.room, checkNotNull(cell.seat)))
+        check(target.agent == cell.agent && target.node == cell.node)
+        if (cell.node == host.id) check(target.key == cell.session?.key)
+        member(owner, target, local).setMode(mode, risk)
+    } else {
+        val session = checkNotNull(cell.session)
+        check(cell.device == 0 && cell.node == host.id && session.agent == cell.agent && session.room == null)
+        setSessionMode(owner, session, mode)
+    }
+}
+
+internal fun HiveOverviewMember.doing(s: L10n, now: Long): String? {
+    session?.still?.let { return s.hiveStill(maxOf(1L, (now - it) / 60_000)) }
+    val call = session?.doing ?: return null
+    fun arg(key: String) = (call.args[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+    if (call.name == "peer.retry") {
+        val n = arg("attempt")
+        val limit = arg("limit")
+        if (n != null && limit != null) return s.commonRetry + " $n/$limit"
+    }
+    val path = arg("path") ?: arg("file_path")
+    val detail = path?.substringAfterLast('/')?.substringAfterLast('\\') ?: arg("command")
+        ?: arg("pattern") ?: arg("query") ?: arg("description")
+    val verb = call.title?.takeIf { it.isNotBlank() } ?: call.name
+    return listOfNotNull(verb, detail?.let(::hiveHeadline)?.takeUnless { it in verb }).joinToString(" ")
+}
+
+@Composable
+internal fun HiveMemberTalk(id: String, snapshot: HiveOverview, s: L10n, now: Long) {
+    val own = snapshot.activity.asSequence().filter {
+        it.kind == HiveEventKind.Say && (it.cell == id || !it.all && id in it.to)
+    }.take(3)
+    for (event in own) {
+        val name = if (event.name == HIVE_ROOM_YOU) s.hiveYou else event.name
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(name + " · " + hiveHeadline(event.text), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(s.hiveAgo(event.time, now), style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
 
 internal fun HiveOverviewMember.canSpeak(host: HiveHostView, disabled: Set<String>): Boolean {
     if (room == null) return HiveCandidate(node, agent) in host.candidates(disabled)
@@ -55,7 +122,8 @@ internal fun HiveMapMemberPanel(
     state: HiveRoomScreenState,
     actions: HiveRoomCallbacks,
     s: L10n,
-    close: () -> Unit,
+    now: Long,
+    live: Boolean,
 ) {
     val map = LocalHiveMapActions.current
     val room = member.room
@@ -66,37 +134,71 @@ internal fun HiveMapMemberPanel(
     var draft by remember(member.id, member.node, room, seat, session?.key) { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf(false) }
-    if (member.device == 0) {
-        if (session != null) {
-            if (actions.onOpenMemberChat != null) {
-                TextButton({ close(); actions.onOpenMemberChat.invoke(session) }, Modifier.testTag("hive-map-chat")) {
-                    Text(s.hiveOpenChat)
-                }
-            }
-            HivePendingAsks(session.asks.map { session to it }, state, s, actions)
-        } else if (map?.newChat != null && state.host.roomCandidates(state.disabledLocally).any { it.id == member.agent }) {
-            TextButton({ close(); map.newChat.invoke(member) }, Modifier.testTag("hive-map-new-chat")) { Text(s.hiveNewChatWith) }
+    val writable = live && map?.canSend?.invoke(member) == true
+    val mode = session?.mode ?: view?.seats?.get(seat)?.mode
+    val change = map?.changeMode?.takeIf {
+        live && if (room != null) writable else member.device == 0 && session != null && session.room == null
+    }
+    if (live) member.chatAction(state, actions, map)?.let { open ->
+        FilledTonalButton(open, Modifier.testTag(if (session != null) "hive-map-chat" else "hive-map-new-chat")) {
+            Text(if (session != null) s.hiveOpenChat else s.hiveNewChatWith)
         }
     }
-    if (view != null && room != null && seat != null) {
-        if (map?.canSend?.invoke(member) == true && actions.onManageMember != null) {
-            val mode = session?.mode ?: view.seats[seat]?.mode
-            TextButton({ close(); actions.onManageMember.invoke(room, seat) }, Modifier.testTag("hive-map-model")) {
-                Text(listOfNotNull(s.shellPanelModel, mode?.let { s.hiveModeName(it) }).joinToString(" · "))
+    if (change != null) {
+        var changing by remember { mutableStateOf(false) }
+        var failed by remember { mutableStateOf(false) }
+        HiveModeButton(member.name, member.agent, mode, map?.local == true && member.device == 0 && member.agent == "dsh",
+            s, !changing, "hive-map-mode") { next, risk ->
+            if (!changing) {
+                changing = true
+                failed = false
+                scope.launch {
+                    try {
+                        change(member, next, risk)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        failed = true
+                    } finally {
+                        changing = false
+                    }
+                }
+            }
+        }
+        if (failed) Text(s.botsTeamModeFailed, color = MaterialTheme.colorScheme.error)
+    } else if (mode != null) {
+        Text(s.hiveModeSemantics(member.name, s.hiveModeName(mode)), style = MaterialTheme.typography.bodySmall)
+    }
+    if (live && session?.syntheticBypass == true) Text(s.agentControlModeSyntheticNote, style = MaterialTheme.typography.bodySmall)
+    if (live && member.device == 0 && session != null) {
+        HivePendingAsks(session.asks.map { session to it }, state, s, actions)
+    }
+    if (room != null && seat != null && view != null) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton({ actions.onSelectRoom(room) }, Modifier.weight(1f).testTag("hive-map-room")) {
+                Text(view.title.ifBlank { room }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (writable && actions.onManageMember != null) {
+                TextButton({ actions.onManageMember.invoke(room, seat) }, Modifier.testTag("hive-map-model")) {
+                    Text(s.shellPanelModel)
+                }
             }
         }
         member.task?.let { task ->
-            LinearProgressIndicator(progress = { task.progress }, modifier = Modifier.fillMaxWidth())
-            task.steps.getOrNull(task.step)?.let { Text(it) }
-        }
-        view.records.asReversed().asSequence().filter { !it.say.isNullOrBlank() && (it.by == seat || seat in it.to) }
-            .take(3).forEach { row ->
-                val sender = if (row.by == HIVE_ROOM_YOU) s.hiveYou else view.seats[row.by]?.displayName ?: row.by
-                Text(sender + " · " + hiveHeadline(row.say.orEmpty()), style = MaterialTheme.typography.bodySmall,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val title = if (view.each) s.hiveViewOf(member.name) else task.title
+            val step = if (task.steps.isEmpty()) "" else "  ${task.step}/${task.steps.size}"
+            Text(title + step, style = MaterialTheme.typography.titleSmall)
+            if (task.state == HiveRoomTaskState.Need && task.question != null) {
+                Text(task.question, color = MaterialTheme.colorScheme.primary)
+            } else if (task.steps.isNotEmpty()) {
+                LinearProgressIndicator(progress = { task.progress }, modifier = Modifier.fillMaxWidth())
+                task.steps.getOrNull(task.step)?.let { Text(it) }
             }
+        }
     }
-    if (map != null && map.canSend(member)) {
+    member.doing(s, now)?.let { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+    HiveMemberTalk(member.id, snapshot, s, now)
+    if (map != null && writable) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(draft, { if (it.length <= 100_000) draft = it },
