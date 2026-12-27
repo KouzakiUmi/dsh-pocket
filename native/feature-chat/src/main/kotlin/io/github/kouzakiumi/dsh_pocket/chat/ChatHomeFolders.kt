@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionAutoResume
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
@@ -118,6 +119,7 @@ class ChatFolderStore(
 /** The shell binds all writes to one authenticated workspace baseline. */
 interface ChatDrawerActions {
     val strings: L10n
+    val autoResume: SessionAutoResume? get() = null
     val folders: ChatFolderStore
     val seen: ChatHomeSeen? get() = null
     val attention: Map<String, String> get() = emptyMap()

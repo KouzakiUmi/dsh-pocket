@@ -458,6 +458,12 @@ private fun Sidebar(
     val visibleIds = remember(groups) { groups.selectableIds() }
     val workspaceBar = workspaces.isNotEmpty() || state.workspaceId != null || onManageWorkspaces != null || onAddWorkspace != null
     val s = selection?.s
+    val recovery = if (selection != null && !selecting && status == ChatHomeStatus.Ready) {
+        val source = selection.actions.autoResume
+        if (source == null) null else key(source) {
+            rememberAutoResumeBanner(source, selection.s, selection.actions::current, onOpenSession)
+        }
+    } else null
     if (selection != null) DrawerSheets(selection, index, rows, pinnedIds,
         onSessionLongPress, onShare, onOpenLibrary, closeDrawer)
     if (pickingWorkspace) {
@@ -473,6 +479,7 @@ private fun Sidebar(
     val header: @Composable () -> Unit = {
         if (selecting && selection != null) DrawerSelectionTop(selection, visibleIds)
         else DrawerBrand(labels, status == ChatHomeStatus.Ready, onNewSession, onOpenAgents)
+        recovery?.invoke()
         if (onOpenLibrary != null) {
             Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -544,7 +551,8 @@ private fun Sidebar(
     BoxWithConstraints(Modifier.fillMaxSize().imePadding().testTag(ChatHomeTags.Sidebar)) {
         // The identity bar stays reachable. In landscape and split screen the header
         // scrolls with the rows, so a large font can't squeeze the list to zero.
-        val compact = maxHeight < 480.dp
+        val compact = maxHeight < 480.dp || recovery != null &&
+            (maxHeight < 660.dp || LocalDensity.current.fontScale > 1.2f)
         var footerHeight by remember { mutableStateOf(0) }
         Column(Modifier.fillMaxSize()) {
             if (!compact) header()

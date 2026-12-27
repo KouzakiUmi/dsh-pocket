@@ -58,6 +58,7 @@ private class LoginDrawerActions(
     val model: ChatHostModel, val view: ChatViewPersistence, val carrier: DshCarrier,
     val actions: WorkspaceActions, override val strings: L10n, override val onArchived: (() -> Unit)?,
 ) : ChatDrawerActions {
+    override val autoResume get() = if (current()) model.workspace?.autoResume else null
     override val folders get() = view.folders
     override val seen get() = view.seen
     override var attention by mutableStateOf(emptyMap<String, String>())
