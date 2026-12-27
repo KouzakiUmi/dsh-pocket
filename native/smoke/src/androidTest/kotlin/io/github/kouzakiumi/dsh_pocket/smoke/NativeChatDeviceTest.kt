@@ -793,6 +793,29 @@ class NativeChatDeviceTest {
         node("chat-more").performClick()
     }
 
+    @Test fun hostPillShowsHiveAgentChoiceAndManagementBeforeRemoteDirectory() = withMainChat(1) {
+        node("composer-field").performTextInput("hold draft")
+        node("chat-nav-drawer").performSemanticsAction(SemanticsActions.OnClick)
+        node("home-host").performClick()
+        node("switcher-hive").assertIsDisplayed()
+        compose.onNodeWithTag("remote-hosts").assertDoesNotExist()
+        node("switcher-agents").performScrollTo().performClick()
+        node("switcher-dsh").performScrollTo().assertIsDisplayed()
+        node("switcher-local").performScrollTo().performClick()
+        compose.waitUntil(10_000) { gone("host-switcher") }
+        node("home-session-main").assertIsSelected()
+        node("home-host").performClick()
+        node("switcher-manage").performScrollTo().performClick()
+        node("remote-hosts").assertExists()
+        compose.onNodeWithContentDescription("Back").performClick()
+        node("composer-field").assert(hasText("hold draft"))
+        if (!gone("home-sidebar")) {
+            compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            compose.waitUntil(10_000) { gone("home-sidebar") }
+        }
+        assertTrue(prompts.isEmpty())
+    }
+
     @Test fun settingsChildrenReturnToTheSearchAndTheHubBeforeTheChat() = withMainChat(1) {
         node("composer-field").performTextInput("keep the route")
         node("chat-nav-drawer").performSemanticsAction(SemanticsActions.OnClick)

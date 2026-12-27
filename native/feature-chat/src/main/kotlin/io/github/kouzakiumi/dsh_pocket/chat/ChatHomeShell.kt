@@ -332,7 +332,8 @@ fun ChatHomeShell(
                 onOpenSettings()
             },
             hostLabel = hostLabel,
-            onSwitchHost = leave(onSwitchHost),
+            // Picking the current host or dismissing its sheet leaves the drawer in place.
+            onSwitchHost = onSwitchHost,
             onOpenLibrary = leave(onOpenLibrary),
             onOpenAgents = leave(onOpenAgents),
             onCalendar = onCalendar, todayPending = todayPending,

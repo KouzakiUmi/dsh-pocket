@@ -431,7 +431,7 @@ class ChatHomeShellTest {
 
     @Test fun productionSearchAndIdentityBarRouteAndCloseTheCompactDrawer() {
         compose.setContent { Shell(host = true) }
-        for (action in listOf(ChatHomeTags.Library, ChatHomeTags.Agents, ChatHomeTags.Host,
+        for (action in listOf(ChatHomeTags.Library, ChatHomeTags.Agents,
             ChatHomeTags.HostDetails, ChatHomeTags.Features)) {
             openDrawer()
             tag(ChatHomeTags.Search).assertDoesNotExist()
@@ -439,11 +439,13 @@ class ChatHomeShellTest {
             tag(ChatHomeTags.Sidebar).assertIsNotDisplayed()
         }
         openDrawer()
+        tag(ChatHomeTags.Host).performClick()
+        tag(ChatHomeTags.Sidebar).assertIsDisplayed()
         tag(ChatHomeTags.Settings).performSemanticsAction(SemanticsActions.OnLongClick)
         tag(ChatHomeTags.Sidebar).assertIsNotDisplayed()
         openDrawer()
         tag(ChatHomeTags.Settings).performClick()
-        assertEquals(listOf("library", "agents", "switch", "details", "features", "search-settings", "settings"),
+        assertEquals(listOf("library", "agents", "details", "features", "switch", "search-settings", "settings"),
             recorded())
     }
 

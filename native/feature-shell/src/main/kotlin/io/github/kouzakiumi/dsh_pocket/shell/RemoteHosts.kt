@@ -2,6 +2,10 @@ package io.github.kouzakiumi.dsh_pocket.shell
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSocketChannel
 import androidx.compose.material3.*
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
@@ -49,6 +53,7 @@ internal fun RemoteHostPicker(
     previous: RemoteProfile? = null,
     onAccepted: () -> Unit = {},
     addSsh: Boolean = false,
+    switcher: HostSwitcher? = null,
     onBack: () -> Unit,
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -129,7 +134,7 @@ internal fun RemoteHostPicker(
     val history = rememberSaveableStateHolder()
     // Keep the same directory data under utility pages so the first restored layout has the same row heights.
     if (page == null || page == Destination.BACKUP || page == Destination.DEVICES || page == Destination.CONSOLE) {
-        RemoteDirectoryPage(strings, model, attempted, ::choose, onBack, history, visible = page == null,
+        RemoteDirectoryPage(strings, model, attempted, ::choose, onBack, history, visible = page == null, switcher = switcher,
             openDevices = { if (active() && source != null) page = Destination.DEVICES },
             openBackup = { if (active()) page = Destination.BACKUP },
             openConsole = { if (active()) page = Destination.CONSOLE })
@@ -177,7 +182,7 @@ private const val COMPACT = "remote_compact_history"
 private fun RemoteDirectoryPage(
     s: L10n, model: ChatHostModel, attempted: Boolean,
     choose: (Destination, String?, Boolean) -> Unit, back: () -> Unit,
-    history: SaveableStateHolder, visible: Boolean,
+    history: SaveableStateHolder, visible: Boolean, switcher: HostSwitcher?,
     openBackup: () -> Unit, openDevices: () -> Unit, openConsole: () -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
@@ -231,6 +236,10 @@ private fun RemoteDirectoryPage(
         }
     }
     val carrier = model.carrier
+    if (switcher != null) {
+        if (visible) HostChooser(s, model, switcher, account, computers, hosts, loading, { request++ }, choose, back)
+        return
+    }
     val devices = rememberDevicesAvailable(carrier) { carrier != null && model.owns(carrier) }
     RemoteDirectoryFrame(history, visible) {
         DshSettingsScaffold(title = s.commonRemoteHost, onNavigateBack = { if (enabled) back() },
@@ -367,5 +376,114 @@ internal fun RemoteDirectoryMore(
             subtitle = s.devicesEntryHint, enabled = enabled, onClick = openDevices)
         DshSettingsRow(s.remoteWebConsole, Modifier.testTag("remote-console"),
             subtitle = s.remoteWebConsoleProvider, enabled = enabled, onClick = openConsole)
+    }
+}
+
+internal class HostSwitcher(
+    val hive: () -> Unit,
+    val manage: () -> Unit,
+    val agents: () -> Unit,
+    val selectAgent: (String) -> Unit,
+)
+
+/** The drawer host pill is a chooser. Only the last row opens the remote directory. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HostChooser(
+    s: L10n, model: ChatHostModel, switcher: HostSwitcher, account: RelayDirectory,
+    computers: List<ComputerBookmark>?, hosts: List<SshBookmark>?, loading: Boolean,
+    reload: () -> Unit, choose: (Destination, String?, Boolean) -> Unit, back: () -> Unit,
+) {
+    val profile = model.remoteProfile
+    val available = !model.connecting
+    val noHosts = computers.isNullOrEmpty() && hosts.isNullOrEmpty() && account.hosts.isEmpty()
+    val agent = model.agentCarrier
+    val carrier = model.carrier
+    var expanded by remember(carrier) { mutableStateOf(false) }
+    val maxHeight = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp * .8f
+    DshBottomSheet(back, Modifier.testTag("host-switcher"), title = s.remoteSwitchHost,
+        closeContentDescription = s.commonClose) {
+        Column(Modifier.fillMaxWidth().heightIn(max = maxHeight).verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            DshSettingsSection {
+                DshSettingsRow(s.hiveTitle, Modifier.testTag("switcher-hive"), subtitle = s.hiveSubtitle,
+                    leading = { ChatGlyph(0xe09c) }, enabled = available, onClick = switcher.hive)
+                if (model.engine != null || profile == null) {
+                    DshSettingsRow(s.commonThisPhone, Modifier.testTag("switcher-local"),
+                        subtitle = s.remoteThisPhoneDsh, leading = { ChatGlyph(0xe079) },
+                        value = s.remoteConnected.takeIf { profile == null },
+                        enabled = available, onClick = {
+                            if (profile == null) back() else choose(Destination.LOCAL, null, false)
+                        })
+                }
+                if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                else {
+                    if (computers == null || hosts == null) DshSettingsRow(s.commonRetry,
+                        subtitle = s.commonFailedTryAgain, onClick = reload)
+                    for (pc in computers.orEmpty()) DshSettingsRow(pc.name,
+                        Modifier.testTag("switcher-computer-" + pc.id), subtitle = pc.address,
+                        leading = { ChatGlyph(0xe079) }, enabled = available,
+                        value = s.remoteConnected.takeIf { profile?.kind == "computer" && profile.id == pc.id },
+                        onClick = { choose(Destination.COMPUTER, pc.id, false) })
+                    for (ssh in hosts.orEmpty()) DshSettingsRow(ssh.name,
+                        Modifier.testTag("switcher-ssh-" + ssh.id), subtitle = "SSH · " + ssh.address,
+                        leading = { ChatGlyph(0xe04d) }, enabled = available,
+                        value = s.remoteConnected.takeIf { profile?.kind == "ssh" && profile.id == ssh.id },
+                        onClick = { choose(Destination.SSH, ssh.id, false) })
+                    if (account.signedIn) for (remote in account.hosts) DshSettingsRow(remote.name,
+                        Modifier.testTag("switcher-relay-" + remote.id), subtitle = s.remoteRemoteLabel,
+                        leading = { ChatGlyph(0xe07b) }, enabled = available && !account.busy,
+                        value = when {
+                            profile?.kind == "relay" && profile.id == remote.id -> s.remoteConnected
+                            remote.online -> s.remoteOnline
+                            else -> s.remoteOffline
+                        }, onClick = { choose(Destination.RELAY, remote.id, false) })
+                }
+            }
+            if (account.hosts.size > 1) Text(s.remoteRelaySwitchWarning, style = MaterialTheme.typography.bodySmall)
+            if (carrier != null && agent != null && agent.allowsEndpoint("agentBackends/call")) {
+                DshSettingsSection {
+                    DshSettingsRow(s.agentBackendGroup, Modifier.testTag("switcher-agents"),
+                        value = s.agentBackendDsh, enabled = available, onClick = { expanded = !expanded })
+                    if (expanded) {
+                        var attempt by remember { mutableIntStateOf(0) }
+                        var detecting by remember { mutableStateOf(true) }
+                        var failed by remember { mutableStateOf(false) }
+                        LaunchedEffect(agent, attempt) {
+                            val channel = AgentSocketChannel(agent)
+                            detecting = true
+                            failed = false
+                            try {
+                                val snapshot = AgentOperations(channel).list(s.locale.tag, refresh = attempt != 0)
+                                if (model.owns(carrier) && model.agentCarrier === agent)
+                                    model.rememberAgents(carrier, agent, snapshot.backends)
+                            } catch (cancel: CancellationException) { throw cancel }
+                            catch (_: Exception) { failed = true }
+                            finally { detecting = false; channel.close() }
+                        }
+                        DshSettingsRow(s.agentBackendDsh, Modifier.testTag("switcher-dsh"),
+                            subtitle = s.agentBackendDshSubtitle, onClick = back)
+                        if (detecting) DshSettingsRow(s.agentBackendDetecting)
+                        else if (failed) DshSettingsRow(s.agentBackendDetectFailed,
+                            Modifier.testTag("switcher-retry"), onClick = { attempt++ })
+                        for (row in model.knownAgents.filter { it.installed }) {
+                            DshSettingsRow(row.label, Modifier.testTag("switcher-agent-" + row.id),
+                                enabled = available && !detecting && !failed,
+                                onClick = { switcher.selectAgent(row.id) })
+                        }
+                        DshSettingsRow(s.agentsManage, Modifier.testTag("switcher-manage-agents"),
+                            subtitle = s.agentsManageHint, onClick = switcher.agents)
+                    }
+                }
+            }
+            DshSettingsSection {
+                DshSettingsRow(if (noHosts) s.remoteConnectComputer else s.remoteManageHosts,
+                    Modifier.testTag("switcher-manage"),
+                    subtitle = s.remoteConnectionMethods.takeIf { noHosts },
+                    leading = { ChatGlyph(if (noHosts) 0xe03f else 0xe07b) },
+                    enabled = available, onClick = switcher.manage)
+            }
+            Spacer(Modifier.height(4.dp))
+        }
     }
 }

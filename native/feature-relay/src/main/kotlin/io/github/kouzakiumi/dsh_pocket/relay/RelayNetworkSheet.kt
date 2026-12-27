@@ -117,3 +117,24 @@ internal fun RelayNetworkSheet(
         }
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DrawerNetworkDetails(
+    carrier: DshCarrier, s: L10n, name: String, kind: String, current: () -> Boolean, dismiss: () -> Unit,
+) {
+    val relay = carrier as? RelayCarrier
+    val network = relay?.network
+    if (relay != null && network != null) {
+        RelayNetworkSheet(s, name, network, !relay.lost.collectAsState().value && relay.current() && current(),
+            { relay.current() && current() }, dismiss)
+        return
+    }
+    val type = if (kind == "computer") s.remotePairComputer else "SSH"
+    DshBottomSheet(dismiss, title = s.remoteNetworkDetails, closeContentDescription = s.commonClose) {
+        DshSettingsRow(s.remoteHost, value = name)
+        DshSettingsRow(s.hostDetailsConnectionType, value = type)
+        DshSettingsRow(s.remoteNetworkCurrentPath, value = if (current()) type else s.remoteNetworkDisconnected)
+        if (kind == "ssh") DshSettingsRow(s.hostDetailsSshNetworkHint)
+    }
+}

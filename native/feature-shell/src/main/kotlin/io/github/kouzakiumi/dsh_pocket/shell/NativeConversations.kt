@@ -142,6 +142,8 @@ internal tailrec fun Context.findComponentActivity(): ComponentActivity? = when 
 internal fun shouldKeepSessionOnStop(activityStarted: Boolean, routeLeaving: Boolean): Boolean =
     !activityStarted && !routeLeaving
 
+private data class SelectedBackend(val id: String)
+
 internal class SettingsVisit(val page: ShellPage, val back: () -> Unit, val chat: () -> Unit)
 
 // Host-bound settings share the active connection but must have their own route stack.
@@ -451,11 +453,14 @@ private fun HostDestinations(
                         (frame.phase != Phase.READY && frame.phase != Phase.PAUSED)) return
                 }
                 preview = file
-                if (route == AgentRoutePage) model.setMemberChat(carrier, null)
+                if (route == AgentRoutePage || route is SelectedBackend) model.setMemberChat(carrier, null)
                 routeLeaving = true
                 // Cordis consumes dynamic-package and request-run events from this same registration.
                 model.foreground(false, keepSession = route == CordisRoute)
-                nav.navigate(if (file == null) route else WorkspaceBrowserPage) { launchSingleTop = true }
+                if (route is SelectedBackend) {
+                    nav.navigate(AgentRoutePage) { launchSingleTop = true }
+                    nav.currentBackStackEntry?.let { AgentVisit.of(it).select(agentHost, route.id) }
+                } else nav.navigate(if (file == null) route else WorkspaceBrowserPage) { launchSingleTop = true }
             }
             val request = inbox.current?.takeIf { it.routed }
             val page = (request?.entry as? ShellEntry.Page)?.page
@@ -1289,6 +1294,8 @@ private fun ChatListContent(
         val voiceKey = chat?.inputKey ?: draft.key
         var call by remember(voiceKey) { mutableStateOf(false) }
         if (call) SessionVoiceCall(model, strings, voiceKey, images, reducedMotion) { call = false }
+        var switchingHost by remember(model.carrier) { mutableStateOf(false) }
+        var networkDetails by remember(model.carrier) { mutableStateOf(false) }
         val hostLabel = when (model.hostKind) {
             "computer" -> strings.remotePairComputer
             "relay" -> strings.remotePathRelay
@@ -1331,10 +1338,14 @@ private fun ChatListContent(
             leading = botDrawer.leading, collapseVersions = view.versions.index::collapse,
             hostLabel = hostLabel, hostKind = model.hostKind,
             hostStatus = if (drawerStatus == ChatHomeStatus.Ready) strings.remoteConnected else null,
-            onSwitchHost = { navigate(RemoteHostsPage) }, onOpenLibrary = { navigate(LibraryRoute()) },
+            onSwitchHost = { switchingHost = true }, onOpenLibrary = { navigate(LibraryRoute()) },
             onCalendar = { calendar = true }, todayPending = visits.value?.lit == false,
             onOpenAgents = { navigate(AgentRoutePage) }, onSettingsSearch = onSettingsSearch,
-            onHostDetails = if (model.managedLocal) onEngine else null,
+            onHostDetails = when {
+                model.managedLocal -> onEngine
+                model.remoteHost -> ({ networkDetails = true })
+                else -> null
+            },
             onOpenFeatures = ::showFeatures, onAddWorkspace = addWorkspace, detailOpen = details != null,
             sessions = if (workspaceActions == null) emptyList() else botDrawer.sessions,
             labels = labels,
@@ -1585,6 +1596,27 @@ private fun ChatListContent(
                     }
                 }
             }
+        }
+        if (switchingHost) {
+            val source = model.carrier ?: return@Surface
+            fun go(route: Any) {
+                if (switchingHost && model.owns(source)) {
+                    switchingHost = false
+                    navigate(route)
+                }
+            }
+            RemoteHostPicker(strings, model, source, null,
+                switcher = HostSwitcher(
+                    hive = { go(RoomsRoute()) }, manage = { go(RemoteHostsPage) },
+                    agents = { go(AgentSettingsPage) }, selectAgent = { go(SelectedBackend(it)) },
+                ),
+                onBack = { switchingHost = false })
+        }
+        if (networkDetails) {
+            val source = model.carrier ?: return@Surface
+            io.github.kouzakiumi.dsh_pocket.relay.DrawerNetworkDetails(
+                source, strings, hostLabel, model.hostKind, current = { model.owns(source) },
+                dismiss = { networkDetails = false })
         }
         // Only the pending import belongs to the login. A replacement baseline
         // always retires the old editor, including destructive confirmations.
