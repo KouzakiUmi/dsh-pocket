@@ -356,6 +356,12 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                         stopObserving = owner.observe {
                             if (host === result && !result.current()) closeHost(signOut = false)
                         }
+                        connection.restoreProviderKeys(saved = {
+                            val vault = FlutterSecureSecretStore(getApplication<Application>())
+                            if (vault.hasModelCredential()) vault else null
+                        }) { host === previous && result.current() }
+                        ensureActive()
+                        check(host === previous)
                     }
                     check(result.current())
                     result

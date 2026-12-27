@@ -34,6 +34,7 @@ class ProviderApiTest {
         var writable = true
         var ignoreWrites = false
         var failKey = false
+        var omitConfigured = false
         var defaults: JsonObject? = null
         var signedIn = true
         var authChange = false
@@ -90,7 +91,7 @@ class ProviderApiTest {
                 "settings/mutate" -> { write(args); describe() }
                 "credentials/describe" -> buildJsonObject {
                     args.names("refs").orEmpty().forEach { name -> putJsonObject(name) {
-                        put("configured", name in stored)
+                        if (!omitConfigured) put("configured", name in stored)
                         put("writable", name !in locked)
                         put("value", "private-credential")
                     } }
@@ -122,6 +123,72 @@ class ProviderApiTest {
         assertTrue(failure is ProviderFailure)
         assertEquals(expected, (failure as ProviderFailure).issue)
         return failure
+    }
+
+    @Test fun loginRestoresOnlyMissingWritableCredentialsForDeclaredUnsharedRoutes(): Unit = runBlocking {
+        val host = Host()
+        val deep = "DEEPSEEK_API_KEY"
+        fun add(id: String, name: String) {
+            host.routes[id] = JsonObject(raw + ("apiKeyEnv" to JsonPrimitive(name)))
+        }
+        add(route, ref)
+        add("custom-lan", "CUSTOM_LAN_API_KEY")
+        host.stored += "CUSTOM_LAN_API_KEY"
+        add("custom-lab", "CUSTOM_LAB_API_KEY")
+        host.locked += "CUSTOM_LAB_API_KEY"
+        add("custom-shared", "CUSTOM_SHARED_API_KEY")
+        add("alias", "CUSTOM_SHARED_API_KEY")
+        add("unrelated", "SSH_AUTH_SOCK")
+        val keys = mapOf(null to "fixture-main", route to "fixture-team", "custom-gone" to "fixture-orphan")
+        val reads = mutableListOf<String?>()
+        suspend fun restore() = ProviderApi(host).restoreLocalKeys({ true }, { reads.add(it); keys[it] }, {
+            it.ref == ref && it.route == route && it.baseUrl == draft.baseUrl && it.headers["X-Team"] == "private-header"
+        })
+        assertEquals(2, restore())
+        assertEquals(listOf(null, route), reads)
+        assertEquals(listOf(deep, ref), host.requests("credentials/set").map { it.text("ref") })
+        assertEquals(setOf(deep, ref, "CUSTOM_LAN_API_KEY"), host.stored)
+        assertEquals(0, restore())
+        assertEquals(2, reads.size)
+        assertTrue(host.calls.none { it.first == "credentials/unset" || it.first == "settings/mutate" })
+        assertTrue(host.calls.filter { it.first != "credentials/set" }.none { "fixture-" in it.second.toString() })
+    }
+
+    @Test fun changedLoginDestinationOrConcurrentEditRetiresTheRestoration(): Unit = runBlocking {
+        val deep = "DEEPSEEK_API_KEY"
+        for (case in listOf("logout", "target", "binding", "saved", "bad-record", "rejected")) {
+            val host = Host().apply {
+                routes[route] = raw
+                stored += deep
+                failKey = case == "rejected"
+            }
+            var live = true
+            val count = ProviderApi(host).restoreLocalKeys({ live }, { id ->
+                assertEquals(route, id)
+                when (case) {
+                    "logout" -> live = false
+                    "target" -> host.routes[route] = JsonObject(raw + ("baseURL" to JsonPrimitive("https://other.test")))
+                    "saved" -> host.stored += ref
+                    "bad-record" -> error("isolated test fixture")
+                }
+                "fixture-token"
+            }, { case != "binding" })
+            assertEquals(0, count)
+            assertEquals(if (case == "rejected") 1 else 0, host.requests("credentials/set").size)
+        }
+    }
+
+    @Test fun noLoginOrNoWriteCapabilityLeavesVaultClosedAndMalformedRowsAreNotMissing(): Unit = runBlocking {
+        for (live in listOf(true, false)) {
+            val host = Host().apply { supported = { it != "credentials/set" || !live } }
+            assertEquals(0, ProviderApi(host).restoreLocalKeys({ live }, { error("no read") }, { false }))
+            assertTrue(host.calls.isEmpty())
+        }
+        val host = Host().apply { omitConfigured = true }
+        var reads = 0
+        assertEquals(0, ProviderApi(host).restoreLocalKeys({ true }, { reads++; "fixture" }, { true }))
+        assertEquals(0, reads)
+        assertTrue(host.requests("credentials/set").isEmpty())
     }
 
     @Test fun createNormalizesAndIsolatesSecretFromRevisionedSettings(): Unit = runBlocking {
