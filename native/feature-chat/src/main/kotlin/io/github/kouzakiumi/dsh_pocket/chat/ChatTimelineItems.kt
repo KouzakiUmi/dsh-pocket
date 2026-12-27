@@ -36,6 +36,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -458,57 +459,65 @@ private fun ToolMessage(
         ToolStatus.AWAITING_APPROVAL -> DshThemeTokens.colors.warning
         else -> DshThemeTokens.colors.info
     }
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = DshThemeTokens.style.cardShape(),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        border = androidx.compose.foundation.BorderStroke(1.dp, statusColor.copy(alpha = 0.45f)),
-    ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val language = labels.visualStrings
+    val heading = remember(item.name, item.arguments, language) {
+        language?.let { toolHeading(item.name, it, item.arguments) }
+    }
+    val output = remember(item) { ToolOutput(item) }
+    val icon = if (output.blocked) 0xe073 else heading?.icon ?: 0xe0b4
+    val tone = heading?.tone?.takeUnless { output.blocked } ?: io.github.kouzakiumi.dsh_pocket.core.design.ToolTone.neutral
+    val (fill, ink) = DshThemeTokens.colors.tool(tone)
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val trail = when {
+        language == null -> labels.toolStatus[status] ?: labels.tool
+        output.incomplete -> language.chatSearchIncomplete
+        output.blocked || status == ToolStatus.SUCCEEDED -> null
+        else -> labels.toolStatus[status] ?: labels.tool
+    }
+    val detail = when {
+        output.blocked && language != null -> language.chatToolNeedsApproval
+        replies.isNotEmpty() -> null
+        media != null && language != null -> media.description(language)
+        else -> summary.detail?.takeUnless { it == "{}" }
+    }
+    Surface(modifier = Modifier.fillMaxWidth(), color = androidx.compose.ui.graphics.Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onSurface) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().heightIn(min = 32.dp)
                     .clickable {
                         if (!expanded) timeline.holdExpansion()
                         expanded = !expanded
                         onTool?.invoke(item)
                     }
+                    .semantics { stateDescription = if (expanded) labels.collapse else labels.expand }
                     .testTag("$TIMELINE_ITEM_TAG-$itemKey-tool"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Column(Modifier.weight(1f)) {
-                    ChatShimmerText(
-                        text = summary.title.ifBlank { labels.tool },
-                        active = status == ToolStatus.RUNNING,
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    val detail = if (replies.isNotEmpty()) null else if (media != null && labels.visualStrings != null) {
-                        media.description(labels.visualStrings)
-                    } else summary.detail
-                    detail?.let {
-                        Text(
-                            text = detail,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                Box(Modifier.size(24.dp).background(fill, RoundedCornerShape(7.dp)),
+                    contentAlignment = Alignment.Center) { ChatGlyph(icon, size = 15, color = ink) }
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ChatShimmerText(text = heading?.label ?: summary.title.ifBlank { labels.tool },
+                        active = status == ToolStatus.RUNNING, color = muted,
+                        style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (!detail.isNullOrBlank()) {
+                        Text("·", color = muted, style = MaterialTheme.typography.bodySmall)
+                        Text(detail, Modifier.weight(1f), color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = if (output.code && !output.blocked) MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = FontFamily.Monospace) else MaterialTheme.typography.bodySmall)
                     }
                 }
-                Text(
-                    text = labels.toolStatus[status] ?: labels.tool,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = statusColor,
-                )
-                Text(
-                    text = if (expanded) labels.collapse else labels.expand,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                if (trail != null) Text(trail, Modifier.widthIn(max = 110.dp), maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall,
+                    color = if (output.incomplete) DshThemeTokens.colors.warning else statusColor)
+                else if (changes.isNotEmpty() && changes.all { it.added != null && it.removed != null }) {
+                    Text("+" + changes.sumOf { it.added!!.toLong() }, style = MaterialTheme.typography.labelSmall,
+                        color = DshThemeTokens.colors.success)
+                    Text("-" + changes.sumOf { it.removed!!.toLong() }, style = MaterialTheme.typography.labelSmall,
+                        color = DshThemeTokens.colors.danger)
+                }
             }
             media?.files?.forEach { path ->
                 TextButton(onClick = { onWorkspaceFile?.invoke(path) }, enabled = onWorkspaceFile != null) {
@@ -545,11 +554,11 @@ private fun ToolMessage(
                     BoundedMessage(plan.result, labels) {
                         SelectionContainer { Text(plan.result, style = MaterialTheme.typography.bodySmall) }
                     }
-                } else if (item.resultText.isNotBlank()) {
-                    BoundedMessage(item.resultText, labels) {
+                } else if (output.text.isNotBlank()) {
+                    BoundedMessage(output.text, labels) {
                         ChatMarkdown(
                             labels = labels.markdown,
-                            text = item.resultText,
+                            text = output.text,
                             modifier = Modifier.fillMaxWidth(),
                             onLink = onLink,
                             onImage = onImage,

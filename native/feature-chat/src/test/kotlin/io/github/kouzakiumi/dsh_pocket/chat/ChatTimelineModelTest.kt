@@ -20,6 +20,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatTimelineModelTest {
+    @Test fun processRowsLabelKnownActionsAndOnlyRemoveTheHostIncompleteSearchNote() {
+        val en = L10n.forTag("en")
+        assertEquals("Run", toolHeading("bash", en, "{}").label)
+        assertEquals(0xe04d, toolHeading("pwsh", en, "{}").icon)
+        assertEquals("lookup", toolHeading("mcp__files__lookup", en, "{}").label)
+        val raw = "matches\npermission denied\n(Incomplete result: ripgrep reported an error for part of this search.)"
+        fun output(name: String) = ToolOutput(ToolChatItem("x", name, "{}", ToolStatus.SUCCEEDED,
+            resultParts = listOf(TextPart(raw))))
+        assertTrue(output("grep").incomplete)
+        assertEquals("matches\npermission denied", output("glob").text)
+        assertEquals(raw, output("read").text)
+        assertTrue(ToolOutput(ToolChatItem("id", "bash", "{}", ToolStatus.FAILED,
+            resultParts = listOf(TextPart("no sandbox backend is usable")))).blocked)
+    }
+
     @Test fun arrivalsIgnorePrependsRegroupingAndDisclosureButIncludeTheActualNewTail() {
         val raw = listOf("u1", "t1", "t2", "t3", "a4")
         val visible = listOf("u1", "fold:tools:t1", "a4")
