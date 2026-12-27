@@ -101,6 +101,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.ContinuedQuestion
 import io.github.kouzakiumi.dsh_pocket.core.protocol.QuestionAnswer
 import io.github.kouzakiumi.dsh_pocket.core.protocol.QuestionTimeoutListener
 import java.io.Closeable
+import java.util.concurrent.atomic.AtomicBoolean
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.FileAttachment
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
@@ -172,6 +173,8 @@ data class ChatScreenCallbacks(
     val turnFootnotes: ChatTurnFootnotes? = null,
     val replyMenu: ChatReplyMenu? = null,
     val reader: ChatReaderSource? = null,
+    /** Changes when a retired conversation is replaced, even if the login and session ID match. */
+    val editorOwner: Any? = null,
 )
 
 /** Stable test tags for Compose UI regressions. */
@@ -210,13 +213,14 @@ fun ChatScreen(
     modifier: Modifier = Modifier,
     timeline: ChatTimelineState? = null,
 ) {
-    val currentState by rememberUpdatedState(state)
-    val currentCallbacks by rememberUpdatedState(callbacks)
     val timelineLabels = remember(strings) { buildChatTimelineLabels(strings) }
     val composerLabels = remember(strings) { ChatComposerLabels.from(strings) }
     val banner = remember(state, strings) { chatScreenBanner(state, strings) }
 
-    key(state.sessionKey) {
+    key(state.sessionKey, callbacks.editorOwner) {
+        // An old IME action must never pick up the new conversation's callbacks or attachments.
+        val currentState by rememberUpdatedState(state)
+        val currentCallbacks by rememberUpdatedState(callbacks)
         // A refused handshake needs manual sign-in. Leave the text intact, but release
         // the focused editor so the IME cannot pan the only recovery action off screen.
         val focus = LocalFocusManager.current
@@ -231,9 +235,13 @@ fun ChatScreen(
         var selectedChange by remember(signedOut) { mutableStateOf<ChatDiffSelection?>(null) }
         // The conversation owns rotation recovery. Keep large drafts and shared content out of Bundles.
         val draftState = remember { TextFieldState(initialText = state.initialDraft) }
+        val attached = remember { AtomicBoolean(true) }
         androidx.compose.runtime.DisposableEffect(draftState) {
             currentCallbacks.onEditor?.invoke(draftState)
-            onDispose { currentCallbacks.onEditor?.invoke(null) }
+            onDispose {
+                attached.set(false)
+                currentCallbacks.onEditor?.invoke(null)
+            }
         }
         // Dictation and slash completion replace only the field. The timeline, quote,
         // IME focus and in-flight request cards keep their session identity.
@@ -246,7 +254,7 @@ fun ChatScreen(
         }
         LaunchedEffect(draftState) {
             androidx.compose.runtime.snapshotFlow { draftState.text.toString() }.collect {
-                currentCallbacks.onDraftChanged(it)
+                if (attached.get()) currentCallbacks.onDraftChanged(it)
             }
         }
         val timelineState = timeline ?: rememberChatTimelineState()
@@ -298,13 +306,16 @@ fun ChatScreen(
             if (returnToBottom) timelineState.scrollToBottom()
         }
 
-        fun currentDraft() = chatDraftSubmission(currentState, draftState.text.toString(), localQuote)
+        fun currentDraft() = if (attached.get() && appliedRevision == currentState.draftRevision &&
+            lastClearToken == currentState.draftClearToken) {
+            chatDraftSubmission(currentState, draftState.text.toString(), localQuote)
+        } else null
         fun submitted(draft: ChatDraftSubmission) {
             lastSubmittedDraft = draft.text
             lastSubmittedQuote = draft.quote
         }
         val submitDraft: () -> Unit = {
-            if (currentCallbacks.onPickMention?.invoke() != true) currentDraft()?.let {
+            if (attached.get() && currentCallbacks.onPickMention?.invoke() != true) currentDraft()?.let {
                 submitted(it)
                 // Slash commands and explicit queue/steer actions retain their own paths.
                 if (answer != null && !it.text.trimStart().startsWith("/")) {
@@ -534,7 +545,7 @@ fun ChatScreen(
                         },
                         onPlus = callbacks.onAddAttachment,
                         onSendOptions = if (options == null) null else ({
-                            if (currentCallbacks.onSendOptions === options && currentState.running &&
+                            if (attached.get() && currentCallbacks.onSendOptions === options && currentState.running &&
                                 !currentState.stopping && appliedRevision == currentState.draftRevision
                             ) held = currentDraft()
                         }),

@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
@@ -166,6 +167,45 @@ class ChatScreenTest {
         rule.onNodeWithContentDescription(en.activityDiffCopy).assertDoesNotExist()
         rule.onNodeWithContentDescription(en.commonClose).performClick()
         rule.onNodeWithTag(card).assertIsDisplayed()
+    }
+
+    @Test
+    fun retiredSendCannotFollowDrawerSelectionOrBecomeLiveWhenTheSameChatReopens() {
+        var owner by mutableStateOf(1)
+        val events = mutableListOf<Pair<Int, Boolean>>()
+        val taps = mutableListOf<Int>()
+        val sent = mutableListOf<Pair<Int, String>>()
+        rule.setContent {
+            val visit = owner
+            val id = if (visit == 2) "second" else "first"
+            DshTheme(darkTheme = false) {
+                ChatScreen(ChatScreenState(sessionKey = id, initialDraft = "draft-$visit"), en, ChatScreenCallbacks(
+                    editorOwner = visit,
+                    onEditor = { events += visit to (it != null) },
+                    onPickMention = { taps += visit; false },
+                    onSend = { sent += visit to it.text },
+                ))
+            }
+        }
+        fun send() = checkNotNull(rule.onNodeWithTag(ChatComposerTags.Primary)
+            .fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        val first = send()
+        rule.runOnIdle { owner = 2 }
+        assertEditableText("draft-2")
+        val second = send()
+        rule.runOnIdle { first(); owner = 3 }
+        assertEditableText("draft-3")
+        val reopened = send()
+        rule.runOnIdle { first(); second(); owner = 4 } // New reader, same session ID.
+        assertEditableText("draft-4")
+        rule.runOnIdle { first(); second(); reopened() }
+        rule.onNodeWithTag(ChatComposerTags.Primary).performClick()
+        rule.runOnIdle {
+            assertEquals(listOf(1 to true, 1 to false, 2 to true, 2 to false,
+                3 to true, 3 to false, 4 to true), events)
+            assertEquals(listOf(4), taps)
+            assertEquals(listOf(4 to "draft-4"), sent)
+        }
     }
 
     @Test
