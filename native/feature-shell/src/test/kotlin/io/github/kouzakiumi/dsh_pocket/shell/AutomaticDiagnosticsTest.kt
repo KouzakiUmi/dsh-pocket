@@ -232,6 +232,7 @@ class AutomaticDiagnosticsTest {
         duringWrite = { onPage = false }
         model.recover(origin) { onPage }
         assertTrue(model.checkpoint.locked)
+        assertTrue(DiagnosticCheckpoint.decode(raw).locked)
         duringWrite = {}
         storageFails = true
         model.recover(origin) { true }
