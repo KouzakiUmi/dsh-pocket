@@ -11,6 +11,45 @@ class BotFeedTest {
     private val row = obj("""{"kind":"bot","text":"new","time":123}""")
     private val empty = obj("""{"sessionId":"p","items":[]}""")
 
+    @Test fun roomRunComesFromTheChatPageAndACompletedRunCannotStopANewerOne(): Unit = runBlocking {
+        val room = BotFeed(BotAddress("r", true, null, listOf("a")))
+        val active = obj("""{"roomId":"r","items":[],"running":true}""")
+        room.load(1) { active }
+        val first = checkNotNull(room.run)
+        room.load(1) { active }
+        assertSame(first, room.run)
+        room.load(1) { obj("""{"roomId":"r","items":[],"running":false}""") }
+        assertFalse(room.running)
+        room.load(1) { active }
+        assertTrue(room.running)
+        assertNotSame(first, room.run)
+    }
+
+    @Test fun roomChangesRefreshOnlyTheirAddressAndDeltasDoNotReloadTheTranscript() {
+        val room = BotFeed(BotAddress("r", true, null, listOf("a")))
+        for (target in listOf(room, feed)) {
+            target.event("room", obj("""{"roomId":"elsewhere"}"""))
+            target.event("live", obj("{}"))
+            target.event("revision", obj("""{"revision":2}"""))
+            target.event("stream", obj("""{"botId":"a","sessionId":"p","attemptId":"1","phase":"start"}"""))
+            target.event("stream", obj("""{"botId":"a","sessionId":"p","attemptId":"1","text":"delta"}"""))
+            assertEquals(0, target.reload)
+            target.event("room", obj("""{"roomId":"r"}"""))
+        }
+        assertEquals(1, room.reload)
+        assertNull(room.streaming)
+        assertEquals("delta", feed.streaming)
+        assertEquals(0, feed.reload)
+        feed.event("message", obj("""{"botId":"a","sessionId":"other","item":{"text":"old"}}"""))
+        assertEquals(1, feed.reload)
+        assertTrue(feed.messages.isEmpty())
+        feed.event("hello", obj("{}"))
+        assertNull(feed.streaming)
+        assertEquals(2, feed.reload)
+        room.event("hello", obj("{}"))
+        assertEquals(2, room.reload)
+    }
+
     @Test fun visualReplyCannotOvertakeNewerMessagesPendingSendsOrPartChanges() {
         val team = obj("""{"bots":[{"id":"a","sessionId":"p"}]}""")
         val latest = JsonObject(empty + ("items" to JsonArray(listOf(row))))

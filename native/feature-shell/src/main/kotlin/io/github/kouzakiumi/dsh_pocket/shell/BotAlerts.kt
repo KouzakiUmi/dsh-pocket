@@ -12,8 +12,11 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import java.util.UUID
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 
 /** The opaque category is the only tap input. One active notification per conversation. */
@@ -106,6 +109,24 @@ internal class BotInbox {
 
 internal class BotDestination(val boot: String, val id: String, val room: Boolean, val part: String?)
 
+/** Only a feed hello starts catch-up. A slow history read must never hold up message deltas or
+ * room changes, and an older boot must stop updating this inbox as soon as a new hello arrives. */
+internal suspend fun Flow<Pair<String, JsonObject>>.collectBotFeed(
+    catchUp: suspend (JsonObject) -> Unit,
+    live: suspend (String, JsonObject) -> Unit,
+) = coroutineScope {
+    var backlog: Job? = null
+    try {
+        collect { (kind, data) ->
+            if (kind == "hello") backlog?.cancel()
+            live(kind, data)
+            if (kind == "hello") backlog = launch { catchUp(data) }
+        }
+    } finally {
+        backlog?.cancel()
+    }
+}
+
 /** Owned by the login, not by a detail route. The chat and notifications share one feed. */
 internal class BotAlerts(
     private val client: BotClient, private val login: String, private val profile: String?,
@@ -169,13 +190,16 @@ internal class BotAlerts(
         }
     }
 
-    private suspend fun persist() {
-        val key = profile?.let(::botCursorKey) ?: return
+    private val cursorWrite = Mutex()
+    private suspend fun persist() = cursorWrite.withLock {
+        val key = profile?.let(::botCursorKey) ?: return@withLock
+        if (closed || !client.current()) return@withLock
         val value = buildJsonObject { put("boot", inbox.boot); put("seq", inbox.cursor) }.toString()
         withContext(Dispatchers.IO) { runCatching { store.putString(key, value) } }
+        Unit
     }
 
-    private suspend fun sync(data: JsonObject) {
+    private suspend fun beginSync(data: JsonObject) {
         val boot = data.textValue("boot")?.takeIf { it.isNotBlank() } ?: return
         val seq = data.intField("seq") ?: 0
         if (inbox.boot != boot) {
@@ -188,12 +212,18 @@ internal class BotAlerts(
             }
             inbox.start(boot, saved?.takeIf { it.textValue("boot") == boot }?.intField("seq") ?: seq)
         } else inbox.start(boot, inbox.cursor)
+    }
+
+    private suspend fun sync(data: JsonObject) {
+        val boot = data.textValue("boot")?.takeIf { it == inbox.boot } ?: return
+        val seq = data.intField("seq") ?: 0
         if (seq > inbox.cursor) {
             val result = try {
                 client.call("notices", buildJsonObject { put("boot", boot); put("since", inbox.cursor) }) as JsonObject
             } catch (cancel: CancellationException) { throw cancel }
             catch (_: Exception) { return } // keep the cursor before the gap until the next hello
-            if (result.textValue("boot") != boot) return
+            currentCoroutineContext().ensureActive()
+            if (closed || !client.current() || inbox.boot != boot || result.textValue("boot") != boot) return
             if (!result.flag("reset")) result.rows("notices").forEach(::notice)
             inbox.advance(result.intField("seq") ?: seq)
         } else inbox.advance(seq)
@@ -210,7 +240,7 @@ internal class BotAlerts(
                 if (hello["api"] != JsonPrimitive(1)) return
                 sessions.hello(hello)
                 found = true
-                client.events().collect { (type, data) ->
+                client.events().collectBotFeed(::sync) { type, data ->
                     if (!client.current() || closed) throw CancellationException()
                     if (type == "hello") {
                         sessions.hello(data)
@@ -219,7 +249,7 @@ internal class BotAlerts(
                     }
                     events.emit(type to data)
                     when (type) {
-                        "hello" -> sync(data)
+                        "hello" -> beginSync(data)
                         "revision" -> sessions.refresh(data)
                         "notice" -> {
                             val before = inbox.cursor

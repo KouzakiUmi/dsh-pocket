@@ -89,7 +89,7 @@ private fun BotSession(
     DisposableEffect(Unit) { onDispose { present = false } }
     val client = remember { BotClient(carrier) { present && active() } }
     val locale = s.locale.tag
-    val updates = remember(client) { Channel<Unit>(Channel.CONFLATED) }
+    val updates = remember(client) { Channel<Boolean>(Channel.CONFLATED) }
     val drafts = remember(client) { mutableMapOf<BotAddress, BotDraft>() }
     var visit by remember(client) { mutableIntStateOf(0) }
     var selected by remember(client) { mutableStateOf<BotAddress?>(null) }
@@ -105,7 +105,7 @@ private fun BotSession(
     var handshake by remember(client) { mutableStateOf(false) }
     var webOpen by remember(client) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    fun refresh() { updates.trySend(Unit) }
+    fun refresh() { updates.trySend(true) }
     val target = selected
     val entered = visit
     val connection = attempt
@@ -113,7 +113,8 @@ private fun BotSession(
     fun updateTeam(fresh: JsonObject) {
         // Retire stale actions even when an entity disappears and reappears between frames.
         val now = selected
-        if (now != null && team?.addressFor(now.id, now.room) != fresh.addressFor(now.id, now.room)) visit++
+        if (now != null && (team?.addressFor(now.id, now.room) != fresh.addressFor(now.id, now.room) ||
+                team?.textValue("readOnly") != fresh.textValue("readOnly"))) visit++
         drafts.keys.removeAll { fresh.addressFor(it.id, it.room) != it }
         team = fresh
     }
@@ -255,7 +256,14 @@ private fun BotSession(
                             connected = true
                         }
                         activeFeed?.takeIf { it.address === selected }?.event(kind, payload)
-                        if (kind != "stream") refresh()
+                        // Transcript events travel directly to the addressed feed. Team and work
+                        // snapshots have their own revision and live signals.
+                        when (kind) {
+                            "hello" -> refresh()
+                            "revision", "live" -> updates.trySend(false)
+                            "message" -> if (selected?.id == payload.textValue("botId") &&
+                                selected?.part != payload.textValue("sessionId")) refresh()
+                        }
                     }
                 } catch (c: CancellationException) { throw c } catch (error: Exception) {
                     if ((error as? DshHttpException)?.statusCode == 404 ||
@@ -273,8 +281,11 @@ private fun BotSession(
                 refresh()
             }
         }
-        for (event in updates) {
-            delay(180)
+        for (immediate in updates) {
+            if (!immediate) {
+                delay(150)
+                updates.tryReceive() // One snapshot covers the whole burst.
+            }
             if (!handshake) continue
             try {
                 val prior = team
@@ -412,7 +423,7 @@ private fun BotSession(
                         created = { created(it, false) }, deleted = { selected = null; stack.clear(); screen = BotScreen.Chat },
                         record = { if (onTarget()) screen = BotScreen.Record },
                     )
-                    BotScreen.Chat -> BotThread(client, s, data, revision, target, title,
+                    BotScreen.Chat -> BotThread(client, s, data, target, title,
                         drafts.getOrPut(target) { BotDraft() }, writable, busy, ::perform,
                         feed = checkNotNull(feed), connected = connected, catalog = catalog, open = ::open,
                         current = { onTarget() && screen == BotScreen.Chat },
@@ -425,7 +436,7 @@ private fun BotSession(
 
 @Composable
 private fun BotThread(
-    client: BotClient, s: L10n, state: JsonObject, revision: Int, address: BotAddress, title: String, draft: BotDraft,
+    client: BotClient, s: L10n, state: JsonObject, address: BotAddress, title: String, draft: BotDraft,
     writable: Boolean, busy: Boolean, perform: BotPerform, feed: BotFeed, connected: Boolean,
     catalog: SessionDirectory, open: (BotAddress) -> Unit, current: () -> Boolean, openWeb: () -> Unit,
 ) {
@@ -436,9 +447,8 @@ private fun BotThread(
     var loaded by remember { mutableStateOf(false) }
     // Feed updates are hints. Finish a slow HTTP page before reading the latest revision,
     // rather than cancelling every fetch during a streamed answer.
-    val latestRevision by rememberUpdatedState(revision)
-    LaunchedEffect(client, address) {
-        snapshotFlow { Triple(latestRevision, pages, refresh) }.collect { (_, requested, _) ->
+    LaunchedEffect(client, feed) {
+        snapshotFlow { Triple(feed.reload, pages, refresh) }.collect { (_, requested, _) ->
             try {
                 more = feed.load(requested) { client.chat(address, it) }
                 loaded = true
@@ -450,10 +460,11 @@ private fun BotThread(
     val hostApprovals = address.hostApprovals(state)
     val work = state["work"] as? JsonObject
     val ownWork = (work?.get("bots") as? JsonObject)?.get(address.id) as? JsonObject
-    val running = if (address.room) (work?.get("rooms") as? JsonObject)?.rows(address.id)?.isNotEmpty() == true
+    val run = feed.run
+    val running = if (address.room) feed.running
         else ownWork != null && ownWork.textValue("roomId") == null
-    LaunchedEffect(feed, connected, running, feed.running) {
-        if (address.room && !connected && (running || feed.running)) while (isActive && client.current()) {
+    LaunchedEffect(feed, connected, running) {
+        if (address.room && !connected && running) while (isActive && client.current()) {
             delay(3000)
             refresh++
         }
@@ -564,7 +575,8 @@ private fun BotThread(
             if (canWrite && running) perform { fresh ->
                 val group = if (address.room) "rooms" else "bots"
                 fun job(data: JsonObject?) = (data?.get(group) as? JsonObject)?.get(address.id)
-                check(job(work) != null && job(work) == job(fresh["work"] as? JsonObject))
+                check(current() && job(work) == job(fresh["work"] as? JsonObject))
+                if (address.room) check(run != null && run === feed.run) else check(job(work) != null)
                 val id = if (address.room) address.id else checkNotNull(address.part)
                 check(client.current() && client.carrier.allowsEndpoint("session/cancel"))
                 val result = client.carrier.call("session/cancel", buildJsonObject { putJsonObject("request") { put("sessionId", id) } })
