@@ -99,7 +99,7 @@ internal fun McpHostRow(page: McpHostPage, row: McpHostServer, running: McpManag
 @Composable
 internal fun McpHostForm(
     page: McpHostPage, editor: McpHostEditor, runtime: McpRuntime, names: Collection<String>,
-    s: L10n, modifier: Modifier,
+    s: L10n, modifier: Modifier, accounts: ConnectorAccounts,
 ) {
     val original = editor.row
     val draft = editor.draft
@@ -178,8 +178,22 @@ internal fun McpHostForm(
                     McpInput(draft, "env", s.mcpEnv, enabled, update, s.mcpEnvLines, multiline = true, masked = true)
                     McpInput(draft, "cwd", s.mcpCwd, enabled, update, s.mcpCwdHint)
                 }
-                McpOptions(draft, enabled, s) { editor.draft = it }
                 val managed = original?.name?.let { runtime.rows[it] }
+                if (original != null) {
+                    ConnectorSection(accounts, listOfNotNull(accounts.rows["mcp:${original.name}"]), s,
+                        hint = true, title = s.mcpSignIn)
+                    if (original.enabled && managed != null && managed.authorization?.url != null) {
+                        var failed by remember(editor, managed.authorization) { mutableStateOf(false) }
+                        FilledTonalButton(onClick = {
+                            if (page.editor === editor && runtime.canAuthorize(managed, accounts)) {
+                                failed = !runtime.openAuthorization(managed, accounts)
+                            }
+                        }, enabled = runtime.canAuthorize(managed, accounts),
+                            modifier = Modifier.testTag("mcp-host-authorize")) { Text(s.mcpOpenAuthorization) }
+                        if (failed) Text(s.stateLinkOpenFailed, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                McpOptions(draft, enabled, s) { editor.draft = it }
                 if (managed != null && original?.enabled == true) {
                     McpEditorActions(runtime, managed, s, !busy && draft == editor.initial)
                 }

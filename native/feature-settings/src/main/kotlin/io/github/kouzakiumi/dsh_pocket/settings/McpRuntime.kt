@@ -110,6 +110,17 @@ internal class McpRuntime(
         }
     }
 
+    // Older hosts expose only mcpManager/watch. Its link is never opened by receiving a snapshot.
+    fun canAuthorize(row: McpManagedServer, accounts: ConnectorAccounts) =
+        scope.isActive && current() && !loading && !failed && rows[row.name] === row &&
+            row.configured && row.authorization?.url != null && row.name !in busy && allowed(row.name) &&
+            carrier.allowsEndpoint(MANAGER) && accounts.mayOpenAuthorization(carrier)
+
+    fun openAuthorization(row: McpManagedServer, accounts: ConnectorAccounts): Boolean {
+        val url = row.authorization?.url ?: return false
+        return canAuthorize(row, accounts) && accounts.openAuthorization(carrier, url)
+    }
+
     fun act(row: McpManagedServer, probe: Boolean) {
         val endpoint = if (probe) PROBE else RESTART
         fun owns() = scope.isActive && current() && rows[row.name] === row

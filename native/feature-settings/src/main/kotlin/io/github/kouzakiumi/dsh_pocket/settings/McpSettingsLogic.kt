@@ -245,6 +245,13 @@ private fun validateRows(rows: List<McpDraftRow>, out: MutableList<McpDraftProbl
 // Server models mirroring `mcp_servers_api.dart` and `custom_mcp_api.dart`
 // -----------------------------------------------------------------------------
 
+/** A transient manager handoff. Neither the operation id nor its URL belongs in logs or drafts. */
+class McpAuthorizationAttempt internal constructor(
+    internal val id: String, internal val phase: String, internal val url: String?,
+) {
+    override fun toString() = "McpAuthorizationAttempt(redacted)"
+}
+
 data class McpManagedServer(
     val name: String,
     val configured: Boolean,
@@ -252,6 +259,7 @@ data class McpManagedServer(
     val reason: String? = null,
     val lastError: String? = null,
     val toolCount: Int? = null,
+    val authorization: McpAuthorizationAttempt? = null,
 ) {
     override fun toString() = "McpManagedServer(configured=$configured, state=$state, toolCount=$toolCount)"
 
@@ -262,6 +270,11 @@ data class McpManagedServer(
             val configured = map.bool("configured") ?: return null
             val status = map.obj("status") ?: return null
             val state = status.str("state") ?: return null
+            val authorization = map.obj("authorization")?.let { attempt ->
+                val id = attempt.str("id")?.takeIf { it.isNotBlank() } ?: return@let null
+                val phase = attempt.str("phase")?.takeIf { it.isNotBlank() } ?: return@let null
+                McpAuthorizationAttempt(id, phase, connectorAuthorizationUrl(attempt.str("authorizationUrl")))
+            }
             return McpManagedServer(
                 name = name,
                 configured = configured,
@@ -269,6 +282,7 @@ data class McpManagedServer(
                 reason = status.str("reason"),
                 lastError = status.str("lastError"),
                 toolCount = status.int("toolCount"),
+                authorization = authorization,
             )
         }
     }

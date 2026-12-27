@@ -128,6 +128,61 @@ class McpSettingsLogicTest {
         assertTrue(watch.released && watch.cancelled)
     }
 
+    @Test(timeout = 10_000) fun managerAuthorizationIsManualAndRetiresWithTheAttemptAndLogin(): Unit = runBlocking {
+        fun waiting(id: String, url: String) = Json.parseToJsonElement(
+            """[{"name":"mail","configured":true,"status":{"state":"waiting-authorization"},
+                 "authorization":{"id":"$id","phase":"pending","authorizationUrl":"$url"}}]"""
+        )
+        val original = "https://auth.example.test/?code=SECRET"
+        val watch = Watch(waiting("private-id", original), expected = "mcpManager/watch")
+        val owner = SupervisorJob(coroutineContext.job)
+        val scope = CoroutineScope(coroutineContext + owner)
+        val opened = mutableListOf<String>()
+        var live = true
+        var safe = false
+        var unchanged = true
+        fun accounts(carrier: DshCarrier) = ConnectorAccounts(PresetHost(carrier) { live }, scope, { safe }) {
+            opened.add(it)
+        }
+        val account = accounts(watch)
+        val runtime = McpRuntime(watch, scope, { unchanged }) { live }
+        try {
+            runtime.load()
+            watch.opened.await()
+            yield()
+            val row = runtime.rows.getValue("mail")
+            assertTrue(opened.isEmpty())
+            assertEquals("private-id", row.authorization?.id)
+            assertEquals("pending", row.authorization?.phase)
+            assertFalse("$row ${row.authorization}".contains("SECRET"))
+            assertFalse("$row ${row.authorization}".contains("private-id"))
+            assertFalse(runtime.openAuthorization(row, accounts(Watch())))
+            safe = true
+            assertFalse(runtime.openAuthorization(row, account))
+            safe = false
+            unchanged = false
+            assertFalse(runtime.openAuthorization(row, account))
+            unchanged = true
+            assertTrue(runtime.openAuthorization(row, account))
+            watch.emit(waiting("replaced", "https://auth.example.test/next"))
+            yield()
+            assertFalse(runtime.openAuthorization(row, account))
+            val next = runtime.rows.getValue("mail")
+            assertTrue(runtime.canAuthorize(next, account))
+            live = false
+            assertFalse(runtime.openAuthorization(next, account))
+            live = true
+            watch.emit(waiting("unsafe", "http://not-local.example.test/invalid"))
+            yield()
+            assertFalse(runtime.openAuthorization(runtime.rows.getValue("mail"), account))
+            assertEquals(listOf(original), opened)
+        } finally {
+            account.dispose()
+            owner.cancel()
+            owner.join()
+        }
+    }
+
     @Test fun malformedProbeNeverLooksLikeACompletedConnection() {
         val invalid = Json.parseToJsonElement(
             """{"ok":true,"durationMs":4.2,"closeConfirmed":true,"toolNames":[1],"truncated":false}"""

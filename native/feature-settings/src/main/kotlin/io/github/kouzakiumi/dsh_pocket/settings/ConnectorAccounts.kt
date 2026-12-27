@@ -80,6 +80,9 @@ internal class ConnectorAccounts(
     private var job: Job? = null
 
     fun belongsTo(carrier: DshCarrier) = host.carrier === carrier && host.live()
+    fun mayOpenAuthorization(carrier: DshCarrier) = scope.isActive && !safeMode() && belongsTo(carrier)
+    fun openAuthorization(carrier: DshCarrier, url: String): Boolean =
+        mayOpenAuthorization(carrier) && connectorAuthorizationUrl(url) != null && open(url)
     fun mine(row: ConnectorAccount) = row.id != null && owned[row.key] == row.id
     fun dispose() { host.retire(); job?.cancel() }
 
@@ -118,7 +121,7 @@ internal class ConnectorAccounts(
             if (row != null && row.id == id) {
                 seen.add(id)
                 val url = row.operation?.get("authorizationUrl").textValue() ?: continue
-                if (opened.add(id) && (connectorAuthorizationUrl(url) == null || !open(url))) failed = true
+                if (opened.add(id) && !openAuthorization(host.carrier, url)) failed = true
             } else if (row == null || row.result?.get("id").textValue() == id || id in seen) {
                 owned = owned - key
             }
@@ -169,9 +172,10 @@ internal val LocalConnectorAccounts = staticCompositionLocalOf<ConnectorAccounts
 internal fun ConnectorSection(
     accounts: ConnectorAccounts, rows: List<ConnectorAccount>, s: L10n,
     hint: Boolean = false, open: ((String) -> Unit)? = null,
+    title: String = s.connectorsAccounts,
 ) {
     if (rows.isEmpty() && !accounts.failed) return
-    DshSettingsSection(title = s.connectorsAccounts) {
+    DshSettingsSection(title = title) {
         if (accounts.failed) DshSettingsRow(s.commonRetry, subtitle = s.connectorsFailed, onClick = accounts::load)
         rows.forEachIndexed { index, row ->
             if (index != 0) DshSettingsDivider()

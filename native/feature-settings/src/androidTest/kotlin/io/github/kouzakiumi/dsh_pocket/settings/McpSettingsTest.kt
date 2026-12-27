@@ -1,13 +1,18 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
@@ -84,18 +89,15 @@ class McpSettingsTest {
         rule.onNodeWithTag("mcp-host-delete").assertDoesNotExist()
     }
 
-    @Test
-    fun managerCanBeUsedWithoutTheConnectorsEditorAndHonorsHostPermissions() {
-        val calls = mutableListOf<String>()
-        val carrier = object : DshCarrier, DshMuxLink {
+    private fun manager(snapshot: String, method: String, response: String, calls: MutableList<String>) =
+        object : DshCarrier, DshMuxLink {
             override val kind = "remote-relay"
             private lateinit var frame: DshMuxFrameHandler
-            override fun allowsEndpoint(endpoint: String) = endpoint in setOf("mcpManager/watch", "mcpManager/probe")
+            override fun allowsEndpoint(endpoint: String) = endpoint == "mcpManager/watch" || endpoint == method
             override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                assertEquals(method, endpoint)
                 calls.add(endpoint)
-                return DshRpcResult.Ok(Json.parseToJsonElement(
-                    """{"ok":true,"durationMs":5,"closeConfirmed":true,"toolNames":["send"],"truncated":false}"""
-                ))
+                return DshRpcResult.Ok(Json.parseToJsonElement(response))
             }
             override suspend fun openLink(options: DshMuxOptions): DshMuxLink = this
             override fun start(onFrame: DshMuxFrameHandler, onLost: DshMuxLossHandler) { frame = onFrame }
@@ -103,9 +105,7 @@ class McpSettingsTest {
                 frame(buildJsonObject {
                     put("streamId", streamId)
                     put("type", "item")
-                    put("value", Json.parseToJsonElement(
-                        """[{"name":"mail","configured":true,"status":{"state":"connected","toolCount":1}}]"""
-                    ))
+                    put("value", Json.parseToJsonElement(snapshot))
                 })
             }
             override fun sendItem(streamId: String, value: JsonElement?) = error("no uplink")
@@ -113,6 +113,48 @@ class McpSettingsTest {
             override fun cancel(streamId: String) = Unit
             override suspend fun close(code: Int, reason: String) = Unit
         }
+
+    @Test
+    fun hostFormHandsOffAnExistingAuthorizationOnlyOnExplicitTapWithoutConnectorExports() {
+        val opened = mutableListOf<String>()
+        val calls = mutableListOf<String>()
+        val url = "https://auth.example.test/authorize?state=private"
+        val carrier = manager(
+            """[{"name":"mail","configured":true,"status":{"state":"waiting-authorization"},
+                "authorization":{"id":"op","phase":"pending","authorizationUrl":"$url"}}]""",
+            "settings/describe",
+            """{"namespaces":[{"ns":"mcp-manager","revision":2,"value":{"servers":{
+                "mail":{"transport":"streamable-http","url":"https://mail.example.test","oauth":{}}}}}]}""",
+            calls,
+        )
+        rule.setContent {
+            val scope = rememberCoroutineScope()
+            val accounts = remember {
+                ConnectorAccounts(PresetHost(carrier) { true }, scope, { false }) { opened.add(it) }
+            }
+            CompositionLocalProvider(LocalConnectorAccounts provides accounts) {
+                DshTheme(darkTheme = false) { McpSettings(carrier, en, onBack = {}, safeMode = false) }
+            }
+        }
+        rule.onNodeWithTag("mcp-host-mail").performClick()
+        rule.runOnIdle { assertEquals(emptyList<String>(), opened) }
+        rule.onNodeWithTag("mcp-host-save").assertDoesNotExist()
+        rule.onNodeWithTag("mcp-host-authorize").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
+        rule.runOnIdle {
+            assertEquals(listOf(url), opened)
+            assertEquals(listOf("settings/describe"), calls)
+        }
+    }
+
+    @Test
+    fun managerCanBeUsedWithoutTheConnectorsEditorAndHonorsHostPermissions() {
+        val calls = mutableListOf<String>()
+        val carrier = manager(
+            """[{"name":"mail","configured":true,"status":{"state":"connected","toolCount":1}}]""",
+            "mcpManager/probe",
+            """{"ok":true,"durationMs":5,"closeConfirmed":true,"toolNames":["send"],"truncated":false}""",
+            calls,
+        )
         rule.setContent {
             DshTheme(darkTheme = false) { McpSettings(carrier, en, onBack = {}) }
         }

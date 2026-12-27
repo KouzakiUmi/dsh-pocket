@@ -218,7 +218,7 @@ private fun McpSettingsPage(
         McpAdvancedPage(plugins, controller, row, strings, modifier) { advanced = null }
     } else if (hostEditor != null) {
         val names = state.servers.map { it.name } + runtime.rows.keys + hostEditor.before.rows.map { it.name }
-        McpHostForm(hosted, hostEditor, runtime, names, strings, modifier)
+        McpHostForm(hosted, hostEditor, runtime, names, strings, modifier, accounts)
     } else McpSettingsContent(
         state = state,
         strings = strings,
@@ -639,7 +639,8 @@ internal fun McpSettingsContent(
 
                         val existing = state.servers.singleOrNull { it.id == page.editingId && it.enabled }
                         if (accounts != null && existing != null && existing.editableDraft?.auth == McpAuthentication.OAuth) {
-                            ConnectorSection(accounts, listOfNotNull(accounts.rows["mcp:${existing.name}"]), strings, hint = true)
+                            ConnectorSection(accounts, listOfNotNull(accounts.rows["mcp:${existing.name}"]), strings,
+                                hint = true, title = strings.mcpSignIn)
                         }
                         if (onAdvanced != null && existing != null) {
                             DshSettingsSection {
