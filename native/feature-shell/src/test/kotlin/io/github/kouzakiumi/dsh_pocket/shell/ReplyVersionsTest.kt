@@ -1,12 +1,43 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import io.github.kouzakiumi.dsh_pocket.chat.ChatDraftSubmission
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.Message
+import io.github.kouzakiumi.dsh_pocket.nativeclient.MessageRole
+import io.github.kouzakiumi.dsh_pocket.nativeclient.MessageSource
+import io.github.kouzakiumi.dsh_pocket.nativeclient.QueuedPrompt
+import io.github.kouzakiumi.dsh_pocket.nativeclient.TextPart
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import java.time.Instant
 
 class ReplyVersionsTest {
+    @Test fun withdrawProtectsUnsentTextQuotePicksAndPendingSubmission() {
+        assertTrue(canReturnPrompt("", null, true, false))
+        assertFalse(canReturnPrompt(" ", null, true, false))
+        assertFalse(canReturnPrompt("", "keep", true, false))
+        assertFalse(canReturnPrompt("", null, false, false))
+        assertFalse(canReturnPrompt("", null, true, true))
+    }
+
+    @Test fun lostResponseRequiresExactRequestEvidenceAndNeverJustMatchingText() {
+        val attempt = Attempt("draft", emptyList(), requestId = "mine")
+        fun queued(id: String) = QueuedPrompt(Message("id", MessageRole.USER, listOf(TextPart("draft")),
+            MessageSource("user", JSONObject().put("rpcId", id))), false)
+        val row = UserChatItem(1, 0, "draft", emptyList(), emptyList(), "mine")
+        assertFalse(attempt.observed(listOf(row), emptyList()))
+        attempt.modeForDispatch(null)
+        attempt.started(ChatDraftSubmission("draft"))
+        assertFalse(attempt.observed(emptyList(), listOf(queued("other"))))
+        assertTrue(attempt.observed(emptyList(), listOf(queued("mine"))))
+        assertTrue(attempt.observed(listOf(row), emptyList()))
+        attempt.rejected()
+        assertFalse(attempt.observed(listOf(row), emptyList()))
+        assertNull(attempt.dispatched)
+    }
+
     private fun index() = ReplyIndex()
         .record(ReplyVersion("a", 10), "b", false).bind("b", 14)
         .record(ReplyVersion("b", 40), "c", false).bind("c", 46)

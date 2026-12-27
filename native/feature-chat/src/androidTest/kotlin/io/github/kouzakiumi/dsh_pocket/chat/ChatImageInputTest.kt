@@ -63,6 +63,29 @@ class ChatImageInputTest {
         }
     }
 
+    @Test fun withdrawalCanWinTheRaceWithItsNotificationButCannotReplaceNewPicks() {
+        val input = input()
+        val first = ReplyImages(listOf(loaded("first")))
+        ui {
+            assertTrue(input.restoreReplyImages("session", first))
+            input.retainQueued("request", input.attachments.map { it.id })
+            input.clear()
+            input.reconcileQueued(setOf("request"), emptyList())
+            assertNull(input.queuedRestore("wrong", 1))
+            assertNull(input.queuedRestore("request", 2))
+            val restore = checkNotNull(input.queuedRestore("request", 1))
+            input.reconcileQueued(emptySet(), emptyList())
+            assertNull(input.queuedRestore("request", 1))
+            assertTrue(restore())
+            assertEquals(first.attachments, input.attachments)
+            input.clear()
+            assertTrue(input.restoreReplyImages("session", ReplyImages(listOf(loaded("second")))))
+            assertTrue(!restore())
+            assertEquals("second", input.attachments.single().name)
+            input.close()
+        }
+    }
+
     @Test fun onlyContentUrisAreRead() {
         val input = input()
         ui {
