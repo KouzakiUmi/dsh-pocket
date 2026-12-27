@@ -13,6 +13,35 @@ import io.github.kouzakiumi.dsh_pocket.chat.GenerateHeader
 import org.junit.Test
 
 class MediaGenerationTest {
+    @Test fun cardGeometryReservesTheFirstKnownAspectAndLeavesTheSameGapsAtTheWindowCap() {
+        val result = ChatMediaResult(false, ToolStatus.SUCCEEDED, listOf("a.png", "b.png"),
+            request = ChatMediaRequest(ratio = " 16 : 9 "), fileInfo = mapOf(
+                "a.png" to ChatMediaFile(height = 700), "b.png" to ChatMediaFile(1536, 2048)))
+        assertEquals(.75f, result.batchAspect(), .0001f)
+        assertEquals(16f / 9f, result.copy(fileInfo = emptyMap()).batchAspect(), .0001f)
+        assertEquals(1f, result.copy(fileInfo = emptyMap(), request = ChatMediaRequest(ratio = "0:9")).batchAspect(), .0001f)
+        assertEquals(16f / 9f, ChatMediaResult(true, ToolStatus.RUNNING, emptyList()).batchAspect(), .0001f)
+        assertEquals(270f, mediaGridCells(1, 9f / 16, 288f, 844f).single().width, .01f)
+        assertEquals(247.2f, mediaGridCells(1, 1f, 688f, 412f).single().height, .01f)
+        for (width in listOf(288f, 358f, 688f)) for (aspect in listOf(1f, .75f, 9f / 16, 1.25f, 16f / 9)) {
+            for (n in 1..4) {
+                val cells = mediaGridCells(n, aspect, width, 844f)
+                assertEquals(n, cells.size)
+                assertTrue(cells.all { it.left >= 0 && it.right <= width + .01f && it.top >= 0 && it.bottom <= 480.01f })
+                cells.forEach { assertEquals(aspect, it.width / it.height, .001f) }
+                if (n == 1) continue
+                val stacked = aspect >= 1.25f && n < 4
+                if (stacked) assertEquals(cells[0].bottom + 4f, cells[1].top, .01f)
+                else assertEquals(cells[0].right + 4f, cells[1].left, .01f)
+                if (n == 3 && !stacked) {
+                    assertEquals(cells[0].bottom, cells[2].bottom, .01f)
+                    assertEquals(cells[1].bottom + 4f, cells[2].top, .01f)
+                }
+                if (n == 4) assertEquals(cells[0].bottom + 4f, cells[2].top, .01f)
+            }
+        }
+    }
+
     @Test fun resultFactsUseTheWholeBatchReceiptAndRoundTheActualVideoClip() {
         val s = L10n.forTag("en")
         val batch = ChatMediaResult(false, ToolStatus.SUCCEEDED, listOf("cat-1.png", "cat-2.png"),

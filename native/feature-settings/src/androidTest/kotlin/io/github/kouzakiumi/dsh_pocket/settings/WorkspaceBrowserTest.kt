@@ -37,6 +37,8 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRetry
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonDetails
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mediaOriginalPrompt
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mediaCostEstimate
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mediaNotGenerated
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mediaPartial
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mediaEdit
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewArtifactChanged
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
@@ -100,7 +102,7 @@ class WorkspaceBrowserTest {
         val second = "batch/cat-2.png"
         val result = ChatMediaResult(false, ToolStatus.SUCCEEDED, listOf(first, second),
             prompt = "draw a cat", revised = "a kitten on the windowsill",
-            request = ChatMediaRequest(label = "Seedream 5.0", amount = 2, ratio = "3:4"),
+            request = ChatMediaRequest(label = "Seedream 5.0", amount = 3, ratio = "3:4"),
             fileInfo = mapOf(first to ChatMediaFile(1024, 1024), second to ChatMediaFile(1536, 2048)),
             cost = ChatMediaCost(0.6, "CNY"), provenance = ChatMediaProvenance(c2pa = true, implicitLabel = true))
         val host = Host { endpoint, args ->
@@ -126,7 +128,10 @@ class WorkspaceBrowserTest {
             }
         }
         awaitNode(hasContentDescription("cat-2.png"))
-        compose.onNodeWithContentDescription("cat-2.png").performScrollTo().performClick()
+        compose.onNodeWithTag("generated-media-grid").assertIsDisplayed()
+        compose.onNodeWithText(strings.mediaNotGenerated).assertIsDisplayed().assertHasNoClickAction()
+        compose.onNodeWithText(strings.mediaPartial(2, 3), substring = true).assertExists()
+        compose.onNodeWithContentDescription("cat-2.png").performClick()
         awaitNode(hasTestTag("chat-media-viewer"))
         compose.onNodeWithText(strings.commonDetails).performClick()
         awaitNode(hasTestTag("generated-media-file"))
