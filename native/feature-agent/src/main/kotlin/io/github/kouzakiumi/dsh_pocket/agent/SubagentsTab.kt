@@ -66,18 +66,24 @@ fun subagentLineage(root: String, rows: List<SessionSummary>): List<SubagentNode
 @Composable
 fun SubagentsTab(
     carrier: DshCarrier, nodes: List<SubagentNode>, frame: NativeChatFrame, calls: List<ToolChatItem>,
-    strings: L10n, current: () -> Boolean,
+    strings: L10n, current: () -> Boolean, drafts: ChildDrafts? = null,
 ) {
-    var preview by remember(TeamConnection(carrier), frame.session, nodes) {
+    var preview by remember(TeamConnection(carrier), frame.session) {
         mutableStateOf<SubagentNode?>(null, referentialEqualityPolicy())
     }
-    val selected = preview
+    val address = preview
+    val selected = address?.let { before ->
+        nodes.singleOrNull { it.id == before.id && it.parent == before.parent && it.mode != "external" }
+    }
+    LaunchedEffect(address, selected == null) {
+        if (address != null && selected == null && preview === address) preview = null
+    }
     if (selected != null) {
         val name = selected.label ?: strings.stateSubagent
         val member = TeamMember(selected.id, name, false, "active", null, selected.running, selected.model, null, selected.mode)
-        key(TeamConnection(carrier), frame.actions, selected) {
+        key(TeamConnection(carrier), frame.actions, selected.parent, selected.id, selected.mode) {
             ChildPreview(carrier, selected.parent, member, strings, load = { childTranscript(carrier, selected.parent, member) },
-                onBack = { preview = null }, current = { current() && preview === selected })
+                onBack = { preview = null }, current = { current() && preview === address }, drafts = drafts)
         }
         return
     }
