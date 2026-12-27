@@ -8,6 +8,8 @@ import io.github.kouzakiumi.dsh_pocket.chat.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatCommandCompactionPrevious
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatConnectToSend
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatImageModelRequired
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatTextOnlyModel
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatTurnEnded
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatStopSteered
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonUntitledChat
