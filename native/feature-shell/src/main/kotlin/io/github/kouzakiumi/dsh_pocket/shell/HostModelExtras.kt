@@ -1,0 +1,136 @@
+package io.github.kouzakiumi.dsh_pocket.shell
+
+import io.github.kouzakiumi.dsh_pocket.agent.setTeamMode
+import io.github.kouzakiumi.dsh_pocket.chat.ChatModelExtras
+import io.github.kouzakiumi.dsh_pocket.chat.ModelTeamMode
+import io.github.kouzakiumi.dsh_pocket.chat.PersonalWindow
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHttpException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
+import io.github.kouzakiumi.dsh_pocket.core.protocol.HttpWsCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionDirectory
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+private const val READ_WINDOW = "appAuth/modelWindow"
+private const val WRITE_WINDOW = "appAuth/selectModelWindow"
+
+/** The caller binds these actions to one login and one visit, even when a session ID is reused. */
+internal class HostModelExtras(
+    private val carrier: DshCarrier,
+    override val local: Boolean,
+    private val active: () -> Boolean,
+    private val root: (String) -> Boolean,
+) : ChatModelExtras {
+    private val directory = SessionDirectory.from(carrier)
+
+    private suspend fun checkVisit() {
+        currentCoroutineContext().ensureActive()
+        check(active()) { "Model picker retired" }
+    }
+
+    override suspend fun readTeam(sessionId: String): ModelTeamMode? {
+        checkVisit()
+        if (!root(sessionId) || !carrier.allowsEndpoint("agentTeams/setEnabled") ||
+            !carrier.allowsEndpoint(SessionDirectory.ENDPOINT_SESSION_PROJECTIONS)) return null
+        val snapshot = optionalEndpoint { directory.projections(sessionId) }
+        checkVisit()
+        if (snapshot == null || !root(sessionId) || snapshot.kind != null && snapshot.kind != "sequenced" ||
+            snapshot.values["subagent"] is JsonObject) return null
+        val team = snapshot.values["agentTeam"] as? JsonObject ?: return null
+        val enabled = (team["enabled"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull ?: return null
+        val history = snapshot.values["modelSelection"] as? JsonObject
+        return ModelTeamMode(enabled, history?.get("lastUsed")?.let { it !is JsonNull })
+    }
+
+    override suspend fun setTeam(sessionId: String, shown: ModelTeamMode, enabled: Boolean): ModelTeamMode {
+        // A first request may have arrived while the user was reading the disable prompt.
+        check(shown.enabled != enabled && shown.hasRequests != null && readTeam(sessionId) == shown)
+        checkVisit()
+        check(root(sessionId) && setTeamMode(carrier, sessionId, enabled))
+        return checkNotNull(readTeam(sessionId)).also { check(it.enabled == enabled) }
+    }
+
+    private suspend fun bridge(provider: String, model: String, shown: PersonalWindow? = null, id: String? = null): PersonalWindow {
+        checkVisit()
+        val method = if (shown == null) READ_WINDOW else WRITE_WINDOW
+        check(carrier.allowsEndpoint(method))
+        val result = carrier.call(method, buildJsonObject {
+            put("provider", provider)
+            put("model", model)
+            if (shown != null) {
+                put("revision", checkNotNull(shown.revision))
+                put("choice", checkNotNull(id))
+            }
+        }, if (shown == null) 9.seconds else 12.seconds)
+        checkVisit()
+        return when (result) {
+            is DshRpcResult.Error -> throw result.error
+            is DshRpcResult.Ok -> parseModelWindow(result.value, provider, model)
+        }
+    }
+
+    private suspend fun router(method: String, payload: JsonObject): JsonObject {
+        checkVisit()
+        val result = (carrier as HttpWsCarrier).modelWindowRequest(method, payload)
+        checkVisit()
+        check("provider" !in result || result["provider"] == payload.getValue("provider"))
+        return result
+    }
+
+    override suspend fun readWindow(provider: String, model: String): PersonalWindow {
+        checkVisit()
+        require(validModelKey(provider) && validModelKey(model))
+        val base = if (carrier.allowsEndpoint(READ_WINDOW)) optionalEndpoint { bridge(provider, model) } else null
+        checkVisit()
+        val route = RouterModelRoute.forProvider(provider)
+        if (route == null) {
+            val view = base ?: return PersonalWindow()
+            return if (carrier.allowsEndpoint(WRITE_WINDOW)) view else view.copy(choices = emptyList(), revision = null)
+        }
+        val info = PersonalWindow(base?.tokens, base?.image)
+        if (carrier !is HttpWsCarrier) return info
+        val view = optionalEndpoint { route.read(provider, model, info, ::router) }
+        checkVisit()
+        return view ?: info
+    }
+
+    override suspend fun chooseWindow(provider: String, model: String, shown: PersonalWindow, id: String): PersonalWindow {
+        checkVisit()
+        check(local && validModelKey(provider) && validModelKey(model) && shown.revision != null &&
+            shown.capacities.size > 1 && (shown.current != id || shown.inherited))
+        val choice = checkNotNull(shown.choices.singleOrNull { it.id == id })
+        val route = RouterModelRoute.forProvider(provider)
+        val next = if (route == null) {
+            // selectModelWindow verifies the revision, updates and rereads the effective route on the host.
+            bridge(provider, model, shown, id)
+        } else {
+            // The router does not implement a conditional write. Recheck the snapshot and write capability.
+            val fresh = readWindow(provider, model)
+            check(fresh.revision == shown.revision && choice in fresh.choices && fresh.scope == shown.scope)
+            router(route.write, route.patch(provider, model, fresh, id))
+            readWindow(provider, model)
+        }
+        checkVisit()
+        check(next.revision != null && !next.inherited && next.current == id &&
+            choice in next.choices && next.tokens == choice.tokens) { "Unconfirmed model window" }
+        return next
+    }
+}
+
+/** Earlier hosts may lack either service. Transport failures and refusals need an explicit retry. */
+private suspend fun <T> optionalEndpoint(read: suspend () -> T): T? = try {
+    read()
+} catch (e: DshHttpException) {
+    if (e.statusCode == 404 || e.statusCode == 405) null else throw e
+} catch (e: DshRemoteException) {
+    if (e.code == "METHOD_NOT_FOUND" || e.code == "METHOD_NOT_ALLOWED") null else throw e
+}
