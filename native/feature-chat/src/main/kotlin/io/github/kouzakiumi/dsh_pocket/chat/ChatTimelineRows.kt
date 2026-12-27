@@ -65,6 +65,38 @@ internal class TimelineRows(
     }
 }
 
+/** Count actual new rows after the previous raw tail. A prepend, a folded turn opening,
+ * or regrouping tool calls can change display keys without delivering another message. */
+internal fun newTimelineRows(
+    previousSource: List<String>, previousRows: List<String>, source: List<String>, next: TimelineRows,
+): Map<String, Int> {
+    val previousTail = previousSource.lastOrNull() ?: return emptyMap()
+    val end = source.lastIndexOf(previousTail)
+    val edge = next.sourceToRow.getOrNull(end) ?: return emptyMap()
+    if (edge == next.rows.lastIndex) return emptyMap()
+    return buildMap {
+        for (index in edge + 1 until next.rows.size) {
+            val row = next.rows[index]
+            if (row.disclosure != null || row.peerTalk != null) continue
+            if (row.changes != null || row.artifactEnd != null) {
+                if (row.key in previousRows) continue
+            } else if (row.source <= end) continue
+            put(row.key, size)
+        }
+    }
+}
+
+internal fun tailAdvanced(previous: ChatItem?, next: ChatItem?): Boolean {
+    if (previous == null || next == null || previous === next || previous.key != next.key) return false
+    return when {
+        previous is AssistantChatItem && next is AssistantChatItem ->
+            previous.text != next.text || previous.reasoning != next.reasoning
+        previous is ToolChatItem && next is ToolChatItem ->
+            previous.status != next.status || previous.arguments != next.arguments
+        else -> false
+    }
+}
+
 private val ToolChatItem.active: Boolean get() = pendingApproval != null || when (status) {
     ToolStatus.STREAMING, ToolStatus.RUNNING, ToolStatus.AWAITING_APPROVAL -> true
     else -> false

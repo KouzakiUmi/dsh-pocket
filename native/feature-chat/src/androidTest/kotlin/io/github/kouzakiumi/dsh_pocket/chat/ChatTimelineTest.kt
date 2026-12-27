@@ -789,6 +789,43 @@ class ChatTimelineTest {
         assertTrue(timelineState.pinned)
     }
 
+    @Test fun readingHistoryShowsAStreamingDotThenTheNewRowCountUntilReturningToTheTail() {
+        val source = (1..40).map { AssistantChatItem("a$it", "row $it", "", seq = it) }
+        var visible by mutableStateOf(source)
+        var approvals by mutableStateOf(0)
+        lateinit var timeline: ChatTimelineState
+        val s = L10n.of(L10nLocale.En)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                timeline = rememberChatTimelineState()
+                androidx.compose.foundation.layout.Box(Modifier.height(360.dp)) {
+                    ChatTimeline(items = visible, labels = labels(), state = timeline)
+                    if (!timeline.pinned) ChatJumpToBottom(timeline, s, approvals,
+                        Modifier.align(androidx.compose.ui.Alignment.BottomEnd))
+                }
+            }
+        }
+        rule.runOnIdle { timeline.listState.requestScrollToItem(4) }
+        rule.waitUntil { !timeline.pinned }
+        rule.runOnIdle { visible = listOf(AssistantChatItem("older", "earlier", "")) + source }
+        rule.runOnIdle { assertFalse(timeline.hasNewContent) }
+        rule.runOnIdle { visible = visible.dropLast(1) + AssistantChatItem("a40", "writing", "", seq = 40) }
+        rule.onNodeWithTag("chat-unread-dot").assertIsDisplayed()
+        rule.runOnIdle { visible = visible + AssistantChatItem("a41", "new", "", seq = 41) }
+        rule.onNodeWithTag("chat-unread-count").assertIsDisplayed()
+        rule.runOnIdle {
+            assertEquals(1, timeline.unreadRows)
+            approvals = 1
+        }
+        rule.onNodeWithTag("chat-unread-count").assertDoesNotExist()
+        rule.onNodeWithTag(ChatScreenTags.JumpToBottom).performClick()
+        rule.waitUntil { timeline.pinned }
+        rule.runOnIdle {
+            assertEquals(0, timeline.unreadRows)
+            assertFalse(timeline.hasNewContent)
+        }
+    }
+
     @Test fun userDragUnpinsUntilReaderReturnsToBottom() {
         val items = (1..40).map { index ->
             UserChatItem(seq = index, time = 0, text = "row $index", images = emptyList(), files = emptyList())

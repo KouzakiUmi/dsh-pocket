@@ -11,10 +11,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -22,6 +24,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import kotlin.random.Random
 
 private const val Han = "一二三文语思行点线光风影时明清静合序解"
@@ -169,7 +173,63 @@ internal fun Modifier.fluidJumpEntrance(): Modifier {
     return graphicsLayer {
         translationY = (1f - open.value) * 10.dp.toPx()
         alpha = open.value.coerceIn(0f, 1f)
-        scaleX = .9f + .1f * open.value
+        scaleX = .6f + .4f * open.value
         scaleY = scaleX
     }
+}
+
+/** An item first composed while scrolling back through history must not replay its entrance. */
+internal class TimelineArrivals(val order: Map<String, Int>) {
+    private val deadline = if (order.isEmpty()) 0L else android.os.SystemClock.uptimeMillis() + 500L
+    fun entrance(key: String): Int? = order[key]?.takeIf { android.os.SystemClock.uptimeMillis() <= deadline }
+}
+
+@Composable
+internal fun TimelineEntry(
+    batch: TimelineArrivals, key: String, outgoing: Boolean, state: ChatTimelineState,
+    body: @Composable () -> Unit,
+) {
+    val order = remember(key) { batch.entrance(key)?.takeIf { state.pinned && !state.touching } }
+    if (order == null) {
+        body()
+        return
+    }
+    val prefs = LocalChatPreferences.current
+    val enabled = prefs.animations && systemMotionAllowed()
+    val rise = outgoing && prefs.motion.fluid
+    val height = remember { Animatable(if (enabled) 0f else 1f) }
+    val lift = remember { Animatable(if (enabled && rise) 0f else 1f) }
+    LaunchedEffect(enabled, rise) {
+        if (!enabled) {
+            height.snapTo(1f)
+            lift.snapTo(1f)
+            return@LaunchedEffect
+        }
+        delay(30L * order.coerceAtMost(7))
+        if (rise) launch { lift.animateTo(1f, spring(dampingRatio = .74f, stiffness = 490f)) }
+        else lift.snapTo(1f)
+        height.animateTo(1f, tween(240))
+    }
+    val settled by remember { derivedStateOf { height.value == 1f && lift.value == 1f } }
+    val effect = if (settled || !enabled) Modifier else {
+        val bounds = if (rise) Modifier else Modifier.clipToBounds()
+        bounds.layout { measurable, constraints ->
+            val row = measurable.measure(constraints)
+            val fraction = height.value.coerceIn(0f, 1f)
+            layout(row.width, (row.height * fraction).roundToInt().coerceAtLeast(1)) {
+                row.placeRelativeWithLayer(0, 0) {
+                    alpha = fraction
+                    if (rise) {
+                        translationY = 36.dp.toPx() * (1f - lift.value)
+                        transformOrigin = TransformOrigin(1f, 1f)
+                        scaleX = .94f + .06f * lift.value
+                        scaleY = scaleX
+                    } else translationY = 8.dp.toPx() * (1f - fraction)
+                }
+            }
+        }
+    }
+    // Keep the wrapper mounted when the animation settles. Replacing it would reset
+    // an expanded tool result or a visual reply form inside this row.
+    Box(effect) { body() }
 }

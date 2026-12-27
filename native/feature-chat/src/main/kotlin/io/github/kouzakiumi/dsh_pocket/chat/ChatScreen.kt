@@ -2,6 +2,14 @@ package io.github.kouzakiumi.dsh_pocket.chat
 
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -28,7 +36,6 @@ import androidx.compose.foundation.horizontalScroll
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.desktopAgents
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewScheduleTitle
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.TextFieldState
@@ -57,15 +64,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -82,6 +87,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatBackToBottom
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatChat
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatChats
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatWaitingBackToBottom
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatWaitingCount
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonBack
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAnswerMode
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatMessageMode
@@ -895,61 +901,55 @@ fun ChatJumpToBottom(state: ChatTimelineState, strings: L10n, pendingCount: Int,
     } else {
         strings.chatBackToBottom
     }
-    Surface(
-        onClick = { scope.launch { state.scrollToBottom() } },
-        modifier = modifier
-            .padding(end = DshSpace.gutter, bottom = DshSpace.md)
-            .fluidJumpEntrance()
-            .testTag(ChatScreenTags.JumpToBottom),
-        shape = RoundedCornerShape(20.dp),
-        color = chrome.fallbackFill,
-        border = BorderStroke(1.dp, chrome.hairline),
-        shadowElevation = 2.dp,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = DshSpace.md, vertical = DshSpace.sm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(DshSpace.xs),
+    val jump: () -> Unit = { scope.launch { state.scrollToBottom() } }
+    Box(modifier.padding(end = DshSpace.gutter, bottom = DshSpace.md).fluidJumpEntrance()) {
+        Surface(
+            onClick = jump,
+            modifier = Modifier.height(44.dp).then(if (pendingCount == 0) Modifier.width(44.dp) else Modifier)
+                .testTag(ChatScreenTags.JumpToBottom)
+                .semantics { contentDescription = jumpLabel },
+            shape = CircleShape,
+            color = chrome.fallbackFill,
+            border = BorderStroke(chrome.hairlineWidthDp.dp, chrome.hairline),
+            shadowElevation = 2.dp,
         ) {
-            Icon(
-                imageVector = ChatScreenIcons.ArrowDown,
-                contentDescription = null,
-                tint = colors.onSurface,
-                modifier = Modifier.size(16.dp),
-            )
-            Text(
-                text = jumpLabel,
-                style = MaterialTheme.typography.labelMedium,
-                color = colors.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-private object ChatScreenIcons {
-    val ArrowDown: ImageVector by lazy {
-        ImageVector.Builder(
-            name = "ChatScreenArrowDown",
-            defaultWidth = 24.dp,
-            defaultHeight = 24.dp,
-            viewportWidth = 24f,
-            viewportHeight = 24f,
-        ).apply {
-            path(
-                fill = null,
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round,
-            ) {
-                moveTo(12f, 5f)
-                lineTo(12f, 19f)
-                moveTo(6f, 13f)
-                lineTo(12f, 19f)
-                lineTo(18f, 13f)
+            if (pendingCount > 0) {
+                Row(Modifier.padding(horizontal = 16.dp).clearAndSetSemantics {},
+                    verticalAlignment = Alignment.CenterVertically) {
+                    ChatGlyph(0xe082, size = 18, color = DshThemeTokens.colors.warning)
+                    Spacer(Modifier.width(8.dp))
+                    Text(strings.chatWaitingCount(pendingCount.toLong()), Modifier.weight(1f, fill = false),
+                        style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.width(4.dp))
+                    ChatGlyph(0xe00e, size = 18, color = colors.onSurfaceVariant)
+                }
+            } else Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                ChatGlyph(0xe00e, size = 22, color = colors.onSurface)
             }
-        }.build()
+        }
+        if (pendingCount == 0 && state.hasNewContent) {
+            val count = state.unreadRows
+            val border = BorderStroke(1.5.dp, colors.surface)
+            if (count > 0) {
+                Surface(Modifier.align(Alignment.TopEnd).offset(4.dp, (-4).dp)
+                    .testTag("chat-unread-count").height(18.dp).widthIn(min = 18.dp),
+                    color = colors.primary, shape = CircleShape, border = border) {
+                    Box(Modifier.padding(horizontal = 5.dp), contentAlignment = Alignment.Center) {
+                        val fontSize = with(LocalDensity.current) { 10.5.dp.toSp() }
+                        val label = if (count > 99) "99+" else count.toString()
+                        val style = MaterialTheme.typography.labelSmall.copy(fontSize = fontSize, lineHeight = fontSize,
+                            fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum", color = colors.onPrimary)
+                        if (currentChatMotion().fluid) {
+                            AnimatedContent(label, transitionSpec = {
+                                (slideInVertically { it } + fadeIn()) togetherWith (slideOutVertically { -it } + fadeOut())
+                            }, label = "chat unread count") { Text(it, style = style) }
+                        } else Text(label, style = style)
+                    }
+                }
+            } else {
+                Surface(Modifier.align(Alignment.TopEnd).offset((-2).dp, 2.dp).size(9.dp).testTag("chat-unread-dot"),
+                    shape = CircleShape, color = colors.primary, border = border) {}
+            }
+        }
     }
 }

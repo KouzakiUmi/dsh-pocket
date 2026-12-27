@@ -20,6 +20,25 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatTimelineModelTest {
+    @Test fun arrivalsIgnorePrependsRegroupingAndDisclosureButIncludeTheActualNewTail() {
+        val raw = listOf("u1", "t1", "t2", "t3", "a4")
+        val visible = listOf("u1", "fold:tools:t1", "a4")
+        val keys = listOf("older") + raw + listOf("u5", "t6", "a7")
+        val items = keys.mapIndexed { index, key -> TimelineRow(key, index) }
+        val display = TimelineRows(items, IntArray(items.size) { it }, null)
+        assertTrue(newTimelineRows(emptyList(), emptyList(), keys, display).isEmpty())
+        assertEquals(mapOf("u5" to 0, "t6" to 1, "a7" to 2), newTimelineRows(raw, visible, keys, display))
+        assertTrue(newTimelineRows(raw, visible, raw, TimelineRows(
+            raw.mapIndexed { i, k -> TimelineRow(k, i) }, IntArray(raw.size) { it }, null)).isEmpty())
+        val regrouped = TimelineRows(listOf(TimelineRow("u1", 0),
+            TimelineRow("fold:tools:t1", 1, TimelineDisclosure.Tools(emptyList()))), intArrayOf(0, 1, 1, 1), null)
+        assertTrue(newTimelineRows(raw.take(3), raw.take(3), raw.take(4), regrouped).isEmpty())
+        val tail = AssistantChatItem("a4", "hello", "")
+        assertFalse(tailAdvanced(tail, AssistantChatItem("a4", "hello", "")))
+        assertTrue(tailAdvanced(tail, AssistantChatItem("a4", "hello!", "")))
+        assertFalse(tailAdvanced(tail, AssistantChatItem("a5", "another", "")))
+    }
+
     @Test fun taskReceiptsDescribeAppliedWorkBeforePrioritiesAndIgnoreUntrustedProgress() {
         val strings = L10n.forTag("en")
         val receipt = JSONObject("""{"version":1,"tree":"t","title":"Applied","before":0.5,"after":1,"total":1,
