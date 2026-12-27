@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -25,8 +26,9 @@ internal fun HiveHome(state: HiveRoomScreenState, s: L10n, actions: HiveRoomCall
     if (state.host.id.isBlank()) return
     val live = remember(state.host, state.disabledLocally) { state.host.overview(state.disabledLocally) }
     val hour = rememberHiveHour(live)
-    val snapshot = remember(live, hour.head) {
-        if (hour.head == null) live else state.host.overview(state.disabledLocally, hour.head)
+    val frame = hour.head?.let(live::frameAt)
+    val snapshot = remember(live, frame) {
+        if (frame == null) live else state.host.overview(state.disabledLocally, frame)
     }
     val labels = remember(s, snapshot) {
         hiveCanvasLabels(s).copy(cellDescription = { cell, status ->
@@ -38,12 +40,13 @@ internal fun HiveHome(state: HiveRoomScreenState, s: L10n, actions: HiveRoomCall
             }
         })
     }
-    val active = snapshot.members.filter { it.status != HiveCellStatus.Idle }
-    val busy = active.count { it.session?.busy == true || it.status == HiveCellStatus.Busy }.toLong()
+    val active = snapshot.members.filter { it.busy || it.waiting }
+    val busy = active.count { it.busy }.toLong()
     val members = snapshot.members.size.toLong()
     val devices = snapshot.canvas.devices.size.toLong()
     val map = LocalHiveMapActions.current
     val feedback = LocalHapticFeedback.current
+    val focus = LocalFocusManager.current
     var pickedDevice by rememberSaveable { mutableStateOf<String?>(null) }
     var pickedHost by rememberSaveable { mutableStateOf<String?>(null) }
     var pickedSession by rememberSaveable { mutableStateOf<String?>(null) }
@@ -66,6 +69,7 @@ internal fun HiveHome(state: HiveRoomScreenState, s: L10n, actions: HiveRoomCall
         member.session?.let { session -> session.asks.map { session to it } }.orEmpty()
     } }
     fun pick(id: String?) {
+        focus.clearFocus()
         pickedDevice = null
         if (id != null && id == state.selectedCellId) {
             val open = if (hour.head == null) picked?.chatAction(state, actions, map) else null
@@ -79,18 +83,19 @@ internal fun HiveHome(state: HiveRoomScreenState, s: L10n, actions: HiveRoomCall
         actions.onSelectCell(id)
     }
     fun chooseDevice(i: Int) {
+        focus.clearFocus()
         actions.onSelectCell(null)
         pickedHost = null
         pickedSession = null
         pickedDevice = snapshot.canvas.devices[i].id.takeUnless { it == pickedDevice }
         if (pickedDevice != null) feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
     }
-    val header: @Composable () -> Unit = {
+    val header: @Composable (Int) -> Unit = { shown ->
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             Text(if (busy > 0) s.hiveCounts(devices, members, busy) else s.hiveCountsQuiet(devices, members),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (hour.head == null) HivePendingAsks(pending, state, s, actions)
+        if (hour.head == null) HivePendingAsks(pending, state, s, actions, shown = shown)
     }
     val panel: @Composable BoxScope.() -> Unit = {
         HiveMapPanel(selected, snapshot, state, actions, s, hour, ::pick)
@@ -132,10 +137,14 @@ internal fun HiveHome(state: HiveRoomScreenState, s: L10n, actions: HiveRoomCall
             HiveHeading(s.desktopHiveActivity)
             for (event in snapshot.listed) key(event.id) {
                 val name = if (event.name == HIVE_ROOM_YOU) s.hiveYou else event.name
-                val to = if (!event.all) names[event.to.firstOrNull()] else null
+                val to = when {
+                    event.all -> null
+                    event.recipient == HIVE_ROOM_YOU -> s.hiveYou
+                    else -> event.recipient ?: names[event.to.firstOrNull()]
+                }
                 val room = event.room?.let { snapshot.rooms[it]?.title }?.takeIf { snapshot.rooms.size > 1 }
                 val sender = if (to == null) name else "$name → $to"
-                HiveActivityLine(listOfNotNull(sender, room, s.hiveAgo(event.time, hour.now)).joinToString(" · "),
+                HiveActivityLine(listOfNotNull(sender, room, s.ago(event.time, hour.now)).joinToString(" · "),
                     event.localized(s), "hive-event-${event.id}") {
                     if (event.room != null) actions.onSelectRoom(event.room) else pick(event.cell)
                 }
@@ -151,7 +160,7 @@ internal fun HiveHome(state: HiveRoomScreenState, s: L10n, actions: HiveRoomCall
                 horizontalArrangement = Arrangement.spacedBy(28.dp)) {
                 Column(Modifier.width((width * .22f).coerceIn(256.dp, 340.dp)).verticalScroll(scroll),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    header()
+                    header(1)
                     HiveHeading(s.desktopHiveRooms, rooms.size)
                     if (rooms.isEmpty()) empty() else {
                         Column(Modifier.testTag(HiveRoomTags.RoomList), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -177,17 +186,12 @@ internal fun HiveHome(state: HiveRoomScreenState, s: L10n, actions: HiveRoomCall
             Box(Modifier.fillMaxSize()) {
                 Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    header()
+                    header(2)
                     canvas(Modifier.fillMaxWidth().height(mapHeight), false)
                     HiveHourStrip(live, hour, s)
                     if (active.isNotEmpty()) {
                         HiveHeading(s.hiveNowTitle, active.size)
-                        for (member in active) key(member.id) {
-                            val place = snapshot.canvas.devices[member.device].name.takeIf { devices > 1 }
-                            HiveActivityLine(listOfNotNull(member.name, place).joinToString(" · "),
-                                member.doing(s, hour.now) ?: member.detail ?: labels.statusLabel(member.status),
-                                "hive-active-${member.id}") { pick(member.id) }
-                        }
+                        HiveActive(active, snapshot, hour, s, ::pick)
                     }
                     if (rooms.isNotEmpty()) {
                         HiveHeading(s.desktopHiveRooms, rooms.size)

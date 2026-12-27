@@ -1,6 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
@@ -80,10 +82,94 @@ class HiveRouteTest {
         assertEquals(listOf("0/codex"), model.activity.first().to)
         assertEquals("1/dsh", model.activity.first().cell)
         assertEquals(listOf(8L, 7L, 3L), model.listed.map { it.time })
+        assertEquals(Long.MIN_VALUE, model.frameAt(0))
+        assertEquals(2L, model.frameAt(2)) // the unlisted seat event
+        assertEquals(8L, model.frameAt(100))
         val past = host.overview(emptySet(), until = 6)
         assertEquals(HiveCellStatus.Busy, past.members.first().status)
         assertEquals("reply", past.activity.first().text)
         assertEquals(listOf(5L, 3L), past.listed.map { it.time })
+    }
+
+    @Test
+    fun sameBackendInTwoRoomsNeverReceivesAnotherSeatsDirectedMessage() {
+        fun room(title: String, name: String, word: String, time: Long) = HiveRoomLog().apply {
+            // Seat and record identifiers are only unique within a room.
+            for (json in listOf(
+                """{"id":"open","at":[1],"time":1,"open":{"title":"$title"}}""",
+                """{"id":"seat","at":[2],"time":2,"seat":{"id":"s","agent":"codex","node":"h","name":"$name"}}""",
+                """{"id":"note","at":[3],"time":$time,"by":"you","say":"$word","to":["s"]}""",
+            )) know(checkNotNull(HiveRoomRecord.fromJson(Json.parseToJsonElement(json))))
+        }
+        val rooms = mapOf(
+            "verify" to room("VerifyTogether", "Sirocco", "CheckTwo", 10),
+            "review" to room("LocalReview", "Spinel", "FollowUp", 20),
+        )
+        val host = HiveHostView.fromJson(Json.parseToJsonElement("""
+            {"id":"h","agents":[{"id":"codex"}],"sessions":[{"key":"codex/a","room":"review","seat":"s"}]}
+        """).jsonObject, rooms = rooms)
+        val first = host.overview(emptySet())
+        assertEquals("Spinel", first.members.single().name)
+        assertEquals(listOf("FollowUp"), first.recent("0/codex").map { it.text })
+        assertEquals(listOf("FollowUp", "CheckTwo"), first.recent("you").map { it.text })
+        assertEquals("Sirocco", first.activity.last().recipient)
+        assertEquals(false, "0/codex" in first.activity.last().to)
+        val second = host.sessions.single().copy(key = "codex/b", room = "verify")
+        val both = host.copy(sessions = host.sessions + second).overview(emptySet())
+        assertEquals(listOf("CheckTwo"), both.recent("0/codex/b").map { it.text })
+        assertEquals(listOf("FollowUp"), both.recent("0/codex").map { it.text })
+        assertEquals(2, both.activity.map { it.id }.distinct().size)
+        assertEquals(emptyList<String>(), host.overview(emptySet(), 15).recent("0/codex").map { it.text })
+    }
+
+    @Test
+    fun busyWhileWaitingIsCountedAndConcurrentSessionsStayDistinct() {
+        val host = HiveHostView.fromJson(Json.parseToJsonElement("""
+            {"id":"local","agents":[{"id":"codex"},{"id":"dsh"}],"sessions":[
+                {"key":"codex/r1","room":"r","seat":"one","busy":true,"waiting":true},
+                {"key":"codex/other","busy":true},{"key":"codex/idle"},
+                {"key":"dsh/paused","waiting":true}]}
+        """).jsonObject)
+        val live = host.overview(emptySet())
+        assertEquals(listOf("0/codex", "0/codex/other", "0/dsh"), live.members.map { it.id })
+        assertEquals(listOf("Codex", "Codex", "DSH"), live.members.map { it.name })
+        assertEquals(2, live.members.count { it.busy })
+        assertEquals(2, live.members.count { it.waiting })
+        assertEquals(2, live.canvas.cells.count { it.busy })
+        assertEquals(0, host.overview(emptySet(), 100L).members.count { it.busy || it.waiting })
+    }
+
+    @Test
+    fun selectedSeatReachesModelAndModeWithoutOpeningMemberMenu() {
+        val room = HiveRoomLog()
+        for (json in listOf(
+            """{"id":"open","at":[1],"time":1,"open":{"title":"Review"}}""",
+            """{"id":"seat","at":[2],"time":2,"seat":{"id":"worker","agent":"codex","node":"local"}}""",
+        )) room.know(checkNotNull(HiveRoomRecord.fromJson(Json.parseToJsonElement(json))))
+        val host = HiveHostView.fromJson(Json.parseToJsonElement("""
+            {"id":"local","agents":[{"id":"codex"}],
+             "sessions":[{"key":"codex/task","room":"r","seat":"worker","busy":true}]}
+        """).jsonObject, rooms = mapOf("r" to room))
+        val commands = HiveMapActions({ it.canSpeak(host, emptySet()) }, { _, _ -> }, null)
+        val opened = mutableListOf<Triple<String, String, HiveSeatPanel>>()
+        var selected by mutableStateOf<String?>(null)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalHiveMapActions provides commands) {
+                    HiveHome(HiveRoomScreenState(host = host, selectedCellId = selected), en,
+                        HiveRoomCallbacks(onSelectCell = { selected = it },
+                            onManageMember = { _, _ -> error("Member menu opened") },
+                            onManageSeat = { id, seat, panel -> opened.add(Triple(id, seat, panel)) },
+                        ), rememberScrollState())
+                }
+            }
+        }
+        rule.onNodeWithTag(HiveCanvasTags.cell("0/codex")).performScrollTo().performClick()
+        rule.onNodeWithTag("hive-map-model").performScrollTo().performClick()
+        rule.onNodeWithTag("hive-map-mode").performScrollTo().performClick()
+        rule.runOnIdle {
+            assertEquals(listOf(Triple("r", "worker", HiveSeatPanel.Model), Triple("r", "worker", HiveSeatPanel.Mode)), opened)
+        }
     }
 
     @Test

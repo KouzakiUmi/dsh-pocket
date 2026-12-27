@@ -7,6 +7,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -57,6 +59,12 @@ internal suspend fun HiveWatchClient.setMapMode(
     }
 }
 
+internal fun HiveOverviewMember.statusText(s: L10n): String = when {
+    status == HiveCellStatus.Waiting -> s.hiveWaitsForYou
+    task != null || status == HiveCellStatus.Asked || status == HiveCellStatus.Busy -> s.hiveBusy
+    else -> s.hiveIdle
+}
+
 internal fun HiveOverviewMember.doing(s: L10n, now: Long): String? = s.hiveNowText(session, now)
 
 internal fun L10n.hiveNowText(session: HiveHostSession?, now: Long = System.currentTimeMillis()): String? {
@@ -100,15 +108,12 @@ internal fun L10n.hiveNowText(session: HiveHostSession?, now: Long = System.curr
 
 @Composable
 internal fun HiveMemberTalk(id: String, snapshot: HiveOverview, s: L10n, now: Long) {
-    val own = snapshot.activity.asSequence().filter {
-        it.kind == HiveEventKind.Say && (it.cell == id || !it.all && id in it.to)
-    }.take(3)
-    for (event in own) {
+    for (event in snapshot.recent(id)) {
         val name = if (event.name == HIVE_ROOM_YOU) s.hiveYou else event.name
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(name + " · " + hiveHeadline(event.text), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(s.hiveAgo(event.time, now), style = MaterialTheme.typography.labelSmall)
+            Text(s.ago(event.time, now), style = MaterialTheme.typography.labelSmall)
         }
     }
 }
@@ -162,15 +167,30 @@ internal fun HiveMapMemberPanel(
     var error by remember { mutableStateOf(false) }
     val writable = live && map?.canSend?.invoke(member) == true
     val mode = session?.mode ?: view?.seats?.get(seat)?.mode
+    val manage = actions.onManageSeat?.takeIf { writable && view != null }
     val change = map?.changeMode?.takeIf {
         live && if (room != null) writable else member.device == 0 && session != null && session.room == null
     }
-    if (live) member.chatAction(state, actions, map)?.let { open ->
-        FilledTonalButton(open, Modifier.testTag(if (session != null) "hive-map-chat" else "hive-map-new-chat")) {
-            Text(if (session != null) s.hiveOpenChat else s.hiveNewChatWith)
+    if (manage != null && room != null && seat != null) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton({ manage(room, seat, HiveSeatPanel.Mode) }, Modifier.testTag("hive-map-mode")
+                .semantics { contentDescription = s.hiveModeSemantics(member.name, s.hiveModeBadge(mode)) },
+                contentPadding = PaddingValues(horizontal = 6.dp)) {
+                Text(s.hiveModeBadge(mode), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = if (skipsHiveApproval(mode)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+            }
+            TextButton({ manage(room, seat, HiveSeatPanel.Model) }, Modifier.testTag("hive-map-model")
+                .semantics { contentDescription = member.name + " · " + s.shellPanelModel },
+                contentPadding = PaddingValues(horizontal = 6.dp)) {
+                Text(s.shellPanelModel + " ⌄", maxLines = 1)
+            }
+            TextButton({ actions.onSelectRoom(room) }, Modifier.weight(1f).testTag("hive-map-room"),
+                contentPadding = PaddingValues(horizontal = 6.dp)) {
+                Text(view?.title?.ifBlank { room } ?: room, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
-    }
-    if (change != null) {
+    } else if (change != null) {
         var changing by remember { mutableStateOf(false) }
         var failed by remember { mutableStateOf(false) }
         HiveModeButton(member.name, member.agent, mode, map?.local == true && member.device == 0 && member.agent == "dsh",
@@ -197,18 +217,11 @@ internal fun HiveMapMemberPanel(
     }
     if (live && session?.syntheticBypass == true) Text(s.agentControlModeSyntheticNote, style = MaterialTheme.typography.bodySmall)
     if (live && member.device == 0 && session != null) {
-        HivePendingAsks(session.asks.map { session to it }, state, s, actions)
+        HivePendingAsks(session.asks.map { session to it }, state, s, actions.copy(onOpenMemberChat = null), titled = false)
     }
     if (room != null && seat != null && view != null) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton({ actions.onSelectRoom(room) }, Modifier.weight(1f).testTag("hive-map-room")) {
-                Text(view.title.ifBlank { room }, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            if (writable && actions.onManageMember != null) {
-                TextButton({ actions.onManageMember.invoke(room, seat) }, Modifier.testTag("hive-map-model")) {
-                    Text(s.shellPanelModel)
-                }
-            }
+        if (manage == null) TextButton({ actions.onSelectRoom(room) }, Modifier.testTag("hive-map-room")) {
+            Text(view.title.ifBlank { room }, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         member.task?.let { task ->
             val title = if (view.each) s.hiveViewOf(member.name) else task.title

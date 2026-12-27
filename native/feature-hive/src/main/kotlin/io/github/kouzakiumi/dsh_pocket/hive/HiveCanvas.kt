@@ -440,7 +440,7 @@ fun HiveCanvas(
                     val anchor = hiveWorldToScreen(layout.names[index], viewport)
                     val group = deviceCellLists[index].mapNotNull(cellById::get).filter { !it.devicePlaceholder && it.id != HIVE_ROOM_YOU }
                     val cellCount = group.size
-                    val working = group.count { it.status == HiveCellStatus.Busy || it.status == HiveCellStatus.Asked }
+                    val working = group.count { it.busy }
                     val waits = group.any { it.status == HiveCellStatus.Waiting }
                     val isDeviceSelected = state.selectedDeviceIndex == index
                     val labelWidth = if (working > 0 || waits) 138f else 104f

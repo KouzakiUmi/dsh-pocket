@@ -28,17 +28,6 @@ import kotlin.math.roundToLong
 private const val HOUR = 3_600_000L
 private const val BARS = 44
 
-internal fun L10n.hiveAgo(time: Long, now: Long): String {
-    val seconds = (now - time) / 1000
-    return when {
-        seconds < 8 -> hiveJustNow
-        seconds < 60 -> hiveSecondsAgo(seconds)
-        seconds < 3600 -> hiveMinutesAgo(seconds / 60)
-        seconds < 86400 -> hiveHoursAgo(seconds / 3600)
-        else -> hiveDaysAgo(seconds / 86400)
-    }
-}
-
 internal fun hiveHourBins(times: List<Long>, now: Long): IntArray {
     val counts = IntArray(BARS)
     for (time in times) {
@@ -52,6 +41,7 @@ internal fun hiveHourBins(times: List<Long>, now: Long): IntArray {
 internal class HiveHour(private val position: MutableState<Long?>) {
     var head by position
     var dragging by mutableStateOf(false)
+    var foreground by mutableStateOf(false)
     var now by mutableLongStateOf(System.currentTimeMillis())
     val part get() = (1f - (now - (head ?: now)) / HOUR.toFloat()).coerceIn(0f, 1f)
 
@@ -66,11 +56,10 @@ internal fun rememberHiveHour(live: HiveOverview): HiveHour {
     val position = rememberSaveable { mutableStateOf<Long?>(null) }
     val hour = remember { HiveHour(position) }
     val owner = LocalLifecycleOwner.current
-    var foreground by remember(owner) { mutableStateOf(false) }
     DisposableEffect(owner) {
         val observer = LifecycleEventObserver { _, _ ->
-            foreground = owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-            if (!foreground) hour.dragging = false
+            hour.foreground = owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            if (!hour.foreground) hour.dragging = false
         }
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
@@ -78,8 +67,8 @@ internal fun rememberHiveHour(live: HiveOverview): HiveHour {
     val running = live.activity.isNotEmpty() || live.rooms.isNotEmpty() ||
         live.members.any { it.status != HiveCellStatus.Idle || it.session?.still != null }
     LaunchedEffect(live) { hour.now = System.currentTimeMillis() }
-    LaunchedEffect(foreground, running, hour.dragging, hour.head != null) {
-        if (!foreground || hour.dragging) return@LaunchedEffect
+    LaunchedEffect(hour.foreground, running, hour.dragging, hour.head != null) {
+        if (!hour.foreground || hour.dragging) return@LaunchedEffect
         hour.now = System.currentTimeMillis()
         if (hour.now - (hour.head ?: hour.now) > HOUR) hour.head = null
         while (hour.head != null || running) {
@@ -96,7 +85,7 @@ internal fun rememberHiveHour(live: HiveOverview): HiveHour {
 internal fun HiveHourStrip(live: HiveOverview, hour: HiveHour, s: L10n) {
     if (live.activity.isEmpty()) return
     val times = remember(live) { live.activity.map { it.time } }
-    val bins = remember(times, hour.now) { hiveHourBins(times, hour.now) }
+    val bins = remember(times, hour.now / 5_000L) { hiveHourBins(times, hour.now) }
     val haptic = LocalHapticFeedback.current
     val ink = MaterialTheme.colorScheme.onSurfaceVariant
     val accent = MaterialTheme.colorScheme.primary
@@ -108,12 +97,12 @@ internal fun HiveHourStrip(live: HiveOverview, hour: HiveHour, s: L10n) {
                 val at = hour.head
                 if (at == null) Text(s.hiveLastHourCount(bins.sum().toLong()), style = MaterialTheme.typography.labelMedium)
                 else TextButton({ hour.seek(1f) }, Modifier.testTag("hive-live").height(32.dp),
-                    contentPadding = PaddingValues(horizontal = 6.dp)) { Text(s.hiveBackToNow(s.hiveAgo(at, hour.now))) }
+                    contentPadding = PaddingValues(horizontal = 6.dp)) { Text(s.hiveBackToNow(s.ago(at, hour.now))) }
             }
             Canvas(Modifier.fillMaxWidth().height(38.dp).testTag("hive-seek")
                 .semantics {
                     contentDescription = s.hiveLastHour
-                    stateDescription = s.hiveAgo(hour.head ?: hour.now, hour.now)
+                    stateDescription = s.ago(hour.head ?: hour.now, hour.now)
                     progressBarRangeInfo = ProgressBarRangeInfo(hour.part, 0f..1f, 11)
                     setProgress { hour.seek(it); true }
                 }

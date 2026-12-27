@@ -67,6 +67,7 @@ data class HiveCanvasCell(
     val description: String? = null,
     val agent: String? = null,
     val devicePlaceholder: Boolean = false,
+    val busy: Boolean = status == HiveCellStatus.Busy || status == HiveCellStatus.Asked,
 )
 
 /** Public link connecting two device indices in [HiveCanvasState.devices]. */

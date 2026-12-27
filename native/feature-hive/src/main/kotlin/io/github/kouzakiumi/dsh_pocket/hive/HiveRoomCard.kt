@@ -55,7 +55,7 @@ internal fun HiveRoomCard(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(view.title.ifBlank { id }, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(s.hiveAgo(view.records.last().time, now), style = MaterialTheme.typography.bodySmall)
+                Text(s.ago(view.records.last().time, now), style = MaterialTheme.typography.bodySmall)
             }
             if (view.tasks.isNotEmpty()) {
                 val done = view.tasks.values.count { it.state == HiveRoomTaskState.Done }
@@ -75,7 +75,7 @@ internal fun HiveRoomCard(
             for (seat in view.seats.values.take(3)) {
                 val cell = agents[seat.id]
                 val current = when {
-                    cell == null -> s.roomMemberAway
+                    cell == null -> if (snapshot.canvas.devices.any { it.id == seat.node }) s.hiveIdle else s.roomMemberAway
                     cell.status == HiveCellStatus.Waiting -> s.hiveWaitsForYou
                     else -> cell.doing(s, now) ?: cell.task?.title ?: labels.statusLabel(cell.status)
                 }
