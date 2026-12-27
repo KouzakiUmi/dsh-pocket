@@ -58,7 +58,7 @@ internal class WorkspaceBackupTransfer(
 
     /** Persist one verified gzip at a time. A failed close cannot invalidate previously saved rows. */
     suspend fun export(
-        workspaceId: String, sessionId: String?, live: () -> Boolean,
+        workspaceId: String, sessionId: String?, live: suspend () -> Boolean,
         save: suspend (BackupEntry, ByteArray, String) -> Unit,
     ): Boolean {
         if (!live()) throw BackupCancelled()
@@ -116,7 +116,7 @@ internal class WorkspaceBackupTransfer(
 
     suspend fun restore(
         row: SessionBackup, bytes: ByteArray, pending: BackupRestore,
-        live: () -> Boolean, beforeCommit: suspend () -> Unit,
+        live: suspend () -> Boolean, beforeCommit: suspend () -> Unit,
     ): BackupReceipt {
         enforce(pending.pending && pending.backupId == row.id && pending.target.sameDevice(peer))
         verifyBackup(bytes, row.totalBytes, row.sha256)
