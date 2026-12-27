@@ -102,6 +102,17 @@ class ShellInboxTest {
         )) assertNull(uri, ShellPage.parse(uri))
     }
 
+    @Test fun externalRemoteLinksCannotSupplyASettingsCallerOrSearchTarget() {
+        val inbox = ShellInbox()
+        inbox.openPage("dshgo://open/remote")
+        val page = inbox.current?.entry as ShellEntry.Page
+        assertFalse(page.fromSettings)
+        assertNull(page.focus)
+        inbox.clear()
+        inbox.openPage("dshgo://open/remote?fromSettings=true&focus=sessionBackup")
+        assertSame(ShellEntry.Invalid, inbox.current?.entry)
+    }
+
     @Test fun browserReturnsAndPrivateSharesOnlyEnterTheInMemoryQueue() {
         val inbox = ShellInbox()
         for (url in listOf("dshgo://go.dshtui.com/p/%40dsh-go%2Fmedia", "https://go.chimneys.ai/p/@dsh-go/media")) {

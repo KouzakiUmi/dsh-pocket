@@ -110,7 +110,11 @@ internal sealed interface ShellEntry {
     data object Invalid : ShellEntry
     data object Resume : ShellEntry
     data object RelaySwitch : ShellEntry
-    class Page(val page: ShellPage, val plugin: String? = null, val checkUpdates: Boolean = false) : ShellEntry
+    class Page(
+        val page: ShellPage, val plugin: String? = null, val checkUpdates: Boolean = false,
+        // Supplied only by a live settings visit, never parsed from external links or extras.
+        val fromSettings: Boolean = false, val focus: String? = null,
+    ) : ShellEntry
     // Not a data class. Avoid logging the one-time pairing secret.
     class Pairing(val link: String) : ShellEntry
     class Forum(val link: String) : ShellEntry
