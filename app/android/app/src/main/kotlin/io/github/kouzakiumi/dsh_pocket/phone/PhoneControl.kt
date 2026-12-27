@@ -266,6 +266,9 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
             prompts.stopTask(record.tasks)
         })
     internal val operatorBridge = PhoneOperatorBridge(SystemClock::elapsedRealtime, trace.processId)
+    internal val operatorRequests = io.github.kouzakiumi.dsh_pocket.phoneui.PhoneOperatorRequestLog(
+        trace.processId, SystemClock::elapsedRealtime,
+    )
     private val flutterPrefs = app.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
     private val server = McpServer(PhoneToolCatalog.listJson(), { name, args, _ -> sessions.run(sessions.admit(null), name, args) }, SERVER_VERSION,
         diagnostics = { args, caller -> trace.call(null, caller, DiagnosticsTool.NAME, SystemClock.elapsedRealtime()) {
