@@ -13,6 +13,8 @@ import kotlin.time.Duration
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -142,6 +144,90 @@ class AgentControllerTest {
         assertTrue(!activity.saveInstruction(chat, inventory, file, "stale"))
         assertEquals(1, ops("mcp-reconnect"))
         assertEquals(1, ops("instruction-file-save"))
+    }
+
+    @Test fun keyRowsMaskDetailsAndCannotBeReusedAfterRefreshOrSignOut() = runBlocking {
+        var signedIn = true
+        val store = AgentKeyStore(channel, "codex") { signedIn }
+        val json = """{"backend":"codex","active":"one","keys":[{"name":"OpenAI","id":"one","keyTail":"masked1234","model":"m[1m]"}]}"""
+        replies["api-keys"] = { json }
+        replies["api-key-use"] = { json }
+        val first = store.load()
+        assertEquals("API Key …1234 · m", first.rows.single().detail)
+        val current = store.load()
+        assertTrue(runCatching { store.remove(first, first.rows.single()) }.isFailure)
+        assertTrue(runCatching { store.remove(current, first.rows.single()) }.isFailure)
+        val selected = store.use(current, null)
+        assertEquals("null", sent.last().second["keyId"].toString())
+        signedIn = false
+        assertTrue(runCatching { store.remove(selected, selected.rows.single()) }.isFailure)
+        assertEquals(0, ops("api-key-remove"))
+    }
+
+    @Test fun apiKeyTargetRulesAndPiModelRequirementsAreEnforcedBeforeSaving() = runBlocking {
+        val pi = AgentKeyStore(channel, "acp:pi") { true }
+        replies["api-keys"] = { """{"backend":"acp:pi","keys":[]}""" }
+        replies["api-key-save"] = { """{"backend":"acp:pi","keys":[]}""" }
+        val endpoints = pi.load()
+        suspend fun save(url: String, model: String) = pi.save(endpoints, "", url, "demo value", model, "openai-responses")
+        assertTrue(runCatching { save("https://example.org/v1", "") }.isFailure)
+        assertTrue(runCatching { save("https://somebody@example.org", "m") }.isFailure)
+        assertTrue(runCatching { pi.use(endpoints, null) }.isFailure)
+        assertEquals(0, ops("api-key-save"))
+        save("https://example.org/v1", "a,b")
+        val request = sent.last().second
+        assertEquals("example.org", request["name"]!!.jsonPrimitive.content)
+        assertEquals("demovalue", request["key"]!!.jsonPrimitive.content)
+        assertEquals("a,b", request["model"]!!.jsonPrimitive.content)
+        assertEquals("openai-responses", request["api"]!!.jsonPrimitive.content)
+    }
+
+    @Test fun signInOnlyOpensTheExpectedBackendChallenge() {
+        fun page(backend: String, url: String, method: String, extra: String): String? {
+            val job = AgentLogin(Json.parseToJsonElement("""{"backend":"$backend","state":"waiting","loginId":"j1",
+                "url":"$url","method":"$method",$extra}""").jsonObject)
+            assertNull(agentLoginPage("other", job))
+            return agentLoginPage(backend, job)
+        }
+        val code = """"code":"code""""
+        val paste = """"input":"code""""
+        val url = "https://auth.openai.com/codex/device"
+        assertEquals(url, page("codex", url, "device-code", code))
+        assertNull(page("codex", "$url?other=1", "device-code", code))
+        assertNull(page("codex", url, "device-code", paste))
+        assertNull(page("claude", "https://claude.ai@elsewhere.test/login", "paste-code", paste))
+        assertNull(page("claude", "https://claude.ai:444/login", "paste-code", paste))
+        assertNull(page("claude", "https://elsewhere.test/claude.ai", "paste-code", paste))
+        assertNull(page("acp:kiro", "https://xn--foo.awsapps.com/start", "device-code", code))
+        assertNull(page("acp:kiro", "https://app.kiro.dev/other", "paste-code", paste))
+        val kiro = "https://app.kiro.dev/signin?locale=en"
+        assertEquals(kiro, page("acp:kiro", kiro, "paste-code", paste))
+    }
+
+    @Test fun retiringAStartingLoginCancelsOnlyItsOwnLateReceiptAndNeverSubmitsACode() = runBlocking {
+        val login = AgentLoginClient(channel, "codex") { true }
+        val reply = CompletableDeferred<String>()
+        replies["auth"] = { reply.await() }
+        val starting = async(start = CoroutineStart.UNDISPATCHED) { runCatching { login.start(false) } }
+        val retiring = async(start = CoroutineStart.UNDISPATCHED) { login.release() }
+        reply.complete("""{"backend":"codex","state":"starting","loginId":"late"}""")
+        assertTrue(starting.await().isFailure)
+        retiring.await()
+        assertEquals(listOf("login", "cancel"), sent.map { it.second["action"]!!.jsonPrimitive.content })
+        assertEquals("late", sent.last().second["loginId"]!!.jsonPrimitive.content)
+        assertTrue(sent.none { "key" in it.second || "force" in it.second || "code" in it.second })
+    }
+
+    @Test fun aPollCannotAdoptAnotherLoginOrLeakCodesToAConversation() = runBlocking {
+        val login = AgentLoginClient(channel, "claude") { true }
+        replies["auth"] = { """{"backend":"claude","state":"waiting","loginId":"x","input":"code",
+            "url":"https://claude.ai/oauth","method":"paste-code"}""" }
+        val request = login.start(false)
+        replies["auth"] = { """{"backend":"claude","state":"completed","loginId":"different"}""" }
+        assertTrue(runCatching { login.update(request) }.isFailure)
+        login.release()
+        assertEquals("x", sent.last().second["loginId"]!!.jsonPrimitive.content)
+        assertTrue(sent.all { it.first == "auth" && "key" !in it.second })
     }
 
     @Test fun loginIsACapabilityBoundActionAndDoesNotSubmitAPrompt() {

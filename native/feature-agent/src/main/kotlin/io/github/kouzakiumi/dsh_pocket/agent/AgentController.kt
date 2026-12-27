@@ -190,14 +190,14 @@ class AgentController(
 
     fun refresh() = loadList(null)
 
-    internal fun loadList(initialSessionKey: String?) {
+    internal fun loadList(initialSessionKey: String?, refresh: Boolean = false) {
         val read = ++listRead
         val owner = generation
         val history = historyRead
         mutable.update { it.copy(loading = true, listFailed = false) }
         scope.launch {
             try {
-                val snapshot = operations.list(lang)
+                val snapshot = operations.list(lang, refresh = refresh)
                 if (!isActive || read != listRead) return@launch
                 // Ambiguous keys cannot be attached safely or serve as distinct LazyColumn keys.
                 val live = snapshot.live.groupBy { it.key }.values.mapNotNull { it.singleOrNull() }

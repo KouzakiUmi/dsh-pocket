@@ -1,0 +1,286 @@
+package io.github.kouzakiumi.dsh_pocket.agent
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
+import io.github.kouzakiumi.dsh_pocket.core.design.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import kotlinx.coroutines.*
+
+internal val AgentBackendInfo.offerSignIn: Boolean get() =
+    installed && apiKey == null && activeChannel == null && !localCliReady &&
+        (id != "acp:agy" || signInMissing) && oauth != "ok" && auth != "ok" &&
+        (id in setOf("claude", "codex", "acp:agy", "acp:pi") || loginCommand(id, false) != null)
+
+@Suppress("DEPRECATION")
+@Composable
+internal fun AgentSignInPage(
+    carrier: DshCarrier, backend: AgentBackendInfo, s: L10n, local: Boolean, current: () -> Boolean,
+    onTerminal: ((String, () -> Boolean) -> Unit)?, onChannels: (() -> Unit)?, back: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val active by rememberUpdatedState(current)
+    val channel = remember { AgentSocketChannel(carrier) }
+    val client = remember { AgentLoginClient(channel, backend.id) { active() && scope.isActive } }
+    DisposableEffect(client) {
+        onDispose {
+            CoroutineScope(Dispatchers.Main.immediate).launch {
+                try { client.release() } finally { channel.close() }
+            }
+        }
+    }
+    val uris = LocalUriHandler.current
+    val clipboard = LocalClipboardManager.current
+    var status by remember { mutableStateOf<AgentLogin?>(null) }
+    var job by remember { mutableStateOf<AgentLogin?>(null) }
+    var attempt by remember { mutableStateOf(AgentWorkId()) }
+    var checking by remember { mutableStateOf(true) }
+    var busy by remember { mutableStateOf(false) }
+    var switch by remember { mutableStateOf(false) }
+    var signedIn by remember { mutableStateOf(false) }
+    var terminalOnly by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var code by remember { mutableStateOf("") }
+    var opened by remember { mutableStateOf<String?>(null) }
+    var refresh by remember { mutableIntStateOf(0) }
+    var keys by remember { mutableStateOf(false) }
+    val command = loginCommand(backend.id, local)
+
+    fun apply(result: AgentLogin) {
+        error = null
+        if (result.running) {
+            job = result
+            val page = result.page
+            if (page != null && opened != result.id) {
+                opened = result.id
+                runCatching { uris.openUri(page) }
+            }
+        } else {
+            job = null
+            code = ""
+            when (result.state) {
+                "completed" -> signedIn = true
+                "cancelled" -> Unit
+                else -> error = if (result.data.text("error") == "auth-expired") s.agentLoginExpired else s.agentLoginFailed
+            }
+        }
+    }
+    fun start(expected: AgentLogin, force: Boolean) {
+        if (status !== expected || !client.active() || busy || checking || job != null || !expected.canLogin) return
+        val owner = AgentWorkId()
+        attempt = owner
+        opened = null
+        busy = true
+        signedIn = false
+        error = null
+        scope.launch {
+            try {
+                val result = client.start(force)
+                if (attempt === owner && client.active()) apply(result)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (!client.active() || attempt !== owner) return@launch
+                when ((failure as? DshRemoteException)?.code) {
+                    "agent-backends/auth-already-signed-in" -> signedIn = true
+                    "agent-backends/auth-interactive-required" -> terminalOnly = true
+                    else -> error = s.agentLoginFailed
+                }
+            } finally {
+                if (attempt === owner) busy = false
+            }
+        }
+    }
+    fun cancel(expected: AgentLogin) {
+        if (job !== expected || !client.active() || busy) return
+        attempt = AgentWorkId()
+        job = null
+        code = ""
+        busy = true
+        scope.launch {
+            try { client.cancel() } finally { busy = false }
+        }
+    }
+    fun submit(expected: AgentLogin) {
+        if (busy || job !== expected || !client.active() || code.isBlank()) return
+        val text = code.trim()
+        busy = true
+        scope.launch {
+            try {
+                val result = client.update(expected, text)
+                if (client.active() && job === expected) {
+                    code = ""
+                    apply(result)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (client.active() && job === expected) {
+                    error = if ((failure as? DshRemoteException)?.code == "agent-backends/bad-request")
+                        s.agentSignInGoogleCodeInvalid else s.agentLoginFailed
+                }
+                // A dropped reply is not permission to submit the code again. Poll for the outcome.
+            } finally { busy = false }
+        }
+    }
+    LaunchedEffect(refresh) {
+        checking = true
+        error = null
+        try {
+            status = client.status()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            if ((failure as? DshRemoteException)?.code in setOf("agent-backends/unsupported", "agent-backends/unknown-op")) {
+                terminalOnly = true
+            } else error = s.agentLoginFailed
+        } finally { checking = false }
+    }
+    val waiting = job
+    LaunchedEffect(waiting, busy) {
+        if (waiting == null || busy) return@LaunchedEffect
+        while (isActive && client.active() && job === waiting && !busy) {
+            delay(2_000)
+            if (!client.active() || job !== waiting || busy) break
+            try {
+                val result = client.update(waiting)
+                if (job === waiting && !busy && client.active()) apply(result)
+                break
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: DshTransportException) {
+                // Only the status read can be repeated.
+            } catch (_: DshCarrierLostException) {
+                // Keep the same login id after reconnect.
+            } catch (_: Exception) {
+                if (job === waiting && !busy && client.active()) {
+                    error = s.agentLoginFailed
+                    cancel(waiting)
+                }
+                break
+            }
+        }
+    }
+    val view = status
+    val authenticated = signedIn || (view?.account ?: backend.oauth ?: backend.auth) == "ok"
+    val available = !checking && !busy && waiting == null
+    BackHandler(onBack = back)
+    if (keys) {
+        AgentKeyPage(channel, backend.id, s, current = { keys && client.active() }) {
+            keys = false
+            status = null
+            signedIn = false
+            refresh++
+        }
+        return
+    }
+    if (switch && view != null) AlertDialog(
+        onDismissRequest = { switch = false }, title = { Text(s.agentSignInSwitchTitle) },
+        text = { Text(s.agentSignInSwitchBody(backend.label)) },
+        confirmButton = { TextButton({
+            if (switch) {
+                switch = false
+                start(view, force = true)
+            }
+        }) { Text(s.agentSignInSwitchConfirm) } },
+        dismissButton = { TextButton({ switch = false }) { Text(s.commonCancel) } },
+    )
+    DshSettingsScaffold(s.agentLoginTitle(backend.label), Modifier.testTag("agent-login-page"),
+        onNavigateBack = back, backContentDescription = s.commonBack,
+        actions = {
+            TextButton({
+                if (available && client.active()) {
+                    status = null
+                    signedIn = false
+                    refresh++
+                }
+            }, enabled = available) { Text(s.pluginsRefresh) }
+        }) {
+        if (busy || checking) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        item {
+            DshSettingsSection(title = s.agentSignInMethods) {
+                val hint = when {
+                    checking -> s.agentLoginChecking
+                    authenticated -> s.agentLoginSignedIn(backend.label)
+                    backend.signInMissing || view?.account == "missing" -> s.agentSignInMissing
+                    else -> s.agentSignInUnknown
+                }
+                DshSettingsRow(s.agentSignInAccount, Modifier.testTag("agent-login-account"), subtitle = hint,
+                    leading = { ChatGlyph(0xe0b9) }, enabled = available,
+                    onClick = if (view?.canLogin == true && !terminalOnly && !authenticated) ({
+                        start(view, force = false)
+                    }) else null)
+                if (view?.canLogin == true && !terminalOnly && authenticated) {
+                    DshSettingsRow(s.agentSignInSwitchAccount, enabled = available, onClick = {
+                        if (available && client.active()) switch = true
+                    })
+                }
+                if (onChannels != null && backend.id !in setOf("acp:dsh", "acp:pi") &&
+                    (backend.activeChannel != null || backend.oauth != null)) {
+                    DshSettingsRow(s.agentSettingsChannels, subtitle = backend.activeChannel?.text("name") ?: s.channelOfficial,
+                        enabled = available, onClick = { if (available && client.active()) onChannels() })
+                } else if (backend.id in agentKeyBackends) {
+                    val title = when (backend.id) {
+                        "acp:agy" -> s.agentApiKeyUseGemini
+                        "acp:pi" -> s.agentEndpointsTitle
+                        else -> s.agentApiKeyUse
+                    }
+                    DshSettingsRow(title, Modifier.testTag("agent-login-keys"), subtitle = when (backend.id) {
+                        "acp:agy" -> s.agentApiKeyGeminiHint
+                        "acp:pi" -> s.agentEndpointsHint
+                        "claude" -> s.agentApiKeyClaudeHint
+                        else -> s.agentApiKeyCodexHint
+                    }, enabled = available, onClick = { if (available && client.active()) keys = true })
+                }
+            }
+        }
+        if (available && (terminalOnly || view != null && !view.canLogin) && command != null) item {
+            DshSettingsSection(title = s.agentSignInTerminal, footer = s.agentSignInTerminalHint(backend.label)) {
+                DshSettingsRow(command, leading = { ChatGlyph(0xe04d) }, value = s.commonCopy, onClick = {
+                    if (client.active()) clipboard.setText(AnnotatedString(command))
+                })
+                if (onTerminal != null) DshSettingsRow(s.agentSignInTerminalRun,
+                    onClick = { onTerminal(command) { client.active() && job == null && !busy } })
+            }
+        }
+        if (waiting != null) item {
+            DshSettingsSection(title = if (waiting.state == "starting") s.agentLoginStarting else s.agentLoginEnterCode) {
+                waiting.code?.let { deviceCode ->
+                    DshSettingsRow(deviceCode, subtitle = s.agentLoginTapToCopy, onClick = {
+                        if (job === waiting && client.active()) clipboard.setText(AnnotatedString(deviceCode))
+                    })
+                }
+                waiting.page?.let { page ->
+                    DshSettingsRow(s.agentLoginOpenPage, onClick = {
+                        if (job === waiting && client.active()) runCatching { uris.openUri(page) }
+                    })
+                }
+                if (waiting.paste) {
+                    OutlinedTextField(code, { code = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                        .testTag("agent-login-code"), enabled = !busy, singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        placeholder = { Text(s.agentAuthInputHint) })
+                    DshSettingsRow(s.agentAuthSubmit, enabled = !busy && code.isNotBlank(), onClick = { submit(waiting) })
+                }
+                DshSettingsRow(s.commonCancel, enabled = !busy, onClick = { cancel(waiting) })
+            }
+        }
+        error?.let { reason -> item {
+            DshSettingsSection { DshSettingsRow(reason, danger = true, value = s.commonRetry.takeIf { available },
+                onClick = if (!available) null else ({ if (client.active()) refresh++ })) }
+        } }
+    }
+}

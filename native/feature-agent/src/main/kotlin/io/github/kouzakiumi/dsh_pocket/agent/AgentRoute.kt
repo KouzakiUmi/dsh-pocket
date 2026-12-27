@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -63,10 +65,12 @@ private class AgentBinding(
 internal class AgentRouteModel : ViewModel() {
     private var binding: AgentBinding? = null
     val entry = AgentRouteEntry()
+    var signIn by mutableStateOf<String?>(null)
 
     fun bind(carrier: DshCarrier, lang: String): AgentController {
         binding?.let {
             if (it.carrier === carrier && it.lang == lang) return it.controller
+            signIn = null
             it.close()
         }
         return AgentBinding(carrier, lang, viewModelScope).also { binding = it }.controller
@@ -108,6 +112,10 @@ fun AgentRoute(
     drafts: AgentDrafts? = null,
     palette: AgentPalette? = null,
     checklist: (@Composable (List<NativeProgressTodo>, Boolean) -> Unit)? = null,
+    current: () -> Boolean = { true },
+    local: Boolean = false,
+    onLoginTerminal: ((String, () -> Boolean) -> Unit)? = null,
+    onChannels: (() -> Unit)? = null,
 ) {
     val model: AgentRouteModel = viewModel { AgentRouteModel() }
     // bind compares carrier identity. Equal-valued replacements still own different sockets.
@@ -133,8 +141,24 @@ fun AgentRoute(
         val chat = state.chat
         val images = remember(chat?.activity?.attachment) { chat?.let(model::images) }
         val hidden by rememberUpdatedState(disabled)
-        AgentScreen(state.copy(backends = visible), strings,
-            controller.actions(images, { it !in hidden }, onBack).copy(palette = palette, checklist = checklist), drafts = drafts)
+        val login = visible.singleOrNull { it.id == model.signIn }
+        if (login != null) key(login.id) {
+            AgentSignInPage(carrier, login, strings, local,
+                current = { model.signIn == login.id && current() && login.id !in hidden },
+                onTerminal = onLoginTerminal, onChannels = onChannels, back = {
+                    if (model.signIn == login.id && current()) {
+                        model.signIn = null
+                        controller.loadList(null, refresh = true)
+                    }
+                })
+        } else {
+            AgentScreen(state.copy(backends = visible), strings, controller.actions(images, { it !in hidden }, onBack)
+                .copy(palette = palette, checklist = checklist, onSignIn = { backend ->
+                    if (current() && backend.id !in hidden && controller.state.value.backends.any { it === backend }) {
+                        model.signIn = backend.id
+                    }
+                }), drafts = drafts)
+        }
     }
 }
 

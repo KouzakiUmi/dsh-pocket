@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.agent
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -128,6 +129,7 @@ data class AgentScreenActions(
     val onInit: (AgentChat) -> Unit = {},
     val onGoal: ((AgentChat, AgentGoalAction, String?) -> Unit)? = null,
     val checklist: (@Composable (List<NativeProgressTodo>, Boolean) -> Unit)? = null,
+    val onSignIn: ((AgentBackendInfo) -> Unit)? = null,
 )
 
 object AgentTags {
@@ -315,13 +317,18 @@ private fun BackendCard(backend: AgentBackendInfo, strings: L10n, actions: Agent
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (backend.installed || backend.unchecked) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     // Some agents sign in from inside their first session.
                     Button(
                         { actions.onNew(backend.id) },
                         Modifier.testTag(AgentTags.newChat(backend.id)),
                         enabled = !backend.signInMissing || backend.loginInSession,
                     ) { Text(strings.commonNewChat) }
+                    if (actions.onSignIn != null && backend.offerSignIn) {
+                        OutlinedButton({ actions.onSignIn.invoke(backend) }, Modifier.testTag("agent-sign-in-${backend.id}")) {
+                            Text(strings.commonSignIn)
+                        }
+                    }
                     if (backend.resumable) {
                         OutlinedButton(
                             { actions.onHistory(backend.id) },
@@ -617,6 +624,7 @@ private fun ChatPage(
                     draft.clearText()
                     when (name) {
                         "new" -> actions.onNew(chat.backendId)
+                        "login" -> if (info != null) actions.onSignIn?.invoke(info)
                         "model", "mode", "permissions", "approvals" -> openControls()
                         "context", "usage", "cost" -> actions.activity.open(chat, AgentPanel.Usage)
                         "agents" -> actions.activity.open(chat, AgentPanel.Lanes)
