@@ -88,7 +88,7 @@ internal fun agentCommands(s: L10n, chat: AgentChat, backend: AgentBackendInfo?)
             val name = command.name
             if (if (acp) name == "model" || name == "mode" else name in own) continue
             val opens = !acp && when (name) {
-                "cost", "usage", "agents" -> true
+                "cost", "usage", "agents", "mcp" -> true
                 "mode", "permissions", "approvals" -> caps.modes.isNotEmpty()
                 else -> false
             }
@@ -111,6 +111,9 @@ internal class AgentCommandPalette(
     private val picker = ComposerPicker()
     override fun key(event: KeyEvent) = picker.key(event)
     override fun pick() = picker.pick()
+    override fun destination(chat: AgentChat, name: String, current: () -> Boolean) {
+        if (active() && current()) open(chat, name, current)
+    }
 
     @Composable
     override fun Candidates(
@@ -124,9 +127,9 @@ internal class AgentCommandPalette(
         ComposerCandidates(picker, model, null, field, strings, query, commands, true,
             agentCurrent = { active() && current() }) { name ->
             val command = commands.firstOrNull { it.name == name } ?: return@ComposerCandidates
-            if (command.app && (name == "channel" || name == "settings" || name == "terminal")) {
+            if (command.app && (name == "channel" || name == "terminal")) {
                 field.clearText()
-                open(chat, name, current)
+                destination(chat, name, current)
             } else run(name, command.app)
         }
     }

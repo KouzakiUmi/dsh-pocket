@@ -44,4 +44,11 @@ class AgentCommandsTest {
         val plain = agentCommands(strings, AgentChat("other"), null)
         assertFalse(plain.any { it.name in setOf("mode", "model", "compact", "init", "context") })
     }
+
+    @Test fun mcpIsALocalPageExceptWhenTheAcpVendorOwnsIt() {
+        val commands = AgentSessionCapabilities(commands = listOf(AgentCommand("mcp")))
+        fun mcp(name: String) = agentCommands(strings, AgentChat(name, capabilities = commands), null).single { it.name == "mcp" }
+        assertTrue(mcp("claude").app)
+        assertFalse(mcp("acp:custom").app)
+    }
 }

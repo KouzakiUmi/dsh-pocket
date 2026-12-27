@@ -240,6 +240,29 @@ class AgentActivityController internal constructor(
             it.timeline.usage.revision == shown.timeline.usage.revision
     }) { operations.contextUsage(it, full = true) }
 
+    internal suspend fun inventory(shown: AgentChat): AgentInventory? = read(shown, { true }) {
+        AgentInventory(it, shown.activity.attachment, operations.inventory(it))
+    }
+
+    internal suspend fun server(
+        shown: AgentChat, inventory: AgentInventory, row: AgentServer, reconnect: Boolean,
+    ): Boolean = read(shown, { inventory.canManage(it, row, reconnect) }) {
+        if (reconnect) operations.reconnectMcpServer(it, row.name)
+        else operations.setMcpServerEnabled(it, row.name, row.disabled)
+        true
+    } == true
+
+    internal suspend fun instruction(
+        shown: AgentChat, inventory: AgentInventory, file: AgentInstruction,
+    ): String? = read(shown, { inventory.canEdit(it, file) }) { operations.instructionFile(it, file.path) }
+
+    internal suspend fun saveInstruction(
+        shown: AgentChat, inventory: AgentInventory, file: AgentInstruction, text: String,
+    ): Boolean = read(shown, { inventory.canEdit(it, file) }) {
+        operations.saveInstructionFile(it, file.path, text)
+        true
+    } == true
+
     internal fun canHandoff(shown: AgentChat, target: String): Boolean {
         val chat = current(shown) ?: return false
         val page = state.value

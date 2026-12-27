@@ -470,6 +470,14 @@ private fun ChatPage(
     }
 
     val log = chat.timeline
+    var inventory by remember(chat.activity.attachment) { mutableStateOf<InventoryPart?>(null) }
+    val section = inventory
+    if (section != null) {
+        AgentInventoryPage(chat, page.backends.firstOrNull { it.id == chat.backendId }, section, strings, actions) {
+            inventory = null
+        }
+        return
+    }
     var goalEditor by remember(chat.activity.visit, log.goal?.ticket) { mutableStateOf(false) }
     if (goalEditor && chat.capabilities.goals) AgentGoalEditor(log.goal, strings, dismiss = { goalEditor = false }) {
         if (goalEditor) {
@@ -612,6 +620,8 @@ private fun ChatPage(
                         "model", "mode", "permissions", "approvals" -> openControls()
                         "context", "usage", "cost" -> actions.activity.open(chat, AgentPanel.Usage)
                         "agents" -> actions.activity.open(chat, AgentPanel.Lanes)
+                        "mcp" -> inventory = InventoryPart.Mcp
+                        "settings" -> inventory = InventoryPart.Settings
                         "compact" -> actions.activity.askCompact(chat)
                         "goal" -> goalEditor = true
                         "init" -> actions.onInit(chat)
