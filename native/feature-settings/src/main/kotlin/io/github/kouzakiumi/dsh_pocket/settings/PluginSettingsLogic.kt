@@ -604,6 +604,7 @@ enum class PluginNoticeKind {
     RestartRequired,
     Saved,
     ConfigUnknownReloaded,
+    ConfigUnconfirmed,
     ToggleFailed,
     ConfigFailed,
 }
@@ -985,7 +986,11 @@ internal class PluginSettingsController(
                     configDetail = fresh.takeIf { confirmed || unchanged },
                     configDraft = if (confirmed) emptyMap() else it.configDraft,
                     configSaving = false,
-                    noticeKind = if (confirmed) PluginNoticeKind.Saved else PluginNoticeKind.ConfigUnknownReloaded,
+                    noticeKind = when {
+                        confirmed -> PluginNoticeKind.Saved
+                        fresh != null && unchanged && receipt == null -> PluginNoticeKind.ConfigUnknownReloaded
+                        else -> PluginNoticeKind.ConfigUnconfirmed
+                    },
                     noticeMessage = null,
                 )
             }

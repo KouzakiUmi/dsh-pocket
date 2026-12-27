@@ -255,7 +255,7 @@ class PluginSettingsLogicTest {
         controller.setDraftValue(listOf("config", "timeoutMs"), JsonPrimitive(125))
         controller.saveConfig()
         yield()
-        assertEquals(PluginNoticeKind.ConfigUnknownReloaded, controller.state.value.noticeKind)
+        assertEquals(PluginNoticeKind.ConfigUnconfirmed, controller.state.value.noticeKind)
         assertNull(controller.state.value.configDetail)
         controller.saveConfig()
         yield()

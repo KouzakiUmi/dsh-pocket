@@ -54,6 +54,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClear
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClose
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRetry
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonSave
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hostCardUnconfirmed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginConfigApplied
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginConfigDiscard
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginConfigFailed
@@ -882,6 +883,7 @@ private fun PluginNoticeBanner(
         PluginNoticeKind.RestartRequired -> strings.pluginsAfterRestart
         PluginNoticeKind.Saved -> strings.pluginConfigApplied
         PluginNoticeKind.ConfigUnknownReloaded -> strings.pluginConfigUnknown
+        PluginNoticeKind.ConfigUnconfirmed -> strings.hostCardUnconfirmed
         PluginNoticeKind.ToggleFailed -> strings.pluginsWriteFailed
         PluginNoticeKind.ConfigFailed -> strings.pluginConfigFailed
         PluginNoticeKind.None -> ""
