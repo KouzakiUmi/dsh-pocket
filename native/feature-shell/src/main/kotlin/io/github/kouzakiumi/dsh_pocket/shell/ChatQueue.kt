@@ -74,7 +74,7 @@ internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeCh
     var selected by remember { mutableStateOf<QueuedPrompt?>(null) }
     var failed by remember { mutableStateOf<QueueDelivery?>(null) }
     var editing by remember { mutableStateOf(false) }
-    fun readyToRestore() = canReturnPrompt(chat.draft, quote, available(), chat.retry != null)
+    fun readyToRestore() = canReturnPrompt(chat.draft, quote ?: chat.restoredQuote, available(), chat.retry != null)
     fun submit(item: QueuedPrompt, failure: String, work: suspend () -> Unit) {
         if (!showQueue) return
         showQueue = false
