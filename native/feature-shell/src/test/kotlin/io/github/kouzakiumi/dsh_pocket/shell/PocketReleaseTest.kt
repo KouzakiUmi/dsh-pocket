@@ -48,6 +48,11 @@ class PocketReleaseTest {
         assertFalse(state.copy(receipt = UpdateReceipt("unknown")).mayPrompt)
         assertEquals(33L, state.copy(received = 1, total = 3).percent)
         assertNull(state.copy(received = 1, total = 0).percent)
+        val stopped = state.copy(task = UpdateTask.Downloading, received = 19, total = 80).cancelled()
+        assertEquals(UpdateTask.Idle, stopped.task)
+        assertNull(stopped.percent)
+        assertSame(offer, stopped.offer)
+        assertEquals(offer.apk.size, updateSpace(offer.apk.size, false) - updateSpace(offer.apk.size, true))
     }
 
     @Test fun refreshDoesNotLoseAReadyFileOrReuseItWithDifferentBytes() {
@@ -83,6 +88,10 @@ class PocketReleaseTest {
         assertTrue(read("unknown", 52).canEnd)
         assertFalse(read("pending", 52).canEnd)
         assertTrue(read("success", 52).unresolved)
+        val waiting = read("unknown", 52)
+        assertSame(waiting, waiting.refreshed(UpdateReceipt(), acknowledged = false))
+        assertTrue(read("pending", 52).refreshed(UpdateReceipt(), acknowledged = true).unresolved)
+        assertFalse(waiting.refreshed(UpdateReceipt(), acknowledged = true).unresolved)
     }
 
     @Test fun portAndIdentityAreBoundToTheirOwnRoute() {
