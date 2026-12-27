@@ -17,6 +17,50 @@ class ChatHomeShellModelTest {
     // A Thursday.
     private val now = Instant.parse("2026-12-24T12:00:00Z")
 
+    @Test fun flutterFoldersStayCompatibleAndUndoOnlyTouchesTheSelectedAssignments() {
+        val layout = ChatFolderLayout.decode("""{"sort":"created","folders":[
+            {"id":"a","name":" Work ","sessions":["s",42],"tint":0,"collapsed":true},
+            {"id":"a","name":"duplicate"},{"id":"bad","name":" "},
+            {"id":"b","name":"School","emoji":"📚","sessions":["t"],"tint":10}]}""")
+        assertEquals(listOf("Work", "School"), layout.folders.map { it.name })
+        assertEquals(0, layout.folders.first().tint)
+        assertEquals(null, layout.folders.last().tint)
+        assertEquals(layout, ChatFolderLayout.decode(layout.encode()))
+        val ids = setOf("s", "t", "new")
+        val before = layout.assignments(ids)
+        val moved = layout.move(ids, "b").move(setOf("other"), "a")
+        assertEquals(listOf("s", "t", "new"), moved.folders.last().sessions)
+        val restored = moved.restore(before)
+        assertEquals(before, restored.assignments(ids))
+        assertEquals("a", restored.assignments(setOf("other"))["other"])
+        assertTrue(restored.folders.first().collapsed)
+        assertEquals("b", restored.reorder(1, 0).folders.first().id)
+    }
+
+    @Test fun collapseFollowsTheStatusFilterAndFolderMembershipUsesTheRealGroupAssignments() {
+        val layout = ChatFolderLayout(listOf(
+            ChatFolder("work", "Work", sessions = listOf("first", "child", "parent"), collapsed = true),
+            ChatFolder("empty", "Empty"),
+        ), created = true)
+        val index = ChatFolderIndex(layout, listOf("pin", "parent")) { if (it == "child") "parent" else it }
+        val rows = listOf(session("first"), session("parent").copy(running = true), session("child"),
+            session("pin"), session("recent"))
+        fun blocks(filter: ChatHomeFilter, scoped: Boolean = false) = rows.sections(
+            "Untitled", now, ZoneOffset.UTC, "", listOf("pin", "parent"), filter, emptySet(), emptySet(),
+            layout, index, collapse = { all ->
+                if (all.any { it.sessionId == "child" }) all.filterNot { it.sessionId == "parent" } else all
+            }, scoped = scoped, created = mapOf("recent" to now.minusSeconds(86400)),
+            order = listOf("folders", "yesterday", "pinned"))
+        val all = blocks(ChatHomeFilter.All)
+        assertEquals(listOf("child", "first"), all.first().sessions.map { it.sessionId })
+        assertEquals("empty", all[1].folder?.id)
+        assertEquals(listOf("recent", "pin"), all.selectableIds().toList())
+        assertEquals(3, blocks(ChatHomeFilter.All, scoped = true).size)
+        assertEquals(setOf("parent"), blocks(ChatHomeFilter.Running).selectableIds())
+        assertEquals(setOf("child", "parent"), index.folderTargets(setOf("child")))
+        assertEquals(setOf("parent"), index.pinTargets(setOf("child")))
+    }
+
     private fun session(
         id: String,
         at: String = "2026-12-24T10:00:00Z",

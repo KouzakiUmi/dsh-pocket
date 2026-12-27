@@ -90,6 +90,8 @@ import coil3.compose.AsyncImage
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellFolders
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellNewChatsHint
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.Workspace
@@ -201,12 +203,22 @@ fun ChatHomeShell(
     detailOpen: Boolean = false,
     collapseVersions: ((List<SessionSummary>) -> List<SessionSummary>)? = null,
     leading: (@Composable (closeDrawer: () -> Unit) -> Unit)? = null,
+    drawerActions: ChatDrawerActions? = null,
+    onShare: ((SessionSummary) -> Unit)? = null,
     content: @Composable (openDrawer: () -> Unit) -> Unit,
 ) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
+    val selection = key(state, drawerActions) {
+        val lifetime = rememberCoroutineScope()
+        remember { drawerActions?.let { DrawerSelection(it, lifetime) } }
+    }
+    val ui = LocalHostUiConfig.current
+    LaunchedEffect(state, ui.drawerFilter) {
+        ChatHomeFilter.entries.firstOrNull { it.name.equals(ui.drawerFilter, true) }?.let { state.filter = it }
+    }
 
     val openDrawer: () -> Unit = remember(state, drawer, scope, focus) {
         {
@@ -242,20 +254,35 @@ fun ChatHomeShell(
         }
     }
     val sidebar: @Composable () -> Unit = {
-        val scoped = remember(sessions, workspaces, state.workspaceId, archivedIds) {
-            chatHomeRows(sessions, workspaces, state.workspaceId, archivedIds)
+        val hidden = selection?.hidden.orEmpty()
+        val scoped = remember(sessions, workspaces, state.workspaceId, archivedIds, hidden) {
+            chatHomeRows(sessions, workspaces, state.workspaceId, archivedIds + hidden)
         }
-        val rows = remember(scoped, collapseVersions) { collapseVersions?.invoke(scoped) ?: scoped }
+        val saved = selection?.layout ?: ChatFolderLayout()
+        val layout = when (ui.drawerSort) {
+            "created" -> saved.copy(created = true)
+            "activity" -> saved.copy(created = false)
+            else -> saved
+        }
+        val index = remember(layout, pinnedIds, collapseVersions, drawerActions) {
+            ChatFolderIndex(layout, pinnedIds) { drawerActions?.group(it) ?: it }
+        }
+        val created = drawerActions?.folders?.timestamps.orEmpty()
+        LaunchedEffect(selection, scoped, layout.created, status) {
+            if (layout.created && status == ChatHomeStatus.Ready) selection?.ensureCreated(scoped)
+        }
         val unread = unreadIds ?: localUnread
         val query = if (onOpenLibrary == null) state.search.text.toString() else ""
-        val groups = remember(rows, labels, now.atZone(zone).toLocalDate(), zone, query, pinnedIds,
-            state.filter, pendingIds, unread) {
-            rows.sections(labels.untitled, now, zone, query, pinnedIds, state.filter, pendingIds, unread)
+        val groups = remember(scoped, labels, now.atZone(zone).toLocalDate(), zone, query, index, layout,
+            state.filter, pendingIds, unread, created, ui.drawerGroups, state.workspaceId) {
+            scoped.sections(labels.untitled, now, zone, query, pinnedIds, state.filter, pendingIds, unread,
+                layout, index, collapseVersions, state.workspaceId != null, created, ui.drawerGroups)
         }
         Sidebar(
             sessions = sessions,
             archivedIds = archivedIds,
-            rows = rows,
+            rows = scoped,
+            selection = selection, index = index, pinnedIds = pinnedIds, onShare = onShare,
             groups = groups,
             labels = labels,
             state = state,
@@ -351,7 +378,9 @@ fun ChatHomeShell(
                 Box(Modifier.weight(1f).fillMaxHeight()) { content(openDrawer) }
             }
         }
-        BackHandler(enabled = !persistent && drawer.isOpen) { closeDrawer() }
+        BackHandler(enabled = !persistent && drawer.isOpen || selection?.selected != null) {
+            if (selection?.selected != null) selection.selected = null else closeDrawer()
+        }
     }
 }
 
@@ -361,6 +390,10 @@ private fun Sidebar(
     archivedIds: Set<String>,
     rows: List<SessionSummary>,
     groups: List<ChatHomeGroup>,
+    selection: DrawerSelection?,
+    index: ChatFolderIndex,
+    pinnedIds: List<String>,
+    onShare: ((SessionSummary) -> Unit)?,
     labels: ChatHomeLabels,
     state: ChatHomeShellState,
     list: LazyListState,
@@ -391,6 +424,12 @@ private fun Sidebar(
     closeDrawer: () -> Unit,
 ) {
     var pickingWorkspace by remember(state) { mutableStateOf(false) }
+    val selecting = selection?.selected != null
+    val visibleIds = remember(groups) { groups.selectableIds() }
+    val workspaceBar = workspaces.isNotEmpty() || state.workspaceId != null || onManageWorkspaces != null || onAddWorkspace != null
+    val s = selection?.s
+    if (selection != null) DrawerSheets(selection, index, rows, pinnedIds,
+        onSessionLongPress, onShare, onOpenLibrary, closeDrawer)
     if (pickingWorkspace) {
         ChatHomeWorkspaceSheet(
             workspaces, labels, prefs, state.workspaceId, onDismiss = { pickingWorkspace = false },
@@ -402,11 +441,13 @@ private fun Sidebar(
         )
     }
     val header: @Composable () -> Unit = {
-        DrawerBrand(labels, status == ChatHomeStatus.Ready, onNewSession)
+        if (selecting && selection != null) DrawerSelectionTop(selection, visibleIds)
+        else DrawerBrand(labels, status == ChatHomeStatus.Ready, onNewSession, onOpenAgents)
         if (onOpenLibrary != null) {
+            Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
             Row(
-                Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 6.dp)
-                    .heightIn(min = 40.dp).drawerPill(40f)
+                Modifier.weight(1f).heightIn(min = 40.dp).drawerPill(40f)
                     .clickable(role = Role.Button, onClick = onOpenLibrary).testTag(ChatHomeTags.Library)
                     .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -415,25 +456,16 @@ private fun Sidebar(
                 Text(labels.search, style = MaterialTheme.typography.bodyMedium, color = DshThemeTokens.colors.textTertiary,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-        } else SearchField(state.search, labels)
-        if (onOpenAgents != null) {
-            Row(
-                Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                DrawerCapsule(labels.engine, active = true)
-                Spacer(Modifier.weight(1f))
-                IconButton(onOpenAgents, Modifier.testTag(ChatHomeTags.Agents).size(40.dp)) {
-                    ChatGlyph(0xe03b, labels.manageAgents, 18, MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                if (!workspaceBar && selection != null) DrawerOptionsKey(selection)
             }
-        }
-        if (workspaces.isNotEmpty() || state.workspaceId != null || onManageWorkspaces != null || onAddWorkspace != null) {
+        } else SearchField(state.search, labels)
+        if (workspaceBar) {
             val workspace = workspaces.firstOrNull { it.workspaceId == state.workspaceId }
             val title = if (state.workspaceId == null) labels.allChats
                 else workspace?.drawerTitle(labels.defaultWorkspace) ?: labels.workspace
+            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(
-                Modifier.padding(horizontal = 10.dp).heightIn(min = 36.dp).clip(MaterialTheme.shapes.medium)
+                Modifier.weight(1f).heightIn(min = 36.dp).clip(MaterialTheme.shapes.medium)
                     .clickable(role = Role.Button) { pickingWorkspace = true }.testTag(ChatHomeTags.Workspace)
                     .semantics { contentDescription = labels.switchWorkspace(title) }.padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -443,6 +475,8 @@ private fun Sidebar(
                 Text(title, Modifier.weight(1f, fill = false).padding(start = 8.dp, end = 2.dp),
                     style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 ChatGlyph(0xe007, size = 18, color = DshThemeTokens.colors.textTertiary)
+            }
+                if (selection != null) DrawerOptionsKey(selection)
             }
         }
         if (rows.isNotEmpty() || state.filter != ChatHomeFilter.All) {
@@ -485,20 +519,36 @@ private fun Sidebar(
             if (!compact) header()
             LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag(ChatHomeTags.SessionList), state = list) {
                 if (compact) item(key = "home-controls") { Column { header() } }
-                if (leading != null) item(key = "home-leading") { leading(closeDrawer) }
+                if (leading != null && !selecting) item(key = "home-leading") { leading(closeDrawer) }
+                var foldersShown = false
                 for (group in groups) {
-                    sectionTitle(group.section, labels)?.let { title ->
+                    val folder = group.folder
+                    if (folder != null && selection != null) {
+                        if (!foldersShown) item(key = "section-folders") { SectionTitle(selection.s.shellFolders) }
+                        foldersShown = true
+                        item(key = "folder-${folder.id}") { DrawerFolderRow(folder, group.sessions.size, selection) }
+                        if (folder.collapsed) continue
+                    } else sectionTitle(group.section, labels)?.let { title ->
                         item(key = "section-${group.section.name}") { SectionTitle(title) }
                     }
                     items(group.sessions, key = { "session-${it.sessionId}" }) { session ->
                         SessionRow(
                             session = session,
                             labels = labels,
-                            current = session.sessionId == currentSessionId,
+                            current = currentSessionId != null && index.group(session.sessionId) == index.group(currentSessionId),
+                            indented = folder != null,
+                            pinned = folder != null && index.group(session.sessionId) in index.pinned,
+                            checked = selection?.selected?.contains(session.sessionId),
                             pending = session.sessionId in pendingIds,
                             unread = session.sessionId in unreadIds,
-                            onClick = { onOpenSession(session.sessionId) },
-                            onLongClick = onSessionLongPress?.let { action -> { action(session) } },
+                            onClick = {
+                                if (selecting) selection?.choose(session.sessionId) else onOpenSession(session.sessionId)
+                            },
+                            onLongClick = if (selection == null) onSessionLongPress?.let { action -> { action(session) } }
+                            else ({
+                                if (selecting) selection.choose(session.sessionId)
+                                else if (selection.live() && !selection.busy) selection.sheet = DrawerSheet.Session(session)
+                            }),
                         )
                     }
                 }
@@ -520,15 +570,19 @@ private fun Sidebar(
                                 state.filter == ChatHomeFilter.Pending -> EmptyList(labels.noPending, null, 0xe042)
                                 state.filter == ChatHomeFilter.Unread -> EmptyList(labels.noUnread, null, 0xe050)
                                 state.workspaceId != null -> EmptyList(labels.workspaceEmpty, labels.workspaceEmptyHint, 0xe089)
-                                else -> EmptyList(labels.noChats, null, 0xe0ca)
+                                else -> EmptyList(labels.noChats, s?.shellNewChatsHint, 0xe0ca)
                             }
                             else -> Unit
                         }
                     }
                 }
             }
-            DrawerIdentityBar(labels, hostLabel, hostKind, hostStatus, onHostDetails, onSwitchHost,
+            if (selection != null && selecting) DrawerSelectionBottom(selection, index, rows, pinnedIds)
+            else DrawerIdentityBar(labels, hostLabel, hostKind, hostStatus, onHostDetails, onSwitchHost,
                 onOpenFeatures, onOpenSettings, onSettingsSearch)
+        }
+        selection?.notice?.let { item ->
+            DrawerReceipt(item, selection, Modifier.align(Alignment.BottomCenter).padding(bottom = 74.dp))
         }
     }
 }
@@ -542,12 +596,12 @@ private fun Modifier.drawerPill(height: Float): Modifier {
 }
 
 @Composable
-private fun DrawerBrand(labels: ChatHomeLabels, enabled: Boolean, onNewSession: () -> Unit) {
+private fun DrawerBrand(labels: ChatHomeLabels, enabled: Boolean, onNewSession: () -> Unit, onOpenAgents: (() -> Unit)?) {
     BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 20.dp, end = 10.dp, top = 8.dp, bottom = 4.dp)) {
         val style = MaterialTheme.typography.labelLarge
         val measurer = rememberTextMeasurer()
         val width = measurer.measure(labels.newChat, style, maxLines = 1).size.width
-        val compact = with(LocalDensity.current) { width.toDp() } + 51.dp > maxWidth
+        val compact = with(LocalDensity.current) { width.toDp() } + 51.dp + (if (onOpenAgents == null) 0.dp else 44.dp) > maxWidth
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Row(
                 Modifier.weight(1f).padding(end = 8.dp).semantics { heading() },
@@ -559,6 +613,13 @@ private fun DrawerBrand(labels: ChatHomeLabels, enabled: Boolean, onNewSession: 
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             val skin = DshThemeTokens.style
+            if (onOpenAgents != null) {
+                Box(Modifier.size(36.dp).drawerPill(36f).clickable(role = Role.Button, onClick = onOpenAgents)
+                    .testTag(ChatHomeTags.Agents), contentAlignment = Alignment.Center) {
+                    ChatGlyph(0xe0c1, labels.manageAgents, 22)
+                }
+                Spacer(Modifier.width(8.dp))
+            }
             Button(
                 onNewSession, Modifier.testTag(ChatHomeTags.NewChat).heightIn(min = 36.dp),
                 enabled = enabled,
@@ -573,7 +634,7 @@ private fun DrawerBrand(labels: ChatHomeLabels, enabled: Boolean, onNewSession: 
 }
 
 @Composable
-private fun DrawerCapsule(label: String, active: Boolean, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
+internal fun DrawerCapsule(label: String, active: Boolean, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
     val style = DshThemeTokens.style
     val shape = DshShapeTokens.cornerShape(style.scaleRadius(16f), style = style.shapes.cornerStyle)
@@ -657,7 +718,7 @@ private fun sectionTitle(section: ChatHomeSection, labels: ChatHomeLabels): Stri
     ChatHomeSection.Yesterday -> labels.yesterday
     ChatHomeSection.ThisWeek -> labels.thisWeek
     ChatHomeSection.Earlier -> labels.earlier
-    ChatHomeSection.Results -> null
+    ChatHomeSection.Results, ChatHomeSection.Folders -> null
 }
 
 @Composable
@@ -837,6 +898,9 @@ private fun SessionRow(
     session: SessionSummary,
     labels: ChatHomeLabels,
     current: Boolean,
+    indented: Boolean,
+    pinned: Boolean,
+    checked: Boolean?,
     pending: Boolean,
     unread: Boolean,
     onClick: () -> Unit,
@@ -848,18 +912,28 @@ private fun SessionRow(
         .fillMaxWidth()
         .padding(horizontal = 10.dp)
         .heightIn(min = 44.dp).clip(MaterialTheme.shapes.medium)
-    if (current) row = row.background(fill)
+    if (checked ?: current) row = row.background(fill)
     row = row
         .combinedClickable(role = Role.Button, onClick = onClick, onLongClick = onLongClick)
         .testTag(ChatHomeTags.session(session.sessionId))
-        .semantics { selected = current }
+        .semantics { selected = checked ?: current }
         .padding(horizontal = 10.dp, vertical = 8.dp)
     Row(row, verticalAlignment = Alignment.CenterVertically) {
+        if (indented) Spacer(Modifier.width(30.dp))
+        if (checked != null) {
+            Box(Modifier.size(20.dp).then(if (checked) Modifier.background(colors.onSurface, CircleShape)
+                else Modifier.border(1.5.dp, colors.onSurface.copy(alpha = .4f), CircleShape)),
+                contentAlignment = Alignment.Center) {
+                if (checked) ChatGlyph(0xe02f, size = 14, color = colors.surface)
+            }
+            Spacer(Modifier.width(10.dp))
+        }
+        if (pinned) ChatGlyph(0xe046, size = 14, color = colors.onSurfaceVariant)
         Text(
             chatHomeTitle(session, labels.untitled),
             modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 21.sp,
-                fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal),
+                fontWeight = if (current && checked == null) FontWeight.SemiBold else FontWeight.Normal),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -882,7 +956,9 @@ private fun EmptyList(title: String, hint: String?, glyph: Int) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        ChatGlyph(glyph, size = 28, color = DshThemeTokens.colors.textTertiary)
+        Box(Modifier.size(48.dp).drawerPill(48f), contentAlignment = Alignment.Center) {
+            ChatGlyph(glyph, size = 24, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Text(title, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
         if (hint != null) {
             Text(
