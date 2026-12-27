@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -63,8 +64,10 @@ internal fun HiveConnected(
     val latestDisabled by rememberUpdatedState(disabledLocally)
     val latestLocal by rememberUpdatedState(isLocalHost)
 
-    var selectedRoomId by remember(client, host.id) { mutableStateOf<String?>(null) }
-    var activeTab by remember(client, host.id) { mutableStateOf(HiveRoomTab.Board) }
+    // The hive feed and room feeds arrive independently. Never substitute the
+    // first announced room for either the overview or a pending deep link.
+    var selectedRoomId by remember(client, host.id, initialRoom) { mutableStateOf(initialRoom) }
+    var activeTab by remember(client, host.id) { mutableStateOf(HiveRoomTab.Timeline) }
     var selectedCellId by remember(client, host.id) { mutableStateOf<String?>(null) }
     var selectedDeviceIndex by remember(client, host.id) { mutableStateOf<Int?>(null) }
     val drafts = remember(client, host.id) { mutableStateMapOf<String, String>() }
@@ -90,12 +93,22 @@ internal fun HiveConnected(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val roomId = selectedRoomId ?: initialRoom?.takeIf { it in host.rooms } ?: host.rooms.keys.firstOrNull()
+    val roomId = selectedRoomId
+    val display = remember(host) { host.withNeighbourRooms() }
+    val writable = roomId == null || roomId in host.rooms
+    val roomOwner = owner?.takeIf { writable }
+    fun goBack() {
+        if (selectedRoomId == null || initialRoom != null) onBack() else {
+            selectedRoomId = null
+            selectedCellId = null
+            actionError = null
+        }
+    }
+    BackHandler(enabled = roomId != null) { goBack() }
     val recipient = roomId?.let { recipients[it] }
     val room = roomId?.let { host.rooms[it]?.view() }
     val asks = remember(host.sessions) { host.sessions.flatMap { s -> s.asks.map { s.key to it } }.toSet() }
     LaunchedEffect(host) {
-        if (selectedRoomId == null) selectedRoomId = roomId
         answered.keys.filterNot { it in asks }.forEach { answered.remove(it) }
     }
 
@@ -122,7 +135,7 @@ internal fun HiveConnected(
         val token = sessionKey to ask
         if (token in answered) return
         val target = source.room?.let { host.seatTarget(it, source.seat ?: return) }
-        if (source.room != null && (target?.key != sessionKey || source.room != roomId)) return
+        if (source.room != null && (target?.key != sessionKey || (roomId != null && source.room != roomId))) return
         runAction(listOf("ask", sessionKey, ask.id)) { origin ->
             val latest = client.current(origin)
             val session = latest.sessions.single { it.key == sessionKey }
@@ -153,7 +166,7 @@ internal fun HiveConnected(
                     client.current(owner)
                     selectedRoomId = created
                     selectedCellId = null
-                    activeTab = HiveRoomTab.Board
+                    activeTab = HiveRoomTab.Timeline
                 } else {
                     check(target.accepts(latest, latestDisabled, input.seat))
                     if (target.task == null) client.addTask(id, input.text, input.seat)
@@ -182,7 +195,10 @@ internal fun HiveConnected(
                 }
                 HiveSeatSheet(
                     member, host, disabledLocally, strings, onDismiss = { managing = null },
-                    onSayTo = { withSeat { recipients[target.room] = target.seat } },
+                    onSayTo = { withSeat {
+                        recipients[target.room] = target.seat
+                        activeTab = HiveRoomTab.Timeline
+                    } },
                     onAddTask = { withSeat { work = HiveWorkTarget(target.host, target.room, seat = target.seat) } },
                     onOpenChat = if (onOpenMemberChat != null && target.key != null) {
                         { withSeat { latest -> latest.directSession(target)?.let(onOpenMemberChat) } }
@@ -221,15 +237,18 @@ internal fun HiveConnected(
     key(owner, host.id) {
         HiveRoomScreen(
             state = HiveRoomScreenState(
-                host = host,
+                host = display,
+                disabledLocally = disabledLocally,
                 selectedRoomId = roomId,
                 activeTab = activeTab,
                 selectedCellId = selectedCellId,
                 selectedDeviceIndex = selectedDeviceIndex,
-                loading = supported != false && !connected && host.rooms.isEmpty() && watchError == null,
+                showCanvas = false,
+                loading = supported != false && watchError == null &&
+                    (host.id.isBlank() || roomId != null && display.rooms[roomId]?.size.let { it == null || it == 0 }),
                 error = actionError ?: watchError ?: strings.remoteWorkspaceErrUnsupported.takeIf { supported == false },
                 messageDraft = roomId?.let { drafts[it] }.orEmpty(),
-                sending = owner == null || roomId == null || listOf("say", roomId) in pending ||
+                sending = owner == null || roomId == null || room == null || listOf("say", roomId) in pending ||
                     recipient != null && room?.seats?.get(recipient)?.let { host.canAddress(it, disabledLocally) } != true,
                 recipient = recipient,
                 inactiveAsks = asks.filterTo(mutableSetOf()) {
@@ -238,25 +257,36 @@ internal fun HiveConnected(
                 inactiveTasks = if (roomId == null || room == null) emptySet() else room.tasks.keys.filterTo(mutableSetOf()) {
                     answeredTasks[roomId to it] == room.tasks.getValue(it).rev || listOf("task", roomId, it) in pending
                 },
-                answersEnabled = owner != null,
+                answersEnabled = roomOwner != null,
             ),
             strings = strings,
             modifier = modifier,
             callbacks = HiveRoomCallbacks(
-                onCreateRoom = if (owner != null) ({ work = HiveWorkTarget(host.id) }) else null,
-                onAddTask = if (owner != null) ({ id -> work = HiveWorkTarget(host.id, id) }) else null,
-                onAssign = if (owner != null) ({ id, task ->
+                onCreateRoom = if (owner != null && host.candidates(disabledLocally).isNotEmpty()) {
+                    { work = HiveWorkTarget(host.id) }
+                } else null,
+                onAddTask = if (roomOwner != null) ({ id -> work = HiveWorkTarget(host.id, id) }) else null,
+                onAssign = if (roomOwner != null) ({ id, task ->
                     work = HiveWorkTarget(host.id, id, task, revision = host.rooms[id]?.view()?.tasks?.get(task)?.rev)
                 }) else null,
                 onSelectRoom = { id ->
                     selectedRoomId = id
                     selectedCellId = null
+                    activeTab = HiveRoomTab.Timeline
                     actionError = null
                 },
+                onOpenMemberChat = if (owner != null && onOpenMemberChat != null) ({ shown ->
+                    val latest = client.view.value
+                    val session = latest.sessions.singleOrNull { it.key == shown.key && it.agent == shown.agent &&
+                        it.room == shown.room && it.seat == shown.seat }
+                    if (session != null && client.connection.value === owner &&
+                        (session.room == null || session.seat?.let { latest.seatTarget(session.room, it)?.key } == session.key)
+                    ) onOpenMemberChat(session)
+                }) else null,
                 onSelectTab = { activeTab = it },
                 onSelectCell = { selectedCellId = it },
                 onSelectDevice = { selectedDeviceIndex = it },
-                onManageMember = if (owner != null) ({ id, seat ->
+                onManageMember = if (roomOwner != null) ({ id, seat ->
                     managing = host.seatTarget(id, seat)
                     if (managing == null) actionError = strings.sessionModelUnavailable
                 }) else null,
@@ -281,7 +311,7 @@ internal fun HiveConnected(
                 onStopRoom = if (owner != null && room != null) ({ id ->
                     stopping = StopTarget(id, room.title.ifBlank { id })
                 }) else null,
-                onAnswerTask = if (owner != null) ({ id, task, response ->
+                onAnswerTask = if (roomOwner != null) ({ id, task, response ->
                     val revision = room?.tasks?.get(task)?.rev
                     if (revision != null && answeredTasks[id to task] != revision) runAction(listOf("task", id, task)) { origin ->
                         val latest = client.current(origin).rooms[id]?.view()?.tasks?.get(task)
@@ -292,8 +322,8 @@ internal fun HiveConnected(
                 }) else null,
                 onMessageDraftChange = { id, text -> if (text.length <= 100_000) drafts[id] = text },
                 onClearRecipient = { recipients.remove(it) },
-                onSendMessage = { id, text ->
-                    if (id == roomId && text.isNotBlank()) runAction(listOf("say", id)) { origin ->
+                onSendMessage = if (writable) ({ id, text ->
+                    if (id == selectedRoomId && id == roomId && text.isNotBlank()) runAction(listOf("say", id)) { origin ->
                         val latest = client.current(origin)
                         val view = checkNotNull(latest.rooms[id]).view()
                         if (recipient != null) check(latest.canAddress(view.seats.getValue(recipient), latestDisabled))
@@ -305,12 +335,13 @@ internal fun HiveConnected(
                             recipients.remove(id)
                         }
                     }
-                },
+                    Unit
+                }) else null,
                 onRetry = {
                     actionError = null
                     client.refresh()
                 },
-                onBack = onBack,
+                onBack = ::goBack,
             ),
         )
     }
