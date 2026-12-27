@@ -435,7 +435,10 @@ fun ChatScreen(
                     .fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
-                    androidx.compose.runtime.CompositionLocalProvider(LocalVisualReplyImmediate provides (sendVisualReply != null)) {
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        LocalVisualReplyImmediate provides (sendVisualReply != null),
+                        LocalVisualRepair provides (sendVisualReply != null),
+                    ) {
                     ChatTimeline(
                         items = state.items,
                         backgroundTasks = state.backgroundTasks,

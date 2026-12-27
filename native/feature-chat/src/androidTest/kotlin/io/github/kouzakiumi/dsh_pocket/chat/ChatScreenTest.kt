@@ -32,6 +32,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityDiffWrap
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.alpha4NoPatchHunks
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewSuggestWorkspacePrompt
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewUiReplyChoice
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewUiResend
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClose
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatInterruptAndSend
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSteer
@@ -65,6 +66,37 @@ class ChatScreenTest {
     val rule = createComposeRule()
 
     private val en = L10n.of(L10nLocale.En)
+
+    @Test fun onlyTheLatestBrokenModelCardCanRequestExplicitCorrectionAndTheDraftSurvives() {
+        val bad = """{"type":"metric","value":"untrusted-input","broken":"""
+        val owner = AssistantChatItem("a2", "~~~dsh-ui\n$bad\n~~~", "", seq = 2)
+        val dialect = AssistantChatItem("a3", "~~~dsh-ui\n{\"items\":[{\"type\":\"stat\"}]}\n~~~", "", seq = 3)
+        var latest by mutableStateOf(owner)
+        var locked by mutableStateOf(false)
+        val prompts = mutableListOf<String>()
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatScreen(ChatScreenState(sessionKey = "s", items = listOf(latest), initialDraft = "draft",
+                    visualReplyBlocked = locked),
+                    en, ChatScreenCallbacks(onSend = { error("Do not consume the draft") },
+                        onVisualReply = { reply, answer ->
+                            assertSame(owner, reply)
+                            prompts += answer
+                            locked = true
+                        }))
+            }
+        }
+        rule.onNodeWithText(en.viewUiResend).performScrollTo().performClick()
+        rule.onNodeWithTag("dsh-ui-resend").assertDoesNotExist()
+        assertEditableText("draft")
+        rule.runOnIdle {
+            assertEquals(listOf(visualRepairPrompt(bad, en)), prompts)
+            latest = dialect
+            locked = false
+        }
+        rule.onNodeWithTag("dsh-ui-resend").assertDoesNotExist()
+        rule.runOnIdle { assertEquals(1, prompts.size) }
+    }
 
     @Test fun explicitCardChoiceSendsOnlyItsAnswerAndRetainsAnUnrelatedCommandQuoteAndAttachment() {
         val card = """{"type":"options","title":"Pick","options":["Blue","Red"]}"""
