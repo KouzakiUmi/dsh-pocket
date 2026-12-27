@@ -812,14 +812,29 @@ private fun HostDestinations(
         composable<AgentChannelsPage> { entry ->
             ChannelSettings(agentHost, strings, entry.toRoute<AgentChannelsPage>().backend, back)
         }
-        composable<ProviderSettingsPage> {
+        @Composable fun Providers(entry: androidx.navigation.NavBackStackEntry, action: ProviderEntry) {
             val local = remember(model, carrier) { model.providerStore(carrier) }
-            ProviderSettings(carrier, strings, local, model.workOnly, back)
+            val origin = model.localOrigin
+            fun ownsLocal() = nav.currentBackStackEntry === entry && model.owns(carrier) &&
+                origin != null && model.localOrigin == origin && model.managedLocal && !model.safeMode
+            ProviderSettings(carrier, strings, local, model.workOnly, action,
+                onAccount = if (local != null && origin != null && !model.safeMode) ({
+                    if (ownsLocal()) {
+                        val previous = nav.previousBackStackEntry
+                        if (previous?.destination?.hasRoute<HostSettingsPage>() == true &&
+                            previous.toRoute<HostSettingsPage>().destination == ShellPage.Account
+                        ) nav.popBackStack() else nav.navigate(HostSettingsPage(ShellPage.Account))
+                    }
+                }) else null,
+                onConfigurationChanged = { if (ownsLocal()) model.credentialsChanged(carrier) }, onBack = back,
+                localOrigin = origin, current = ::ownsLocal)
+        }
+        composable<ProviderSettingsPage> { entry ->
+            Providers(entry, ProviderEntry.List)
         }
         composable<ProviderSetupPage> { entry ->
-            val local = remember(model, carrier) { model.providerStore(carrier) }
             val action = if (entry.toRoute<ProviderSetupPage>().enterKey) ProviderEntry.EnterKey else ProviderEntry.Add
-            ProviderSettings(carrier, strings, local, model.workOnly, action, back)
+            Providers(entry, action)
         }
         composable<AgentSettingsPage> { entry ->
             fun current() = model.owns(carrier) && model.agentCarrier === agentHost && nav.currentBackStackEntry === entry

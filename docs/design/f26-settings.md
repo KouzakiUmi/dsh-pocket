@@ -13,6 +13,7 @@
 | 界面与性能 | `ui/settings/native_interface_page.dart` | 未查 | 待核对条件与保存效果 |
 | 语音 | `ui/settings/` 语音偏好 | 未查 | 待对照语音模型及系统能力 |
 | 隐私与诊断 | `ui/settings/native_privacy_page.dart`、`native_diagnostics_page.dart` | 未查 | 待对照本机条件、授权、记录和故障提示 |
+| 模型服务 | `ui/providers/native_providers_page.dart`、`native_provider_detail_page.dart` | 已有 `ProviderController` 增、改、测试、发现模型、删和重读。修复本机 DeepSeek 行只让填 Key 无法去账号页，保留单独 Key 操作和新聊天直达。远端目录只按模型列表展示 DeepSeek 状态，不带入手机登录。补空模型/拒绝配置提示，写后刷新本机目录 | `ProviderSettingsTest` 新增模拟主机切换、账号入口与放弃 Key，不接触真实凭据。已有增、删、确认、发现、默认模型等回归待 CI。远程目录为空、离线进入和订阅撤销细节需继续复核 |
 
 ## 回归和验收
 
