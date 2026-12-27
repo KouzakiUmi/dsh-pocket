@@ -117,6 +117,24 @@ class HttpWsCarrier(
         }
     }
 
+    /** A fresh authenticated capability read. A missing bridge never grants deletion. */
+    suspend fun supportsSessionDeletion(): Boolean = sessionDeletion(null)
+
+    suspend fun deleteSessionPermanently(id: String) {
+        require(id.isNotBlank() && id.length <= 256 && id.none { it.code < 32 || it.code == 127 })
+        sessionDeletion(id)
+    }
+
+    private suspend fun sessionDeletion(id: String?): Boolean {
+        checkOpen()
+        return unary.sessionDeletion(id) { call, callback ->
+            synchronized(closed) {
+                checkOpen()
+                call.enqueue(callback)
+            }
+        }
+    }
+
     /** DS Bot HTTP uses a plain envelope, independent of the session RPC protocol. */
     suspend fun botCall(envelope: JsonObject, timeout: Duration? = null) =
         unary.botCall(envelope, timeout) { call, callback ->
@@ -281,6 +299,7 @@ class HttpWsCarrier(
             // running GET. Cancelling it would tear down the socket before its close frame.
             (client.dispatcher.queuedCalls() + client.dispatcher.runningCalls())
                 .filter { it.request().method == "POST" || it.request().tag() === WebBoot ||
+                    it.request().url.encodedPath.endsWith("/dsh-go/v1/sessions/deletion") ||
                     it.request().url.encodedPath.endsWith("/api/session.export") ||
                     it.request().url.encodedPath.endsWith("/api/bot/feed") }
                 .forEach { it.cancel() }
@@ -510,6 +529,40 @@ internal class HttpUnary(
             is DshRpcResult.Ok -> (result.value as? JsonObject)?.takeIf { it["action"] == action }
                 ?: throw DshProtocolException("timeline: invalid edit result action")
         }
+    }
+
+    /** Dedicated bridge, without the RPC envelope. Never retry an inconclusive permanent write. */
+    suspend fun sessionDeletion(id: String?, enqueue: (Call, Callback) -> Unit): Boolean {
+        val path = "dsh-go/v1/sessions/" + if (id == null) "deletion" else "delete"
+        val builder = host.request(path, credential)
+        if (id != null) {
+            val body = JsonObject(mapOf("sessionId" to JsonPrimitive(id)))
+            builder.post(oneShot(body.toString().encodeToByteArray(), DshWire.JSON))
+        }
+        val result = exchange(builder.build(), path, if (id == null) 8.seconds else 30.seconds, enqueue) { response ->
+            response.use {
+                if (id == null && it.code in setOf(404, 405, 501)) return@use DshRpcResult.Ok(null)
+                val body = it.body
+                val json = if (body != null && body.contentType()?.type == "application" &&
+                    body.contentType()?.subtype == "json" && !body.source().request(8193L)) {
+                    runCatching { kotlinx.serialization.json.Json.parseToJsonElement(body.string()) as? JsonObject }.getOrNull()
+                } else null
+                if (it.code != 200) {
+                    val code = (json?.get("error") as? JsonObject)?.get("code") as? JsonPrimitive
+                    if (id != null && code != null && code.isString && code.content.length in 1..80) {
+                        throw DshRemoteException(code.content, "Host refused session deletion")
+                    }
+                    throw DshHttpException(it.code, "Session deletion unavailable")
+                }
+                DshRpcResult.Ok(json)
+            }
+        }
+        val value = (result as? DshRpcResult.Ok)?.value as? JsonObject
+        if (id == null) return value != null && value["version"] == JsonPrimitive(1) && value["supported"] == JsonPrimitive(true)
+        if (value == null || value["sessionId"] != JsonPrimitive(id) || value["deleted"] != JsonPrimitive(true)) {
+            throw DshProtocolException("Host did not confirm the requested session deletion")
+        }
+        return true
     }
 
     suspend fun botCall(envelope: JsonObject, timeout: Duration?, enqueue: (Call, Callback) -> Unit): DshRpcResult {
