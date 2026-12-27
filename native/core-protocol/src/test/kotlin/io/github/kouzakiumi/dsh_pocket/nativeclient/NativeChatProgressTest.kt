@@ -9,6 +9,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NativeChatProgressTest {
+    @Test fun actionCardDecisionsRefreshTheProjectionEvenWhenWrappedAsPluginEvents() {
+        val fold = NativeProgressFold(SessionProjections(0, JSONObject()))
+        fold.append(event(1, "plugin", """{"type":"other"}"""))
+        assertEquals(-1, fold.value.actionCardSeq)
+        fold.append(event(2, "action-cards/decision"))
+        assertEquals(2, fold.value.actionCardSeq)
+        fold.append(event(3, "plugin:action-cards/decision"))
+        assertEquals(3, fold.value.actionCardSeq)
+        fold.append(event(5, "plugin", """{"type":"plugin:action-cards/decision"}"""))
+        fold.append(event(4, "action-cards/decision"))
+        assertEquals(5, fold.value.actionCardSeq)
+    }
+
     @Test fun sessionModeFoldIgnoresOlderAndEmptyPermissionEventsAndKeepsTheAgentPreset() {
         val progress = NativeProgressFold(SessionProjections(12, JSONObject(
             """{"permissions":{"currentValue":"read-only"},"agentPreset":"minimal","plan":{"active":true}}""")))

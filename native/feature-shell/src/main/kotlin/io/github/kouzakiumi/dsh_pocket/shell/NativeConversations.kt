@@ -1924,7 +1924,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     }
     val replyMenu = ChatReplyMenu(
         hostCard = if (cards == null || !front) null else { reply ->
-            HostActionCard(strings, cards, reply) { ownsReply(reply) }
+            HostActionCard(strings, cards, reply, frame.progress.actionCardSeq) { ownsReply(reply) }
         },
         reading = reading.takeIf { voice.reading },
         onReadSelection = { text ->

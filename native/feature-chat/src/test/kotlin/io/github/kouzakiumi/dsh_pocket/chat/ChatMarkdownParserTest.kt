@@ -6,6 +6,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatMarkdownParserTest {
+    @Test fun actionCardFencesOnlyExposeTheTwoPlainLabels() {
+        val example = """{"title":" T ","brief":"B","details":{"secret":"private"},"action":"create"}"""
+        assertEquals(" T \nB", actionCardFenceSummary(example))
+        assertEquals(null, actionCardFenceSummary(example.replace("\"create\"", "true")))
+        assertEquals(null, actionCardFenceSummary(example.replace(" T ", " ")))
+        assertEquals(null, actionCardFenceSummary(example.replace("details", "missing")))
+        assertEquals(null, actionCardFenceSummary(example.dropLast(1)))
+        assertEquals(null, actionCardFenceSummary(example.padEnd(32769)))
+    }
+
     @Test fun pipeTablesKeepDefaultHeaderAndUseOnlyTheRequestedAlternatingFill() {
         val ink = androidx.compose.ui.graphics.Color.Black
         val header = androidx.compose.ui.graphics.Color.LightGray

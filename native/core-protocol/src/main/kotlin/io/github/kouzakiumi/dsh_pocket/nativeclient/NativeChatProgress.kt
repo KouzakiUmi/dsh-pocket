@@ -35,6 +35,7 @@ data class NativeChatProgress(
     val rateLimited: Boolean = false,
     val permissionPreset: String? = null,
     val agentPreset: String? = null,
+    val actionCardSeq: Int = -1,
 )
 
 /** Null means no control cut yet. A missing resident session asks for a fresh seed, while
@@ -95,6 +96,10 @@ internal class NativeProgressFold(private val base: SessionProjections) {
 
     fun append(event: SessionLogEvent) {
         val data = event.data
+        if (event.seq > value.actionCardSeq && (event.type == "action-cards/decision" ||
+                event.type == "plugin:action-cards/decision" || jStr(data, "type") == "plugin:action-cards/decision")) {
+            value = value.copy(actionCardSeq = event.seq)
+        }
         val time = event.time.takeIf { it > 0L }
         when (event.type) {
             "todo/write" -> if (event.seq > afterTodos) value = value.copy(todos = todos(jArr(data, "todos")))

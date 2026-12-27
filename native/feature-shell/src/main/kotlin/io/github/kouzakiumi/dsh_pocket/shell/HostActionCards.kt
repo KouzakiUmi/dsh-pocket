@@ -153,15 +153,15 @@ internal class HostActionCards(
 
 @Composable
 internal fun HostActionCard(
-    s: L10n, cards: HostActionCards, reply: AssistantChatItem, owned: () -> Boolean,
+    s: L10n, cards: HostActionCards, reply: AssistantChatItem, decisionSeq: Int = -1, owned: () -> Boolean,
 ) {
     val id = reply.actionCardId ?: return
     val seq = reply.seq ?: return
     val scope = rememberCoroutineScope()
     val owner by rememberUpdatedState(owned)
-    LaunchedEffect(cards, id, seq) { if (owner()) cards.refresh(seq) }
+    LaunchedEffect(cards, id, seq, decisionSeq) { if (owner()) cards.refresh(maxOf(seq, decisionSeq)) }
     if (cards.failed) {
-        TextButton({ scope.launch { if (owner()) cards.refresh(seq, force = true) } }) { Text(s.hostCardReadFailed) }
+        TextButton({ scope.launch { if (owner()) cards.refresh(maxOf(seq, decisionSeq), force = true) } }) { Text(s.hostCardReadFailed) }
         return
     }
     val card = cards.proposal(id) ?: return

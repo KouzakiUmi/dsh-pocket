@@ -140,6 +140,7 @@ jobs:
             test/update/update_http_lifecycle_test.dart test/update/update_http_redirect_timeout_test.dart
           # Session contracts run with Android native reads enabled by default.
           session_tests=(
+            test/chat/action_cards_alpha4_test.dart test/shell/auto_resume_banner_test.dart test/chat/balance_top_up_test.dart
             test/chat/native_message_menu_test.dart test/chat/dsh_ui/dsh_ui_actions_test.dart
             test/state/drawer_delete_test.dart test/plugins/native/session_drawer_actions_test.dart test/plugins/native/message_menu_plugins_test.dart
             test/chat/native_chat_wiring_test.dart test/state/native_session_bridge_test.dart

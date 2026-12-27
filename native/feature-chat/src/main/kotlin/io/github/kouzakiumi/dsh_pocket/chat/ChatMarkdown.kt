@@ -85,6 +85,9 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewUiUnavailablePart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import java.util.Base64
 
 /** An explicit preview action. Reading or copying a fence never needs a renderer or network. */
@@ -310,7 +313,12 @@ private fun MarkdownBlockList(
                         remember(block) { parseVisualReply(block) }
                     } else null
                     val appStrings = visualStrings ?: labels.strings?.takeIf { LocalAppStreaming.current && !block.closed }
-                    if (appStrings != null && block.language in listOf("dsh-app", "html", "htm")) {
+                    val summary = if (visualStrings != null && block.closed && block.language == "action-card") {
+                        remember(block.code) { actionCardFenceSummary(block.code) }
+                    } else null
+                    if (summary != null) {
+                        Text(summary, style = baseBody)
+                    } else if (appStrings != null && block.language in listOf("dsh-app", "html", "htm")) {
                         key(block.code) {
                             ChatAppCard(block, appStrings, block.language != "dsh-app", onVisualDraft, onLink) {
                                 MarkdownCodeBlock(block, labels)
@@ -1052,4 +1060,19 @@ internal object MarkdownIcons {
                 pathBuilder = body,
             )
         }.build()
+}
+
+// Text supplied by a model is only a preview. Controls require a host projection.
+internal fun actionCardFenceSummary(source: String): String? {
+    if (source.length > 32768) return null
+    val data = try {
+        Json.parseToJsonElement(source) as? JsonObject ?: return null
+    } catch (_: IllegalArgumentException) {
+        return null
+    }
+    fun field(key: String) = (data[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+    if (data["details"] !is JsonObject || field("action") == null) return null
+    val title = field("title")?.takeIf { it.isNotBlank() } ?: return null
+    val brief = field("brief")?.takeIf { it.isNotBlank() } ?: return null
+    return "$title\n$brief"
 }
