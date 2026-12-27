@@ -297,6 +297,9 @@ private fun AssistantMessage(
     val regenerate = actions?.takeIf { showActions && it.regenerateSeq != null && it.regenerateSeq == item.seq }
     val hasText = item.text.isNotBlank()
     if (menu && hasText && !item.streaming) {
+        val review = LocalChatSecondLook.current?.takeIf {
+            item.settledReply && (it.canReview?.invoke(item) ?: (regenerate != null && !regenerate.regenerating))
+        }
         val plain = remember(item.text, labels.visualStrings) {
             labels.visualStrings?.let { chatReplyPlainText(item.text, it) } ?: item.text
         }
@@ -304,6 +307,7 @@ private fun AssistantMessage(
             pluginText = item.text, reading = replyMenu?.reading == item.id,
             onShare = replyMenu?.takeIf { item.settledReply }?.let { actions -> { actions.onShare(item) } },
             onRead = replyMenu?.let { actions -> { actions.onRead(item, plain) } },
+            onSecondLook = review?.let { candidate -> { candidate.onSecondLook(item) } },
             regenerate = regenerate, onClose = { menu = false })
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {

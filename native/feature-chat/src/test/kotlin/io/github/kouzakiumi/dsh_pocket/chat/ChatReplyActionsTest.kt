@@ -1,10 +1,20 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import org.junit.Assert.*
 import org.junit.Test
 
 class ChatReplyActionsTest {
+    @Test fun secondLookUsesAlreadyDetectedPeersInOrderExceptDisabledOrSignedOut() {
+        fun agent(id: String, login: Boolean = true, installed: Boolean = true) =
+            AgentBackendInfo(id, "Label", id.startsWith("acp:"), installed, auth = if (login) "ok" else "missing")
+        val found = listOf(agent("codex"), agent("acp:gemini"), agent("gone", installed = false),
+            agent("no-login", login = false), agent("off"), agent("claude"), agent("codex"))
+        assertEquals(listOf("Codex", "Claude"), secondLookAgents("dsh", found, setOf("off")).map { it.name })
+        assertEquals(listOf("DSH", "Claude"), secondLookAgents("codex", found, setOf("off")).map { it.name })
+    }
+
     private val prompt = UserChatItem(1, 0, "question", emptyList(), emptyList())
     private val reply = AssistantChatItem("a2", "answer", "", seq = 2)
     private val aside = AssistantChatItem("s3", "aside", "", seq = 3, screenLine = true)

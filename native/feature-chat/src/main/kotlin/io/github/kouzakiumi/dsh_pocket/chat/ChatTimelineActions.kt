@@ -193,6 +193,7 @@ internal fun MessageMenu(
     onShare: (() -> Unit)? = null,
     onRead: (() -> Unit)? = null,
     reading: Boolean = false,
+    onSecondLook: (() -> Unit)? = null,
     onClose: () -> Unit,
 ) {
     val strings = labels.visualStrings
@@ -254,6 +255,9 @@ internal fun MessageMenu(
                     if (onRead != null && strings != null) DshSettingsRow(
                         if (reading) strings.speechReadAloudStop else strings.speechReadAloud,
                         Modifier.testTag("$tag-menu-read"), showChevron = false, onClick = { onClose(); onRead() })
+                    if (onSecondLook != null && strings != null) DshSettingsRow(strings.hiveLook,
+                        Modifier.testTag("$tag-menu-second-look"), subtitle = strings.hiveLookHint, showChevron = false,
+                        onClick = { onClose(); onSecondLook() })
                 }
                 MessageExtensions(messageId, pluginText, onClose)
                 if (onEdit != null || onFork != null || regenerate != null) DshSheetGroup {
