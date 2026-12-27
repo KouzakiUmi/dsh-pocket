@@ -35,7 +35,7 @@ class PermissionSettingsLogicTest {
                     assertEquals("draft", args["agentId"]?.jsonPrimitive?.content)
                     assertEquals("/permission auto", args["line"]?.jsonPrimitive?.content)
                     selected = "auto"
-                    """{"result":{"kind":"success"}}"""
+                    """{"commandId":"initial-id","result":{"kind":"success"}}"""
                 }
                 else -> error(endpoint)
             })
@@ -47,8 +47,10 @@ class PermissionSettingsLogicTest {
         }.isFailure)
         assertFalse("commands/execute" in carrier.calls)
         offer = "auto"
-        applyNewChatPermission(carrier, "draft", picked, { true }) { true }
+        val received = mutableListOf<String>()
+        applyNewChatPermission(carrier, "draft", picked, { true }, onCommand = { received.add(it) }) { true }
         applyNewChatPermission(carrier, "draft", picked, { true }) { error("already applied") }
+        assertEquals(listOf("initial-id"), received)
         assertEquals(1, carrier.calls.count { it == "commands/execute" })
     }
 

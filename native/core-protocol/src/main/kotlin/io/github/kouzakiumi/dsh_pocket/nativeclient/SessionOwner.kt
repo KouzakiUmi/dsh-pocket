@@ -642,6 +642,7 @@ class SessionOwner(
             log.hasMoreHistory, actions, phase, turnEnd, turns?.transportRetry, inbox,
             cwd = log.header?.cwd, presentedFiles = log.presentedFiles,
             artifactLog = if (phase == NativeChatFrame.Phase.READY) log.artifactLog else null,
+            commands = if (phase == NativeChatFrame.Phase.READY) log.commands else emptyList(),
             progress = if (turns != null) log.progress else NativeChatProgress(),
             goalActivation = holder.activation, cordisRevision = cordisRevision, directoryRevision = directoryRevision,
             scheduleRevision = scheduleRevision))

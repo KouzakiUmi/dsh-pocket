@@ -143,7 +143,12 @@ internal fun ChatTimelineItem(
                 onFileAttachment = onFileAttachment,
                 loadImage = loadImage,
             )
-            is NoticeChatItem -> NoticeMessage(item, itemKey, labels, onNotice)
+            is NoticeChatItem -> {
+                val command = item.command
+                val strings = labels.visualStrings
+                if (command != null && strings != null) ChatCommandRow(command, strings)
+                else NoticeMessage(item, itemKey, labels, onNotice)
+            }
         }
         if (!showActions && footnote != null) labels.visualStrings?.let { TurnLabel(footnote, it) }
     }

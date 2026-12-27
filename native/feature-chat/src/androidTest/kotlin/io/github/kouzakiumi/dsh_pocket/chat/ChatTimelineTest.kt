@@ -38,6 +38,7 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.FileAttachment
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NoticeChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionCommandNotice
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
 import io.github.kouzakiumi.dsh_pocket.nativeclient.TextPart
@@ -53,6 +54,25 @@ import org.junit.Test
 class ChatTimelineTest {
     @get:Rule
     val rule = createComposeRule()
+
+    @Test fun runningCommandBecomesOneLocalizedInlineResult() {
+        val command = mutableStateOf(SessionCommandNotice("host", "plan", " off", seq = 7))
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                val notice = command.value
+                ChatTimeline(listOf(NoticeChatItem(7, "command", notice.line, command = notice)),
+                    buildChatTimelineLabels(L10n.forTag("zh")))
+            }
+        }
+        rule.onNodeWithTag("chat-command-running").assertExists()
+        rule.onNodeWithText("/plan off").assertExists()
+        rule.runOnIdle { command.value = command.value.copy(done = true, text = "Plan mode off.") }
+        rule.onNodeWithTag("chat-command-running").assertDoesNotExist()
+        rule.onNodeWithText("已退出计划模式").assertExists()
+        rule.onNodeWithText("Plan mode off.").assertDoesNotExist()
+        rule.runOnIdle { command.value = command.value.copy(success = false, text = "Plugin says done.") }
+        rule.onNodeWithText("Plugin says done.").assertExists()
+    }
 
     @Test fun errorCodeAndRawTextOnlyShowOnExplicitDisclosure() {
         val failure = io.github.kouzakiumi.dsh_pocket.nativeclient.LlmFailure("403 service detail", "AUTH")
