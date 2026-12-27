@@ -61,9 +61,10 @@ private fun VisualReply.summary(s: L10n): String {
             is ReplyGraph -> node.summary(s)
             is ReplyPart.Chart -> {
                 val format = NumberFormat.getNumberInstance(Locale.US)
-                val suffix = if (node.unit.isEmpty()) "" else " " + node.unit
+                val unit = node.unitFor(node.series.first())
+                val suffix = if (unit.isEmpty()) "" else " $unit"
                 s.viewUiSummaryChart(node.categories.indices.joinToString(", ") { i ->
-                    val n = node.series.first().values[i]
+                    val n = node.series.first().at(i) ?: return@joinToString node.categories[i] + "=—"
                     format.maximumFractionDigits = when { abs(n) >= 100 -> 0; abs(n) >= 10 -> 1; else -> 2 }
                     node.categories[i] + "=" + format.format(n) + suffix
                 })

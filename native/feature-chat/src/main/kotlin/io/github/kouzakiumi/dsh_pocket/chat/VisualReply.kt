@@ -3,7 +3,6 @@ package io.github.kouzakiumi.dsh_pocket.chat
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
 import kotlinx.serialization.json.*
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** Only recognised declarative nodes can act. Unrecognised data remains readable as Markdown. */
@@ -16,8 +15,16 @@ internal sealed interface ReplyPart {
     data class Rows(val title: String?, val badge: String?, val items: List<Entry>) : ReplyPart
     data class Entry(val label: String, val detail: String? = null, val value: String? = null, val status: String? = null)
     data class Chart(val kind: String, val categories: List<String>, val series: List<Series>,
-        val unit: String, val caption: String?) : ReplyPart
-    data class Series(val name: String?, val values: List<Double>)
+        val unit: String, val caption: String?, val stacked: Boolean = false, val rightUnit: String = "",
+        val minimum: Double? = null, val maximum: Double? = null,
+        val trimmedPoints: Boolean = false, val trimmedSeries: Boolean = false) : ReplyPart {
+        fun unitFor(line: Series) = if (line.right) rightUnit else unit
+        fun label(line: Series, index: Int) = line.at(index)?.let { it.toString().removeSuffix(".0") + unitFor(line) } ?: "—"
+    }
+    data class Series(val name: String?, val values: List<Double>, val gaps: Set<Int> = emptySet(),
+        val line: Boolean = false, val right: Boolean = false) {
+        fun at(index: Int): Double? = values[index].takeUnless { index in gaps }
+    }
     data class Options(val choices: List<Entry>, val multi: Boolean, val question: String? = null,
         val answer: Set<Int>? = null, val explain: String? = null, val freeText: String? = null) : ReplyPart
     data class Confirm(val yes: String?, val no: String?) : ReplyPart
@@ -136,7 +143,7 @@ internal fun parseVisualReply(
                 }
                 "chart" -> if (model && (obj["kind"] as? JsonPrimitive)?.content in setOf("scatter", "bubble", "points")) {
                     visualScatter(obj)
-                } else if (model) chartDetail(obj) ?: chart(obj) else chart(obj)
+                } else if (model) chartDetail(obj) ?: categoryChart(obj, model = true) else categoryChart(obj, model = false)
                 "plot" -> visualPlot(obj, requireNotNull(data))
                 "table" -> {
                     obj.only("columns", "rows")
@@ -224,25 +231,6 @@ internal fun ReplyPart.expands() = when (this) {
     is ReplyPart.Table -> columns.size > 3 || rows.size > 6
     is ReplyPart.Chart -> kind != "donut" && kind != "gauge"
     else -> false
-}
-
-private fun chart(obj: JsonObject): ReplyPart.Chart {
-    obj.only("kind", "categories", "series", "unit", "caption")
-    val kind = obj.value("kind")
-    require(kind in setOf("bar", "hbar", "line", "area", "donut"))
-    val labels = obj.itemsOf("categories", 60).map { it.label(80) }
-    val data = obj.itemsOf("series", if (kind == "donut") 1 else 6).map {
-        with(it.jsonObject) {
-            only("name", "values")
-            val points = itemsOf("values", 60).map { point ->
-                point.jsonPrimitive.double.also { n -> require(n.isFinite() && abs(n) <= 1e15) }
-            }
-            require(points.size == labels.size)
-            if (kind == "donut") require(points.all { it >= 0 } && points.sum() > 0)
-            ReplyPart.Series(get("name")?.label(80), points)
-        }
-    }
-    return ReplyPart.Chart(kind, labels, data, obj["unit"]?.label(40).orEmpty(), obj["caption"]?.label())
 }
 
 private fun choices(obj: JsonObject, quiz: Boolean): ReplyPart.Options {

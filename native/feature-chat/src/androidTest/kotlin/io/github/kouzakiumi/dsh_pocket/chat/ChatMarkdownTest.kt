@@ -197,6 +197,19 @@ class ChatMarkdownTest {
         rule.runOnIdle { assertEquals(listOf(true, false), actions) }
     }
 
+    @Test fun comboReadoutDisplaysMissingPointsAndTheIndependentLineUnit() {
+        val s = L10n.forTag("en")
+        val raw = """{"type":"chart","kind":"combo","categories":["A","B","C"],"unit":"m","rightUnit":"%",
+            "series":[{"name":"height","values":[1,null,3]},{"name":"ratio","axis":"right","kind":"line","values":[1,90,10]}]}"""
+        rule.setContent {
+            DshTheme(darkTheme = false) { ChatMarkdown("~~~dsh-ui\n$raw\n~~~", visualStrings = s) }
+        }
+        rule.onNodeWithTag("dsh-ui-chart").performTouchInput { click() }
+        rule.onNodeWithText("B   height —   ratio 90%").assertExists()
+        rule.onNodeWithTag("dsh-ui-chart").performTouchInput { click() }
+        rule.onNodeWithTag("dsh-ui-readout").assertDoesNotExist()
+    }
+
     @Test fun selectingAHeatmapCellReadsItsOriginalRowColumnAndValue() {
         val s = L10n.forTag("en")
         val raw = """{"type":"chart","kind":"heatmap","x":["Mon","Tue","Wed"],"y":["A","B","C"],
