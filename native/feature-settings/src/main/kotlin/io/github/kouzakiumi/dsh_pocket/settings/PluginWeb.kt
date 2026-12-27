@@ -357,6 +357,7 @@ class PluginWebHost(
                     if (frame != null && frame["load"].presetNumber() == load.toLong() && load > 0) {
                         when (frame.field("t")) {
                             "ready" -> if (island.spec.accepts(frame, load)) onReady(true) else fail()
+                            "hit" -> if (view is PluginOverlayView) view.regions = frame.overlayRects().orEmpty()
                             "error", "empty" -> fail()
                         }
                     }
@@ -402,6 +403,7 @@ class PluginWebHost(
 
             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                 if (island != null) {
+                    if (view is PluginOverlayView) view.regions = emptyList()
                     load++
                     onReady(false)
                 }
@@ -492,6 +494,12 @@ internal fun PluginWebFrame(
     val zoom = (LocalDensity.current.fontScale * 100).toInt().coerceIn(50, 300)
     val theme by rememberUpdatedState(remember(colors, dark) { islandTheme(colors, dark) })
     val owner by rememberUpdatedState(current)
+    val overlay = island?.overlay == true
+    if (!overlay) DisposableEffect(Unit) {
+        val ticket = Any()
+        foregroundPluginViews[ticket] = Unit
+        onDispose { foregroundPluginViews.remove(ticket) }
+    }
     Column(Modifier.fillMaxSize()) {
         key(host, name, session, cordis, sidebar, island, place, retry) {
             var failed by remember { mutableStateOf(false) }
@@ -515,7 +523,7 @@ internal fun PluginWebFrame(
                 try {
                     check(WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
                     val page = host.prepare(context, local, { live.get() && owner() }, island)
-                    val view = WebView(context)
+                    val view = if (overlay) PluginOverlayView(context) else WebView(context)
                     ready = view
                     WebViewCompat.setProfile(view, profile)
                     val isolated = WebViewCompat.getProfile(view).cookieManager
@@ -578,6 +586,7 @@ internal fun PluginWebFrame(
                     Text(if (name == null && island == null) strings.webPageNotOpened else strings.pluginsIslandFailed)
                     Button(onClick = { retry++ }) { Text(strings.commonRetry) }
                 }
+                view == null && overlay -> Unit
                 view == null -> Text(if (name == null) strings.stateLoading else strings.pluginsIslandOpening)
                 else -> Box(Modifier.fillMaxSize()) {
                     AndroidView(factory = { view }, modifier = Modifier.fillMaxSize()) {
@@ -585,7 +594,7 @@ internal fun PluginWebFrame(
                         views.setDark(it, dark)
                         views.setTextZoom(it, zoom)
                     }
-                    if (!visible) CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp))
+                    if (!visible && !overlay) CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp))
                 }
             }
         }

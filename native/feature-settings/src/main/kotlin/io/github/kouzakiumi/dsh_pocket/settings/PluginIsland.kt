@@ -12,6 +12,11 @@ private const val RIGHT_TAB = "sidebar.right.pane.tab"
 internal const val CORDIS = "tool.view.cordis"
 private const val MAIN_PANEL = "main"
 private const val CHAT = "dsh-go.chat"
+internal const val OVERLAY = "shell.overlay"
+internal const val SIDEBAR_FOOTER = "sidebar.footer.action"
+internal const val SETTINGS_TAB = "settings.plugins.tab"
+internal const val DETAIL_SECTION = "plugins.detail.section"
+internal val isolatedPluginPages = listOf(SIDEBAR_FOOTER, SETTINGS_TAB, DETAIL_SECTION)
 
 internal fun JsonObject.activePluginSlots(): JsonObject? {
     if (this["v"].presetNumber() != 1L || nested("occupancy").flag("stale") ||
@@ -38,11 +43,14 @@ internal data class PluginIsland(
     val seats: PluginSeats = PluginSeats(), val packages: Set<String> = setOf(pkg),
 ) {
     val chat get() = slot == CHAT
+    val overlay get() = slot == OVERLAY
+    val maskOfficial get() = chat || overlay || slot in isolatedPluginPages
     val timeout get() = when (slot) { VIEW -> 12_000L; CHAT -> 8_000L; else -> 15_000L }
     val fragment get() = when {
         slot == RIGHT_TAB && cell !in setOf("files", "terminal") -> "#dsh-go-tab=" + URLEncoder.encode(cell, "UTF-8").replace("+", "%20")
-        slot == "plugins.detail.section" -> "#dsh-go-island=settings.onboarding"
         chat -> "#dsh-go-island=" + chatSlots.joinToString(",")
+        slot == SETTINGS_TAB || slot == DETAIL_SECTION -> "#dsh-go-island=$slot,settings.onboarding"
+        maskOfficial -> "#dsh-go-island=$slot"
         else -> ""
     }
 
@@ -51,7 +59,8 @@ internal data class PluginIsland(
         if (chat) return seats.wholeChat(slots, packages) &&
             chatSlots.any { key -> slots.rows(key).any { !it.flag("official") && it.field("package") == pkg } }
         return slots.rows(slot).any { row ->
-            !row.flag("official") && !row.flag("masked") && row.field("package") == pkg && row.field("cell").orEmpty() == cell
+            !row.flag("official") && !row.flag("masked") && !row.flag("inferred") &&
+                row.field("package") == pkg && row.field("cell").orEmpty() == cell
         }
     }
 
@@ -59,6 +68,7 @@ internal data class PluginIsland(
         require(pkg.isNotBlank() && pkg.length <= 256 && cell.length <= 512 && cell.none(Char::isISOControl))
         val scoped = slot in setOf(RIGHT_TAB, CORDIS, VIEW, CHAT)
         require(if (scoped) !session.isNullOrBlank() && session.none(Char::isISOControl) else session == null)
+        if (overlay || slot in isolatedPluginPages) require(validPluginName(pkg) && cell.isNotBlank())
         val names = JsonArray(labels.map { it.caption(200) }.filter { it.isNotBlank() }.distinct().take(8).map { JsonPrimitive(it) })
         return buildJsonObject {
             if (session != null) put("session", session)
@@ -74,7 +84,15 @@ internal data class PluginIsland(
                     require(cell.isNotBlank() && names.isNotEmpty())
                     putJsonObject("view") { put("id", cell); put("names", names) }
                 }
-                "plugins.bundle.config", "plugins.detail.section", "plugins.row.config" -> {
+                SIDEBAR_FOOTER -> {
+                    putJsonObject("web") { put("sidebar", true) }
+                    putJsonObject("then") { put("sidebar", true) }
+                }
+                SETTINGS_TAB -> {
+                    putJsonObject("web") { put("settings", "plugins") }
+                    putJsonObject("then") { put("settingsPlugin", cell) }
+                }
+                "plugins.bundle.config", DETAIL_SECTION, "plugins.row.config" -> {
                     require(validPluginName(pkg))
                     putJsonObject("web") { put("panel", "plugins") }
                     putJsonObject("then") {
@@ -86,7 +104,7 @@ internal data class PluginIsland(
                     }
                 }
                 CORDIS -> require(cell.isNotBlank())
-                CHAT -> Unit
+                CHAT, OVERLAY -> Unit
                 else -> error("Unsupported island")
             }
         }
@@ -113,8 +131,8 @@ internal class IslandAssets(context: Context, val spec: PluginIsland) {
             recipe["slots"]?.let { put("slots", it) }
             put("cell", spec.cell)
             put("package", spec.pkg)
-            put("mode", if (spec.chat) "panel" else "page")
-            put("mask", spec.chat)
+            put("mode", when { spec.chat -> "panel"; spec.overlay -> "overlay"; else -> "page" })
+            put("mask", spec.maskOfficial)
             put("stretch", recipe.getValue("stretch"))
             put("pad", recipe.getValue("pad"))
             put("labels", recipes.getValue("labels"))

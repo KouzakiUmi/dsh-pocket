@@ -55,6 +55,7 @@ internal data class ConversationPlugins(
     val turnNotes: Map<String, String> = emptyMap(),
     val globalPages: List<ConversationWebPage> = emptyList(),
     val embedChat: Boolean = true,
+    val overlays: List<PluginIsland> = emptyList(),
 ) {
     val web get() = sources.isNotEmpty() || pages.isNotEmpty()
     val choices get() = panels.size + if (web) 1 else 0
@@ -186,7 +187,12 @@ internal fun conversationPluginsFrom(
     val views = pages(VIEW)
     val global = pages(MAIN)
     val visible = if (tabs.isEmpty()) views + global else tabs + views
-    return declared.copy(sources = sources, pages = visible, globalPages = global, webSlots = slots)
+    val overlays = occupants(OVERLAY).mapNotNull { row ->
+        val pkg = row.field("package") ?: return@mapNotNull null
+        val cell = row.field("cell")?.takeIf { !row.flag("inferred") && it.isNotBlank() } ?: return@mapNotNull null
+        PluginIsland(OVERLAY, pkg, cell, null)
+    }
+    return declared.copy(sources = sources, pages = visible, globalPages = global, webSlots = slots, overlays = overlays)
 }
 
 internal data class PanelLine(val label: String, val value: String? = null, val unsupported: Boolean = false)
