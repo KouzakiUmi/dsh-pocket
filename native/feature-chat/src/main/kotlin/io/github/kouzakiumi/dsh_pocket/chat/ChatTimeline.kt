@@ -93,6 +93,7 @@ fun ChatTimeline(
     onWorkspaceFile: ((String) -> Unit)? = null,
     turnFootnotes: ChatTurnFootnotes? = null,
     replyMenu: ChatReplyMenu? = null,
+    reader: ChatReaderSource? = null,
 ) {
     var previousKeys by remember(state) { mutableStateOf(emptyList<String>()) }
     var previousSource by remember(state) { mutableStateOf(emptyList<String>()) }
@@ -147,7 +148,8 @@ fun ChatTimeline(
         }
     }
 
-    TimelinePictureScope(state, loadImage, labels.visualStrings) {
+    val openReader = rememberOpenChatReader(reader, items, labels.visualStrings, onQuote)
+    TimelinePictureScope(state, loadImage, labels.visualStrings, openReader) {
         LazyColumn(
             modifier = modifier
                 .fillMaxSize()

@@ -169,6 +169,7 @@ data class ChatScreenCallbacks(
     val onPickMention: (() -> Boolean)? = null,
     val turnFootnotes: ChatTurnFootnotes? = null,
     val replyMenu: ChatReplyMenu? = null,
+    val reader: ChatReaderSource? = null,
 )
 
 /** Stable test tags for Compose UI regressions. */
@@ -426,6 +427,7 @@ fun ChatScreen(
                         loadImage = callbacks.loadImage,
                         replyActions = callbacks.replyActions,
                         replyMenu = if (signedOut) null else callbacks.replyMenu,
+                        reader = if (signedOut) null else callbacks.reader,
                         turnFootnotes = callbacks.turnFootnotes,
                         visualOwner = visualOwner,
                         onVisualDraft = { answer ->

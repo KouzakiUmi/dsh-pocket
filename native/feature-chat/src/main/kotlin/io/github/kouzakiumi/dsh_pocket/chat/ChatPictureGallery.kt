@@ -111,9 +111,10 @@ private fun PictureMenu(
 }
 
 @Composable
-internal fun TimelinePictureScope(owner: ChatTimelineState, loader: Any?, strings: L10n?, content: @Composable () -> Unit) {
+internal fun TimelinePictureScope(owner: ChatTimelineState, loader: Any?, strings: L10n?,
+    reader: (() -> Unit)?, content: @Composable () -> Unit) {
     val open = rememberPictureOpener(owner, loader, strings)
-    CompositionLocalProvider(LocalChatPictures provides open) { ChatTextScale(content) }
+    CompositionLocalProvider(LocalChatPictures provides open, LocalChatReader provides reader) { ChatTextScale(content) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
