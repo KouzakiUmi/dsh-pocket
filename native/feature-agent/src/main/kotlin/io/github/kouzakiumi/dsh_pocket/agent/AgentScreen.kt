@@ -67,6 +67,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerLabels
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerStatus
 import io.github.kouzakiumi.dsh_pocket.chat.ChatJumpToBottom
 import io.github.kouzakiumi.dsh_pocket.chat.ChatMarkdownParser
+import io.github.kouzakiumi.dsh_pocket.chat.ChatReaderSource
 import io.github.kouzakiumi.dsh_pocket.chat.ChatSendModeSheet
 import io.github.kouzakiumi.dsh_pocket.chat.ChatTimeline
 import io.github.kouzakiumi.dsh_pocket.chat.ChatTopBar
@@ -560,6 +561,16 @@ private fun ChatPage(
                 else -> ChatTimeline(
                     log.items, remember(strings) { buildChatTimelineLabels(strings) }, Modifier.fillMaxSize(),
                     state = timeline,
+                    reader = ChatReaderSource(
+                        owner = Triple(chat.draftKey, chat.key, chat.activity.attachment),
+                        running = log.running, agent = true,
+                        waiting = when {
+                            log.permissions.isNotEmpty() -> strings.activityWaitingApproval
+                            log.questions.isNotEmpty() -> strings.activityWaitingAnswer
+                            else -> null
+                        },
+                        current = { actions.ownsComposer(chat) },
+                    ),
                     onQuote = { passage ->
                         if (passage.isNotBlank() && actions.ownsComposer(chat)) {
                             quote = passage

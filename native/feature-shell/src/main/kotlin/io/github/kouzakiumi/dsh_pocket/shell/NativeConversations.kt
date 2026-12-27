@@ -1872,6 +1872,15 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                     })
                 }
             },
+            reader = if (actions == null || !front || callOpen) null else ChatReaderSource(
+                owner = actions, running = frame.running,
+                waiting = when {
+                    requests.any { it.event is ApprovalRequestedEvent } -> strings.activityWaitingApproval
+                    requests.isNotEmpty() -> strings.activityWaitingAnswer
+                    else -> null
+                },
+                current = { stillCurrent() && chat.owns(actions) && actions.pending.value.isEmpty() },
+            ),
             replyMenu = replyMenu,
             replyActions = { reply ->
                 if (reply.text.isNotBlank() && reply.settledReply) IconButton(onClick = {
