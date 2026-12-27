@@ -71,28 +71,27 @@ internal fun VisualPart(part: ReplyPart, s: L10n, draft: ((String, String?) -> U
         is ReplyInput -> LiveInput(part, s)
         is ReplyForm -> LiveForm(part, s, draft, title)
         is ReplyPart.Group -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (part.row) {
+            val comparison = part.row && part.items.all { it is ReplyPart.Rows && it.title != null }
+            if (comparison) ReplyCompare(part, s)
+            else if (part.row) {
                 for (pair in part.items.chunked(2)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         pair.forEach { child -> Box(Modifier.weight(1f)) { VisualPart(child, s, draft, title) } }
                     }
                 }
             } else part.items.forEach { VisualPart(it, s, draft, title) }
+            if (!comparison && part.hidden > 0) Text(s.viewUiHiddenItems(part.hidden.toLong()), style = type.labelSmall)
         }
-        is ReplyPart.Note -> {
-            if (part.tone == null || part.tone == "muted") Text(part.text, color = tone(part.tone))
-            else Surface(shape = MaterialTheme.shapes.medium, color = tone(part.tone).copy(alpha = .12f)) {
-                Text(part.text, Modifier.fillMaxWidth().padding(12.dp), color = MaterialTheme.colorScheme.onSurface)
-            }
-        }
+        is ReplyPart.Note -> ReplyNote(part, s)
         is ReplyPart.Metric -> Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(part.label, style = type.labelLarge)
-                Text(part.value, color = tone(part.tone), style = type.headlineSmall)
+                Text(part.shown(s), color = tone(part.tone), style = type.headlineSmall)
                 part.caption?.let { Text(it, style = type.bodySmall) }
             }
         }
-        is ReplyPart.Rows -> Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium) {
+        is ReplyPart.Rows -> if (part.items.firstOrNull()?.status != null) ReplySteps(part, s)
+        else Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 part.title?.let { title ->
                     Text(listOfNotNull(title, part.badge).joinToString(" · "), style = type.titleSmall)
@@ -104,15 +103,7 @@ internal fun VisualPart(part: ReplyPart, s: L10n, draft: ((String, String?) -> U
                             Text(entry.label, style = type.bodyMedium)
                             entry.detail?.let { Text(it, style = type.bodySmall) }
                         }
-                        val status = when (entry.status) {
-                            "done" -> s.commonCompleted to "good"
-                            "current" -> s.commonInProgress to "info"
-                            "failed" -> s.commonFailed to "bad"
-                            "todo" -> s.viewUiNotStarted to "muted"
-                            else -> entry.value?.let { it to null }
-                        }
-                        if (status != null) Text(status.first, Modifier.weight(1f),
-                            color = tone(status.second), style = type.labelLarge)
+                        entry.value?.let { Text(it, Modifier.weight(1f), style = type.labelLarge) }
                     }
                 }
             }
@@ -181,6 +172,7 @@ private fun ReplyChoices(part: ReplyPart.Options, s: L10n, draft: ((String, Stri
                 if (sendSingle && enabled) Text(s.commonSend, style = MaterialTheme.typography.labelMedium)
             }
         }
+        if (part.truncated) Text(s.viewUiFirstOptions(8), style = MaterialTheme.typography.labelSmall)
         if (!sendSingle && draft != null) {
             part.freeText?.let { hint ->
                 OutlinedTextField(

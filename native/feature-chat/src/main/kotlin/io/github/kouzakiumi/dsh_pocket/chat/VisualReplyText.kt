@@ -41,7 +41,7 @@ private fun VisualReply.summary(s: L10n): String {
                     return
                 }
             }
-            is ReplyPart.Metric -> node.label + "=" + node.value
+            is ReplyPart.Metric -> node.label + "=" + node.shown(s)
             is ReplyPart.Note -> if (node.callout) s.viewUiSummaryCallout(node.text) else s.viewUiSummaryText(node.text)
             is ReplyPart.Rows -> node.items.joinToString("/") { it.label }.let {
                 if (node.items.firstOrNull()?.status != null) s.viewUiSummarySteps(it) else it
