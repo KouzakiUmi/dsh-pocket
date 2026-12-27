@@ -1,5 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import io.github.kouzakiumi.dsh_pocket.phoneui.OperatorReceipt
+import io.github.kouzakiumi.dsh_pocket.phoneui.PhoneOperatorRequestLog
 import kotlinx.serialization.json.*
 
 /** Local diagnostic counters only. A trace never starts a phone task. */
@@ -70,6 +72,7 @@ internal class PhoneTraceTurn(val session: String, val number: Int, val callTool
 class PhoneTraceReport private constructor(
     val entry: PhoneTraceEntry,
     internal val turn: PhoneTraceTurn?,
+    private val operatorRequests: List<OperatorReceipt>,
     private val body: JsonObject,
 ) {
     private fun duration(attempts: List<PhoneTraceAttempt>?): Long? {
@@ -86,12 +89,15 @@ class PhoneTraceReport private constructor(
         for ((key, value) in body) put(key, value)
         put("model_scope", if (attempts == null) "unknown" else "engine_turn")
         put("engine_model_ms", JsonPrimitive(duration(attempts)))
-        putJsonArray("model_requests") { attempts?.forEachIndexed { i, row -> add(row.json(i)) } }
+        putJsonArray("model_requests") {
+            attempts?.forEachIndexed { i, row -> add(row.json(i)) }
+            operatorRequests.forEachIndexed { i, row -> add(row.json(attempts.orEmpty().size + i)) }
+        }
     }
 
     companion object {
         /** Project a closed schema instead of removing a few known private keys from an arbitrary record. */
-        fun from(raw: Map<*, *>): PhoneTraceReport {
+        fun from(raw: Map<*, *>, requests: PhoneOperatorRequestLog? = null): PhoneTraceReport {
             val entry = PhoneTraceEntry.from(raw)
             require(raw.count("schema_version") == 1L && raw["source"] == "runtime_counter")
             val rows = raw.rows("calls", 1000)
@@ -143,7 +149,8 @@ class PhoneTraceReport private constructor(
             val number = (raw["run_id"] as? String)?.let { runId.matchEntire(it)?.groupValues?.get(1)?.toIntOrNull() }
             val turn = if (session != null && number != null && entry.task != null && entry.completed &&
                 !entry.callsTruncated && keys.isNotEmpty() && keys.size == rows.size) PhoneTraceTurn(session, number, keys) else null
-            return PhoneTraceReport(entry, turn, buildJsonObject {
+            val receipts = entry.task?.let { requests?.peek(entry.id.substringBeforeLast('-'), it) }.orEmpty()
+            return PhoneTraceReport(entry, turn, receipts, buildJsonObject {
                 put("schema_version", 1)
                 put("source", "runtime_counter")
                 put("trace_id", entry.id)

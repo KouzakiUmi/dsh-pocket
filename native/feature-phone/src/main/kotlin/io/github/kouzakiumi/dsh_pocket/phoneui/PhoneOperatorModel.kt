@@ -174,7 +174,8 @@ class PhoneOperatorModel internal constructor(
 ) {
     /** Text only. Main model supplies the goal, this client can only nominate a
      * single existing plan step. All decisions still go through PhonePlanParser. */
-    suspend fun suggest(instructions: String, context: String, current: () -> Boolean): String {
+    suspend fun suggest(instructions: String, context: String, current: () -> Boolean,
+                        receipt: PhoneOperatorRequest? = null): String {
         require(context.length in 1..128_000)
         val protocol = target.protocol
         val body = buildJsonObject {
@@ -201,21 +202,39 @@ class PhoneOperatorModel internal constructor(
         check(request.url.isHttps && request.url.toString() == target.endpoint && current())
         return suspendCancellableCoroutine { waiter ->
             val call = operatorHttp.newCall(request)
-            waiter.invokeOnCancellation { call.cancel() }
-            call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) = waiter.resumeWithException(e)
+            waiter.invokeOnCancellation {
+                receipt?.finish(success = false, cancelled = true)
+                call.cancel()
+            }
+            if (!waiter.isActive) return@suspendCancellableCoroutine
+            receipt?.begin()
+            val callback = object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    receipt?.finish(success = false)
+                    waiter.resumeWithException(e)
+                }
                 override fun onResponse(call: Call, response: Response) {
-                    waiter.resumeWith(runCatching {
+                    val answer = runCatching {
                         response.use {
                             check(it.code == 200)
                             val source = checkNotNull(it.body).source()
                             check(!source.request(1024L * 1024L + 1))
                             val raw = source.readByteArray().decodeToString(throwOnInvalidSequence = true)
-                            operatorAnswer(protocol, Json.parseToJsonElement(raw).jsonObject)
+                            val decoded = Json.parseToJsonElement(raw).jsonObject
+                            receipt?.capture(protocol, decoded)
+                            operatorAnswer(protocol, decoded)
                         }
-                    })
+                    }
+                    receipt?.finish(answer.isSuccess)
+                    waiter.resumeWith(answer)
                 }
-            })
+            }
+            try {
+                call.enqueue(callback)
+            } catch (error: Exception) {
+                receipt?.finish(success = false)
+                throw error
+            }
         }
     }
 }

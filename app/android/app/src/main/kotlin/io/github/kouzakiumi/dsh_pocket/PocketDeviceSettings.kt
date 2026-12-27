@@ -113,7 +113,9 @@ internal class PocketDeviceSettings(private val app: Context) : DeviceSettingsHo
 
     override suspend fun phoneTraces() = traceRead { rows -> rows.map { PhoneTraceEntry.from(it) } }
     override suspend fun phoneTrace(id: String) = traceRead { rows ->
-        rows.singleOrNull { it["trace_id"] == id }?.let { PhoneTraceReport.from(it) }
+        rows.singleOrNull { it["trace_id"] == id }?.let {
+            PhoneTraceReport.from(it, PhoneControl.peek()?.operatorRequests)
+        }
     }
 
     /** The AI receives only app-owned facts, never log text, user messages or manual IME captures. */

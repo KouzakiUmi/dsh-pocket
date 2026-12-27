@@ -112,14 +112,15 @@ internal class PocketPhoneOperator(
         val seen = mutableSetOf<String>()
         val actions = mutableListOf<String>()
         var text = initial["text"] as String
-        repeat(8) {
+        repeat(8) { stepIndex ->
             check(live())
             val frame = publicFrame(text, background) ?: return
             if (!seen.add(frame.identity)) return
             val context = Json.write(mapOf("goal" to goal, "hint" to hint, "previous" to actions, "screen" to text))
             // An approval can outlive a key or provider change between steps.
             if (actions.isNotEmpty()) check(catalog.validate(model.choice) && live())
-            val answer = model.suggest(instructions, context, ::live)
+            val counter = controller.operatorRequests.request(args["traceProcessId"] as? String, task, id, stepIndex + 1)
+            val answer = model.suggest(instructions, context, ::live, counter)
             check(live())
             val step = Json.parseStrict(answer) as? Map<*, *> ?: return
             val action = step["do"] as? String ?: return

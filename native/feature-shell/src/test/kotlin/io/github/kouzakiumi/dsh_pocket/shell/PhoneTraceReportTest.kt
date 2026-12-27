@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import io.github.kouzakiumi.dsh_pocket.phoneui.PhoneOperatorRequestLog
 import kotlin.time.Duration
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
@@ -39,6 +40,16 @@ class PhoneTraceReportTest {
         assertNull(PhoneTraceReport.from(active).turn)
         assertTrue(runCatching { PhoneTraceReport.from(trace + ("end_ms" to 210)) }.isFailure)
         assertTrue(runCatching { PhoneTraceEntry.from(trace + ("trace_id" to "../$uuid-7")) }.isFailure)
+    }
+
+    @Test fun staleProcessAndStoredUntrustedModelRequestsCannotCreateAnOperatorReceipt() {
+        val ledger = PhoneOperatorRequestLog("162177be-5b91-417d-bacd-49de3638f217") { 0L }
+        assertNull(ledger.request(uuid, 7, uuid, 1))
+        val forged = trace + ("model_requests" to listOf(mapOf("request_id" to "private")))
+        val export = PhoneTraceReport.from(forged, ledger).export()
+        assertTrue(export.getValue("model_requests").jsonArray.isEmpty())
+        assertEquals(JsonPrimitive("unknown"), export["model_scope"])
+        assertTrue(export.getValue("metrics").jsonObject.values.all { it == JsonNull })
     }
 
     private class History : DshCarrier {
