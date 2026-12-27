@@ -5,9 +5,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import io.github.kouzakiumi.dsh_pocket.chat.ChatPictureSource
 import io.github.kouzakiumi.dsh_pocket.chat.ChatWorkspacePictures
+import io.github.kouzakiumi.dsh_pocket.chat.readImagePath
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.WorkspaceFileClient
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Semaphore
@@ -32,7 +35,7 @@ internal fun workspaceReplyImagePath(raw: String, cwd: String?): String? {
 @Composable
 fun rememberWorkspaceReplyImages(
     carrier: DshCarrier, session: String, host: String?, cwd: String?, registration: Any?,
-    current: (AssistantChatItem) -> Boolean,
+    current: (ChatItem) -> Boolean,
 ): ChatWorkspacePictures? {
     if (registration == null || session.isBlank()) return null
     val root = LocalContext.current.applicationContext.filesDir
@@ -45,19 +48,18 @@ fun rememberWorkspaceReplyImages(
 
 internal fun workspaceReplyImages(
     client: WorkspaceFileClient, session: String, host: String, cwd: String?, snapshots: SessionImageSnapshots,
-    current: (AssistantChatItem) -> Boolean,
+    current: (ChatItem) -> Boolean,
 ): ChatWorkspacePictures {
     val slots = Semaphore(2)
-    return ChatWorkspacePictures { reply, url ->
-        if (reply.streaming || reply.screenLine || reply.seq == null || !client.canDownload) return@ChatWorkspacePictures null
-        val path = workspaceReplyImagePath(url, cwd) ?: return@ChatWorkspacePictures null
+    fun picture(reply: ChatItem, url: String, turn: Int?): ChatPictureSource? {
+        if (!client.canDownload) return null
+        val path = workspaceReplyImagePath(url, cwd) ?: return null
         val file = SessionArtifact(path)
-        val turn = reply.turn?.takeIf { it > 0 }
         fun live() = current(reply) && client.canDownload
         fun checkCurrent() {
             if (!live()) throw CancellationException("Retired image source")
         }
-        ChatPictureSource(file.name) {
+        return ChatPictureSource(file.name) {
             slots.withPermit {
                 checkCurrent()
                 val sink = ByteArrayOutputStream()
@@ -71,5 +73,13 @@ internal fun workspaceReplyImages(
                 sink.toByteArray()
             }
         }
+    }
+    return object : ChatWorkspacePictures {
+        override fun resolve(reply: AssistantChatItem, url: String): ChatPictureSource? {
+            if (reply.streaming || reply.screenLine || reply.seq == null) return null
+            return picture(reply, url, reply.turn?.takeIf { it > 0 })
+        }
+        override fun toolImage(item: ToolChatItem, turn: Int?): ChatPictureSource? =
+            item.readImagePath()?.let { picture(item, it, turn?.takeIf { n -> n > 0 }) }
     }
 }

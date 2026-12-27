@@ -87,7 +87,7 @@ internal fun toolGroupLabel(tools: List<ToolChatItem>, s: L10n): ToolGroupLabel 
 @Composable
 internal fun TimelineDisclosureRow(
     row: TimelineDisclosure, key: String, expanded: Boolean, labels: ChatTimelineLabels,
-    footer: ChatTurnFootnote?, toggle: () -> Unit,
+    footer: ChatTurnFootnote?, trailing: @Composable () -> Unit = {}, toggle: () -> Unit,
 ) {
     val s = labels.visualStrings
     val feedback = LocalDshFeedback.current
@@ -118,6 +118,7 @@ internal fun TimelineDisclosureRow(
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (summary.failures > 0) Text(summary.failures.toString(), color = DshThemeTokens.colors.danger,
                 style = MaterialTheme.typography.labelMedium)
+            if (!expanded) trailing()
             Icon(DshIcons.ChevronRight, null, Modifier.size(16.dp).rotate(if (expanded) -90f else 90f), tint = muted)
         }
         if (footer != null && s != null) TurnLabel(footer, s)

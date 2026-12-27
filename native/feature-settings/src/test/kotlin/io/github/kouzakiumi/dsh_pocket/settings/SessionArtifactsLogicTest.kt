@@ -9,6 +9,8 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxOptions
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
 import io.github.kouzakiumi.dsh_pocket.core.protocol.WorkspaceFileClient
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
 import kotlin.time.Duration
 import kotlinx.serialization.json.*
 import java.io.ByteArrayOutputStream
@@ -66,18 +68,31 @@ class SessionArtifactsLogicTest {
             }
         }
         val reply = AssistantChatItem("a", "text", "", seq = 2, turn = 1)
+        fun read(path: String, status: ToolStatus = ToolStatus.SUCCEEDED) =
+            ToolChatItem("read", "read_image", "{}", status, seq = 1, meta = mapOf("path" to path))
+        val tool = read("/work/photo.png")
         val pictures = workspaceReplyImages(WorkspaceFileClient(host, "room"), "room", "host", "/work",
-            SessionImageSnapshots(temporary.newFolder("images"))) { it === reply }
+            SessionImageSnapshots(temporary.newFolder("images"))) { it === reply || it === tool }
+        assertNull(pictures.toolImage(read("/other/photo.png"), 1))
+        assertNull(pictures.toolImage(read("/work/../other/photo.png"), 1))
+        assertNull(pictures.toolImage(read("/work/report.txt"), 1))
+        assertNull(pictures.toolImage(read("photo.png", ToolStatus.DENIED), 1))
+        val toolImage = checkNotNull(pictures.toolImage(tool, 1))
         assertNull(pictures.resolve(AssistantChatItem("draft", "", "", streaming = true), "photo.png"))
         val picture = checkNotNull(pictures.resolve(reply, "/work/photo.png"))
         assertTrue(calls.isEmpty())
         assertArrayEquals(byteArrayOf(0, 1, -1), picture.load())
+        assertArrayEquals(byteArrayOf(0, 1, -1), toolImage.load())
+        val staleTool = checkNotNull(pictures.toolImage(read("/work/photo.png"), 1))
+        assertTrue(runCatching { staleTool.load() }.exceptionOrNull() is CancellationException)
         assertArrayEquals(byteArrayOf(0, 1, -1), picture.load())
         assertEquals(3, calls.size)
         val other = checkNotNull(pictures.resolve(AssistantChatItem("a", "", "", seq = 2, turn = 1), "photo.png"))
         assertTrue(runCatching { other.load() }.exceptionOrNull() is CancellationException)
         allowed = false
         assertNull(pictures.resolve(reply, "photo.png"))
+        assertNull(pictures.toolImage(tool, 1))
+        assertTrue(runCatching { toolImage.load() }.exceptionOrNull() is CancellationException)
         assertTrue(runCatching { picture.load() }.exceptionOrNull() is CancellationException)
         assertEquals(3, calls.size)
     }

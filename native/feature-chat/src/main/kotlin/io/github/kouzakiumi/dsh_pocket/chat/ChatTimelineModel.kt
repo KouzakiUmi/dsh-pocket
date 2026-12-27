@@ -169,6 +169,15 @@ private fun Any?.field(key: String): Any? = when (this) {
     else -> null
 }
 
+/** Never let a caller substitute a different file for a path-only read_image result. */
+fun ToolChatItem.readImagePath(): String? {
+    if (name != "read_image" || status != ToolStatus.SUCCEEDED || seq == null ||
+        resultParts.any { it is io.github.kouzakiumi.dsh_pocket.nativeclient.ImagePart } ||
+        meta.field(MEDIA_KEY) != null) return null
+    return (meta.field("path") as? String ?: arguments.takeIf { it.length <= 8192 }
+        ?.toJsonObjectOrNull()?.opt("path") as? String)?.takeIf { it.isNotBlank() && it.length <= 4096 }
+}
+
 data class ChatMediaRequest(
     val model: String? = null, val label: String? = null, val provider: String? = null,
     val ratio: String? = null, val amount: Int? = null, val detail: String? = null,
