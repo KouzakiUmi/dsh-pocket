@@ -214,10 +214,14 @@ internal class VoiceCaptionStore(
     @Synchronized
     fun remove(): Job {
         deleting?.takeIf { it.isActive }?.let { return it }
+        val transfer = writer
         cancel()
         val owner = reader
         owner?.cancel()
         return scope.launch {
+            // A cancelled writer releases the file lock before its Job has completed.
+            // Finish both owners before deleting the model or reporting removal.
+            transfer?.join()
             owner?.join()
             writing.withLock {
                 state.value = CaptionStatus(CaptionPhase.Removing, amount())

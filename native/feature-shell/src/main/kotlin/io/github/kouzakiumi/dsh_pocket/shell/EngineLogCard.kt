@@ -61,7 +61,7 @@ internal fun EngineLogCard(logs: Flow<List<String>>, s: L10n) {
             }
         }.isSuccess
         if (!ok || !share) Toast.makeText(context,
-            if (ok) s.phoneLogCopiedLines(all.size) else s.commonFailedTryAgain, Toast.LENGTH_SHORT).show()
+            if (ok) s.phoneLogCopiedLines(all.size.toLong()) else s.commonFailedTryAgain, Toast.LENGTH_SHORT).show()
     }
     Surface(Modifier.fillMaxWidth().height(height).testTag("engine-log-card"),
         color = Color(0xff14171e), contentColor = foreground, shape = MaterialTheme.shapes.large) {
@@ -84,7 +84,7 @@ internal fun EngineLogCard(logs: Flow<List<String>>, s: L10n) {
                 } else {
                     Text(s.phoneEngineLogs, style = MaterialTheme.typography.titleSmall,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    Text(s.phoneLogLineCount(all.size), style = MaterialTheme.typography.labelSmall, color = faint)
+                    Text(s.phoneLogLineCount(all.size.toLong()), style = MaterialTheme.typography.labelSmall, color = faint)
                     IconButton({ query = "" }, Modifier.testTag("engine-log-search")) {
                         ChatGlyph(0xe03a, s.remoteForumSearch, 18, foreground)
                     }
