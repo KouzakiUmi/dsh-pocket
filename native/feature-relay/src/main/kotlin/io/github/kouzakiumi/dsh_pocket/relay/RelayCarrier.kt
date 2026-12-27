@@ -44,6 +44,7 @@ internal class RelayCarrier(
     private val transfers = RelayTransfers(rpc, negotiated)
     private val closed = AtomicBoolean()
     internal val backup = backupPeer?.let { WorkspaceBackupTransfer(rpc, negotiated, it, ::current) }
+    internal val web = RelayWebService(rpc, negotiated, ::current)
     private val streams = mutableMapOf<String, Stream>()
     private val links = mutableSetOf<Link>()
     private val buffered = AtomicInteger()
