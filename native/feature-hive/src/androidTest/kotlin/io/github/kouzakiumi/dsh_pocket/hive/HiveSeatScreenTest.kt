@@ -11,6 +11,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.sessionModelDormant
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.roomAbout
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentControlModeCodexPhone
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentFeedLink
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPush
 import kotlin.time.Duration
@@ -364,7 +365,7 @@ class HiveSeatScreenTest {
         show()
         node("hive-members-key").performClick()
         click("hive-side-mode-s")
-        node("hive-mode-auto").assertIsSelected()
+        node("hive-mode-auto").assertIsSelected().assertTextContains(strings.agentControlModeCodexPhone)
         node("hive-member-refresh").assertDoesNotExist()
         click("hive-mode-auto")
         rule.runOnIdle { assertTrue(host.calls.isEmpty()) }

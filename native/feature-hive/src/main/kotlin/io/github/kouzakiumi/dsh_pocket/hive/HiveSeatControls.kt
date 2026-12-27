@@ -75,6 +75,7 @@ internal fun HiveModeButton(
     enabled: Boolean,
     tag: String,
     advertised: List<AgentOption> = emptyList(),
+    synthetic: Boolean = false,
     onPick: (mode: String, riskAccepted: Boolean) -> Unit,
 ) {
     var showModes by remember(tag, current, enabled) { mutableStateOf(false) }
@@ -95,7 +96,7 @@ internal fun HiveModeButton(
     }
     if (showModes) HiveSeatModeSheet(
         name, agent, current, localDsh, strings, enabled, advertised,
-        onDismiss = { showModes = false },
+        onDismiss = { showModes = false }, synthetic = synthetic,
     ) { mode, risk ->
         showModes = false
         onPick(mode, risk)
@@ -130,18 +131,23 @@ private fun HiveSeatModeSheet(
                 val option = advertised.firstOrNull { it.id == mode }
                 val localized = strings.hiveModeName(mode)
                 val label = if (localized != mode) localized else option?.label ?: mode
+                val description = option?.description?.trim()?.takeIf { it.isNotEmpty() }
                 val hint = when {
+                    agent == "codex" && mode == "auto" -> strings.agentControlModeCodexPhone
+                    description != null -> description
+                    agent == "codex" && mode == "plan" -> strings.agentControlModeCodexPlan
+                    agent == "codex" && mode == "custom" -> strings.agentControlModeCustom
+                    mode == "dontAsk" -> strings.agentControlModeDontAsk
                     mode == "danger-full-access" || mode == "full-access" -> strings.agentControlModeFullAccess
                     skipsHiveApproval(mode) -> strings.agentControlModeBypass
                     agent == "acp:agy" && mode == "default" -> strings.agentControlModeAgyDefault
                     agent == "acp:agy" && mode == "auto" -> strings.agentControlModeAgyAuto
-                    agent == "codex" && mode == "auto" -> strings.agentControlModeWorkspace
                     mode == "default" -> strings.agentControlModeDefault
                     mode == "auto" -> strings.agentControlModeAuto
                     mode == "acceptEdits" || mode == "accept-edits" -> strings.agentControlModeAcceptEdits
                     mode == "plan" -> strings.agentControlModePlan
                     mode == "read-only" -> strings.agentControlModeReadOnly
-                    else -> option?.description
+                    else -> null
                 }
                 HiveChoice(label, hint, mode == effective, enabled && !writing, "hive-mode-$mode") {
                     when {
@@ -297,7 +303,7 @@ internal fun HiveSeatSheet(
             if (panel == HiveSeatPanel.Member) item {
                 val cwd = session?.cwd?.takeIf { it.isNotBlank() } ?: room.cwd?.takeIf { target.node == host.id }
                 if (!cwd.isNullOrBlank()) Text("${strings.roomSideFolder} · $cwd", style = MaterialTheme.typography.bodySmall)
-                room.held(seat.id)?.let { Text(it.title, style = MaterialTheme.typography.bodyMedium) }
+                room.held(seat.id)?.let { Text(room.taskLabel(it, strings), style = MaterialTheme.typography.bodyMedium) }
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (onOpenChat != null && session != null) {
                         TextButton(onOpenChat, Modifier.testTag("hive-member-chat"), enabled = !writing) {
@@ -314,6 +320,7 @@ internal fun HiveSeatSheet(
                 HiveModeButton(
                     seat.displayName, seat.agent, currentMode, member.localDsh, strings,
                     enabled = !busy && canAddress, tag = "hive-member-mode", advertised = caps?.modes.orEmpty(),
+                    synthetic = session?.syntheticBypass == true || caps?.syntheticBypass == true,
                 ) { mode, confirmed ->
                     perform(true) {
                         member.setMode(mode, confirmed, live)
