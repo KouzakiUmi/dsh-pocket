@@ -53,6 +53,17 @@
 
 前两次模拟器验证发现 Compose 内联返回导致 D8 报错和全屏换行失败。前者由 `c2108d7b1` 修正。运行 52027973384 的 verify、android-tests 与 smoke 通过，完整 Compose 矩阵仍有一条全屏输入断言失败。52031461089 的无签名 APK 检查及设置、平台组通过，聊天组和冒烟组发现硬件键盘、文件换行偏好、重复拉取目录与工作区弹层状态问题，已安排复测。52033900005 的聊天组仅全屏第一次回车失败，冒烟、平台、设置、无签名 APK 通过。`ff456e37d` 补充等待编辑器实际窗口与输入法关联，保留按键、光标、两次换行与退出后发送断言。起始页同时恢复问候、28 条提示、主题与建议偏好。`3aac5df2c` → `041652d93` 将文件夹选择接入新对话，`1a097f539` → `e2d8cd4ea` 接插件详情页。52036654744（`031a720da`）的 verify、android-tests、冒烟、设置、平台、无签名 APK 已通过。聊天测试有三条失败，涉及输入法前的按键分发及模型栏收起时机。改为在焦点所属 AndroidComposeView 上走真实的 pre-IME 和转发路径，验证按下事件已被消费，保留换行、发送及光标断言。新增会话截图前通过 follow 流发送完整一轮消息。后续构建在 `ci/pocket-flutter25` 进行，分支结果只代表对应提交。正式发布必须单独核对版本、签名、升级和功能差异。
 
+### 续迁验收补记
+
+| 范围 | 来源及本地 main | 核查与回归 |
+|---|---|---|
+| 思考翻译和终端 | `f44fd8955`、`45846f270` → `0282cd2e8` | ReasoningTranslationTest、TerminalControllerTest、TerminalInteractionTest。按已完成片段缓存译文，终端恢复缩放。 |
+| Agent、Bot 与子代理 | `befa15eba` → `ce7ee95b7`、`fc7546176` 和 `638e2a2e0` → `c90562185`、`b24776574` → `c63167c90`、`5722e8ed5` → `19c5a706e`、`8202a7262` → `59621062c` | AgentControllerTest、BotCardsTest、ChildPromptScreenTest。MCP、CLI、不同登录方式、草稿恢复与断线后授权隔离。 |
+| 图片、表格和代码 | `227d00588` → `c10a100ab`、`bdbaf4f7a` → `bcc52fed7`、`c0b7b42fc` → `6dbea5fa7`、`892feda1c` → `406ffc1e8` | ChatMarkdownTest、PluginControlsComposeTest、PluginBridgeTest。预览、导出、复制、差异和 Mermaid 图。 |
+| 引导、语音和主机 | `d083fbfeb`、`a698e0770`、`ad50fd737` → `b1a1dfc75`、`453a216a8` → `66f04f474` | ShellShortcutPolicyTest、NativeChatDeviceTest、VoiceEngineModelTest、SetupPagesTest、NativeOnboardingTest。实际计时提醒、语音下载与本机授权仍需设备复核。 |
+
+`52044330305`（`f44fd8955`）的 verify、android-tests、platform、smoke 和未签名包通过。settings 的切换主机关闭预览见 `e2ef1d320`，chat 的子代理断线见 `59621062c`，由集成负责人跟进设备复验。`003b9bc2e` 增加独立模拟器的实际启动器测试，含全新安装、重开及合成 Flutter 偏好，不替代 ARM64 覆盖升级。手机只做轻量检查，重型验证交给 CI。
+
 ## 2.3.26 早期接线记录（截至 1694e7153）
 
 以下记录以 2.3.25 的 Flutter 行为为准。后面的静态清单固定在 `f5ff6210f`，其中标为缺失的入口有一部分已在下表接通。主线负责人继续跟进未验收项。仍需在同一主机、同一会话数据和相同屏幕条件下分别操作两个版本。没有给页面数或编译成功折算完成度。
