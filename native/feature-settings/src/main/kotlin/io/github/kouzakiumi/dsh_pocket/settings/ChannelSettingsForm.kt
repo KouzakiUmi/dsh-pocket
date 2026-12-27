@@ -28,6 +28,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import java.net.URI
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -54,22 +55,13 @@ private fun parseChannelModels(raw: String): List<String> =
 internal fun ChannelSettingsForm(
     old: ChannelSummary?,
     others: List<ChannelSummary>,
+    targets: Map<String, ChannelTarget>,
     routes: ModelRoutes,
     strings: L10n,
     busy: Boolean,
     error: String?,
     onDismiss: () -> Unit,
-    onSave: (
-        name: String,
-        endpoints: Map<String, String>,
-        models: List<String>,
-        key: String,
-        note: String,
-        transport: String,
-        authHeader: String,
-        mapping: ChannelMapping,
-        options: ChannelOptions,
-    ) -> Unit,
+    onSave: (ChannelSubmission) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val initial = channelPresets.first()
@@ -83,6 +75,11 @@ internal fun ChannelSettingsForm(
     } == true || old?.hasPrivateOptions == true) }
     var listed by remember { mutableStateOf<List<String>?>(null) }
     var picking by remember { mutableStateOf(false) }
+    var importing by remember { mutableStateOf(false) }
+    var credential by remember { mutableStateOf<String?>(null) }
+    var staged by remember { mutableStateOf(emptySet<String>()) }
+    var linkDsh by remember { mutableStateOf(old?.linkedToDsh == true) }
+    var approval by remember { mutableStateOf<ChannelSubmission?>(null) }
     var revision by remember { mutableStateOf(0) }
     var secret by remember { mutableStateOf("") }
     var note by remember { mutableStateOf(old?.note.orEmpty()) }
@@ -111,11 +108,38 @@ internal fun ChannelSettingsForm(
     val needsKey = old == null || !old.hasKey || endpoints != old.endpoints
     val parsedModels = parseChannelModels(models)
     val preset = channelPreset(endpoints)
+    val resolvedName = name.trim().ifEmpty {
+        preset?.name ?: endpoints.values.firstNotNullOfOrNull { runCatching { URI(it).host }.getOrNull() }.orEmpty()
+    }
+    val compatible = targets.filterValues { it.accepts(endpoints, transport, parsedModels, mapping) }
+    val selected = compatible.filter { (id, target) -> target.installed && id in staged }
+    val canLink = routes.canLink && credential == null && channelFitsDsh(endpoints, parsedModels)
+    val activeLink = canLink && linkDsh
+    val dropping = routes.canLink && old?.linkedToDsh == true && !linkDsh
+    val updating = activeLink && (old?.linkedToDsh != true || secret.isNotBlank() ||
+        old.endpoints != endpoints || old.models != parsedModels || old.name != resolvedName)
+    val requiresDshKey = updating && secret.isBlank()
+    fun applyPreset(choice: ChannelPreset?) {
+        if (name.isBlank() || name.trim() == preset?.name) name = choice?.name.orEmpty()
+        endpoints = choice?.endpoints.orEmpty()
+        models = choice?.models.orEmpty().joinToString("\n")
+        mapping = mapping.copy(reasoning = emptyList())
+        sourceChanged()
+    }
+    fun submit(draft: ChannelSubmission) {
+        if (!busy) {
+            approval = null
+            secret = ""
+            sourceChanged()
+            onSave(draft)
+        }
+    }
     val canSave = !busy && !fetchingModels && !probing &&
-        name.isNotBlank() &&
+        resolvedName.isNotBlank() &&
         (parsedModels.isNotEmpty() || preset != null) &&
         endpoints.isNotEmpty() &&
-        (!needsKey || secret.isNotBlank())
+        !requiresDshKey && (old?.linkedToDsh != true || !routes.canLink || activeLink || dropping) &&
+        (credential != null && selected.isNotEmpty() || !needsKey || secret.isNotBlank())
 
     AlertDialog(
         onDismissRequest = {
@@ -130,6 +154,20 @@ internal fun ChannelSettingsForm(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (old == null && routes.canImport) {
+                    TextButton(
+                        enabled = !busy && !fetchingModels && !probing,
+                        modifier = Modifier.testTag("channel-import"),
+                        onClick = { importing = true },
+                    ) { Text(strings.dshCredentialImport) }
+                    credential?.let { ref ->
+                        Text(ref)
+                        TextButton(
+                            enabled = !busy, modifier = Modifier.testTag("channel-import-clear"),
+                            onClick = { credential = null; staged = emptySet(); sourceChanged() },
+                        ) { Text(strings.commonClear) }
+                    }
+                }
                 Text(strings.channelPreset, style = MaterialTheme.typography.labelLarge)
                 Text(strings.channelPresetHint, style = MaterialTheme.typography.bodySmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -139,13 +177,7 @@ internal fun ChannelSettingsForm(
                             enabled = !busy && old?.hasPrivateOptions != true,
                             label = { Text(choice?.name ?: strings.agentApiKeyCustom) },
                             modifier = Modifier.testTag("channel-preset-${choice?.id ?: "custom"}"),
-                            onClick = {
-                                if (name.isBlank() || name.trim() == preset?.name) name = choice?.name.orEmpty()
-                                endpoints = choice?.endpoints.orEmpty()
-                                models = choice?.models.orEmpty().joinToString("\n")
-                                mapping = mapping.copy(reasoning = emptyList())
-                                sourceChanged()
-                            },
+                            onClick = { applyPreset(choice) },
                         )
                     }
                 }
@@ -237,7 +269,7 @@ internal fun ChannelSettingsForm(
                     }
                     TextButton(
                         modifier = Modifier.testTag("channel-fetch"),
-                        enabled = !busy && !fetchingModels && !probing,
+                        enabled = !busy && !fetchingModels && !probing && credential == null,
                         onClick = {
                             if (endpoints.isEmpty() || (needsKey && secret.isBlank())) {
                                 modelsError = strings.channelNeedsAddressAndKey
@@ -283,7 +315,7 @@ internal fun ChannelSettingsForm(
                 }
                 modelsError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 TextButton(
-                    enabled = !busy && !fetchingModels && !probing,
+                    enabled = !busy && !fetchingModels && !probing && credential == null,
                     modifier = Modifier.testTag("channel-probe"),
                     onClick = {
                         if (probing || fetchingModels || busy) return@TextButton
@@ -318,7 +350,7 @@ internal fun ChannelSettingsForm(
                     modifier = Modifier.testTag("channel-probe-result"),
                     style = MaterialTheme.typography.bodySmall,
                 )
-                OutlinedTextField(
+                if (credential == null) OutlinedTextField(
                     value = secret,
                     onValueChange = {
                         secret = it
@@ -419,6 +451,19 @@ internal fun ChannelSettingsForm(
                         options = options.copy(environment = it)
                     }
                 }
+                if (old == null) {
+                    ChannelUsersEditor(strings, compatible, endpoints, transport == "gateway", staged, !busy) { staged = it }
+                    if (credential != null && selected.isEmpty()) {
+                        Text(strings.dshCredentialChooseAgents, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                if (canLink || (old?.linkedToDsh == true && routes.canLink)) {
+                    FilterChip(selected = linkDsh, enabled = !busy && (linkDsh || canLink),
+                        modifier = Modifier.testTag("channel-user-dsh"), label = { Text("DSH") },
+                        onClick = { linkDsh = !linkDsh })
+                    Text(if (requiresDshKey) strings.modelChannelDshNeedsKey else strings.modelChannelDshNote,
+                        style = MaterialTheme.typography.bodySmall)
+                }
                 if (busy || fetchingModels) LinearProgressIndicator(Modifier.fillMaxWidth())
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
@@ -438,16 +483,56 @@ internal fun ChannelSettingsForm(
             TextButton(
                 enabled = canSave,
                 onClick = {
-                    val key = secret
-                    secret = ""
-                    sourceChanged()
-                    onSave(name, endpoints, parsedModels, key, note.trim(), transport, authHeader, mapping, options)
+                    val action = when {
+                        dropping -> false
+                        updating -> true
+                        else -> null
+                    }
+                    val draft = ChannelSubmission(resolvedName, endpoints, parsedModels, secret.trim(), note.trim(), transport,
+                        authHeader, mapping, options, ChannelUsers(selected, credential, action))
+                    if (credential != null || dropping) approval = draft else submit(draft)
                 },
             ) {
                 Text(strings.commonSave)
             }
         },
     )
+    if (importing) {
+        ChannelCredentialPicker(routes, strings, cancel = { importing = false }) { ref, service ->
+            importing = false
+            credential = ref
+            secret = ""
+            linkDsh = false
+            staged = emptySet()
+            applyPreset(service)
+        }
+    }
+    approval?.let { draft ->
+        fun close() { if (approval === draft) approval = null }
+        fun confirm() {
+            if (approval === draft && canSave && draft.endpoints == endpoints && draft.name == resolvedName &&
+                draft.users.selected == selected && draft.users.credential == credential) submit(draft) else close()
+        }
+        if (draft.users.credential != null) {
+            ChannelCredentialConfirmation(strings, draft, ::close, ::confirm)
+        } else {
+            AlertDialog(
+                onDismissRequest = ::close,
+                title = { Text(strings.engineProviderDelete + " · " + old?.name.orEmpty()) },
+                text = { Text(strings.engineProviderDeleteBody) },
+                confirmButton = {
+                    TextButton(modifier = Modifier.testTag("channel-unlink-confirm"), onClick = ::confirm) {
+                        Text(strings.commonDelete)
+                    }
+                },
+                dismissButton = {
+                    TextButton(modifier = Modifier.testTag("channel-unlink-cancel"), onClick = ::close) {
+                        Text(strings.commonCancel)
+                    }
+                },
+            )
+        }
+    }
     if (picking) {
         ChannelModelPicker(
             strings, (parsedModels + listed.orEmpty()).distinct(), parsedModels,

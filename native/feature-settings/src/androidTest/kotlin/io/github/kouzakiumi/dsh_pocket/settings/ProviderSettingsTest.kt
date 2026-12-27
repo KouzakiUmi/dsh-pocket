@@ -174,6 +174,30 @@ class ProviderSettingsTest {
         assertTrue(host.requests("credentials/unset").isEmpty())
     }
 
+    @Test fun channelBindingUsesTheSameProviderChecksAndWillNotRemoveAnUnrelatedRoute(): Unit =
+        kotlinx.coroutines.runBlocking {
+            val host = Host()
+            var owns = true
+            var changed = 0
+            val providers = ChannelProviders(host, null, false, { owns }, { changed++ })
+            val row = ChannelSummary("id", "Team", mapOf("openai" to "https://example.test/v1"),
+                listOf("m1[1m]"), emptySet(), emptySet(), true)
+            val route = providers.change(null, row, "fixture-key") { check(owns) }
+            assertEquals("custom-team", route)
+            assertEquals("CUSTOM_TEAM_API_KEY", host.requests("credentials/set").single().getValue("ref").jsonPrimitive.content)
+            assertFalse(host.requests("settings/mutate").single().toString().contains("fixture-key"))
+            assertEquals("m1", host.profile!!.getValue("models").jsonArray.single().jsonObject.getValue("id").jsonPrimitive.content)
+            val linked = row.copy(linkedToDsh = true, dshRoute = route)
+            val forged = linked.copy(endpoints = mapOf("openai" to "https://unrelated.example/v1"))
+            assertTrue(runCatching { providers.change(forged, forged, null) {} }.isFailure)
+            assertTrue(runCatching { providers.change(linked, linked, null) { owns = false } }.isFailure)
+            assertEquals(1, host.requests("settings/mutate").size)
+            owns = true
+            assertNull(providers.change(linked, linked, null) { check(owns) })
+            assertNull(host.profile)
+            assertEquals(2, changed)
+        }
+
     @Test fun createFromDiscoveredModelsReadBackThenCancelAndConfirmRemoval() {
         val host = Host()
         show(host)

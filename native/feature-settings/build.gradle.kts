@@ -36,6 +36,8 @@ dependencies {
     api(project(":core-design"))
     api(project(":core-platform"))
     api(project(":core-protocol"))
+    // The existing Android ticket issuer is the root library when native/ is built independently.
+    implementation(project(if (rootProject.name == "dsh-pocket-native") ":" else ":native"))
     implementation(project(":feature-chat"))
     implementation(libs.activity)
     implementation(libs.okhttp)
