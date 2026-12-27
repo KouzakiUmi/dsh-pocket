@@ -32,6 +32,7 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NoticeChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
+import io.github.kouzakiumi.dsh_pocket.nativeclient.TextPart
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionTraceEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionTraceEvent.Kind
@@ -44,6 +45,20 @@ import org.junit.Test
 class ChatTimelineTest {
     @get:Rule
     val rule = createComposeRule()
+
+    @Test fun aSavedQuestionAnswerShowsMaskedContentWithoutOpeningRawDetails() {
+        val secret = "sk-" + "12345678".repeat(4)
+        val question = ToolChatItem("q", "ask_user_question",
+            """{"questions":[{"id":"a","question":"Choice?"}]}""", ToolStatus.SUCCEEDED,
+            resultParts = listOf(TextPart("""{"answers":[{"id":"a","selected":["$secret"]}]}""")))
+        rule.setContent {
+            DshTheme(darkTheme = false) { ChatTimeline(listOf(question), buildChatTimelineLabels(L10n.forTag("en"))) }
+        }
+        rule.onNodeWithTag("chat-question-receipt").assertIsDisplayed()
+        rule.onNodeWithText("Choice?").assertExists()
+        rule.onNodeWithText(chatMaskedText(secret)).assertExists()
+        rule.onNodeWithText(secret, substring = true).assertDoesNotExist()
+    }
 
     @Test fun foldedToolsExpandInTheSameLazyListAndTheNextPromptUsesItsVisiblePosition() {
         val items = (1..3).map { ToolChatItem("cmd" + it, "bash", "{}", ToolStatus.SUCCEEDED, seq = it + 1) } +

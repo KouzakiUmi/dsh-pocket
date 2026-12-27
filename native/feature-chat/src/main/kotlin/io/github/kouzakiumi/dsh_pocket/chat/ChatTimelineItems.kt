@@ -85,6 +85,7 @@ internal fun ChatTimelineItem(
     onVisualDraft: ((String) -> Unit)? = null,
     footnote: ChatTurnFootnote? = null,
     hideReasoning: Boolean = false,
+    groupedEdit: Boolean = false,
 ) {
     Column(
         Modifier
@@ -124,6 +125,7 @@ internal fun ChatTimelineItem(
             )
             is ToolChatItem -> ToolMessage(
                 item = item,
+                groupedEdit = groupedEdit,
                 timeline = timeline,
                 itemKey = itemKey,
                 labels = labels,
@@ -357,6 +359,7 @@ private fun ProcessCard(
 @Composable
 private fun ToolMessage(
     item: ToolChatItem,
+    groupedEdit: Boolean,
     timeline: ChatTimelineState,
     itemKey: String,
     labels: ChatTimelineLabels,
@@ -380,6 +383,7 @@ private fun ToolMessage(
         return
     }
     val status = media?.status ?: item.status
+    val replies = remember(item) { questionReplies(item) }
     val statusColor = when (status) {
         ToolStatus.FAILED, ToolStatus.DENIED -> DshThemeTokens.colors.danger
         ToolStatus.SUCCEEDED -> DshThemeTokens.colors.success
@@ -413,7 +417,7 @@ private fun ToolMessage(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    val detail = if (media != null && labels.visualStrings != null) {
+                    val detail = if (replies.isNotEmpty()) null else if (media != null && labels.visualStrings != null) {
                         media.description(labels.visualStrings)
                     } else summary.detail
                     detail?.let {
@@ -442,7 +446,8 @@ private fun ToolMessage(
                     Text(path, Modifier.fillMaxWidth(), maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
-            if (changes.isNotEmpty()) {
+            if (replies.isNotEmpty()) QuestionReceipt(replies, labels)
+            if (!groupedEdit && changes.isNotEmpty()) {
                 FileChangeCard(itemKey = itemKey, changes = changes, labels = labels, onFileChange = onFileChange)
             }
             if (expanded) {
@@ -560,7 +565,7 @@ private fun NoticeMessage(
 internal val LocalDiffSelection = androidx.compose.runtime.compositionLocalOf<((ChatDiffSelection) -> Unit)?> { null }
 
 @Composable
-private fun FileChangeCard(
+internal fun FileChangeCard(
     itemKey: String,
     changes: List<ChatFileChange>,
     labels: ChatTimelineLabels,

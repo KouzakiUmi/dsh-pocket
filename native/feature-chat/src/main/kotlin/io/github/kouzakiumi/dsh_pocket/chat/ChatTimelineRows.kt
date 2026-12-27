@@ -32,6 +32,7 @@ internal sealed interface TimelineDisclosure {
 internal data class TimelineRow(
     val key: String, val source: Int, val disclosure: TimelineDisclosure? = null,
     val hideReasoning: Boolean = false,
+    val changes: List<ToolChatItem>? = null, val groupedEdit: Boolean = false,
 )
 
 /** The last live batch stays in place between the final result and the next dispatch. */
@@ -66,13 +67,13 @@ private fun ToolChatItem.hasMeta(name: String) = when (val data = meta) {
 }
 
 // An interactive result must never be lost behind a collapsed tool group or turn.
-private fun ToolChatItem.separate() =
+private fun ToolChatItem.hasVisibleCard() =
     hasMeta("dsh-go/view") || hasMeta("dsh-go/media") ||
         name == "ask_user_question" || name.startsWith("peers_") ||
-        resultParts.any { it is FilePart || it is ImagePart } ||
-        status == ToolStatus.SUCCEEDED && name in fileTools
+        resultParts.any { it is FilePart || it is ImagePart }
 
 private val fileTools = setOf("write", "edit", "apply_patch", "str_replace_editor")
+private val ToolChatItem.edit: Boolean get() = status == ToolStatus.SUCCEEDED && name in fileTools
 
 private fun List<SessionTurn>.owner(item: ChatItem): SessionTurn? {
     if (isEmpty()) return null
@@ -94,18 +95,31 @@ internal fun timelineRows(
     val positions = IntArray(items.size)
     var batch: ToolBatch? = null
     // A host can supply arbitrary assistant row keys, including text that looks like our headers.
-    var prefix = "fold:"
-    while (keys.any { it.startsWith(prefix) }) prefix += ":"
+    val occupied = keys.filterTo(hashSetOf()) { it.startsWith("fold:") }
+    fun header(name: String): String {
+        var candidate = "fold:" + name
+        while (!occupied.add(candidate)) candidate += ":"
+        return candidate
+    }
+    var mergeEdits = false
+    fun ToolChatItem.separate() = hasVisibleCard() || (!mergeEdits && edit)
     fun raw(index: Int, hideReasoning: Boolean = false) {
+        val item = items[index]
+        if (item is NoticeChatItem && item.kind == "aborted" &&
+            (items.getOrNull(index - 1) as? AssistantChatItem)?.interrupted == true) {
+            positions[index] = positions[index - 1]
+            return
+        }
         positions[index] = rows.size
-        rows.add(TimelineRow(keys[index], index, hideReasoning = hideReasoning))
+        rows.add(TimelineRow(keys[index], index, hideReasoning = hideReasoning,
+            groupedEdit = mergeEdits && item is ToolChatItem && item.edit))
     }
     fun toolRun(start: Int, end: Int) {
         if (end - start < 3) {
             for (index in start until end) raw(index)
             return
         }
-        val key = prefix + "tools:" + keys[start]
+        val key = header("tools:" + keys[start])
         val calls = (start until end).map { items[it] as ToolChatItem }
         val header = rows.size
         rows.add(TimelineRow(key, start, TimelineDisclosure.Tools(calls)))
@@ -154,7 +168,7 @@ internal fun timelineRows(
                 }
             }.toSet()
             if (hide.isNotEmpty() && (tools > 0 || messages > 0 || thoughts > 1)) {
-                val key = prefix + "turn:" + turn.startSeq + ":" + keys[start]
+                val key = header("turn:" + turn.startSeq + ":" + keys[start])
                 val header = rows.size
                 rows.add(TimelineRow(key, start, TimelineDisclosure.Process(tools, messages, thoughts)))
                 if (key !in expanded) {
@@ -178,14 +192,26 @@ internal fun timelineRows(
     }
     var cursor = 0
     while (cursor < items.size) {
-        val start = cursor++
-        if (items[start] is UserChatItem) {
-            raw(start)
-            continue
+        val first = cursor
+        val turn = turns.owner(items[first])
+        var end = first + 1
+        while (end < items.size && turns.owner(items[end]) === turn) end++
+        mergeEdits = turn?.endSeq != null
+        while (cursor < end) {
+            val start = cursor++
+            if (items[start] is UserChatItem) raw(start)
+            else {
+                while (cursor < end && items[cursor] !is UserChatItem) cursor++
+                piece(start, cursor, turn)
+            }
         }
-        val turn = turns.owner(items[start])
-        while (cursor < items.size && items[cursor] !is UserChatItem && turns.owner(items[cursor]) === turn) cursor++
-        piece(start, cursor, turn)
+        // Tool edits before and after an interjection belong to the same turn. The shared diff
+        // renderer receives the whole sequence, including the read windows that locate hunks.
+        if (mergeEdits) {
+            val anchor = (first until end).firstOrNull { (items[it] as? ToolChatItem)?.edit == true }
+            if (anchor != null) rows.add(TimelineRow(header("files:" + keys[anchor]), anchor,
+                changes = items.subList(first, end).filterIsInstance<ToolChatItem>()))
+        }
     }
     return TimelineRows(rows, positions, batch)
 }
