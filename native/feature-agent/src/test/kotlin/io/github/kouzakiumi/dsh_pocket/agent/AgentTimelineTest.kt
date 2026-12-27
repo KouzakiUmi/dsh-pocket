@@ -1,5 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ImagePart
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NoticeChatItem
@@ -14,6 +16,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AgentTimelineTest {
+    @Test fun persistentRulesNeverLoseTheBackendScopeOrImplyFullSessionApproval() {
+        for (lang in listOf("en", "zh")) {
+            val s = L10n.forTag(lang)
+            for (label in listOf(null, "", "Always", "Allow always: ", "始终允许")) {
+                assertEquals(s.chatAllowSimilar, formatAllowAlwaysLabel(s, label))
+            }
+            for (label in listOf("Always allow: git status", "始终允许 · git status", "总是允许：git status", "git status")) {
+                assertEquals(s.chatAllowSimilarRule("git status"), formatAllowAlwaysLabel(s, label))
+            }
+        }
+    }
+
     @Test fun teamControlCutsRetireQueriesWithoutTurningColdHostsIntoEmptyTeams() {
         val state = TeamProjection("lead")
         val members = setOf("lead", "a")

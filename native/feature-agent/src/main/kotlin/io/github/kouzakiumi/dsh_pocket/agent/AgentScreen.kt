@@ -782,6 +782,16 @@ private fun Requests(chat: AgentChat, strings: L10n, actions: AgentScreenActions
     }
 }
 
+private val alwaysPrefix = Regex(
+    """^(?:always\s+allow|allow\s+always|always|总是允许|始终允许)[\s:：·-]*""", RegexOption.IGNORE_CASE,
+)
+
+/** A backend's persistent rule is narrower than granting the whole conversation. */
+internal fun formatAllowAlwaysLabel(strings: L10n, raw: String?): String {
+    val scope = raw.orEmpty().trim().replaceFirst(alwaysPrefix, "").trim()
+    return if (scope.isEmpty()) strings.chatAllowSimilar else strings.chatAllowSimilarRule(scope)
+}
+
 /** The offered choices that this client understands; refusing is always possible. */
 internal fun permissionChoices(request: AgentPermissionRequest): List<Pair<AgentPermissionDecision, String?>> {
     val offered = request.choices.mapNotNull { choice ->
@@ -808,14 +818,17 @@ private fun PermissionCard(
             Text(request.title, style = MaterialTheme.typography.titleSmall)
             request.detail?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             val choices = permissionChoices(request)
-            for ((decision, optionId) in choices) {
+            val order = listOf(AgentPermissionDecision.REJECT, AgentPermissionDecision.ALLOW_ONCE,
+                AgentPermissionDecision.ALLOW_ALWAYS)
+            for ((decision, optionId) in choices.sortedBy { order.indexOf(it.first) }) {
                 val generic = when (decision) {
                     AgentPermissionDecision.ALLOW_ONCE -> strings.chatAllowOnce
-                    AgentPermissionDecision.ALLOW_ALWAYS -> strings.hiveAskAlways
+                    AgentPermissionDecision.ALLOW_ALWAYS ->
+                        formatAllowAlwaysLabel(strings, request.choices.firstOrNull { it.id == optionId }?.label)
                     AgentPermissionDecision.REJECT -> strings.chatDecline
                 }
                 // Several grants of one kind differ only in the backend's own words.
-                val label = if (choices.count { it.first == decision } > 1) {
+                val label = if (decision != AgentPermissionDecision.ALLOW_ALWAYS && choices.count { it.first == decision } > 1) {
                     request.choices.firstOrNull { it.id == optionId }?.label ?: generic
                 } else {
                     generic
