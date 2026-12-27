@@ -70,7 +70,7 @@ internal data class PluginChange(val before: PluginBundle?, val entry: MarketEnt
 private class VerificationFailed(val mismatch: Boolean) : Exception()
 private class InventoryChanged : Exception()
 
-private fun L10n.flagDescription(flag: String) = when (flag) {
+internal fun L10n.flagDescription(flag: String) = when (flag) {
     "install-scripts" -> marketFlagInstallScriptsBody
     "native-code" -> marketFlagNativeCodeBody
     "shell" -> marketFlagShellBody

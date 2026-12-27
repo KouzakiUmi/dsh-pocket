@@ -22,7 +22,9 @@ internal enum class MarketSource(val key: String, vararg val urls: String) {
     Dshfind("dshfind", "https://api.dshfind.com/market/dsh-index.json"),
 }
 
-internal data class MarketTarget(val version: String, val spec: String, val registry: String? = null)
+internal data class MarketTarget(
+    val version: String, val spec: String, val registry: String? = null, val published: Long = 0,
+)
 
 internal data class MarketEntry(
     val name: String,
@@ -37,6 +39,13 @@ internal data class MarketEntry(
     val needsApp: String?,
     val withdrawn: List<String>,
     val sourceReady: Boolean,
+    val section: MarketSection? = null,
+    val category: MarketLabel? = null,
+    val tags: List<MarketLabel> = emptyList(),
+    val author: String? = null,
+    val features: List<String> = emptyList(),
+    val screenshots: List<String> = emptyList(),
+    val listed: Boolean = false,
 ) {
     val version get() = target.version
     fun allowsInstall(over: PluginBundle?): Boolean {
@@ -131,14 +140,14 @@ private fun marketTarget(name: String, json: JsonElement): MarketTarget? {
         "npm" -> {
             val registry = source.text("registry")
             if ("registry" in source && (registry == null || !validSource(registry, false))) return null
-            MarketTarget(version, "$name@$version", registry)
+            MarketTarget(version, "$name@$version", registry, published)
         }
         "git" -> {
             val url = source.text("url")?.takeIf { validSource(it, true) } ?: return null
             val hash = source.text("commit")?.takeIf(commit::matches) ?: return null
             val path = if ("path" in source) source.text("path")?.takeIf(::validPath) ?: return null else null
             val repo = if (url.endsWith(".git")) url else "$url.git"
-            MarketTarget(version, "git+$repo#$hash" + (path?.let { "&path:/$it" } ?: ""))
+            MarketTarget(version, "git+$repo#$hash" + (path?.let { "&path:/$it" } ?: ""), published = published)
         }
         else -> null
     }
@@ -157,7 +166,15 @@ internal fun parseMarket(
         require(it["schema"] == JsonPrimitive(1))
         it.getValue("plugins").jsonObject
     }
-    val categories = (index["metadata"] as? JsonObject)?.get("categories") as? JsonObject
+    fun declarations(key: String): Map<String, MarketLabel> {
+        val entries = (index["metadata"] as? JsonObject)?.get(key) as? JsonObject ?: return emptyMap()
+        return entries.entries.mapIndexed { i, (id, row) ->
+            val title = LocalizedPluginText.fromJson((row as? JsonObject)?.get("title"))
+            id to MarketLabel(id, title?.resolve(locale) ?: id, i, title)
+        }.toMap()
+    }
+    val categories = declarations("categories")
+    val labels = declarations("labels")
     return index.getValue("plugins").jsonArray.mapNotNull { item ->
         val plugin = item as? JsonObject ?: return@mapNotNull null
         val name = plugin.text("name")?.takeIf(::validPluginName) ?: return@mapNotNull null
@@ -180,12 +197,17 @@ internal fun parseMarket(
         val desc = LocalizedPluginText.fromJson(details?.get("summary")) ?: LocalizedPluginText.fromJson(plugin["description"])
         val metadata = plugin["metadata"] as? JsonObject
         val category = metadata?.text("category").orEmpty()
-        val tag = LocalizedPluginText.fromJson((categories?.get(category) as? JsonObject)?.get("title"))
-        val search = listOfNotNull(name, plugin.text("author"), category, names?.all, desc?.all, tag?.all,
-            metadata?.strings("keywords"), metadata?.strings("labels")).joinToString(" ").lowercase()
+        val tag = categories[category]
+        val tags = metadata?.strings("labels").orEmpty().distinct().mapNotNull(labels::get)
+        val go = details?.get("dshGo") as? JsonObject
+        val features = go?.strings("features").orEmpty()
+        val search = listOfNotNull(name, plugin.text("author"), category, names?.all, desc?.all, tag?.title?.all,
+            LocalizedPluginText.fromJson(plugin["title"])?.all, LocalizedPluginText.fromJson(plugin["description"])?.all,
+            metadata?.strings("keywords"), metadata?.strings("labels"), tags.mapNotNull { it.title?.all }, features)
+            .joinToString(" ").lowercase()
         MarketEntry(
             name, names?.resolve(locale) ?: name, desc?.resolve(locale).orEmpty(), search, target,
-            webOnly = webName.containsMatchIn(name) || webCategory.containsMatchIn("$category ${tag?.resolve("en")}"),
+            webOnly = webName.containsMatchIn(name) || webCategory.containsMatchIn("$category " + tag?.title?.resolve("en")),
             risk = when {
                 level == "high" || flags.any { it == "install-scripts" || it == "native-code" } -> "high"
                 flags.any { it in listOf("shell", "filesystem", "obfuscated") } -> "medium"
@@ -196,6 +218,17 @@ internal fun parseMarket(
             needsApp = min?.takeIf { isMarketVersion(it) && (!isMarketVersion(appVersion) || compareVersions(it, appVersion, true) > 0) },
             withdrawn = details?.strings("blockedVersions").orEmpty(),
             sourceReady = ready,
+            section = when {
+                details?.text("tier") == "official" -> MarketSection.Official
+                go?.get("adapted") == JsonPrimitive(true) && "not-adapted" !in flags -> MarketSection.Adapted
+                else -> null
+            },
+            category = tag, tags = tags, author = plugin.text("author"), features = features,
+            listed = details != null,
+            screenshots = details?.strings("screenshots").orEmpty().filter { raw ->
+                runCatching { URI(raw).let { it.scheme == "https" && !it.host.isNullOrBlank() && it.userInfo == null } }
+                    .getOrDefault(false)
+            }.take(4),
         )
     }.distinctBy { it.name }
 }
@@ -230,8 +263,7 @@ internal suspend fun loadMarket(source: MarketSource, locale: String, app: Strin
         }
         val community = read(source)
         // Never let a community entry replace an official pin or bypass its checks during an outage.
-        if (official == null) community.map { it.copy(sourceReady = false) }
-        else (official + community).distinctBy { it.name }
+        mergeMarket(community, official)
     }
 
 internal suspend fun npmIntegrity(name: String, version: String): String? = withContext(Dispatchers.IO) {
