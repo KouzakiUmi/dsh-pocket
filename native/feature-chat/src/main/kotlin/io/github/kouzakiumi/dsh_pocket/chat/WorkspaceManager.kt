@@ -87,6 +87,7 @@ fun WorkspaceManager(
     prefs: WorkspacePrefs = WorkspacePrefs(),
     onPinWorkspace: ((Workspace, Boolean) -> Unit)? = null,
     onGroupWorkspace: ((Workspace, String?) -> Unit)? = null,
+    onImport: ((Workspace) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val currentRows by rememberUpdatedState(workspaces)
@@ -94,6 +95,7 @@ fun WorkspaceManager(
     val order = remember(workspaces) { workspaces.map { it.workspaceId } }
     val pin by rememberUpdatedState(onPinWorkspace)
     val assign by rememberUpdatedState(onGroupWorkspace)
+    val importChats by rememberUpdatedState(onImport)
     val available by rememberUpdatedState(enabled)
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -212,6 +214,16 @@ fun WorkspaceManager(
                             modifier = Modifier.weight(1f, fill = false).testTag("workspace-group-$id"),
                         ) { Text(group ?: strings.remoteWorkspaceGroup, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     }
+                }
+                if (onImport != null) key(row) {
+                    val rowScope = rememberCoroutineScope()
+                    TextButton(
+                        onClick = {
+                            if (rowScope.isActive && active(row) && grouping == null) importChats?.invoke(row)
+                        },
+                        enabled = canEdit,
+                        modifier = Modifier.fillMaxWidth().testTag("workspace-import-" + row.workspaceId),
+                    ) { Text(strings.dsImportTitle) }
                 }
             }
         }
