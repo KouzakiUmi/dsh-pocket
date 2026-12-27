@@ -37,7 +37,7 @@ class McpSettingsTest {
 
     private val en = L10n.of(L10nLocale.En)
 
-    private class UnsupportedCarrier : DshCarrier {
+    private open class UnsupportedCarrier : DshCarrier {
         override val kind: String = "unsupported"
         override fun allowsEndpoint(endpoint: String): Boolean = false
         override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult =
@@ -61,6 +61,27 @@ class McpSettingsTest {
         }
         rule.onNodeWithTag(McpSettingsTags.Root).assertIsDisplayed()
         rule.onNodeWithTag(McpSettingsTags.Unsupported).assertIsDisplayed()
+    }
+
+    @Test
+    fun hostOnlyMcpCanShowInheritedServersButNeverEditAReadOnlyProfile() {
+        val carrier = object : UnsupportedCarrier() {
+            override fun allowsEndpoint(endpoint: String) = endpoint == "settings/describe"
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                assertEquals("settings/describe", endpoint)
+                return DshRpcResult.Ok(Json.parseToJsonElement(
+                    """{"namespaces":[{"ns":"mcp-manager","revision":2,
+                         "value":{"servers":{"docs":{"transport":"stdio","command":"tool"}}},
+                         "user":{"servers":{}},"base":{"servers":{"docs":{}}}}]}"""
+                ))
+            }
+        }
+        rule.setContent { DshTheme(darkTheme = false) { McpSettings(carrier, en, onBack = {}) } }
+        rule.onNodeWithTag("mcp-host-add").assertDoesNotExist()
+        rule.onNodeWithTag("mcp-host-docs").performClick()
+        rule.onNodeWithTag("mcp-host-form").assertIsDisplayed()
+        rule.onNodeWithTag("mcp-host-save").assertDoesNotExist()
+        rule.onNodeWithTag("mcp-host-delete").assertDoesNotExist()
     }
 
     @Test
