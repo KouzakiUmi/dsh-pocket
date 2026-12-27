@@ -16,6 +16,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.performTouchInput
@@ -143,10 +146,14 @@ class HiveCanvasTest {
         rule.onNodeWithTag("hive-map-chat").assertExists()
         cell("0/codex/extra").performClick()
         cell("0/codex/extra").assertIsSelected().performClick()
+        rule.runOnIdle { assertEquals(listOf("codex/extra"), opened) }
         cell("1/codex").performClick()
+        cell("1/codex").assertIsSelected()
+        rule.runOnIdle { assertEquals("1/codex", selected) }
         rule.onNodeWithTag("hive-map-chat").assertDoesNotExist()
         rule.onNodeWithTag("hive-map-new-chat").assertDoesNotExist()
         cell("1/codex").performClick()
+        rule.runOnIdle { assertEquals(null, selected) }
         rule.onNodeWithTag("hive-map-panel").assertDoesNotExist()
         cell("you").performClick()
         rule.onNodeWithTag("hive-map-input").assertDoesNotExist()
@@ -175,7 +182,11 @@ class HiveCanvasTest {
         val phone = HiveHostView.empty.copy(id = "phone", agents = listOf(HiveHostAgent("dsh", "DSH")),
             talk = listOf(HiveHostTalk(now - 10, "dsh/a", "dsh/b", "note", "new", null)))
         var selected by mutableStateOf<String?>(null)
-        val commands = HiveMapActions({ true }, { _, _ -> }, {})
+        val sent = mutableListOf<Pair<String, String>>()
+        val commands = HiveMapActions({ true }, { cell, words ->
+            sent.add(cell.id to words)
+            if (sent.size == 1) error("Offline")
+        }, {})
         val strings = L10n.of(L10nLocale.En)
         rule.setContent {
             DshTheme(darkTheme = false) {
@@ -194,6 +205,11 @@ class HiveCanvasTest {
         rule.onNodeWithTag("hive-map-close").performClick()
         rule.onNodeWithTag("hive-live").performScrollTo().performClick()
         dsh.performClick()
-        rule.onNodeWithTag("hive-map-input").assertExists()
+        val input = rule.onNodeWithTag("hive-map-input")
+        input.performScrollTo().performTextInput("  Go  ")
+        input.performImeAction()
+        input.assertTextContains("  Go  ")
+        rule.onNodeWithTag("hive-map-send").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(listOf("0/dsh" to "Go", "0/dsh" to "Go"), sent) }
     }
 }

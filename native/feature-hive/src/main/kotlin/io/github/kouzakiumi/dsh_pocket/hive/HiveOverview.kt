@@ -11,13 +11,6 @@ internal fun HiveHostView.withNeighbourRooms(): HiveHostView {
     return copy(rooms = copies.mapValues { (_, logs) -> HiveRoomLog.merged(logs) })
 }
 
-private fun agentName(agent: String, label: String) = when (agent) {
-    "dsh", "acp:dsh" -> "DSH"
-    "claude" -> "Claude"
-    "codex" -> "Codex"
-    else -> label.ifBlank { agent }
-}
-
 internal data class HiveOverviewMember(
     val id: String,
     val device: Int,
@@ -191,7 +184,7 @@ internal fun HiveHostView.overview(disabledLocally: Set<String>, until: Long? = 
                     live?.busy == true || (until != null && held?.state == HiveRoomTaskState.Doing) -> HiveCellStatus.Busy
                     else -> HiveCellStatus.Idle
                 }
-                val name = bound?.second?.name?.takeIf { it.isNotBlank() } ?: agentName(agent, label)
+                val name = bound?.second?.name?.takeIf { it.isNotBlank() } ?: hiveAgentName(agent, label)
                 members.add(HiveOverviewMember(id, index, agent, name, live, bound?.first, held, status, host.id, bound?.second?.id))
             }
         }
