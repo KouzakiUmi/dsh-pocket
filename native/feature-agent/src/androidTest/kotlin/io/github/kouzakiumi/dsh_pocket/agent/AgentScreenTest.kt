@@ -61,6 +61,7 @@ class AgentScreenTest {
                         onNew = { events += "new:$it" },
                         onHistory = { events += "history:$it" },
                         onSend = { text, _ -> events += "send:$text" },
+                        onSendAttachments = { _, _, _, _, _ -> events += "files" },
                         onRespond = { id, decision, _ -> events += "respond:$id:${decision.wire}" },
                         onAnswer = { id, answers -> events += "answer:$id:${answers?.map { it.selected }}" },
                     ),
@@ -191,6 +192,15 @@ class AgentScreenTest {
         compose.runOnIdle { state = state.copy(chat = state.chat!!.copy(acceptedCount = 1)) }
         compose.onNodeWithTag(ChatComposerTags.Quote).assertDoesNotExist()
         compose.onNodeWithTag(ChatComposerTags.Field).assertTextContains("explain more")
+    }
+
+    @Test fun aBackendWithoutImageSupportStillOffersFilesAndContext() {
+        show(AgentUiState(chat = chat()))
+        compose.onNodeWithTag(ChatComposerTags.Plus).performClick()
+        compose.onNodeWithTag("chat-pick-files").assertExists()
+        compose.onNodeWithTag("agent-attachment-usage").assertExists()
+        compose.onNodeWithTag("chat-picker-close").performClick()
+        assertEquals(emptyList<String>(), recorded())
     }
 
     @Test fun changingVisitsDropsTheQuoteEvenWhenTheSessionIdIsReused() {

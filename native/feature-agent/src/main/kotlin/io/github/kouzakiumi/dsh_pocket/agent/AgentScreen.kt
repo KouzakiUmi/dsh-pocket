@@ -78,6 +78,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.rememberChatTimelineState
 import io.github.kouzakiumi.dsh_pocket.chat.shouldClearDraftAfterAccept
 import io.github.kouzakiumi.dsh_pocket.chat.shouldClearQuoteAfterAccept
 import io.github.kouzakiumi.dsh_pocket.chat.withChatQuote
+import io.github.kouzakiumi.dsh_pocket.chat.ChatFileDraft
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
@@ -120,6 +121,7 @@ data class AgentScreenActions(
     val loadImage: (suspend (ImageAttachment) -> ByteArray)? = null,
     val onComposerAnswer: ((AgentQuestionRequest, String, () -> Unit) -> Unit)? = null,
     val onHandoff: ((AgentChat, String, String) -> Boolean)? = null,
+    val onSendAttachments: ((AgentWorkId?, Boolean, String, List<PromptImage>, List<ChatFileDraft>) -> Unit)? = null,
 )
 
 object AgentTags {
@@ -207,6 +209,10 @@ private fun NoticeBar(notice: AgentNotice?, strings: L10n, onDismiss: () -> Unit
         AgentNotice.SubmitUnsure -> strings.agentSubmitUnsure
         AgentNotice.Busy -> strings.agentBackendBusy
         AgentNotice.ImagesTooLarge -> strings.agentImagesTooLarge
+        AgentNotice.ImageReadFailed -> strings.chatReadImageFailed
+        AgentNotice.UploadFailed -> strings.stateAttachmentUploadFailed
+        is AgentNotice.ImagesUnsupported -> strings.agentImagesUnsupported(notice.backend)
+        is AgentNotice.ImageLimit -> strings.chatAttachmentLimit(notice.count.toLong())
         AgentNotice.SessionChanged -> strings.chatCommandHistoryChanged
         AgentNotice.ModelRefused -> strings.stateChatModelSwitchFailed
         is AgentNotice.ConfigUnconfirmed -> when {
@@ -400,7 +406,9 @@ private fun ChatPage(
         editor.submittedQuote = quote
         editor.submittedImages = images.attachments.map { it.id }
         val message = withChatQuote(quote, text)
-        if (choice == null) actions.onSend(message, images.images)
+        if (images.files.isNotEmpty()) {
+            actions.onSendAttachments?.invoke(choice?.turn, steer, message, images.images, images.files)
+        } else if (choice == null) actions.onSend(message, images.images)
         else actions.onSendMode?.invoke(choice.turn, steer, message, images.images)
     }
 
@@ -544,9 +552,21 @@ private fun ChatPage(
             }
         }
         val takesImages = chat.capabilities.imageLimits != null
-        var picking by remember(takesImages) { mutableStateOf(false) }
-        if (picking) ChatAttachmentSheet(strings, images, includeFiles = false, onDismiss = { picking = false },
-            current = { picking && takesImages && !chat.sending && !chat.configuring })
+        val takesFiles = actions.onSendAttachments != null
+        var picking by remember(takesImages, takesFiles) { mutableStateOf(false) }
+        if (picking) ChatAttachmentSheet(strings, images, includeFiles = takesFiles, onDismiss = { picking = false },
+            tools = {
+                TextButton(onClick = {
+                    picking = false
+                    actions.activity.open(chat, AgentPanel.Usage)
+                }, modifier = Modifier.fillMaxWidth().testTag("agent-attachment-usage")) {
+                    val usage = chat.timeline.usage
+                    val progress = agentContextFraction(usage.used, usage.max)
+                    Text(if (progress == null) strings.activityUsageContext
+                        else strings.activityUsageContext + " · " + (progress * 100).toInt() + "%")
+                }
+            },
+            current = { picking && (takesImages || takesFiles) && !chat.sending && !chat.configuring })
         ChatComposer(
             draft = draft,
             labels = remember(strings) { ChatComposerLabels.from(strings) },
@@ -580,7 +600,7 @@ private fun ChatPage(
             quote = quote,
             onRemoveQuote = { quote = null },
             footer = if (modelInHeader) null else modelPicker,
-            onPlus = if (takesImages) ({ picking = true }) else null,
+            onPlus = if (takesImages || takesFiles) ({ picking = true }) else null,
             onReceiveImages = if (takesImages) images::receive else null,
         )
     }

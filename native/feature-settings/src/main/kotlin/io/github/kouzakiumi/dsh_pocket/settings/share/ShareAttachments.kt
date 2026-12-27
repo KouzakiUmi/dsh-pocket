@@ -1,12 +1,9 @@
 package io.github.kouzakiumi.dsh_pocket.settings.share
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import io.github.kouzakiumi.dsh_pocket.chat.shrinkPromptPicture
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatFrame
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatSession
-import java.io.ByteArrayOutputStream
-import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -95,37 +92,4 @@ internal class ShareAttachments {
     }
 }
 
-private const val MAX_SIDE = 1600
-private const val SMALL = 360 * 1024
-
-/** Flutter image_shrink.dart limits, with a bounds pass before allocating Android pixels. */
-internal fun shrinkSharedImage(data: ByteArray): ByteArray? {
-    if (data.isEmpty() || data.size > 20 * 1024 * 1024) return null
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-    val side = maxOf(bounds.outWidth, bounds.outHeight)
-    val keep = bounds.outMimeType in setOf("image/jpeg", "image/png", "image/webp") && side <= MAX_SIDE
-    if (keep && data.size <= SMALL) return data
-    val options = BitmapFactory.Options().apply { inSampleSize = 1 }
-    while (side / options.inSampleSize >= MAX_SIDE * 2) options.inSampleSize *= 2
-    val decoded = BitmapFactory.decodeByteArray(data, 0, data.size, options) ?: return null
-    try {
-        val scale = minOf(1.0, MAX_SIDE.toDouble() / maxOf(decoded.width, decoded.height))
-        val scaled = Bitmap.createScaledBitmap(decoded, (decoded.width * scale).roundToInt().coerceAtLeast(1),
-            (decoded.height * scale).roundToInt().coerceAtLeast(1), true)
-        try {
-            val out = ByteArrayOutputStream()
-            if (scaled.hasAlpha()) {
-                if (scaled.compress(Bitmap.CompressFormat.PNG, 100, out) && out.size() <= SMALL * 3) return out.toByteArray()
-                out.reset()
-            }
-            if (!scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)) return null
-            return if (keep && data.size <= out.size()) data else out.toByteArray()
-        } finally {
-            if (scaled !== decoded) scaled.recycle()
-        }
-    } finally {
-        decoded.recycle()
-    }
-}
+internal fun shrinkSharedImage(data: ByteArray): ByteArray? = shrinkPromptPicture(data, maxSide = 1600)
