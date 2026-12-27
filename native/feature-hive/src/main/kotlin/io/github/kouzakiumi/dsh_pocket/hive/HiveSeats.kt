@@ -63,6 +63,15 @@ internal data class HiveSeatPick(
     val riskAccepted: Boolean = false,
 )
 
+/** The 2.3.25 picker prefers the most populated device and takes its first three available agents. */
+internal fun HiveHostView.initialSetup(disabled: Set<String>, cwd: String?): HiveRoomSetup {
+    val byHost = candidates(disabled).keys.groupBy { it.node }.values
+    val seats = byHost.reversed().maxByOrNull { it.size }.orEmpty().take(3).map { HiveSeatPick(it) }
+    return HiveRoomSetup(seats = seats, cwd = cwd?.takeIf {
+        it.length <= 4096 && it.none(Char::isISOControl)
+    }.orEmpty())
+}
+
 internal data class HiveRoomSetup(
     val seats: List<HiveSeatPick> = emptyList(),
     val first: Set<HiveCandidate> = emptySet(),

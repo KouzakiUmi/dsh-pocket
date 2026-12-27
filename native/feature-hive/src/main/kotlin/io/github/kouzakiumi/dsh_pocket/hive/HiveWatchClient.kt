@@ -151,10 +151,12 @@ class HiveWatchClient internal constructor(
     private val selfNodeId: String = "pocket-${UUID.randomUUID().toString().take(8)}",
     private val selfBoot: String = UUID.randomUUID().toString().take(8),
     private val reconnectDelayMs: Long = 2_000L,
+    private val across: Boolean = true,
 ) {
-    constructor(carrier: DshCarrier) : this(
+    constructor(carrier: DshCarrier, across: Boolean = true) : this(
         transport = AgentSocketHiveTransport(carrier),
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        across = across,
     )
 
     private val lock = Any()
@@ -750,6 +752,7 @@ class HiveWatchClient internal constructor(
     }
 
     private fun handleNodeCard(gen: Int, frame: JsonArray) {
+        if (!across) return
         val id = frame.getOrNull(1)?.strOrNull() ?: return
         val seq = frame.getOrNull(2)?.longOrNull() ?: return
         val links = (frame.getOrNull(3) as? JsonArray)?.mapNotNull { it.strOrNull() }.orEmpty()

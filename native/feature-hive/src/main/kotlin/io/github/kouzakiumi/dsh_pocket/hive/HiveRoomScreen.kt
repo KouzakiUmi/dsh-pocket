@@ -104,6 +104,8 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveWaitsForYou
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveYou
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.roomBoard
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.roomMembersTitle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.roomMembers
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.roomSideOpen
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateLoading
 
 enum class HiveRoomTab {
@@ -163,6 +165,7 @@ data class HiveRoomCallbacks(
     val onManageMember: ((roomId: String, seatId: String) -> Unit)? = null,
     val onClearRecipient: ((roomId: String) -> Unit)? = null,
     val onAllowInRoom: ((sessionKey: String, ask: HiveHostAsk) -> Unit)? = null,
+    val onSelectRecipient: ((roomId: String, seatId: String) -> Unit)? = null,
 )
 
 /** Stable test tags for [HiveRoomScreen] Compose UI regressions. */
@@ -243,15 +246,22 @@ fun HiveRoomScreen(
     }
 
     val colors = MaterialTheme.colorScheme
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(colors.background)
-            .testTag(HiveRoomTags.Root),
-    ) {
+    HiveRoomFrame(state, roomView, strings, callbacks,
+        modifier.fillMaxSize().background(colors.background).testTag(HiveRoomTags.Root)) { showDetails ->
         HiveRoomTopBar(
             title = roomView?.title?.takeIf { it.isNotBlank() } ?: strings.hiveTitle,
             home = effectiveRoomId == null,
+            subtitle = roomView?.let { room ->
+                val places = room.seats.values.mapNotNull { state.host.place(it.node)?.name }
+                    .filter { it.isNotBlank() }.distinct().joinToString("、").ifBlank { state.host.name }
+                strings.roomMembers(room.seats.size.toLong()) + " · " + places
+            },
+            showDetails = showDetails,
+            members = {
+                if (effectiveRoomId != null && roomView != null && roomView.seats.isNotEmpty()) {
+                    HiveMembersKey(effectiveRoomId, roomView, state, strings, callbacks)
+                }
+            },
             paused = roomView?.paused == true,
             allFinished = roomView?.allFinished == true,
             strings = strings,
@@ -501,6 +511,9 @@ internal fun HivePendingAsks(
 private fun HiveRoomTopBar(
     home: Boolean,
     title: String,
+    subtitle: String?,
+    showDetails: (() -> Unit)?,
+    members: @Composable () -> Unit,
     paused: Boolean,
     allFinished: Boolean,
     strings: L10n,
@@ -540,7 +553,11 @@ private fun HiveRoomTopBar(
                 Spacer(modifier = Modifier.width(DshSpace.md))
             }
 
-            Column(modifier = Modifier.weight(1f)) {
+            val panel = if (showDetails != null) Modifier.testTag("hive-side-show")
+                .clip(DshShapeTokens.radiusMd).clickable(onClick = showDetails)
+                .semantics { contentDescription = strings.roomSideOpen }
+                .padding(horizontal = DshSpace.xs) else Modifier
+            Column(modifier = Modifier.weight(1f).then(panel)) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
@@ -548,7 +565,10 @@ private fun HiveRoomTopBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (paused || allFinished) {
+                if (subtitle != null && !paused && !allFinished) {
+                    Text(subtitle, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant)
+                } else if (paused || allFinished) {
                     Text(
                         text = if (paused) strings.commonPaused else strings.hiveAllDone,
                         style = MaterialTheme.typography.labelSmall,
@@ -557,6 +577,7 @@ private fun HiveRoomTopBar(
                 }
             }
 
+            members()
             if (home && onCreateRoom != null) {
                 IconButton(onClick = onCreateRoom, modifier = Modifier.testTag("hive-create-room")) {
                     Text("+", style = MaterialTheme.typography.headlineSmall,
