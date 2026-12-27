@@ -86,6 +86,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpEnvAdd
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpHeaderAdd
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpHeaders
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpInheritedNote
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpImport
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpNameFixed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpNameHint
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpNameRequired
@@ -170,9 +171,9 @@ private fun McpSettingsPage(
 ) {
     val scope = rememberCoroutineScope()
     val active by rememberUpdatedState(current)
-    val controller = remember(carrier, scope) {
-        McpSettingsController(CarrierMcpSettingsGateway(carrier) { active() }, scope)
-    }
+    val gateway = remember(carrier) { CarrierMcpSettingsGateway(carrier) { active() } }
+    val controller = remember(gateway, scope) { McpSettingsController(gateway, scope) }
+    var importing by remember { mutableStateOf(false) }
     val state by controller.state.collectAsState()
     val runtime = remember(carrier, scope) {
         McpRuntime(carrier, scope, { controller.state.value.acceptsRuntime(it) }) { active() }
@@ -203,7 +204,12 @@ private fun McpSettingsPage(
         onDismissBanner = controller::dismissBanner,
         modifier = modifier,
         runtime = runtime,
+        onImport = if (gateway.canImport) ({ if (active()) importing = true }) else null,
     )
+    if (importing) McpImportSheet(gateway, strings) {
+        importing = false
+        if (active()) controller.load()
+    }
     runtime.result?.let { McpProbeSheet(it, strings, runtime::dismiss) }
 }
 
@@ -223,6 +229,7 @@ internal fun McpSettingsContent(
     onDismissBanner: () -> Unit,
     modifier: Modifier = Modifier,
     runtime: McpRuntime? = null,
+    onImport: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val dshColors = DshThemeTokens.colors
@@ -311,6 +318,7 @@ internal fun McpSettingsContent(
                 val customNames = state.servers.mapTo(mutableSetOf()) { it.name }
                 val others = runtime?.rows?.values.orEmpty().filterNot { it.name in customNames }
                 val empty = others.isEmpty() && state.servers.isEmpty()
+                val canImport = onImport != null && state.available && (state.revision != null || state.canEnable)
                 if (!state.available && empty && runtime?.loading != true && runtime?.failed != true) {
                     item(key = "unsupported") {
                         Box(
@@ -337,7 +345,7 @@ internal fun McpSettingsContent(
                             Text(strings.stateLoading, modifier = Modifier.padding(start = DshSpace.sm))
                         }
                     }
-                } else if (empty && runtime?.failed != true && state.available && state.error == null) {
+                } else if (empty && !canImport && runtime?.failed != true && state.available && state.error == null) {
                     item(key = "empty") {
                         Box(
                             modifier = Modifier
@@ -348,7 +356,7 @@ internal fun McpSettingsContent(
                             Text(strings.mcpAddTitle, color = colors.onSurfaceVariant)
                         }
                     }
-                } else if (!empty) {
+                } else if (!empty || canImport) {
                     item(key = "servers") {
                         DshSettingsSection(title = strings.connectorsServers) {
                             state.servers.forEachIndexed { index, server ->
@@ -369,6 +377,11 @@ internal fun McpSettingsContent(
                             if (runtime != null) others.forEachIndexed { index, server ->
                                 if (index > 0 || state.servers.isNotEmpty()) DshSettingsDivider()
                                 McpRuntimeRow(runtime, server, strings)
+                            }
+                            if (canImport) {
+                                if (!empty) DshSettingsDivider()
+                                DshSettingsRow(strings.mcpImport, Modifier.testTag("mcp-import"), onClick = onImport,
+                                    enabled = !state.loading && state.busyIds.isEmpty() && runtime?.busy.isNullOrEmpty())
                             }
                         }
                     }

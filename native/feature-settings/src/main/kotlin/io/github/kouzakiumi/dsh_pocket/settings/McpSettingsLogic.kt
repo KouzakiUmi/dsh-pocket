@@ -356,6 +356,31 @@ internal class CarrierMcpSettingsGateway(
     private val current: () -> Boolean = { true },
 ) : McpSettingsGateway {
     private val plugins = CarrierPluginSettingsGateway(carrier, current)
+    private var preview: McpImportPlan? = null
+    val canImport: Boolean get() = carrier.allowsEndpoint(EP_SCAN) && carrier.allowsEndpoint(EP_IMPORT)
+
+    suspend fun scanImports(): McpImportPlan {
+        preview = null
+        if (!current() || !canImport || enable()?.available != true) throw DshClosedException()
+        val value = call(EP_SCAN, buildJsonObject {})
+        currentCoroutineContext().ensureActive()
+        if (!current()) throw DshClosedException()
+        return McpImportPlan.fromJson(value).also { preview = it }
+    }
+
+    fun dismissImport() { preview = null }
+
+    suspend fun importServers(plan: McpImportPlan, picked: Set<String>): Map<String, String> {
+        if (!current() || !canImport || preview !== plan) throw DshClosedException()
+        val args = plan.arguments(picked)
+        // Only this login's most recent preview may be committed, once. Never retry an uncertain write.
+        preview = null
+        val value = call(EP_IMPORT, args)
+        currentCoroutineContext().ensureActive()
+        if (!current()) throw DshClosedException()
+        return plan.results(picked, value)
+    }
+
     override fun capabilities(): McpHostCapabilities = McpHostCapabilities(
         canListCustom = carrier.allowsEndpoint(EP_WATCH_SERVERS),
         canSave = carrier.allowsEndpoint(EP_SAVE_SERVER),
@@ -435,6 +460,8 @@ internal class CarrierMcpSettingsGateway(
         const val EP_REMOVE_SERVER = "connectors/removeServer"
         const val EP_SET_ENABLED = "connectors/setServerEnabled"
         const val EP_RESTART_MANAGED = "mcpManager/restart"
+        private const val EP_SCAN = "connectors/scanImports"
+        private const val EP_IMPORT = "connectors/importServers"
     }
 }
 
