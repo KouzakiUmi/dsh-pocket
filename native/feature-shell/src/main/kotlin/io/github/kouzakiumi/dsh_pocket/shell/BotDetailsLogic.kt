@@ -12,44 +12,64 @@ internal fun JsonObject.botWork(id: String) = ((this["work"] as? JsonObject)?.ge
 internal fun JsonObject.roomWork(id: String) = ((this["work"] as? JsonObject)?.get("rooms") as? JsonObject)?.rows(id).orEmpty()
 internal fun JsonObject.pausedCalls() = rows("paused").mapNotNull { it.textValue("id")?.takeIf(String::isNotBlank) }
 
-internal fun JsonObject.workLabel(s: L10n) = if (flag("switching")) s.botsOrganizingNotes else when (textValue("tool")) {
-    null -> s.botsThinking
-    "bash", "pwsh", "shell", "run_code" -> s.botsToolWorkingRun
-    "read", "read_file", "fs_read", "view", "list", "glob", "grep" -> s.botsToolWorkingRead
-    "write", "edit", "str_replace_editor", "apply_patch" -> s.botsToolWorkingEdit
-    "web_search" -> s.botsToolWorkingSearch
-    "web_fetch", "read_browser" -> s.botsToolWorkingBrowse
-    "message_bot" -> s.botsToolWorkingMessage
-    "group_relay", "post_to_group", "read_group_chat" -> s.botsToolWorkingGroup
-    "remember", "forget" -> s.botsToolWorkingMemory
-    "recall", "read_own_chat" -> s.botsToolWorkingRecall
-    "create_bot", "update_bot", "create_group", "update_group" -> s.botsToolWorkingTeam
-    "ask_user", "show_view" -> s.botsToolWorkingAsk
-    else -> s.botsToolWorkingWork
+internal fun JsonObject.workLabel(s: L10n) = if (flag("switching")) s.botsOrganizingNotes
+    else textValue("tool")?.let { botToolLabel(it, s) } ?: s.botsThinking
+
+/** bot_format.dart uses the same tool groups in progress and one-shot approval prompts. */
+internal fun botToolLabel(tool: String?, s: L10n, requester: String? = null): String = with(s) {
+    when (tool) {
+        "bash", "pwsh", "shell", "run_code" -> requester?.let { botsToolApprovalRun(it) } ?: botsToolWorkingRun
+        "read", "read_file", "fs_read", "view", "list", "glob", "grep" ->
+            requester?.let { botsToolApprovalRead(it) } ?: botsToolWorkingRead
+        "write", "edit", "str_replace_editor", "apply_patch" ->
+            requester?.let { botsToolApprovalEdit(it) } ?: botsToolWorkingEdit
+        "web_search" -> requester?.let { botsToolApprovalSearch(it) } ?: botsToolWorkingSearch
+        "web_fetch", "read_browser" -> requester?.let { botsToolApprovalBrowse(it) } ?: botsToolWorkingBrowse
+        "message_bot" -> requester?.let { botsToolApprovalMessage(it) } ?: botsToolWorkingMessage
+        "group_relay", "post_to_group", "read_group_chat" ->
+            requester?.let { botsToolApprovalGroup(it) } ?: botsToolWorkingGroup
+        "remember", "forget" -> requester?.let { botsToolApprovalMemory(it) } ?: botsToolWorkingMemory
+        "recall", "read_own_chat" -> requester?.let { botsToolApprovalRecall(it) } ?: botsToolWorkingRecall
+        "create_bot", "update_bot", "create_group", "update_group" ->
+            requester?.let { botsToolApprovalTeam(it) } ?: botsToolWorkingTeam
+        "ask_user", "show_view" -> requester?.let { botsToolApprovalAsk(it) } ?: botsToolWorkingAsk
+        else -> requester?.let { botsToolApprovalWork(it) } ?: botsToolWorkingWork
+    }
 }
 
-internal fun JsonObject.botStatus(address: BotAddress, s: L10n): String {
-    val item = row(address) ?: return ""
+internal data class BotStatus(val text: String, val busy: Boolean = false, val warning: Boolean = false)
+
+internal fun JsonObject.speaker(address: BotAddress, current: String?): JsonObject? {
+    if (!address.room) return null
+    val id = current ?: roomWork(address.id).firstOrNull { it.flag("speaking") }?.textValue("botId")
+    return botRow(id?.takeIf { it in address.members })
+}
+
+internal fun JsonObject.botStatus(address: BotAddress, s: L10n, speaking: String?, running: Boolean): BotStatus {
+    val item = row(address) ?: return BotStatus("")
     if (address.room) {
         val work = roomWork(address.id)
-        val name = botRow(work.firstOrNull { it.flag("speaking") }?.textValue("botId"))?.textValue("name")
+        val name = speaker(address, speaking)?.textValue("name")
         return when {
-            item.pausedCalls().isNotEmpty() -> s.commonPaused
-            address.approvals(this).isNotEmpty() -> s.botsMemberNeedsApproval
-            name != null -> s.botsNamedSpeaking(name)
-            work.isNotEmpty() -> s.botsRoomWorkingCount(work.size.toLong())
-            else -> s.botsMemberCount(address.members.size.toLong())
+            address.approvals(this).isNotEmpty() -> BotStatus(s.botsMemberNeedsApproval, warning = true)
+            name != null -> BotStatus(s.botsNamedSpeaking(name), busy = true)
+            work.isNotEmpty() -> BotStatus(s.botsNamedActivity(
+                botRow(work.first().textValue("botId"))?.textValue("name") ?: "Bot",
+                work.first().workLabel(s)), busy = true)
+            running -> BotStatus(s.botsDiscussing, busy = true)
+            item.pausedCalls().isNotEmpty() -> BotStatus(s.commonPaused, warning = true)
+            else -> BotStatus(s.botsMemberCount(address.members.size.toLong()))
         }
     }
     val job = botWork(address.id)
     return when {
-        address.pending(this) != null -> s.commonWaitingAnswer
-        item.flag("waiting") -> s.botsWaitingModel
-        job != null -> listOfNotNull(job.workLabel(s), rows("rooms").firstOrNull {
+        address.pending(this) != null -> BotStatus(s.commonWaitingAnswer, warning = true)
+        item.flag("waiting") -> BotStatus(s.botsWaitingModel, warning = true)
+        job != null -> BotStatus(listOfNotNull(job.workLabel(s), rows("rooms").firstOrNull {
             it.textValue("id") == job.textValue("roomId")
-        }?.textValue("name")).joinToString(" · ")
-        (this["activity"] as? JsonObject)?.textValue(address.id) == "thinking" -> s.botsThinking
-        else -> item.textValue("role")?.ifBlank { null } ?: if (address.id in ids("mainBotIds")) s.botsMainBot else s.botsIdle
+        }?.textValue("name")).joinToString(" · "), busy = true)
+        else -> BotStatus(item.textValue("role")?.ifBlank { null }
+            ?: if (address.id in ids("mainBotIds")) s.botsMainBot else s.botsIdle)
     }
 }
 

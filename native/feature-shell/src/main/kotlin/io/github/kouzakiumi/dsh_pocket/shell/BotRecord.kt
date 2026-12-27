@@ -4,9 +4,12 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.*
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequestedEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatFrame
@@ -109,19 +112,35 @@ internal fun BotApprovals(
         DisposableEffect(Unit) { onDispose { present = false } }
         Card(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth().testTag("bot-approval")) {
             Column(Modifier.padding(12.dp)) {
-                val name = team.botRow(ticket.textValue("botId"))?.textValue("name")
-                Text(listOfNotNull(name, ticket.textValue("tool"), ticket.textValue("reason")).joinToString(" · "))
-                Row {
-                    for (allow in listOf(false, true)) TextButton(onClick = {
-                        perform { live ->
-                            check(!answered && present && address.approvals(live).singleOrNull { it["id"] == ticket["id"] } == ticket)
-                            client.call("approval-answer", kotlinx.serialization.json.buildJsonObject {
-                                put("id", ticket.getValue("id"))
-                                put("choice", kotlinx.serialization.json.JsonPrimitive(if (allow) "allow" else "reject"))
-                            })
-                            answered = true
-                        }
-                    }, enabled = enabled && !answered) { Text(if (allow) s.botsAllowOnce else s.botsDecline) }
+                val name = team.botRow(ticket.textValue("botId"))?.textValue("name") ?: "Bot"
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChatGlyph(0xe082, color = DshThemeTokens.colors.warning)
+                    Text(botToolLabel(ticket.textValue("tool"), s, name), style = MaterialTheme.typography.titleSmall)
+                }
+                ticket.textValue("reason")?.trim()?.takeIf { it.isNotEmpty() }?.let { reason ->
+                    Text(reason, Modifier.padding(vertical = 4.dp), maxLines = 3, overflow = TextOverflow.Ellipsis,
+                        color = DshThemeTokens.colors.textTertiary, style = MaterialTheme.typography.bodySmall)
+                }
+                fun answer(allow: Boolean) {
+                    if (answered || !present || !enabled) return
+                    perform { live ->
+                        check(!answered && present && live.addressFor(address.id, address.room) == address &&
+                            address.approvals(live).singleOrNull { it["id"] == ticket["id"] } == ticket)
+                        client.call("approval-answer", kotlinx.serialization.json.buildJsonObject {
+                            put("id", ticket.getValue("id"))
+                            put("choice", kotlinx.serialization.json.JsonPrimitive(if (allow) "allow" else "reject"))
+                        })
+                        answered = true
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val button = Modifier.weight(1f).heightIn(min = 44.dp)
+                    OutlinedButton({ answer(false) }, button.testTag("bot-approval-reject"), enabled = enabled && !answered) {
+                        Text(s.botsDecline)
+                    }
+                    Button({ answer(true) }, button.testTag("bot-approval-allow"), enabled = enabled && !answered) {
+                        Text(s.botsAllowOnce)
+                    }
                 }
             }
         }

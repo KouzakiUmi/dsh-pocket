@@ -77,6 +77,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalConfiguration
@@ -1012,18 +1013,22 @@ private fun SessionRow(
             Text(pending, modifier = Modifier.padding(start = 10.dp), style = MaterialTheme.typography.labelMedium,
                 color = DshThemeTokens.colors.warning, maxLines = 1, overflow = TextOverflow.Ellipsis)
         } else if (session.running || unread) {
-            val pulse = if (session.running && LocalChatPreferences.current.animations) {
-                rememberInfiniteTransition(label = "running").animateFloat(
-                    initialValue = 1f, targetValue = .35f,
-                    animationSpec = infiniteRepeatable(tween(1200), RepeatMode.Reverse), label = "running-dot",
-                )
-            } else null
-            Box(Modifier.padding(start = 10.dp).size(7.dp)
-                .graphicsLayer { alpha = pulse?.value ?: 1f }
-                .background(if (session.running) colors.primary else colors.onSurfaceVariant, CircleShape)
-                .semantics { contentDescription = if (session.running) labels.running else labels.unread })
+            ChatStatusDot(session.running, if (session.running) colors.primary else colors.onSurfaceVariant,
+                Modifier.padding(start = 10.dp).size(7.dp)
+                    .semantics { contentDescription = if (session.running) labels.running else labels.unread })
         }
     }
+}
+
+@Composable
+fun ChatStatusDot(busy: Boolean, color: Color, modifier: Modifier) {
+    val pulse = if (busy && LocalChatPreferences.current.animations) {
+        rememberInfiniteTransition(label = "running").animateFloat(
+            initialValue = 1f, targetValue = .35f,
+            animationSpec = infiniteRepeatable(tween(1200), RepeatMode.Reverse), label = "running-dot",
+        )
+    } else null
+    Box(modifier.graphicsLayer { alpha = pulse?.value ?: 1f }.background(color, CircleShape))
 }
 
 @Composable

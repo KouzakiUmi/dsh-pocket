@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -11,6 +12,27 @@ class BotDetailsTest {
         "rooms":[{"id":"r","admin":"b","members":["a","b"],"relayLimitDefault":12}]}""")
     private val room = BotProfile(state.addressFor("r", true)!!, state)
     private val bot = BotProfile(state.addressFor("a", false)!!, state)
+
+    @Test fun roomHeaderPrioritizesApprovalThenSpeakerWorkDiscussionPauseAndIdle() {
+        val strings = L10n.forTag("zh")
+        val address = room.address
+        val paused = obj("""{"bots":[{"id":"a","name":"Ada"}],
+            "rooms":[{"id":"r","members":["a","b"],"paused":[{"id":"p"}]}]}""")
+        val work = obj("""{"rooms":{"r":[{"botId":"a","tool":"apply_patch"}]}}""")
+        val ticket = obj("""{"id":"t","sessionId":"child","roomId":"r","botId":"a","answerable":true}""")
+        val busy = JsonObject(paused + ("work" to work))
+        val waiting = JsonObject(paused + ("work" to JsonObject(work + ("approvals" to JsonArray(listOf(ticket))))))
+        assertEquals(BotStatus(strings.botsMemberNeedsApproval, warning = true),
+            waiting.botStatus(address, strings, "a", true))
+        assertEquals(BotStatus(strings.botsNamedSpeaking("Ada"), busy = true), busy.botStatus(address, strings, "a", true))
+        assertEquals(BotStatus(strings.botsNamedActivity("Ada", strings.botsToolWorkingEdit), busy = true),
+            busy.botStatus(address, strings, null, true))
+        assertEquals(BotStatus(strings.botsDiscussing, busy = true), paused.botStatus(address, strings, null, true))
+        assertEquals(BotStatus(strings.commonPaused, warning = true), paused.botStatus(address, strings, null, false))
+        assertEquals(BotStatus(strings.botsMemberCount(2)), state.botStatus(address, strings, null, false))
+        assertEquals(strings.botsToolApprovalRun("Ada"), botToolLabel("pwsh", strings, "Ada"))
+        assertEquals(strings.botsToolApprovalWork("Ada"), botToolLabel("other", strings, "Ada"))
+    }
 
     @Test fun stalePartAndRenamedBotInvalidateOldEditorAndEffortClearsExplicitly() {
         val model = ModelSelection("host", "writer")
