@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import io.github.kouzakiumi.dsh_pocket.computer.isComputerPairOffer
 import io.github.kouzakiumi.dsh_pocket.phoneui.PhonePage
 import io.github.kouzakiumi.dsh_pocket.core.platform.entry.IncomingShare
+import io.github.kouzakiumi.dsh_pocket.core.platform.entry.IncomingShareFile
 import io.github.kouzakiumi.dsh_pocket.core.platform.entry.NativeShareIntake
 import io.github.kouzakiumi.dsh_pocket.settings.isForumLink
 import io.github.kouzakiumi.dsh_pocket.settings.marketPluginLinkName
@@ -110,8 +111,14 @@ internal sealed interface ShellEntry {
     // Not a data class. Avoid logging the one-time pairing secret.
     class Pairing(val link: String) : ShellEntry
     class Forum(val link: String) : ShellEntry
-    class Share(val link: String? = null, val file: Uri? = null, val conversation: Conversation? = null) : ShellEntry
-    class Compose(val share: IncomingShare? = null, val voice: Boolean = false) : ShellEntry
+    class Share(
+        val link: String? = null, val file: Uri? = null, val conversation: Conversation? = null,
+        val hostedOnly: Boolean = false,
+    ) : ShellEntry
+    class Compose(
+        val share: IncomingShare? = null, val voice: Boolean = false,
+        val replay: IncomingShareFile? = null,
+    ) : ShellEntry
     class Recent(val host: String, val sessionId: String) : ShellEntry
 }
 

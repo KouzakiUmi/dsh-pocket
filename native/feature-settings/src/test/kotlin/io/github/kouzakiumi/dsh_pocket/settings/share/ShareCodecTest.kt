@@ -16,6 +16,26 @@ import org.junit.Test
 class ShareCodecTest {
     private val strings = L10n.forTag("en")
 
+    @Test fun continueChatUsesAnEditablePromptAndSafeMarkdownFileWithoutToolOutputsOrReasoning() {
+        val replay = Replay("Build / result\nnotes", java.time.Instant.parse("2026-05-02T12:00:00Z"), listOf(
+            ReplayEntry("user", 0, "Hi", listOf("notes.txt"), imageCount = 1),
+            ReplayEntry("reply", 1, "visual block", plain = "Summary", thinking = "private thoughts"),
+            ReplayEntry("tool", 2, "private result", name = "read", summary = "file.md", status = "denied"),
+            ReplayEntry("notice", 3, "ignored", noticeKind = "retry"),
+            ReplayEntry("notice", 4, "stopped", noticeKind = "aborted"),
+            ReplayEntry("reply", 5, "Again", interrupted = true),
+        ), model = "Model", range = ReplayRange(1, 2, 3))
+        val file = replay.continuation(strings)
+        val text = file.bytes.decodeToString()
+        assertEquals("Build result notes.md", file.name)
+        assertEquals("text/markdown", file.mime)
+        assertTrue(text.startsWith("# Build / result notes\n"))
+        for (word in listOf("Model", strings.viewContinueRange(1, 2, 3), "notes.txt", "Summary", "file.md",
+            strings.viewContinueDeclined, "stopped", strings.viewContinueInterrupted)) assertTrue(text.contains(word))
+        for (word in listOf("private", "visual block", "ignored")) assertFalse(text.contains(word))
+        assertTrue(runCatching { Replay("x", replay.start, replay.entries, conversation = false).continuation(strings) }.isFailure)
+    }
+
     @Test fun openExistingWebCryptoConversationAndRejectBadTagOrForeignOrigin() {
         val fixture = generateSequence(File("").absoluteFile) { it.parentFile }
             .map { File(it, "app/test/share_hosted/fixtures/webcrypto_vectors.json") }.first { it.isFile }

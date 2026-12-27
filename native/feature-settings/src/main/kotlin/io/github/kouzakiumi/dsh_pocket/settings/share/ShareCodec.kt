@@ -91,27 +91,18 @@ internal fun redactShare(value: String): String = value.replace(notes, "")
 internal class ReplayEntry(
     val type: String, val time: Long, val text: String, val files: List<String> = emptyList(),
     val duration: Long? = null, val interrupted: Boolean = false, val pictures: List<ByteArray> = emptyList(),
+    val plain: String? = null, val thinking: String? = null, val name: String? = null,
+    val summary: String? = null, val status: String? = null, val verb: String? = null,
+    val noticeKind: String? = null, val line: String? = null, val imageCount: Int = pictures.size,
 )
+
+internal data class ReplayRange(val first: Long, val last: Long, val total: Long)
 
 internal class Replay(
     val title: String, val start: Instant, val entries: List<ReplayEntry>, val conversation: Boolean = true,
-    val preferences: String? = null,
+    val preferences: String? = null, val model: String? = null, val range: ReplayRange? = null,
 ) {
-    fun markdown(strings: L10n): String = with(strings) {
-        buildString {
-            append(viewContinueHeader(title))
-            entries.forEach { row ->
-                append(when (row.type) {
-                    "user" -> viewContinueUser
-                    "reply" -> viewContinueAssistant
-                    else -> return@forEach
-                })
-                appendLine(row.text)
-                if (row.files.isNotEmpty()) append(viewContinueAttachments(row.files.joinToString(viewAttachmentSeparator)))
-                if (row.interrupted) append(viewContinueInterrupted)
-            }
-        }
-    }
+    fun markdown(strings: L10n) = continuationMarkdown(strings)
 
     fun code(): String {
         require(conversation && entries.isNotEmpty() && entries.size <= 20_000)
@@ -302,9 +293,22 @@ internal fun decodeShare(raw: String, strings: L10n, expected: ShareLink? = null
             pictures[id]
         }.orEmpty()
         ReplayEntry(type, row.number("t") ?: 0L, text.orEmpty().limit(400_000), files,
-            row.number("d"), row["cut"] == JsonPrimitive(true), images)
+            row.number("d"), row["cut"] == JsonPrimitive(true), images,
+            plain = row.str("plain")?.limit(400_000), thinking = row.str("think")?.limit(400_000),
+            name = row.str("name")?.limit(200), summary = row.str("summary")?.limit(2_000),
+            status = row.str("status"), verb = row.str("verb")?.limit(120),
+            noticeKind = row.str("kind"), line = row.str("line")?.limit(2_000),
+            imageCount = (row["images"] as? JsonArray)?.size?.coerceAtMost(20) ?: 0)
     }
-    return Replay(body.str("title")?.limit(120) ?: strings.pluginsChat, start, rows)
+    val range = (body["range"] as? JsonObject)?.let {
+        val first = it.number("from")
+        val last = it.number("to")
+        val total = it.number("of")
+        if (first != null && last != null && total != null && first <= last && last <= total)
+            ReplayRange(first, last, total) else null
+    }
+    return Replay(body.str("title")?.limit(120) ?: strings.pluginsChat, start, rows,
+        model = body.str("model")?.limit(80), range = range)
 }
 
 // Imports describe a bundle; never materialize its settings, executable specs, skills or credentials.
