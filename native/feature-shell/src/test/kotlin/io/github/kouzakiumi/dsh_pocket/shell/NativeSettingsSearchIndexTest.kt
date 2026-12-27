@@ -23,6 +23,9 @@ class NativeSettingsSearchIndexTest {
         assertEquals(ShellPage.Phone, result(en.phoneAutoCollapse, s.phoneAutoCollapse).targetPage())
         assertEquals(ShellPage.Rules, result("blocklist", ShellPage.Rules.title(s)).targetPage())
         assertEquals("switch-Suggestions", result("suggestion cards", s.hubChatSuggestions).id)
+        assertEquals(ShellPage.Interface, result("suggestion cards", s.hubChatSuggestions).targetPage())
+        assertEquals(ShellPage.Notifications,
+            result(en.pluginsSoundBannerLockScreen, s.pluginsSoundBannerLockScreen).targetPage())
         val limited = settingsSearchIndex(s, full.copy(engine = false, device = false))
         assertTrue(limited.search(en.phoneEngineReset).none { it.title == s.phoneEngineReset })
         assertTrue(limited.search(en.phoneAutoCollapse).none { it.title == s.phoneAutoCollapse })

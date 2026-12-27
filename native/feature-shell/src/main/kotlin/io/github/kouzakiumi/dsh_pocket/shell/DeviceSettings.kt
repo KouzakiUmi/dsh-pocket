@@ -1,10 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
-import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -296,18 +294,7 @@ internal fun DeviceSettingsPage(
                 }
             }
             ShellPage.Notifications -> item {
-                val a = options.alerts
-                DshSettingsSection(footer = strings.pluginsNotificationsDescription) {
-                    Toggle(strings.pluginsAllowNotifications, SwitchKey.Alerts, a.enabled, model)
-                    Toggle(strings.pluginsTurnComplete, SwitchKey.Completed, a.done, model, enabled = a.enabled)
-                    Toggle(strings.pluginsErrorOrStopped, SwitchKey.Failed, a.failed, model,
-                        strings.pluginsErrorOrStoppedDescription, a.enabled)
-                    Toggle(strings.commonWaitingApproval, SwitchKey.Approval, a.approval, model,
-                        strings.pluginsApprovalDescription, a.enabled)
-                    Toggle(strings.pluginsQuestions, SwitchKey.Question, a.question, model, strings.pluginsQuestionsDescription, a.enabled)
-                }
-                if (device != null) LiveSettings(strings, device, model, a, ::launch)
-                AccessRows(strings, notificationsOnly = true, launch = ::launch)
+                NotificationSettings(strings, model, options.alerts, saving, ::launch)
             }
             ShellPage.Performance -> item {
                 DshSettingsSection(footer = strings.performanceRefreshHint) {
@@ -451,8 +438,13 @@ internal fun Toggle(
     title: String, key: SwitchKey, value: Boolean, model: ShellModel, hint: String? = null, enabled: Boolean = true,
 ) {
     val busy by model.saving.collectAsState()
-    val target = LocalSettingFocus.current == key.name
-    val focus = if (target) {
+    DshSettingsSwitchRow(title, value, { model.change { set(key, it) } },
+        settingFocus(key.name).testTag("switch-${key.name}"), subtitle = hint, enabled = enabled && !busy)
+}
+
+@Composable
+internal fun settingFocus(key: String): Modifier =
+    if (LocalSettingFocus.current == key) {
         val requester = remember { BringIntoViewRequester() }
         var highlighted by remember { mutableStateOf(true) }
         LaunchedEffect(requester) {
@@ -465,66 +457,6 @@ internal fun Toggle(
             if (highlighted) Modifier.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)) else Modifier,
         )
     } else Modifier
-    DshSettingsSwitchRow(title, value, { model.change { set(key, it) } },
-        focus.testTag("switch-${key.name}"), subtitle = hint, enabled = enabled && !busy)
-}
-
-@Composable
-private fun LiveSettings(
-    strings: L10n, device: DeviceSettingsHost, model: ShellModel, alerts: ShellNotificationPrefs, launch: (Intent) -> Unit,
-) {
-    var status by remember(device) { mutableStateOf<Map<String, Any?>?>(null) }
-    val scope = rememberCoroutineScope()
-    LifecycleResumeEffect(device) {
-        val probe = scope.launch {
-            status = withContext(Dispatchers.IO) { runCatching { device.liveStatus() }.getOrNull() }
-        }
-        onPauseOrDispose { probe.cancel() }
-    }
-    val supported = status?.get("supported") != false
-    DshSettingsSection(title = strings.liveSettingsTitle) {
-        Toggle(strings.liveSettingsSwitch, SwitchKey.Live, alerts.live && supported, model,
-            if (supported) strings.liveSettingsSubtitle else strings.liveUnsupported, alerts.enabled && supported)
-        if (alerts.liveEnabled && supported && status?.get("allowed") == false) {
-            val channel = status?.get("channelBlocked") == true
-            DshSettingsRow(if (channel) strings.liveChannelBlockedTitle else strings.liveBlockedTitle,
-                subtitle = when {
-                    channel -> strings.liveChannelBlockedText
-                    status?.get("focusNeedsEnable") == true -> strings.liveBlockedTextXiaomi
-                    else -> strings.liveBlockedText
-                }, onClick = { launch(device.liveSettings()) })
-        }
-    }
-}
-
-@Composable
-private fun AccessRows(strings: L10n, notificationsOnly: Boolean, launch: (Intent) -> Unit) {
-    val context = LocalContext.current
-    val pkg = context.packageName
-    var notifications by remember { mutableStateOf(false) }
-    var battery by remember { mutableStateOf(false) }
-    LifecycleResumeEffect(pkg) {
-        notifications = context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true
-        battery = context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(pkg) == true
-        onPauseOrDispose {}
-    }
-    fun status(enabled: Boolean) = if (enabled) strings.accessStateOn else strings.accessStateOff
-    DshSettingsSection {
-        DshSettingsValueRow(if (notificationsOnly) strings.pluginsSystemSettings else strings.accessNotifyTitle,
-            status(notifications), onClick = {
-                launch(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, pkg))
-            })
-        if (!notificationsOnly) {
-            DshSettingsValueRow(strings.accessBatteryTitle, status(battery), onClick = {
-                launch(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-            })
-            DshSettingsRow(strings.accessA11yTitle, subtitle = strings.accessA11yWhy,
-                onClick = { launch(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
-            DshSettingsRow(strings.accessOpenAppInfo, subtitle = strings.accessPageSubtitle,
-                onClick = { launch(appInfo(context)) })
-        }
-    }
-}
 
 internal fun appInfo(context: Context) =
     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))

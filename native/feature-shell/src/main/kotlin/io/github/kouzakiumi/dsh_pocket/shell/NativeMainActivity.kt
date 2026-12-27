@@ -419,8 +419,8 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                             strings, model, options.recentSearches,
                             SettingsAvailability(engine != null, model.device != null, model.launcherIcons != null, options.simple),
                             navigate = ::go,
-                            openSwitch = { key ->
-                                if (nav.currentBackStackEntry === entry) nav.navigate(PreferencesPage(key.settingsPage, key.name))
+                            openSetting = { target, focus ->
+                                if (nav.currentBackStackEntry === entry) nav.navigate(PreferencesPage(target, focus))
                             },
                             back = ::leave,
                         )

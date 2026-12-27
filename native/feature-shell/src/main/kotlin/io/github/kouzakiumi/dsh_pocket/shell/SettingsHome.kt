@@ -1,6 +1,5 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
-import android.app.NotificationManager
 import android.os.PowerManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -87,10 +86,10 @@ internal fun SettingsHome(
             runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull()
         }
     }
-    var notifications by remember { mutableStateOf<Boolean?>(null) }
+    var blocked by remember { mutableStateOf<BlockedAlerts?>(null) }
     var battery by remember { mutableStateOf<Boolean?>(null) }
     LifecycleResumeEffect(context) {
-        notifications = context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled()
+        blocked = blockedAlerts(context)
         battery = context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName)
         onPauseOrDispose {}
     }
@@ -104,7 +103,8 @@ internal fun SettingsHome(
         }
         ShellPage.Notifications -> when {
             !options.alerts.enabled -> strings.pluginsTurnedOff
-            notifications == false -> strings.pluginsNotificationsBlocked
+            blocked == BlockedAlerts.App -> strings.pluginsNotificationsBlocked
+            blocked != null -> strings.pluginsNotificationsPartlyBlocked
             else -> strings.pluginsTurnedOn
         }
         ShellPage.Performance -> when (options.performance) {
@@ -176,7 +176,7 @@ internal fun SettingsHome(
                                 page, strings, icon, group.hue, detail(page),
                                 enabled = !saving || (page != ShellPage.Language && page != ShellPage.ChatTextSize),
                                 warning = (page == ShellPage.Background && battery == false) ||
-                                    (page == ShellPage.Notifications && options.alerts.enabled && notifications == false),
+                                    (page == ShellPage.Notifications && options.alerts.enabled && blocked != null),
                                 navigate = navigate,
                             )
                             if (page == ShellPage.ChatTextSize) {

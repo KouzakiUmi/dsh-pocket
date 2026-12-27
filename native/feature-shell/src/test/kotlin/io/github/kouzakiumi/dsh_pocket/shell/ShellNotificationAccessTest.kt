@@ -7,6 +7,12 @@ import android.content.Intent
 import android.os.Build
 import android.os.Looper
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsTestNotificationBody
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsTestNotificationPublic
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsTestNotificationTitle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.liveDiagFocusOff
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.liveFocusBlockedTitle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.liveChannelBlockedTitle
 import io.github.kouzakiumi.dsh_pocket.core.platform.notifications.ChatNotificationPolicy
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
@@ -37,6 +43,51 @@ class ShellNotificationAccessTest {
         shadowOf(manager).setNotificationsEnabled(true)
         publisher.prepare(L10n.forTag("en"))
         adapter.onHostChanged(request.hostKey)
+    }
+
+    @Test fun settingsProbeUsesOnlyTheLocalizedFixtureAndHonorsBothMasterAndSystemBlocks() {
+        val s = L10n.forTag("en")
+        val on = ShellNotificationPrefs(done = false)
+        assertFalse(publisher.postTest(s, on.copy(enabled = false), 0))
+        shadowOf(manager).setNotificationsEnabled(false)
+        assertEquals(BlockedAlerts.App, blockedAlerts(app))
+        assertFalse(publisher.postTest(s, on, 0))
+        assertTrue(manager.activeNotifications.isEmpty())
+        shadowOf(manager).setNotificationsEnabled(true)
+        assertEquals(null, blockedAlerts(app))
+        assertTrue(publisher.postTest(s, on, 0))
+        val notification = manager.activeNotifications.single().notification
+        assertEquals(ChatNotificationPolicy.CHANNEL_DONE, notification.channelId)
+        assertEquals(s.pluginsTestNotificationTitle, notification.extras.getCharSequence(Notification.EXTRA_TITLE))
+        assertEquals(s.pluginsTestNotificationBody, notification.extras.getCharSequence(Notification.EXTRA_TEXT))
+        assertEquals(s.pluginsTestNotificationPublic,
+            notification.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT))
+        assertEquals(0, notification.flags and Notification.FLAG_ONLY_ALERT_ONCE)
+        assertTrue(publisher.postTest(s, on, 0))
+        assertEquals(1, manager.activeNotifications.size)
+        publisher.clear()
+        assertTrue(manager.activeNotifications.isEmpty())
+    }
+
+    @Test fun focusNeedingActivationRemainsSupportedAndSystemLinksNameTheExactChannel() {
+        val s = L10n.forTag("en")
+        val raw = mapOf("supported" to false, "focusNeedsEnable" to true, "sdk" to 35)
+        val focus = LiveAlertSettings(raw)
+        assertTrue(focus.supported)
+        assertEquals(s.liveFocusBlockedTitle, focus.notice(s)?.first)
+        assertTrue(focus.diagnostic(s).orEmpty().contains(s.liveDiagFocusOff))
+        assertEquals(s.liveChannelBlockedTitle,
+            LiveAlertSettings(raw + ("channelBlocked" to true)).notice(s)?.first)
+        assertTrue(LiveAlertSettings(null).supported)
+        assertFalse(LiveAlertSettings(mapOf("supported" to false)).supported)
+        val settings = android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS
+        val intent = alertSettingsIntent(app.packageName, BlockedAlerts.Attention.channel)
+        assertEquals(settings, intent.action)
+        assertEquals(ChatNotificationPolicy.CHANNEL_ATTENTION,
+            intent.getStringExtra(android.provider.Settings.EXTRA_CHANNEL_ID))
+        assertEquals(app.packageName, intent.getStringExtra(android.provider.Settings.EXTRA_APP_PACKAGE))
+        assertEquals(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS,
+            alertSettingsIntent(app.packageName, null).action)
     }
 
     private fun broadcast(action: String, blocked: Boolean) {

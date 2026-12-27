@@ -35,7 +35,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 @Composable
 internal fun SettingsSearch(
     strings: L10n, model: ShellModel, recent: List<String>, availability: SettingsAvailability,
-    navigate: (ShellPage) -> Unit, openSwitch: (SwitchKey) -> Unit, back: () -> Unit,
+    navigate: (ShellPage) -> Unit, openSetting: (ShellPage, String) -> Unit, back: () -> Unit,
 ) {
     var query by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     val index = remember(strings, availability) { settingsSearchIndex(strings, availability) }
@@ -55,8 +55,14 @@ internal fun SettingsSearch(
         if (!hit.enabled || value.isBlank() || hit !in index.search(value)) return
         keyboard?.hide()
         model.change { rememberSearch(value) }
-        if (hit.id.startsWith("switch-")) openSwitch(SwitchKey.valueOf(hit.id.removePrefix("switch-")))
-        else navigate(availability.destination(hit.targetPage()))
+        val page = hit.targetPage()
+        val destination = availability.destination(page)
+        val row = when {
+            hit.id.startsWith("switch-") -> hit.id.removePrefix("switch-")
+            else -> hit.id.substringAfter('/', "")
+        }
+        if (row.isNotEmpty() && destination == page && page in devicePages) openSetting(page, row)
+        else navigate(destination)
     }
 
     SettingsFrame(strings.searchSettingsHint, strings, back, "page-Search") {
