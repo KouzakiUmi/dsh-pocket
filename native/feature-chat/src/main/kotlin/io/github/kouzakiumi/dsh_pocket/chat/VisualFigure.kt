@@ -43,7 +43,8 @@ internal fun VisualFigure(part: ReplyPart, title: String?, s: L10n) {
     var opened by remember { mutableStateOf<Pair<ReplyPart, String?>?>(null) }
     val expands = part.expands()
     Box(Modifier.fillMaxWidth()) {
-        Box(Modifier.padding(top = if (expands) 28.dp else 0.dp)) {
+        VisualPieceActions(part, title, s, if (expands) ({ opened = part to title }) else null,
+            Modifier.padding(top = if (expands) 28.dp else 0.dp)) {
             when (part) {
                 is ReplyPart.Chart -> ReplyChart(part, s)
                 is ReplyPlot -> PlotFigure(part, s)
@@ -90,17 +91,13 @@ internal fun VisualFigure(part: ReplyPart, title: String?, s: L10n) {
 }
 
 @Composable
-private fun FigureHeader(node: ReplyPart, title: String?, s: L10n, close: () -> Unit) {
-    val actions = LocalVisualImageActions.current
-    val name = title ?: when {
-        node is ReplyPart.Table -> s.viewFullTable
-        node is ReplyPlot && !node.scatter -> s.viewFullPlot
-        else -> s.viewFullChart
-    }
+internal fun BoxScope.figureExport(node: ReplyPart, title: String?, s: L10n): ((Boolean) -> Unit)? {
+    val actions = LocalVisualImageActions.current ?: return null
     val layer = rememberGraphicsLayer()
-    var pending by remember { mutableStateOf<CompletableDeferred<Unit>?>(null) }
+    var pending by remember(node, title) { mutableStateOf<CompletableDeferred<Unit>?>(null) }
     fun export(save: Boolean) {
-        actions?.deliver(save) {
+        if (pending != null) return
+        actions.deliver(save) {
             val ready = CompletableDeferred<Unit>()
             pending = ready
             try {
@@ -111,8 +108,8 @@ private fun FigureHeader(node: ReplyPart, title: String?, s: L10n, close: () -> 
             }
         }
     }
-    Box(Modifier.fillMaxWidth().height(56.dp)) {
-        pending?.let { ready ->
+    pending?.let { ready ->
+        Box(Modifier.matchParentSize()) {
             DisposableEffect(ready) { onDispose { ready.cancel() } }
             // Render a complete copy only after the user chooses save or share. It has no
             // toolbar, expansion key or scroll offsets, and never enters the screen contents.
@@ -142,14 +139,27 @@ private fun FigureHeader(node: ReplyPart, title: String?, s: L10n, close: () -> 
                 Text(appName, style = MaterialTheme.typography.labelSmall)
             }
         }
+    }
+    return ::export
+}
+
+@Composable
+private fun FigureHeader(node: ReplyPart, title: String?, s: L10n, close: () -> Unit) {
+    val name = title ?: when {
+        node is ReplyPart.Table -> s.viewFullTable
+        node is ReplyPlot && !node.scatter -> s.viewFullPlot
+        else -> s.viewFullChart
+    }
+    Box(Modifier.fillMaxWidth().height(56.dp)) {
+        val export = figureExport(node, title, s)
         Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             IconButton(onClick = close) { ChatGlyph(0xe002, s.commonClose) }
             Text(title.orEmpty(), Modifier.weight(1f).semantics { contentDescription = name }, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-            if (actions != null) {
-                IconButton(onClick = { export(true) }, enabled = pending == null) { ChatGlyph(0xe02d, s.chatSaveToPhotos) }
-                IconButton(onClick = { export(false) }, enabled = pending == null) { ChatGlyph(0xe020, s.viewCardShareImage) }
+            if (export != null) {
+                IconButton(onClick = { export(true) }) { ChatGlyph(0xe02d, s.chatSaveToPhotos) }
+                IconButton(onClick = { export(false) }) { ChatGlyph(0xe020, s.viewCardShareImage) }
             }
         }
     }

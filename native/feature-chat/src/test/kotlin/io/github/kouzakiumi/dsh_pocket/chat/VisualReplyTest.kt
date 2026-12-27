@@ -15,6 +15,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VisualReplyTest {
+    @Test fun cardCsvQuotesCellsAndNeverPastesAnExecutableFormula() {
+        val table = visualTable(listOf("Label", "@value"), emptyList(), listOf(
+            listOf("a,b", "-1,200"), listOf("=cmd()", "+3.20e-5%"), listOf("line\n\"two\"", "-text"),
+        ))
+        assertEquals("Label,'@value\n\"a,b\",\"-1,200\"\n'=cmd(),+3.20e-5%\n\"line\n\"\"two\"\"\",'-text",
+            visualCsv(table, L10n.forTag("en")))
+        val chart = ReplyPart.Chart("line", listOf("A", "B", "C"),
+            listOf(ReplyPart.Series("Rate", listOf(2.0, 0.0, -0.00056), setOf(1))), "%", null)
+        assertEquals(",Rate\nA,2\nB,\nC,-5.6E-4", visualCsv(chart, L10n.forTag("en")))
+        assertNull(visualCsv(ReplyPart.Note("hello", null), L10n.forTag("en")))
+    }
+
     @Test fun liveSectionsShareInputValuesButNeverAcquirePluginActions() {
         val raw = """{"v":2,"type":"form","label":"Plan","children":[
             {"type":"tabs","items":[
