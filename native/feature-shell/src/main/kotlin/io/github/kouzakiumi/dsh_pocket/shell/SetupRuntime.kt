@@ -46,7 +46,7 @@ internal class SetupRuntime(private val host: ManagedEngineHost, private val sco
         ensure(start = !current.safe && (beside || autoStart))
     }
 
-    fun ensure(retry: Boolean = false, start: Boolean = true) {
+    fun ensure(retry: Boolean = false, start: Boolean = true, release: EngineReport? = null) {
         if (active || (attempted && !retry)) return
         attempted = true
         active = true
@@ -54,8 +54,16 @@ internal class SetupRuntime(private val host: ManagedEngineHost, private val sco
         generation++
         scope.launch {
             try {
-                var current = withContext(Dispatchers.IO) { host.read() }
+                var current = withContext(Dispatchers.IO) {
+                    if (release == null) host.read() else (host as RootMaintenanceHost).leaveMaintenance(release)
+                }
                 report = current
+                if (release != null && !start) {
+                    // An exit-only choice must never install or launch anything. A pending
+                    // upgrade retains its explicit retry action.
+                    failed = current.phase == "error" || EngineAction.INSTALL in current.actions()
+                    return@launch
+                }
                 if (EngineAction.INSTALL in current.actions()) {
                     current = withContext(Dispatchers.IO) {
                         host.perform(EngineAction.INSTALL, current)
@@ -63,7 +71,8 @@ internal class SetupRuntime(private val host: ManagedEngineHost, private val sco
                     }
                     report = current
                 }
-                if (start && current.phase == "installed" && !current.safe && EngineAction.START in current.actions()) {
+                if (start && (current.phase == "installed" || release != null) && (!current.safe || release != null) &&
+                    EngineAction.START in current.actions()) {
                     current = withContext(Dispatchers.IO) {
                         host.perform(EngineAction.START, current)
                         host.read()

@@ -85,6 +85,7 @@ internal fun EngineStatus(
     var requested by remember(host) { mutableStateOf<Boolean?>(null) }
     var confirm by remember(host) { mutableStateOf<EngineAction?>(null) }
     var command by remember(host) { mutableStateOf<EngineAction?>(null) }
+    var leaveMaintenance by remember(host) { mutableStateOf<Boolean?>(null) }
     var manualStart by rememberSaveable(host) { mutableStateOf(false) }
     var report by remember(host) { mutableStateOf<EngineReport?>(null) }
     var failed by remember(host) { mutableStateOf(false) }
@@ -93,10 +94,15 @@ internal fun EngineStatus(
     LaunchedEffect(host, revision) {
         val write = requested
         val action = command
-        if (action != null && action != EngineAction.STOP) manualStart = true
+        val restart = leaveMaintenance
+        if ((action != null && action != EngineAction.STOP) || restart == true) manualStart = true
         val expected = report
         try {
             val current = withContext(Dispatchers.IO) {
+                if (restart != null) {
+                    val released = (host as RootMaintenanceHost).leaveMaintenance(checkNotNull(expected))
+                    if (restart && EngineAction.START in released.actions()) host.perform(EngineAction.START, released)
+                }
                 if (action == EngineAction.INSTALL) login?.beginSetup(expected?.installed == null)
                 if (action != null) host.perform(action, checkNotNull(expected))
                 if (write != null) host.automaticSafeMode(write)
@@ -107,9 +113,13 @@ internal fun EngineStatus(
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
+            if (restart != null) {
+                report = withContext(Dispatchers.IO) { runCatching { host.read() }.getOrNull() } ?: report
+            }
             failed = true
         } finally {
             command = null
+            leaveMaintenance = null
             requested = null
             busy = false
         }
@@ -202,7 +212,14 @@ internal fun EngineStatus(
                 current.abi?.let { DshSettingsValueRow(strings.phoneEngineArchitecture, it) }
                 current.installed?.let { DshSettingsValueRow(strings.hubPluginInstalledVersion, it) }
                 current.bundled?.let { DshSettingsValueRow(strings.commonVersion, it) }
-                if (current.maintenance) DshSettingsRow(strings.fileSharingEngineLocked)
+                if (current.maintenance && host is RootMaintenanceHost) {
+                    RootMaintenanceBanner(host, strings, busy || login?.connecting == true, failed) { restart ->
+                        if (!busy && login?.connecting != true) {
+                            leaveMaintenance = restart
+                            refresh()
+                        }
+                    }
+                } else if (current.maintenance) DshSettingsRow(strings.fileSharingEngineLocked)
                 if (login != null && current.phase == "running" && !current.maintenance) {
                     DshSettingsRow(
                         title = when {

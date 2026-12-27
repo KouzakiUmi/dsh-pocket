@@ -8,11 +8,11 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.coroutines.suspendCoroutine
 import io.github.kouzakiumi.dsh_pocket.shell.EngineReport
-import io.github.kouzakiumi.dsh_pocket.shell.ManagedEngineHost
+import io.github.kouzakiumi.dsh_pocket.shell.RootMaintenanceHost
 import io.github.kouzakiumi.dsh_pocket.shell.ManagedEngineRun
 
 /** The preview may inspect the runtime. Only a StandaloneChatHost may sign in to it. */
-internal class PocketEngineSettings(context: android.content.Context) : ManagedEngineHost {
+internal class PocketEngineSettings(context: android.content.Context) : RootMaintenanceHost {
     private val applicationContext = context.applicationContext
     override fun currentRun(): ManagedEngineRun? {
         val controller = runtime
@@ -55,6 +55,24 @@ internal class PocketEngineSettings(context: android.content.Context) : ManagedE
         }
     }
     override fun automaticSafeMode(enabled: Boolean) = runtime.setAutoSafe(enabled)
+
+    override fun openMaintenanceFiles(activity: android.app.Activity): Boolean =
+        !activity.isFinishing && !activity.isDestroyed && runtime.isRootfsSafeForMaintenance() &&
+            io.github.kouzakiumi.dsh_pocket.files.saf.SafDocumentsUi.open(applicationContext, activity, "rootfs")
+
+    override suspend fun disableMaintenance(expected: EngineReport) {
+        val controller = runtime
+        controller.awaitInitialProbe()
+        suspendCoroutine<Unit> { done ->
+            synchronized(controller) {
+                check(expected.maintenance && EngineReport.from(controller.statusSnapshot()) == expected)
+                // Retire open documents and revoke SAF grants through the original runtime barrier.
+                controller.setRootMaintenance(false) { failure ->
+                    if (failure == null) done.resume(Unit) else done.resumeWithException(failure)
+                }
+            }
+        }
+    }
 
     override suspend fun perform(action: EngineAction, expected: EngineReport) {
         val controller = runtime
