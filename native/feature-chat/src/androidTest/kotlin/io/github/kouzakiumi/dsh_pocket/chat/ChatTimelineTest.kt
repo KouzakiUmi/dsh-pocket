@@ -260,6 +260,36 @@ class ChatTimelineTest {
         assertEquals(1, files)
     }
 
+    @Test fun moreMenuUsesTheSameReplyForShareAndSpeechAndKeepsSourceOnlyForPlugins() {
+        val body = "~~~dsh-ui\n" + """{"type":"metric","label":"Total","value":"7"}""" + "\n~~~"
+        val reply = AssistantChatItem("a2", body, "", seq = 2, messageId = "host-answer")
+        var quoted = ""
+        var spoken = ""
+        var shared = ""
+        var plugin = ""
+        val action = ChatMessageAction("Inspect", "Example", "inspect", false) { _, source -> plugin = source }
+        val actions = ChatReplyMenu(onShare = { shared = it.key }, onRead = { _, passage -> spoken = passage })
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalChatMessageActions provides listOf(action)) {
+                    ChatTimeline(listOf(reply), buildChatTimelineLabels(L10n.forTag("en")),
+                        onQuote = { quoted = it }, replyMenu = actions)
+                }
+            }
+        }
+        for (tag in listOf("chat_item-a2-quote", "chat_item-a2-menu-read",
+            "chat_item-a2-menu-share", "message-action-inspect")) {
+            rule.onNodeWithTag("chat_item-a2-more").performClick()
+            rule.onNodeWithTag(tag).performScrollTo().performClick()
+        }
+        rule.runOnIdle {
+            assertEquals("[View] Total=7", spoken)
+            assertEquals(spoken, quoted)
+            assertEquals("a2", shared)
+            assertEquals(body, plugin)
+        }
+    }
+
     @Test fun pluginActsOnTheHostMessageIdAndOnlyTheSelectedPassage() {
         val events = mutableListOf<Pair<String, String>>()
         val action = ChatMessageAction("Translate", "Example", "translate", false) { id, body -> events.add(id to body) }

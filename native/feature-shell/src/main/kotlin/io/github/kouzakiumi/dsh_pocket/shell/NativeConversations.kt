@@ -1763,6 +1763,24 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             { stillCurrent() && chat.owns(actions) }, { if (stillCurrent()) openTranslation() })
     }
     val timer = rememberChatTimer(chat, model.chatView?.hostId, strings)
+    fun ownsReply(reply: AssistantChatItem) = stillCurrent() && !reply.streaming &&
+        chat.session.state.value.items.any { it === reply }
+    val replyMenu = ChatReplyMenu(
+        reading = reading.takeIf { voice.reading },
+        onShare = { reply ->
+            if (ownsReply(reply) && reply.settledReply) {
+                inbox.offer(ShellEntry.Share(conversation = chat, replyKey = reply.key))
+            }
+        },
+        onRead = { reply, text ->
+            if (ownsReply(reply)) {
+                if (voice.reading && reading == reply.id) voice.stopReading() else {
+                    reading = reply.id
+                    voice.read(text)
+                }
+            }
+        },
+    )
     CompositionLocalProvider(LocalChatTurnLayout provides turns, LocalReasoningTranslator provides translator,
         LocalVisualTimerAlarm provides timer) {
     WithGeneratedMedia(host, chat.id, strings, images, ::stillCurrent, ::writable,
@@ -1850,20 +1868,15 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                     })
                 }
             },
+            replyMenu = replyMenu,
             replyActions = { reply ->
                 if (reply.text.isNotBlank() && reply.settledReply) IconButton(onClick = {
-                    if (chat === model.selection && model.owns(host)) {
-                        inbox.offer(ShellEntry.Share(conversation = chat, replyKey = reply.key))
-                    }
+                    replyMenu.onShare(reply)
                 }, modifier = Modifier.size(36.dp).testTag("chat-reply-share")) {
                     ChatGlyph(0xe020, strings.commonShare, 20, DshThemeTokens.colors.textTertiary)
                 }
-                val active = voice.reading && reading == reply.id
-                ChatReplyVoiceButton(active, strings) {
-                    if (active) voice.stopReading() else {
-                        reading = reply.id
-                        voice.read(reply.text)
-                    }
+                ChatReplyVoiceButton(replyMenu.reading == reply.id, strings) {
+                    replyMenu.onRead(reply, chatReplyPlainText(reply.text, strings))
                 }
             },
             onSlashQuery = { slash = if (chat.importedText == chat.draft) null else it },

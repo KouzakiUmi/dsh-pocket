@@ -11,7 +11,7 @@ internal data class VisualReply(val title: String?, val body: ReplyPart)
 
 internal sealed interface ReplyPart {
     data class Group(val row: Boolean, val items: List<ReplyPart>) : ReplyPart
-    data class Note(val text: String, val tone: String?) : ReplyPart
+    data class Note(val text: String, val tone: String?, val callout: Boolean = false) : ReplyPart
     data class Metric(val label: String, val value: String, val tone: String?, val caption: String?) : ReplyPart
     data class Rows(val title: String?, val badge: String?, val items: List<Entry>) : ReplyPart
     data class Entry(val label: String, val detail: String? = null, val value: String? = null, val status: String? = null)
@@ -29,7 +29,7 @@ internal sealed interface ReplyPart {
     ) : ReplyPart
 }
 
-private const val CARD_BYTES = 16_384
+internal const val CARD_BYTES = 16_384
 private const val REPLY = "[dsh-ui reply]"
 
 // Bound nesting before building the JSON tree, including discarded or unknown keys.
@@ -82,7 +82,7 @@ internal fun parseVisualReply(block: MarkdownBlock.CodeBlock): VisualReply? {
                         type == "callout" -> "info"
                         obj["muted"]?.jsonPrimitive?.boolean == true -> "muted"
                         else -> null
-                    })
+                    }, callout = type == "callout")
                 }
                 "metric" -> {
                     obj.only("label", "value", "tone", "caption")

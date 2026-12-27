@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.settings.share
 
+import io.github.kouzakiumi.dsh_pocket.chat.chatReplyPlainText
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
 import java.time.Instant
@@ -62,14 +63,17 @@ internal fun shareSource(
             is AssistantChatItem -> {
                 val seq = item.seq ?: return@mapNotNull null
                 if (item.streaming) return@mapNotNull null
-                val text = redactShare(item.text.trimEnd()).limit(400_000)
+                val source = item.text.trimEnd()
+                val text = redactShare(source).limit(400_000)
+                val summary = chatReplyPlainText(source, s)
+                val plain = if (summary == source) null else redactShare(summary).limit(400_000).takeIf { it != text }
                 val thought = redactShare(item.reasoning.trim()).limit(400_000).ifEmpty { null }
                 if (text.isBlank() && thought == null && !item.interrupted) return@mapNotNull null
                 val span = times[seq]
                 val end = item.time ?: span?.time
                 val begin = span?.firstToken?.takeIf { end != null && it in 1..end } ?: end
                 ReplayEntry("reply", time(begin), text, duration = if (begin != null && end != null) end - begin else null,
-                    thinking = thought, interrupted = item.interrupted,
+                    thinking = thought, interrupted = item.interrupted, plain = plain,
                     model = (item.model ?: span?.model)?.let { redactShare(it).limit(80) },
                     messageKey = item.key.takeIf { text.isNotBlank() }, round = round, step = item.step ?: span?.step,
                     turn = (item.turn ?: span?.turn)?.takeIf { it > 0 } ?: -round)

@@ -105,7 +105,7 @@ object ChatMarkdownParser {
     )
     private val STANDALONE_IMAGE = Regex("""^!\[([^\]]*)]\(([^)\s]+)(?:\s+"[^"]*")?\)\s*$""")
     private val HEADING = Regex("""^(#{1,6})(?:\s+(.*?))?\s*#*\s*$""")
-    private val FENCE_OPEN = Regex("""^ {0,3}(`{3,}|~{3,})(.*)$""")
+    internal val FENCE_OPEN = Regex("""^ {0,3}(`{3,}|~{3,})(.*)$""")
     private val UNORDERED_ITEM = Regex("""^ {0,3}[-*+]\s+(.*)$""")
     private val ORDERED_ITEM = Regex("""^ {0,3}(\d{1,9})[.)]\s+(.*)$""")
     private val TASK_PREFIX = Regex("""^\[([ xX])]\s+(.*)$""")
@@ -389,7 +389,7 @@ object ChatMarkdownParser {
     private fun isIndentedContinuation(line: String): Boolean =
         line.startsWith("  ") || line.startsWith("\t")
 
-    private fun isClosingFence(line: String, markerChar: Char, markerLen: Int): Boolean {
+    internal fun isClosingFence(line: String, markerChar: Char, markerLen: Int): Boolean {
         val trimmed = line.trimStart()
         val leadingSpaces = line.length - trimmed.length
         if (leadingSpaces > 3) return false

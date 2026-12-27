@@ -356,7 +356,7 @@ fun L10n.ShareScreen(
     }
     fun send(out: Output, name: String, save: Boolean = false) {
         val content = share ?: return
-        val excerpt = content.entries.firstOrNull()?.let { it.text.ifBlank { it.files.joinToString() }.limit(140) }.orEmpty()
+        val excerpt = content.entries.firstOrNull()?.let { (it.plain ?: it.text).ifBlank { it.files.joinToString() }.limit(140) }.orEmpty()
         decision = Confirmation(if (save) commonSave else commonShare, "$name · $count\n${content.title}\n\n$excerpt") {
             withStorage(save) { perform(if (save) commonSaveFailed else viewShareOpenFailed) {
                 val prepared = if (out == Output.Html || out == Output.File) prepare(content) else content
@@ -372,7 +372,7 @@ fun L10n.ShareScreen(
     }
     val ttlOptions = mapOf("7d" to remoteHostedTtlWeek, "30d" to remoteHostedTtlMonth, "forever" to remoteHostedTtlForever)
     val outgoing = canAct && share?.entries?.any { it.messageKey != null } == true
-    val excerpt = share?.entries?.firstOrNull()?.let { it.text.ifBlank { it.files.joinToString() }.limit(140) }.orEmpty()
+    val excerpt = share?.entries?.firstOrNull()?.let { (it.plain ?: it.text).ifBlank { it.files.joinToString() }.limit(140) }.orEmpty()
     val label = if (hostedOnly || activeLinks != null) remoteHostedMyLinks else when (pane) {
         SharePane.Home -> commonShare
         SharePane.Select -> viewSharePickMessages
@@ -500,7 +500,7 @@ fun L10n.ShareScreen(
                 val id = requireNotNull(row.messageKey)
                 DshSettingsRow(
                     title = if (row.type == "user") viewShareYou else "DSH",
-                    subtitle = row.text.ifBlank { row.files.joinToString().ifEmpty { viewShareImageMarker } }.limit(260),
+                    subtitle = (row.plain ?: row.text).ifBlank { row.files.joinToString().ifEmpty { viewShareImageMarker } }.limit(260),
                     trailing = { Checkbox(checked = id in editing, onCheckedChange = null) },
                     onClick = { editing = if (id in editing) editing - id else editing + id },
                 )
