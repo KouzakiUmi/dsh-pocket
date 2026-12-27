@@ -49,8 +49,26 @@ fun WorkspaceImportHost(
     onImported: () -> Unit,
     canOpen: (String) -> Boolean,
     onOpen: (Workspace, String) -> Unit,
-): ((Workspace) -> Unit)? = key(carrier) {
-    if (carrier !is HttpWsCarrier) return@key null
+): ((Workspace) -> Unit)? {
+    if (carrier !is HttpWsCarrier) return null
+    return key(carrier) {
+        ActiveWorkspaceImport(carrier, strings, managing, workspaces, current, onAuthRequired,
+            onImported, canOpen, onOpen)
+    }
+}
+
+@Composable
+private fun ActiveWorkspaceImport(
+    carrier: HttpWsCarrier,
+    strings: L10n,
+    managing: Boolean,
+    workspaces: List<Workspace>?,
+    current: () -> Boolean,
+    onAuthRequired: () -> Unit,
+    onImported: () -> Unit,
+    canOpen: (String) -> Boolean,
+    onOpen: (Workspace, String) -> Unit,
+): ((Workspace) -> Unit)? {
     val scope = rememberCoroutineScope()
     val owns by rememberUpdatedState(current)
     val rows by rememberUpdatedState(workspaces)
@@ -64,7 +82,7 @@ fun WorkspaceImportHost(
             catch (_: Exception) { null } // The original menu hides unadvertised capabilities.
         } else null
     }
-    val api = source ?: return@key null
+    val api = source ?: return null
     val row = target
     if (row != null) key(row, api) {
         val active = workspaces?.importTarget(row)
@@ -99,7 +117,7 @@ fun WorkspaceImportHost(
             target = chosen
         }
     }
-    select
+    return select
 }
 
 // Newly imported session IDs and updatedAt change as the import runs. They are not folder identity.
