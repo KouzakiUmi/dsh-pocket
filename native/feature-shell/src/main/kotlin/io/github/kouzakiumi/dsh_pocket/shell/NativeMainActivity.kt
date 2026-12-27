@@ -412,6 +412,10 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                         if (!current()) EntryProblem(strings.stateLinkOpenFailed, strings, ::close)
                         else strings.ShareScreen(
                             ::close, frame?.items.orEmpty(), frame?.title.orEmpty(), share.link, share.file,
+                            session = chat?.session, replyKey = share.replyKey,
+                            publish = { document, mime ->
+                                model.getApplication<Application>().publishDownload(document, mime, ::current)
+                            },
                             personalization = profile,
                             hostedOnly = share.hostedOnly, current = ::current, onContinue = { text, attachment ->
                                 if (current() && nav.currentBackStackEntry === route) {

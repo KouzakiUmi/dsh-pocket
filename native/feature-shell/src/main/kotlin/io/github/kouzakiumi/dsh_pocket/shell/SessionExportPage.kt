@@ -34,7 +34,8 @@ internal fun sessionLogZipName(id: String) =
 private const val ZIP = "application/zip"
 
 @Suppress("DEPRECATION")
-private suspend fun Context.publishLog(file: File): String {
+internal suspend fun Context.publishDownload(file: File, mime: String = ZIP, current: () -> Boolean = { true }): String {
+    check(current())
     val base = Environment.DIRECTORY_DOWNLOADS + "/DSH-Go"
     if (Build.VERSION.SDK_INT < 29) {
         val folder = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "DSH-Go")
@@ -45,7 +46,7 @@ private suspend fun Context.publishLog(file: File): String {
     }
     val uri = checkNotNull(contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
         put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
-        put(MediaStore.MediaColumns.MIME_TYPE, ZIP)
+        put(MediaStore.MediaColumns.MIME_TYPE, mime)
         put(MediaStore.MediaColumns.RELATIVE_PATH, base)
         put(MediaStore.MediaColumns.IS_PENDING, 1)
     }))
@@ -62,6 +63,7 @@ private suspend fun Context.publishLog(file: File): String {
             }
         }
         currentCoroutineContext().ensureActive()
+        check(current())
         val ready = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
         check(contentResolver.update(uri, ready, null, null) == 1)
         return base
@@ -109,7 +111,7 @@ internal fun SessionExportPage(
                     context.startActivity(Intent.createChooser(intent, strings.commonShare))
                     handedOff = true
                 } else {
-                    val location = withContext(Dispatchers.IO) { context.publishLog(file) }
+                    val location = withContext(Dispatchers.IO) { context.publishDownload(file) }
                     if (current()) notice = strings.featuresExportSavedTo(location)
                 }
             } catch (cancelled: CancellationException) {
