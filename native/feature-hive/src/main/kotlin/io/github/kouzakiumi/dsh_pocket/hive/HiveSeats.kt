@@ -54,7 +54,7 @@ internal fun HiveHostView.candidates(disabledLocally: Set<String>): Map<HiveCand
         val disabled = if (device === owner) disabledLocally else emptySet()
         for (entry in device.roomCandidates(disabled)) {
             val candidate = HiveCandidate(device.id, entry.id)
-            if (candidate.address(owner.id).length <= 128) put(candidate, entry.label.ifBlank { entry.id })
+            if (candidate.address(owner.id).length <= 128) put(candidate, hiveAgentName(entry.id, entry.label))
         }
     }
 }

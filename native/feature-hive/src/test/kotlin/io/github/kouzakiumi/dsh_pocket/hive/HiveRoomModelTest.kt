@@ -118,6 +118,18 @@ class HiveRoomModelTest {
     }
 
     @Test
+    fun roomAndPickerUseAgentNamesWithoutReplacingPersonalMemberNames() {
+        val host = HiveHostView.fromJson(Json.parseToJsonElement("""
+            {"id":"phone","agents":[{"id":"dsh","label":"DSH, the DeepSeek agent of this host"},
+                {"id":"codex","label":"Codex CLI"},{"id":"other","label":"Helper"}]}
+        """).jsonObject)
+        assertEquals(listOf("DSH", "Codex", "Helper"), host.candidates(emptySet()).values.toList())
+        val seat = HiveRoomSeat("s", "claude", "phone", "Claude Code", "Reader")
+        assertEquals("Reader", seat.displayName)
+        assertEquals("Claude", seat.copy(name = "").displayName)
+    }
+
+    @Test
     fun onlyExplicitOneTimePermissionOptionsCanBeBatched() {
         val always = HiveAskOption("save", "Save", "allow-always")
         val once = HiveAskOption("yes", "OK", "allow_once")

@@ -143,6 +143,19 @@ class HiveSeatClientTest {
     }
 
     @Test(timeout = 30_000)
+    fun modelAlreadyAppliedDuringRefreshIsConfirmedWithoutSendingAnotherWrite(): Unit = runBlocking {
+        val host = Host()
+        host.reply = { _, _ -> caps() }
+        val member = host.member()
+        val before = member.read()
+        host.reply = { _, _ -> caps("next") }
+        val result = member.change(before, HiveSeatChoice.Model("next"))
+        assertNull(result.issue)
+        assertEquals("next", result.catalog?.caps?.model)
+        assertEquals(listOf("capabilities", "capabilities"), host.calls.map { it.first })
+    }
+
+    @Test(timeout = 30_000)
     fun sessionReplacementDuringPreflightStopsDispatchEvenWhenRoomAndAgentAreUnchanged(): Unit = runBlocking {
         val host = Host()
         val member = host.member()
