@@ -32,17 +32,18 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
-private val CHANNEL_PROTOCOLS = listOf("openai", "anthropic", "responses", "gemini")
+private val CHANNEL_PROTOCOLS = listOf("anthropic", "openai", "responses", "gemini")
 private val CHANNEL_TRANSPORTS = listOf("gateway", "direct")
 private val CHANNEL_AUTH_HEADERS = listOf("auto", "bearer", "x-api-key", "x-goog-api-key")
 
 private fun parseChannelModels(raw: String): List<String> =
-    raw.split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    raw.split(Regex("[,，\\s]+")).filter { it.isNotEmpty() }.distinct()
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ChannelSettingsForm(
     old: ChannelSummary?,
+    others: List<ChannelSummary>,
     routes: ModelRoutes,
     strings: L10n,
     busy: Boolean,
@@ -56,29 +57,45 @@ internal fun ChannelSettingsForm(
         note: String,
         transport: String,
         authHeader: String,
+        mapping: ChannelMapping,
     ) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var name by remember { mutableStateOf(old?.name.orEmpty()) }
-    var endpoints by remember { mutableStateOf(old?.endpoints ?: emptyMap()) }
-    var models by remember { mutableStateOf(old?.models?.joinToString("\n").orEmpty()) }
+    val initial = channelPresets.first()
+    var name by remember { mutableStateOf(old?.name ?: initial.name) }
+    var endpoints by remember { mutableStateOf(old?.endpoints ?: initial.endpoints) }
+    var models by remember { mutableStateOf((old?.models ?: initial.models).joinToString("\n")) }
+    var mapping by remember { mutableStateOf(old?.mapping ?: ChannelMapping()) }
+    var advanced by remember { mutableStateOf(old?.mapping?.let {
+        it.slots.isNotEmpty() || it.reasoning.isNotEmpty() || it.fallbacks.isNotEmpty()
+    } == true) }
+    var listed by remember { mutableStateOf<List<String>?>(null) }
+    var picking by remember { mutableStateOf(false) }
+    var revision by remember { mutableStateOf(0) }
     var secret by remember { mutableStateOf("") }
     var note by remember { mutableStateOf(old?.note.orEmpty()) }
     var transport by remember {
-        mutableStateOf(old?.transport?.takeIf { it in CHANNEL_TRANSPORTS } ?: "direct")
+        mutableStateOf(old?.transport?.takeIf { it in CHANNEL_TRANSPORTS } ?: "gateway")
     }
     var authHeader by remember {
         mutableStateOf(old?.authHeader?.takeIf { it in CHANNEL_AUTH_HEADERS } ?: "auto")
     }
     var fetchingModels by remember { mutableStateOf(false) }
     var modelsError by remember { mutableStateOf<String?>(null) }
+    fun sourceChanged() {
+        revision++
+        picking = false
+        listed = null
+        modelsError = null
+    }
 
     // Changing endpoints must never forward a saved credential to a different origin.
     val needsKey = old == null || !old.hasKey || endpoints != old.endpoints
     val parsedModels = parseChannelModels(models)
+    val preset = channelPreset(endpoints)
     val canSave = !busy && !fetchingModels &&
         name.isNotBlank() &&
-        parsedModels.isNotEmpty() &&
+        (parsedModels.isNotEmpty() || preset != null) &&
         endpoints.isNotEmpty() &&
         (!needsKey || secret.isNotBlank())
 
@@ -95,6 +112,25 @@ internal fun ChannelSettingsForm(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                Text(strings.channelPreset, style = MaterialTheme.typography.labelLarge)
+                Text(strings.channelPresetHint, style = MaterialTheme.typography.bodySmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    (channelPresets + listOf(null)).forEach { choice ->
+                        FilterChip(
+                            selected = choice == preset,
+                            enabled = !busy && old?.hasPrivateOptions != true,
+                            label = { Text(choice?.name ?: strings.agentApiKeyCustom) },
+                            modifier = Modifier.testTag("channel-preset-${choice?.id ?: "custom"}"),
+                            onClick = {
+                                if (name.isBlank() || name.trim() == preset?.name) name = choice?.name.orEmpty()
+                                endpoints = choice?.endpoints.orEmpty()
+                                models = choice?.models.orEmpty().joinToString("\n")
+                                mapping = mapping.copy(reasoning = emptyList())
+                                sourceChanged()
+                            },
+                        )
+                    }
+                }
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -115,7 +151,7 @@ internal fun ChannelSettingsForm(
                             } else {
                                 endpoints + (protocol to input.trim())
                             }
-                            modelsError = null
+                            sourceChanged()
                         },
                         modifier = Modifier.fillMaxWidth().testTag("channel-endpoint-$protocol"),
                         enabled = !busy && old?.hasPrivateOptions != true,
@@ -130,7 +166,7 @@ internal fun ChannelSettingsForm(
                             onClick = {
                                 endpoints = if (protocol in endpoints) endpoints - protocol
                                     else endpoints + (protocol to "")
-                                modelsError = null
+                                sourceChanged()
                             },
                             label = { Text("Gemini · " + strings.modelChannelOfficial) },
                             modifier = Modifier.testTag("channel-gemini-official"),
@@ -141,18 +177,46 @@ internal fun ChannelSettingsForm(
                     value = models,
                     onValueChange = {
                         models = it
+                        revision++
                         modelsError = null
                     },
                     modifier = Modifier.fillMaxWidth().testTag("channel-models"),
                     enabled = !busy,
                     label = { Text(strings.agentEndpointModels) },
-                    supportingText = { Text(strings.agentEndpointModelsHint) },
+                    supportingText = {
+                        Text(if (parsedModels.size > 1) strings.modelChannelModelsDefaultHint else strings.channelModelsHint)
+                    },
                     minLines = 2,
                 )
-                Row(
+                if (parsedModels.isEmpty()) {
+                    Text(strings.channelModelsEmpty, style = MaterialTheme.typography.bodySmall)
+                } else {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        parsedModels.forEachIndexed { index, id ->
+                            FilterChip(
+                                selected = index == 0,
+                                enabled = !busy,
+                                modifier = Modifier.testTag("channel-default-$index"),
+                                onClick = {
+                                    models = (listOf(id) + (parsedModels - id)).joinToString("\n")
+                                    revision++
+                                },
+                                label = { Text(id) },
+                            )
+                        }
+                    }
+                }
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
                 ) {
+                    if (parsedModels.isNotEmpty() || listed != null) {
+                        TextButton(
+                            onClick = { picking = true },
+                            enabled = !fetchingModels && !busy,
+                            modifier = Modifier.testTag("channel-choose"),
+                        ) { Text(strings.modelChannelModelsChoose) }
+                    }
                     TextButton(
                         modifier = Modifier.testTag("channel-fetch"),
                         enabled = !busy && !fetchingModels,
@@ -167,9 +231,7 @@ internal fun ChannelSettingsForm(
                             val requestEndpoints = endpoints
                             val requestKey = secret
                             val requestAuth = authHeader
-                            val requestModels = models
-                            fun stillCurrent() = endpoints == requestEndpoints && secret == requestKey &&
-                                authHeader == requestAuth && models == requestModels
+                            val requestRevision = revision
                             scope.launch {
                                 try {
                                     val fetched = routes.models(
@@ -179,12 +241,15 @@ internal fun ChannelSettingsForm(
                                         authHeader = requestAuth,
                                     )
                                     ensureActive()
-                                    if (stillCurrent()) models = fetched.joinToString("\n")
+                                    if (revision == requestRevision) {
+                                        listed = fetched
+                                        picking = true
+                                    }
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (_: Exception) {
                                     // Never display a provider response or a URL that could contain a secret.
-                                    if (stillCurrent()) {
+                                    if (revision == requestRevision) {
                                         modelsError = strings.modelChannelModelsManual(strings.channelProbeFailed)
                                     }
                                 } finally {
@@ -201,7 +266,7 @@ internal fun ChannelSettingsForm(
                     value = secret,
                     onValueChange = {
                         secret = it
-                        modelsError = null
+                        sourceChanged()
                     },
                     modifier = Modifier.fillMaxWidth().testTag("channel-secret"),
                     enabled = !busy,
@@ -271,12 +336,23 @@ internal fun ChannelSettingsForm(
                             selected = authHeader == option,
                             onClick = {
                                 authHeader = option
-                                modelsError = null
+                                sourceChanged()
                             },
                             enabled = !busy,
                             label = { Text(if (option == "auto") strings.channelAuthAuto else option) },
                             modifier = Modifier.testTag("channel-auth-$option"),
                         )
+                    }
+                }
+                TextButton(
+                    enabled = !busy,
+                    onClick = { advanced = !advanced },
+                    modifier = Modifier.testTag("channel-advanced"),
+                ) { Text(strings.channelAdvanced) }
+                if (advanced) {
+                    Text(strings.channelAdvancedHint, style = MaterialTheme.typography.bodySmall)
+                    ChannelAdvancedMapping(strings, parsedModels, mapping, others, transport == "gateway", !busy) {
+                        mapping = it
                     }
                 }
                 if (busy || fetchingModels) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -300,11 +376,22 @@ internal fun ChannelSettingsForm(
                 onClick = {
                     val key = secret
                     secret = ""
-                    onSave(name, endpoints, parsedModels, key, note.trim(), transport, authHeader)
+                    sourceChanged()
+                    onSave(name, endpoints, parsedModels, key, note.trim(), transport, authHeader, mapping)
                 },
             ) {
                 Text(strings.commonSave)
             }
         },
     )
+    if (picking) {
+        ChannelModelPicker(
+            strings, (parsedModels + listed.orEmpty()).distinct(), parsedModels,
+            reasoning = false, dismiss = { picking = false },
+        ) {
+            models = it.joinToString("\n")
+            modelsError = null
+            picking = false
+        }
+    }
 }
