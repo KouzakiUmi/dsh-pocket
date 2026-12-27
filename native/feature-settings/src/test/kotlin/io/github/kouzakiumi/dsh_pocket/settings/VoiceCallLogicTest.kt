@@ -6,6 +6,31 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VoiceCallLogicTest {
+    @Test fun readingEvidenceIsPerReplyAndNeverIncludesSpokenTextOrEndpoint() {
+        val observations = mutableListOf<Pair<String, String>>()
+        val report = VoiceReadEvidence { stage, backend -> observations += stage to backend }
+        report.failed() // No request was made before authorization.
+        assertTrue(observations.isEmpty())
+        repeat(3) {
+            report.requested(true)
+            report.opening()
+            report.started()
+        }
+        report.failed()
+        report.failed()
+        assertEquals(listOf("synthesis_requested", "playback_opening", "playback_started", "failed")
+            .map { it to "deepseek" }, observations)
+        observations.clear()
+        val other = VoiceReadEvidence { stage, backend -> observations += stage to backend }
+        other.requested(false)
+        other.opening()
+        other.failed()
+        other.started() // Late TTS callback.
+        assertEquals(listOf("synthesis_requested" to "unknown", "failed" to "unknown"), observations)
+        assertEquals(listOf("HungUp", "Permission", "Microphone", "NoRecognizer", "Background", "Failed"),
+            CallEnd.entries.map { it.name })
+    }
+
     private val en = L10n.of(L10nLocale.En)
     private fun reply(key: String, text: String, live: Boolean = false) =
         AssistantChatItem(key, text, "", streaming = live)

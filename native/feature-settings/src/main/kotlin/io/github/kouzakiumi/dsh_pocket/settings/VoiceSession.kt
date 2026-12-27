@@ -135,6 +135,11 @@ class VoiceSession internal constructor(
     }
 
     internal val platform = app as? VoicePlatform
+    internal fun recordStage(stage: String, backend: String = "unknown", code: Int? = null) {
+        runCatching { platform?.recordVoiceStage(app, stage, backend, code) }
+    }
+
+    internal fun readEvidence() = VoiceReadEvidence { stage, backend -> recordStage(stage, backend) }
     internal val prefs = FlutterSharedPrefsStore(app)
     var phase by mutableStateOf(VoicePhase.Idle)
         private set
@@ -469,6 +474,7 @@ class VoiceSession internal constructor(
         error = null
         reading = true
         output = scope.launch {
+            val evidence = readEvidence()
             try {
                 val raw = withContext(Dispatchers.IO) { prefs.string(OUTPUT_KEY) }
                 val clean = withContext(Dispatchers.Default) { spokenText(text) }
@@ -478,26 +484,29 @@ class VoiceSession internal constructor(
                     return@launch
                 }
                 when (val source = voiceSource(raw)) {
-                    "system" -> speakOnDevice(app, strings, clean, ::active)
+                    "system" -> speakOnDevice(app, strings, clean, ::active, evidence = evidence)
                     "openai", "deepseek" -> {
                         val profile = if (source == "openai") profiles.service(input = false) else null
                         val service = cloud(profile, input = false, voice = deepSeekVoice(raw))
                         for (part in speechChunks(clean, 600)) {
                             ensureActive()
                             if (!active()) return@launch
+                            evidence.requested(service.deepSeek)
                             val audio = service.read(part)
                             ensureActive()
                             if (!active()) return@launch
-                            playCloudVoice(app, audio, service.deepSeek, ::active)
+                            playCloudVoice(app, audio, service.deepSeek, ::active, evidence = evidence)
                         }
                     }
                     else -> report(strings.speechNotSetUp)
                 }
             } catch (_: TimeoutCancellationException) {
+                evidence.failed()
                 report(strings.speechReadFailed)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (problem: Exception) {
+                evidence.failed()
                 report(if (problem is VoiceNotConfigured && !problem.deepSeek) strings.speechNotSetUp
                     else strings.cloudFailure(problem, strings.speechReadFailed))
             } finally {

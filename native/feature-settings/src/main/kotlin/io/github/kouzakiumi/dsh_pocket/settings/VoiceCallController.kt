@@ -45,8 +45,14 @@ internal class VoiceCallController(
     private var replyDone = true
     private var readable = ""
     private var spoken = 0
-    var phase by mutableStateOf(CallPhase.Starting)
-        private set
+    private var readingEvidence = voice.readEvidence()
+    private var currentPhase by mutableStateOf(CallPhase.Starting)
+    var phase: CallPhase
+        get() = currentPhase
+        private set(value) {
+            if (currentPhase != value && value == CallPhase.Listening) voice.recordStage("listening")
+            currentPhase = value
+        }
     var ended by mutableStateOf<CallEnd?>(null)
         private set
     var choices by mutableStateOf(CallChoices())
@@ -74,6 +80,7 @@ internal class VoiceCallController(
     private suspend fun settings() = withContext(Dispatchers.IO) { CallChoices.parse(voice.prefs.string(CALL_KEY)) }
 
     fun start(permission: suspend (Boolean) -> Boolean) {
+        voice.recordStage("call_started")
         voice.cancel()
         voice.stopReading()
         scope.launch {
@@ -88,12 +95,14 @@ internal class VoiceCallController(
                 val allowed = try { permission(choices.background) } finally { asking = false }
                 if (!allowed) return@launch end(CallEnd.Permission)
                 if (hidden || !live()) return@launch end(CallEnd.Background)
+                voice.recordStage("preparing")
                 val saved = settings()
                 choices = saved
                 val opened = voice.platform?.openCall(voice.app, saved.pause, saved.bargeIn, saved.speaker, this@VoiceCallController)
                     ?: return@launch end(CallEnd.Microphone)
                 device = opened
                 if (!live()) return@launch end(CallEnd.Failed)
+                voice.recordStage("capture_started")
                 speaker = opened.speaker(saved.speaker)
                 since = SystemClock.elapsedRealtime()
                 phase = CallPhase.Listening
@@ -235,6 +244,7 @@ internal class VoiceCallController(
 
     private fun cutIn() {
         if (!overlap) return
+        voice.recordStage("interrupted")
         overlap = false
         confirmation?.cancel()
         cutAt = caption
@@ -254,6 +264,7 @@ internal class VoiceCallController(
     }
 
     override fun utterance(wav: ByteArray, durationMs: Int) {
+        if (live()) voice.recordStage("utterance_ready")
         if (!canHear() || durationMs < 350) {
             wav.fill(0)
             if (overlap) carryOn() else if (phase == CallPhase.Hearing) phase = CallPhase.Listening
@@ -268,11 +279,14 @@ internal class VoiceCallController(
         error = null
         recognition = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val text = try {
-                route.recognize(wav).trim()
+                voice.recordStage("recognizing", "cloud")
+                route.recognize(wav).trim().also { voice.recordStage("recognized", "cloud") }
             } catch (cancel: CancellationException) {
                 if (!isActive) throw cancel
+                voice.recordStage("failed", "cloud")
                 ""
             } catch (failure: Exception) {
+                voice.recordStage("failed", "cloud")
                 if (ticket == recognizing && canHear() && !overlap) error = if (failure is CallUtteranceTooLong)
                     s.speechTooLong else s.cloudFailure(failure, s.speechListenFailed)
                 ""
@@ -294,6 +308,7 @@ internal class VoiceCallController(
         stopVoice()
         chat.forget()
         turns.add(CallTurn(text))
+        readingEvidence = voice.readEvidence()
         heard = text
         caption = ""
         readable = ""
@@ -330,6 +345,7 @@ internal class VoiceCallController(
     private fun reply(text: String, done: Boolean) {
         if (!live() || replyDone || turns.isEmpty()) return
         val previous = turns.last()
+        if (previous.answer.isEmpty() && text.isNotEmpty()) voice.recordStage("reply_received")
         if (text.isNotEmpty()) cue?.cancel()
         turns[turns.lastIndex] = previous.copy(answer = text)
         if (!text.startsWith(previous.answer)) {
@@ -349,6 +365,7 @@ internal class VoiceCallController(
     }
 
     private fun readNext() {
+        val evidence = readingEvidence
         playback = scope.launch {
             try {
                 while (live() && spoken < readable.length) {
@@ -357,6 +374,7 @@ internal class VoiceCallController(
                     val source = output
                     if (source.unavailable) throw VoiceNotConfigured()
                     val service = source.service
+                    if (service != null) evidence.requested(service.deepSeek)
                     val bytes = service?.read(part)
                     try {
                         ensureActive()
@@ -370,8 +388,8 @@ internal class VoiceCallController(
                         }
                         playing = progress
                         device?.playing(true)
-                        if (bytes == null) speakOnDevice(voice.app, s, part, ::live, progress)
-                        else playCloudVoice(voice.app, bytes, checkNotNull(service).deepSeek, ::live, progress)
+                        if (bytes == null) speakOnDevice(voice.app, s, part, ::live, progress, evidence)
+                        else playCloudVoice(voice.app, bytes, checkNotNull(service).deepSeek, ::live, progress, evidence)
                         ensureActive()
                         spoken += part.length
                         caption = readable.take(spoken)
@@ -385,8 +403,10 @@ internal class VoiceCallController(
                 }
             } catch (cancel: CancellationException) {
                 if (!isActive) throw cancel
+                evidence.failed()
                 error = s.speechReadFailed
             } catch (failure: Exception) {
+                evidence.failed()
                 if (live()) error = s.cloudFailure(failure, s.speechReadFailed)
             } finally {
                 if (playback === coroutineContext.job && live()) {
@@ -418,6 +438,7 @@ internal class VoiceCallController(
 
     private fun end(reason: CallEnd) {
         if (ended != null) return
+        voice.recordStage("call_ended", code = reason.ordinal)
         ended = reason
         phase = CallPhase.Ended
         prompt?.answer?.complete(false)

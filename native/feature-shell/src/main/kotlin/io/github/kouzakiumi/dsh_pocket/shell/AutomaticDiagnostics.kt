@@ -200,8 +200,10 @@ internal class AutomaticDiagnostics(
         withContext(worker) { AutomaticDiagnosticFacts(host.diagnosticFacts(), clock()) }
     }
 
-    private suspend fun save(next: DiagnosticCheckpoint) {
-        val committed = withContext(NonCancellable + worker) {
+    private suspend fun save(next: DiagnosticCheckpoint) = withContext(NonCancellable) {
+        // A cancellation on the return from IO must not make the in-memory watermarks lag
+        // a completed disk write. The caller rechecks its owner before the next RPC.
+        val committed = withContext(worker) {
             val success = runCatching { storage.write(next.encode()) }.getOrDefault(false)
             if (!success) runCatching { storage.write(next.failed("store_failed").encode()) }
             success
@@ -226,8 +228,16 @@ internal class AutomaticDiagnostics(
             if (!current() || !facts.recoverable) return
             val base = saved?.let(checkpoint::merge) ?: checkpoint
             val baseline = base.advance(facts, clock(), recovery = true)
-            val success = withContext(worker) { storage.write(baseline.encode()) }
-            if (success && current()) checkpoint = baseline
+            val caller = currentCoroutineContext().job
+            withContext(NonCancellable) {
+                val success = withContext(worker) { storage.write(baseline.encode()) }
+                if (success && caller.isActive && current()) checkpoint = baseline
+                else {
+                    // A dismissed page must not silently unlock polling on the next restart.
+                    // Keep any valid watermarks consumed, including after a failed Android commit.
+                    save(baseline.failed("store_failed"))
+                }
+            }
         } catch (_: Exception) {
             currentCoroutineContext().ensureActive()
             // Preserve the lock on partial evidence, storage failure or timeout.

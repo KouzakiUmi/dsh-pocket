@@ -25,6 +25,8 @@ interface VoicePlatform {
     fun claimMicrophone(): AutoCloseable?
     fun systemFailed(context: Context): Boolean
     fun diagnostics(context: Context, error: Int?)
+    /** Only fixed call/reader stages. Never pass speech, endpoints or exception text. */
+    fun recordVoiceStage(context: Context, stage: String, backend: String, code: Int?) {}
     suspend fun capture(
         seconds: Int, stop: CompletableDeferred<Unit>, ready: () -> Unit, level: (Float) -> Unit,
     ): ByteArray?
