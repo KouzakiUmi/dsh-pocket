@@ -150,6 +150,46 @@ class NativeChatSessionTest {
         }
     }
 
+    @Test(timeout = 30_000) fun loginRefusalOnAnOpenSocketRetiresPromptsApprovalsAndUploadsWithoutReplay() = runBlocking {
+        for ((path, status) in listOf("/api/session/prompt" to 401, "/api/\$events/result" to 403,
+            "/api/session/uploadFileBinary" to 401)) {
+            MockWebServer().use { server ->
+                val peer = SessionPeer(server)
+                NativeChatSession("s", server.url("/").toString(), "test=fixture") { true }.use { chat ->
+                    val events = peer.next().getString("streamId")
+                    peer.item(events, JSONObject().put("type", "ready").put("clientId", "one"))
+                    val follow = peer.follow("s")
+                    peer.item(events, JSONObject().put("type", "waterfall").put("eventId", "approval")
+                        .put("agentId", "s").put("event", "approval/request")
+                        .put("request", JSONObject().put("toolName", "bash")))
+                    peer.item(follow, JSONObject().put("type", "snapshot").put("cursor", 0)
+                        .put("records", JSONArray()).put("header", JSONObject().put("id", "s")))
+                    val actions = checkNotNull(withTimeout(5_000) { chat.state.first { it.actions != null } }.actions)
+                    val ticket = actions.pending.value.single()
+                    server.enqueue(MockResponse().setResponseCode(status))
+                    val rejected = runCatching {
+                        when (path) {
+                            "/api/session/prompt" -> actions.commands.prompt("send")
+                            "/api/session/uploadFileBinary" -> actions.commands.stageFile("test.txt", byteArrayOf(1))
+                            else -> actions.respond(ticket, HostOutcome.AllowOnce)
+                        }
+                    }
+                    assertTrue(rejected.isFailure)
+                    withTimeout(5_000) { chat.state.first { it.phase == NativeChatFrame.Phase.SIGN_IN_REQUIRED } }
+                    assertTrue(actions.pending.value.isEmpty())
+                    assertNull(chat.state.value.actions)
+                    chat.foreground(false)
+                    chat.foreground(true)
+                    assertEquals(NativeChatFrame.Phase.SIGN_IN_REQUIRED, chat.state.value.phase)
+                    assertTrue(runCatching { actions.commands.prompt("old login") }.exceptionOrNull() is RetiredSessionOperation)
+                    assertEquals("/api/remote.mux", server.takeRequest(5, TimeUnit.SECONDS)?.path)
+                    assertEquals(path, server.takeRequest(5, TimeUnit.SECONDS)?.path?.substringBefore('?'))
+                    assertEquals(2, server.requestCount)
+                }
+            }
+        }
+    }
+
     @Test(timeout = 30_000) fun resumeRequiresFreshSnapshotAndRejectsOldApprovalWithReusedId() = runBlocking {
         MockWebServer().use { server ->
             val first = SessionPeer(server)
