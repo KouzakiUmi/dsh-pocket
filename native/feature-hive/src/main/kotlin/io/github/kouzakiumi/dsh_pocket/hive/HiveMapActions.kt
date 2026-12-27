@@ -227,7 +227,7 @@ internal fun HiveMapMemberPanel(
             Text(view.title.ifBlank { room }, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         member.task?.let { task ->
-            val title = if (view.each) s.hiveViewOf(member.name) else task.title
+            val title = view.taskLabel(task, s)
             val step = if (task.steps.isEmpty()) "" else "  ${task.step}/${task.steps.size}"
             Text(title + step, style = MaterialTheme.typography.titleSmall)
             if (task.state == HiveRoomTaskState.Need && task.question != null) {

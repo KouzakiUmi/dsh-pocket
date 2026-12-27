@@ -173,7 +173,7 @@ internal fun HiveHome(state: HiveRoomScreenState, s: L10n, actions: HiveRoomCall
                     if (rooms.isEmpty()) empty() else {
                         Column(Modifier.testTag(HiveRoomTags.RoomList), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             for ((id, view) in rooms) key(id) {
-                                HiveRoomCard(id, view, snapshot, s, hour.now, Modifier.fillMaxWidth(), actions.onSelectRoom)
+                                HiveRoomCard(id, view, snapshot, s, hour.now, Modifier.fillMaxWidth(), actions.onSelectRoom, wide = true)
                             }
                         }
                         if (create != null) OutlinedButton(create, Modifier.fillMaxWidth()) { Text(s.hiveNewRoom) }

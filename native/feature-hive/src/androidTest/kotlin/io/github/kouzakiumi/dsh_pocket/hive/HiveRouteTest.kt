@@ -15,8 +15,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxFrameHandler
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLink
@@ -88,6 +87,11 @@ class HiveRouteTest {
         val past = host.overview(emptySet(), until = 6)
         assertEquals(HiveCellStatus.Busy, past.members.first().status)
         assertEquals("reply", past.activity.first().text)
+        val view = past.rooms.getValue("r")
+        val job = view.tasks.getValue("t")
+        assertEquals("Review", view.taskLabel(job, en))
+        assertEquals(en.hiveViewOf("Codex"), view.copy(each = true).taskLabel(job, en))
+        assertEquals("Review", job.title)
         assertEquals(listOf(5L, 3L), past.listed.map { it.time })
     }
 
