@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.ssh
 
 import android.content.Context
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.ChatViewPrefs
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSecureSecretStore
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.NamespacedSecretStore
@@ -39,11 +40,13 @@ internal class SshBook(
     private val read: () -> String?,
     private val commit: (String?) -> Boolean,
     secretStore: SecretStore,
+    private val forget: (String) -> Boolean = { true },
 ) {
     constructor(prefs: PrefsStore, secrets: SecretStore) : this(
         { prefs.string(HOSTS) },
         { if (it == null) prefs.remove(HOSTS) else prefs.putString(HOSTS, it) },
         secrets,
+        { id -> ChatViewPrefs.forgetRemote(prefs, "ssh", id) },
     )
 
     constructor(context: Context) : this(FlutterSharedPrefsStore(context), FlutterSecureSecretStore(context))
@@ -158,6 +161,7 @@ internal class SshBook(
                     }
                     committing = true
                     if (!commit(replacement)) failSsh(Problem.SAVE)
+                    if (next == null && !forget(id)) failSsh(Problem.SAVE)
                     // First trust belongs to the in-flight login. Editing, removal, or resetting an
                     // existing pin invalidates that host's active transport and any pending retry.
                     val invalidates = if (updated == null) expected?.pin != null else {

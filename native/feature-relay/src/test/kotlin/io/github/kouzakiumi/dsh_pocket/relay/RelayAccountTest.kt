@@ -92,12 +92,18 @@ class RelayAccountTest {
             assertEquals("/api/v1/auth/refresh", rotation.path)
             assertFalse(rotation.path.orEmpty().contains("fixture-refresh-token"))
             server.enqueue(MockResponse().setResponseCode(204))
-            first.logout()
+            var forgotten = 0
+            first.logout {
+                assertEquals(setOf("$prefix.pins"), secrets.records.keys)
+                forgotten++
+            }
             val logout = server.takeRequest()
             assertEquals("DELETE", logout.method)
             assertEquals("Bearer new-access-credential", logout.getHeader("Authorization"))
             assertEquals(setOf("$prefix.pins"), secrets.records.keys)
             assertFalse(second.current)
+            assertTrue(runCatching { second.logout { forgotten++ } }.isFailure)
+            assertEquals(1, forgotten)
             assertTrue(runCatching { second.accessToken() }.isFailure)
         }
     }

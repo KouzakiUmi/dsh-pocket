@@ -272,7 +272,7 @@ internal class RelayAccount(
         return result
     }
 
-    suspend fun logout() {
+    suspend fun logout(onSignedOut: () -> Unit = {}) {
         checkOwner()
         val previous = generation
         val token = try { accessToken() } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
@@ -287,6 +287,7 @@ internal class RelayAccount(
                 store.delete("credentials")
                 store.delete("identity")
                 // Host pins belong to the server and are retained on sign-out.
+                onSignedOut()
             }
         }
     }
