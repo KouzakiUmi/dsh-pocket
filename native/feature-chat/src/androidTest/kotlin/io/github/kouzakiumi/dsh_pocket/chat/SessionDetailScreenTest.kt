@@ -23,6 +23,25 @@ class SessionDetailScreenTest {
     )
     private val end = SessionTraceEvent(Kind.End, 5, start + 2000, 4, reason = "completed")
 
+    @Test fun overviewRoutesEachFigureSeparatelyAndOnlyTheTitleRenames() {
+        val clicks = mutableListOf<String>()
+        val turns = sessionTurnsOf(events + end)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                Column {
+                    OverviewFigures(turns, SessionUsage(projectedTokens = 94, contextWindow = 100), 2, s, "Title",
+                        rename = { clicks += "rename" }, trajectory = { clicks += "trace" },
+                        changes = { clicks += "files" }, context = { clicks += "usage" })
+                }
+            }
+        }
+        rule.onNodeWithText(s.activityUsageContextFull).assertExists()
+        for (name in listOf("title", "elapsed", "steps", "files", "speed", "context")) {
+            rule.onNodeWithTag("overview-$name").performClick()
+        }
+        rule.runOnIdle { assertEquals(listOf("rename", "trace", "trace", "files", "usage", "usage"), clicks) }
+    }
+
     @Test fun usageShowsNextRequestBreakdownAndHidesWarningWhenOnlyTheLastSampleRemains() {
         var usage by mutableStateOf(SessionUsage(projectedTokens = 92, pressureTokens = 23, contextWindow = 100,
             systemTokens = 20, toolsTokens = 12, messageTokens = 60))

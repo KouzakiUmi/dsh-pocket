@@ -53,19 +53,25 @@ fun sessionContextFraction(frame: NativeChatFrame): Double? {
 }
 
 @Composable
-fun SessionContextTab(frame: NativeChatFrame, s: L10n, model: ModelSelection? = null) {
-    val turns = remember(frame.artifactLog) { sessionTurns(frame.artifactLog) }
+internal fun sessionUsage(frame: NativeChatFrame, turns: List<SessionTurn>): UsageSnapshot {
     val owner = frame.actions
     val live = key(owner) { owner?.usage?.collectAsState()?.value ?: UsageSnapshot(seed = null) }
     // A pre-projection host can still show the counts of the loaded turns.
-    val usage = remember(live, turns) {
-        if (live.hasTokenUsage) live.usage else {
+    return remember(live, turns) {
+        if (live.hasTokenUsage) live else {
             val loaded = turns.fold(SessionTurnUsage()) { total, turn -> total + turn.usage }
-            live.usage.copy(uncachedInput = loaded.uncachedInput, output = loaded.output,
-                cacheRead = loaded.cacheRead, cacheWrite = loaded.cacheWrite)
+            live.copy(usage = live.usage.copy(uncachedInput = loaded.uncachedInput, output = loaded.output,
+                cacheRead = loaded.cacheRead, cacheWrite = loaded.cacheWrite))
         }
     }
-    SessionUsageContent(usage, turns, s, model?.let { knownPricing["${it.provider}/${it.model}"] },
+}
+
+@Composable
+fun SessionContextTab(frame: NativeChatFrame, s: L10n, model: ModelSelection? = null) {
+    val turns = remember(frame.artifactLog) { sessionTurns(frame.artifactLog) }
+    val owner = frame.actions
+    val live = sessionUsage(frame, turns)
+    SessionUsageContent(live.usage, turns, s, model?.let { knownPricing["${it.provider}/${it.model}"] },
         if (live.failed && owner != null) owner::retryUsage else null)
 }
 
