@@ -13,9 +13,6 @@ internal class SessionPulse {
     fun add(event: AssistantChunkEvent) {
         val chunk = event.chunk
         when (chunk) {
-            is TextDeltaChunk -> addUnits(event, chunk.text)
-            is ReasoningDeltaChunk -> addUnits(event, chunk.text)
-            is ToolCallDeltaChunk -> addUnits(event, chunk.argumentsDelta)
             is UsageChunk -> add(
                 entry(
                     "attemptId" to event.attemptId,
@@ -23,7 +20,7 @@ internal class SessionPulse {
                     "outputTokens" to chunk.usage.outputTokens,
                 ),
             )
-            else -> Unit
+            else -> addUnits(event, units(chunk))
         }
     }
 
@@ -38,8 +35,7 @@ internal class SessionPulse {
         return result
     }
 
-    private fun addUnits(event: AssistantChunkEvent, text: String) {
-        val units = units(text)
+    private fun addUnits(event: AssistantChunkEvent, units: Int) {
         if (units <= 0) return
         add(
             entry(
@@ -61,6 +57,13 @@ internal class SessionPulse {
 
     companion object {
         const val MAX_ENTRIES = 256
+
+        fun units(chunk: StreamChunk): Int = when (chunk) {
+            is TextDeltaChunk -> units(chunk.text)
+            is ReasoningDeltaChunk -> units(chunk.text)
+            is ToolCallDeltaChunk -> units(chunk.argumentsDelta)
+            else -> 0
+        }
 
         /** 0.1-token units: CJK runes 6, other non-whitespace runes 3. */
         fun units(text: String): Int {

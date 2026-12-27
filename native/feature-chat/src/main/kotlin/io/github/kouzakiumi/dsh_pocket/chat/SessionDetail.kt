@@ -21,13 +21,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
+val LocalSessionClockSkew = compositionLocalOf { 0L }
+
 @Composable
 internal fun sessionElapsed(start: Long, end: Long?): Long {
     if (end != null) return (end - start).coerceAtLeast(0)
-    val elapsed by produceState((System.currentTimeMillis() - start).coerceAtLeast(0), start) {
+    val localStart = start + LocalSessionClockSkew.current
+    val elapsed by produceState((System.currentTimeMillis() - localStart).coerceAtLeast(0), localStart) {
         while (true) {
             delay(1000)
-            value = (System.currentTimeMillis() - start).coerceAtLeast(0)
+            value = (System.currentTimeMillis() - localStart).coerceAtLeast(0)
         }
     }
     return elapsed

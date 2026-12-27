@@ -27,6 +27,9 @@ data class NativeChatProgress(
     val stepStartedAt: Long? = null,
     val retry: Int? = null,
     val timeline: NativeTimelineProjection? = null,
+    val compactingSince: Long? = null,
+    val clockSkewMs: Long = 0,
+    val rate: NativeTokenRate? = null,
 )
 
 /** Null means no control cut yet. A missing resident session asks for a fresh seed, while
@@ -92,7 +95,9 @@ internal class NativeProgressFold(private val base: SessionProjections) {
                 todos = if (event.seq > afterTodos) emptyList() else value.todos,
                 turnStartedAt = time, stepStartedAt = null, retry = null,
             )
-            "turn/end" -> value = value.copy(turnStartedAt = null, stepStartedAt = null, retry = null)
+            "turn/end" -> value = value.copy(turnStartedAt = null, stepStartedAt = null, retry = null, compactingSince = null)
+            "compaction/start" -> value = value.copy(compactingSince = time)
+            "compaction/end" -> value = value.copy(compactingSince = null)
             "step/start" -> value = value.copy(stepStartedAt = time, retry = null)
             "step/end" -> value = value.copy(stepStartedAt = null, retry = null)
             "llm/retry" -> value = value.copy(retry = jInt(data, "retry"))

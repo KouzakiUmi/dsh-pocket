@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatProgress
+import kotlin.math.roundToLong
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -43,6 +44,7 @@ internal fun ProgressDeck(
     s: L10n, cards: List<DockCard>, folded: Boolean, onFold: (Boolean) -> Unit,
     progress: NativeChatProgress, todos: DockTodos?, goal: ProgressGoal?, activity: DockActivity?,
     busy: Boolean, reducedMotion: Boolean, onGoal: () -> Unit, onTrajectory: () -> Unit,
+    sameClock: Boolean = false, running: Boolean = activity != null,
 ) {
     val haptic = LocalHapticFeedback.current
     val stacked = folded && cards.size > 1
@@ -107,7 +109,8 @@ internal fun ProgressDeck(
                             }
                             DockCard.Goal -> if (goal != null) GoalPill(s, goal, stacked, busy, onGoal)
                             DockCard.Activity -> if (activity != null) ActivityPill(
-                                s, progress, activity, todos.takeIf { folded }, stacked, reducedMotion, onTrajectory,
+                                s, progress, activity, todos.takeIf { folded && running }, stacked, reducedMotion,
+                                sameClock, onTrajectory,
                             )
                         }
                     }
@@ -238,21 +241,35 @@ private fun ProgressLine(fraction: Float) {
 @Composable
 private fun ActivityPill(
     s: L10n, progress: NativeChatProgress, activity: DockActivity,
-    todos: DockTodos?, stacked: Boolean, reducedMotion: Boolean, onClick: () -> Unit,
+    todos: DockTodos?, stacked: Boolean, reducedMotion: Boolean, sameClock: Boolean, onClick: () -> Unit,
 ) {
     var stats by remember { mutableStateOf(false) }
     LaunchedEffect(stats) { if (stats) { delay(4000); stats = false } }
+    val rate = progress.rate
+    val gauge = remember(rate == null) { DockSpeedGauge() }
+    var speed by remember(gauge) { mutableDoubleStateOf(0.0) }
+    var level by remember(gauge) { mutableIntStateOf(1) }
+    LaunchedEffect(rate, sameClock) {
+        if (rate == null) return@LaunchedEffect
+        do {
+            val now = System.currentTimeMillis()
+            speed = rate.tokensPerSecond(now, sameClock)
+            level = gauge.update(speed, now)
+            if (speed <= 0 && level == 1) break
+            delay(250)
+        } while (true)
+    }
     val action = if (stacked) Modifier else Modifier.testTag("progress-activity")
         .combinedClickable(role = Role.Button, onClickLabel = s.chatViewTurnTrace,
             onLongClick = { stats = true }, onClick = onClick)
     Row(action.fillMaxWidth().heightIn(min = 36.dp).padding(start = 5.dp, end = 14.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        ProgressActivitySprite(activity, s, reducedMotion)
+        ProgressActivitySprite(activity, s, reducedMotion, level)
         val step = progress.stepStartedAt
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             PillText(activity.title, title = true)
-            if (stats && step != null) {
-                ActivityClock(step, Modifier.weight(1f).padding(start = 6.dp), s)
+            if (stats && (step != null || rate != null)) {
+                ActivityClock(step, Modifier.weight(1f).padding(start = 6.dp), s, speed.takeIf { rate != null })
             } else {
                 ActivityDetail(s, activity, progress, Modifier.weight(1f).padding(start = 6.dp))
             }
@@ -293,15 +310,19 @@ private fun ActivityDetail(s: L10n, activity: DockActivity, progress: NativeChat
 }
 
 @Composable
-private fun ActivityClock(started: Long, modifier: Modifier, step: L10n? = null) {
-    val text by produceState(progressClock(System.currentTimeMillis() - started), started) {
+private fun ActivityClock(started: Long?, modifier: Modifier, step: L10n? = null, speed: Double? = null) {
+    val clock = if (started == null) null else produceState(progressClock(System.currentTimeMillis() - started), started) {
         while (true) {
             val elapsed = System.currentTimeMillis() - started
             value = progressClock(elapsed)
             delay(1000 - elapsed.coerceAtLeast(0) % 1000)
         }
-    }
-    PillText(step?.chatCurrentStep(text) ?: text, modifier, color = DshThemeTokens.colors.textTertiary)
+    }.value
+    val text = if (step == null) clock.orEmpty() else listOfNotNull(
+        clock?.let { step.chatCurrentStep(it) },
+        speed?.let { if (it >= 1.0) step.chatTokensPerSecond(it.roundToLong()) else step.chatNoTokensStreaming },
+    ).joinToString(" · ")
+    PillText(text, modifier, color = DshThemeTokens.colors.textTertiary)
 }
 
 private enum class Glyph { Todos, Goal, Pause, Warning, More, Fold, Completed, Working, Pending }

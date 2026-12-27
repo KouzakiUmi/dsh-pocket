@@ -36,6 +36,7 @@ fun SessionProgressDock(
     stopping: Boolean = false,
     pending: List<PendingHostRequest> = emptyList(),
     reducedMotion: Boolean = false,
+    sameClock: Boolean = false,
 ) {
     val actions = frame.actions ?: return
     if (frame.phase != NativeChatFrame.Phase.READY || actions.sessionId != frame.session || !current()) return
@@ -56,13 +57,15 @@ fun SessionProgressDock(
         val host = remember { PresetHost(carrier) { owner() } }
         DisposableEffect(host) { onDispose { host.retire() } }
         val client = remember { SessionProgressClient(host, frame.session) }
-        val activity = if (frame.running) dockActivity(
+        val progress = rememberTimelineProgress(frame).dockClock(sameClock, frame.running)
+        val activity = if (progress.compactingSince != null) DockActivity(strings.activityCompacting)
+        else if (frame.running) dockActivity(
             strings, stopping, pending.filter { it.sessionId == frame.session }.map { it.event },
             frame.items, frame.progress.retry,
         ) else null
         TimelineEditing(host, actions, frame.running) {
             SessionProgressDockContent(
-                strings, frame.session, client, rememberTimelineProgress(frame), frame.goalActivation, activity,
+                strings, frame.session, client, progress, frame.goalActivation, activity,
                 folded, onFold = { value ->
                     touched = true
                     folded = value
@@ -71,6 +74,7 @@ fun SessionProgressDock(
                 onTrajectory = { if (host.live()) onOpenTrajectory() },
                 modifier = modifier,
                 reducedMotion = reducedMotion,
+                sameClock = sameClock, running = frame.running,
             )
         }
     }
@@ -91,9 +95,10 @@ internal fun SessionProgressDockContent(
     onTrajectory: () -> Unit,
     modifier: Modifier = Modifier,
     reducedMotion: Boolean = false,
+    sameClock: Boolean = false,
+    running: Boolean = activity != null,
 ) {
     val scope = rememberCoroutineScope()
-    val running = activity != null
     val raw = remember(progress.goal) { progress.goal?.toDockGoal() }
     var result by remember { mutableStateOf<DockGoalResult?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -135,7 +140,7 @@ internal fun SessionProgressDockContent(
         if (timeline) add(DockCard.Timeline)
         if (todos != null) add(DockCard.Todos)
         if (goal != null) add(DockCard.Goal)
-        if (running) add(DockCard.Activity)
+        if (activity != null) add(DockCard.Activity)
     }
     val typing = LocalConfiguration.current.screenHeightDp < 480 && WindowInsets.ime.getBottom(LocalDensity.current) > 0
     if (!typing && (cards.isNotEmpty() || error != null)) {
@@ -146,6 +151,7 @@ internal fun SessionProgressDockContent(
             if (cards.isNotEmpty()) ProgressDeck(
                 s, cards, folded, onFold, progress, todos, goal, activity, busy,
                 reducedMotion = reducedMotion,
+                sameClock = sameClock, running = running,
                 onGoal = { error = null; dialog = GoalDialog.Actions },
                 onTrajectory = onTrajectory,
             )

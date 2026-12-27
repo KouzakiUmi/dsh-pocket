@@ -9,6 +9,33 @@ class SessionProgressDockLogicTest {
     private val s = L10n.of(L10nLocale.En)
     private val first = NativeProgressGoal("g", 2, "\n  title   \nmore", "active", 2, 5, null)
 
+    @Test fun dockClocksTranslateRemoteTimeOnlyAndManualCompactionHasItsOwnDuration() {
+        val row = NativeChatProgress(turnStartedAt = 1000, stepStartedAt = 1200, clockSkewMs = -400)
+        assertEquals(1000L, row.dockClock(sameClock = true, running = true).turnStartedAt)
+        assertEquals(800L, row.dockClock(sameClock = false, running = true).stepStartedAt)
+        val compact = row.copy(compactingSince = 1600)
+        val duringTurn = compact.dockClock(sameClock = false, running = true)
+        assertEquals(600L, duringTurn.turnStartedAt)
+        assertEquals(1200L, duringTurn.stepStartedAt)
+        val manual = compact.dockClock(sameClock = false, running = false)
+        assertEquals(1200L, manual.turnStartedAt)
+        assertEquals(1200L, manual.stepStartedAt)
+    }
+
+    @Test fun umiRateWaitsForDwellAndUsesSeparateEnterAndExitThresholds() {
+        val speed = DockSpeedGauge()
+        assertEquals(1, speed.update(0.0, 0))
+        assertEquals(2, speed.update(29.0, 100))
+        assertEquals(2, speed.update(120.0, 999))
+        assertEquals(3, speed.update(30.0, 1000))
+        assertEquals(3, speed.update(24.0, 1900))
+        assertEquals(4, speed.update(75.0, 1920))
+        assertEquals(4, speed.update(60.0, 2900))
+        assertEquals(3, speed.update(59.9, 2950))
+        assertEquals(2, speed.update(23.9, 3900))
+        assertEquals(1, speed.update(0.0, 4900))
+    }
+
     @Test fun phraseSlotsMatchTheOriginalUnsignedArithmeticAndDoNotRepeatAdjacentLines() {
         assertEquals(4150167992L, mixActivitySlot(1737558400123L, 37L))
         val lines = (0L..100L).map { i ->

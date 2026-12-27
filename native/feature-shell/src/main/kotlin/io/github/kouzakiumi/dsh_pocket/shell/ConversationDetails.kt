@@ -98,7 +98,7 @@ internal fun ConversationDetails(
         val index = pager.currentPage.coerceIn(tabs.indices)
         if (scroll.layoutInfo.visibleItemsInfo.none { it.index == index }) scroll.scrollToItem(index)
     }
-    val content = @Composable {
+    val details = @Composable {
         Surface(Modifier.fillMaxSize().testTag("session-detail")) {
             Column(Modifier.safeDrawingPadding()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -165,6 +165,10 @@ internal fun ConversationDetails(
                 }
             }
         }
+    }
+    val content = @Composable {
+        val skew = if (model.managedLocal) 0L else frame.progress.clockSkewMs
+        CompositionLocalProvider(LocalSessionClockSkew provides skew) { details() }
     }
     when (presentation) {
         DetailPresentation.Page -> Dialog(onDismissRequest = back,
