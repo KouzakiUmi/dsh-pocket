@@ -26,7 +26,7 @@ private fun String.appTitle(s: L10n): String {
     return head.substring(start + 1, end).replace(tags, "").clippedPart().ifBlank { s.viewAppUntitled }
 }
 
-private fun VisualReply.summary(s: L10n): String {
+internal fun VisualReply.summary(s: L10n): String {
     val parts = mutableListOf<String>()
     fun visit(node: ReplyPart) {
         if (parts.size >= 8) return

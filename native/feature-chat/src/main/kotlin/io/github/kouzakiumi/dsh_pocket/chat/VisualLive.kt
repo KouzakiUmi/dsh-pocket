@@ -218,9 +218,11 @@ internal fun VisualBody(card: VisualReply, s: L10n, draft: ((String) -> Unit)?) 
     val mode = remember(history, rendered) { history.forCard(rendered) }
     CompositionLocalProvider(LocalEdits provides inputs, LocalVisualInteraction provides mode) {
         if (current == null) Text(s.plugInputInvalidValue, color = MaterialTheme.colorScheme.error)
-        VisualPart(rendered.body, s, draft?.takeIf { current != null && mode == VisualInteraction.Ready }?.let { add ->
-            { answer: String, other: String? -> add(rendered.answer(answer, other)) }
-        }, rendered.title)
+        VisualCardActions(rendered, s) {
+            VisualPart(rendered.body, s, draft?.takeIf { current != null && mode == VisualInteraction.Ready }?.let { add ->
+                { answer: String, other: String? -> add(rendered.answer(answer, other)) }
+            }, rendered.title)
+        }
     }
 }
 

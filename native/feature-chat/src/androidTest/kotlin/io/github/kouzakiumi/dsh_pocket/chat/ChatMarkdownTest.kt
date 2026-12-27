@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -196,6 +197,41 @@ class ChatMarkdownTest {
         rule.onNodeWithContentDescription("Wrap").performClick()
         rule.onNodeWithContentDescription("Unwrap").assertIsDisplayed()
         rule.onNodeWithText(patch).assertIsDisplayed()
+    }
+
+    @Test fun pressingAChartOffersItsDataAndWholeCardTextWithoutExportingBeforeSelection() {
+        val s = L10n.forTag("en")
+        val json = """{"type":"chart","kind":"bar","categories":["A","B"],"series":[{"values":[1,2]}]}"""
+        val actions = mutableListOf<Boolean>()
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalVisualImageActions provides VisualImageActions { save, _ -> actions += save }) {
+                    ChatMarkdown("~~~dsh-ui\n$json\n~~~", visualStrings = s)
+                }
+            }
+        }
+        rule.onNodeWithTag("dsh-ui-chart").performTouchInput { longClick() }
+        rule.onNodeWithTag("visual-actions").assertIsDisplayed()
+        rule.onNodeWithTag("visual-copy-data").assertExists()
+        rule.onNodeWithTag("visual-copy-text").assertExists()
+        rule.runOnIdle { assertTrue(actions.isEmpty()) }
+        rule.onNodeWithTag("visual-share").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(listOf(false), actions) }
+        rule.onNodeWithTag("dsh-ui-chart").performTouchInput { longClick() }
+        rule.onNodeWithTag("visual-expand").performScrollTo().performClick()
+        rule.onNodeWithTag("dsh-ui-fullscreen").assertIsDisplayed()
+    }
+
+    @Test fun pressingMetricUsesTheWholeCardActionsWithoutOfferingSpreadsheetData() {
+        val s = L10n.forTag("en")
+        val json = """{"type":"metric","label":"Total","value":"7"}"""
+        rule.setContent {
+            DshTheme(darkTheme = false) { ChatMarkdown("~~~dsh-ui\n$json\n~~~", visualStrings = s) }
+        }
+        rule.onNodeWithTag("visual-card-body").performTouchInput { longClick() }
+        rule.onNodeWithTag("visual-copy-text").assertIsDisplayed()
+        rule.onNodeWithTag("visual-copy-data").assertDoesNotExist()
+        rule.onNodeWithTag("visual-expand").assertDoesNotExist()
     }
 
     @Test fun chartOpensFullScreenWithTapReadoutAndExplicitExportActions() {

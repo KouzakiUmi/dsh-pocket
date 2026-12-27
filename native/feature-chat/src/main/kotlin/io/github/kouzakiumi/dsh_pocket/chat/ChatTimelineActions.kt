@@ -93,7 +93,7 @@ internal fun MessageStamp(time: Long, model: String? = null) {
 
 @Composable
 @Suppress("DEPRECATION")
-private fun copyAction(text: () -> String, labels: ChatTimelineLabels, copied: () -> Unit): () -> Unit {
+internal fun copyAction(text: () -> String, labels: ChatTimelineLabels, copied: () -> Unit): () -> Unit {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     return {
