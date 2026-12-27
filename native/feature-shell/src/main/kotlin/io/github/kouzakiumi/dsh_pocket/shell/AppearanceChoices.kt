@@ -10,12 +10,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -26,18 +26,21 @@ internal object LocalThemePicker : ActivityResultContracts.OpenDocument() {
         super.createIntent(context, input).putExtra(Intent.EXTRA_LOCAL_ONLY, true)
 }
 
+private fun wallpaperSeed(context: Context, active: Boolean): Int? = runCatching {
+    when {
+        Build.VERSION.SDK_INT >= 31 -> context.getColor(android.R.color.system_accent1_500)
+        // 2.3.26 let older phones opt in. Keep an existing selection usable until it is switched off.
+        active && Build.VERSION.SDK_INT >= 27 -> WallpaperManager.getInstance(context)
+            .getWallpaperColors(WallpaperManager.FLAG_SYSTEM)?.primaryColor?.toArgb()
+        else -> null
+    }
+}.getOrNull()
+
 internal fun shellAccent(context: Context, snapshot: AppearanceSnapshot, pack: ThemePack?): DshAccent {
     if (pack != null) return DshAccent.fromThemePack(pack)
     if (snapshot.accentSource == AccentSourcePreference.CUSTOM) return DshAccent.derive(snapshot.accentCustomColor.toInt())
     if (snapshot.accentSource == AccentSourcePreference.WALLPAPER) {
-        val rgb = runCatching {
-            when {
-                Build.VERSION.SDK_INT >= 31 -> context.getColor(android.R.color.system_accent1_600)
-                Build.VERSION.SDK_INT >= 27 -> WallpaperManager.getInstance(context)
-                    .getWallpaperColors(WallpaperManager.FLAG_SYSTEM)?.primaryColor?.toArgb()
-                else -> null
-            }
-        }.getOrNull()
+        val rgb = wallpaperSeed(context, active = true)
         if (rgb != null) return DshAccent.derive(rgb)
     }
     return DshAccent.preset(snapshot.accentPresetId)
@@ -67,42 +70,12 @@ internal fun AppearanceChoices(
     val failed by model.saveFailed.collectAsState()
     if (showLanguage) ChoiceRow("language", strings.engineLanguageTitle, strings, snapshot.language,
         AppLanguagePreference.entries, saving, { it.displayName(strings) }) { model.save { setLanguage(it) } }
-    ThemePacksSection(model, pack, strings, saving)
-    val presets = accentPresets(strings)
-    if (pack == null) {
-        fun AppearancePrefs.selectAccent(source: AccentSourcePreference): Boolean =
-            setAccentSource(source) && (snapshot.themePackId == null || setThemePack(null))
-        val choices = presets + ("custom" to strings.phoneAccentCustom) +
-            if (Build.VERSION.SDK_INT >= 27) mapOf("wallpaper" to strings.pluginsFollowWallpaper) else emptyMap()
-        val current = if (snapshot.accentSource == AccentSourcePreference.PRESET) snapshot.accentPresetId
-            else snapshot.accentSource.wireValue
-        var editing by remember { mutableStateOf(false) }
-        ChoiceRow("accent", strings.shellAccentColor, strings, current, choices.keys.toList(), saving,
-            { choices[it] ?: strings.phoneAccentCustom }) { id ->
-            when (id) {
-                "custom" -> editing = true
-                "wallpaper" -> model.save { selectAccent(AccentSourcePreference.WALLPAPER) }
-                else -> model.save { setAccentPreset(id) && selectAccent(AccentSourcePreference.PRESET) }
-            }
-        }
-        if (editing) {
-            var hex by remember { mutableStateOf("%06X".format(snapshot.accentCustomColor and 0xffffffL)) }
-            val rgb = hex.takeIf { it.matches(Regex("[0-9a-fA-F]{6}")) }?.toLongOrNull(16)
-            AlertDialog(onDismissRequest = { editing = false },
-                title = { Text(strings.shellAccentColor) },
-                text = {
-                    OutlinedTextField(hex, { hex = it.trim().removePrefix("#").take(6) },
-                        singleLine = true, prefix = { Text("#") }, isError = rgb == null)
-                },
-                confirmButton = { TextButton(enabled = rgb != null, onClick = {
-                    if (rgb != null) {
-                        editing = false
-                        model.save { setAccentCustomColor(rgb or 0xff000000L) && selectAccent(AccentSourcePreference.CUSTOM) }
-                    }
-                }) { Text(strings.commonSave) } },
-                dismissButton = { TextButton(onClick = { editing = false }) { Text(strings.commonCancel) } },
-            )
-        }
+    val context = LocalContext.current
+    val wallpaper = remember(context, snapshot.accentSource) {
+        wallpaperSeed(context, snapshot.accentSource == AccentSourcePreference.WALLPAPER)
+    }
+    AccentPalette(strings, snapshot, wallpaper, saving) { source, preset, color ->
+        model.save { chooseAccent(source, preset, color) }
     }
     ChoiceRow("ui", strings.hubSettingsUiFont, strings, snapshot.uiFont, UiFontPreference.entries, saving, {
         when (it) {
@@ -119,9 +92,12 @@ internal fun AppearanceChoices(
             MonoFontPreference.JET_BRAINS -> strings.hubSettingsFontJetBrains
         }
     }) { model.save { setMonoFont(it) } }
-    TileStylePicker(strings, io.github.kouzakiumi.dsh_pocket.core.design.LocalFeatureTileStyle.current, !saving) {
-        model.change { tileStyle(it) }
+    Column(settingFocus("pluginsFeatureIcons")) {
+        TileStylePicker(strings, LocalFeatureTileStyle.current, !saving) {
+            model.change { tileStyle(it) }
+        }
     }
+    ThemePacksSection(model, pack, strings, saving)
     if (failed) Text(strings.commonSaveFailedRetry)
 }
 
@@ -129,7 +105,12 @@ internal fun AppearanceChoices(
 internal fun <T> ChoiceRow(tag: String, title: String, strings: L10n, current: T, values: List<T>,
                           saving: Boolean, label: (T) -> String, choose: (T) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
-    DshSettingsValueRow(title, label(current), Modifier.testTag("choice-$tag"),
+    val focus = when (tag) {
+        "ui" -> settingFocus("hubSettingsUiFont")
+        "mono" -> settingFocus("hubSettingsMonoFont")
+        else -> Modifier
+    }
+    DshSettingsValueRow(title, label(current), focus.testTag("choice-$tag"),
         enabled = !saving, onClick = { expanded = true })
     if (expanded) AlertDialog(
         onDismissRequest = { expanded = false },

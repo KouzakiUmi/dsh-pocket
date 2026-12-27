@@ -12,6 +12,13 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 class WallpaperMediaTest {
+    @Test fun importedLaunchSizeRoundsUpSmallFilesAndShowsOneDecimalBelowTenMegabytes() {
+        assertEquals("1 KB", launchMediaSize(1))
+        assertEquals("2 KB", launchMediaSize(1025))
+        assertEquals("1.5 MB", launchMediaSize(1536L * 1024))
+        assertEquals("11 MB", launchMediaSize(10752L * 1024))
+    }
+
     @get:Rule val folder = TemporaryFolder()
 
     @Test fun legacyRecordsPreserveModeAndUseTheSameCropInBothOrientations() {
