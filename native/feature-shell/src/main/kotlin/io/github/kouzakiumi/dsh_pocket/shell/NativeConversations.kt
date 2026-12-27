@@ -1756,6 +1756,8 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     }
     val workspaceCwd = frame.cwd
     val turns = rememberChatTurnLayout(frame, LocalChatPreferences.current.foldCompletedTurns)
+    val recovery = turns.recovery(requests.isNotEmpty() || frame.inbox.isNotEmpty(),
+        row?.projections?.conversationContinuation, model.managedLocal)
     fun stillCurrent() = chat === model.selection && model.owns(host) && chat.session.state.value.actions === actions
     fun writable() = stillCurrent() && actions != null && chat.owns(actions) && !chat.busy &&
         !chat.stopping && !callOpen && manualRequests.isEmpty() && chat.session.state.value.phase == Phase.READY
@@ -1928,6 +1930,31 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             },
             onAnswerContinued = { question, answers ->
                 if (actions != null) model.replyContinued(chat, actions, question, answers, strings.stateChatAnswerFailed)
+            },
+            onAllowForChat = if (actions != null && chat.grant == null) ({ ticket ->
+                if (stillCurrent()) model.allowForChat(chat, actions, ticket)
+            }) else null,
+            turnAction = { notice ->
+                recovery?.takeIf { it.notice === notice && actions != null }?.let { result ->
+                    val label = when (result.action) {
+                        TurnRecovery.Settings -> strings.chatGoToSettings
+                        TurnRecovery.Update -> strings.updateCheck
+                        TurnRecovery.Model -> strings.chatSwitchModel
+                        TurnRecovery.RepeatText -> strings.commonRetry
+                        TurnRecovery.Continue -> strings.commonContinue
+                        TurnRecovery.Rerun -> if (notice.kind == "error") strings.commonRetry else strings.commonContinue
+                    }
+                    TurnAction(label, !chat.busy && !chat.stopping && !callOpen) {
+                        if (stillCurrent() && chat.session.state.value === frame && !chat.busy && !callOpen) {
+                            when (result.action) {
+                                TurnRecovery.Settings -> inbox.offer(ShellEntry.Page(ShellPage.Providers))
+                                TurnRecovery.Update -> inbox.offer(ShellEntry.Page(ShellPage.About, checkUpdates = true))
+                                TurnRecovery.Model -> chooseModel = true
+                                else -> model.recoverTurn(chat, frame, result, strings)
+                            }
+                        }
+                    }
+                }
             },
             onRespond = { ticket, outcome ->
                 if (actions != null) model.reply(chat, actions, ticket, outcome,

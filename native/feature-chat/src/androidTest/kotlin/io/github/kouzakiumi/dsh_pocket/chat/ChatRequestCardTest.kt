@@ -52,6 +52,24 @@ class ChatRequestCardTest {
         return ctor.newInstance(sessionId, eventId, event)
     }
 
+    @Test fun allowingTheWholeConversationRequiresConfirmationAndRetiresOnReplacement() {
+        fun request(id: String) = pending("s", id, ApprovalRequestedEvent(ApprovalRequest(id, "s", "bash")))
+        var ticket by mutableStateOf(request("first"))
+        var granted = 0
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatRequestCard(ticket, L10n.of(L10nLocale.En), onRespond = { error("no reply") },
+                    onAllowForChat = { granted++ })
+            }
+        }
+        rule.onNodeWithTag("approval-allow-chat").performClick()
+        rule.waitForIdle()
+        assertEquals(0, granted)
+        rule.runOnIdle { ticket = request("next") }
+        rule.onNodeWithTag("approval-allow-chat").assertIsDisplayed()
+        assertEquals(0, granted)
+    }
+
     @Test
     fun approvalCardEmitsExplicitOutcomesAndRespectsEnabled() {
         val outcomes = mutableListOf<HostOutcome>()

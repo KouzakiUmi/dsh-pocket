@@ -550,35 +550,37 @@ private fun NoticeMessage(
 ) {
     val isError = item.kind == "error"
     val colors = DshThemeTokens.colors
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(enabled = onNotice != null) { onNotice?.invoke(item) }
-            .testTag("$TIMELINE_ITEM_TAG-$itemKey-notice"),
-        shape = DshThemeTokens.style.cardShape(),
-        color = if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant,
-        contentColor = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-    ) {
-        Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (isError) {
-                Icon(
-                    imageVector = DshIcons.Warning,
-                    contentDescription = labels.notice,
-                    tint = colors.danger,
-                    modifier = Modifier.size(20.dp),
-                )
+    val summary = labels.visualStrings?.let { item.summary(it) } ?: item.text
+    val details = item.failure?.let { (it.code + "\n" + it.message).trim() } ?: item.details
+        ?: item.text.takeIf { isError && it != summary }
+    var expanded by remember(item) { mutableStateOf(false) }
+    val action = labels.turnAction?.invoke(item)
+    val ink = if (isError) colors.danger else colors.textTertiary
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().clickable(enabled = details != null || onNotice != null) {
+            if (details != null) expanded = !expanded
+            onNotice?.invoke(item)
+        }.testTag("$TIMELINE_ITEM_TAG-$itemKey-notice").padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(24.dp).then(if (isError) Modifier.background(ink.copy(alpha = .1f),
+                RoundedCornerShape(8.dp)) else Modifier), contentAlignment = Alignment.Center) {
+                ChatGlyph(item.glyph, labels.notice, if (isError) 14 else 16, ink)
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                BoundedMessage(item.text, labels) {
-                    Text(text = item.text, style = MaterialTheme.typography.bodyMedium)
+            Column(Modifier.weight(1f)) {
+                BoundedMessage(summary, labels) {
+                    Text(summary, style = MaterialTheme.typography.bodySmall, color = ink)
                 }
-                item.details?.takeIf { it.isNotBlank() }?.let { details ->
-                    BoundedMessage(details, labels) {
-                        Text(
-                            text = details,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+            }
+            if (action != null) androidx.compose.material3.TextButton(
+                onClick = action.invoke, enabled = action.enabled,
+                modifier = Modifier.testTag("$TIMELINE_ITEM_TAG-$itemKey-recover")
+            ) { Text(action.label) }
+        }
+        if (expanded && details != null) {
+            Column(Modifier.padding(start = 32.dp, top = 4.dp)) {
+                BoundedMessage(details, labels) {
+                    SelectionContainer {
+                        Text(details, style = MaterialTheme.typography.bodySmall, color = colors.textTertiary)
                     }
                 }
             }

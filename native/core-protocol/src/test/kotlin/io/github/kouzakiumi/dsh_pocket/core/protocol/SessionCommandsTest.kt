@@ -40,6 +40,20 @@ class SessionCommandsTest {
         val endpoints: List<String> get() = calls.map { it.endpoint }
     }
 
+    @Test fun explicitContinuationHasNoContentAndNormalPromptsStillRequireInput(): Unit = runBlocking {
+        val rpc = FakeRpc()
+        val commands = SessionCommands("parent", rpc)
+        assertTrue(runCatching { commands.prompt("  ") }.isFailure)
+        commands.continueConversation()
+        val call = rpc.calls.single()
+        assertEquals("session/prompt", call.endpoint)
+        val request = call.args.getValue("request") as JsonObject
+        assertEquals(JsonPrimitive("parent"), request["sessionId"])
+        assertEquals(JsonPrimitive("queue"), request["mode"])
+        assertEquals(buildJsonArray {}, request["content"])
+        assertTrue((request["requestId"] as JsonPrimitive).content.isNotBlank())
+    }
+
     @Test fun imageReadsSendOnlyTheReferenceAndRetryOldGatewaysById(): Unit = runBlocking {
         val image = ImageAttachment("a", "image/png", bytes = 3, raw = JSONObject().put("private", true))
         val rpc = FakeRpc { endpoint, args ->

@@ -51,6 +51,21 @@ class ChatTimelineTest {
     @get:Rule
     val rule = createComposeRule()
 
+    @Test fun errorCodeAndRawTextOnlyShowOnExplicitDisclosure() {
+        val failure = io.github.kouzakiumi.dsh_pocket.nativeclient.LlmFailure("403 service detail", "AUTH")
+        val item = NoticeChatItem(1, "error", failure.message, failure)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatTimeline(listOf(item), buildChatTimelineLabels(L10n.forTag("en")))
+            }
+        }
+        rule.onNodeWithText("403 service detail", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Credentials unavailable or permission denied").performClick()
+        rule.onNodeWithText("AUTH\n403 service detail").assertExists()
+        rule.onNodeWithText("Credentials unavailable or permission denied").performClick()
+        rule.onNodeWithText("403 service detail", substring = true).assertDoesNotExist()
+    }
+
     @Test fun generationShowsTheDescriptionAndLocalizedParametersOnlyForValidRequests() {
         val good = UserChatItem(1, 0, "〔生成图像 · 1:1 · 2 张 · Light〈one/v1〉〕\ncat", emptyList(), emptyList())
         val bad = UserChatItem(2, 0, "〔生成视频 · 2 张〕\ndog", emptyList(), emptyList())

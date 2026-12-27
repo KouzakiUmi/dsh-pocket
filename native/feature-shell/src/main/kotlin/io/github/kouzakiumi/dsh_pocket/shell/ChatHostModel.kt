@@ -10,7 +10,6 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatCommandCompactionP
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatTurnEnded
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonUntitledChat
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateAttachmentUploadFailed
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateSendFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatContinuedInNewChat
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatOpenedInNewChat
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatOpenedInNewChatReattach
@@ -31,6 +30,8 @@ import io.github.kouzakiumi.dsh_pocket.settings.VoiceEngineModel
 import io.github.kouzakiumi.dsh_pocket.settings.VoicePlatform
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatCreateFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatModelSwitchFailed
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonContinue
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateSendFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatCommandFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatSyncRequired
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewNewChatModesFailed
@@ -1324,6 +1325,37 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         if (!current(chat, actions) || chat.stopping || !frame.running || chat.session.state.value !== frame) return
         chat.stopping = true
         chat.runOperation(actions, failure, { chat.stopping = false }) { actions.commands.cancel() }
+    }
+
+    fun allowForChat(chat: Conversation, actions: SessionActions, ticket: PendingHostRequest) {
+        val request = (ticket.event as? ApprovalRequestedEvent)?.request ?: return
+        if (!current(chat, actions) || chat.grant != null || ticket in chat.replying ||
+            ticket.sessionId != chat.id || request.sessionId != chat.id || request.eventId != ticket.eventId ||
+            actions.pending.value.none { it === ticket } || request.eventId.isBlank()) return
+        chat.grant = AutoAllowGrant(chat.hostKey, chat.id)
+        // The existing grant collector answers all current tickets once. Redeliveries stay manual.
+    }
+
+    fun recoverTurn(chat: Conversation, frame: NativeChatFrame, action: RecoverableTurn, strings: L10n) {
+        val actions = frame.actions ?: return
+        fun valid(): Boolean {
+            if (!current(chat, actions) || chat.session.state.value !== frame || frame.running ||
+                frame.phase != NativeChatFrame.Phase.READY || frame.inbox.isNotEmpty() ||
+                actions.pending.value.isNotEmpty() || chat.stopping) return false
+            val continuation = sessions.firstOrNull { it.sessionId == chat.id }?.projections?.conversationContinuation
+            val turn = sessionTurns(frame.artifactLog).lastOrNull()
+            if (action.action != TurnRecovery.Rerun && turn?.endSeq != action.notice.seq) return false
+            return action == recoverableTurn(frame.items, false, false, continuation, turn?.startSeq, managedLocal)
+        }
+        if (chat.busy || !valid()) return
+        updateQueue(chat, actions, strings.stateSendFailed) {
+            if (valid()) when (action.action) {
+                TurnRecovery.Rerun -> actions.commands.continueConversation()
+                TurnRecovery.RepeatText -> actions.commands.prompt(checkNotNull(action.prompt))
+                TurnRecovery.Continue -> actions.commands.prompt(strings.commonContinue)
+                else -> Unit
+            }
+        }
     }
 
     fun updateQueue(chat: Conversation, actions: SessionActions, failure: String, work: suspend () -> Unit) {

@@ -228,6 +228,18 @@ class SessionCommands internal constructor(
         return id
     }
 
+    /** Only after the Host names the failed ending as its conversationContinuation. */
+    suspend fun continueConversation() {
+        rpc.call(ENDPOINT_PROMPT, buildJsonObject {
+            putJsonObject("request") {
+                put("requestId", UUID.randomUUID().toString())
+                put("sessionId", sessionId)
+                put("mode", PromptMode.QUEUE.wire)
+                put("content", buildJsonArray {})
+            }
+        })
+    }
+
     /** Interrupts the running turn via `session/cancel`. Never retries. */
     suspend fun cancel() {
         val args = buildJsonObject {

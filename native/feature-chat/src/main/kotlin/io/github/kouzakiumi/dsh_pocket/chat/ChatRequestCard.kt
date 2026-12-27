@@ -59,6 +59,12 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAllowOnce
+import io.github.kouzakiumi.dsh_pocket.core.design.DshHoldToConfirmDialog
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAllowForChat
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.riskAllowForChatTitle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.riskAllowForChatBody
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.riskAllowForChatAction
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatCustomAnswer
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatCustomAnswerHint
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatDecline
@@ -105,6 +111,7 @@ fun ChatRequestCard(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     passLabel: String = strings.commonLater,
+    onAllowForChat: (() -> Unit)? = null,
     onQuestionEdit: () -> Unit = {},
     draftStore: QuestionDraftStore? = null,
     onHold: (suspend () -> Boolean)? = null,
@@ -118,6 +125,7 @@ fun ChatRequestCard(
                 request = event.request,
                 strings = strings,
                 passLabel = passLabel,
+                onAllowForChat = onAllowForChat,
                 enabled = enabled,
                 onRespond = { outcome -> if (enabled) currentOnRespond(outcome) },
                 modifier = modifier,
@@ -145,6 +153,7 @@ private fun ApprovalRequestCardBody(
     request: ApprovalRequest,
     strings: L10n,
     passLabel: String,
+    onAllowForChat: (() -> Unit)?,
     enabled: Boolean,
     onRespond: (HostOutcome) -> Unit,
     modifier: Modifier = Modifier,
@@ -255,7 +264,21 @@ private fun ApprovalRequestCardBody(
                 }
             }
 
-            Box(
+            if (onAllowForChat != null) {
+                var confirm by remember(request, enabled) { mutableStateOf(false) }
+                TextButton(
+                    onClick = { confirm = true }, enabled = enabled,
+                    modifier = Modifier.align(Alignment.CenterHorizontally).testTag("approval-allow-chat"),
+                ) { Text(strings.chatAllowForChat, color = scheme.onSurfaceVariant) }
+                if (confirm) DshHoldToConfirmDialog(
+                    strings.riskAllowForChatTitle, strings.riskAllowForChatBody,
+                    strings.riskAllowForChatAction, strings.riskAllowForChatAction, strings.commonCancel,
+                    onConfirm = {
+                        if (enabled && confirm) onAllowForChat()
+                        confirm = false
+                    }, onDismiss = { confirm = false },
+                )
+            } else Box(
                 modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center,
             ) {

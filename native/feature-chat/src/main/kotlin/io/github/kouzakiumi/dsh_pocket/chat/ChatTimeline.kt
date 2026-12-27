@@ -59,6 +59,7 @@ data class ChatTimelineLabels(
     val fullText: String = expand,
     val close: String = collapse,
     val visualStrings: L10n? = null,
+    val turnAction: ((NoticeChatItem) -> TurnAction?)? = null,
 )
 
 /**

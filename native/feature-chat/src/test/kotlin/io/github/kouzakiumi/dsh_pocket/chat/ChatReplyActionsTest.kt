@@ -9,6 +9,27 @@ class ChatReplyActionsTest {
     private val reply = AssistantChatItem("a2", "answer", "", seq = 2)
     private val aside = AssistantChatItem("s3", "aside", "", seq = 3, screenLine = true)
 
+    @Test fun recoveryUsesOnlyTheLastFailureAndNeverReplaysWorkOrAttachments() {
+        fun failure(code: String) = NoticeChatItem(4, "error", "raw", LlmFailure("raw", code))
+        val end = failure("TRANSPORT")
+        val items = listOf(prompt, end)
+        fun action(rows: List<ChatItem>, continuation: Int? = null) =
+            recoverableTurn(rows, false, false, continuation, 0, true)?.action
+        assertEquals(TurnRecovery.Rerun, action(items, 4))
+        assertEquals(TurnRecovery.RepeatText, action(items, 2))
+        assertEquals(TurnRecovery.Continue, action(listOf(prompt, reply, end)))
+        assertEquals(TurnRecovery.Continue, action(listOf(
+            UserChatItem(1, 0, "file", emptyList(), listOf(FileAttachment(name = "a"))), end)))
+        assertNull(action(items + reply))
+        assertNull(action(listOf(prompt, failure("ACCOUNT_QUOTA")), 4))
+        assertNull(recoverableTurn(items, true, false, 4, 0, false))
+        assertNull(recoverableTurn(items, false, true, 4, 0, false))
+        assertNull(recoverableTurn(items, false, false, null, 2, false))
+        assertEquals(TurnRecovery.Settings, action(listOf(failure("MISSING_CREDENTIAL"))))
+        assertEquals(TurnRecovery.Update, action(listOf(failure("CLIENT_UPGRADE_REQUIRED"))))
+        assertEquals(TurnRecovery.Model, action(listOf(failure("UNSUPPORTED_REASONING_EFFORT"))))
+    }
+
     @Test fun onlyTheLastClosedAnswerToAHumanPromptCanRegenerate() {
         val rows = listOf(prompt, reply, aside, NoticeChatItem(4, "notice", "notice"))
         assertSame(prompt, regenerableReply(rows, setOf(2), false, false)!!.prompt)
