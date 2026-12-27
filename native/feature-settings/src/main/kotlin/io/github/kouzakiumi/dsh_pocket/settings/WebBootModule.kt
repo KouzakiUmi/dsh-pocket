@@ -6,8 +6,9 @@ import java.util.Base64
 // Indexed by the exact frontend module in runtime/locks/dsh-*/package-lock.json.
 // 0.3.0-rc.1 through rc.4 ship the same browser entry. The older builds can be
 // encountered over SSH. Do not modify other scripts, inline code or plugin bundles.
+private const val client03 = "assets/index-DhwETCdw.js"
 private val webEntries = mapOf(
-    "assets/index-DhwETCdw.js" to "+l58PeHOIds3zJWriCFOEhJ93T8aJd7ImMH6gaWN9QQ=",
+    client03 to "+l58PeHOIds3zJWriCFOEhJ93T8aJd7ImMH6gaWN9QQ=",
     "assets/index-BgUyXZcc.js" to "x+mCFmD34PBSTMfLGjdaUXHuu+aOFnuA0pC9LqORKG0=",
     "assets/index-BXV-oxvX.js" to "Dz/GuFfk+L1NaWGc4QECQM2qpEOr8IJlMqJO+PbjLvA=",
 )
@@ -29,6 +30,32 @@ internal fun deferWebEvaluator(source: String): String {
     return source.replaceRange(start, start + constructor.length, "((ctx,expr)=>($constructor)(ctx,expr))")
 }
 
+// FileUploadRuntime chooses its transport once at boot. Its default Blob
+// worker cannot run under worker-src 'none'. Use the official fetch hook for
+// this one route and retain the normal cookie, cancellation and response flow.
+internal const val WEB_UPLOAD_TRANSPORT = """
+(() => {
+    if (globalThis.__DSH_FILE_UPLOAD__ !== undefined) return;
+    const route = 'api/session/uploadFileBinary';
+    const send = globalThis.fetch.bind(globalThis);
+    globalThis.__DSH_FILE_UPLOAD__ = {
+        async fetch(path, init) {
+            if (typeof path !== 'string' || !path.startsWith(route + '?') || path.includes('#') ||
+                !init || init.method !== 'POST') throw new TypeError('Invalid upload request');
+            const url = new URL(path, document.baseURI);
+            if (url.origin !== location.origin || url.pathname !== '/' + route || url.username ||
+                url.password || !url.searchParams.get('sessionId')) throw new TypeError('Invalid upload target');
+            return send(url.href, {
+                method: 'POST', body: init.body, signal: init.signal,
+                headers: { 'content-type': 'application/octet-stream' },
+                ...(init.duplex === 'half' ? { duplex: 'half' } : {}),
+                mode: 'same-origin', credentials: 'same-origin', redirect: 'error'
+            });
+        }
+    };
+})();
+"""
+
 internal fun webBootModule(html: String, read: (String) -> ByteArray): WebBootModule? {
     val entry = webEntries.entries.singleOrNull { (path, _) ->
         """<script type="module" crossorigin src="./$path"></script>""" in html
@@ -37,5 +64,7 @@ internal fun webBootModule(html: String, read: (String) -> ByteArray): WebBootMo
     val bytes = read(entry.key)
     val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
     check(Base64.getEncoder().encodeToString(digest) == entry.value)
-    return WebBootModule(entry.key, deferWebEvaluator(bytes.decodeToString()).encodeToByteArray())
+    val upload = if (entry.key == client03) WEB_UPLOAD_TRANSPORT else ""
+    val script = upload + deferWebEvaluator(bytes.decodeToString())
+    return WebBootModule(entry.key, script.encodeToByteArray())
 }
