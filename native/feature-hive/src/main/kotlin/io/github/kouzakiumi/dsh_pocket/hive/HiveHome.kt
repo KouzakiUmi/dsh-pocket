@@ -66,8 +66,9 @@ internal fun HiveHome(state: HiveRoomScreenState, s: L10n, actions: HiveRoomCall
     val index = snapshot.canvas.devices.indexOfFirst { it.id == pickedDevice }.takeIf { it >= 0 }
     val you = state.selectedCellId == HIVE_ROOM_YOU
     val selected = if (you || picked != null || index != null) HiveMapSelection(picked, index, you) else null
-    val pending = remember(live) { live.members.filter { it.device == 0 }.flatMap { member ->
-        member.session?.let { session -> session.asks.map { session to it } }.orEmpty()
+    val owners = LocalHiveAskOwners.current
+    val pending = remember(live, owners) { live.members.flatMap { member ->
+        state.host.pendingAsks(member.node, member.session, owners)
     } }
     // Local function references compare by declaration even if their captured selection changed.
     // Use a lambda so the canvas's long-lived gesture handlers always see the current selection.

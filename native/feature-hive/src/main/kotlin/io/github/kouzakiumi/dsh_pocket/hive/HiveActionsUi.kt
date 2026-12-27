@@ -22,9 +22,34 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 
+/** A mesh advertisement can report waiting, but cannot supply an answer route. */
+internal val LocalHiveAskOwners = compositionLocalOf<Map<String, HiveConnection>> { emptyMap() }
+
+internal data class HivePendingAsk(val nodeId: String, val session: HiveHostSession, val ask: HiveHostAsk) {
+    val key = HiveAskKey(nodeId, session.key, ask)
+}
+
+internal fun HiveHostView.pendingAsks(
+    node: String, session: HiveHostSession?, owners: Map<String, HiveConnection>,
+): List<HivePendingAsk> {
+    if (session == null || session.asks.isEmpty() || node != id && owners[node]?.hostId != node) return emptyList()
+    val source = place(node) ?: return emptyList()
+    if (source.sessions.singleOrNull { it.key == session.key } != session) return emptyList()
+    if (session.room != null && source.seatTarget(session.room, session.seat ?: return emptyList())?.key != session.key) {
+        return emptyList()
+    }
+    return session.asks.filter { ask ->
+        ask.id.isNotBlank() && session.asks.count { it.id == ask.id } == 1
+    }.map { HivePendingAsk(node, session, it) }
+}
+
+internal fun HiveHostView.roomAsks(
+    room: String, seat: HiveRoomSeat, owners: Map<String, HiveConnection>,
+): List<HivePendingAsk> = pendingAsks(seat.node, observedSession(room, seat), owners)
+
 @Composable
 internal fun HivePendingAsks(
-    pendingAsks: List<Pair<HiveHostSession, HiveHostAsk>>,
+    pendingAsks: List<HivePendingAsk>,
     state: HiveRoomScreenState,
     strings: L10n,
     callbacks: HiveRoomCallbacks,
@@ -36,9 +61,10 @@ internal fun HivePendingAsks(
     val colors = MaterialTheme.colorScheme
     var all by remember(state.host.id, state.selectedRoomId) { mutableStateOf(false) }
     val more = pendingAsks.size - shown
-    val once = pendingAsks.mapNotNull { (session, ask) ->
-        if ((session.key to ask) in state.inactiveAsks) return@mapNotNull null
-        ask.allowOnce?.let { HiveRoomAskAnswer(session.key, ask.id, optionId = it.id) }
+    val owners = LocalHiveAskOwners.current
+    val once = pendingAsks.mapNotNull { item ->
+        if (item.key in state.inactiveAsks) return@mapNotNull null
+        item.ask.allowOnce?.let { HiveRoomAskAnswer(item.nodeId, item.session.key, item.ask.id, optionId = it.id) }
     }
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = DshSpace.gutter, vertical = DshSpace.xs),
@@ -60,19 +86,24 @@ internal fun HivePendingAsks(
             ) { Text(strings.hiveAsksApproveAllOnce(once.size.toLong())) }
         }
         val listed = if (all) pendingAsks else pendingAsks.take(shown)
-        for ((session, ask) in listed) key(session.key, ask.id) {
-            val room = session.room?.let { state.host.rooms[it]?.view() }
+        for (item in listed) key(item.key, item.session.room, item.session.seat, owners[item.nodeId]) {
+            val (node, session, ask) = item
+            val source = state.host.place(node) ?: return@key
+            val local = node == state.host.id
+            val room = session.room?.let { source.rooms[it]?.view() }
             val name = room?.seats?.get(session.seat)?.displayName ?: session.label
-            val where = listOfNotNull(room?.title, state.host.name).filter { it.isNotBlank() }.joinToString(" · ")
+            val where = listOfNotNull(room?.title, source.name.ifBlank { node }).filter { it.isNotBlank() }.joinToString(" · ")
             val allow = callbacks.onAllowInRoom
             val canAllow = ask.kind == "permission" && session.agent != "acp:perch" &&
-                state.host.allowsAgent(session.agent, state.disabledLocally) && !skipsHiveApproval(session.mode)
+                source.allowsAgent(session.agent, if (local) state.disabledLocally else emptySet()) &&
+                !skipsHiveApproval(session.mode)
             HiveAskCard(
-                session = session, name = name, where = where, ask = ask, strings = strings,
-                enabled = state.answersEnabled && (session.key to ask) !in state.inactiveAsks,
+                nodeId = node, session = session, name = name, where = where, ask = ask, strings = strings,
+                enabled = state.answersEnabled && item.key !in state.inactiveAsks,
                 onAnswer = { answer -> focus.clearFocus(); callbacks.onAnswerAsk(answer) },
-                onAllowInRoom = if (allow != null && canAllow) ({ allow(session.key, ask) }) else null,
-                onOpen = callbacks.onOpenMemberChat?.let { open -> { open(session) } },
+                onAllowInRoom = if (allow != null && canAllow) ({ allow(node, session.key, ask) }) else null,
+                onOpen = if (local) callbacks.onOpenMemberChat?.let { open -> { open(session) } }
+                    else callbacks.onPeerChat?.let { open -> { open(node, session) } },
             )
         }
         if (more > 0) TextButton(
@@ -84,6 +115,7 @@ internal fun HivePendingAsks(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HiveAskCard(
+    nodeId: String,
     session: HiveHostSession,
     name: String,
     where: String,
@@ -104,11 +136,11 @@ private fun HiveAskCard(
     val always = ask.options.firstOrNull { it.kind in setOf("allow-always", "allow_always") }?.takeIf { permission }
     val other = ask.options.filterNot { it == once || it == always || it == reject }
     fun choose(option: HiveAskOption) {
-        if (enabled) onAnswer(HiveRoomAskAnswer(session.key, ask.id, optionId = option.id, deny = option == reject))
+        if (enabled) onAnswer(HiveRoomAskAnswer(nodeId, session.key, ask.id, optionId = option.id, deny = option == reject))
     }
     fun answer() {
         if (enabled && freeText.isNotBlank()) onAnswer(HiveRoomAskAnswer(
-            session.key, ask.id, optionId = reject?.id, text = freeText.trim(), deny = permission,
+            nodeId, session.key, ask.id, optionId = reject?.id, text = freeText.trim(), deny = permission,
         ))
     }
     if (allowInRoom && onAllowInRoom != null) {

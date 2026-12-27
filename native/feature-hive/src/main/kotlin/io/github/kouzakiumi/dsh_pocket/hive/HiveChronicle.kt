@@ -52,14 +52,16 @@ internal fun HiveDigest(room: String, view: HiveRoomView, host: HiveHostView, s:
                 ?.let { s.roomDigestWaits(task.title, it.title) }
         }.take(2))
     }
+    val owners = LocalHiveAskOwners.current
     val yours = buildList {
         for (task in tasks.filter { it.state == HiveRoomTaskState.Need }) {
             add(hiveHeadline(task.question.orEmpty()).ifEmpty { task.title })
         }
         for (seat in view.seats.values) {
             val session = host.observedSession(room, seat) ?: continue
-            if (seat.node == host.id) session.asks.forEach { add(seat.displayName + "：" + it.title) }
-            if (session.waiting && (session.asks.isEmpty() || seat.node != host.id)) add(s.roomHeldUp(seat.displayName))
+            val asks = host.pendingAsks(seat.node, session, owners)
+            asks.forEach { add(seat.displayName + "：" + it.ask.title) }
+            if ((session.waiting || session.asks.isNotEmpty()) && asks.isEmpty()) add(s.roomHeldUp(seat.displayName))
         }
     }
     if (done.isEmpty() && held.isEmpty() && yours.isEmpty()) return
