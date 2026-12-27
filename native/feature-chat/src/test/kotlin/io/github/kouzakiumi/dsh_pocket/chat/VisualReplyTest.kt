@@ -3,7 +3,10 @@ package io.github.kouzakiumi.dsh_pocket.chat
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewUiReplyChoice
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewUiReplyForm
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewUiReplyOther
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
 import java.time.ZoneId
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -11,6 +14,42 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VisualReplyTest {
+    @Test fun theFirstLaterUserTextWinsEvenAcrossAssistantStepsAndHistoryPrepending() {
+        val view = AssistantChatItem("a1", "view", "", seq = 1)
+        val later = AssistantChatItem("a2", "summary", "", seq = 2)
+        val pending = AssistantChatItem("d3", "busy", "", streaming = true)
+        val answer = UserChatItem(3, 0, "[dsh-ui reply] Pick\nSelect: A、B\nOther: E", emptyList(), emptyList())
+        val next = UserChatItem(4, 0, "ordinary", emptyList(), emptyList())
+        val items = listOf(view, later, answer, next)
+        val history = VisualReplyHistory(items, running = true)
+        val received = history[0] as VisualInteraction.Posted
+        assertEquals(PostedAnswer(ReplyKind.Choice, "Pick", "A、B", "E"), received.reply)
+        assertEquals(received, history[1])
+        assertEquals(received, VisualReplyHistory(listOf(next) + items, false)[1])
+        assertEquals(VisualInteraction.Expired, VisualReplyHistory(listOf(view, next, answer), false)[0])
+        assertEquals(VisualInteraction.Expired, VisualReplyHistory(listOf(view, later), false)[0])
+        assertEquals(VisualInteraction.Ready, VisualReplyHistory(listOf(view, later), false)[1])
+        assertEquals(VisualInteraction.Running, VisualReplyHistory(listOf(pending), false)[0])
+        assertEquals(VisualInteraction.Running, VisualReplyHistory(listOf(view), true)[0])
+    }
+
+    @Test fun restoredChoicesMatchVisibleLabelsAndTitleWithoutReplayingActionsAcrossLocales() {
+        val block = MarkdownBlock.CodeBlock("dsh-ui", """{"type":"options","title":"Pick","options":["A、B","C"],
+            "multi":true,"freetext":true}""")
+        val card = parseVisualReply(block)!!
+        for (locale in L10nLocale.entries) {
+            val s = L10n.of(locale)
+            val posted = card.answer(s.viewUiReplyChoice("A、B"), s.viewUiReplyOther("Green"))
+            val mode = VisualInteraction.Posted(parsePostedAnswer(posted)!!)
+            val matched = mode.forCard(card) as VisualInteraction.Answered
+            assertEquals(setOf(0), matched.selected)
+            assertEquals("Green", matched.typed)
+            assertEquals(VisualInteraction.Expired, mode.forCard(card.copy(title = "Another card")))
+            assertEquals(ReplyKind.Form, parsePostedAnswer(card.answer(s.viewUiReplyForm("a=1")))!!.kind)
+            assertEquals(VisualInteraction.Expired, mode.copy(reply = mode.reply.copy(value = "X", typed = null)).forCard(card))
+        }
+    }
+
     @Test fun localFormReplyUsesVisibleLabelsAndFormattedValuesAndSkipsReadOnlyFields() {
         val s = L10n.forTag("zh")
         val block = MarkdownBlock.CodeBlock("dsh-ui", """{"v":2,"type":"form","title":"旅行偏好","submitLabel":"生成行程",

@@ -21,6 +21,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.ImeAction
@@ -32,30 +34,6 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 
 /** DS Bot sends an explicitly selected answer as a separate message. Ordinary chats stage a draft. */
 val LocalVisualReplyImmediate = staticCompositionLocalOf { false }
-
-// Based on app/lib/ui/chat/dsh_ui/dsh_ui_reply.dart, © 2026 Fei2411 and DS Bot contributors,
-// Apache-2.0. Recognise replies written by the other client regardless of the current UI locale.
-private val replyLine = Regex("""^(选择|确认|取消|提交|Select|Confirm|Cancel|Submit)\s*(?:[：:]\s*(.*))?$""")
-private val otherLine = Regex("""^(?:其他|Other)\s*[：:]\s*(.*)$""")
-
-fun visualReplyChip(text: String, s: L10n): String? {
-    val input = text.trimStart()
-    if (!input.startsWith("[dsh-ui reply]")) return null
-    val lines = input.lineSequence().drop(1).map { it.trim() }.filter { it.isNotEmpty() }.take(2).toList()
-    val first = lines.firstOrNull() ?: return s.viewUiReplied
-    fun other(line: String?) = line?.let { otherLine.matchEntire(it)?.groupValues?.get(1) }
-        ?.trim()?.takeIf { it.isNotEmpty() }?.let { s.viewUiChosenOther(it) }
-    other(first)?.let { return it }
-    val match = replyLine.matchEntire(first) ?: return first
-    val value = match.groupValues[2].trim().ifEmpty { null }
-    return when (match.groupValues[1]) {
-        "选择", "Select" -> listOfNotNull(value?.let { s.viewUiChosen(it) }, other(lines.getOrNull(1)))
-            .joinToString(" · ").ifEmpty { s.viewUiChosen("") }
-        "确认", "Confirm" -> value?.let { s.viewUiConfirmedValue(it) } ?: s.viewUiConfirmed
-        "取消", "Cancel" -> value?.let { s.viewUiCancelledValue(it) } ?: s.commonCancelled
-        else -> value?.let { s.viewUiSubmittedValue(it) } ?: s.viewUiSubmitted
-    }
-}
 
 @Composable
 internal fun VisualReplyCard(
@@ -143,16 +121,21 @@ internal fun VisualPart(part: ReplyPart, s: L10n, draft: ((String, String?) -> U
         is ReplyPart.Timer -> ReplyTimer(part, title, s)
         is ReplyPart.Checklist -> ReplyChecklist(part, s)
         is ReplyPart.Options -> ReplyChoices(part, s, draft)
-        is ReplyPart.Confirm -> Column {
+        is ReplyPart.Confirm -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val positive = part.yes ?: s.commonConfirm
             val negative = part.no ?: s.commonCancel
-            val destination = if (LocalVisualReplyImmediate.current) s.commonSend else s.pullRequestDraft
-            OutlinedButton(enabled = draft != null, onClick = {
-                draft?.invoke(if (positive == s.commonConfirm) positive else s.viewUiReplyConfirm(positive), null)
-            }) { Text("$positive → $destination") }
-            TextButton(enabled = draft != null, onClick = {
-                draft?.invoke(if (negative == s.commonCancel) negative else s.viewUiReplyCancel(negative), null)
-            }) { Text("$negative → $destination") }
+            val mode = LocalVisualInteraction.current
+            val accepted = (mode as? VisualInteraction.Answered)?.takeIf { it.part === part }?.confirmed
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(enabled = draft != null, modifier = Modifier.weight(1f).semantics { selected = accepted == false },
+                    onClick = { draft?.invoke(if (negative == s.commonCancel) negative else s.viewUiReplyCancel(negative), null) }
+                ) { Text(if (accepted == false) "✓ $negative" else negative) }
+                Button(enabled = draft != null, modifier = Modifier.weight(1f).semantics { selected = accepted == true },
+                    onClick = { draft?.invoke(if (positive == s.commonConfirm) positive else s.viewUiReplyConfirm(positive), null) }
+                ) { Text(if (accepted == true) "✓ $positive" else positive) }
+            }
+            val caption = mode.caption(s) ?: if (draft != null && !LocalVisualReplyImmediate.current) s.pullRequestDraft else null
+            if (caption != null) Text(caption, style = type.labelMedium)
         }
     }
 }
@@ -163,6 +146,9 @@ private fun ReplyChoices(part: ReplyPart.Options, s: L10n, draft: ((String, Stri
     var checked by remember(part) { mutableStateOf(false) }
     var typed by remember(part) { mutableStateOf("") }
     val answer = part.answer
+    val mode = LocalVisualInteraction.current
+    val saved = (mode as? VisualInteraction.Answered)?.takeIf { it.part === part }
+    val settled = answer == null && (mode is VisualInteraction.Answered || mode == VisualInteraction.Expired)
     val enabled = !checked && (answer != null || draft != null)
     val immediate = LocalVisualReplyImmediate.current && answer == null
     val sendSingle = immediate && !part.multi && part.freeText == null
@@ -175,9 +161,9 @@ private fun ReplyChoices(part: ReplyPart.Options, s: L10n, draft: ((String, Stri
     }
     Column(Modifier.fillMaxWidth()) {
         part.question?.let { Text(it, style = MaterialTheme.typography.titleSmall) }
-        if (part.multi) Text(s.viewUiMultiple, style = MaterialTheme.typography.labelMedium)
+        if (part.multi && !settled) Text(s.viewUiMultiple, style = MaterialTheme.typography.labelMedium)
         part.choices.forEachIndexed { index, choice ->
-            val picked = index in selected
+            val picked = if (settled) index in saved?.selected.orEmpty() else index in selected
             Row(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .toggleable(picked, enabled = enabled, role = if (part.multi) Role.Checkbox else Role.RadioButton) {
                     if (sendSingle) draft?.invoke(s.viewUiReplyChoice(choice.label), null)
@@ -195,10 +181,10 @@ private fun ReplyChoices(part: ReplyPart.Options, s: L10n, draft: ((String, Stri
                     Text(choice.label)
                     choice.detail?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 }
-                if (sendSingle) Text(s.commonSend, style = MaterialTheme.typography.labelMedium)
+                if (sendSingle && enabled) Text(s.commonSend, style = MaterialTheme.typography.labelMedium)
             }
         }
-        if (answer == null && !sendSingle) {
+        if (answer == null && !sendSingle && draft != null) {
             part.freeText?.let { hint ->
                 OutlinedTextField(
                     value = typed, onValueChange = { typed = it }, enabled = enabled,
@@ -211,7 +197,10 @@ private fun ReplyChoices(part: ReplyPart.Options, s: L10n, draft: ((String, Stri
             OutlinedButton(enabled = canSubmit, onClick = ::submit, modifier = Modifier.testTag("dsh-ui-choice-submit")) {
                 Text(if (immediate) s.commonSend else "→ ${s.pullRequestDraft}")
             }
-        } else if (answer != null) {
+        } else if (answer == null) {
+            saved?.typed?.let { Text(s.viewUiChosenOther(it), style = MaterialTheme.typography.bodyMedium) }
+            mode.caption(s)?.let { Text(it, style = MaterialTheme.typography.labelMedium) }
+        } else {
             if (checked) {
                 val correct = selected == answer
                 Text(if (correct) s.viewUiQuizCorrect else s.viewUiQuizWrong,

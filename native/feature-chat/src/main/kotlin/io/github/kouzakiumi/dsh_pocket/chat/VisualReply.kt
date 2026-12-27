@@ -37,7 +37,7 @@ internal sealed interface ReplyPart {
 }
 
 internal const val CARD_BYTES = 16_384
-private const val REPLY = "[dsh-ui reply]"
+internal const val REPLY = "[dsh-ui reply]"
 
 // Bound nesting before building the JSON tree, including discarded or unknown keys.
 private fun boundedJson(text: String): Boolean {

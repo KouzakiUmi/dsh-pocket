@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -110,6 +111,7 @@ fun ChatTimeline(
     val tools = remember(items) { items.filterIsInstance<ToolChatItem>() }
     val questions = remember(tools) { peerQuestions(tools) }
     val running = layout?.running ?: reader?.running ?: false
+    val history = remember(items, running) { VisualReplyHistory(items, running) }
     val display = remember(source, tools, turns, running, layout?.foldCompletedTurns, expanded) {
         timelineRows(items, source, turns, running, layout?.foldCompletedTurns == true,
             expanded.toSet(), batch.value)
@@ -201,33 +203,35 @@ fun ChatTimeline(
                         if (!open) state.holdExpansion()
                         expanded = ArrayList(expanded).apply { if (open) remove(row.key) else add(row.key) }
                     }
-                } else ChatTimelineItem(
-                    item = item,
-                    peerQuestions = questions,
-                    itemKey = row.key,
-                    hideReasoning = row.hideReasoning,
-                    groupedEdit = row.groupedEdit,
-                    timeline = state,
-                    showActions = item is AssistantChatItem && items.endsReply(index),
-                    labels = labels,
-                    onFork = onFork,
-                    onEdit = onEdit,
-                    onQuote = onQuote,
-                    onLink = onLink,
-                    onImage = onImage,
-                    onTool = onTool,
-                    onNotice = onNotice,
-                    onFileChange = onFileChange,
-                    workspaceCwd = workspaceCwd,
-                    onWorkspaceFile = onWorkspaceFile,
-                    onImageAttachment = onImageAttachment,
-                    onFileAttachment = onFileAttachment,
-                    loadImage = loadImage,
-                    replyActions = replyActions,
-                    replyMenu = replyMenu,
-                    footnote = turnFootnotes?.forItem(item),
-                    onVisualDraft = if (item === visualOwner) onVisualDraft else null,
-                )
+                } else CompositionLocalProvider(LocalVisualInteraction provides history[index]) {
+                    ChatTimelineItem(
+                        item = item,
+                        peerQuestions = questions,
+                        itemKey = row.key,
+                        hideReasoning = row.hideReasoning,
+                        groupedEdit = row.groupedEdit,
+                        timeline = state,
+                        showActions = item is AssistantChatItem && items.endsReply(index),
+                        labels = labels,
+                        onFork = onFork,
+                        onEdit = onEdit,
+                        onQuote = onQuote,
+                        onLink = onLink,
+                        onImage = onImage,
+                        onTool = onTool,
+                        onNotice = onNotice,
+                        onFileChange = onFileChange,
+                        workspaceCwd = workspaceCwd,
+                        onWorkspaceFile = onWorkspaceFile,
+                        onImageAttachment = onImageAttachment,
+                        onFileAttachment = onFileAttachment,
+                        loadImage = loadImage,
+                        replyActions = replyActions,
+                        replyMenu = replyMenu,
+                        footnote = turnFootnotes?.forItem(item),
+                        onVisualDraft = if (item === visualOwner) onVisualDraft else null,
+                    )
+                }
             }
         }
     }
