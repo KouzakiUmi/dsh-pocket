@@ -1,6 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -12,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -138,6 +139,9 @@ data class HiveCanvasState(
     val gesturesEnabled: Boolean = true,
     val minScale: Float = 0.75f,
     val maxScale: Float = 2.5f,
+    val related: Set<String>? = null,
+    val signals: List<HiveCanvasSignal> = emptyList(),
+    val scrubbing: Boolean = false,
 )
 
 /**
@@ -216,9 +220,9 @@ fun HiveCanvas(
             state.across,
             state.roomy,
         ) {
-            val effectiveLargest = if (state.roomy) max(state.largestCellRadius, 38f) else state.largestCellRadius
-            val effectiveSpread = if (state.roomy) state.spread * 0.78f else state.spread
-            val effectiveAcross = if (state.roomy) max(10f, state.across * 0.85f) else state.across
+            val effectiveLargest = if (state.roomy) 50f else state.largestCellRadius
+            val effectiveSpread = if (state.roomy) 0.62f else state.spread
+            val effectiveAcross = if (state.roomy) 15.2f else state.across
             HiveCanvasLayout.of(
                 size = logicalSize,
                 devices = deviceCellLists,
@@ -230,7 +234,13 @@ fun HiveCanvas(
         }
 
         val cellById = remember(state.cells) { state.cells.associateBy { it.id } }
-        val mates = remember(layout, state.selectedCellId) { layout.matesOf(state.selectedCellId) }
+        val mates = state.related ?: remember(layout, state.selectedCellId) { layout.matesOf(state.selectedCellId) }
+        val motion = rememberHiveMotion(layout, state.signals, state.scrubbing)
+        val routes = remember(layout, state.selectedCellId, mates) {
+            val from = state.selectedCellId
+            if (from == null || from !in layout.cells) emptyList() else mates.filter { it in layout.cells }
+                .map { buildPolylinePath(layout.route(from, it).points) }
+        }
         var viewport by remember { mutableStateOf(HiveCanvasViewport()) }
         val currentViewport by rememberUpdatedState(viewport)
         val currentLogicalSize by rememberUpdatedState(logicalSize)
@@ -311,7 +321,24 @@ fun HiveCanvas(
                     )
                 }) {
                     drawHiveBackground(layout, tint, innerHexPath, linkPaths, state.links)
+                    for (route in routes) drawPath(route, tint.accent.copy(alpha = .65f),
+                        style = Stroke(width = 1.8f, pathEffect = dashedEffect))
                     drawHivePulses(layout, state.pulses, tint)
+                    for (flight in motion.flights) {
+                        val elapsed = flight.elapsed.value
+                        val signal = flight.signal
+                        if (elapsed < flight.duration) {
+                            val t = elapsed / flight.duration
+                            val eased = if (t < .5f) 2 * t * t else 1 - 2 * (1 - t) * (1 - t)
+                            val pulse = HiveCanvasPulse(signal.id, signal.from, flight.to, eased)
+                            drawHivePulses(layout, listOf(pulse), tint, signal.ask)
+                        } else if (signal.done || signal.to.isNotEmpty()) {
+                            val at = layout.cells[flight.to] ?: continue
+                            val t = ((elapsed - flight.duration) / 1500f).coerceIn(0f, 1f)
+                            drawCircle(tint.honey.copy(alpha = (1 - t) * .65f), layout.radius * (1 + t * 1.8f),
+                                Offset(at.x, at.y), style = Stroke(width = 2f))
+                        }
+                    }
                     drawHiveCells(
                         layout = layout,
                         cellById = cellById,
@@ -348,6 +375,7 @@ fun HiveCanvas(
                             )
                         }
                         .size(sizeDp.dp)
+                        .alpha(if (state.selectedCellId != null && !isSelected && cellId !in mates) .32f else 1f)
                         .testTag(HiveCanvasTags.cell(cellId))
                         .semantics {
                             contentDescription = description
@@ -386,7 +414,7 @@ fun HiveCanvas(
                 for (index in layout.names.indices) {
                     val device = state.devices.getOrNull(index) ?: continue
                     val anchor = hiveWorldToScreen(layout.names[index], viewport)
-                    val cellCount = deviceCellLists.getOrNull(index)?.size ?: 0
+                    val cellCount = deviceCellLists.getOrNull(index)?.count { it != HIVE_ROOM_YOU } ?: 0
                     val isDeviceSelected = state.selectedDeviceIndex == index
                     val labelWidth = 104f
                     val labelHeight = 28f
@@ -398,7 +426,7 @@ fun HiveCanvas(
                                     y = ((anchor.y - labelHeight / 2f) * density.density).roundToInt(),
                                 )
                             }
-                            .widthIn(min = 48.dp, max = labelWidth.dp)
+                            .size(labelWidth.dp, labelHeight.dp)
                             .testTag(HiveCanvasTags.device(device.id))
                             .semantics {
                                 contentDescription = labels.deviceDescription(device, cellCount)
@@ -428,6 +456,18 @@ fun HiveCanvas(
                         )
                     }
                 }
+            }
+            for ((id, signal) in motion.captions) {
+                val origin = layout.cells[id] ?: continue
+                val center = hiveWorldToScreen(origin, viewport)
+                val width = min(172f, widthDp - 8f).coerceAtLeast(1f)
+                val x = (center.x - width / 2).coerceIn(0f, max(0f, widthDp - width))
+                val reach = layout.radius * viewport.scale + 4
+                val y = if (center.y > reach + 36f) center.y - reach - 36 else center.y + reach
+                Text(signal.text, Modifier.offset(x.dp, y.dp).size(width.dp, 36.dp)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.shapes.medium)
+                    .padding(horizontal = 8.dp, vertical = 6.dp).testTag("hive-caption-$id"),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
             }
         }
     }
@@ -494,7 +534,9 @@ private fun DrawScope.drawHivePulses(
     layout: HiveCanvasLayout,
     pulses: List<HiveCanvasPulse>,
     tint: HiveCanvasTint,
+    ask: Boolean = false,
 ) {
+    val ink = if (ask) tint.accent else tint.honey
     val tailStroke = Stroke(width = 3f, cap = StrokeCap.Round, join = StrokeJoin.Round)
     for (pulse in pulses) {
         val path = layout.route(pulse.fromCellId, pulse.toCellId)
@@ -507,13 +549,13 @@ private fun DrawScope.drawHivePulses(
         if (segment.size >= 2) {
             drawPath(
                 path = buildPolylinePath(segment),
-                color = tint.honey.copy(alpha = 0.55f),
+                color = ink.copy(alpha = 0.55f),
                 style = tailStroke,
             )
         }
         val head = path.at(headDist)
         drawCircle(
-            color = tint.honey,
+            color = ink,
             radius = 4.2f,
             center = Offset(head.x, head.y),
         )
