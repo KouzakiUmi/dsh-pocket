@@ -119,6 +119,7 @@ fun LowBalanceBanner(s: L10n, running: Boolean) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BalanceSettingsLine(s: L10n) {
     val owner = LocalBalance.current ?: return

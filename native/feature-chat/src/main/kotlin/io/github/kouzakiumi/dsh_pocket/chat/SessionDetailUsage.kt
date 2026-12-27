@@ -85,6 +85,7 @@ fun SessionUsageChoice(frame: NativeChatFrame, s: L10n, onOpen: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SessionUsageSheet(
     frame: NativeChatFrame, s: L10n, model: ModelSelection?, close: () -> Unit, footer: @Composable () -> Unit,
