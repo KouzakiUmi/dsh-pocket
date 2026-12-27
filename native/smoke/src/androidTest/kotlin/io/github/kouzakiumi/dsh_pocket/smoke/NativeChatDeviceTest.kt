@@ -103,6 +103,11 @@ class NativeChatDeviceTest {
             android.os.Build.VERSION.SDK_INT < 29) return
         compose.waitForIdle()
         val harness = InstrumentationRegistry.getInstrumentation()
+        // Modal semantics leave the tree before Android finishes removing the
+        // dialog surface. Capture the settled window, not the outgoing scrim.
+        harness.waitForIdleSync()
+        android.os.SystemClock.sleep(400)
+        compose.waitForIdle()
         val resolver = harness.targetContext.contentResolver
         val image = checkNotNull(harness.uiAutomation.takeScreenshot())
         try {

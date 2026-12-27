@@ -33,7 +33,7 @@ private enum class Picker { Attachments, Model, Preset, Permission, Media }
 
 @Composable
 internal fun NewChatPage(
-    model: ChatHostModel, draft: NewConversation, strings: L10n, ready: Boolean, images: ChatImageInput,
+    model: ChatHostModel, draft: NewConversation, strings: L10n, ready: Boolean, images: ChatImageInput, hostLabel: String,
     drawer: (() -> Unit)?, onFeatures: () -> Unit, hive: @Composable () -> Unit, onAgents: () -> Unit,
     openCall: () -> Unit, openTerminal: () -> Unit, workspaceTitle: String, onWorkspace: () -> Unit, onMediaSettings: () -> Unit,
 ) {
@@ -90,10 +90,10 @@ internal fun NewChatPage(
     val chooseModel: @Composable () -> Unit = {
         ModelPickerButton(draft.model?.model ?: strings.activityModel, enabled) { picker = Picker.Model }
     }
-    Column(Modifier.fillMaxSize().imePadding()) {
+    Column(Modifier.fillMaxSize().chatBackdrop().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         ChatTopBar(
             ChatScreenState(title = strings.commonNewChat, sessionReady = ready,
-                subtitle = if (ready) strings.remoteConnected else strings.viewEmptyConnecting),
+                subtitle = if (ready) hostLabel else strings.viewEmptyConnecting),
             strings, onOpenDrawer = drawer, menuTag = "open-session-list",
             headerActions = hive, modelPicker = if (enabled) chooseModel else null,
             onCall = if (voice.showCallButton && enabled) ({ voice.cancel(); voice.stopReading(); openCall() }) else null,
@@ -164,6 +164,8 @@ internal fun NewChatPage(
                 }
             }
         }, onStop = {}, status = ChatComposerStatus(sessionReady = ready, sendAllowed = !images.busy, busy = draft.busy),
+            modifier = Modifier.widthIn(max = DshSpace.readingWidth)
+                .padding(start = DshSpace.floatInset, end = DshSpace.floatInset, top = DshSpace.xs, bottom = DshSpace.sm),
             attachments = images.attachments, onRemoveAttachment = images::remove,
             onPlus = { if (current() && !draft.busy) picker = Picker.Attachments }, onReceiveImages = images::receive,
             voice = ChatComposerVoice(ComposerVoiceState.valueOf(voice.phase.name),

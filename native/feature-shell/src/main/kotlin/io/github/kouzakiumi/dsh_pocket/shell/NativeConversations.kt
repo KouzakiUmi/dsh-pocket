@@ -394,7 +394,7 @@ private fun HostDestinations(
                 }
             }
             WallpaperBackdrop(!options.animations, options.lightweight) { wallpaper ->
-                CompositionLocalProvider(LocalChatPreferences provides options.chat.copy(wallpaper = wallpaper, visualReplies = options.visualReplies)) {
+                CompositionLocalProvider(LocalChatPreferences provides options.chat.copy(wallpaper = wallpaper, visualReplies = options.visualReplies, animations = options.animations)) {
                     ChatListContent(
                         botAlerts = botAlerts,
                         model = model, strings = strings, inbox = inbox, quick = quick, simple = options.simple,
@@ -1001,7 +1001,6 @@ private fun ChatListContent(
             onOpenAgents = { navigate(AgentRoutePage) }, onSettingsSearch = onSettingsSearch,
             onHostDetails = if (model.managedLocal) onEngine else null,
             onOpenFeatures = ::showFeatures, onAddWorkspace = addWorkspace, detailOpen = details != null,
-            pendingIds = if (pending && chat != null) setOf(chat.id) else emptySet(),
             sessions = if (workspaceActions == null) emptyList() else botDrawer.sessions,
             labels = labels,
             state = shell,
@@ -1157,7 +1156,7 @@ private fun ChatListContent(
                                         model.error = null
                                     }
                                 }
-                                NewChatPage(model, draft, strings, drawerStatus == ChatHomeStatus.Ready, images,
+                                NewChatPage(model, draft, strings, drawerStatus == ChatHomeStatus.Ready, images, hostLabel = hostLabel,
                                     openCall = { call = true }, openTerminal = { navigate(TerminalRoutePage) },
                                     drawer = if (shell.sidebarPersistent) null else drawer,
                                     onFeatures = ::showFeatures,
@@ -1216,6 +1215,9 @@ private fun ChatListContent(
                                     }
                                 })
                         }
+                    }
+                    if (chat != null && !pending && !call && details == null && !features && !expanded && !shortcuts) {
+                        io.github.kouzakiumi.dsh_pocket.settings.PluginOverlayLayer()
                     }
                 }
             }

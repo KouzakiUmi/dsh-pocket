@@ -313,7 +313,7 @@ fun ChatScreen(
         ChatScreenContent(
             modifier = modifier
                 .fillMaxSize()
-                .background(if (LocalChatPreferences.current.wallpaper) Color.Transparent else colors.background)
+                .chatBackdrop()
                 .testTag(ChatScreenTags.Root),
             change = selectedChange,
             openChange = if (signedOut || callbacks.onFileChange != null) null else { change ->
@@ -559,7 +559,7 @@ fun ChatTopBar(
         state.statusError != null || state.connection == ChatConnectionState.SignInRequired -> colors.error
         state.connection == ChatConnectionState.Disconnected -> DshThemeTokens.colors.warning
         state.connection != ChatConnectionState.Connected || !state.sessionReady -> DshThemeTokens.colors.textTertiary
-        else -> colors.primary
+        else -> DshThemeTokens.colors.success
     }
     @Composable fun roundKey(tag: String, icon: Int, label: String, click: () -> Unit) {
         Surface(onClick = click, shape = CircleShape, color = chrome.fallbackFill,

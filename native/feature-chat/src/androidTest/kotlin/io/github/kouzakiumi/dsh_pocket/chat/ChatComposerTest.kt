@@ -99,12 +99,21 @@ class ChatComposerTest {
     private fun primary() = compose.onNodeWithTag(ChatComposerTags.Primary)
     private fun plus() = compose.onNodeWithTag(ChatComposerTags.Plus)
     private fun fullscreen() = compose.onNodeWithTag(ChatComposerTags.Fullscreen)
+    @OptIn(androidx.compose.ui.InternalComposeUiApi::class)
     private fun press(code: Int, meta: Int = 0) {
+        // A focus event in the original window can precede the new dialog's IME
+        // connection. Wait for the actual editor to own both, including on slow emulators.
+        val editor = (field().fetchSemanticsNode().root as androidx.compose.ui.platform.ViewRootForTest).view
+        val ime = editor.context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+        compose.waitUntil(10_000) {
+            compose.runOnUiThread { editor.isAttachedToWindow && editor.hasWindowFocus() && ime.isActive(editor) }
+        }
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val now = android.os.SystemClock.uptimeMillis()
         for (action in listOf(AndroidKey.ACTION_DOWN, AndroidKey.ACTION_UP)) {
             instrumentation.sendKeySync(AndroidKey(now, now, action, code, 0, meta))
         }
+        instrumentation.waitForIdleSync()
         compose.waitForIdle()
     }
     private fun focus() {
@@ -316,8 +325,10 @@ class ChatComposerTest {
             assertEquals(3, draft.selection.end)
         }
         press(AndroidKey.KEYCODE_ENTER)
+        compose.waitUntil(5_000) { draft.text.toString() != "/mo" }
         assertEquals("/mo\n", text())
         press(AndroidKey.KEYCODE_ENTER, AndroidKey.META_CTRL_ON)
+        compose.waitUntil(5_000) { draft.text.toString() != "/mo\n" }
         assertEquals("/mo\n\n", text())
         press(AndroidKey.KEYCODE_ESCAPE)
         compose.waitUntil(5_000) { view.hasWindowFocus() }

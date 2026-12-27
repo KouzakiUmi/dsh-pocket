@@ -71,6 +71,29 @@ class ChatScreenTest {
         assertEquals(listOf(en.viewSuggestWorkspacePrompt), prompts)
     }
 
+    @Test fun turningOffWelcomeCardsKeepsTipsAndHostSuggestionsAreDraftActions() {
+        var visible by mutableStateOf(false)
+        val clicked = mutableListOf<HostUiAction>()
+        val config = parseHostUiConfig(
+            """{"version":1,"emptyState":{"suggestions":[{"title":"Try","action":{"type":"send","text":"draft only"}}]}}""",
+            "local:local", strings = en)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                androidx.compose.runtime.CompositionLocalProvider(
+                    LocalHostUiConfig provides config,
+                    LocalHostUiAction provides { action: HostUiAction -> clicked.add(action); Unit },
+                    LocalChatPreferences provides ChatPreferences(suggestions = visible, animations = false),
+                ) { ChatWelcome(en, true, { error("Host action must use the draft callback") }) }
+            }
+        }
+        rule.onNodeWithTag("chat-suggest-0").assertDoesNotExist()
+        rule.onNodeWithTag("chat-tip").performScrollTo().performClick()
+        assertEquals(emptyList<HostUiAction>(), clicked)
+        visible = true
+        rule.onNodeWithTag("chat-suggest-0").performScrollTo().performClick()
+        assertEquals(listOf(HostUiAction("send", text = "draft only")), clicked)
+    }
+
     private fun pending(sessionId: String, eventId: String, event: HostEvent): PendingHostRequest {
         val ctor = PendingHostRequest::class.java.getDeclaredConstructor(
             String::class.java,

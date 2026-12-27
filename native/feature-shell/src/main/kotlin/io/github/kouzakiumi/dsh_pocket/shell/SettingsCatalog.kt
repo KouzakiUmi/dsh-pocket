@@ -82,7 +82,7 @@ private fun ShellPage.searchBonus() = when (this) {
 
 internal val SwitchKey.settingsPage: ShellPage
     get() = when (this) {
-        SwitchKey.HardwareEnter, SwitchKey.VisualReplies -> Interface
+        SwitchKey.HardwareEnter, SwitchKey.VisualReplies, SwitchKey.Suggestions -> Interface
         SwitchKey.AutoStart, SwitchKey.Blur, SwitchKey.Animations -> Performance
         else -> Notifications
     }
@@ -94,6 +94,7 @@ private fun SwitchKey.searchLabels(s: L10n): Pair<String, String> = when (this) 
     SwitchKey.Approval -> s.commonWaitingApproval to s.searchKwNotifyApproval
     SwitchKey.Question -> s.pluginsQuestions to s.searchKwNotifyQuestion
     SwitchKey.Live -> s.liveSettingsSwitch to s.searchKwNotifyLive
+    SwitchKey.Suggestions -> s.hubChatSuggestions to s.hubChatSuggestionsHint
     SwitchKey.HardwareEnter -> s.hubHardwareEnterSends to s.hubHardwareEnterSendsHint
     SwitchKey.VisualReplies -> s.hubSettingsVisualReplies to s.searchKwVisualReplies
     SwitchKey.AutoStart -> s.phoneEngineAutoStart to s.searchKwAutoStart

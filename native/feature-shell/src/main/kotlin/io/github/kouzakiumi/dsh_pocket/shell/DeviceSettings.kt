@@ -85,7 +85,7 @@ internal fun ShellPage.title(s: L10n): String = when (this) {
 
 internal fun ShellPage.keywords(s: L10n): String = when (this) {
     ShellPage.Interface -> "${s.searchKwInterface},${s.hubHardwareEnterSends},${s.hubSettingsVisualReplies}," +
-        "${s.slimTitle},${s.searchKwSlimMode},${s.hubQuickPanel},${s.hubQuickPanelSwipe},${s.searchKwQuickPanel}"
+        "${s.slimTitle},${s.searchKwSlimMode},${s.hubQuickPanel},${s.hubQuickPanelSwipe},${s.searchKwQuickPanel},${s.hubChatSuggestions}"
     ShellPage.Appearance -> "${s.searchKwTheme},${s.hubSettingsUiFont},${s.hubSettingsMonoFont},${s.shellAccentColor}"
     ShellPage.ChatTextSize -> "${s.searchKwTextSize},${s.searchSuggestTextSize}"
     ShellPage.Language -> "${s.searchKwLanguage},${s.engineLanguageTitle}"
@@ -214,6 +214,10 @@ internal fun DeviceSettingsPage(
                         strings.hubHardwareEnterSendsHint)
                     if (hasEngine) Toggle(strings.hubSettingsVisualReplies, SwitchKey.VisualReplies, options.visualReplies,
                         model, "${strings.hubSettingsVisualRepliesHint} · ${strings.hubSettingsRestartRequired}")
+                }
+                DshSettingsSection(title = strings.hubStartPage) {
+                    Toggle(strings.hubChatSuggestions, SwitchKey.Suggestions, options.chat.suggestions, model,
+                        strings.hubChatSuggestionsHint)
                 }
                 QuickPanelSettings(model.quickPanel, strings)
                 HostUiStatus(model.hostUi, strings)

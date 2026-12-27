@@ -24,6 +24,7 @@
 | 回放、分享 | `1474dc0c7`、`3f5108876` → `d66557f1b`、`988aa1252`。`b1e61c374`、`a59e9343f` → `cf3dd4a35`、`dc8e4cf9e` | ShareHostedTest、ShareCodecTest、ShareSelectionTest、ShareStoredSessionTest、ShareScreenTest。托管撤销、只读快照、附件、导出及续聊。待验证升级后的分享文件关联、换主机与跨页选择。 |
 | 主机界面配置、插件席位 | `56fcc9078`、`9d2a4cab7`、`496dd7988`、`f69c34ce3` → `b3b8ff117`、`5ebc66083`、`368f6328d`、`f583f553b`，宿主接线 `8945f1c2a` | HostUiConfigTest 采用原版 27 组 JSON 样例，另有 HostUiSourceTest、ConversationPluginsLogicTest、PluginIslandTest。需要验证恢复顺序、快捷键、远端文件更新与插件浮层。 |
 | 会话抽屉和批量操作 | `db0afea53`、`a41a2a283` → `9363aed03`、`3546e2c21` | ChatHomeShellTest、ChatHomeShellModelTest、WorkspaceActionsTest、HttpWsCarrierTest。文件夹、筛选、归档与撤销、删除限制、分享。仍需验证权限撤销和未读恢复。 |
+| 续迁接线 | `e717f574e`、`b23546d8e` → `917e2b13a`，`b72a8d710`、`c8cd86b4f` → `98b60373f`、`70465f11b`，`08921d6cf`、`d155a59c1` → `c34b02155`、`69a3b8504` | 抽屉待处理及已读，主机配置缓存恢复后按授权展示浮层，回答分享、图片输出与回放节拍。NativeChatSessionTest、ConversationPluginsTest、ShareScreenTest、ReplayTimelineTest。`4794e6244` → `b4271f05d` 修正两份与 2.3.25 parser_test.dart 不符的旧宠物期望，保留全部 27 组样例。 |
 
 前两次模拟器验证发现 Compose 内联返回导致 D8 报错和全屏换行失败。前者由 `c2108d7b1` 修正。运行 52027973384 的 verify、android-tests 与 smoke 通过，完整 Compose 矩阵仍有一条全屏输入断言失败。52031461089 的无签名 APK 检查及设置、平台组通过，聊天组和冒烟组发现硬件键盘、文件换行偏好、重复拉取目录与工作区弹层状态问题，已安排复测。后续构建在 `ci/pocket-flutter25` 进行，分支结果只代表对应提交。正式发布必须单独核对版本、签名、升级和功能差异。
 
