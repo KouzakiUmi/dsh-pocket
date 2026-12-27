@@ -169,7 +169,9 @@ internal fun ConversationQuickPanel(
     rename: (() -> Unit)?, onAddSsh: (() -> Unit)? = null,
     sharedJobs: SessionJobs? = null, manageSchedule: ((String) -> Unit)? = null,
 ) {
-    var plugins by remember(chat) { mutableStateOf(false) }
+    val view = model.chatView
+    var plugins by remember(view) { mutableStateOf(view?.overviewPlugins == true) }
+    val feedback = androidx.compose.ui.platform.LocalHapticFeedback.current
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         BoxWithConstraints(Modifier.fillMaxSize().openChatPanel(close = true, action = close)) {
             Box(Modifier.fillMaxSize().clickable(onClick = close, onClickLabel = s.commonClose))
@@ -195,7 +197,13 @@ internal fun ConversationQuickPanel(
                         Surface(Modifier.weight(1f), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainer) {
                             Row(Modifier.padding(3.dp)) {
                                 for (section in listOf(false, true)) {
-                                    Surface(onClick = { plugins = section }, selected = plugins == section,
+                                    Surface(onClick = {
+                                        if (plugins != section) {
+                                            feedback.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                                            plugins = section
+                                            view?.overviewPlugins = section
+                                        }
+                                    }, selected = plugins == section,
                                         modifier = Modifier.weight(1f).testTag(if (section) "panel-plugins" else "panel-overview"),
                                         shape = CircleShape,
                                         color = if (section == plugins) MaterialTheme.colorScheme.surface

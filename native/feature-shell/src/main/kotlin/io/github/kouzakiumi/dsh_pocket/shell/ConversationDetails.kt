@@ -12,6 +12,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -26,6 +28,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
 import io.github.kouzakiumi.dsh_pocket.settings.*
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -58,7 +61,7 @@ internal enum class DetailTab {
 private val agentTools = setOf("subagent", "subagent_fork", "list_agents", "wait_agent",
     "send_message", "interrupt_agent", "workflow", "ralph")
 
-internal fun detailTabs(initial: DetailTab, delegated: Boolean, jobs: Int, plugins: Boolean) =
+internal fun detailTabs(initial: DetailTab?, delegated: Boolean, jobs: Int, plugins: Boolean) =
     DetailTab.entries.filter { tab ->
         when (tab) {
             DetailTab.Subagents -> delegated || tab == initial
@@ -68,13 +71,29 @@ internal fun detailTabs(initial: DetailTab, delegated: Boolean, jobs: Int, plugi
         }
     }
 
+/** A tab's position can move when the first job or the plugin plan arrives. Keep its identity. */
+internal class DetailVisit(
+    private val explicit: DetailTab?, shared: DetailTab, delegated: Boolean,
+) {
+    var selected = explicit ?: shared
+    private val children = delegated || selected == DetailTab.Subagents
+    private var seenJobs by mutableStateOf(false)
+
+    fun tabs(jobs: Int, plugins: Boolean) =
+        detailTabs(explicit, children, if (seenJobs) 1 else jobs, plugins)
+
+    fun jobsArrived() { seenJobs = true }
+
+    fun index(tabs: List<DetailTab>) = tabs.indexOf(selected).coerceAtLeast(0)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ConversationDetails(
     model: ChatHostModel, chat: Conversation, carrier: DshCarrier, strings: L10n, initial: DetailTab,
     presentation: DetailPresentation, width: Dp, initialTurn: Int? = null, current: () -> Boolean, back: () -> Unit, more: () -> Unit,
     terminal: () -> Unit, plugins: () -> Unit, renderMarkdown: @Composable (String) -> Unit, jump: (Int) -> Unit,
-    sharedJobs: SessionJobs? = null,
+    sharedJobs: SessionJobs? = null, resume: Boolean = false,
 ) {
     // Keep the editor, request cards and the single session reader mounted behind the detail.
     val frame by chat.session.state.collectAsStateWithLifecycle()
@@ -87,13 +106,30 @@ internal fun ConversationDetails(
     val calls = remember(frame.items) {
         frame.items.filterIsInstance<ToolChatItem>().filter { it.name in agentTools }.asReversed()
     }
-    val delegated = lineage.isNotEmpty() || calls.isNotEmpty()
-    val tabs = remember(initial, delegated, jobs.count > 0, pluginTabs) {
-        detailTabs(initial, delegated, jobs.count, pluginTabs)
+    val view = model.chatView
+    val visit = remember(chat, view, initial, initialTurn, resume) {
+        DetailVisit(initial.takeUnless { resume },
+            view?.lastDetailTab?.takeUnless { presentation == DetailPresentation.Page } ?: DetailTab.Trajectory,
+            lineage.isNotEmpty() || calls.isNotEmpty())
+    }
+    val tabs = visit.tabs(jobs.count, pluginTabs)
+    if (jobs.count > 0) SideEffect { visit.jobsArrived() }
+    LaunchedEffect(visit) {
+        if (!resume) view?.lastDetailTab = initial
     }
     val title = frame.title?.takeIf { it.isNotBlank() }
         ?: model.sessions.firstOrNull { it.sessionId == chat.id }?.title ?: strings.commonUntitledChat
-    val pager = key(chat, initial) { rememberPagerState(initialPage = tabs.indexOf(initial)) { tabs.size } }
+    val pager = key(visit, tabs) { rememberPagerState(initialPage = visit.index(tabs)) { tabs.size } }
+    val feedback = LocalHapticFeedback.current
+    LaunchedEffect(pager) {
+        // A temporary fallback while jobs/plugins load is not a selection.
+        snapshotFlow { pager.settledPage }.drop(1).collect { index ->
+            val tab = tabs.getOrNull(index) ?: return@collect
+            visit.selected = tab
+            view?.lastDetailTab = tab
+            feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
     val scroll = rememberLazyListState()
     val scope = rememberCoroutineScope()
     LaunchedEffect(pager.currentPage, tabs) {
