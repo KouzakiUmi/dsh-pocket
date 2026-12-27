@@ -341,6 +341,28 @@ class HiveRoomModelTest {
     }
 
     @Test
+    fun missingAgentTimestampsKeepBothSidesOfAnAcceptedPrivateExchange() {
+        val room = HiveRoomLog().apply {
+            know(record("""{"id":"o","at":[1],"time":10,"open":{"title":"Work"}}"""))
+            know(record("""{"id":"s","at":[2],"time":11,"seat":{"id":"seat","node":"h","agent":"codex"}}"""))
+        }
+        val host = HiveHostView.fromJson(Json.parseToJsonElement("""
+            {"id":"h","sessions":[{"key":"codex/live","room":"r","seat":"seat"}]}
+        """).jsonObject, rooms = mapOf("r" to room))
+        val log = HivePrivateLog()
+        val member = host.sessions.single()
+        log.enter(host, member)
+        log.sent(member.key, "local", "hello-seat")
+        val prompt = UserChatItem(1, 0L, "hello-seat", emptyList(), emptyList(), "local")
+        val reply = AssistantChatItem("reply", "received", "", time = 0L)
+        log.update(member.key, listOf(prompt, reply), false, false)
+        val lines = log.lines(host, "r", room.view())
+        assertEquals(listOf("hello-seat", "received"), lines.map { it.text })
+        assertTrue(lines.all { it.time > 10 && it.privateChat })
+        assertTrue(room.view().lines(host, "r").isEmpty())
+    }
+
+    @Test
     fun dismissedVisitOnlyFinishesTheAcceptedTurnAndTransferRechecksIdentity() {
         val room = HiveRoomLog().apply {
             know(record("""{"id":"o","at":[1],"time":10,"open":{"title":"Work"}}"""))

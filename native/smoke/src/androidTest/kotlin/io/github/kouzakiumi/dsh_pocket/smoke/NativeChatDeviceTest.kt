@@ -79,7 +79,8 @@ class NativeChatDeviceTest {
                     "sessions":[{"key":"dsh/member","agent":"dsh","room":"r","seat":"s","label":"Reviewer"}]}}]]""")
                 "phone/t/r" -> JSONArray("""[
                     [1,{"id":"start","at":[1],"by":"you","say":"Check","open":{"title":"Room"}}],
-                    [2,{"id":"s","at":[2],"seat":{"id":"s","agent":"dsh","node":"device","name":"Reviewer","mode":"default"}}]
+                    [2,{"id":"s","at":[2],"seat":{"id":"s","agent":"dsh","node":"device","name":"Reviewer","mode":"default"}}],
+                    [3,{"id":"empty","at":[3],"seat":{"id":"empty","agent":"dsh","node":"device","name":"Writer","mode":"default"}}]
                 ]""")
                 else -> JSONArray()
             }
@@ -113,6 +114,7 @@ class NativeChatDeviceTest {
     private val muxStatus = AtomicInteger(101)
     private val draftCreates = LinkedBlockingQueue<JSONObject>()
     private val createdDraft = AtomicBoolean()
+    private val draftSent = AtomicBoolean()
     private val failAfterCreate = AtomicBoolean()
 
     // Only restoration tests expose a stable engine ID and manually release the first baseline.
@@ -301,7 +303,7 @@ class NativeChatDeviceTest {
                             .apply { if (hiveEnabled.get()) put(JSONObject().put("sessionId", "member")) }
                             .put(JSONObject().put("sessionId", "main"))
                             .put(JSONObject().put("sessionId", "child").put("origin", "subagent"))
-                            .apply { if (createdDraft.get()) put(JSONObject().put("sessionId", "shared").put("blank", true)) }
+                            .apply { if (createdDraft.get()) put(JSONObject().put("sessionId", "shared").put("blank", !draftSent.get())) }
                             .apply { if (restore != null) put(JSONObject().put("sessionId", "archived")) })
                         "/api/\$events/result" -> {
                             val args = rpc.getJSONObject("payload").getJSONObject("args")
@@ -320,7 +322,9 @@ class NativeChatDeviceTest {
                             false
                         }
                         "/api/session/prompt" -> {
-                            prompts.add(rpc.getJSONObject("payload").getJSONObject("args").getJSONObject("request"))
+                            val submitted = rpc.getJSONObject("payload").getJSONObject("args").getJSONObject("request")
+                            if (submitted.optString("sessionId") == "shared") draftSent.set(true)
+                            prompts.add(submitted)
                             JSONObject()
                         }
                         else -> {
@@ -833,6 +837,54 @@ class NativeChatDeviceTest {
             node("session-detail").assertExists()
         }
         node("chat-more").performClick()
+    }
+
+    @Test fun dormantDshSeatCreatesOnSendAndShowsOnlyItsOwnPrivateExchange() {
+        hiveEnabled.set(true)
+        withMainChat(3) {
+            assertEquals("main", take(selectedSessions))
+            take(followStreams)
+            node("chat-nav-drawer").performSemanticsAction(SemanticsActions.OnClick)
+            node("home-host").performClick()
+            node("switcher-hive").performClick()
+            node("hive-room-list").performScrollTo().assertIsDisplayed()
+            node("hive-room-item:r").performClick()
+            node("hive-members-key").performClick()
+            node("hive-side-seat-empty").performScrollTo().performClick()
+            node("chat-nav-back").assertExists()
+            node("composer-field").performTextReplacement("private question")
+            assertTrue(draftCreates.isEmpty())
+            enabledNode("composer-primary").performSemanticsAction(SemanticsActions.OnClick)
+            take(draftCreates)
+            assertEquals("shared", take(selectedSessions))
+            val sent = take(prompts)
+            assertEquals("shared", sent.getString("sessionId"))
+            val follow = take(followStreams)
+            fun message(role: String, text: String) = JSONObject()
+                .put("role", role).put("id", "$role-1")
+                .put("source", JSONObject().put("kind", if (role == "user") "user" else "model")
+                    .put("rpcId", sent.getString("requestId")))
+                .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", text)))
+            sendLogRecord(follow, "user/message", message("user", "private question"))
+            startTurn(follow, 1)
+            sendLogRecord(follow, "assistant/message", JSONObject().put("turn", 1).put("step", 1)
+                .put("message", message("assistant", "private answer")))
+            endTurn(follow, 1, completedReason())
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasText("private answer", substring = true)).fetchSemanticsNodes().isNotEmpty()
+            }
+            node("chat-nav-back").performClick()
+            node("hive-room-timeline").assertExists()
+            compose.onNodeWithText("private question", substring = true).assertExists()
+            compose.onNodeWithText("private answer", substring = true).assertExists()
+            node("hive-room-back").performClick()
+            node("hive-home").assertExists()
+            UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
+            node("home-session-shared").assertIsSelected()
+            UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
+            compose.waitUntil(10_000) { gone("home-sidebar") }
+            assertEquals("shared", take(selectedSessions))
+        }
     }
 
     @Test fun dshSeatOpensOnlyItsMainConversationAndPopsBackToTheRoom() {

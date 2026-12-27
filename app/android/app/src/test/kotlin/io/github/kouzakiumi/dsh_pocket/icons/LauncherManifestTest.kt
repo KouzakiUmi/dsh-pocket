@@ -29,6 +29,14 @@ class LauncherManifestTest {
 
     private fun full(name: String) = if (name.startsWith(".")) ns + name else name
 
+    @Test fun rotatingOrOpeningAKeyboardKeepsTheSameWebAndChatOwner() {
+        val activity = manifest().children("activity").single { full(it.getAttribute("android:name")) == "$ns.MainActivity" }
+        val handled = activity.getAttribute("android:configChanges").split('|').toSet()
+        assertTrue(handled.containsAll(setOf("orientation", "keyboardHidden", "keyboard", "screenSize",
+            "smallestScreenSize", "screenLayout")))
+        assertTrue(handled.intersect(setOf("density", "fontScale", "locale", "uiMode")).isEmpty())
+    }
+
     @Test fun theAliasesAreTheLauncherEntries() {
         val app = manifest().children("application").single()
         val aliases = app.children("activity-alias").filter { it.isLauncher() }

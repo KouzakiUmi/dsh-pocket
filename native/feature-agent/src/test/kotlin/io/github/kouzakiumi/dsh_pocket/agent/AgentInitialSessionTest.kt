@@ -3,6 +3,7 @@ package io.github.kouzakiumi.dsh_pocket.agent
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshTransportException
 import kotlin.time.Duration
 import kotlinx.coroutines.CompletableDeferred
@@ -26,6 +27,8 @@ class AgentInitialSessionTest {
     private val session = """{"key":"codex/s","backendId":"codex","sessionId":"s","instanceId":"old"}"""
     private var list: suspend () -> String = { """{"live":[$session]}""" }
     private var attached = session
+    private var preview: suspend (JsonObject) -> String = { "null" }
+    private var opening: (suspend () -> String)? = null
     private val entry = AgentRouteEntry()
     private var handled = 0
     private fun controller() = AgentController(
@@ -35,7 +38,9 @@ class AgentInitialSessionTest {
                 return Json.parseToJsonElement(
                     when (op) {
                         "list" -> list()
-                        "attach", "open" -> attached
+                        "attach" -> attached
+                        "open" -> opening?.invoke() ?: attached
+                        "preview" -> preview(args)
                         else -> "{}"
                     },
                 )
@@ -52,9 +57,30 @@ class AgentInitialSessionTest {
         list = { """{"backends":[{"id":"codex","installed":true}],"live":[$session]}""" }
         attached = """{"key":"codex/new","backendId":"codex","sessionId":"new","instanceId":"new"}"""
         val selected = controller()
-        entry.enter(selected, null, AgentEntryTarget("codex") { true }) {}
+        val keys = mutableListOf<String>()
+        val seat = AgentEntryTarget("codex", created = { keys.add(it) }) { true }
+        entry.enter(selected, null, seat) {}
         assertEquals("codex/new", selected.state.value.chat?.key)
+        assertEquals(listOf("codex/new"), keys)
         assertEquals(listOf("open"), calls.map { it.first }.filterNot { it == "list" })
+    }
+
+    @Test fun delayedPrivateCreationCannotBindAfterASeatOrBackendChange() {
+        list = { """{"backends":[{"id":"codex","installed":true}]}""" }
+        for (switchBackend in listOf(false, true)) {
+            val result = CompletableDeferred<String>()
+            opening = { result.await() }
+            var current = true
+            val selected = controller()
+            val keys = mutableListOf<String>()
+            AgentRouteEntry().enter(selected, null,
+                AgentEntryTarget("codex", created = { keys.add(it) }) { current }) {}
+            assertEquals(AgentConnection.Opening, selected.state.value.chat?.connection)
+            opening = null
+            if (switchBackend) selected.startNew("codex") else current = false
+            result.complete(session.replace("codex/s", "codex/new").replace("\"s\"", "\"new\""))
+            assertTrue(keys.isEmpty())
+        }
     }
 
     @Test fun settingsChoiceChecksFreshDetectionAndNeverSubmitsText() {
@@ -106,6 +132,47 @@ class AgentInitialSessionTest {
         assertEquals(1, handled)
         assertNull(replacement.state.value.chat)
         assertEquals(listOf("list" to null, "attach" to "codex/s", "list" to null), calls)
+    }
+
+    @Test fun roomHistoryIsReadWithoutWakingTheAgentUntilTheFirstExplicitSend() {
+        list = { """{"live":[]}""" }
+        val saved = AgentSessionSummary("s", "Review", "/room")
+        preview = {
+            assertEquals("s", it.text("sessionId"))
+            assertEquals("codex", it.text("backend"))
+            assertEquals("/room", it.text("cwd"))
+            """{"events":[{"type":"assistant.message","attemptId":"a","blocks":[{"type":"text","text":"Saved."}]}]}"""
+        }
+        val selected = controller()
+        entry.enter(selected, "codex/s", AgentEntryTarget("codex", room = saved) { true }) {}
+        val chat = requireNotNull(selected.state.value.chat)
+        assertEquals(AgentConnection.Ended, chat.connection)
+        assertEquals("codex/s", chat.key)
+        assertEquals(1, chat.timeline.items.size)
+        assertEquals(listOf("list", "preview"), calls.map { it.first })
+        selected.send("continue")
+        assertEquals("open", calls[2].first)
+        assertEquals("codex/s", selected.state.value.chat?.key)
+        assertEquals(AgentConnection.Connected, selected.state.value.chat?.connection)
+    }
+
+    @Test fun sleepingRoomEntryRejectsReusedKeysAndLatePreviewsCannotReplaceANewVisit() {
+        val room = AgentEntryTarget("codex", room = AgentSessionSummary("s", "", "")) { true }
+        list = { """{"live":[$session,$session]}""" }
+        val selected = controller()
+        entry.enter(selected, "codex/s", room) {}
+        assertNull(selected.state.value.chat)
+        assertEquals(listOf("list"), calls.map { it.first })
+        val result = CompletableDeferred<String>()
+        list = { """{"live":[]}""" }
+        preview = { result.await() }
+        val first = controller()
+        AgentRouteEntry().enter(first, "codex/s", room) {}
+        first.startNew("codex")
+        val replacement = first.state.value.chat
+        result.complete("""{"events":[]}""")
+        assertEquals(replacement, first.state.value.chat)
+        assertEquals(AgentConnection.Connected, replacement?.connection)
     }
 
     @Test fun ambiguousMissingOrMismatchedKeysNeverStartOrResumeAChat() {

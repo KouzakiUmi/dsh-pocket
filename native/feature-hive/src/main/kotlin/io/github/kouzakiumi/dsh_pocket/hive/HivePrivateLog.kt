@@ -105,7 +105,10 @@ class HivePrivateLog {
             val localText = pending.remove(request) ?: continue
             if (row.sourceKind != "user" || row.text.isBlank()) continue
             val id = "private:" + visit.key + ":" + request
-            add(visit, HiveLine(id, row.time, HIVE_ROOM_YOU, localText, listOf(visit.seat), privateChat = true))
+            // Agent backends may omit event.time. AgentTimeline represents that as zero,
+            // which would make an accepted local message predate its own room.
+            val time = row.time.takeIf { it > 0L } ?: System.currentTimeMillis()
+            add(visit, HiveLine(id, time, HIVE_ROOM_YOU, localText, listOf(visit.seat), privateChat = true))
             waiting = request
         }
         val request = waiting ?: return
@@ -120,7 +123,7 @@ class HivePrivateLog {
             ?: return
         if (reply.streaming || reply.interrupted || reply.text.isBlank()) return
         val id = "private:" + visit.key + ":" + request + ":reply"
-        add(visit, HiveLine(id, reply.time ?: System.currentTimeMillis(), visit.seat, reply.text,
+        add(visit, HiveLine(id, reply.time?.takeIf { it > 0L } ?: System.currentTimeMillis(), visit.seat, reply.text,
             listOf(HIVE_ROOM_YOU), privateChat = true))
         waiting = null
     }

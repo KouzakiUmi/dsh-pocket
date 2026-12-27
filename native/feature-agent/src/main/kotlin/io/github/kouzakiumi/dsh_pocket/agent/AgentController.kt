@@ -300,14 +300,16 @@ class AgentController(
                     .filter { it.key.isNotBlank() && it.status != "disposed" }
                 mutable.update { it.copy(loading = false, backends = snapshot.backends, live = live, detection = read) }
                 if (owner != generation || history != historyRead) return@launch
-                if (target != null) {
-                    if (!target.current()) return@launch
+                if (target != null && !target.current()) return@launch
+                if (target != null && target.room == null) {
                     val prior = target.live
                     if (prior == null) {
                         val backend = snapshot.backends.singleOrNull { it.id == target.backend }
                         if (backend == null || !backend.installed || backend.unchecked || backend.signInMissing) {
                             notice(AgentNotice.SessionChanged)
-                        } else startNew(backend.id)
+                        } else openChat(AgentChat(backend.id), entry = target) {
+                            operations.create(backend.id, lang = lang)
+                        }
                     } else {
                         val session = live.singleOrNull {
                             it.backendId == target.backend && it.backendId == prior.backendId &&
@@ -324,12 +326,46 @@ class AgentController(
                     it.key == initialSessionKey && it.backendId.isNotBlank() && it.sessionId.isNotBlank() &&
                         it.key == "${it.backendId}/${it.sessionId}"
                 }
-                if (session == null) notice(AgentNotice.SessionChanged) else attach(session)
+                val saved = target?.room
+                when {
+                    session != null -> attach(session)
+                    // A validated room can still point at a sleeping session after a Host restart.
+                    // Never treat a duplicate live key, malformed binding or ordinary list tap as one.
+                    saved != null && target.backend.isNotBlank() && saved.id.isNotBlank() &&
+                        initialSessionKey == target.backend + "/" + saved.id &&
+                        snapshot.live.none { it.key == initialSessionKey ||
+                            (it.backendId == target.backend && it.sessionId == saved.id) } ->
+                        previewMember(target, saved, initialSessionKey)
+                    else -> notice(AgentNotice.SessionChanged)
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
                 if (read == listRead) mutable.update { it.copy(loading = false, listFailed = true) }
             }
+        }
+    }
+
+    /** The room opens a transcript without waking the agent. Only send may resume this key. */
+    private suspend fun previewMember(entry: AgentEntryTarget, saved: AgentSessionSummary, key: String) {
+        val owner = ++generation
+        val chat = AgentChat(entry.backend, id = owner, sessionId = saved.id, key = key,
+            title = saved.title, cwd = saved.cwd)
+        mutable.update { it.copy(chat = chat, history = null, notice = null) }
+        val preview = try {
+            operations.preview(entry.backend, saved.id, cwd = saved.cwd.ifBlank { null })
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Older Hosts and some backends do not support preview.
+            null
+        }
+        if (owner != generation) return
+        timeline.reset()
+        timeline.apply(preview?.events.orEmpty())
+        val transcript = timeline.snapshot().copy(running = false, permissions = emptyList(), questions = emptyList())
+        updateChat(owner) {
+            it.copy(connection = AgentConnection.Ended, title = transcript.title ?: saved.title, timeline = transcript)
         }
     }
 
@@ -870,7 +906,10 @@ class AgentController(
         false
     }
 
-    private fun openChat(chat: AgentChat, expected: AgentLiveSession? = null, request: suspend () -> AgentAttachment) {
+    private fun openChat(
+        chat: AgentChat, expected: AgentLiveSession? = null, entry: AgentEntryTarget? = null,
+        request: suspend () -> AgentAttachment,
+    ) {
         val previous = mutable.value.chat?.key
         val owner = ++generation
         retryOpen = null
@@ -891,14 +930,22 @@ class AgentController(
                         mutable.update { it.copy(chat = null, notice = AgentNotice.SessionChanged) }
                         detach(expected.key)
                     }
-                    else -> adopt(owner, attachment)
+                    else -> {
+                        adopt(owner, attachment)
+                        val created = attachment.session
+                        if (entry?.created != null && owner == generation && entry.current() &&
+                            created.backendId == entry.backend && created.sessionId.isNotBlank() &&
+                            created.key == created.backendId + "/" + created.sessionId && created.status != "disposed") {
+                            entry.created.invoke(created.key)
+                        }
+                    }
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
                 if (owner != generation) return@launch
                 buffered = null
-                retryOpen = { openChat(chat, expected, request) }
+                retryOpen = { openChat(chat, expected, entry, request) }
                 updateChat(owner) { it.copy(connection = AgentConnection.Disconnected) }
                 notice(AgentNotice.Failed(error.message.orEmpty()))
             }

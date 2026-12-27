@@ -41,6 +41,7 @@
         android:theme="@style/NormalTheme">
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout"
             android:launchMode="singleTask"
             android:exported="true"
             android:documentLaunchMode="never"

@@ -19,6 +19,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.kouzakiumi.dsh_pocket.chat.chatImageLoader
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSocketChannel
@@ -98,13 +99,14 @@ private class AgentBinding(
     }
 }
 
-internal class AgentRouteModel : ViewModel() {
+internal class AgentRouteModel(initialMember: String? = null) : ViewModel() {
     private var binding: AgentBinding? = null
     val entry = AgentRouteEntry()
     var signIn by mutableStateOf<String?>(null)
 
     var onDismiss: ((String) -> AgentReplyTail?)? = null
-    var member: String? = null
+    var member by mutableStateOf(initialMember)
+    var cancelCreation: (() -> Unit)? = null
 
     fun bind(carrier: DshCarrier, lang: String, allowTail: Boolean = false): AgentController {
         binding?.let {
@@ -122,6 +124,7 @@ internal class AgentRouteModel : ViewModel() {
         val live = binding ?: return
         binding = null
         val key = member
+        if (key == null) cancelCreation?.invoke()
         val tail = key?.let { onDismiss?.invoke(it) }
         if (tail != null) live.finish(key, tail) else live.close()
     }
@@ -131,6 +134,8 @@ internal class AgentRouteModel : ViewModel() {
 internal class AgentEntryTarget(
     val backend: String,
     val live: AgentLiveSession? = null,
+    val created: ((String) -> Unit)? = null,
+    val room: AgentSessionSummary? = null,
     val current: () -> Boolean,
 )
 
@@ -158,6 +163,7 @@ fun AgentRoute(
     onBack: () -> Unit,
     disabled: Set<String> = emptySet(),
     initialSessionKey: String? = null,
+    initialRoomSession: AgentSessionSummary? = null,
     onInitialSessionHandled: () -> Unit = {},
     drafts: AgentDrafts? = null,
     palette: AgentPalette? = null,
@@ -177,24 +183,27 @@ fun AgentRoute(
     onLocalFrame: ((String, List<ChatItem>, Boolean, Boolean) -> Unit)? = null,
     onLocalLeave: (() -> Unit)? = null,
     onLocalDismiss: ((String) -> AgentReplyTail?)? = null,
+    onLocalCreated: ((String) -> Boolean)? = null,
     overHive: Boolean = false,
     hive: (@Composable (String?) -> Unit)? = null,
     hiveEntry: (@Composable () -> Unit)? = null,
 ) {
-    val model: AgentRouteModel = viewModel { AgentRouteModel() }
+    val model: AgentRouteModel = viewModel { AgentRouteModel(initialSessionKey) }
     // bind compares carrier identity. Equal-valued replacements still own different sockets.
-    val controller = model.bind(carrier, strings.locale.tag, onLocalDismiss != null && initialSessionKey != null)
+    val controller = model.bind(carrier, strings.locale.tag, onLocalDismiss != null &&
+        (initialSessionKey != null || onLocalCreated != null || model.member != null))
     key(controller) {
         val state by controller.state.collectAsStateWithLifecycle()
         val hidden by rememberUpdatedState(disabled)
         val active by rememberUpdatedState(current)
         // Only a handoff to this exact live member can start a local projection.
         // Never follow a subsequently opened backend from the same list page.
-        val visit = remember(controller) { initialSessionKey ?: model.member }
-        if (visit != null) {
-            model.member = visit
-            model.onDismiss = onLocalDismiss
-        }
+        val created by rememberUpdatedState(onLocalCreated)
+        // Claim the initial member once in the route's ViewModel. Recomposition after
+        // leaving a member must not re-arm the same key from the original arguments.
+        val visit = model.member
+        if (onLocalCreated != null && visit == null) model.cancelCreation = onLocalLeave
+        if (visit != null) model.onDismiss = onLocalDismiss
         val sent by rememberUpdatedState(onLocalSend)
         val frame by rememberUpdatedState(onLocalFrame)
         val leave by rememberUpdatedState(onLocalLeave)
@@ -215,8 +224,9 @@ fun AgentRoute(
                     if (model.onDismiss == null) leave?.invoke()
                 }
             }
-            LaunchedEffect(controller, state.chat?.key, state.chat?.connection, state.chat?.timeline) {
+            LaunchedEffect(controller, visit, state.chat?.key, state.chat?.connection, state.chat?.timeline) {
                 val chat = controller.state.value.chat
+                if (chat != null && chat.key == visit && chat.connection == AgentConnection.Ended) bound = true
                 if (active() && chat != null && chat.key == visit && chat.connection == AgentConnection.Connected && !chat.awaitingHistory) {
                     bound = true
                     val live = chat.timeline
@@ -233,8 +243,16 @@ fun AgentRoute(
             onStopOrDispose { controller.activity.foreground(false) }
         }
         LaunchedEffect(controller) {
-            val target = initialBackend?.let { id ->
-                AgentEntryTarget(id, initialLive) { active() && (initialLive != null || id !in hidden) }
+            val target = if (initialSessionKey != null && initialRoomSession != null && overHive) {
+                AgentEntryTarget(initialSessionKey.substringBefore('/'), room = initialRoomSession) { active() }
+            } else initialBackend?.let { id ->
+                AgentEntryTarget(id, initialLive, created = { key ->
+                    if (created?.invoke(key) == true) {
+                        model.cancelCreation = null
+                        model.member = key
+                        model.onDismiss = onLocalDismiss
+                    }
+                }) { active() && (initialLive != null || id !in hidden) }
             }
             model.entry.enter(controller, initialSessionKey, target, onInitialSessionHandled)
         }

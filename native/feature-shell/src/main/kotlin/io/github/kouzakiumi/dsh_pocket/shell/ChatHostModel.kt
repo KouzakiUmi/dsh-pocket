@@ -168,7 +168,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         var newChat by mutableStateOf(NewConversation(view.drafts.take(NEW_DRAFT)?.text.orEmpty()))
         var firstSend: Job? = null
         // Private to this login. Never serialize a member key as a route or an Intent.
-        var memberChat: String? = null
+        var memberChat: io.github.kouzakiumi.dsh_pocket.hive.HiveHostSession? = null
         var pairing: ShellEntry.Pairing? = null
     }
 
@@ -332,14 +332,15 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     fun cacheCommands(chat: Conversation, strings: L10n, rows: List<ComposerCommand>) {
         if (current(chat)) host?.commandList = strings.locale.tag to rows.filterNot { it.skill }
     }
-    fun setMemberChat(source: DshCarrier, key: String?): Boolean {
+    fun setMemberChat(source: DshCarrier, member: io.github.kouzakiumi.dsh_pocket.hive.HiveHostSession?): Boolean {
         val owner = host?.takeIf { it.carrier === source } ?: return false
-        if (key != null && key.isBlank()) return false
-        owner.memberChat = key
+        if (member != null && (member.key.substringBefore('/') != member.agent ||
+            member.key.substringAfter('/', "").isBlank())) return false
+        owner.memberChat = member
         return true
     }
 
-    fun memberChat(source: DshCarrier): String? = host?.takeIf { it.carrier === source }?.memberChat
+    fun memberChat(source: DshCarrier) = host?.takeIf { it.carrier === source }?.memberChat
 
     private var requestedSession: String? = null
     private var inbox: ShellInbox? = null
@@ -1002,6 +1003,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         val actions = workspaceActions ?: return null
         if (source.newChat !== draft || selection != null || draft.busy || images.busy ||
             status != ChatHomeStatus.Ready || (voiceOnly && source.firstSend?.isActive == true)) return null
+        val seatVisit = source.hivePrivate.run { visitId.takeIf { pendingAgent == "dsh" } }
         val submission = ChatDraftSubmission(draft.field.text.toString(), attachments = images.attachments)
         if (!voiceOnly && submission.text.isBlank() && submission.attachments.isEmpty()) return null
         val generation = draft.generation
@@ -1016,6 +1018,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         source.view.state.cancelRestore()
         requestedSession = null
         fun ownsDraft() = source === directoryHost && selection == null && source.newChat === draft &&
+            (seatVisit == null || seatVisit == source.hivePrivate.visitId) &&
             actions === workspaceActions && source.drawer.workspaceId == selectedWorkspace && draft.model == model &&
             source.view.pendingFolder == targetFolder &&
             draft.permission === permission && draft.generation === generation && draft.effectivePreset() == preset &&
@@ -1050,8 +1053,10 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             currentCoroutineContext().ensureActive()
             if (!ownsDraft()) return null
             failure = strings.stateChatSyncRequired
-            select(id, submission.text)
+            select(id, submission.text, seatVisit = seatVisit)
             val chat = selection?.takeIf { it.id == id && it.hostKey == source.key } ?: return null
+            // Only this draft's successful allocation may take ownership of an empty Hive seat.
+            if (seatVisit == source.hivePrivate.visitId) source.hivePrivate.bindFresh("dsh/$id")
             if (targetFolder != null) source.view.folders.let { it.update(it.layout.move(setOf(id), targetFolder)) }
             created = chat
             chat.inputKey = draft.key
@@ -1297,9 +1302,11 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun select(id: String, draft: String? = null, restoring: Boolean = false) {
+    private fun select(id: String, draft: String? = null, restoring: Boolean = false, seatVisit: Long? = null) {
         val source = host ?: return
         if (!visible || id.isBlank() || !source.current()) return
+        val log = source.hivePrivate
+        if (log.pendingAgent == "dsh" && seatVisit != log.visitId) log.leave()
         if (source.home.web) {
             val registry = workspace ?: return
             if (draft == null && workspaceActions != null && canOpenSavedChat(id, sessions, registry)) {

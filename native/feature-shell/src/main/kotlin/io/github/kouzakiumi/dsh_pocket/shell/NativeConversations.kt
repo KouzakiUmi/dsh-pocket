@@ -20,6 +20,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsS
 import io.github.kouzakiumi.dsh_pocket.settings.AgentAvailability
 import io.github.kouzakiumi.dsh_pocket.settings.pluginToolCard
 import io.github.kouzakiumi.dsh_pocket.settings.LocalRelayWeb
+import io.github.kouzakiumi.dsh_pocket.settings.LocalWebPhoneLayout
 import io.github.kouzakiumi.dsh_pocket.settings.rememberSessionJobs
 import io.github.kouzakiumi.dsh_pocket.settings.QuickPanelPreferences
 import io.github.kouzakiumi.dsh_pocket.settings.QuickPanelDestination
@@ -41,6 +42,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavGraphBuilder
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -145,7 +147,7 @@ internal tailrec fun Context.findComponentActivity(): ComponentActivity? = when 
 internal fun shouldKeepSessionOnStop(activityStarted: Boolean, routeLeaving: Boolean): Boolean =
     !activityStarted && !routeLeaving
 
-private data class SelectedBackend(val id: String)
+internal data class SelectedBackend(val id: String)
 
 internal class SettingsVisit(val page: ShellPage, val back: () -> Unit, val chat: () -> Unit, val focus: String? = null)
 
@@ -370,7 +372,10 @@ internal fun NativeConversations(
             }, onClose = close)
         }
         val voiceModel = model.voiceModel
-        CompositionLocalProvider(LocalRelayWeb provides relay, LocalVoiceModel provides voiceModel) {
+        CompositionLocalProvider(
+            LocalRelayWeb provides relay, LocalVoiceModel provides voiceModel,
+            LocalWebPhoneLayout provides options.webPhoneLayout,
+        ) {
             val origin = model.localOrigin.takeIf { model.managedLocal && !model.safeMode && !model.agentOnly }
             WithHostBalance(carrier, origin, model.modelRevision, strings, current = {
                 origin != null && model.owns(carrier) && origin == model.localOrigin &&
@@ -462,14 +467,15 @@ private fun HostDestinations(
     }
     val firstPage = remember(menu?.page) { menu?.page?.menuRoute() ?: ChatListRoute() }
     val motion = LocalPageMotion.current
-    NavHost(nav, startDestination = firstPage,
-        enterTransition = { motion.enter(pop = false) },
-        exitTransition = { motion.exit(pop = false) },
-        popEnterTransition = { motion.enter(pop = true) },
-        popExitTransition = { motion.exit(pop = true) },
-    ) {
+    val destinations: NavGraphBuilder.() -> Unit = {
         composable<ChatListRoute> { pageEntry ->
             val member = remember(pageEntry) { pageEntry.toRoute<ChatListRoute>().hiveSession }
+            val seatVisit = remember(pageEntry) { member?.let { hivePrivate.visitId } }
+            fun privateSession() = when {
+                seatVisit != hivePrivate.visitId -> null
+                member == "" -> hivePrivate.activeKey?.takeIf { it.startsWith("dsh/") }?.removePrefix("dsh/")
+                else -> member
+            }
             val memberBack: (() -> Unit)? = if (member == null) null else ({
                 if (nav.currentBackStackEntry === pageEntry) back()
             })
@@ -520,7 +526,7 @@ private fun HostDestinations(
                         activityStarted = activityLifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
                         routeLeaving = routeLeaving,
                     )
-                    val finishing = member != null && hivePrivate.waitingFor("dsh/$member")
+                    val finishing = privateSession()?.let { hivePrivate.waitingFor("dsh/$it") } == true
                     model.foreground(false, keepSession = keepSession || finishing)
                 }
             }
@@ -533,17 +539,20 @@ private fun HostDestinations(
                     else EntryProblem(strings.stateLinkOpenFailed, strings, back)
                     return@composable
                 }
-                if (chat != null && target != null) {
+                if (chat != null && chat.id == privateSession()) {
                     val frame by chat.session.state.collectAsStateWithLifecycle()
                     LaunchedEffect(chat, frame) {
                         if (frame.phase == Phase.READY && frame.session == chat.id && model.selection === chat &&
-                            model.owns(carrier)) {
+                            model.owns(carrier) && chat.id == privateSession()) {
                             hivePrivate.update("dsh/" + chat.id, frame.items, frame.running, frame.inbox.isNotEmpty())
                         }
                     }
                 }
                 DisposableEffect(pageEntry) {
-                    onDispose { if (target != null) model.finishHiveChat(carrier, target) }
+                    onDispose {
+                        privateSession()?.let { model.finishHiveChat(carrier, it) }
+                        if (seatVisit == hivePrivate.visitId && hivePrivate.pendingAgent == "dsh") hivePrivate.leave()
+                    }
                 }
             }
             if (webHome && model.status != ChatHomeStatus.SignInRequired) {
@@ -636,10 +645,28 @@ private fun HostDestinations(
             else if (hidden == null) LinearProgressIndicator() else {
                 val member = remember(entry) { model.memberChat(carrier) }
                 val overHive = remember(entry) { nav.previousBackStackEntry?.destination?.hasRoute<RoomsRoute>() == true }
+                val privateVisit = remember(entry) { hivePrivate.visitId.takeIf { overHive } }
+                val creating = remember(entry) {
+                    overHive && member == null && visit?.live == null && visit?.backend != null &&
+                        visit.backend == hivePrivate.pendingAgent
+                }
                 val busySteer = if (!model.agentOnly && !model.safeMode && carrier.allowsEndpoint("settings/describe"))
                     io.github.kouzakiumi.dsh_pocket.settings.rememberAgentBusySteer(carrier, strings, ::current) else false
-                AgentRoute(agentHost, strings, back, hidden, initialSessionKey = member, drafts = model.agentDrafts,
-                    onLocalSend = hivePrivate::sent, onLocalFrame = hivePrivate::update, onLocalLeave = hivePrivate::leave,
+                AgentRoute(agentHost, strings, back, hidden, initialSessionKey = member?.key, drafts = model.agentDrafts,
+                    initialRoomSession = member?.takeIf { overHive }?.let {
+                        io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary(
+                            it.key.substringAfter('/'), it.title.orEmpty(), it.cwd)
+                    },
+                    onLocalSend = { key, request, text ->
+                        if (privateVisit == hivePrivate.visitId) hivePrivate.sent(key, request, text)
+                    },
+                    onLocalFrame = { key, items, running, queued ->
+                        if (privateVisit == hivePrivate.visitId) hivePrivate.update(key, items, running, queued)
+                    },
+                    onLocalLeave = { if (privateVisit == hivePrivate.visitId) hivePrivate.leave() },
+                    onLocalCreated = if (!creating) null else { key ->
+                        current() && privateVisit == hivePrivate.visitId && hivePrivate.bindFresh(key)
+                    },
                     overHive = overHive,
                     hiveEntry = {
                         val watch = io.github.kouzakiumi.dsh_pocket.hive.LocalHiveNetwork.current?.watch(full = true)
@@ -660,7 +687,7 @@ private fun HostDestinations(
                         }
                     },
                     onLocalDismiss = { key ->
-                        hivePrivate.dismiss(key)?.let { tail ->
+                        if (privateVisit != hivePrivate.visitId) null else hivePrivate.dismiss(key)?.let { tail ->
                             io.github.kouzakiumi.dsh_pocket.agent.AgentReplyTail(
                                 { model.owns(carrier) && tail.active }, tail::take, tail::close)
                         }
@@ -1095,21 +1122,21 @@ private fun HostDestinations(
                             if (member.agent == "dsh" && member.key.startsWith("dsh/")) {
                                 if (id.isNotBlank() && model.stageHiveChat(carrier, id)) nav.navigate(ChatListRoute(id))
                                 else hivePrivate.leave()
-                            } else if (model.setMemberChat(carrier, member.key)) {
+                            } else if (model.setMemberChat(carrier, member)) {
                                 nav.navigate(AgentRoutePage) { launchSingleTop = true }
                             }
                         }
                     },
                     onNewMemberChat = { agent ->
                         if (nav.currentBackStackEntry === source && model.owns(carrier)) {
-                            hivePrivate.leave()
                             if (agent == "dsh") {
                                 if (model.stageHiveChat(carrier, "")) nav.navigate(ChatListRoute(""))
+                                else hivePrivate.leave()
                             } else if (model.setMemberChat(carrier, null)) {
                                 nav.navigate(AgentRoutePage) { launchSingleTop = true }
                                 nav.currentBackStackEntry?.let { AgentVisit.of(it).select(agentHost, agent) }
-                            }
-                        }
+                            } else hivePrivate.leave()
+                        } else hivePrivate.leave()
                     },
                 )
             }
@@ -1123,6 +1150,15 @@ private fun HostDestinations(
             }, archivedOnly = entry.toRoute<LibraryRoute>().archivedOnly,
                 onDeleteArchived = archiveDeletion(model, carrier, strings))
         }
+    }
+    WithWebHomeLaunch(model, carrier, options.webHome, ::returnToChat) {
+        NavHost(nav, startDestination = firstPage,
+            enterTransition = { motion.enter(pop = false) },
+            exitTransition = { motion.exit(pop = false) },
+            popEnterTransition = { motion.enter(pop = true) },
+            popExitTransition = { motion.exit(pop = true) },
+            builder = destinations,
+        )
     }
 }
 
@@ -2189,7 +2225,8 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             Phase.REFUSED, Phase.CHILD -> strings.stateChatSyncRequired
             else -> null
         },
-        history = ChatHistoryState(frame.hasMore, chat.loading),
+        history = ChatHistoryState(frame.hasMore, chat.loading,
+            oldestSeq = frame.oldestSeq.takeIf { chat.revealReply == null }),
         sendAllowed = !images.busy,
         attachments = images.attachments,
         initialDraft = chat.draft,
