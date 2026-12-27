@@ -35,6 +35,26 @@ class ModelRoutesTest {
         assertTrue(calls.none { it.first == "channel-use" })
     }
 
+    @Test fun activeOnlyRouteIsSelectedAndReturningToOfficialRequiresFreshConfirmation(): Unit = runBlocking {
+        directory = directory.replace("""{"backend":"agent"}""", """{"backend":"agent","active":"a"}""")
+        val before = routes.load()
+        val row = before.forBackend("agent").single()
+        val target = before.targets.getValue("agent")
+        assertTrue(row.uses.isEmpty())
+        assertTrue(target.uses("agent", row))
+        assertFalse(target.copy(many = true).uses("agent", row))
+        assertTrue(target.copy(active = null).uses("agent", row.copy(uses = setOf("agent"))))
+        assertTrue(runCatching { routes.assign(row, "agent", true, before) }.isFailure)
+        assertTrue(calls.none { it.first == "channel-use" })
+
+        // The Host still reports the original active route. Missing row.uses cannot confirm a switch.
+        assertTrue(runCatching { routes.assign(row, "agent", false, before) }.exceptionOrNull() is DshProtocolException)
+        val use = calls.single { it.first == "channel-use" }.second
+        assertEquals(JsonPrimitive("a"), use["channelId"])
+        assertEquals(JsonPrimitive(false), use["on"])
+        assertEquals(JsonPrimitive(false), use["restartLive"])
+    }
+
     @Test fun unchangedAddressOmitsSecretAndChecksReadback(): Unit = runBlocking {
         val old = routes.load().rows.single()
         routes.save(old, old.name, old.endpoints, old.models, "")
