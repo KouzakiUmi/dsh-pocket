@@ -3,11 +3,14 @@ package io.github.kouzakiumi.dsh_pocket.chat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -38,6 +41,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.ThemeShapeSpec
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeTurnDivider
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
@@ -261,17 +265,25 @@ fun ChatTimeline(
                 val summary = row.disclosure
                 if (item == null) page.header?.invoke()
                 else TimelineEntry(arrivals, row.key, item is UserChatItem, state) {
-                    val previousItem = display.rows.getOrNull(position - 1)?.source?.takeIf { it >= 0 }
-                        ?.let(page.items::getOrNull)
+                    val previousRow = display.rows.getOrNull(position - 1)
+                    val previousItem = previousRow?.source?.takeIf { it >= 0 }?.let(page.items::getOrNull)
+                    val topGap = timelineRowTopGapDp(row, item, previousRow, previousItem, style.shapes)
                     val showTurnDivider = turnDivider != ThemeTurnDivider.none &&
                         item is UserChatItem && previousItem != null && previousItem !is UserChatItem
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        if (showTurnDivider) TurnDividerMark(
-                            turnDivider, dividerColor,
-                            Modifier.fillMaxWidth().widthIn(max = DshSpace.readingWidth)
-                                .padding(horizontal = style.shapes.gutter.dp).height(12.dp)
-                                .testTag("chat-turn-divider"),
-                        )
+                        if (showTurnDivider) Box(
+                            Modifier.fillMaxWidth().heightIn(min = topGap.dp.coerceAtLeast(12.dp)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            TurnDividerMark(
+                                turnDivider, dividerColor,
+                                Modifier.fillMaxWidth().widthIn(max = DshSpace.readingWidth)
+                                    .padding(horizontal = style.shapes.gutter.dp).height(12.dp)
+                                    .testTag("chat-turn-divider"),
+                            )
+                        } else if (topGap > 0f) {
+                            Spacer(Modifier.height(topGap.dp))
+                        }
                         if (row.cardOnly != null) {
                             row.cardOnly.content()
                         } else if (row.peerTalk != null) {
@@ -371,6 +383,24 @@ private fun TurnDividerMark(style: ThemeTurnDivider, color: Color, modifier: Mod
             }
         }
     }
+}
+
+internal fun timelineRowTopGapDp(
+    row: TimelineRow,
+    item: ChatItem?,
+    previousRow: TimelineRow?,
+    previousItem: ChatItem?,
+    shapes: ThemeShapeSpec,
+): Float {
+    if (previousRow == null || previousRow.source < 0 || item == null) return 0f
+    if (item is UserChatItem) {
+        return if (previousItem is UserChatItem) shapes.inTurnGap.toFloat() else shapes.turnGap.toFloat()
+    }
+    val process = row.disclosure != null || item is ToolChatItem
+    val previousProcess = previousRow.disclosure != null || previousItem is ToolChatItem
+    if (process && previousProcess) return 0f
+    if (row.artifactEnd != null || row.changes != null) return 12f
+    return shapes.inTurnGap.toFloat()
 }
 
 private fun ChatItem.contentType(): String = when (this) {

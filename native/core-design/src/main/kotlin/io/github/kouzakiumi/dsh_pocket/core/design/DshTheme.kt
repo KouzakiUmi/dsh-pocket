@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.io.File
 
 /** Optional syntax-highlighting colours supplied by a [ThemePack]. */
 @Immutable
@@ -151,6 +152,21 @@ data class DshThemeStyle(
             fontFeatureSettings = if (role.disableLigatures) FontResolver.MONO_DISABLE_LIGATURES else base.fontFeatureSettings,
         )
     }
+
+    /** Resolves a validated theme-pack image file inside [ThemePack.folderPath], or null. */
+    fun assetFile(name: String?): File? {
+        val folder = pack?.folderPath ?: return null
+        if (name == null || !isSafeThemeAssetName(name, THEME_IMAGE_EXTENSIONS)) return null
+        return runCatching {
+            val root = File(folder).canonicalFile
+            val target = File(root, name).canonicalFile
+            target.takeIf { it.parentFile == root && it.isFile }
+        }.getOrNull()
+    }
+
+    /** Resolves localized copy carried by the active theme pack, ignoring blank values. */
+    fun localized(text: ThemeLocalizedText?, languageCode: String?): String? =
+        text?.resolve(languageCode)?.takeIf { it.isNotBlank() }
 
     fun bubbleShape(): CornerBasedShape = when (shapes.bubbleCorners) {
         ThemeBubbleCorners.uniform -> DshShapeTokens.cornerShape(bubbleRadius, style = shapes.cornerStyle)

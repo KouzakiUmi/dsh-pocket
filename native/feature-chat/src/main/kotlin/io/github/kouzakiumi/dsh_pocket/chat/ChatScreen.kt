@@ -480,7 +480,7 @@ fun ChatScreen(
                             .fillMaxWidth()
                             .chatScrollEdges(timelineState),
                         contentPadding = PaddingValues(
-                            horizontal = DshSpace.gutter,
+                            horizontal = DshThemeTokens.style.shapes.gutter.dp,
                             vertical = DshSpace.md,
                         ),
                         onFork = callbacks.onFork,

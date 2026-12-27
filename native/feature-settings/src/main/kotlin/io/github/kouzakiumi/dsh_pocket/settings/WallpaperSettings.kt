@@ -5,16 +5,26 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -177,16 +187,60 @@ private fun L10n.MediaSettings(
         }
         item("choice") {
             DshSettingsSection(footer = if (launch) launchFooter else wallpaperFooterMedia) {
-                if (current != null) {
-                    DshSettingsSwitchRow(if (launch) launchCustom else wallpaperCustom, current.on,
-                        { applyChange(current.copy(on = it)) }, enabled = !busy && !saving,
-                        subtitle = if (current.on) null else if (launch) launchDefault else wallpaperDefault)
-                    Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
-                        Box(Modifier.height(180.dp).aspectRatio(ratio.coerceIn(.25f, 3f))) {
-                            WallpaperSurface(current, reducedMotion = true, lightweight = lightweight, muted = true,
-                                onFailure = { error = unreadable })
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    val usingCustom = current != null && current.on
+                    MediaPhoneCard(
+                        label = if (launch) launchDefault else wallpaperDefault,
+                        selected = !usingCustom,
+                        ratio = ratio,
+                        enabled = !busy && !saving,
+                        modifier = Modifier.weight(1f).testTag("media-choice-default"),
+                        onClick = { if (current != null && current.on) applyChange(current.copy(on = false)) },
+                    ) {
+                        Box(Modifier.fillMaxSize().dshBackdrop()) {
+                            MediaChatSketch()
                         }
                     }
+                    MediaPhoneCard(
+                        label = if (launch) launchCustom else wallpaperCustom,
+                        selected = usingCustom,
+                        ratio = ratio,
+                        enabled = !busy && !saving,
+                        modifier = Modifier.weight(1f).testTag("media-choice-custom"),
+                        onClick = {
+                            when {
+                                current != null -> if (!current.on) applyChange(current.copy(on = true))
+                                else -> try {
+                                    picker.launch(arrayOf("image/jpeg", "image/png", "image/gif", "image/webp", "video/mp4", "video/webm"))
+                                } catch (_: RuntimeException) {
+                                    error = if (launch) launchUnavailable else wallpaperUnavailable
+                                }
+                            }
+                        },
+                    ) {
+                        if (current != null) {
+                            WallpaperSurface(current, reducedMotion = true, lightweight = lightweight, muted = true,
+                                onFailure = { error = unreadable })
+                            MediaChatSketch()
+                        } else {
+                            Box(
+                                Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                DshGlyph(
+                                    0xe030,
+                                    size = 26,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+                if (current != null && current.on) {
                     DshSettingsRow(if (launch) launchPreview else wallpaperPreview,
                         modifier = Modifier.testTag("media-preview"), enabled = !busy,
                         onClick = { framing = false; preview = true })
@@ -203,7 +257,7 @@ private fun L10n.MediaSettings(
                     })
             }
         }
-        if (current != null) item("look") {
+        if (current != null && current.on) item("look") {
             if (launch) {
                 DshSettingsSection(title = launchFit) {
                     MediaOption(launchFitFill, !current.center, !busy && !saving) { applyChange(current.copy(center = false)) }
@@ -247,6 +301,80 @@ private fun L10n.MediaSettings(
 }
 
 @Composable
+private fun MediaPhoneCard(
+    label: String,
+    selected: Boolean,
+    ratio: Float,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    preview: @Composable BoxScope.() -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(14.dp)
+    Column(
+        modifier
+            .semantics { this.selected = selected }
+            .clickable(enabled = enabled, role = Role.RadioButton, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            Modifier
+                .heightIn(max = 172.dp)
+                .widthIn(max = 112.dp)
+                .aspectRatio(ratio.coerceIn(0.42f, 0.72f))
+                .clip(shape)
+                .border(
+                    width = if (selected) 2.5.dp else 1.dp,
+                    color = if (selected) scheme.primary else scheme.outlineVariant,
+                    shape = shape,
+                ),
+            content = preview,
+        )
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (selected) scheme.primary else scheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun MediaChatSketch() {
+    val surfaces = DshThemeTokens.surfaces
+    val scheme = MaterialTheme.colorScheme
+    Column(
+        Modifier.fillMaxSize().padding(8.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Box(
+            Modifier.fillMaxWidth(0.55f).height(8.dp)
+                .background(surfaces.chrome.effectiveFill(false), CircleShape),
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Box(
+                Modifier.align(Alignment.End).fillMaxWidth(0.68f).height(11.dp)
+                    .background(surfaces.userBubble, RoundedCornerShape(6.dp)),
+            )
+            Box(
+                Modifier.fillMaxWidth(0.84f).height(6.dp)
+                    .background(scheme.onSurface.copy(alpha = 0.28f), CircleShape),
+            )
+            Box(
+                Modifier.fillMaxWidth(0.62f).height(6.dp)
+                    .background(scheme.onSurface.copy(alpha = 0.18f), CircleShape),
+            )
+        }
+        Box(
+            Modifier.fillMaxWidth().height(12.dp)
+                .background(surfaces.chrome.effectiveFill(false), CircleShape),
+        )
+    }
+}
+
+@Composable
 private fun MediaOption(label: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
     DshSettingsRow(label, enabled = enabled, onClick = onClick,
         trailing = { RadioButton(selected, onClick = null, enabled = enabled) })
@@ -283,12 +411,23 @@ private fun WallpaperPreview(
             WallpaperSurface(item, reducedMotion || framing, lightweight, muted = framing, onFailure = onFailure)
         }
         if (!framing && !item.launch) {
+            val surfaces = DshThemeTokens.surfaces
+            val style = DshThemeTokens.style
+            val scheme = MaterialTheme.colorScheme
             Column(Modifier.align(Alignment.Center).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Surface(Modifier.align(Alignment.End), shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.primaryContainer) {
-                    Text(wallpaperSampleQuestion, Modifier.padding(14.dp))
+                Surface(
+                    Modifier.align(Alignment.End),
+                    shape = style.bubbleShape(),
+                    color = surfaces.userBubble,
+                    contentColor = surfaces.onUserBubble,
+                ) {
+                    Text(wallpaperSampleQuestion, Modifier.padding(14.dp), style = MaterialTheme.typography.bodyLarge)
                 }
-                Text(wallpaperSampleAnswer)
+                Text(
+                    wallpaperSampleAnswer,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = scheme.onSurface,
+                )
             }
         }
         Surface(Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(12.dp),

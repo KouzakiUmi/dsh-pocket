@@ -41,6 +41,8 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -353,7 +355,9 @@ fun DshSettingsSwitchRow(
             feedback.emit(if (checked) DshBeat.Off else DshBeat.On)
             onCheckedChange(!checked)
         },
-        modifier = modifier.clip(DshShapeTokens.radiusXs),
+        modifier = modifier
+            .clip(DshShapeTokens.radiusXs)
+            .semantics { toggleableState = ToggleableState(checked) },
         trailing = {
             Switch(
                 checked = checked,

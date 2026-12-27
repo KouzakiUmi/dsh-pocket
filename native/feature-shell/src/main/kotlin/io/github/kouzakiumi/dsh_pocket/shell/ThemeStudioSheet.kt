@@ -253,11 +253,32 @@ private fun StudioPreview(
                 Box(Modifier.fillMaxSize().dshBackdrop()) {
                     ThemePackBackdrop()
                     Column(Modifier.fillMaxSize()) {
-                        Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            ChatGlyph(0xe0c5)
-                            Text(s.studio("实时预览", "Live preview"), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                            ChatGlyph(0xe004)
+                        val previewStyle = DshThemeTokens.style
+                        val previewSurfaces = DshThemeTokens.surfaces
+                        val headerGlass = previewStyle.headerGlass(MaterialTheme.colorScheme) ?: previewSurfaces.chrome
+                        val headerShape = previewStyle.pillShape(44f)
+                        val headerBorder = if (headerGlass.hairline.alpha > 0f) {
+                            BorderStroke(headerGlass.hairlineWidthDp.dp, headerGlass.hairline)
+                        } else null
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp).height(44.dp),
+                            shape = headerShape,
+                            color = headerGlass.effectiveFill(previewSurfaces.blurEnabled),
+                            border = headerBorder,
+                        ) {
+                            Row(
+                                Modifier.fillMaxSize().padding(horizontal = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                ChatGlyph(0xe0c5)
+                                Text(
+                                    s.studio("实时预览", "Live preview"),
+                                    Modifier.weight(1f),
+                                    style = previewStyle.headerTitleTextStyle(MaterialTheme.typography.titleMedium),
+                                )
+                                ChatGlyph(0xe004)
+                            }
                         }
                         if (newChat) ChatWelcome(s, true, {}, Modifier.weight(1f))
                         else ChatTimeline(lines, labels, Modifier.weight(1f))

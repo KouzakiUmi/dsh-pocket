@@ -102,7 +102,6 @@ internal fun ChatTimelineItem(
         Modifier
             .widthIn(max = DshSpace.readingWidth)
             .fillMaxWidth()
-            .padding(vertical = 4.dp)
             .testTag("$TIMELINE_ITEM_TAG-$itemKey"),
     ) {
         when (item) {
@@ -214,6 +213,7 @@ private fun UserMessage(
         onEdit = edit, messageId = item.messageId, onClose = { menu = false },
     )
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+        ThemeRoleTag(user = true, languageTag = labels.visualStrings?.locale?.tag)
         Column(
             Modifier.fillMaxWidth(style.shapes.bubbleMaxWidth.toFloat()),
             horizontalAlignment = Alignment.End,
@@ -329,45 +329,56 @@ private fun AssistantMessage(
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (hasText) {
+            val style = DshThemeTokens.style
+            val useReplyReadingFont = style.pack == null || style.components.useReadingFontForReply
             val modifier = Modifier.testTag("$TIMELINE_ITEM_TAG-$itemKey-reply")
-            AssistantSurface(
-                if (item.streaming) modifier else modifier.messageGestures(
-                    labels, onTap = { timeline.toggleStamp(answerKey) }, onMenu = { menu = true },
-                ),
-            ) {
-                Column {
-                    val part = if (slice == null) item.text else remember(item.text, slice) {
-                        item.text.substring(slice.start, slice.end ?: item.text.length)
-                    }
-                    if (slice != null && !slice.markdown) {
-                        val passages = passageActions(item.text, item.messageId, labels, onQuote, replyMenu?.onReadSelection)
-                        androidx.compose.runtime.CompositionLocalProvider(LocalPassageActions provides passages) {
-                            MessageSelection {
-                                Text(part, style = DshThemeTokens.style.readingTextStyle(MaterialTheme.typography.bodyLarge),
-                                    modifier = Modifier.fillMaxWidth().testTag("chat-reply-part-" + slice.start))
-                            }
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
+                if (slice == null || slice.start == 0) {
+                    ThemeRoleTag(user = false, languageTag = labels.visualStrings?.locale?.tag)
+                }
+                AssistantSurface(
+                    if (item.streaming) modifier else modifier.messageGestures(
+                        labels, onTap = { timeline.toggleStamp(answerKey) }, onMenu = { menu = true },
+                    ),
+                ) {
+                    Column {
+                        val part = if (slice == null) item.text else remember(item.text, slice) {
+                            item.text.substring(slice.start, slice.end ?: item.text.length)
                         }
-                        if (slice.end == null && slice.fullReader) LongMessageReader(item.text, labels)
-                    } else BoundedMessage(part, labels) {
-                        val workspace = LocalChatWorkspacePictures.current
-                        val passages = passageActions(item.text, item.messageId, labels, onQuote, replyMenu?.onReadSelection)
-                        androidx.compose.runtime.CompositionLocalProvider(
-                            LocalPassageActions provides passages, LocalAppStreaming provides item.streaming,
-                        ) {
-                            ChatMarkdown(
-                                labels = labels.markdown,
-                                text = part,
-                                modifier = Modifier.fillMaxWidth(),
-                                onLink = onLink,
-                                onImage = onImage,
-                                useReadingFont = true,
-                                workspaceImage = remember(workspace, item) {
-                                    workspace?.let { source -> { url: String -> source.resolve(item, url) } }
-                                },
-                                visualStrings = if (item.settledReply && LocalChatPreferences.current.visualReplies)
-                                    labels.visualStrings else null,
-                                onVisualDraft = onVisualDraft,
-                            )
+                        if (slice != null && !slice.markdown) {
+                            val passages = passageActions(item.text, item.messageId, labels, onQuote, replyMenu?.onReadSelection)
+                            androidx.compose.runtime.CompositionLocalProvider(LocalPassageActions provides passages) {
+                                MessageSelection {
+                                    Text(
+                                        part,
+                                        style = if (useReplyReadingFont) style.readingTextStyle(MaterialTheme.typography.bodyLarge)
+                                        else MaterialTheme.typography.bodyLarge,
+                                        modifier = Modifier.fillMaxWidth().testTag("chat-reply-part-" + slice.start),
+                                    )
+                                }
+                            }
+                            if (slice.end == null && slice.fullReader) LongMessageReader(item.text, labels)
+                        } else BoundedMessage(part, labels) {
+                            val workspace = LocalChatWorkspacePictures.current
+                            val passages = passageActions(item.text, item.messageId, labels, onQuote, replyMenu?.onReadSelection)
+                            androidx.compose.runtime.CompositionLocalProvider(
+                                LocalPassageActions provides passages, LocalAppStreaming provides item.streaming,
+                            ) {
+                                ChatMarkdown(
+                                    labels = labels.markdown,
+                                    text = part,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onLink = onLink,
+                                    onImage = onImage,
+                                    useReadingFont = useReplyReadingFont,
+                                    workspaceImage = remember(workspace, item) {
+                                        workspace?.let { source -> { url: String -> source.resolve(item, url) } }
+                                    },
+                                    visualStrings = if (item.settledReply && LocalChatPreferences.current.visualReplies)
+                                        labels.visualStrings else null,
+                                    onVisualDraft = onVisualDraft,
+                                )
+                            }
                         }
                     }
                 }

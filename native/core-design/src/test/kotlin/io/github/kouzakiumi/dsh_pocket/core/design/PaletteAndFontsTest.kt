@@ -3,8 +3,11 @@ package io.github.kouzakiumi.dsh_pocket.core.design
 import androidx.compose.ui.graphics.Color
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
 
 class PaletteAndFontsTest {
 
@@ -200,6 +203,36 @@ class PaletteAndFontsTest {
         val terminalHeader = terminalStyle.headerGlass(terminalScheme)
         assertTrue(terminalHeader != null && terminalHeader.hairline.alpha > 0f)
         assertEquals(terminalStyle.composerBorder ?: terminalScheme.outline, terminalStyle.composerGlass(terminalScheme, terminalSurfaces).hairline)
+    }
+
+    @Test
+    fun assetFileAndLocalizedCopyEnforceFolderBoundsAndIgnoreBlanks() {
+        val tempRoot = Files.createTempDirectory("dsh-theme-asset-test").toFile()
+        val packDir = File(tempRoot, "pack").apply { mkdirs() }
+        val validPng = File(packDir, "avatar.png").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val badExt = File(packDir, "notes.txt").apply { writeText("hi") }
+        val outsidePng = File(tempRoot, "evil.png").apply { writeBytes(byteArrayOf(4, 5, 6)) }
+        try {
+            val pack = ThemePack(id = "user-test", name = "Test", folderPath = packDir.path)
+            val style = DshThemeStyle.build(pack, darkTheme = false)
+            assertEquals(validPng.canonicalFile, style.assetFile("avatar.png"))
+            assertNull(style.assetFile("../evil.png"))
+            assertNull(style.assetFile(badExt.name))
+            assertNull(style.assetFile("missing.png"))
+            assertNull(style.assetFile(null))
+            assertTrue(outsidePng.isFile)
+
+            val noFolderStyle = DshThemeStyle.build(pack.copy(folderPath = null), darkTheme = false)
+            assertNull(noFolderStyle.assetFile("avatar.png"))
+
+            val text = ThemeLocalizedText(zh = "助手", en = "Assistant")
+            assertEquals("助手", style.localized(text, "zh-CN"))
+            assertEquals("Assistant", style.localized(text, "en-US"))
+            assertNull(style.localized(ThemeLocalizedText(zh = "  ", en = ""), "zh"))
+            assertNull(style.localized(null, "en"))
+        } finally {
+            tempRoot.deleteRecursively()
+        }
     }
 
     private fun argbOf(color: Color): Int {

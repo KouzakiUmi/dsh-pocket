@@ -1411,6 +1411,43 @@ class ChatTimelineTest {
         assertTrue(timelineState.pinned)
     }
 
+    @Test fun themePackRoleTagsAndDividerShowForTerminalNoirAndHideForDefault() {
+        val items = listOf(
+            AssistantChatItem(id = "a1", text = "First reply", reasoning = "", seq = 1),
+            UserChatItem(seq = 2, time = 0, text = "Follow-up", images = emptyList(), files = emptyList()),
+        )
+        var pack by mutableStateOf<io.github.kouzakiumi.dsh_pocket.core.design.ThemePack?>(
+            io.github.kouzakiumi.dsh_pocket.core.design.ThemePack.TERMINAL_NOIR,
+        )
+        rule.setContent {
+            DshTheme(darkTheme = true, themePack = pack) {
+                ChatTimeline(items = items, labels = labels())
+            }
+        }
+        rule.onNodeWithTag("chat-role-tag-assistant").assertIsDisplayed()
+        rule.onNodeWithTag("chat-role-tag-user").assertIsDisplayed()
+        rule.onNodeWithTag("chat-turn-divider").assertIsDisplayed()
+        rule.onNodeWithText("dsh >").assertIsDisplayed()
+        rule.onNodeWithText("you $").assertIsDisplayed()
+
+        rule.runOnIdle { pack = null }
+        rule.onNodeWithTag("chat-role-tag-assistant").assertDoesNotExist()
+        rule.onNodeWithTag("chat-role-tag-user").assertDoesNotExist()
+        rule.onNodeWithTag("chat-turn-divider").assertDoesNotExist()
+    }
+
+    @Test fun sakuraCardAssistantSurfaceRendersWithThemePackContrastAndReplyTypography() {
+        val items = listOf(
+            AssistantChatItem(id = "a1", text = "Card reply body", reasoning = "", seq = 1),
+        )
+        rule.setContent {
+            DshTheme(darkTheme = true, themePack = io.github.kouzakiumi.dsh_pocket.core.design.ThemePack.SAKURA_CARD) {
+                ChatTimeline(items = items, labels = labels())
+            }
+        }
+        rule.onNodeWithText("Card reply body").assertIsDisplayed()
+    }
+
     private fun labels(): ChatTimelineLabels = ChatTimelineLabels(
         fork = "Fork",
         edit = "Edit",

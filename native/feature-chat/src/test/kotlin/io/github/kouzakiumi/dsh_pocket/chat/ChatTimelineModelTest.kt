@@ -1,6 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
 import androidx.compose.ui.unit.IntSize
+import io.github.kouzakiumi.dsh_pocket.core.design.ThemePack
+import io.github.kouzakiumi.dsh_pocket.core.design.ThemeShapeSpec
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activitySummaryReadFiles
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionTraceEvent as Event
@@ -777,6 +779,35 @@ class ChatTimelineModelTest {
         val change = chatFileChanges(tool("edit", "{}", meta)).single()
         assertNull(change.added)
         assertNull(change.removed)
+    }
+
+    @Test fun timelineRowTopGapFollowsThemeTurnAndInTurnSpacing() {
+        val user1 = UserChatItem(1, 0, "first", emptyList(), emptyList())
+        val user2 = UserChatItem(2, 0, "second", emptyList(), emptyList())
+        val assistant = AssistantChatItem("a1", "reply", "", 1)
+        val t1 = tool("read", "{}")
+        val t2 = tool("grep", "{}")
+
+        val rHistory = TimelineRow("history", -1)
+        val rUser1 = TimelineRow("u1", 0)
+        val rUser2 = TimelineRow("u2", 1)
+        val rAssistant = TimelineRow("a1", 2)
+        val rTool1 = TimelineRow("t1", 3)
+        val rTool2 = TimelineRow("t2", 4)
+        val rChanges = TimelineRow("changes", 5, changes = listOf(t1))
+
+        val defaultShapes = ThemeShapeSpec()
+        assertEquals(0f, timelineRowTopGapDp(rUser1, user1, null, null, defaultShapes))
+        assertEquals(0f, timelineRowTopGapDp(rUser1, user1, rHistory, null, defaultShapes))
+        assertEquals(8f, timelineRowTopGapDp(rUser2, user2, rUser1, user1, defaultShapes))
+        assertEquals(24f, timelineRowTopGapDp(rUser1, user1, rAssistant, assistant, defaultShapes))
+        assertEquals(0f, timelineRowTopGapDp(rTool2, t2, rTool1, t1, defaultShapes))
+        assertEquals(12f, timelineRowTopGapDp(rChanges, t1, rAssistant, assistant, defaultShapes))
+        assertEquals(8f, timelineRowTopGapDp(rAssistant, assistant, rUser1, user1, defaultShapes))
+
+        assertEquals(30f, timelineRowTopGapDp(rUser1, user1, rAssistant, assistant, ThemePack.PAPER.shapes))
+        assertEquals(20f, timelineRowTopGapDp(rUser1, user1, rAssistant, assistant, ThemePack.TERMINAL_NOIR.shapes))
+        assertEquals(6f, timelineRowTopGapDp(rUser2, user2, rUser1, user1, ThemePack.TERMINAL_NOIR.shapes))
     }
 
     private fun tool(name: String, arguments: String, meta: Any? = null): ToolChatItem = ToolChatItem(

@@ -71,6 +71,21 @@ class SetupPagesTest {
         compose.onNodeWithTag("table-tint-none").assertIsSelected()
     }
 
+    @Test fun slimModeSwitchShowsCommunityAndTogglesSimpleMode() {
+        var simple by mutableStateOf(false)
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    SlimModeSection(strings, shown = !simple, enabled = true) { shown -> simple = !shown }
+                }
+            }
+        }
+        compose.onNodeWithText(strings.slimTitle).assertIsDisplayed()
+        compose.onNodeWithTag("switch-slim-community").assertIsOn().performClick()
+        compose.runOnIdle { assertTrue(simple) }
+        compose.onNodeWithTag("switch-slim-community").assertIsOff()
+    }
+
     @Test fun featureEmptyViewsFollowTheSharedStyleAndRetainDisabledWorkspaceActions() {
         var available by mutableStateOf(false)
         var opens = 0

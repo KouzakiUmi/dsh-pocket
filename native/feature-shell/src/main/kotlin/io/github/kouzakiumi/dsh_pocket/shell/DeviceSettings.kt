@@ -243,6 +243,9 @@ internal fun DeviceSettingsPage(
         }
         when (page) {
             ShellPage.Interface -> item {
+                SlimModeSection(strings, shown = !options.simple, enabled = !saving) { shown ->
+                    model.change { simple(!shown) }
+                }
                 DshSettingsSection(settingFocus("hubInterfaceHome").selectableGroup(), title = strings.hubInterfaceHome) {
                     for (web in listOf(false, true)) {
                         val active = web == options.webHome
@@ -255,6 +258,10 @@ internal fun DeviceSettingsPage(
                             trailing = { RadioButton(active, onClick = null, enabled = !saving) })
                     }
                 }
+                DshSettingsSection(title = strings.hubStartPage) {
+                    Toggle(strings.hubChatSuggestions, SwitchKey.Suggestions, options.chat.suggestions, model,
+                        strings.hubChatSuggestionsHint)
+                }
                 DshSettingsSection(settingFocus("commonWeb"), title = strings.commonWeb) {
                     DshSettingsRow(strings.hubInterfaceOpenWeb, settingFocus("hubInterfaceOpenWeb").testTag("settings-open-web"),
                         enabled = options.webHome || available,
@@ -265,8 +272,6 @@ internal fun DeviceSettingsPage(
                         enabled = !saving, subtitle = strings.hubSettingsWebPhoneLayoutHint)
                 }
                 DshSettingsSection(title = strings.hubSettingsChat) {
-                    DshSettingsSwitchRow(strings.slimTitle, options.simple,
-                        { value -> model.change { simple(value) } }, subtitle = strings.slimStepMessage, enabled = !saving)
                     val value = options.chat
                     var size by remember(value.textScale) { mutableFloatStateOf(value.textScale * 16) }
                     DshSettingsValueRow(strings.hubSettingsChatTextSize, chatSizeLabel(size / 16f))
@@ -280,11 +285,6 @@ internal fun DeviceSettingsPage(
                     if (hasEngine) Toggle(strings.hubSettingsVisualReplies, SwitchKey.VisualReplies, options.visualReplies,
                         model, "${strings.hubSettingsVisualRepliesHint} · ${strings.hubSettingsRestartRequired}")
                 }
-                TableTintSection(strings, options.chat.tableTint, !saving) { model.change { tableTint(it) } }
-                DshSettingsSection(title = strings.hubStartPage) {
-                    Toggle(strings.hubChatSuggestions, SwitchKey.Suggestions, options.chat.suggestions, model,
-                        strings.hubChatSuggestionsHint)
-                }
                 DshSettingsSection(title = strings.feelSection) {
                     val fine = io.github.kouzakiumi.dsh_pocket.core.design.LocalDshFeedback.current.fineMotor
                     val prefs = options.feedback
@@ -293,7 +293,10 @@ internal fun DeviceSettingsPage(
                         if (fine) strings.feelStreamHapticsHint else strings.feelStreamHapticsCoarse, enabled = prefs.haptics && fine)
                     Toggle(strings.feelSounds, SwitchKey.Sounds, prefs.sounds, model, strings.feelSoundsHint)
                 }
-                QuickPanelSettings(model.quickPanel, strings)
+                Box(settingFocus("quickPanel")) {
+                    QuickPanelSettings(model.quickPanel, strings)
+                }
+                TableTintSection(strings, options.chat.tableTint, !saving) { model.change { tableTint(it) } }
                 HostUiStatus(model.hostUi, strings)
                 if (available && settingsChat != null && source != null) {
                     io.github.kouzakiumi.dsh_pocket.settings.InlineEngineSettings(
@@ -408,6 +411,25 @@ internal fun DeviceSettingsPage(
 }
 
 internal val LocalSettingFocus = staticCompositionLocalOf<String?> { null }
+
+@Composable
+internal fun SlimModeSection(
+    strings: L10n,
+    shown: Boolean,
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+) {
+    DshSettingsSection(settingFocus("slimMode"), title = strings.slimTitle, footer = strings.pocketSlimFooter) {
+        DshSettingsSwitchRow(
+            strings.hubSettingsCommunity,
+            checked = shown,
+            onCheckedChange = onToggle,
+            modifier = Modifier.testTag("switch-slim-community"),
+            subtitle = strings.slimCommunityDetail,
+            enabled = enabled,
+        )
+    }
+}
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 /** Retain the former NativeTableTintPanel's 58 × 38 dp thumbnail and radio semantics.

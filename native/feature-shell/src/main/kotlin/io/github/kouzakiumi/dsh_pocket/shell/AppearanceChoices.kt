@@ -122,6 +122,7 @@ internal fun <T> ChoiceRow(tag: String, title: String, strings: L10n, current: T
     val focus = when (tag) {
         "ui" -> settingFocus("hubSettingsUiFont")
         "mono" -> settingFocus("hubSettingsMonoFont")
+        "refresh" -> settingFocus("performanceRefresh")
         else -> Modifier
     }
     DshSettingsValueRow(title, label(current), focus.testTag("choice-$tag"),

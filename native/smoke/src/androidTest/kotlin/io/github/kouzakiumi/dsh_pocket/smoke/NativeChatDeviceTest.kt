@@ -638,6 +638,12 @@ class NativeChatDeviceTest {
 
     private fun openModels() {
         val buttons = compose.onAllNodes(hasTestTag("chat-model-picker") and isEnabled())
+        if (buttons.fetchSemanticsNodes().isEmpty()) {
+            val fields = compose.onAllNodes(hasTestTag("composer-field"))
+            if (fields.fetchSemanticsNodes().isNotEmpty()) {
+                fields.onFirst().performClick()
+            }
+        }
         compose.waitUntil(10_000) { buttons.fetchSemanticsNodes().isNotEmpty() }
         buttons.onFirst().performSemanticsAction(SemanticsActions.OnClick)
         node("chat-model-sheet").assertExists()
