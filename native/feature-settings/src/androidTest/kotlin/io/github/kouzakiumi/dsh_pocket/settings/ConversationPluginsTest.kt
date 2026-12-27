@@ -1,9 +1,17 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
@@ -19,6 +27,37 @@ class ConversationPluginsTest {
     private val strings = L10n.forTag("en")
     private val chat = ConversationPanelEntry("tools", "chat", "Tools", "A", true, false, false)
     private val tab = ConversationPanelEntry("tools", "tab", "Usage", "A", true, true, false)
+
+    @Test fun transparentOverlayLeavesAllTapsOutsideItsReportedControlsToTheChat() {
+        val native = AtomicInteger()
+        val web = AtomicInteger()
+        compose.setContent {
+            Box(Modifier.size(180.dp).testTag("chat")) {
+                Box(Modifier.matchParentSize().clickable { native.incrementAndGet() })
+                AndroidView(
+                    factory = { context ->
+                        PluginOverlayView(context).apply {
+                            regions = listOf(Rect(0f, 0f, 50f, 50f))
+                            setOnTouchListener { _, event ->
+                                if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) web.incrementAndGet()
+                                true
+                            }
+                        }
+                    },
+                    modifier = Modifier.matchParentSize(),
+                    onReset = null,
+                    onRelease = { it.destroy() },
+                    update = {},
+                )
+            }
+        }
+        compose.onNodeWithTag("chat").performTouchInput { click(center) }
+        compose.onNodeWithTag("chat").performTouchInput { click(center * .25f) }
+        compose.runOnIdle {
+            assertEquals(1, native.get())
+            assertEquals(1, web.get())
+        }
+    }
 
     @Test fun emptySafeModeAndMissingHostHaveOnlyTheExistingPluginManagementEntry() {
         val clicks = AtomicInteger()

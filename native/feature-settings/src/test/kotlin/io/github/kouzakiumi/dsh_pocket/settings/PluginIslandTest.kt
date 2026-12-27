@@ -8,6 +8,46 @@ import org.junit.Test
 class PluginIslandTest {
     private fun json(raw: String) = Json.parseToJsonElement(raw).jsonObject
 
+    @Test fun overlaysStayOptInUntilThisHostIsReadyAndRespectEveryExplicitSeatMode() {
+        val prefs = updatedOverlays(updatedOverlays(null, "local:local", "a", true), "ssh:one", "a", false)
+        val saved = overlaySettings(prefs, "local:local")
+        assertFalse(PluginSeats().overlayEnabled("a", saved, false))
+        assertTrue(PluginSeats().overlayEnabled("a", saved, true))
+        assertFalse(PluginSeats().overlayEnabled("a", overlaySettings(prefs, "ssh:one"), true))
+        assertFalse(PluginSeats().overlayEnabled("a", overlaySettings(prefs, "ssh:two"), true))
+        assertTrue(overlaySettings("corrupt", "ssh:two").isEmpty())
+        fun seats(mode: String) = PluginSeats(mapOf(OVERLAY to mapOf("a" to mode)))
+        for (mode in listOf("web", "hidden", "native")) assertFalse(seats(mode).overlayEnabled("a", saved, true))
+        assertTrue(seats("island").overlayEnabled("a", emptyMap(), true))
+    }
+
+    @Test fun overlaysNeedAnEnabledDeclaredOccupantAndCannotTakeUnknownOrStaleRegions() {
+        val bundles = listOf(PluginBundle("tools", enabled = true, installed = true))
+        val raw = """{"v":1,"slots":{"shell.overlay":[
+            {"package":"tools","cell":"bar"},{"package":"tools","cell":"bar"},
+            {"package":"other","cell":"missing"},{"package":"tools","cell":"inferred","inferred":true},
+            {"package":"tools","cell":"official","official":true},{"package":"tools","cell":""}
+        ]}}"""
+        val spec = conversationPluginsFrom(bundles, json(raw), null, "en").overlays.single()
+        assertEquals("bar", spec.cell)
+        assertEquals("#dsh-go-island=shell.overlay", spec.fragment)
+        assertTrue(spec.valid(json(raw)))
+        assertFalse(spec.valid(json(raw.replace("bar", "gone"))))
+        assertTrue(spec.target().isEmpty())
+        assertTrue(runCatching { spec.copy(session = "leak").target() }.isFailure)
+        val hit = json("""{"rects":[[1,2,3,4],[2,3,0,5]]}""").overlayRects()!!.single()
+        assertEquals(4f, hit.right, 0f)
+        assertEquals(6f, hit.bottom, 0f)
+        assertNull(json("""{"rects":[[0,"0",3,4]]}""").overlayRects())
+        assertNull(json("""{"rects":[[0,0,3,4],[0]]}""").overlayRects())
+        val tooMany = List(17) { "[0,0,1,1]" }.joinToString(",")
+        assertNull(json("""{"rects":[$tooMany]}""").overlayRects())
+        assertEquals(1, pluginViewLimit(true, 12L shl 30))
+        assertEquals(1, pluginViewLimit(false, 4L shl 30))
+        assertEquals(2, pluginViewLimit(false, 6L shl 30))
+        assertEquals(3, pluginViewLimit(false, 10L shl 30))
+    }
+
     @Test fun sessionAndTabTargetsPreserveTheExactRegisteredIdsAndNeverExposeAGlobalSession() {
         val page = ConversationWebPage("conversation.view", "meter", "snap", "Status", listOf("状态", "Status"))
         val view = page.island("same&other=2")

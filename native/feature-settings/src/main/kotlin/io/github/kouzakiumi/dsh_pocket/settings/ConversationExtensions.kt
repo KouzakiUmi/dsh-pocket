@@ -67,6 +67,7 @@ class ConversationExtensions internal constructor(
     private val refresh: () -> Unit,
 ) {
     private val actions = panes.actions
+    internal val overlays = panes.overlays
     private fun buttons(surface: String) = actions.filter { it.surface == surface }
         .map { ConversationExtensionAction(it, runtime, jobs) }
 
