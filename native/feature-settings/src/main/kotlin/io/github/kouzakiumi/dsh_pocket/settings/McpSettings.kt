@@ -108,6 +108,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpProblemUrlInvalid
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpRowSecret
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpRowValue
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpScope
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpSignIn
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpSecretKept
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpToken
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpTokenRequired
