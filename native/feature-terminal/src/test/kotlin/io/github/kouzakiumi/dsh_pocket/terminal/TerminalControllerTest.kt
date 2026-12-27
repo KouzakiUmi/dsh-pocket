@@ -13,6 +13,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -31,6 +32,7 @@ private class FakeCarrier(override val supportsUplink: Boolean = true) : DshCarr
     var listed = """[{"id":"t1","title":"bash","cols":80,"rows":24}]"""
     var suspendWrite: CompletableDeferred<Unit>? = null
     var createError: DshRemoteException? = null
+    var hostCapability: DshRpcResult = DshRpcResult.Ok(buildJsonObject { put("hostTerminal", true) })
     val links = mutableListOf<Link>()
 
     class Link : DshMuxLink {
@@ -74,6 +76,7 @@ private class FakeCarrier(override val supportsUplink: Boolean = true) : DshCarr
 
     override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
         calls.add(endpoint to args)
+        if (endpoint == "hostTerminal/capabilities") return hostCapability
         if (endpoint.endsWith("/write")) suspendWrite?.await()
         if (endpoint.endsWith("/create")) createError?.let { return DshRpcResult.Error(it) }
         val reply = when {
@@ -92,7 +95,9 @@ class TerminalControllerTest {
     private lateinit var carrier: FakeCarrier
     private lateinit var controller: TerminalController
 
-    @After fun tearDown() = controller.shutdown()
+    @After fun tearDown() {
+        if (::controller.isInitialized) controller.shutdown()
+    }
 
     private fun start(uplink: Boolean = true, setup: FakeCarrier.() -> Unit = {}) {
         carrier = FakeCarrier(uplink).apply(setup)
@@ -129,6 +134,71 @@ class TerminalControllerTest {
         start { listed = "[]" }
         assertEquals("new", tab.id)
         assertEquals(1, calls("terminal/create").size)
+    }
+
+    private fun openAgent(origin: AgentTerminal) {
+        controller = TerminalController(TerminalApi(carrier, origin.current), origin.owner, scope,
+            Dispatchers.Unconfined, origin) { "new" }
+        controller.load()
+    }
+
+    @Test fun agentUsesAnExistingRunningHostTabInItsFolderOnly() = runBlocking {
+        carrier = FakeCarrier().apply {
+            listed = """[{"id":"old","cwd":"/work","state":"exited"},{"id":"else","cwd":"/else"},{"id":"t1","cwd":"/work"}]"""
+        }
+        openAgent(agentTerminal(carrier, "/work", current = { true }) { error("not a DSH session") })
+        assertEquals("t1", tab.id)
+        assertTrue(calls("hostTerminal/create").isEmpty())
+        assertTrue(carrier.calls.all { it.first.startsWith("hostTerminal/") })
+        assertTrue(link.payloads.none { "agentId" in it || "sessionId" in it })
+    }
+
+    @Test fun agentHostCwdIsAFieldNotShellInputAndLossOfLoginPreventsWrites() = runBlocking {
+        carrier = FakeCarrier()
+        var live = true
+        openAgent(agentTerminal(carrier, "/one's project", current = { live }) { error("no loan") })
+        val args = calls("hostTerminal/create").single().second
+        assertEquals(setOf("request"), args.keys)
+        assertEquals("/one's project", (args["request"] as JsonObject).text("cwd"))
+        link.item("hostTerminal/retain", """{"type":"retained"}""")
+        val id = link.payloads.last().text("attachmentId")!!
+        link.item("hostTerminal/follow", snapshot(controllerId = id).replace("t1", "new"))
+        assertTrue(tab.writable)
+        live = false
+        assertFalse(controller.input("text"))
+        assertTrue(calls("hostTerminal/write").isEmpty())
+    }
+
+    @Test fun legacyHostUsesOneFreshTabAndNeverReplaysItsQuotedFolder() = runBlocking {
+        carrier = FakeCarrier().apply {
+            hostCapability = DshRpcResult.Error(DshRemoteException("gateway/method-not-found", "old"))
+        }
+        openAgent(agentTerminal(carrier, "/one's", current = { true }) { "selected" })
+        assertEquals("new", tab.id)
+        assertEquals("selected", calls("terminal/create").single().second.text("agentId"))
+        link.item("terminal/retain", """{"type":"retained"}""")
+        link.item("terminal/attach", snapshot().replace("t1", "new"))
+        assertEquals("cd '/one'\\''s'\n", link.sent.single().text("data"))
+        controller.reconnect()
+        link.item("terminal/attach", snapshot().replace("t1", "new"))
+        assertEquals(1, link.sent.size)
+    }
+
+    @Test fun deniedInvalidAndRetiredAgentOpensCannotFallThroughToSessionCreation() = runBlocking {
+        carrier = FakeCarrier()
+        var borrowed = false
+        suspend fun attempt(path: String, current: () -> Boolean): Boolean = runCatching {
+            agentTerminal(carrier, path, current = current) { borrowed = true; "wrong" }
+        }.isSuccess
+        carrier.hostCapability = DshRpcResult.Error(DshRemoteException("TERMINAL_DISABLED", "disabled"))
+        assertFalse(attempt("/work") { true })
+        carrier.hostCapability = DshRpcResult.Ok(Json.parseToJsonElement("""{"hostTerminal":"false"}"""))
+        assertFalse(attempt("/work") { true })
+        carrier.hostCapability = DshRpcResult.Ok(Json.parseToJsonElement("""{"hostTerminal":false}"""))
+        assertFalse(attempt("bad\npath") { true })
+        var checks = 0
+        assertFalse(attempt("/work") { ++checks == 1 })
+        assertFalse(borrowed)
     }
 
     @Test fun aLimitLeavesAFailedTabThatRetriesTheSameId() {

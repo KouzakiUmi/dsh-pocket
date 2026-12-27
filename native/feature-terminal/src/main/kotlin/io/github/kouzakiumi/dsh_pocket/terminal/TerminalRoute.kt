@@ -20,10 +20,12 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
 /** One carrier and owner's terminals. Closing releases streams; the carrier stays open. */
-private class TerminalBinding(val carrier: DshCarrier, val owner: String, parent: CoroutineScope) {
-    private val api = TerminalApi(carrier)
+private class TerminalBinding(
+    val carrier: DshCarrier, val owner: String, parent: CoroutineScope, val origin: AgentTerminal?,
+) {
+    private val api = TerminalApi(carrier, origin?.current ?: { true })
     private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext.job))
-    val controller = TerminalController(api, owner, scope)
+    val controller = TerminalController(api, owner, scope, origin = origin)
 
     fun close() {
         controller.shutdown()
@@ -35,12 +37,12 @@ private class TerminalBinding(val carrier: DshCarrier, val owner: String, parent
 internal class TerminalRouteModel : ViewModel() {
     private var binding: TerminalBinding? = null
 
-    fun bind(carrier: DshCarrier, owner: String): TerminalController {
+    fun bind(carrier: DshCarrier, owner: String, origin: AgentTerminal? = null): TerminalController {
         binding?.let {
-            if (it.carrier === carrier && it.owner == owner) return it.controller
+            if (it.carrier === carrier && it.owner == owner && it.origin === origin) return it.controller
             it.close()
         }
-        return TerminalBinding(carrier, owner, viewModelScope).also {
+        return TerminalBinding(carrier, owner, viewModelScope, origin).also {
             binding = it
             it.controller.load()
         }.controller
@@ -61,8 +63,20 @@ internal class TerminalRouteModel : ViewModel() {
  */
 @Composable
 fun TerminalRoute(carrier: DshCarrier, sessionId: String, strings: L10n, onBack: () -> Unit) {
+    TerminalContent(carrier, sessionId, strings, null, onBack)
+}
+
+@Composable
+fun AgentTerminalRoute(terminal: AgentTerminal, strings: L10n, onBack: () -> Unit) {
+    TerminalContent(terminal.carrier, terminal.owner, strings, terminal, onBack)
+}
+
+@Composable
+private fun TerminalContent(
+    carrier: DshCarrier, sessionId: String, strings: L10n, origin: AgentTerminal?, onBack: () -> Unit,
+) {
     val model: TerminalRouteModel = viewModel { TerminalRouteModel() }
-    val controller = remember(model, carrier, sessionId) { model.bind(carrier, sessionId) }
+    val controller = remember(model, carrier, sessionId, origin) { model.bind(carrier, sessionId, origin) }
     val activity = LocalActivity.current
     DisposableEffect(controller, activity) {
         onDispose {

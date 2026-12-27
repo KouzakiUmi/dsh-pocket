@@ -49,7 +49,7 @@ data class TerminalUiState(
     val current: TerminalTab? get() = tabs.firstOrNull { it.id == selected }
 }
 
-private class Attached(val id: String) {
+private class Attached(val id: String, var initial: String? = null) {
     var job: Job? = null
     var stream: TerminalStream? = null
     var attachment: TerminalAttachment? = null
@@ -74,6 +74,7 @@ class TerminalController(
     private val scope: CoroutineScope,
     // Parse and snapshot one screen serially, away from Android's main dispatcher.
     private val parser: CoroutineDispatcher = Dispatchers.Default.limitedParallelism(1),
+    private val origin: AgentTerminal? = null,
     private val newId: () -> String = { UUID.randomUUID().toString() },
 ) {
     private val mutable = MutableStateFlow(TerminalUiState())
@@ -91,7 +92,7 @@ class TerminalController(
     fun load() {
         val read = ++epoch
         detach()
-        if (!api.supported) {
+        if (!api.supports(owner)) {
             mutable.value = TerminalUiState(loading = false, unsupported = true)
             return
         }
@@ -107,7 +108,15 @@ class TerminalController(
                 val tabs = listed.map { TerminalTab(it.id, it.title, it) }
                 mutable.update { it.copy(loading = false, tabs = tabs, selected = null) }
                 tabs.forEach { hold(it.id) }
-                if (tabs.isEmpty()) create() else select(tabs.first().id)
+                val text = origin?.takeInput()
+                val folder = origin?.cwd
+                val existing = if (folder == null) tabs.firstOrNull()
+                    else tabs.firstOrNull { it.info?.running == true && it.info.cwd == folder }
+                when {
+                    text != null -> createTab(null, text)
+                    existing == null -> create()
+                    else -> select(existing.id)
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -136,7 +145,9 @@ class TerminalController(
         }
     }
 
-    fun create(shellPath: String? = null) {
+    fun create(shellPath: String? = null) = createTab(shellPath, null)
+
+    private fun createTab(shellPath: String?, input: String?) {
         if (mutable.value.loading || mutable.value.unsupported) return
         val id = newId()
         shellChoices[id] = shellPath
@@ -144,7 +155,7 @@ class TerminalController(
         mutable.update {
             it.copy(tabs = it.tabs + TerminalTab(id, phase = TerminalPhase.STARTING), selected = id, lines = emptyList())
         }
-        start(id)
+        start(id, input)
     }
 
     /** Retries a failed start with the same id (create is idempotent), else attaches again. */
@@ -236,19 +247,20 @@ class TerminalController(
         }
     }
 
-    private fun start(id: String) {
+    private fun start(id: String, input: String? = null) {
         update(id) { it.copy(phase = TerminalPhase.STARTING, failure = null) }
         scope.launch {
             try {
                 val (width, height) = environment.size(columns, rows)
-                val info = api.create(owner, id, width, height, shellChoices[id])
+                val info = api.create(owner, id, width, height, shellChoices[id], origin?.cwd)
+                check(info.id == id)
                 if (mutable.value.tabs.none { it.id == id }) {
                     // Closed while starting: end what was just created.
                     api.close(owner, id)
                     return@launch
                 }
                 update(id) { it.copy(title = info.title, info = info, phase = TerminalPhase.CONNECTING) }
-                if (mutable.value.selected == id) connect(id) else hold(id)
+                if (mutable.value.selected == id) connect(id, input) else hold(id)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -258,9 +270,9 @@ class TerminalController(
         }
     }
 
-    private fun connect(id: String) {
+    private fun connect(id: String, input: String? = null) {
         detach()
-        val current = Attached(id)
+        val current = Attached(id, input)
         attached = current
         update(id) { it.copy(phase = TerminalPhase.CONNECTING, writable = false, failure = null) }
         mutable.update {
@@ -311,6 +323,13 @@ class TerminalController(
                 current.bracketedPaste = current.screen?.bracketedPaste == true
                 publish(current)
                 status(current.id, frame.info, attachment.writable)
+                // Input belongs only to the very first snapshot of a freshly created tab.
+                // Never replay it after losing control, reconnecting or switching tabs.
+                val text = current.initial
+                current.initial = null
+                if (text != null && attached === current && current.id == frame.info.id &&
+                    frame.info.running && frame.info.origin != "agent" && attachment.writable && origin?.current?.invoke() == true
+                ) input(text)
                 if (measured && !frame.info.agentControlled) attachment.resize(columns, rows)
             }
             is TerminalFrame.Output -> {

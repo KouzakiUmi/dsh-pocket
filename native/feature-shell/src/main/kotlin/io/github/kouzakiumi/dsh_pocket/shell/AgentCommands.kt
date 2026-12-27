@@ -71,6 +71,7 @@ internal fun agentCommands(s: L10n, chat: AgentChat, backend: AgentBackendInfo?)
         add("resume")
         if (caps.login) add("login")
         if (backend != null && backend.id != "acp:dsh" && (backend.activeChannel != null || backend.oauth != null)) add("channel")
+        add("terminal")
         add("settings")
     }
     val vendor = caps.commands.filter { command ->
@@ -104,7 +105,7 @@ internal class AgentCommandPalette(
     private val model: ChatHostModel,
     private val strings: L10n,
     private val active: () -> Boolean,
-    private val open: (AgentChat, String) -> Unit,
+    private val open: (AgentChat, String, () -> Boolean) -> Unit,
 ) : AgentPalette {
     private val picker = ComposerPicker()
     override fun key(event: KeyEvent) = picker.key(event)
@@ -122,9 +123,9 @@ internal class AgentCommandPalette(
         ComposerCandidates(picker, model, null, field, strings, query, commands, true,
             agentCurrent = { active() && current() }) { name ->
             val command = commands.firstOrNull { it.name == name } ?: return@ComposerCandidates
-            if (command.app && (name == "channel" || name == "settings")) {
+            if (command.app && (name == "channel" || name == "settings" || name == "terminal")) {
                 field.clearText()
-                open(chat, name)
+                open(chat, name, current)
             } else run(name, command.app)
         }
     }

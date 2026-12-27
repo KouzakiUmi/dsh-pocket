@@ -1,0 +1,84 @@
+package io.github.kouzakiumi.dsh_pocket.shell
+
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import io.github.kouzakiumi.dsh_pocket.terminal.AgentTerminal
+import io.github.kouzakiumi.dsh_pocket.terminal.AgentTerminalRoute
+import io.github.kouzakiumi.dsh_pocket.terminal.agentTerminal
+import kotlinx.coroutines.*
+
+@Composable
+internal fun rememberAgentTerminal(model: ChatHostModel, carrier: DshCarrier, current: () -> Boolean): AgentTerminalVisit {
+    val scope = rememberCoroutineScope()
+    val active by rememberUpdatedState(current)
+    return remember(model, carrier) { AgentTerminalVisit(model, carrier, scope) { active() } }
+}
+
+/** An Agent terminal is a transient destination, never a saved route containing input or cwd. */
+internal class AgentTerminalVisit(
+    private val model: ChatHostModel,
+    private val carrier: DshCarrier,
+    private val scope: CoroutineScope,
+    private val current: () -> Boolean,
+) {
+    private var target by mutableStateOf<AgentTerminal?>(null)
+    private var opening by mutableStateOf(false)
+    private var denied by mutableStateOf<Boolean?>(null)
+    private var request: Any? = null
+    val showing get() = target != null
+
+    fun open(folder: String, valid: () -> Boolean, command: String? = null) {
+        if (!current() || !valid() || opening || showing) return
+        val selected = model.selection
+        val token = Any()
+        request = token
+        var legacy = false
+        fun active() = request === token && current() && scope.isActive && (!legacy || model.selection === selected)
+        opening = true
+        scope.launch {
+            try {
+                if (!active() || !valid()) return@launch
+                val terminal = agentTerminal(carrier, folder, command, ::active) {
+                    legacy = true
+                    model.terminalSession(carrier, selected) { active() && valid() }
+                }
+                if (active() && valid()) target = terminal
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (active()) denied = failure is DshRemoteException || failure is DshCarrierRefusedException ||
+                    failure is DshHttpException && failure.statusCode in setOf(401, 403)
+            } finally {
+                opening = false
+            }
+        }
+    }
+
+    @Composable
+    fun Screen(strings: L10n) {
+        target?.let { terminal ->
+            AgentTerminalRoute(terminal, strings) {
+                request = null
+                target = null
+            }
+        }
+    }
+
+    @Composable
+    fun Notice(strings: L10n) {
+        if (opening) LinearProgressIndicator()
+        denied?.let { refused ->
+            AlertDialog(
+                onDismissRequest = { denied = null },
+                title = { Text(strings.terminalOpenFailed) },
+                text = { Text(if (refused) strings.stateTerminalDisabledOnHost else strings.botsTerminalDisconnected) },
+                confirmButton = { TextButton({ denied = null }) { Text(strings.commonClose) } },
+            )
+        }
+    }
+}

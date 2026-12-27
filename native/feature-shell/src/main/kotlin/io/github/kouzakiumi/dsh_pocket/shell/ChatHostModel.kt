@@ -859,6 +859,25 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         create(source.drawer.workspaceId, delivery)
     }
 
+    /** Older Hosts require a DSH owner for an Agent's terminal. Never change the main reader. */
+    internal suspend fun terminalSession(source: DshCarrier, expected: Conversation?, current: () -> Boolean): String? {
+        val owner = directoryHost ?: return null
+        fun valid() = source === owner.carrier && owner === directoryHost && selection === expected &&
+            current() && status == ChatHomeStatus.Ready
+        currentCoroutineContext().ensureActive()
+        if (!valid()) return null
+        if (expected != null) {
+            val registry = workspace ?: return null
+            return expected.id.takeIf { canOpenSavedChat(it, sessions, registry) }
+        }
+        if (!source.allowsEndpoint("session/create") || directoryTask?.isActive == true) return null
+        val created = owner.directory.createSession(cwd = owner.connection.defaultCwd)
+        currentCoroutineContext().ensureActive()
+        if (!valid()) return null
+        refresh()
+        return created.sessionId
+    }
+
     fun create(workspaceId: String?, delivery: ShellDelivery? = null) = directory(delivery) {
         val source = checkNotNull(host)
         source.view.state.cancelRestore()
