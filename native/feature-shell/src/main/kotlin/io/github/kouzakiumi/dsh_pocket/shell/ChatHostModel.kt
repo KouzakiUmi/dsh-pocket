@@ -1179,6 +1179,24 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         return true
     }
 
+    /** Never turn an expired answer into a queued prompt or address a replacement ticket. */
+    fun answerDraft(chat: Conversation, actions: SessionActions, ticket: PendingHostRequest,
+                    draft: ChatDraftSubmission, failure: String) {
+        if (!current(chat, actions) || chat.busy || draft.text.isBlank() || draft.quote != null ||
+            draft.attachments.isNotEmpty() || chat.generation != null ||
+            manualRequests(chat, actions.pending.value).singleOrNull() !== ticket) return
+        val request = (ticket.event as? UserQuestionRequestedEvent)?.request ?: return
+        val question = request.questions.singleOrNull() ?: return
+        if (ChatRequestLogic.isScheduleAuthorization(request, question) || !chat.replying.add(ticket)) return
+        chat.busy = true
+        emitNotifications(notifications.onWithdraw(ShellSessionTarget(chat.hostKey, chat.id).group, ticket.eventId))
+        chat.runOperation(actions, failure, { chat.replying.remove(ticket); chat.busy = false }) {
+            val answer = QuestionAnswer(question.id, custom = draft.text.trim())
+            actions.respond(ticket, HostOutcome.Answers.of(request, listOf(answer)))
+            if (current(chat, actions)) chat.accept(draft.text)
+        }
+    }
+
     suspend fun holdQuestion(chat: Conversation, actions: SessionActions, ticket: PendingHostRequest): Boolean {
         if (!current(chat, actions) || ticket !in actions.pending.value) return false
         return try {

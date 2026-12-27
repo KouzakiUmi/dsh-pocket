@@ -83,6 +83,10 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatChat
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatChats
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatWaitingBackToBottom
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonBack
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAnswerMode
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatMessageMode
+import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestionRequestedEvent
+import kotlinx.coroutines.flow.drop
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClose
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonNewChat
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRetry
@@ -110,6 +114,7 @@ import kotlinx.coroutines.launch
 data class ChatScreenCallbacks(
     val onSend: (ChatDraftSubmission) -> Unit,
     val onQuestionEdit: (PendingHostRequest) -> Unit = {},
+    val onDraftAnswer: ((PendingHostRequest, ChatDraftSubmission) -> Unit)? = null,
     val onHoldQuestion: (suspend (PendingHostRequest) -> Boolean)? = null,
     val onWatchQuestionTimeout: ((PendingHostRequest, QuestionTimeoutListener) -> Closeable?)? = null,
     val onClaimQuestionWait: ((PendingHostRequest, QuestionTimeoutListener) -> Closeable?)? = null,
@@ -205,9 +210,6 @@ fun ChatScreen(
     val timelineLabels = remember(strings) { buildChatTimelineLabels(strings) }
     val composerLabels = remember(strings) { ChatComposerLabels.from(strings) }
     val banner = remember(state, strings) { chatScreenBanner(state, strings) }
-    val waitHint = remember(state.pendingRequests, strings) {
-        chatPendingHint(state.pendingRequests, strings)
-    }
 
     key(state.sessionKey) {
         // A refused handshake needs manual sign-in. Leave the text intact, but release
@@ -248,6 +250,23 @@ fun ChatScreen(
         }
         val visualOwner = if (!commandDraft && LocalChatPreferences.current.visualReplies) state.answerableReply() else null
         var localQuote by remember { mutableStateOf(state.quote) }
+        val answer = if (callbacks.onDraftAnswer != null && callbacks.showRequests)
+            state.composerQuestion(localQuote) else null
+        val waitHint = chatPendingHint(state.pendingRequests, strings, answer != null)
+        val modeLabel = when {
+            answer != null -> strings.chatAnswerMode
+            state.pendingRequests.any { it.event is UserQuestionRequestedEvent } -> strings.chatMessageMode
+            else -> null
+        }
+        // Attaching a timer must not claim an already restored draft as a new edit.
+        LaunchedEffect(draftState, answer) {
+            val request = (answer?.event as? UserQuestionRequestedEvent)?.request
+            if (answer != null && request?.timed == true) {
+                androidx.compose.runtime.snapshotFlow { draftState.text.toString() }.drop(1).collect {
+                    if (currentState.composerQuestion(localQuote) === answer) currentCallbacks.onQuestionEdit(answer)
+                }
+            }
+        }
         var lastSubmittedDraft by remember { mutableStateOf<String?>(null) }
         var lastSubmittedQuote by remember { mutableStateOf<String?>(null) }
         var lastClearToken by remember { mutableIntStateOf(state.draftClearToken) }
@@ -282,7 +301,10 @@ fun ChatScreen(
         val submitDraft: () -> Unit = {
             if (currentCallbacks.onPickMention?.invoke() != true) currentDraft()?.let {
                 submitted(it)
-                currentCallbacks.onSend(it)
+                // Slash commands and explicit queue/steer actions retain their own paths.
+                if (answer != null && !it.text.trimStart().startsWith("/")) {
+                    if (currentState.composerQuestion(it.quote) === answer) currentCallbacks.onDraftAnswer?.invoke(answer, it)
+                } else currentCallbacks.onSend(it)
             }
         }
 
@@ -510,7 +532,7 @@ fun ChatScreen(
                         onSlashQuery = callbacks.onSlashQuery, onPreviewKey = callbacks.onPreviewKey,
                         onExpand = callbacks.onExpand,
                         onReceiveImages = callbacks.onReceiveImages,
-                        waitHint = waitHint,
+                        waitHint = waitHint, modeLabel = modeLabel,
                         footer = callbacks.modelPicker,
                     )
                 }
@@ -583,7 +605,7 @@ fun ChatTopBar(
         Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = DshSpace.floatInset, vertical = 6.dp)
             .testTag(ChatScreenTags.TopBar), contentAlignment = Alignment.Center,
     ) {
-        val wide = maxWidth >= 540.dp
+        val wide = maxWidth + DshSpace.floatInset * 2 >= 600.dp
         Row(Modifier.widthIn(max = DshSpace.floatingWidth).fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             when {

@@ -222,6 +222,7 @@ fun ChatComposer(
     placeholder: String? = null,
     runningHint: String? = null,
     waitHint: String? = null,
+    modeLabel: String? = null,
     maxLines: Int? = null,
     accessory: (@Composable () -> Unit)? = null,
     /** The phone model picker joins the bottom row while typing or editing a wrapped draft. */
@@ -427,6 +428,9 @@ fun ChatComposer(
 
     val showModel = footer != null && !voiceActive
     ComposerSurface(modifier, draft, textStyle, lines > 1, typing = showModel && focused && !keyboardDown) { open, onKeys ->
+        if (modeLabel != null) Text(modeLabel, Modifier.testTag("composer-mode")
+            .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 6.dp),
+            style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
         if (quote != null) QuoteRow(quote, labels, onRemoveQuote)
         if (attachments.isNotEmpty()) AttachmentRow(attachments, labels, onRemoveAttachment)
         ComposerRow(

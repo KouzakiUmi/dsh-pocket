@@ -4,11 +4,11 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatConnecting
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatReconnecting
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonWaitingApproval
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonWaitingAnswer
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatSynchronizing
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateEngineAuthFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateEngineDisconnected
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateQuestionPending
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAnswerHint
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PendingHostRequest
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequest
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequestedEvent
@@ -159,9 +159,19 @@ class ChatScreenStateTest {
     @Test
     fun pendingHintAndRequestEnablementReflectState() {
         assertNull(chatPendingHint(emptyList(), en))
-        assertEquals(en.stateQuestionPending, chatPendingHint(listOf(question()), en))
-        assertEquals(en.commonWaitingApproval, chatPendingHint(listOf(approval()), en))
-        assertEquals(en.commonWaitingApproval, chatPendingHint(listOf(question(), approval()), en))
+        val single = question()
+        val answering = ChatScreenState(pendingRequests = listOf(single))
+        assertTrue(answering.composerQuestion() === single)
+        assertEquals(en.chatAnswerHint, chatPendingHint(listOf(single), en, answering = true))
+        assertEquals(en.commonWaitingAnswer, chatPendingHint(listOf(single), en))
+        assertNull(chatPendingHint(listOf(approval()), en))
+        assertNull(chatPendingHint(listOf(single, approval()), en))
+        assertNull(answering.composerQuestion("quoted passage"))
+        assertNull(answering.copy(attachments = listOf(ChatComposerAttachment("id", "file"))).composerQuestion())
+        assertNull(answering.copy(generatingMedia = true).composerQuestion())
+        assertNull(answering.copy(requestsEnabled = false).composerQuestion())
+        assertNull(answering.copy(pendingRequests = listOf(single, approval())).composerQuestion())
+        assertNull(answering.copy(pendingRequests = listOf(single, question("second"))).composerQuestion())
 
         val ready = ChatScreenState(pendingRequests = listOf(approval()))
         assertTrue(ready.canRespondRequests)

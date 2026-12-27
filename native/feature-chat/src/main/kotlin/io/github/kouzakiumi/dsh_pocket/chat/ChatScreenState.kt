@@ -34,12 +34,12 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatToolRunning
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancelled
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonEdit
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonFailed
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonWaitingApproval
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonWaitingAnswer
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.featuresScheduleCreated
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatSynchronizing
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateEngineAuthFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateEngineDisconnected
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateQuestionPending
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAnswerHint
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ContinuedQuestion
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PendingHostRequest
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequestedEvent
@@ -119,6 +119,7 @@ data class ChatScreenState(
     val draftRevision: Int = 0,
     val continuedQuestions: List<ContinuedQuestion> = emptyList(),
     val questionDrafts: QuestionDraftStore? = null,
+    val generatingMedia: Boolean = false,
 ) {
     /** Maps screen state to [ChatComposerStatus] using the same readiness rules as the composer. */
     fun composerStatus(): ChatComposerStatus = ChatComposerStatus(
@@ -233,17 +234,23 @@ fun chatScreenBanner(state: ChatScreenState, strings: L10n): ChatBannerModel? {
     }
 }
 
-/** Localized summary hint for pending approvals or user questions. */
-fun chatPendingHint(pendingRequests: List<PendingHostRequest>, strings: L10n): String? {
-    if (pendingRequests.isEmpty()) return null
-    val hasApproval = pendingRequests.any { it.event is ApprovalRequestedEvent }
-    val hasQuestion = pendingRequests.any { it.event is UserQuestionRequestedEvent }
-    return when {
-        hasApproval -> strings.commonWaitingApproval
-        hasQuestion -> strings.stateQuestionPending
-        else -> strings.commonWaitingApproval
-    }
+/** Only a single explicit live question can own the normal Send action. */
+fun ChatScreenState.composerQuestion(quoted: String? = quote): PendingHostRequest? {
+    if (quoted != null || attachments.isNotEmpty() || generatingMedia || !requestsEnabled) return null
+    val ticket = pendingRequests.singleOrNull() ?: return null
+    val request = (ticket.event as? UserQuestionRequestedEvent)?.request ?: return null
+    val question = request.questions.singleOrNull() ?: return null
+    if (ChatRequestLogic.isScheduleAuthorization(request, question)) return null
+    return ticket
 }
+
+fun chatPendingHint(pendingRequests: List<PendingHostRequest>, strings: L10n, answering: Boolean = false): String? =
+    when {
+        pendingRequests.any { it.event is ApprovalRequestedEvent } -> null
+        pendingRequests.none { it.event is UserQuestionRequestedEvent } -> null
+        answering -> strings.chatAnswerHint
+        else -> strings.commonWaitingAnswer
+    }
 
 /**
  * Builds a send payload when the composer is allowed to submit, or `null` if blocked/empty.

@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.settings.AgentAvailability
+import io.github.kouzakiumi.dsh_pocket.settings.rememberSessionJobs
 import io.github.kouzakiumi.dsh_pocket.settings.QuickPanelPreferences
 import io.github.kouzakiumi.dsh_pocket.settings.QuickPanelDestination
 import io.github.kouzakiumi.dsh_pocket.settings.QuickPanelState
@@ -1125,13 +1126,17 @@ private fun ChatListContent(
             }
             val selectedHost = model.carrier ?: return@ChatHomeShell
             fun active() = chat === model.selection && model.owns(selectedHost)
+            val jobs = if (chat == null) null else key(chat) {
+                rememberSessionJobs(selectedHost, chat.id, strings, ::active)
+            }
             fun visit(page: Any) {
                 if (active()) { closePanels(); navigate(page) }
             }
             WithChatExtensions(model, chat, strings, ::openFeature, ::closePanels) { extensionEditor ->
                 if (shortcuts && quick.canOpen(chat != null)) {
                     ConversationQuickPanel(chat, model, selectedHost, strings, hostLabel, quick.items,
-                        current = { active() && shortcuts }, close = ::closePanels,
+                        current = { active() && shortcuts }, close = ::closePanels, sharedJobs = jobs,
+                        manageSchedule = { visit(ScheduleSettingsPage(it)) },
                         open = ::quickAction, details = ::showDetails, terminal = { visit(TerminalRoutePage) },
                         onAddSsh = if (model.managedLocal) ({ visit(AddSshHostPage) }) else null,
                         rename = model.sessions.firstOrNull { it.sessionId == chat?.id }?.let { row ->
@@ -1146,6 +1151,7 @@ private fun ChatListContent(
                     val beside = details != null && presentation == DetailPresentation.Panel
                     val panel = if (shell.sidebarPersistent) minOf(panelWidth(maxWidth.value + 321f).dp,
                         (maxWidth - 600.dp).coerceAtLeast(320.dp)) else panelWidth(maxWidth.value).dp
+                    val narrowChat = (if (beside) maxWidth - panel else maxWidth) < 600.dp
                     Row(Modifier.fillMaxSize()) {
                         Column(Modifier.weight(1f).fillMaxHeight().then(swipe)
                             .testTag(if (model.status == ChatHomeStatus.Ready) "directory-ready" else "directory-waiting")) {
@@ -1188,6 +1194,7 @@ private fun ChatListContent(
                             } else {
                                 ActiveChat(model, chat, strings, if (shell.sidebarPersistent) null else drawer, inbox,
                                     images = images, timeline = timeline, reducedMotion = reducedMotion,
+                                    liveJobs = jobs?.liveCount ?: 0, hostLabel = hostLabel, narrow = narrowChat,
                                     openCall = { call = true }, callOpen = call, editor = extensionEditor,
                                     openPlugins = { showDetails(DetailTab.Plugins) },
                                     manageSchedule = { visit(ScheduleSettingsPage(it)) },
@@ -1214,7 +1221,7 @@ private fun ChatListContent(
                         }
                         val initial = details
                         if (initial != null && chat != null && active()) {
-                            ConversationDetails(model, chat, selectedHost, strings, initial, presentation, panel, initialTurn = selectedTurn,
+                            ConversationDetails(model, chat, selectedHost, strings, initial, presentation, panel, initialTurn = selectedTurn, sharedJobs = jobs,
                                 current = { active() && details != null }, back = ::closePanels, more = ::showMore,
                                 terminal = { visit(TerminalRoutePage) }, plugins = { visit(PluginSettingsPage()) },
                                 renderMarkdown = { text ->
@@ -1467,6 +1474,7 @@ private fun chatLinkHandler(
 private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                        drawer: (() -> Unit)?, inbox: ShellInbox, previewFile: (String?, String) -> Unit,
                        images: ChatImageInput, timeline: ChatTimelineState, reducedMotion: Boolean,
+                       liveJobs: Int, hostLabel: String, narrow: Boolean,
                        openCall: () -> Unit, callOpen: Boolean, editor: ExtensionEditor, openPlugins: () -> Unit,
                        manageSchedule: (String) -> Unit,
                        openDetails: () -> Unit, headerActions: @Composable () -> Unit, onTrajectory: (Int?) -> Unit,
@@ -1503,12 +1511,21 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     val dictation = ChatComposerVoice(
         ComposerVoiceState.valueOf(voice.phase.name), voice::start, voice::release, voice::stop, voice::cancel, partial = voice.partial,
     )
+    val row = model.sessions.firstOrNull { it.sessionId == chat.id }
     var picking by remember(chat) { mutableStateOf(false) }
     var chooseMedia by remember(chat, actions) { mutableStateOf(false) }
     val generation = chat.generation
     if (picking) ChatAttachmentSheet(strings, images, includeFiles = true, onDismiss = { picking = false },
         onGenerate = if (actions != null && host.allowsEndpoint("settings/describe")) ({ chooseMedia = true }) else null,
-        tools = { ComposerTools(chat, { picking && model.selection === chat && !chat.busy }) { picking = false } },
+        tools = {
+            val local = LocalContext.current.applicationContext as? StandaloneChatHost
+            fun available() = picking && model.selection === chat && model.owns(host) &&
+                actions != null && chat.owns(actions) && !chat.busy
+            io.github.kouzakiumi.dsh_pocket.settings.SessionModeRows(host, frame, strings,
+                row?.projections?.permissionPreset, under = false, readOnly = row?.isSubagent == true,
+                local = local?.localPermissions.takeIf { model.managedLocal && !model.safeMode }, current = ::available)
+            ComposerTools(chat, ::available) { picking = false }
+        },
         current = { picking && model.selection === chat && !chat.busy })
     if (chooseMedia && actions != null) {
         fun active() = chooseMedia && model.selection === chat && chat.owns(actions) && !chat.busy
@@ -1520,7 +1537,6 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             onChoose = { if (active()) chat.generation = it; chooseMedia = false })
     }
     var chooseModel by remember(actions, model.modelRevision) { mutableStateOf(false) }
-    val row = model.sessions.firstOrNull { it.sessionId == chat.id }
     val currentModel = chat.chosenModel ?: row?.projections?.nextModel
     val execution = rememberExecHostSubtitle(model, host, chat.id, strings) {
         chat === model.selection && model.owns(host) && chat.session.state.value.actions === actions
@@ -1544,21 +1560,41 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         if (chooseModel) ChatModelSheet(actions, strings, onDismiss = { chooseModel = false },
             onSelected = { selected -> chat.chosenModel = selected; chooseModel = false })
     }
+    val status = when {
+        frame.phase == Phase.SIGN_IN_REQUIRED -> strings.remoteSignInAgain
+        frame.phase == Phase.RECONNECTING -> strings.chatReconnecting
+        frame.phase != Phase.READY -> strings.viewEmptyConnecting
+        actions == null -> strings.stateChatSynchronizing
+        chat.stopping -> strings.commonStopping
+        manualRequests.any { it.event is ApprovalRequestedEvent } -> strings.commonWaitingApproval
+        manualRequests.isNotEmpty() -> strings.commonWaitingAnswer
+        frame.running -> strings.chatGenerating
+        else -> null
+    }
+    val header = buildList {
+        if (model.remoteHost && frame.phase == Phase.READY) {
+            add(strings.remoteConnected)
+            if (status != null) {
+                add(status)
+                return@buildList
+            }
+            add(hostLabel)
+        } else add(status ?: hostLabel)
+        if (liveJobs > 0) add(strings.chatHeaderJobs(liveJobs.toLong()))
+        if (execution != null) add(execution)
+        else if (narrow && folder != null) add(folder)
+    }
     val state = ChatScreenState(
         sessionKey = chat.key,
         quote = chat.restoredQuote,
         draftRevision = chat.draftVersion,
         title = frame.title ?: row?.title.orEmpty(),
-        subtitle = when {
-            frame.phase != Phase.READY -> strings.viewEmptyConnecting
-            frame.running -> strings.commonRunning
-            execution != null -> execution
-            else -> folder ?: currentModel?.model ?: strings.remoteConnected
-        },
+        subtitle = header.joinToString(" · "),
         items = frame.items,
         pendingRequests = manualRequests,
         continuedQuestions = continued,
         questionDrafts = chat.questionDrafts,
+        generatingMedia = generation != null,
         connection = when (frame.phase) {
             Phase.READY -> ChatConnectionState.Connected
             Phase.LOADING -> ChatConnectionState.Connecting
@@ -1650,6 +1686,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             onWorkspaceFile = { path -> previewFile(workspaceCwd, path) },
             voice = dictation,
             onOpenDetails = openDetails, headerActions = headerActions,
+            onNewChat = create.takeUnless { row?.isSubagent == true },
             schedule = {
                 io.github.kouzakiumi.dsh_pocket.settings.HeaderSchedule(
                     host, chat.id, frame.scheduleRevision, actions != null && frame.phase == Phase.READY, strings,
@@ -1742,6 +1779,15 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                 chat.draft = it
             },
             onStop = { model.stop(chat, frame, strings.stateChatStopFailed) },
+            onDraftAnswer = { ticket, draft ->
+                if (actions != null && chat.owns(actions) && !images.busy && images.attachments.isEmpty() &&
+                    state.composerQuestion(draft.quote) === ticket
+                ) {
+                    voice.cancel()
+                    voice.stopReading()
+                    model.answerDraft(chat, actions, ticket, draft, strings.stateChatAnswerFailed)
+                }
+            },
             onQuestionEdit = { ticket ->
                 if (actions != null) editScope.launch {
                     model.holdQuestion(chat, actions, ticket)

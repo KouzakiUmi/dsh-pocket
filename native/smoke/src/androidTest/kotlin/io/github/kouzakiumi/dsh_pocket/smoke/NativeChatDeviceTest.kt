@@ -613,6 +613,7 @@ class NativeChatDeviceTest {
         node("chat-pick-images").assertIsEnabled()
         node("chat-take-photo").assertIsEnabled()
         node("chat-pick-files").assertIsEnabled()
+        node("overview-plan").assertExists()
         node("chat-picker-close").performClick()
         compose.waitUntil(10_000) { gone("chat-add-attachment") }
         node("composer-field").assertExists()
@@ -793,6 +794,39 @@ class NativeChatDeviceTest {
             assertEquals(1, events.get())
             assertTrue(prompts.isEmpty())
         }
+    }
+
+    @Test fun headerNewChatPreservesTheOldDraftWithoutCreatingOrSending() = withMainChat(1) {
+        node("composer-field").performTextInput("keep old text")
+        node("chat-new-chat").performSemanticsAction(SemanticsActions.OnClick)
+        node("chat-welcome").assertExists()
+        node("composer-field").assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
+        selectMain()
+        node("composer-field").assert(hasText("keep old text"))
+        assertTrue(draftCreates.isEmpty())
+        assertTrue(prompts.isEmpty())
+    }
+
+    @Test fun plainTextAnswersTheOnlyQuestionThroughItsOriginalTicket() = withMainChat(1) {
+        val stream = take(eventStreams)
+        val request = JSONObject().put("type", "waterfall").put("eventId", "answer-from-field")
+            .put("agentId", "main").put("event", "user-questions/request")
+            .put("request", JSONObject().put("questions", JSONArray().put(
+                JSONObject().put("id", "where").put("question", "Which folder?").put("options", JSONArray()))))
+        assertTrue(stream.first.send(JSONObject().put("type", "item")
+            .put("streamId", stream.second).put("value", request).toString()))
+        node("composer-mode").assertExists()
+        node("composer-field").performTextInput("  docs  ")
+        enabledNode("composer-primary").performClick()
+        val reply = take(decisions)
+        assertEquals("answer-from-field", reply.getString("eventId"))
+        val answer = reply.getJSONObject("outcome").getJSONObject("value").getJSONArray("answers").getJSONObject(0)
+        assertEquals("where", answer.getString("id"))
+        assertEquals("docs", answer.getString("custom"))
+        compose.waitUntil(10_000) { gone("composer-mode") }
+        node("composer-field").assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
+        assertTrue(prompts.isEmpty())
+        assertEquals(1, decisionCount.get())
     }
 
     @Test fun titleOpensTrajectoryAndTabsWithoutReplacingTheEditorOrSubscription() = withMainChat(1) {
