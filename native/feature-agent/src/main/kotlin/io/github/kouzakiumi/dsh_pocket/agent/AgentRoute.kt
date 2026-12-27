@@ -19,6 +19,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.chatImageLoader
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSocketChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
@@ -88,14 +89,21 @@ internal class AgentRouteModel : ViewModel() {
 }
 
 /** Claim the handoff once per back stack entry, before the list request can suspend. */
+internal class AgentEntryTarget(
+    val backend: String,
+    val live: AgentLiveSession? = null,
+    val current: () -> Boolean,
+)
+
 internal class AgentRouteEntry {
     private var entered: AgentController? = null
 
-    fun enter(controller: AgentController, initialSessionKey: String?, handled: () -> Unit) {
+    fun enter(controller: AgentController, initialSessionKey: String?, target: AgentEntryTarget? = null, handled: () -> Unit) {
         if (entered === controller) return
+        val requested = target.takeIf { entered == null }
         val initial = initialSessionKey.takeIf { entered == null }
         entered = controller
-        controller.loadList(initial)
+        controller.loadList(initial, target = requested)
         if (initial != null) handled()
     }
 }
@@ -123,18 +131,26 @@ fun AgentRoute(
     channelPicker: AgentChannelPicker? = null,
     busySteer: Boolean = false,
     onDetected: ((List<AgentBackendInfo>) -> Unit)? = null,
+    initialBackend: String? = null,
+    initialLive: AgentLiveSession? = null,
+    onBackendSettings: ((String) -> Unit)? = null,
 ) {
     val model: AgentRouteModel = viewModel { AgentRouteModel() }
     // bind compares carrier identity. Equal-valued replacements still own different sockets.
     val controller = model.bind(carrier, strings.locale.tag)
     key(controller) {
         val state by controller.state.collectAsStateWithLifecycle()
+        val hidden by rememberUpdatedState(disabled)
+        val active by rememberUpdatedState(current)
         LifecycleStartEffect(controller) {
             controller.activity.foreground(true)
             onStopOrDispose { controller.activity.foreground(false) }
         }
         LaunchedEffect(controller) {
-            model.entry.enter(controller, initialSessionKey, onInitialSessionHandled)
+            val target = initialBackend?.let { id ->
+                AgentEntryTarget(id, initialLive) { active() && (initialLive != null || id !in hidden) }
+            }
+            model.entry.enter(controller, initialSessionKey, target, onInitialSessionHandled)
         }
         LaunchedEffect(controller, state.detection) {
             val latest = controller.state.value
@@ -152,7 +168,6 @@ fun AgentRoute(
         val visible = remember(state.backends, disabled) { state.backends.filterNot { it.id in disabled } }
         val chat = state.chat
         val images = remember(chat?.activity?.attachment) { chat?.let(model::images) }
-        val hidden by rememberUpdatedState(disabled)
         val login = visible.singleOrNull { it.id == model.signIn }
         var custom by remember { mutableStateOf(false) }
         val rosterChannel = model.channel(controller)
@@ -180,6 +195,11 @@ fun AgentRoute(
             AgentScreen(state.copy(backends = visible), strings, controller.actions(images, { it !in hidden }, current, onBack)
                 .copy(palette = palette, checklist = checklist, channelPicker = channelPicker, busySteer = busySteer,
                     onCustom = { if (current() && model.channel(controller) != null) custom = true },
+                    onBackendSettings = if (onBackendSettings == null) null else ({ backend ->
+                        val latest = controller.state.value
+                        if (current() && !latest.loading && !latest.listFailed && backend.id !in hidden &&
+                            latest.backends.singleOrNull { it.id == backend.id } === backend) onBackendSettings(backend.id)
+                    }),
                     keyPage = { id, valid, back ->
                         val channel = model.channel(controller)
                         if (channel != null) AgentKeyPage(channel, id, strings, current = {

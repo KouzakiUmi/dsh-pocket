@@ -16,12 +16,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -172,12 +174,22 @@ fun AgentSettings(
     availability: AgentAvailability? = null,
     customPage: (@Composable (AgentChannel, () -> Boolean, () -> Unit) -> Unit)? = null,
     onDetected: ((List<AgentBackendInfo>) -> Unit)? = null,
+    current: () -> Boolean = { true },
+    initialBackend: String? = null,
+    authentication: (@Composable (AgentAuthentication) -> Unit)? = null,
+    onChannels: ((String) -> Unit)? = null,
+    onUse: ((String) -> Unit)? = null,
+    onLive: ((AgentLiveSession) -> Unit)? = null,
 ) {
     val model: AgentSettingsModel = viewModel { AgentSettingsModel() }
     val lang = if (strings.locale.tag.startsWith("zh")) "zh" else "en"
-    val controller = remember(model, carrier, lang, availability?.key) { model.bind(carrier, lang, availability) }
+    val controller = model.bind(carrier, lang, availability)
     val state by controller.state.collectAsState()
-    LaunchedEffect(controller) { controller.load() }
+    val active by rememberUpdatedState(current)
+    LaunchedEffect(controller) {
+        if (controller.state.value.phase == AgentSettingsPhase.Loading) controller.select(initialBackend)
+        controller.load()
+    }
     LaunchedEffect(controller, state.detection) {
         val latest = controller.state.value
         if (latest.detection != 0 && latest.detection == state.detection && !latest.refreshing &&
@@ -190,10 +202,20 @@ fun AgentSettings(
     BackHandler(onBack = leave)
     var custom by remember(controller) { mutableStateOf(false) }
     if (custom && customPage != null) {
-        customPage(controller.channel, { custom }) {
+        customPage(controller.channel, { custom && active() }) {
             custom = false
             controller.load(refresh = true)
         }
+        return
+    }
+    if (state.detail != null) {
+        AgentBackendSettings(controller, state, strings,
+            current = { active() && !custom && controller.state.value.detail == state.detail },
+            authentication = authentication, onChannels = onChannels, onUse = onUse,
+            onCustom = if (customPage == null) null else ({ custom = true }),
+            back = { if (active() && !custom) {
+                if (initialBackend != null) leave() else controller.select(null)
+            } })
         return
     }
     AgentSettingsScreen(
@@ -212,6 +234,14 @@ fun AgentSettings(
             onCodexExtendedContext = controller::setCodexExtendedContext,
             onDismissNotice = controller::dismissNotice,
             onCustom = if (customPage == null) null else ({ custom = true }),
+            onDetails = { item ->
+                if (active() && !custom && controller.state.value.owns(item, state.detection)) controller.select(item.id)
+            },
+            onLive = if (onLive == null) null else ({ row ->
+                val latest = controller.state.value
+                if (active() && !custom && latest.detail == null && !latest.refreshing && latest.loadError == null &&
+                    latest.ending.isEmpty() && latest.live.singleOrNull { it.key == row.key } === row) onLive(row)
+            }),
         ),
         modifier,
     )
@@ -230,6 +260,8 @@ internal class AgentSettingsActions(
     val onCodexExtendedContext: (Boolean) -> Unit,
     val onDismissNotice: () -> Unit,
     val onCustom: (() -> Unit)? = null,
+    val onDetails: ((AgentBackendInfo) -> Unit)? = null,
+    val onLive: ((AgentLiveSession) -> Unit)? = null,
 )
 
 private enum class AgentPicker { Idle, MaxLive }
@@ -449,7 +481,15 @@ private fun BackendRow(state: AgentSettingsState, backend: AgentBackendInfo, str
     val disabled = state.disabled?.contains(backend.id) == true
     val detail = agentBackendDetail(strings, backend, disabled)
     val tag = Modifier.testTag(AgentSettingsTags.backend(backend.id))
-    if (state.canToggle(backend)) {
+    if (actions.onDetails != null) {
+        DshSettingsRow(backend.label, tag, subtitle = detail,
+            enabled = !state.refreshing && state.loadError == null && state.toggling == null,
+            onClick = { actions.onDetails.invoke(backend) },
+            trailing = if (!state.canToggle(backend)) null else ({
+                Switch(!disabled, { actions.onEnabled(backend.id, it) }, enabled = state.toggling == null,
+                    modifier = Modifier.testTag("agent-settings-switch-" + backend.id))
+            }))
+    } else if (state.canToggle(backend)) {
         DshSettingsSwitchRow(
             title = backend.label,
             subtitle = detail,
@@ -476,6 +516,9 @@ private fun LiveRow(
         title = session.title?.takeIf { it.isNotEmpty() } ?: strings.commonNewChat,
         subtitle = listOfNotNull(label, folderName(session.cwd), agentLiveStatus(strings, session, now))
             .joinToString(" · "),
+        modifier = Modifier.testTag("agent-settings-live-" + session.key),
+        onClick = if (actions.onLive == null || state.refreshing || state.loadError != null || state.ending.isNotEmpty())
+            null else ({ actions.onLive.invoke(session) }),
         trailing = {
             TextButton(
                 onClick = { actions.onRequestEnd(setOf(session.key)) },
@@ -522,7 +565,7 @@ private fun ChoiceDialog(
 private fun idleLabel(strings: L10n, minutes: Int): String =
     if (minutes == 0) strings.agentLimitsIdleNow else strings.agentLimitsIdleMinutes(minutes.toLong())
 
-private fun noticeText(strings: L10n, notice: AgentNotice): String = when (notice) {
+internal fun noticeText(strings: L10n, notice: AgentNotice): String = when (notice) {
     is AgentNotice.LimitFailed ->
         if (notice.detail.isEmpty()) strings.commonSaveFailedRetry else strings.agentLimitsFailed(notice.detail)
     is AgentNotice.EndFailed -> strings.agentLiveEndFailed(notice.detail)
@@ -548,7 +591,7 @@ internal fun agentBackendDetail(strings: L10n, backend: AgentBackendInfo, disabl
 }
 
 /** What new chats sign in with; null when detection cannot tell. */
-private fun agentSignIn(strings: L10n, backend: AgentBackendInfo): String? {
+internal fun agentSignIn(strings: L10n, backend: AgentBackendInfo): String? {
     backend.activeChannel?.let { return strings.modelChannelsRunsOn(it.text("name").orEmpty()) }
     if (backend.apiKey != null) {
         return listOfNotNull("API Key", (backend.apiKey as? JsonObject)?.text("name")).joinToString(" · ")

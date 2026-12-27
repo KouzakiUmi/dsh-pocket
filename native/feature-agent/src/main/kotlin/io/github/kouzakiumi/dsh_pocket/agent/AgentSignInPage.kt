@@ -26,7 +26,7 @@ internal val AgentBackendInfo.offerSignIn: Boolean get() =
 
 @Suppress("DEPRECATION")
 @Composable
-internal fun AgentSignInPage(
+fun AgentSignInPage(
     carrier: DshCarrier, backend: AgentBackendInfo, s: L10n, local: Boolean, current: () -> Boolean,
     onTerminal: ((String, () -> Boolean) -> Unit)?, onChannels: (() -> Unit)?, back: () -> Unit,
 ) {

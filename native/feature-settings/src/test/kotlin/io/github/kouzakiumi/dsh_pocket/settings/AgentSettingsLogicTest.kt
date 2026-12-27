@@ -39,6 +39,49 @@ class AgentSettingsLogicTest {
             .also { it.load() }
 
     @Test
+    fun installAndRepairRespectTheAdvertisedInstallerAndTimeout() {
+        val missing = AgentBackendInfo("acp:pi", "Pi", acp = true, installed = false, installVersion = "1")
+        assertTrue(missing.supports(AgentMaintenance.Install))
+        assertTrue(!missing.copy(hint = " detection timed out ").supports(AgentMaintenance.Install))
+        assertTrue(!missing.copy(unchecked = true).supports(AgentMaintenance.Install))
+        assertTrue(!missing.copy(installVersion = null).supports(AgentMaintenance.Install))
+        val managed = missing.copy(canUninstall = true)
+        assertTrue(!managed.supports(AgentMaintenance.Install))
+        assertTrue(managed.supports(AgentMaintenance.Repair))
+        assertTrue(!managed.copy(stale = true).supports(AgentMaintenance.Repair))
+        assertTrue(managed.copy(installed = true, stale = true).supports(AgentMaintenance.Update))
+        assertNull(manualAgentInstall("acp:custom-qwen"))
+        assertEquals("npm i -g @qwen-code/qwen-code", manualAgentInstall("acp:qwen"))
+    }
+
+    @Test
+    fun maintenanceRequiresExactOwnerSnapshotAndConfirmationAndNeverRetriesWrites() {
+        host.managed = true
+        val controller = controller()
+        controller.select("claude")
+        val shown = controller.state.value
+        val target = shown.backends.first()
+        fun remove(confirmed: Boolean, current: Boolean = true) =
+            controller.maintain(target, shown.detection, AgentMaintenance.Uninstall, confirmed) { current }
+        remove(false)
+        remove(true, current = false)
+        controller.maintain(target.copy(), shown.detection, AgentMaintenance.Uninstall, true) { true }
+        assertTrue(host.calls.none { it.first == "uninstall" })
+        host.removeError = DshRemoteException("agent-backends/agent-in-use", "busy")
+        remove(true)
+        assertEquals(AgentMaintenanceResult.InUse, controller.state.value.outcome)
+        assertTrue(controller.state.value.detection > shown.detection)
+        remove(true)
+        assertEquals(buildJsonObject { put("backend", "claude"); put("confirm", true) },
+            host.calls.single { it.first == "uninstall" }.second)
+        val next = controller.state.value
+        host.removeError = DshTransportException("lost")
+        controller.maintain(next.backends.first(), next.detection, AgentMaintenance.Uninstall, true) { true }
+        assertEquals(AgentMaintenanceResult.UninstallFailed, controller.state.value.outcome)
+        assertEquals(2, host.calls.count { it.first == "uninstall" })
+    }
+
+    @Test
     fun loadShowsBackendsLiveSessionsAndLimits() {
         host.live = mutableMapOf("claude/1" to "idle", "claude/old" to "disposed")
         val state = controller().state.value
@@ -229,6 +272,8 @@ private class FakeAgentHost : AgentChannel {
     var ignoreWrites = false
     var loseWriteReply = false
     var settingsUnreadable = false
+    var managed = false
+    var removeError: Exception? = null
 
     fun writes() = calls.filter { it.first == "settings" && it.second.isNotEmpty() }
 
@@ -245,6 +290,10 @@ private class FakeAgentHost : AgentChannel {
                 reply
             }
             "settings" -> settings(args)
+            "uninstall" -> {
+                removeError?.let { throw it }
+                buildJsonObject { }
+            }
             "close" -> {
                 val key = args.getValue("key").jsonPrimitive.content
                 if (closeError == null || closeRemoves) live.remove(key)
@@ -279,6 +328,7 @@ private class FakeAgentHost : AgentChannel {
                 put("id", "claude")
                 put("label", "Claude")
                 put("installed", true)
+                put("canUninstall", managed)
             }
             addJsonObject {
                 put("id", "acp:dsh")
