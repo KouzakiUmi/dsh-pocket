@@ -67,6 +67,7 @@ internal fun WebHomeRoute(
         WebHome(host, landing, newChat, model.managedLocal, model.relayHost, options.webPhoneLayout, s,
             current = { live() && (relay || model.webVisit === page && page != null) },
             onSession = { id -> if (page != null && live()) model.webSession(carrier, page, id) },
+            restore = { page?.session },
             onNative = { if (model.owns(carrier)) shell.change { interfaceMode(false) } },
             onSettings = onSettings, onHost = { if (model.owns(carrier)) switching = true },
             onBack = { context.findComponentActivity()?.moveTaskToBack(true) },

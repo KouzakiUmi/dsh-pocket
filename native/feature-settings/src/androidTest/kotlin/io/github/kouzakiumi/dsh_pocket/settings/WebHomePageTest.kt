@@ -3,6 +3,12 @@ package io.github.kouzakiumi.dsh_pocket.settings
 import android.annotation.SuppressLint
 import android.webkit.WebChromeClient
 import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
@@ -33,6 +39,78 @@ class WebHomePageTest {
         compose.onNodeWithText("Android System WebView", substring = true).assertIsDisplayed()
         compose.onNodeWithText(s.commonRetry).assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(1, retries) }
+    }
+
+    @Test fun rendererLossOffersAnExplicitReopen() {
+        var reopened = 0
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                PluginWebError(s, unavailable = false, plugin = false, gone = true) { reopened++ }
+            }
+        }
+        compose.onNodeWithText(s.webPageClosed).assertIsDisplayed()
+        compose.onNodeWithText(s.webReopen).performClick()
+        compose.runOnIdle { assertEquals(1, reopened) }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Test fun standaloneWebBackAndSystemBackShareOneLayerStackWithoutHomeChannels() {
+        val bridge = WebHomeBridge(true)
+        lateinit var back: OnBackPressedDispatcher
+        val documentTitle = java.util.concurrent.atomic.AtomicReference<String>()
+        val exits = java.util.concurrent.atomic.AtomicInteger()
+        val root = "https://web.invalid/"
+        val fixture = """
+            window.steps=[];
+            window.__dshApp={toggleSidebar(){
+                steps=['drawer','layer'];
+                document.title='menu';
+            }};
+            window.__dshAppBack=function(){
+                const step=steps.pop();
+                if(step) document.title='closed '+step;
+                return step || 'none';
+            };
+            document.title=window.DshAppCompose || window.DshAppState ? 'leaked' : 'ready';
+        """
+        compose.setContent {
+            back = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+            DshTheme(darkTheme = false) {
+                Box(Modifier.widthIn(max = 480.dp)) {
+                    WebPage(bridge, s, local = true, onBack = { exits.incrementAndGet() }) {
+                        AndroidView(modifier = Modifier.fillMaxSize(), factory = { context ->
+                            WebView(context).apply {
+                                sizePluginWebView(this)
+                                settings.javaScriptEnabled = true
+                                settings.blockNetworkLoads = true
+                                bridge.attach(this, root, null) { true }
+                                webChromeClient = object : WebChromeClient() {
+                                    override fun onReceivedTitle(view: WebView, value: String?) { documentTitle.set(value) }
+                                }
+                                webViewClient = object : WebViewClient() {
+                                    override fun onPageFinished(view: WebView, url: String) { bridge.finished(view, fixture) }
+                                }
+                                doOnLayout {
+                                    loadDataWithBaseURL(root, "<div id='root'></div>", "text/html", "UTF-8", null)
+                                }
+                            }
+                        }, onReset = null, onRelease = { bridge.detach(it); it.destroy() })
+                    }
+                }
+            }
+        }
+        compose.waitUntil(15_000) { documentTitle.get() == "ready" || documentTitle.get() == "leaked" }
+        assertEquals("ready", documentTitle.get())
+        compose.onNodeWithContentDescription(s.webNativeFeatures).assertDoesNotExist()
+        compose.onNodeWithContentDescription(s.webChatsWorkspaces).assertIsEnabled().performClick()
+        compose.waitUntil(5_000) { documentTitle.get() == "menu" }
+        compose.runOnIdle { back.onBackPressed() }
+        compose.waitUntil(5_000) { documentTitle.get() == "closed layer" }
+        compose.onNodeWithContentDescription(s.commonBack).performClick()
+        compose.waitUntil(5_000) { documentTitle.get() == "closed drawer" }
+        assertEquals(0, exits.get())
+        compose.runOnIdle { back.onBackPressed() }
+        compose.waitUntil(5_000) { exits.get() == 1 }
     }
 
     @Test fun actualWebViewExecutesTheBootModuleWithoutPermittingStringCompilation() {

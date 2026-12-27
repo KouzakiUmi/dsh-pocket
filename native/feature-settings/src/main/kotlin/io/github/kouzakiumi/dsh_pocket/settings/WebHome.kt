@@ -5,7 +5,6 @@ import android.graphics.BitmapFactory
 import android.os.SystemClock
 import android.webkit.WebView
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -13,8 +12,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -138,21 +135,23 @@ class WebHomeDraft(private val text: String, files: List<IncomingShareFile>) {
 }
 
 internal class WebHomeBridge(
-    private val adapt: Boolean, private val initial: String?, private val session: (String?) -> Unit,
+    val adapt: Boolean, private val restore: () -> String? = { null }, private val session: ((String?) -> Unit)? = null,
 ) {
+    val isHome get() = session != null
     private val backLock = Mutex()
     private var view by mutableStateOf<WebView?>(null)
     private var live: () -> Boolean = { false }
     private var chrome = WebChrome.Drawer
     private var script = ""
-    private var target = initial
+    private var stateScript = ""
+    private var target: String? = null
     private var ready = CompletableDeferred<WebView>()
     private var pending: Pair<String, CompletableDeferred<JsonObject>>? = null
     var covered by mutableStateOf(false)
         private set
     var loading by mutableStateOf(true)
         private set
-    var missing by mutableStateOf(false)
+    var missing by mutableStateOf<String?>(null)
         private set
 
     suspend fun prepare(context: Context) = withContext(Dispatchers.IO) {
@@ -168,17 +167,20 @@ internal class WebHomeBridge(
             }
             appendLine(asset("back.js"))
             appendLine(asset("sidebar.js"))
-            appendLine(asset("state.js"))
         }
+        if (isHome) stateScript = asset("state.js")
     }
 
-    fun attach(page: WebView, root: String, current: () -> Boolean) {
+    /** Only the shell's host-verified selection can be carried into a new profile. */
+    fun landing(sessionId: String?): String? = if (isHome) restore() else sessionId
+
+    fun attach(page: WebView, root: String, initial: String?, current: () -> Boolean) {
         check(WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER))
         view = page
         target = initial
         live = current
         started()
-        missing = false
+        missing = null
         fun channel(name: String, receive: (String) -> Unit) {
             WebViewCompat.addWebMessageListener(page, name, setOf(root.removeSuffix("/"))) {
                     sender, message, origin, main, _ ->
@@ -192,10 +194,15 @@ internal class WebHomeBridge(
         channel("DshAppSidebar") { covered = it == "open" }
         channel("DshAppOpen") { input ->
             val event = runCatching { Json.parseToJsonElement(input).jsonObject }.getOrNull()
-            if (event?.get("ok") == JsonPrimitive(false)) missing = true
-            if (event?.get("ok") is JsonPrimitive) ready.complete(page)
-            target = null
+            val ok = (event?.get("ok") as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull
+            if (ok != null) {
+                missing = if (ok) null else (event?.get("step") as? JsonPrimitive)?.contentOrNull.orEmpty()
+                ready.complete(page)
+                target = null
+            }
         }
+        // Standalone pages have no right to select native sessions or receive shares.
+        if (session == null) return
         channel("DshAppCompose") { input ->
             val receipt = pending
             val event = runCatching { Json.parseToJsonElement(input).jsonObject }.getOrNull()
@@ -227,11 +234,14 @@ internal class WebHomeBridge(
         pending?.second?.complete(buildJsonObject {})
     }
 
-    fun finished(page: WebView) {
+    fun finished(page: WebView, opener: String) {
         if (view !== page || !live()) return
-        covered = false
-        loading = false
+        // The sidebar target calls __dshApp.toggleSidebar. Install the phone and back
+        // scripts first, then send the target once, then observe the selected session.
         page.evaluateJavascript(chrome.layout() + "\n" + script, null)
+        page.evaluateJavascript(opener, null)
+        if (isHome) page.evaluateJavascript(stateScript, null)
+        loading = false
         if (target == null) ready.complete(page)
     }
 
@@ -260,8 +270,14 @@ internal class WebHomeBridge(
         if (!loading && live()) view?.evaluateJavascript("window.__dshApp && window.__dshApp.toggleSidebar()", null)
     }
 
-    fun resume() {
-        if (live()) view?.reload()
+    fun pause() {
+        if (live()) view?.onPause()
+    }
+
+    fun resume(reload: Boolean) {
+        if (!live()) return
+        view?.onResume()
+        if (reload) view?.reload()
     }
 
     suspend fun back(leave: () -> Unit) = backLock.withLock {
@@ -272,7 +288,9 @@ internal class WebHomeBridge(
         }
         val step = if (loading) null else withTimeoutOrNull(2_000) {
             val answer = CompletableDeferred<String?>()
-            page.evaluateJavascript("window.__dshAppBack ? window.__dshAppBack() : 'none'") { answer.complete(it) }
+            try {
+                page.evaluateJavascript("window.__dshAppBack ? window.__dshAppBack() : 'none'") { answer.complete(it) }
+            } catch (_: RuntimeException) { return@withTimeoutOrNull null }
             answer.await()
         }
         if (page !== view || !live() || webTookBack(step)) return@withLock
@@ -280,7 +298,21 @@ internal class WebHomeBridge(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+internal fun webTargetProblem(step: String, s: L10n): String = when (step) {
+    "session" -> s.webTargetSessionMissing
+    "boot" -> s.webTargetNotLoaded
+    "settings" -> s.webTargetSettingsMissing
+    "pluginItem" -> s.webTargetPluginMissing
+    "pluginsTab" -> s.webTargetTabMissing
+    "rightbar" -> s.webTargetSidebarFailed
+    "cordis" -> s.webTargetCordisMissing
+    "newSession" -> s.webTargetNewChatFailed
+    else -> s.webTargetPageFailed
+}
+
+internal fun reloadWebOnResume(local: Boolean, hiddenAt: Long, now: Long): Boolean =
+    !local && hiddenAt > 0L && now - hiddenAt > 60_000L
+
 @Composable
 fun WebHome(
     host: PluginWebHost?, initial: String?, newChat: Boolean, local: Boolean, relay: Boolean,
@@ -288,10 +320,11 @@ fun WebHome(
     onNative: () -> Unit, onSettings: () -> Unit, onHost: () -> Unit, onBack: () -> Unit,
     pending: Boolean = false, retry: (() -> Unit)? = null, saveFailed: Boolean = false,
     draft: WebHomeDraft? = null, onDraftResult: (WebHomeDraft, String?) -> Unit = { _, _ -> },
+    restore: () -> String? = { initial },
 ) {
-    val scope = rememberCoroutineScope()
     val session by rememberUpdatedState(onSession)
-    val bridge = remember(host, adapt, initial, newChat) { WebHomeBridge(adapt, initial) { session(it) } }
+    val reopen by rememberUpdatedState(restore)
+    val bridge = remember(host, adapt, initial, newChat) { WebHomeBridge(adapt, { reopen() }) { session(it) } }
     val platform = PluginWebHost.views
     val remote = LocalRelayWeb.current
     LaunchedEffect(bridge, draft, pending, retry == null) {
@@ -304,70 +337,22 @@ fun WebHome(
             onDraftResult(draft, draft.result(result, s))
         }
     }
-    var sheet by remember { mutableStateOf(false) }
-    var hidden by remember(bridge) { mutableLongStateOf(0L) }
-    LifecycleStartEffect(bridge) {
-        if (hidden != 0L && SystemClock.elapsedRealtime() - hidden >= 60_000L && current()) bridge.resume()
-        onStopOrDispose { hidden = SystemClock.elapsedRealtime() }
-    }
-    BackHandler(!sheet) { scope.launch(Dispatchers.Main.immediate) { bridge.back(onBack) } }
-    val typing = WindowInsets.ime.getBottom(LocalDensity.current) != 0
-    Surface(Modifier.fillMaxSize()) {
-        BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-            val chrome = if (relay) WebChrome.Bar else webChrome(maxWidth.value, maxHeight.value, adapt, typing)
-            SideEffect { bridge.layout(chrome) }
-            when {
-                relay && remote != null -> remote(current, null)
-                pending -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                relay || host == null || platform == null || retry != null -> Column(Modifier.align(Alignment.Center).padding(24.dp)) {
-                    Text(when {
-                        retry != null -> s.webPageNotOpened
-                        relay -> s.webRelayUnavailable
-                        else -> s.webHostUnavailable
-                    })
-                    if (retry != null) TextButton(onClick = retry) { Text(s.commonRetry) }
-                }
-                else -> Box(Modifier.fillMaxSize().padding(top = if (chrome == WebChrome.Bar) 52.dp else 0.dp)) {
-                    key(bridge) {
-                        PluginWebFrame(host, platform, null, initial, local, s, current,
-                            place = if (newChat && initial == null) PluginWebPlace.NewChat else null, home = bridge)
-                    }
-                }
+    var sheet by remember(bridge) { mutableStateOf(false) }
+    WebPage(bridge, s, local, onBack, handle = { sheet = true }, backEnabled = !sheet, relay = relay,
+        sidebar = host != null && !pending && retry == null, saveFailed = saveFailed) {
+        when {
+            relay && remote != null -> remote(current, null)
+            pending -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+            relay || host == null || platform == null || retry != null -> Column(Modifier.align(Alignment.Center).padding(24.dp)) {
+                Text(when {
+                    retry != null -> s.webPageNotOpened
+                    relay -> s.webRelayUnavailable
+                    else -> s.webHostUnavailable
+                })
+                if (retry != null) TextButton(onClick = retry) { Text(s.commonRetry) }
             }
-            if (saveFailed || bridge.missing) Snackbar(Modifier.align(Alignment.BottomCenter)) {
-                Text(if (saveFailed) s.commonSaveFailedRetry else s.webTargetSessionMissing)
-            }
-            if (!bridge.covered && chrome != WebChrome.Compact) {
-                Row(Modifier.padding(start = 12.dp, top = when (chrome) {
-                    WebChrome.Seat -> 11.dp
-                    WebChrome.Drawer -> 10.dp
-                    else -> 6.dp
-                }), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val button = if (relay) 44.dp else if (chrome == WebChrome.Seat) 28.dp else 40.dp
-                    val context = LocalContext.current
-                    val mark = remember(context) {
-                        val id = context.resources.getIdentifier("ic_launcher_foreground", "mipmap", context.packageName)
-                        if (id == 0) null else BitmapFactory.decodeResource(context.resources, id)?.asImageBitmap()
-                    }
-                    Surface(onClick = { sheet = true }, shape = CircleShape, tonalElevation = 3.dp, shadowElevation = 1.dp,
-                        modifier = Modifier.size(button).semantics { contentDescription = s.webNativeFeatures }) {
-                        Box(contentAlignment = Alignment.Center) {
-                            if (mark != null) Image(mark, null, Modifier.fillMaxSize())
-                            else Text("DSH", style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
-                    if (chrome == WebChrome.Drawer && host != null && !pending && retry == null) {
-                        Surface(onClick = bridge::toggle, enabled = !bridge.loading, shape = CircleShape, tonalElevation = 3.dp, shadowElevation = 1.dp,
-                            modifier = Modifier.size(button).semantics { contentDescription = s.webChatsWorkspaces }) {
-                            val ink = MaterialTheme.colorScheme.onSurface
-                            Canvas(Modifier.padding(11.dp)) {
-                                for (y in listOf(.2f, .5f, .8f)) drawLine(ink, Offset(0f, size.height * y),
-                                    Offset(size.width, size.height * y), 1.8.dp.toPx(), StrokeCap.Round)
-                            }
-                        }
-                    }
-                }
-            }
+            else -> PluginWebFrame(host, platform, null, initial, local, s, current,
+                place = if (newChat && initial == null) PluginWebPlace.NewChat else null, bridge = bridge)
         }
     }
     if (sheet) DshBottomSheet({ sheet = false }, title = "DSH", closeContentDescription = s.commonClose) {
@@ -377,6 +362,87 @@ fun WebHome(
             DshSettingsRow(s.webAppSettings, leading = { ChatGlyph(0xe03c) }, onClick = { sheet = false; onSettings() })
             DshSettingsRow(s.webSwitchHost, leading = { ChatGlyph(if (local) 0xe079 else 0xe07b) },
                 value = if (local) s.commonThisPhone else s.commonRemoteHost, onClick = { sheet = false; onHost() })
+        }
+    }
+}
+
+/** Home and standalone DSH use the same page. Only the leading action differs. */
+@Composable
+internal fun WebPage(
+    bridge: WebHomeBridge, s: L10n, local: Boolean, onBack: () -> Unit, handle: (() -> Unit)? = null,
+    backEnabled: Boolean = true, relay: Boolean = false, sidebar: Boolean = true, saveFailed: Boolean = false,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val back: () -> Unit = { scope.launch(Dispatchers.Main.immediate) { bridge.back(onBack) } }
+    var hidden by remember(bridge) { mutableLongStateOf(0L) }
+    LifecycleStartEffect(bridge) {
+        bridge.resume(reloadWebOnResume(local, hidden, SystemClock.elapsedRealtime()))
+        hidden = 0L
+        onStopOrDispose {
+            hidden = SystemClock.elapsedRealtime()
+            bridge.pause()
+        }
+    }
+    BackHandler(backEnabled, back)
+    val messages = remember(bridge) { SnackbarHostState() }
+    val message = bridge.missing?.let { webTargetProblem(it, s) }
+    LaunchedEffect(message) { if (message != null) messages.showSnackbar(message) }
+    val typing = WindowInsets.ime.getBottom(LocalDensity.current) != 0
+    Surface(Modifier.fillMaxSize()) {
+        BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+            val chrome = if (relay) WebChrome.Bar else webChrome(maxWidth.value, maxHeight.value, bridge.adapt, typing)
+            SideEffect { bridge.layout(chrome) }
+            val top = if (!relay && chrome == WebChrome.Bar) 52.dp else 0.dp
+            key(bridge) { Box(Modifier.fillMaxSize().padding(top = top), content = content) }
+            if (saveFailed) Snackbar(Modifier.align(Alignment.BottomCenter)) { Text(s.commonSaveFailedRetry) }
+            else SnackbarHost(messages, Modifier.align(Alignment.BottomCenter))
+            if (chrome != WebChrome.Compact && !(chrome == WebChrome.Seat && bridge.covered)) {
+                WebControls(chrome, s, handle, back, if (sidebar) bridge else null)
+            }
+        }
+    }
+}
+
+@Composable
+private fun WebControls(
+    chrome: WebChrome, s: L10n, handle: (() -> Unit)?, back: () -> Unit, sidebar: WebHomeBridge?,
+) {
+    val seat = chrome == WebChrome.Seat
+    val button = when (chrome) {
+        WebChrome.Seat -> 28.dp
+        WebChrome.Bar -> 44.dp
+        else -> 40.dp
+    }
+    val top = when (chrome) {
+        WebChrome.Seat -> 11.dp
+        WebChrome.Drawer -> 10.dp
+        WebChrome.Bar -> 4.dp
+        else -> 6.dp
+    }
+    val start = if (chrome == WebChrome.Desktop) 8.dp else 12.dp
+    Row(Modifier.padding(start = start, top = top), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        val label = if (handle == null) s.commonBack else s.webNativeFeatures
+        Surface(onClick = handle ?: back, shape = CircleShape, tonalElevation = 3.dp, shadowElevation = 1.dp,
+            modifier = Modifier.size(button).semantics { contentDescription = label }) {
+            Box(contentAlignment = Alignment.Center) {
+                if (seat || handle != null) {
+                    val context = LocalContext.current
+                    val mark = remember(context) {
+                        val id = context.resources.getIdentifier("ic_launcher_foreground", "mipmap", context.packageName)
+                        if (id == 0) null else BitmapFactory.decodeResource(context.resources, id)?.asImageBitmap()
+                    }
+                    if (mark != null) Image(mark, null, Modifier.fillMaxSize())
+                    else Text("DSH", style = MaterialTheme.typography.labelSmall)
+                } else ChatGlyph(0xe000)
+            }
+        }
+        if (chrome == WebChrome.Drawer && sidebar != null) {
+            Surface(onClick = sidebar::toggle, enabled = !sidebar.loading, shape = CircleShape,
+                tonalElevation = 3.dp, shadowElevation = 1.dp,
+                modifier = Modifier.size(button).semantics { contentDescription = s.webChatsWorkspaces }) {
+                Box(contentAlignment = Alignment.Center) { ChatGlyph(0xe003) }
+            }
         }
     }
 }
