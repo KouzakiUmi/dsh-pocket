@@ -171,6 +171,7 @@ data class HiveRoomCallbacks(
     val onClearRecipient: ((roomId: String) -> Unit)? = null,
     val onAllowInRoom: ((sessionKey: String, ask: HiveHostAsk) -> Unit)? = null,
     val onSelectRecipient: ((roomId: String, seatId: String) -> Unit)? = null,
+    val onTaskAction: (suspend (HiveTaskAction) -> Unit)? = null,
 )
 
 /** Stable test tags for [HiveRoomScreen] Compose UI regressions. */
@@ -371,6 +372,7 @@ fun HiveRoomScreen(
                         onAssign = callbacks.onAssign,
                         inactiveTasks = state.inactiveTasks,
                         onAddTask = callbacks.onAddTask,
+                        state = state, onAction = callbacks.onTaskAction,
                     )
                     HiveRoomTab.Timeline -> HiveRoomTimelineContent(
                         roomId = effectiveRoomId,
