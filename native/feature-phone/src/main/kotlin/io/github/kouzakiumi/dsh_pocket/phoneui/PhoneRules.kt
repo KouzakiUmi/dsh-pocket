@@ -211,7 +211,10 @@ internal fun PhoneScope.RiskDialog(pending: PhoneChange): Unit = with(strings) {
         is PhoneChange.Policy -> when (val edit = pending.edit) {
             is PolicyEdit.Lift -> LiftWarning(edit.item, cancel, accept, enabled)
             is PolicyEdit.Confirm -> PhoneDialog(phoneConfirmAlwaysTitle, commonCancel, cancel,
-                riskConfirmAlwaysAction, enabled, accept, danger = true) { Text(phoneConfirmAlwaysBody) }
+                riskConfirmAlwaysAction, enabled, accept, danger = true) {
+                    Text(phoneConfirmAlwaysBody)
+                    AskGuideLink(GuideTopic.PhoneAlways, riskAskAi, cancel)
+                }
             is PolicyEdit.Rule -> {
                 val fromDeny = pending.before.rule(edit.pkg) == AppRule.Deny
                 val app = pending.before.label(edit.pkg)
@@ -219,6 +222,7 @@ internal fun PhoneScope.RiskDialog(pending: PhoneChange): Unit = with(strings) {
                     commonCancel, cancel, phoneAppRulesAcceptRisk, enabled, accept, danger = true) {
                     Text(edit.pkg)
                     Text(if (fromDeny) phoneAppRulesLoosenBody else phoneAppRulesSkipStepsBody)
+                    AskGuideLink(GuideTopic.AppRules, riskAskAi, cancel)
                 }
             }
             is PolicyEdit.Always, is PolicyEdit.Allow -> PhoneDialog(

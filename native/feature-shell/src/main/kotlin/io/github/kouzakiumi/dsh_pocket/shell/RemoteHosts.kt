@@ -221,6 +221,7 @@ private fun RemoteDirectoryPage(
     DshSettingsScaffold(title = s.commonRemoteHost, onNavigateBack = { if (enabled) back() },
         backContentDescription = s.commonBack, modifier = Modifier.testTag("remote-hosts"),
         actions = {
+            AskGuideButton(GuideTopic.Remote, s.askAiTooltip, enabled = enabled && !writing)
             if (account.signedIn) IconButton(
                 onClick = { request++ }, enabled = enabled && !loading && !writing && !account.busy,
             ) { ChatGlyph(0xe024, s.remoteRefreshHosts) }

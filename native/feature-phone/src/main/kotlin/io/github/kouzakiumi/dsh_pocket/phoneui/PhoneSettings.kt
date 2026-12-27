@@ -88,6 +88,7 @@ fun PhoneSettings(
                 onNavigateBack = ::back,
                 backContentDescription = strings.commonBack,
                 actions = {
+                    if (page == PhonePage.Home) AskGuideButton(GuideTopic.PhoneControl, strings.askAiTooltip)
                     scope.StopAction()
                     TextButton(onClick = {
                         if (state.streamFailed) model.resume(activity) else model.refresh()
@@ -267,6 +268,7 @@ private fun PhoneScope.Dialogs() {
                     Text(body)
                 }
                 if (snapshot.engine.running) Text(pluginsRestartExplanation(phoneControlTitle))
+                AskGuideLink(GuideTopic.PhoneControl, riskAskAi, dismiss)
             }
         }
         pending != null -> key(pending) { RiskDialog(pending) }

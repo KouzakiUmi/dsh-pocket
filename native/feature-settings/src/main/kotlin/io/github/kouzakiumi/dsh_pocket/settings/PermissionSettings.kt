@@ -159,6 +159,7 @@ fun PermissionSettings(
         onNavigateBack = onBack,
         backContentDescription = s.commonBack,
         actions = {
+            AskGuideButton(GuideTopic.FullAccess, s.askAiTooltip, enabled)
             TextButton(enabled = enabled, onClick = { submit() }, modifier = Modifier.testTag("permission-refresh")) {
                 Text(s.engineAccountRefresh)
             }
@@ -273,6 +274,11 @@ internal fun PermissionConfirmation(
         title, listOfNotNull(scopeLabel, body, s.phoneUnlockHoldHint).joinToString("\n\n"),
         label, label, s.commonCancel, onConfirm = accept, onDismiss = dismiss,
         holdDurationMs = 1500L, enabled = enabled, confirmButtonTag = "permission-hold",
+        guide = when {
+            action is PermissionAction.PhoneFiles -> GuideTopic.PhoneFiles to s.riskAskAi
+            target?.id == "danger-full-access" -> GuideTopic.FullAccess to s.riskAskAi
+            else -> null
+        },
     )
 }
 

@@ -12,6 +12,9 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import io.github.kouzakiumi.dsh_pocket.core.design.AskGuide
+import io.github.kouzakiumi.dsh_pocket.core.design.LocalAskGuide
+import io.github.kouzakiumi.dsh_pocket.core.design.GuideTopic
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
@@ -50,6 +53,28 @@ class ChatRequestCardTest {
         )
         ctor.isAccessible = true
         return ctor.newInstance(sessionId, eventId, event)
+    }
+
+    @Test fun askingAboutChatApprovalDismissesTheWarningWithoutGrantingOrAnswering() {
+        val ticket = pending("s", "one", ApprovalRequestedEvent(ApprovalRequest("one", "s", "bash")))
+        var topic: GuideTopic? = null
+        val ask = AskGuide { id, query ->
+            assertEquals(null, query)
+            topic = id
+        }
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalAskGuide provides ask) {
+                    ChatRequestCard(ticket, L10n.of(L10nLocale.En), onRespond = { error("no reply") },
+                        onAllowForChat = { error("not approved") })
+                }
+            }
+        }
+        rule.onNodeWithTag("approval-allow-chat").performClick()
+        rule.onNodeWithTag("ask-ai-AllowForChat").performClick()
+        rule.onNodeWithTag("approval-allow-chat").assertIsDisplayed()
+        rule.onNodeWithTag("dsh_hold_confirm_button").assertDoesNotExist()
+        assertEquals(GuideTopic.AllowForChat, topic)
     }
 
     @Test fun allowingTheWholeConversationRequiresConfirmationAndRetiresOnReplacement() {

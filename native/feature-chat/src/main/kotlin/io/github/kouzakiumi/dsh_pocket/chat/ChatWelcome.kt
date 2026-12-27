@@ -16,8 +16,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -34,17 +32,9 @@ import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import java.time.LocalTime
 
-/** Code points come from app/lib/ui/theme/dsh_glyphs.dart and the same bundled typeface. */
 @Composable
-fun ChatGlyph(code: Int, label: String? = null, size: Int = 22, color: Color = MaterialTheme.colorScheme.onSurface) {
-    val assets = LocalContext.current.assets
-    val icons = remember(assets) { DshBundledFontLoader.loadBundledFontFamily(assets, FontResolver.FAMILY_DSH_ICONS) }
-    val unit = with(androidx.compose.ui.platform.LocalDensity.current) { size.dp.toSp() }
-    Text(code.toChar().toString(), fontFamily = icons, fontSize = unit, lineHeight = unit,
-        color = color, maxLines = 1, modifier = Modifier.clearAndSetSemantics {
-            if (label != null) contentDescription = label
-        })
-}
+fun ChatGlyph(code: Int, label: String? = null, size: Int = 22, color: Color = MaterialTheme.colorScheme.onSurface) =
+    DshGlyph(code, label, size, color)
 
 internal fun greetingAt(hour: Int, strings: L10n): String = when (hour) {
     in 5..10 -> strings.viewGreetingMorning

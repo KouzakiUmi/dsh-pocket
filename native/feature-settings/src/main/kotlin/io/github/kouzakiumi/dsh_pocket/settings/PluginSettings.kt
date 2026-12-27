@@ -1,5 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.design.*
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -252,6 +254,8 @@ internal fun PluginSettingsContent(
         onNavigateBack = onBack,
         backContentDescription = strings.commonBack,
         actions = {
+            if (state.page == PluginScreenPage.List) AskGuideButton(GuideTopic.Plugins,
+                strings.askAiTooltip, enabled = state.busyKeys.isEmpty())
             if (state.page == PluginScreenPage.List && state.capabilities.canManagePlugins) {
                 TextButton(
                     onClick = onRefresh,

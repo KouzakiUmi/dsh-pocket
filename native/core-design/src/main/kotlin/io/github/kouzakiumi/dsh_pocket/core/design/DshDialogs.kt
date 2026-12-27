@@ -147,6 +147,7 @@ fun DshHoldToConfirmDialog(
     destructive: Boolean = true,
     enabled: Boolean = true,
     confirmButtonTag: String = "dsh_hold_confirm_button",
+    guide: Pair<GuideTopic, String>? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val colors = DshThemeTokens.colors
@@ -220,6 +221,7 @@ fun DshHoldToConfirmDialog(
                     color = scheme.onSurfaceVariant,
                 )
 
+                guide?.let { (topic, label) -> AskGuideLink(topic, label, onDismiss) }
                 Spacer(modifier = Modifier.height(DshSpace.xs))
 
                 Row(

@@ -1,5 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.design.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -277,6 +279,7 @@ private fun ApprovalRequestCardBody(
                         if (enabled && confirm) onAllowForChat()
                         confirm = false
                     }, onDismiss = { confirm = false },
+                    guide = GuideTopic.AllowForChat to strings.riskAskAi,
                 )
             } else Box(
                 modifier = Modifier.fillMaxWidth(),
