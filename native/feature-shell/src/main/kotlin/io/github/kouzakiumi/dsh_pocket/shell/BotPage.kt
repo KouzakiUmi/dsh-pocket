@@ -437,26 +437,30 @@ private fun BotThread(
             Text(title, style = MaterialTheme.typography.titleLarge)
             Text(if (address.room) item.orderedMembers(state).mapNotNull { it.textValue("name") }.joinToString(" · ")
                 else item.textValue("role").orEmpty())
-        } else ChatTimeline(timeline, remember(s) { buildChatTimelineLabels(s) }, Modifier.fillMaxWidth().weight(1f),
-            replyActions = { reply ->
-                val row = reply.seq?.let { history.getOrNull(it) }
-                if (address.room && row != null) {
-                    val sender = row.textValue("botId")?.let { state.addressFor(it, false) }
-                    if (sender != null) IconButton({ if (current()) open(sender) }) {
-                        state.botRow(sender.id)?.let { BotFace(client, it, 28) }
+        } else CompositionLocalProvider(LocalVisualReplyImmediate provides !address.room) {
+            ChatTimeline(timeline, remember(s) { buildChatTimelineLabels(s) }, Modifier.fillMaxWidth().weight(1f),
+                replyActions = { reply ->
+                    val row = reply.seq?.let { history.getOrNull(it) }
+                    if (address.room && row != null) {
+                        val sender = row.textValue("botId")?.let { state.addressFor(it, false) }
+                        if (sender != null) IconButton({ if (current()) open(sender) }) {
+                            state.botRow(sender.id)?.let { BotFace(client, it, 28) }
+                        }
+                        if (row.botFile() != null) TextButton({ if (current()) post = row },
+                            Modifier.testTag("room-show-all")) { Text(s.botsShowAll) }
                     }
-                    if (row.botFile() != null) TextButton({ if (current()) post = row },
-                        Modifier.testTag("room-show-all")) { Text(s.botsShowAll) }
-                }
-            },
-            visualOwner = visual, onVisualDraft = { answer ->
-                val text = draft.field.text.toString()
-                if (visual != null && client.current() && answer.startsWith("[dsh-ui reply]") &&
-                    !text.trimStart().startsWith('/') && !text.endsWith(answer)) {
-                    draft.field.setTextAndPlaceCursorAtEnd(if (text.isBlank()) answer else "$text\n\n$answer")
-                }
-            },
-            onQuote = if (canWrite) ({ draft.quote = it }) else null)
+                },
+                visualOwner = visual, onVisualDraft = { answer ->
+                    val owner = visual?.seq?.let { history.getOrNull(it) }
+                    if (owner != null && current() && answer.startsWith("[dsh-ui reply]")) perform { fresh ->
+                        val latest = client.chat(address)
+                        check(current() && feed.canReply(owner, fresh, latest))
+                        feed.send(client, answer)
+                        refresh++
+                    }
+                },
+                onQuote = if (canWrite) ({ draft.quote = it }) else null)
+        }
         if (approvals.isNotEmpty() || hostApprovals.isNotEmpty()) Column(
             Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()),
         ) {
@@ -500,15 +504,9 @@ private fun BotThread(
             val text = draft.field.text.toString()
             val quote = draft.quote
             if (canWrite && text.isNotBlank()) perform {
-                check(text == draft.field.text.toString() && quote == draft.quote)
+                check(current() && text == draft.field.text.toString() && quote == draft.quote)
                 val body = botMessage(quote, text, address.room)
-                val pendingSend = feed.queued(body)
-                try {
-                    client.call("send", buildJsonObject { put("sessionId", address.id); put("text", body) })
-                } catch (error: Exception) {
-                    feed.failed(pendingSend)
-                    throw error
-                }
+                feed.send(client, body)
                 if (text == draft.field.text.toString() && draft.quote == quote) {
                     draft.field.setTextAndPlaceCursorAtEnd("")
                     draft.quote = null

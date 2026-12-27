@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import io.github.kouzakiumi.dsh_pocket.chat.visualReplyChip
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
@@ -145,7 +146,7 @@ internal fun botChatItems(rows: List<JsonObject>, room: Boolean, team: JsonObjec
         when (row.textValue("kind")) {
             "user" -> UserChatItem(index, time ?: 0L, when {
                 text.isEmpty() && (row.intField("images") ?: 0) > 0 -> s.botsImagePlaceholder
-                else -> text
+                else -> visualReplyChip(text, s) ?: text
             }, emptyList(), emptyList())
             "bot" -> AssistantChatItem("bot-" + (row.textValue("id") ?: index),
                 if (room && !label.isNullOrBlank()) "$label\n\n$text" else text, "", index, time,

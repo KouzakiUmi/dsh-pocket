@@ -38,6 +38,28 @@ internal class BotFeed(val address: BotAddress) {
 
     fun failed(entry: JsonObject) { pending.removeAll { it === entry } }
 
+    /** Both the visible row and the server's last user/assistant message must still be this card. */
+    fun canReply(owner: JsonObject, fresh: JsonObject, latest: JsonObject): Boolean {
+        if (address.room || address != fresh.addressFor(address.id, false) || !address.accepts(latest) ||
+            owner.textValue("kind") != "bot" || owner.flag("live") || streaming != null || pending.isNotEmpty() ||
+            latest.flag("running") || address.pending(fresh) != null || address.approvals(fresh).isNotEmpty() ||
+            address.hostApprovals(fresh).isNotEmpty() || fresh.botWork(address.id)?.let { it.textValue("roomId") == null } == true
+        ) return false
+        fun relevant(row: JsonObject) = row.textValue("kind") == "user" ||
+            row.textValue("kind") == "bot" && !row.textValue("text").isNullOrBlank()
+        return messages.lastOrNull(::relevant) == owner && latest.rows("items").lastOrNull(::relevant) == owner
+    }
+
+    suspend fun send(client: BotClient, text: String) {
+        val entry = queued(text)
+        try {
+            client.call("send", buildJsonObject { put("sessionId", address.id); put("text", text) })
+        } catch (error: Exception) {
+            failed(entry)
+            throw error
+        }
+    }
+
     fun displayRows(ownTurn: Boolean): List<JsonObject> {
         val text = streaming.takeIf { ownTurn }
         if (pending.isEmpty() && text == null) return messages
