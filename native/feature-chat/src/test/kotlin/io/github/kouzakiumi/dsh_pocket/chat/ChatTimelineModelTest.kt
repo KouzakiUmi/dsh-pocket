@@ -50,6 +50,21 @@ class ChatTimelineModelTest {
         assertTrue(replySlices("giant", "b".repeat(512_001)).isEmpty())
     }
 
+    @Test fun lateMarkdownKeepsWholeLiteralPagesWithoutSplittingTheRichTail() {
+        val body = "plain\n".repeat(120)
+        val code = "~~~kotlin\n" + "run()\n".repeat(105) + "~~~"
+        val reply = body + code
+        val before = replySlices("a", body)
+        val after = replySlices("a", reply)
+        assertEquals(2, after.size)
+        assertEquals(before.first(), after.first())
+        assertEquals(before.last().start, after.last().start)
+        assertTrue(after.last().markdown)
+        assertEquals(reply, after.joinToString("") { reply.substring(it.start, it.end ?: reply.length) })
+        val line = "a".repeat(ChatMarkdownParser.MAX_CHUNK_CHARS)
+        assertTrue(replySlices("a", line + "# not a heading").isEmpty())
+    }
+
     @Test fun onlyChildToolsCanProposeAnIdAndTheRecordedIdWinsOverPrintedOutput() {
         fun child(name: String, meta: Any? = null, args: String = "{}", result: String = "started subagent alt-1") =
             ToolChatItem("id", name, args, ToolStatus.SUCCEEDED, resultParts = listOf(TextPart(result)), meta = meta).childId()
