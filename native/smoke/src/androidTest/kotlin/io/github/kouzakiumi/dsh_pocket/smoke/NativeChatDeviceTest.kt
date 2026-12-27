@@ -61,6 +61,35 @@ class NativeChatDeviceTest {
 
     private val prompts = LinkedBlockingQueue<JSONObject>()
     private val withSchedule = AtomicBoolean()
+    private val hiveEnabled = AtomicBoolean()
+    private val hiveWatches = java.util.concurrent.ConcurrentHashMap<String, Pair<WebSocket, String>>()
+    private val selectedSessions = LinkedBlockingQueue<String>()
+
+    private fun hiveFrames(request: JSONObject): JSONObject {
+        check(request.getString("op") == "frames")
+        val (socket, stream) = hiveWatches.getValue(request.getString("node"))
+        val frames = request.getJSONArray("frames")
+        val replies = JSONArray()
+        for (i in 0 until frames.length()) {
+            val frame = frames.getJSONArray(i)
+            if (frame.optString(0) != "open") continue
+            val entries = when (frame.getString(2)) {
+                "phone/hive" -> JSONArray("""[[1,{"room":"r","here":{"id":"device","name":"This phone",
+                    "agents":[{"id":"dsh","label":"DSH"}],
+                    "sessions":[{"key":"dsh/member","agent":"dsh","room":"r","seat":"s","label":"Reviewer"}]}}]]""")
+                "phone/t/r" -> JSONArray("""[
+                    [1,{"id":"start","at":[1],"by":"you","say":"Check","open":{"title":"Room"}}],
+                    [2,{"id":"s","at":[2],"seat":{"id":"s","agent":"dsh","node":"device","name":"Reviewer","mode":"default"}}]
+                ]""")
+                else -> JSONArray()
+            }
+            replies.put(JSONArray().put("data").put(frame.get(1)).put(entries))
+        }
+        if (replies.length() != 0) socket.send(JSONObject().put("type", "item").put("streamId", stream)
+            .put("value", JSONObject().put("frames", replies)).toString())
+        return JSONObject().put("ok", true).put("result", JSONObject())
+    }
+
     private val follows = AtomicInteger()
     private val events = AtomicInteger()
     private val eventStreams = LinkedBlockingQueue<Pair<WebSocket, String>>()
@@ -169,6 +198,12 @@ class NativeChatDeviceTest {
                         eventStreams.add(webSocket to frame.getString("streamId"))
                         JSONObject().put("type", "ready").put("clientId", "device-test-$connection")
                     }
+                    "agentBackends/watch" -> {
+                        if (!hiveEnabled.get()) return
+                        val node = frame.getJSONObject("payload").getJSONObject("args").getJSONObject("request").getString("node")
+                        hiveWatches[node] = webSocket to frame.getString("streamId")
+                        JSONObject().put("node", "phone")
+                    }
                     "session/control" -> {
                         controlStreams.add(frame.getString("streamId"))
                         return
@@ -188,6 +223,7 @@ class NativeChatDeviceTest {
                         follows.incrementAndGet()
                         val address = frame.getJSONObject("payload").getJSONObject("args")
                             .getJSONObject("request").getJSONObject("address")
+                        if (hiveEnabled.get()) selectedSessions.add(address.getString("sessionId"))
                         restore?.addresses?.add(address)
                         followStreams.add(webSocket to frame.getString("streamId"))
                         JSONObject().put("type", "snapshot").put("cursor", 0).put("records", JSONArray())
@@ -256,7 +292,13 @@ class NativeChatDeviceTest {
                             .put(JSONObject().put("id", "one").put("sessionId", "main").put("prompt", "run fixture")
                                 .put("title", "Same session").put("scheduledAt", "2030-01-01T12:00:00Z"))
                             else JSONArray()
+                        "/api/agentBackends/call" -> {
+                            val agentRequest = rpc.getJSONObject("payload").getJSONObject("args").getJSONObject("request")
+                            if (!hiveEnabled.get() || agentRequest.optString("op") != "frames") return MockResponse().setResponseCode(404)
+                            hiveFrames(agentRequest)
+                        }
                         "/api/session/list" -> JSONObject().put("items", JSONArray()
+                            .apply { if (hiveEnabled.get()) put(JSONObject().put("sessionId", "member")) }
                             .put(JSONObject().put("sessionId", "main"))
                             .put(JSONObject().put("sessionId", "child").put("origin", "subagent"))
                             .apply { if (createdDraft.get()) put(JSONObject().put("sessionId", "shared").put("blank", true)) }
@@ -791,6 +833,33 @@ class NativeChatDeviceTest {
             node("session-detail").assertExists()
         }
         node("chat-more").performClick()
+    }
+
+    @Test fun dshSeatOpensOnlyItsMainConversationAndPopsBackToTheRoom() {
+        hiveEnabled.set(true)
+        withMainChat(3) {
+            assertEquals("main", take(selectedSessions))
+            node("chat-nav-drawer").performSemanticsAction(SemanticsActions.OnClick)
+            node("home-host").performClick()
+            node("switcher-hive").performClick()
+            node("hive-room-list").performScrollTo().assertIsDisplayed()
+            node("hive-room-item:r").assertIsDisplayed().performClick()
+            node("hive-room-timeline").assertExists()
+            node("hive-live-toggle").performClick()
+            node("hive-manage:s").performScrollTo().performClick()
+            node("hive-member-sheet").performScrollToNode(hasTestTag("hive-member-chat"))
+            node("hive-member-chat").performClick()
+            node("chat-nav-back").assertExists()
+            assertEquals("member", take(selectedSessions))
+            node("chat-nav-back").performClick()
+            node("hive-room-timeline").assertExists()
+            node("hive-room-back").performClick()
+            node("hive-home").assertExists()
+            UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
+            node("composer-field").assertExists()
+            assertEquals("member", take(selectedSessions))
+            assertTrue(prompts.isEmpty())
+        }
     }
 
     @Test fun hostPillShowsHiveAgentChoiceAndManagementBeforeRemoteDirectory() = withMainChat(2) {

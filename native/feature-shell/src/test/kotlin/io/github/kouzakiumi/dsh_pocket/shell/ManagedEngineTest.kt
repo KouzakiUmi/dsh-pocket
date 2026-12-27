@@ -218,6 +218,16 @@ class ManagedEngineTest {
         assertEquals(shipped, offline.cached())
     }
 
+    @Test fun aSingleRefreshRateNeverVotesForAWindowModeAndMaxKeepsItsResolution() {
+        val base = ShellDisplayMode(1, 1080, 2280, 60f)
+        val otherResolution = ShellDisplayMode(2, 1440, 3200, 144f)
+        val high = base.copy(id = 3, hz = 120f)
+        val fixed = listOf(base, base.copy(id = 4), otherResolution, high.copy(hz = Float.NaN))
+        assertEquals(0, bestDisplayMode(base, fixed))
+        assertEquals(3, bestDisplayMode(base, fixed + high))
+        assertEquals(3, bestDisplayMode(high, fixed + high))
+    }
+
     @Test fun pushAndPopUseOneFullWidthAndAQuarterWidthRecessionUnlessMotionIsOff() {
         val standard = ShellPageMotion(enabled = true, fluid = false)
         assertEquals(300, standard.duration)

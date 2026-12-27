@@ -29,6 +29,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -1391,6 +1392,7 @@ private fun ChatListContent(
         val unread = rememberDrawerUnread(model, shell, chat,
             covered = editing != null || managing || chooseWorkspace || features || expanded || shortcuts ||
                 call || details != null || selectedTurn != null)
+        val catalogueOpen = features && details == null && !managing
         ChatHomeShell(
             unreadIds = unread,
             drawerActions = rememberDrawerActions(model, view, workspaceActions, strings,
@@ -1441,28 +1443,10 @@ private fun ChatListContent(
             onWorkspaceSelected = { id ->
                 if (workspaceActions != null) model.filterWorkspace(workspaceActions, id)
             },
-            modifier = Modifier.safeDrawingPadding(),
+            modifier = Modifier.safeDrawingPadding().then(
+                if (catalogueOpen) Modifier.clearAndSetSemantics { } else Modifier,
+            ),
         ) { drawer ->
-            if (features && details == null && !managing) androidx.compose.ui.window.Dialog(
-                onDismissRequest = { features = false },
-                properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
-            ) {
-                AllFeaturesPage(strings, chat != null, model.sessions.firstOrNull { it.sessionId == chat?.id }?.title,
-                    simple, back = { features = false }, host = model, botUnread = botAlerts?.inbox?.total ?: 0,
-                    connectionMenu = if (!model.managedLocal && !model.remoteHost) ::showMore else null,
-                    scroll = catalogVisit.scroll) { id ->
-                    if (model.drawer !== shell || model.selection !== chat || !features) return@AllFeaturesPage
-                    if (id == "settings-search") {
-                        // Flutter pushed the settings hub, then search above it.
-                        onSettings()
-                        onSettingsSearch()
-                    } else {
-                        openFeature(id)
-                        // Only the two explicit _backToChat actions pop the catalogue.
-                        if (id != "reference" && id != "voice-input") features = true
-                    }
-                }
-            }
             if (expanded) ChatSidePanel(chat, strings, onClose = { expanded = false }) {
                 DropdownMenuItem(text = { Text(strings.hubSettingsAllFeatures) },
                     onClick = ::showFeatures, modifier = Modifier.testTag("open-features"))
@@ -1661,6 +1645,33 @@ private fun ChatListContent(
                     }
                     if (chat != null && !pending && !call && details == null && !features && !expanded && !shortcuts) {
                         io.github.kouzakiumi.dsh_pocket.settings.PluginOverlayLayer()
+                    }
+                }
+            }
+        }
+        // Keep the catalogue in this window. A dialog window stays above pushed
+        // destinations during the transition and obscures their first frames.
+        androidx.activity.compose.BackHandler(enabled = catalogueOpen) { features = false }
+        val catalogueMotion = ShellPageMotion(!reducedMotion, LocalChatPreferences.current.motion.fluid)
+        androidx.compose.animation.AnimatedVisibility(
+            visible = catalogueOpen,
+            enter = catalogueMotion.enter(pop = false),
+            exit = catalogueMotion.exit(pop = true),
+        ) {
+            Surface(Modifier.fillMaxSize()) {
+                AllFeaturesPage(strings, chat != null, model.sessions.firstOrNull { it.sessionId == chat?.id }?.title,
+                    simple, back = { features = false }, host = model, botUnread = botAlerts?.inbox?.total ?: 0,
+                    connectionMenu = if (!model.managedLocal && !model.remoteHost) ::showMore else null,
+                    scroll = catalogVisit.scroll) { id ->
+                    if (model.drawer !== shell || model.selection !== chat || !features) return@AllFeaturesPage
+                    if (id == "settings-search") {
+                        // Flutter pushed the settings hub, then search above it.
+                        onSettings()
+                        onSettingsSearch()
+                    } else {
+                        openFeature(id)
+                        // Only the two explicit _backToChat actions pop the catalogue.
+                        if (id != "reference" && id != "voice-input") features = true
                     }
                 }
             }
