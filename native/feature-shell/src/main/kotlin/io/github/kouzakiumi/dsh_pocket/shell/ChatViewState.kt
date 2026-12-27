@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.kouzakiumi.dsh_pocket.chat.ChatFolderLayout
 import io.github.kouzakiumi.dsh_pocket.chat.ChatFolderStore
+import io.github.kouzakiumi.dsh_pocket.chat.ChatHomeSeen
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.ChatViewPrefs
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
@@ -115,12 +116,21 @@ internal class ChatViewPersistence private constructor(
     replies: ReplyIndex = ReplyIndex(),
     layout: ChatFolderLayout = ChatFolderLayout(),
     times: Map<String, Instant> = emptyMap(),
+    seenJson: String? = null,
     writeDrawer: (String, String) -> Boolean = { _, _ -> true },
     writeReplies: (ReplyIndex) -> Boolean = { true },
 ) {
+    val seen = ChatHomeSeen(seenJson) { value -> save { writeDrawer("seen", value) } }
+    private var writeTimes: Job? = null
     val folders = ChatFolderStore(layout, times,
         writeLayout = { value -> save { writeDrawer("view", value.encode()) } },
-        writeCreated = { value -> save { writeDrawer("created", JSONObject(value.mapValues { it.value.toEpochMilli() }).toString()) } },
+        writeCreated = { value ->
+            writeTimes?.cancel()
+            writeTimes = scope.launch {
+                delay(400)
+                save { writeDrawer("created", JSONObject(value.mapValues { it.value.toEpochMilli() }).toString()) }
+            }
+        },
     )
     var pendingFolder: String? = null
     val versions = ReplyVersions(replies) { index -> save { writeReplies(index) } }
@@ -182,7 +192,7 @@ internal class ChatViewPersistence private constructor(
                     }
                     ChatViewPersistence(target, scope, target.loadWorkspace(), target.loadSelection(),
                         "$kind:$profile", target.loadDrafts(), replies,
-                        ChatFolderLayout.decode(readDrawer("view")), times, writeDrawer = { key, value ->
+                        ChatFolderLayout.decode(readDrawer("view")), times, readDrawer("seen"), writeDrawer = { key, value ->
                             runCatching { store.putString("drawer.$key.$kind.$profile", value) }.getOrDefault(false)
                         }) { index ->
                         try {

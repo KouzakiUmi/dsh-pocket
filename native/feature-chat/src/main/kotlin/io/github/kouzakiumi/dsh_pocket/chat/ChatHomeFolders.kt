@@ -119,6 +119,8 @@ class ChatFolderStore(
 interface ChatDrawerActions {
     val strings: L10n
     val folders: ChatFolderStore
+    val seen: ChatHomeSeen? get() = null
+    val attention: Map<String, String> get() = emptyMap()
     val onArchived: (() -> Unit)? get() = null
     fun current(): Boolean
     fun group(id: String): String

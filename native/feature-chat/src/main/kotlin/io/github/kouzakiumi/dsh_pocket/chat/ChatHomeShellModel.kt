@@ -8,6 +8,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
+import org.json.JSONObject
 
 /*
  * Pure list rules of the home drawer, ported from the Flutter drawer
@@ -23,11 +24,23 @@ enum class ChatHomeFilter { All, Running, Pending, Unread }
  * The first directory snapshot counts as read, including chats in other workspaces.
  * Only remember timestamps and IDs, never titles, messages or a previous host's state.
  */
-internal class ChatHomeSeen {
+class ChatHomeSeen(raw: String? = null, private val save: ((String) -> Unit)? = null) {
     private var baseline: Instant? = null
     private val seen = mutableMapOf<String, Instant>()
+    private var previous: String? = null
+
+    init {
+        val json = raw?.let { runCatching { JSONObject(it) }.getOrNull() }
+        baseline = (json?.opt("baseline") as? Number)?.toLong()?.let(Instant::ofEpochMilli)
+        val entries = json?.optJSONObject("seen")
+        if (entries != null) for (id in entries.keys()) {
+            val value = (entries.opt(id) as? Number)?.toLong() ?: continue
+            seen[id] = Instant.ofEpochMilli(value)
+        }
+    }
 
     fun update(sessions: List<SessionSummary>, currentId: String?): Set<String> {
+        var dirty = baseline == null
         val initial = baseline ?: sessions.maxOfOrNull { it.updatedAt }?.also { baseline = it }
             ?: return emptySet()
         val listed = mutableSetOf<String>()
@@ -35,13 +48,20 @@ internal class ChatHomeSeen {
         for (session in sessions) {
             val id = session.sessionId
             if (session.isSubagent || !listed.add(id)) continue
-            if (id == currentId) {
-                seen[id] = maxOf(session.updatedAt, seen[id] ?: Instant.MIN)
-            } else if (!session.running && session.updatedAt > (seen[id] ?: initial)) {
+            if ((id == currentId || id == previous) && session.updatedAt > (seen[id] ?: Instant.MIN)) {
+                seen[id] = session.updatedAt
+                dirty = true
+            }
+            if (id != currentId && !session.running && session.updatedAt > (seen[id] ?: initial)) {
                 unread.add(id)
             }
         }
-        seen.keys.retainAll(listed)
+        previous = currentId
+        if (listed.isNotEmpty() && seen.keys.retainAll(listed)) dirty = true
+        if (dirty && save != null) {
+            save.invoke(JSONObject().put("baseline", initial.toEpochMilli())
+                .put("seen", JSONObject(seen.mapValues { it.value.toEpochMilli() })).toString())
+        }
         return unread
     }
 }

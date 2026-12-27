@@ -20,6 +20,30 @@ import org.junit.Test
 import java.util.concurrent.TimeUnit
 
 class NativeChatSessionTest {
+    @Test fun drawerAttentionBelongsToOneLoginAndFoldsSettledChildrenIntoTheirParent() {
+        fun ask(id: String, plan: Boolean = false) = UserQuestionRequestedEvent(UserQuestionRequest(
+            id, "child", listOf(UserQuestion("q", "hidden",
+                intent = if (plan) JSONObject().put("kind", "plan-review") else null))))
+        val rows = listOf(io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary(
+            "child", java.time.Instant.EPOCH, running = true, blank = false, agentAvailable = true,
+            origin = "subagent", parentSessionId = "main"))
+        val asking = HostWork().accept(ask("a"), 100)
+        assertEquals(1L, asking.nextAttentionDelay(899))
+        assertTrue(asking.attention(rows, 899).isEmpty())
+        assertEquals(mapOf("main" to DrawerAttention.Question), asking.attention(rows, 900))
+        val combined = asking.accept(ask("p", true), 120)
+            .accept(ApprovalRequestedEvent(ApprovalRequest("r", "main", "read")), 250)
+        assertEquals(DrawerAttention.Plan, combined.attention(rows, 1000)["main"])
+        assertEquals(DrawerAttention.Approval, combined.attention(rows, 1050)["main"])
+        assertEquals(DrawerAttention.Plan, combined.attention(rows, 1050, "main", emptySet())["main"])
+        val canceled = combined.accept(HostRequestCancelledEvent("r")).accept(HostRequestCancelledEvent("p"))
+        assertEquals(DrawerAttention.Question, canceled.attention(rows, 2000)["main"])
+        assertTrue(canceled.accept(UnknownHostEvent("api-session/removed",
+            JSONObject().put("args", JSONArray().put("child")))).attention(rows, 2000).isEmpty())
+        assertTrue(combined.accept(HostReadyEvent("next", "/")).attention(rows, 2000).isEmpty())
+        assertTrue(combined.accept(null).accept(ask("a"), 10).attention(rows, 2000).isEmpty())
+    }
+
     @Test fun workFollowsOtherSessionsWithoutLettingALateSnapshotOrOldLoginReviveThem() {
         fun row(id: String) = io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary(
             id, java.time.Instant.EPOCH, running = true, blank = false, agentAvailable = true)
