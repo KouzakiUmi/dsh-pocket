@@ -8,6 +8,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -19,6 +21,7 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
@@ -63,11 +66,12 @@ class ChatTimelineTest {
             images = listOf(ImageAttachment("first", "image/png"), ImageAttachment("second", "image/png")),
             files = listOf(FileAttachment(name = "notes.txt"))))
         var saved: ChatPicture? = null
+        var shared: ChatPicture? = null
         val actions = object : VisualImageActions {
             override fun deliver(save: Boolean, capture: suspend () -> androidx.compose.ui.graphics.ImageBitmap) =
                 error("Must save original bytes")
             override fun original(save: Boolean, picture: ChatPicture) {
-                if (save) saved = picture
+                if (save) saved = picture else shared = picture
             }
         }
         rule.setContent {
@@ -77,6 +81,16 @@ class ChatTimelineTest {
                 }
             }
         }
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithTag("attachment-thumb-1").fetchSemanticsNodes().any {
+                it.config.contains(SemanticsActions.OnLongClick)
+            }
+        }
+        rule.onNodeWithTag("attachment-thumb-1").performScrollTo().performTouchInput { longClick() }
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("attachment-action-share").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("attachment-gallery").assertDoesNotExist()
+        rule.onNodeWithTag("attachment-action-share").performClick()
+        rule.runOnIdle { assertTrue(shared?.original === source) }
         rule.onNodeWithTag("attachment-thumb-1").performScrollTo().performClick()
         rule.onNodeWithText("2 / 2").assertIsDisplayed()
         rule.waitUntil(5_000) { rule.onAllNodesWithTag("attachment-picture-1").fetchSemanticsNodes().isNotEmpty() }
@@ -86,6 +100,29 @@ class ChatTimelineTest {
             host.value = { source }
         }
         rule.onNodeWithTag("attachment-gallery").assertDoesNotExist()
+    }
+
+    @Test fun draggingAnEnlargedPicturePansUntilDoubleTapResetsPageSwiping() {
+        val bytes = java.io.ByteArrayOutputStream().also {
+            android.graphics.Bitmap.createBitmap(12, 12, android.graphics.Bitmap.Config.ARGB_8888)
+                .compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+        }.toByteArray()
+        val images = listOf(ChatPictureSource("a.png") { bytes }, ChatPictureSource("b.png") { bytes })
+        var dismissed = false
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatPictureGallery(images, 1, L10n.forTag("en")) { dismissed = true }
+            }
+        }
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("attachment-picture-1").fetchSemanticsNodes().isNotEmpty() }
+        val surface = rule.onNodeWithTag("attachment-gallery")
+        surface.performTouchInput { doubleClick() }
+        surface.performTouchInput { swipeRight() }
+        rule.onNodeWithText("2 / 2").assertIsDisplayed()
+        surface.performTouchInput { doubleClick() }
+        surface.performTouchInput { swipeRight() }
+        rule.onNodeWithText("1 / 2").assertIsDisplayed()
+        rule.runOnIdle { assertFalse(dismissed) }
     }
 
     @Test fun aSavedQuestionAnswerShowsMaskedContentWithoutOpeningRawDetails() {

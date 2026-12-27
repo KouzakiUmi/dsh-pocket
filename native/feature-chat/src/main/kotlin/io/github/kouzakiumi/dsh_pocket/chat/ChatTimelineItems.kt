@@ -4,7 +4,9 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -38,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -175,7 +178,7 @@ private fun UserMessage(
             horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            ImageAttachments(item.images, labels.image, loadImage, onImageAttachment)
+            ImageAttachments(item.images, labels, loadImage, onImageAttachment, alignEnd = true)
             item.files.forEach { file ->
                 FileAttachmentTile(file, labels.file, onFileAttachment?.let { callback -> { callback(file) } })
             }
@@ -291,7 +294,7 @@ private fun AssistantMessage(
                 }
             }
         }
-        ImageAttachments(item.images, labels.image, loadImage, onImageAttachment)
+        ImageAttachments(item.images, labels, loadImage, onImageAttachment)
         if (item.interrupted) labels.visualStrings?.let { strings ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(DshIcons.Warning, null, Modifier.size(16.dp), tint = DshThemeTokens.colors.warning)
@@ -471,7 +474,7 @@ private fun ToolMessage(
                 }
                 ImageAttachments(
                     item.resultParts.mapNotNull { (it as? ImagePart)?.attachment },
-                    labels.image, loadImage, onImageAttachment,
+                    labels, loadImage, onImageAttachment,
                 )
                 item.resultParts.filterIsInstance<FilePart>().forEach { part ->
                     FileAttachmentTile(
@@ -639,29 +642,42 @@ internal fun FileChangeCard(
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun ImageAttachments(
     images: List<ImageAttachment>,
-    label: String,
+    labels: ChatTimelineLabels,
     loadImage: (suspend (ImageAttachment) -> ByteArray)?,
     onClick: ((ImageAttachment) -> Unit)?,
+    alignEnd: Boolean = false,
 ) {
     if (images.isEmpty()) return
     val gallery = LocalChatPictures.current
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(images.size) { index ->
-            val image = images[index]
-            val open: (() -> Unit)? = when {
-                onClick != null -> ({ onClick(image) })
-                loadImage != null && gallery != null -> ({
-                    gallery(ChatPictureSelection(images.map { part ->
-                        ChatPictureSource(part.name ?: label) { loadImage(part) }
-                    }, index))
-                })
-                else -> null
-            }
-            ImageAttachmentTile(index, image, label, loadImage, open)
+    val canHold = labels.visualStrings != null && LocalVisualImageActions.current != null
+    fun show(index: Int, menu: Boolean) {
+        if (loadImage == null || gallery == null) return
+        gallery(ChatPictureSelection(images.map { part ->
+            ChatPictureSource(part.name ?: labels.image) { loadImage(part) }
+        }, index, menu))
+    }
+    @Composable fun Thumb(index: Int) {
+        val image = images[index]
+        val open: (() -> Unit)? = when {
+            onClick != null -> ({ onClick(image) })
+            loadImage != null && gallery != null -> ({ show(index, false) })
+            else -> null
         }
+        val hold: (() -> Unit)? = if (canHold && gallery != null && loadImage != null) ({ show(index, true) }) else null
+        ImageAttachmentTile(index, image, labels.image, loadImage, images.size == 1, open, hold)
+    }
+    // Normal messages follow the original 4 dp wrap. Keep oversized imported tool runs lazy.
+    if (images.size <= MaxChatImages) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp, if (alignEnd) Alignment.End else Alignment.Start),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            images.indices.forEach { Thumb(it) }
+        }
+    } else LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        items(images.size) { Thumb(it) }
     }
 }
 
@@ -671,17 +687,25 @@ private fun ImageAttachmentTile(
     image: ImageAttachment,
     label: String,
     loadImage: (suspend (ImageAttachment) -> ByteArray)?,
+    single: Boolean,
     onClick: (() -> Unit)?,
+    onHold: (() -> Unit)?,
 ): Unit = key(loadImage, image.attachmentId) {
-    val thumbnail = attachmentBitmap(image, loadImage, 320)
+    val side = if (single) 208.dp else 88.dp
+    val thumbnail = attachmentBitmap(image, loadImage, with(LocalDensity.current) { side.roundToPx().coerceIn(1, 1024) })
+    val width = image.width?.takeIf { it > 0 } ?: thumbnail?.width ?: 1
+    val height = image.height?.takeIf { it > 0 } ?: thumbnail?.height ?: 1
+    val aspect = if (single) width.toFloat() / height else 1f
     val modifier = Modifier
-        .size(96.dp)
+        .size(width = (side * minOf(aspect, 1f)).coerceAtLeast(1.dp),
+            height = (side / maxOf(aspect, 1f)).coerceAtLeast(1.dp))
         .clip(RoundedCornerShape(12.dp))
         .background(MaterialTheme.colorScheme.surfaceVariant)
         .testTag("attachment-thumb-$index")
-        .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+        .then(if (onClick != null) Modifier.combinedClickable(onClick = onClick,
+            onLongClick = onHold.takeIf { thumbnail != null }) else Modifier)
     if (thumbnail != null) {
-        Image(thumbnail.asImageBitmap(), label, modifier, contentScale = ContentScale.Crop)
+        Image(thumbnail.asImageBitmap(), label, modifier, contentScale = if (single) ContentScale.Fit else ContentScale.Crop)
     } else {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
             Text(text = label, style = MaterialTheme.typography.labelMedium)

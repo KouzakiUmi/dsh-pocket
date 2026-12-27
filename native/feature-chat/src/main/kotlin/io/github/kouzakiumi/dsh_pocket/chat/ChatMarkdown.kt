@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -196,16 +197,16 @@ fun ChatMarkdown(
             blocks = parsed.blocks,
             modifier = modifier.fillMaxWidth(),
             onLink = { currentOnLink(it) },
-            onImage = { selected ->
+            onImage = { selected, menu ->
                 val images = markdownPictures(parsed.blocks)
                 val index = images.indexOfFirst { it === selected }
                 if (index >= 0) {
-                    currentOnImage(selected.url)
+                    if (!menu) currentOnImage(selected.url)
                     open(ChatPictureSelection(images.map { picture ->
                         ChatPictureSource(picture.alt.ifBlank { labels.imageFallback }) {
                             checkNotNull(decodeDataImageBytes(picture.url))
                         }
-                    }, index))
+                    }, index, menu))
                 }
             },
             labels = labels,
@@ -246,7 +247,7 @@ private fun MarkdownBlockList(
     blocks: List<MarkdownBlock>,
     modifier: Modifier = Modifier,
     onLink: (String) -> Unit,
-    onImage: (MarkdownBlock.Image) -> Unit,
+    onImage: (MarkdownBlock.Image, Boolean) -> Unit,
     labels: ChatMarkdownLabels,
     secondary: Boolean,
     useReadingFont: Boolean,
@@ -418,7 +419,9 @@ private fun MarkdownBlockList(
                         safe = block.safe,
                         fallbackLabel = labels.imageFallback,
                         onLink = onLink,
-                        onImage = { onImage(block) },
+                        onImage = { onImage(block, false) },
+                        onHold = if (labels.strings != null && LocalVisualImageActions.current != null)
+                            ({ onImage(block, true) }) else null,
                     )
                 }
 
@@ -713,7 +716,7 @@ private fun highlightCodeSimple(code: String, syntax: ThemeSyntaxColors?): Annot
 private fun MarkdownAlertBlock(
     alert: MarkdownBlock.Alert,
     onLink: (String) -> Unit,
-    onImage: (MarkdownBlock.Image) -> Unit,
+    onImage: (MarkdownBlock.Image, Boolean) -> Unit,
     labels: ChatMarkdownLabels,
     useReadingFont: Boolean,
     tableScrollStateFor: (Int) -> ScrollState,
@@ -890,6 +893,7 @@ private fun MarkdownImageBlock(
     fallbackLabel: String,
     onLink: (String) -> Unit,
     onImage: () -> Unit,
+    onHold: (() -> Unit)?,
 ) {
     val style = DshThemeTokens.style
     val colors = DshThemeTokens.colors
@@ -933,7 +937,7 @@ private fun MarkdownImageBlock(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp, max = 360.dp)
                     .clip(DshShapeTokens.radiusMd)
                     .testTag("markdown_image")
-                    .clickable(onClick = onImage),
+                    .combinedClickable(onClick = onImage, onLongClick = onHold),
             )
         }
     }

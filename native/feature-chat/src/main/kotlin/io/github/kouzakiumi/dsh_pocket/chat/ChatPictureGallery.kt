@@ -52,7 +52,7 @@ private suspend fun loadPicture(source: ChatPictureSource): ChatPicture = withCo
     ChatPicture(bitmap, type?.let { pictureFileName(source.name, it) }, bytes.takeIf { type != null })
 }
 
-internal class ChatPictureSelection(val pictures: List<ChatPictureSource>, val initial: Int)
+internal class ChatPictureSelection(val pictures: List<ChatPictureSource>, val initial: Int, val menu: Boolean = false)
 
 internal val LocalChatPictures = compositionLocalOf<((ChatPictureSelection) -> Unit)?> { null }
 
@@ -62,10 +62,52 @@ internal fun rememberPictureOpener(owner: Any, loader: Any?, strings: L10n?): (C
     val open = remember(owner, loader) { mutableStateOf<ChatPictureSelection?>(null) }
     open.value?.let { selected ->
         key(selected) {
-            ChatPictureGallery(selected.pictures, selected.initial, strings, onDismiss = { open.value = null })
+            if (selected.menu) {
+                val actions = LocalVisualImageActions.current
+                if (strings != null && actions != null) {
+                    PictureMenu(selected.pictures[selected.initial], null, strings, actions) { open.value = null }
+                }
+            } else ChatPictureGallery(selected.pictures, selected.initial, strings, onDismiss = { open.value = null })
         }
     }
     return remember(open) { { choice: ChatPictureSelection -> open.value = choice } }
+}
+
+/** Holding a sent thumbnail uses the gallery's original-byte actions without opening the pager. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PictureMenu(
+    source: ChatPictureSource, loaded: ChatPicture?, strings: L10n, actions: VisualImageActions, close: () -> Unit,
+) {
+    var attempt by remember { mutableIntStateOf(0) }
+    val result by produceState<Result<ChatPicture>?>(loaded?.let { Result.success(it) }, source, attempt) {
+        if (loaded == null) {
+            value = null
+            value = try {
+                Result.success(loadPicture(source))
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (failure: Exception) {
+                Result.failure(failure)
+            }
+        }
+    }
+    DshBottomSheet(onDismissRequest = close, title = source.name, closeContentDescription = strings.commonClose) {
+        val picture = result?.getOrNull()
+        when {
+            result == null -> CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
+            picture == null -> DshSettingsRow(strings.commonRetry, subtitle = strings.viewArtifactImageFailed,
+                showChevron = false, onClick = { attempt++ })
+            else -> {
+                Image(picture.bitmap, source.name, Modifier.align(Alignment.CenterHorizontally)
+                    .size(96.dp).testTag("attachment-action-preview"), contentScale = ContentScale.Fit)
+                DshSettingsRow(strings.chatSaveToPhotos, Modifier.testTag("attachment-action-save"),
+                    showChevron = false, onClick = { close(); actions.original(true, picture) })
+                DshSettingsRow(strings.commonShare, Modifier.testTag("attachment-action-share"),
+                    showChevron = false, onClick = { close(); actions.original(false, picture) })
+            }
+        }
+    }
 }
 
 @Composable
@@ -166,10 +208,7 @@ fun ChatPictureGallery(
         }
         val held = menu
         if (held != null && actions != null && strings != null) {
-            DshBottomSheet(onDismissRequest = { menu = null }, title = picture.name, closeContentDescription = strings.commonClose) {
-                DshSettingsRow(strings.chatSaveToPhotos, showChevron = false, onClick = { menu = null; actions.original(true, held) })
-                DshSettingsRow(strings.commonShare, showChevron = false, onClick = { menu = null; actions.original(false, held) })
-            }
+            PictureMenu(picture, held, strings, actions) { menu = null }
         }
     }
 }
