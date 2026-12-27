@@ -358,6 +358,7 @@ internal fun webTargetProblem(step: String, s: L10n): String = when (step) {
 internal fun reloadWebOnResume(local: Boolean, hiddenAt: Long, now: Long): Boolean =
     !local && hiddenAt > 0L && now - hiddenAt > 60_000L
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WebHome(
     host: PluginWebHost?, initial: String?, newChat: Boolean, local: Boolean, relay: Boolean,
