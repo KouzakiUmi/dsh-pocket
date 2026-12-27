@@ -49,6 +49,20 @@ class ChatImageInputTest {
     private fun settle(input: ChatImageInput) = compose.waitUntil(5_000) { !input.busy }
     private fun names(input: ChatImageInput) = compose.runOnUiThread { input.attachments.map { it.name } }
 
+    @Test fun regenerateRestoresOnlyToAnEmptyChildTrayAndPreservesOriginalOrder() {
+        val input = input()
+        val recovered = ReplyImages(listOf(loaded("first"), loaded("second")))
+        ui {
+            assertTrue(!input.restoreReplyImages("parent", recovered))
+            assertTrue(input.restoreReplyImages("session", recovered))
+            assertTrue(!input.restoreReplyImages("session", recovered))
+            assertEquals(recovered.attachments, input.attachments)
+            assertEquals(listOf("first", "second"), input.images.map { it.name })
+            input.close()
+            assertTrue(!input.restoreReplyImages("session", recovered))
+        }
+    }
+
     @Test fun onlyContentUrisAreRead() {
         val input = input()
         ui {

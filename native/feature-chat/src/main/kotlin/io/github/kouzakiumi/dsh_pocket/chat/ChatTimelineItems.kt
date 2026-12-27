@@ -155,7 +155,7 @@ private fun UserMessage(
     val presentation = labels.visualStrings?.let { visualReplyChip(visible, it) } ?: visible
     val body = remember(presentation) { chatBubbleText(presentation) }
     var menu by remember(visible) { mutableStateOf(false) }
-    val edit = onEdit?.let { edit -> { edit(item) } }
+    val edit = onEdit?.takeIf { item.sourceKind == "user" }?.let { edit -> { edit(item) } }
     val tag = "$TIMELINE_ITEM_TAG-$itemKey"
     if (menu) MessageMenu(
         itemKey, visible, labels, onQuote, wholeQuote = body.body,
@@ -194,7 +194,7 @@ private fun UserMessage(
                             var shown by remember(body.body) { mutableStateOf(false) }
                             SelectionContainer {
                                 Text(
-                                    if (shown) body.body else masked,
+                                    chatMentionDisplay(if (shown) body.body else masked),
                                     Modifier.padding(top = if (body.quote == null) 0.dp else 6.dp),
                                     style = style.readingTextStyle(MaterialTheme.typography.bodyLarge),
                                 )
@@ -212,6 +212,7 @@ private fun UserMessage(
             }
         }
         if (timeline.stamp == itemKey && item.time > 0) MessageStamp(item.time)
+        VersionNavigation(LocalChatReplyActions.current?.byPrompt?.get(item.seq), labels.visualStrings, tag)
     }
 }
 
@@ -232,10 +233,14 @@ private fun AssistantMessage(
     loadImage: (suspend (ImageAttachment) -> ByteArray)?,
 ) {
     var menu by remember(item.text, item.streaming) { mutableStateOf(false) }
-    val fork = onFork?.takeIf { item.settledReply && showActions }?.let { fork -> { fork(item) } }
+    val actions = LocalChatReplyActions.current
+    val fork = onFork?.takeIf { item.settledReply && showActions &&
+        (actions == null || item.seq in actions.branchable) }?.let { fork -> { fork(item) } }
+    val regenerate = actions?.takeIf { showActions && it.regenerateSeq != null && it.regenerateSeq == item.seq }
     val hasText = item.text.isNotBlank()
     if (menu && hasText && !item.streaming) {
-        MessageMenu(itemKey, item.text, labels, onQuote, onFork = fork, messageId = item.messageId, onClose = { menu = false })
+        MessageMenu(itemKey, item.text, labels, onQuote, onFork = fork, messageId = item.messageId,
+            regenerate = regenerate, onClose = { menu = false })
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (item.reasoning.isNotBlank()) {
@@ -280,9 +285,10 @@ private fun AssistantMessage(
         if (!item.streaming && timeline.stamp == itemKey) item.time?.takeIf { it > 0 }?.let { time ->
             MessageStamp(time, item.model)
         }
-        if (showActions) ReplyActions(itemKey, item.text, labels, fork, onMenu = { menu = true }) {
+        if (showActions) ReplyActions(itemKey, item.text, labels, fork, onMenu = { menu = true }, regenerate = regenerate) {
             replyActions?.invoke(item)
         }
+        VersionNavigation(item.seq?.let { actions?.byReply?.get(it) }, labels.visualStrings, "$TIMELINE_ITEM_TAG-$itemKey")
     }
 }
 

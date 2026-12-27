@@ -153,6 +153,31 @@ class ChatTimelineTest {
         rule.runOnIdle { assertEquals(listOf("host-user" to "first", "host-answer" to "nsw"), events) }
     }
 
+    @Test fun regenerateIsAvailableOnTheReplyAndItsMenuAndVersionArrowsChooseTheTarget() {
+        val question = UserChatItem(1, 0, "question", emptyList(), emptyList())
+        val reply = AssistantChatItem("a2", "answer", "", seq = 2)
+        var selected = -1
+        var count = 0
+        val pager = ChatVersionPager(0, 2) { selected = it }
+        val actions = ChatReplyActions(setOf(2), 2, false, { count++ }, emptyMap(), mapOf(2 to pager))
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalChatReplyActions provides actions) {
+                    ChatTimeline(listOf(question, reply), buildChatTimelineLabels(L10n.of(L10nLocale.En)))
+                }
+            }
+        }
+        rule.onNodeWithTag("chat_item-u1-version-next").assertDoesNotExist()
+        rule.onNodeWithTag("chat_item-a2-version-next").performClick()
+        rule.onNodeWithTag("chat_item-a2-regenerate").performClick()
+        rule.onNodeWithTag("chat_item-a2-more").performClick()
+        rule.onNodeWithTag("chat_item-a2-menu-regenerate").performScrollTo().performClick()
+        rule.runOnIdle {
+            assertEquals(1, selected)
+            assertEquals(2, count)
+        }
+    }
+
     @Test fun quotedPromptUsesItsOwnBodyAndTappingMessagesSwitchesTheTimestamp() {
         val question = UserChatItem(1, 1_700_000_000_000L, "> prior\n\nask again", emptyList(), emptyList())
         val reply = AssistantChatItem("a2", "answer", "", seq = 2, time = 1_700_000_060_000L, model = "test-model")
