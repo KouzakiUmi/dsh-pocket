@@ -4,6 +4,9 @@ import android.os.PowerManager
 import io.github.kouzakiumi.dsh_pocket.runtime.LaunchStart
 import io.github.kouzakiumi.dsh_pocket.runtime.RuntimeController
 import io.github.kouzakiumi.dsh_pocket.shell.EngineAction
+import io.github.kouzakiumi.dsh_pocket.shell.EngineLaunchHost
+import io.github.kouzakiumi.dsh_pocket.shell.EngineLaunchOptions
+import io.github.kouzakiumi.dsh_pocket.shell.LaunchMethod
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.coroutines.suspendCoroutine
@@ -12,7 +15,7 @@ import io.github.kouzakiumi.dsh_pocket.shell.RootMaintenanceHost
 import io.github.kouzakiumi.dsh_pocket.shell.ManagedEngineRun
 
 /** The preview may inspect the runtime. Only a StandaloneChatHost may sign in to it. */
-internal class PocketEngineSettings(context: android.content.Context) : RootMaintenanceHost {
+internal class PocketEngineSettings(context: android.content.Context) : RootMaintenanceHost, EngineLaunchHost {
     private val applicationContext = context.applicationContext
     override fun currentRun(): ManagedEngineRun? {
         val controller = runtime
@@ -55,6 +58,26 @@ internal class PocketEngineSettings(context: android.content.Context) : RootMain
         }
     }
     override fun automaticSafeMode(enabled: Boolean) = runtime.setAutoSafe(enabled)
+
+    override fun launchOptions() = EngineLaunchOptions.from(runtime.status())
+
+    override fun changeLaunch(expected: EngineLaunchOptions, method: LaunchMethod, enabled: Boolean): EngineLaunchOptions {
+        val controller = runtime
+        controller.awaitInitialProbe()
+        return synchronized(controller) {
+            val live = EngineLaunchOptions.from(controller.statusSnapshot())
+            check(live == expected && live.canChange(method) && live.checked(method) != enabled &&
+                !controller.rootMaintenanceBlocksRuntime())
+            when (method) {
+                LaunchMethod.Root -> controller.setPersonalRoot(enabled)
+                LaunchMethod.Direct -> controller.setDirectEngine(enabled)
+                LaunchMethod.Tawc -> controller.setTawcEngine(enabled)
+            }
+            EngineLaunchOptions.from(controller.statusSnapshot()).also { current ->
+                check(current.checked(method) == enabled)
+            }
+        }
+    }
 
     override fun openMaintenanceFiles(activity: android.app.Activity): Boolean =
         !activity.isFinishing && !activity.isDestroyed && runtime.isRootfsSafeForMaintenance() &&

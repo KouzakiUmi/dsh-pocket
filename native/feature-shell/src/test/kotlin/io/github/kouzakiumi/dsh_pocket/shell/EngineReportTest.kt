@@ -1,9 +1,61 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import java.io.FileNotFoundException
+import java.nio.file.Files
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
 class EngineReportTest {
+    @Test fun localLaunchChoicesPreserveOrdinarySettingsAndOnlyChangeWhileStopped() {
+        val snapshot = mapOf<String, Any?>(
+            "phase" to "installed", "mode" to "normal", "autoSafe" to true,
+            "directEngineAvailable" to true, "directEngineEnabled" to true,
+            "personalRootEnabled" to true, "launchSelectedMode" to "direct",
+            "launchFailureReason" to "fixture-failure", "token" to "fixture-secret",
+            "directEngineFallbackReason" to "fixture-unknown", "currentExecutionMode" to "fixture-mode",
+        )
+        val root = EngineLaunchOptions.from(snapshot)
+        assertFalse(root.toString().contains("fixture"))
+        assertNull(root.actual)
+        assertTrue(root.canChange(LaunchMethod.Root))
+        assertTrue(root.checked(LaunchMethod.Direct))
+        assertFalse(root.canChange(LaunchMethod.Direct))
+        assertFalse(root.returnCompatible)
+        val ordinary = root.copy(root = false)
+        assertTrue(ordinary.returnCompatible)
+        assertTrue(ordinary.canChange(LaunchMethod.Direct))
+        assertFalse(ordinary.canChange(LaunchMethod.Tawc))
+        assertTrue(ordinary.copy(tawcAvailable = true).canChange(LaunchMethod.Tawc))
+        assertTrue(ordinary.copy(directAvailable = false).canChange(LaunchMethod.Direct))
+        assertFalse(ordinary.copy(directAvailable = false, direct = false).canChange(LaunchMethod.Direct))
+        assertFalse(ordinary.copy(selected = "proot").returnCompatible)
+        for (phase in listOf("running", "starting", "installing", "stopping", "unknown")) {
+            val busy = ordinary.copy(engine = ordinary.engine.copy(phase = phase), tawcAvailable = true)
+            assertTrue(LaunchMethod.entries.none(busy::canChange))
+        }
+        assertFalse(root.copy(engine = root.engine.copy(maintenance = true)).canChange(LaunchMethod.Root))
+    }
+
+    @Test fun guardianExportCopiesOnlyTheBundledFileAndAlwaysRetiresItsPrivateStagingFile(): Unit = runBlocking {
+        val cache = Files.createTempDirectory("guardian-export-test-").toFile()
+        val bytes = byteArrayOf(80, 75, 3, 4, 1)
+        try {
+            assertNull(exportGuardian(cache, { throw FileNotFoundException() }) { error("Missing asset") })
+            assertNull(exportGuardian(cache, { byteArrayOf().inputStream() }) { error("Empty asset") })
+            val path = exportGuardian(cache, { bytes.inputStream() }) {
+                assertEquals("dsh-pocket-guardian.zip", it.name)
+                assertArrayEquals(bytes, it.readBytes())
+                "download"
+            }
+            assertEquals("download", path)
+            assertTrue(runCatching {
+                exportGuardian(cache, { bytes.inputStream() }) { error("Storage unavailable") }
+            }.isFailure)
+            assertTrue(checkNotNull(cache.list()).isEmpty())
+        } finally { cache.delete() }
+    }
+
     @Test fun runtimeReportDoesNotCarrySessionCredentialsOrRawErrors() {
         val snapshot = mapOf(
             "phase" to "running", "mode" to "safe", "autoSafe" to true,
