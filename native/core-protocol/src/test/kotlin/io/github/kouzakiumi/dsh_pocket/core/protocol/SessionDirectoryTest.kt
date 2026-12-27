@@ -1,6 +1,9 @@
 package io.github.kouzakiumi.dsh_pocket.core.protocol
 
+import java.io.EOFException
+import java.io.IOException
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -9,6 +12,12 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.SocketPolicy
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -388,6 +397,66 @@ class SessionDirectoryTest {
         assertEquals("DeepSeek Pro", catalog.models[1].name)
         assertEquals("pi-ai", catalog.failures.single().provider)
         assertEquals("missing key", catalog.failures.single().message)
+    }
+
+    @Test(timeout = 15_000)
+    fun firstCatalogAfterIdleSocketEofReconnectsOnceWithinTheSameLogin(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            val calls = AtomicInteger()
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    // Simulate a Host that closes the established socket before responding.
+                    if (calls.incrementAndGet() == 2) {
+                        return MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
+                    }
+                    val id = JSONObject(request.body.clone().readUtf8()).getString("rpcId")
+                    val catalog = """{"groups":[{"id":"local","models":[{"id":"one"}]}]}"""
+                    return MockResponse().setBody(
+                        """{"type":"server-response","rpcId":"$id","result":{"ok":true,"value":$catalog}}""",
+                    )
+                }
+            }
+            val carrier = HttpWsCarrier(server.url("/").toString(), "dsh-auth-test=fixture")
+            try {
+                val directory = SessionDirectory.from(carrier)
+                repeat(2) { assertEquals("one", directory.listModels().models.single().id) }
+                assertEquals(3, server.requestCount)
+                val requests = List(3) { server.takeRequest() }
+                assertEquals(listOf(0, 1, 0), requests.map { it.sequenceNumber })
+                val ids = requests.map {
+                    assertEquals("/api/models/catalog", it.path)
+                    assertEquals("dsh-auth-test=fixture", it.getHeader("Cookie"))
+                    val payload = JSONObject(it.body.readUtf8())
+                    assertEquals(0, payload.getJSONObject("payload").getJSONObject("args").length())
+                    payload.getString("rpcId")
+                }
+                assertEquals(3, ids.distinct().size)
+            } finally {
+                carrier.close()
+            }
+        }
+    }
+
+    @Test
+    fun onlyInterruptedCatalogReadsMayRetryAndNeverMoreThanOnce(): Unit = runBlocking {
+        val interrupted = DshTransportException("models/catalog", IOException("unexpected end of stream on /127.0.0.1:3080"))
+        for (failure in listOf(interrupted, EOFException(), java.net.ProtocolException("unexpected end of stream"))) {
+            val rpc = FakeRpc { _, _ -> throw failure }
+            val directory = SessionDirectory(rpc)
+            assertSame(failure, runCatching { directory.listModels() }.exceptionOrNull())
+            assertEquals(listOf("models/catalog", "models/catalog"), rpc.endpoints)
+            assertSame(failure, runCatching { directory.setModelResult("s", "p", "m") }.exceptionOrNull())
+            assertEquals(listOf("models/catalog", "models/catalog", "session/selectModel"), rpc.endpoints)
+        }
+        for (failure in listOf(
+            DshHttpException(401, "unauthorized"), DshRemoteException("denied", "unexpected end of stream"),
+            DshProtocolException("rpcId mismatch"), RetiredSessionOperation(),
+            DshTransportException("timeout", java.net.SocketTimeoutException()),
+        )) {
+            val rpc = FakeRpc { _, _ -> throw failure }
+            assertSame(failure, runCatching { SessionDirectory(rpc).listModels() }.exceptionOrNull())
+            assertEquals(listOf("models/catalog"), rpc.endpoints)
+        }
     }
 
     @Test

@@ -2,8 +2,13 @@ package io.github.kouzakiumi.dsh_pocket.core.protocol
 
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
+import java.io.EOFException
+import java.io.IOException
 import java.math.BigDecimal
+import java.net.SocketException
 import java.time.Instant
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -109,6 +114,16 @@ data class SessionSearchHit(val sessionId: String, val snippet: String)
 
 /** One page of `session/search`; [hasMore] means the Host cut the ranked list. */
 data class SessionSearchPage(val items: List<SessionSearchHit>, val hasMore: Boolean)
+
+// OkHttp can discover a pooled socket was closed only after writing the request. A
+// header EOF is wrapped by HttpUnary, a truncated body can escape directly from body.string().
+private fun Exception.isInterruptedCatalogRead(): Boolean {
+    val failure = if (this is DshTransportException) cause else this
+    return failure is EOFException || failure is IOException && (
+        failure.message?.startsWith("unexpected end of stream", ignoreCase = true) == true ||
+            failure is SocketException && failure.message in setOf("Connection reset", "Broken pipe")
+    )
+}
 
 /** One selectable reasoning effort of a model. */
 data class ReasoningEffort(val id: String, val name: String, val description: String? = null)
@@ -402,7 +417,16 @@ class SessionDirectory internal constructor(private val rpc: SessionRpc) {
 
     /** `models/catalog` on the current endpoint. There is no automatic legacy fallback here. */
     suspend fun listModels(): ModelCatalog {
-        val result = rpc.call(ENDPOINT_MODELS_CATALOG, JsonObject(emptyMap()))
+        val args = JsonObject(emptyMap())
+        val result = try {
+            rpc.call(ENDPOINT_MODELS_CATALOG, args)
+        } catch (failure: Exception) {
+            // Only this idempotent read may reconnect once. Re-enter the RPC to recheck the
+            // original registration and allocate a fresh RPC id. Never replay selectModel.
+            if (!failure.isInterruptedCatalogRead()) throw failure
+            currentCoroutineContext().ensureActive()
+            rpc.call(ENDPOINT_MODELS_CATALOG, args)
+        }
         if (result !is JsonObject) {
             throw DshProtocolException("$ENDPOINT_MODELS_CATALOG returned a non-object result")
         }
