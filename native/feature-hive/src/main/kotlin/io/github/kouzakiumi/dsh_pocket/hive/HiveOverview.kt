@@ -16,6 +16,8 @@ internal data class HiveOverviewMember(
     val room: String?,
     val task: HiveRoomTask?,
     val status: HiveCellStatus,
+    val node: String,
+    val seat: String?,
 ) {
     val detail get() = task?.title ?: session?.doing?.title ?: session?.doing?.name ?: session?.title
 }
@@ -51,7 +53,9 @@ internal fun HiveHostView.overview(disabledLocally: Set<String>, until: Long? = 
                 val session = working.getOrNull(slot)
                 val id = "$index/" + if (slot == 0) agent else checkNotNull(session).key
                 ids.add(id)
-                val bound = session?.room?.let { room ->
+                val bound = if (session == null) views.entries.firstNotNullOfOrNull { (room, view) ->
+                    view.seats.values.singleOrNull { it.agent == agent && it.node == host.id }?.let { room to it }
+                } else session.room?.let { room ->
                     val view = views[room] ?: return@let null
                     val seat = view.seats[session.seat] ?: return@let null
                     if (seat.node == host.id && seat.agent == agent) room to seat else null
@@ -65,7 +69,7 @@ internal fun HiveHostView.overview(disabledLocally: Set<String>, until: Long? = 
                     else -> HiveCellStatus.Idle
                 }
                 val name = bound?.second?.displayName ?: label.ifBlank { agent }
-                members.add(HiveOverviewMember(id, index, agent, name, live, bound?.first, held, status))
+                members.add(HiveOverviewMember(id, index, agent, name, live, bound?.first, held, status, host.id, bound?.second?.id))
             }
         }
         for (talk in host.talk) {

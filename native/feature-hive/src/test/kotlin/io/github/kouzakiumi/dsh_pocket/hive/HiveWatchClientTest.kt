@@ -288,6 +288,43 @@ class HiveWatchClientTest {
     }
 
     @Test(timeout = 30_000)
+    fun sendingFromMapCreatesOnlyAnUnboundRoomThenAddressesTheExactSeat() = runBlocking {
+        val scope = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext.job))
+        val transport = FakeTransport { _, _ -> Json.parseToJsonElement("""{"room":"r"}""") }
+        val client = HiveWatchClient(transport, scope)
+        try {
+            client.start()
+            yield()
+            val hive = transport.openChannelFor("host-a/hive")
+            transport.emitFrame("""["data",$hive,[[1,{"here":{"id":"phone","agents":[{"id":"codex"}]}}]]]""")
+            val owner = checkNotNull(client.connection.value)
+            fun picked() = client.current(owner).overview(emptySet()).members.single()
+            val first = picked()
+            client.speakTo(owner, first, "plan", "/work", emptySet(), true)
+            assertEquals("room-open", transport.rpcs.single().op)
+            assertEquals(Json.parseToJsonElement("""["codex"]"""), transport.rpcs.single().args["agents"])
+            val channel = transport.openChannelFor("host-a/t/r")
+            transport.emitFrame("""["data",$channel,[
+                [1,{"id":"o","at":[1],"open":{"title":"Plan"}}],
+                [2,{"id":"s","at":[2],"seat":{"id":"member","agent":"codex","node":"phone"}}]
+            ]]""")
+            yield()
+            assertTrue(runCatching { client.speakTo(owner, first, "stale", null, emptySet(), true) }.isFailure)
+            val second = picked()
+            assertEquals("member", second.seat)
+            client.speakTo(owner, second, "again", "/work", emptySet(), true)
+            assertEquals("room-say", transport.rpcs.last().op)
+            assertEquals(Json.parseToJsonElement("""{"room":"r","to":"member","text":"again"}"""),
+                transport.rpcs.last().args)
+            transport.emitFrame("""["data",$channel,null]""")
+            assertTrue(runCatching { client.speakTo(owner, second, "gone", null, emptySet(), true) }.isFailure)
+            assertEquals(2, transport.rpcs.size)
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test(timeout = 30_000)
     fun localOnlyWatchDoesNotRequestAnyNeighbourFeed(): Unit = runBlocking {
         val scope = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext.job))
         val transport = FakeTransport()

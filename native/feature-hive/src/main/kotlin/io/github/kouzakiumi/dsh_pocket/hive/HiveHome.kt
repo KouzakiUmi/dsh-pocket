@@ -144,7 +144,7 @@ internal fun HiveHome(state: HiveRoomScreenState, s: L10n, actions: HiveRoomCall
     }
     if (picked != null || device != null) {
         DshBottomSheet(onDismissRequest = ::closePanel, title = picked?.name ?: device?.name.orEmpty()) {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+            Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (picked != null) {
                     Text(snapshot.canvas.devices[picked.device].name + " · " + labels.statusLabel(picked.status))
@@ -154,9 +154,8 @@ internal fun HiveHome(state: HiveRoomScreenState, s: L10n, actions: HiveRoomCall
                             Text(snapshot.rooms[id]?.title?.ifBlank { id } ?: id)
                         }
                     }
-                    val session = picked.session
-                    if (picked.device == 0 && session != null && actions.onOpenMemberChat != null) {
-                        TextButton({ closePanel(); actions.onOpenMemberChat.invoke(session) }) { Text(s.hiveOpenChat) }
+                    if (head == null) key(picked.id, picked.node) {
+                        HiveMapMemberPanel(picked, snapshot, state, actions, s, ::closePanel)
                     }
                 } else {
                     snapshot.members.filter { it.device == pickedDevice }.forEach { member ->
