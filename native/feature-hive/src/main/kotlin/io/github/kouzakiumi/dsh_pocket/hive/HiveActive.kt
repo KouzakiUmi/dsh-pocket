@@ -5,11 +5,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -17,13 +12,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.github.kouzakiumi.dsh_pocket.chat.ChatAgentMark
+import io.github.kouzakiumi.dsh_pocket.chat.ChatShimmerText
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 
 /** Share the room dock's two-deed memory. A slot moving to another session starts a fresh trace. */
@@ -34,10 +26,6 @@ internal fun HiveActive(
     val colors = MaterialTheme.colorScheme
     val live = hour.head == null
     val local = LocalHiveMapActions.current?.local == true
-    val turning = if (live && hour.foreground && active.any { it.busy && !it.waiting && it.session?.still == null }) {
-        rememberInfiniteTransition(label = "Hive work").animateFloat(0f, 360f,
-            infiniteRepeatable(tween(1800, easing = LinearEasing)), label = "Hive work turn")
-    } else null
     Surface(Modifier.fillMaxWidth().padding(horizontal = 16.dp), color = colors.surfaceContainer,
         shape = MaterialTheme.shapes.large) {
         Column {
@@ -56,19 +44,12 @@ internal fun HiveActive(
                 }
                 val device = if (snapshot.canvas.devices.size == 1) null else if (member.device == 0 && local)
                     s.commonThisPhone else snapshot.canvas.devices[member.device].name
-                val taskName = if (task != null && snapshot.rooms[member.room]?.each == true)
-                    s.hiveViewOf(member.name) else task?.title
+                val taskName = task?.let { snapshot.rooms[member.room]?.taskLabel(it, s) ?: it.title }
                 val alive = member.busy && !member.waiting && still == null
                 if (index > 0) HorizontalDivider(Modifier.padding(start = 46.dp), color = colors.outlineVariant)
                 Row(Modifier.fillMaxWidth().testTag("hive-active-${member.id}").clickable { pick(member.id) }
                     .padding(horizontal = 12.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(Modifier.size(26.dp).drawBehind {
-                        if (alive && turning != null) {
-                            drawArc(colors.primary, turning.value, 105f, false, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
-                        } else if (member.waiting) drawCircle(colors.primary, style = Stroke(1.5.dp.toPx()))
-                    }, contentAlignment = Alignment.Center) {
-                        ChatAgentMark(member.agent, member.name, 16)
-                    }
+                    HiveLiveMark(member.agent, member.name, alive && live && hour.foreground)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -88,8 +69,9 @@ internal fun HiveActive(
                         }
                         AnimatedContent(words, label = "Hive live action",
                             transitionSpec = { (slideInVertically { it / 2 } + fadeIn()) togetherWith fadeOut() }) { action ->
-                            Text(action, style = MaterialTheme.typography.bodyMedium,
-                                color = if (member.waiting) colors.primary else colors.onSurface,
+                            if (member.waiting) Text(action, style = MaterialTheme.typography.bodyMedium,
+                                color = colors.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            else ChatShimmerText(action, alive && live && hour.foreground, MaterialTheme.typography.bodyMedium,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         if (alive && trace.earlier.isNotEmpty()) {

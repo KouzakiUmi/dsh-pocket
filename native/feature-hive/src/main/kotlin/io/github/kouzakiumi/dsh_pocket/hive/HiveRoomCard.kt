@@ -10,13 +10,19 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.chat.ChatAgentMark
+
+internal fun HiveRoomView.taskLabel(task: HiveRoomTask, s: L10n): String {
+    val seat = seats[task.who]
+    return if (each && seat != null) s.hiveViewOf(seat.displayName) else task.title
+}
 
 /** A decision for the person takes precedence over the last line of conversation. */
 private fun HiveRoomView.status(
     s: L10n, now: Long, agents: Map<String, HiveOverviewMember?>,
 ): Pair<String, Boolean> {
     val jobs = tasks.values
-    jobs.firstOrNull { it.state == HiveRoomTaskState.Need }?.let { return s.hiveWaitsOn(it.title) to true }
+    jobs.firstOrNull { it.state == HiveRoomTaskState.Need }?.let { return s.hiveWaitsOn(taskLabel(it, s)) to true }
     agents.values.filterNotNull().firstOrNull { it.status == HiveCellStatus.Waiting }?.let {
         return s.roomHeldUp(it.name) to true
     }
@@ -24,7 +30,7 @@ private fun HiveRoomView.status(
     val doing = jobs.filter { it.state == HiveRoomTaskState.Doing }.sortedByDescending { it.progress }
     if (now - records.last().time >= 90_000 && agents.values.none { it?.session?.busy == true || it?.status == HiveCellStatus.Busy }
         && doing.none { agents[it.who] == null }) {
-        jobs.firstOrNull { it.state != HiveRoomTaskState.Done }?.let { return s.hiveStuck(it.title) to true }
+        jobs.firstOrNull { it.state != HiveRoomTaskState.Done }?.let { return s.hiveStuck(taskLabel(it, s)) to true }
     }
     fun name(task: HiveRoomTask) = seats[task.who]?.displayName.orEmpty()
     for (task in doing) {
@@ -43,14 +49,15 @@ private fun HiveRoomView.status(
 @Composable
 internal fun HiveRoomCard(
     id: String, view: HiveRoomView, snapshot: HiveOverview, s: L10n, now: Long, modifier: Modifier, open: (String) -> Unit,
+    wide: Boolean = false,
 ) {
     val cells = snapshot.seats.getValue(id)
     val agents = view.seats.mapValues { (seat, _) -> snapshot.members.firstOrNull { it.id == cells[seat] } }
     val (status, mine) = view.status(s, now, agents)
     val colors = MaterialTheme.colorScheme
-    val labels = hiveCanvasLabels(s)
-    Card(onClick = { open(id) }, modifier = modifier.heightIn(min = 178.dp).testTag(HiveRoomTags.roomItem(id))) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 11.dp).heightIn(min = 156.dp),
+    val limit = if (wide) 4 else 3
+    Card(onClick = { open(id) }, modifier = modifier.heightIn(min = if (wide) 0.dp else 178.dp).testTag(HiveRoomTags.roomItem(id))) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 11.dp).heightIn(min = if (wide) 0.dp else 156.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(view.title.ifBlank { id }, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
@@ -69,27 +76,41 @@ internal fun HiveRoomCard(
                         }
                         Spacer(Modifier.weight(1f).height(5.dp).background(color, MaterialTheme.shapes.small))
                     }
-                    Text("$done/${view.tasks.size}", style = MaterialTheme.typography.labelMedium)
+                    if (!wide) Text("$done/${view.tasks.size}", style = MaterialTheme.typography.labelMedium)
                 }
             }
-            for (seat in view.seats.values.take(3)) {
+            for (seat in view.seats.values.take(limit)) {
                 val cell = agents[seat.id]
+                val task = view.held(seat.id)
                 val current = when {
-                    cell == null -> if (snapshot.canvas.devices.any { it.id == seat.node }) s.hiveIdle else s.roomMemberAway
-                    cell.status == HiveCellStatus.Waiting -> s.hiveWaitsForYou
-                    else -> cell.doing(s, now) ?: cell.task?.title ?: labels.statusLabel(cell.status)
+                    cell?.waiting == true || task?.state == HiveRoomTaskState.Need -> s.hiveWaitsForYou
+                    !wide && cell != null && cell.session?.let { it.doing != null || it.still != null } == true ->
+                        cell.doing(s, now).orEmpty()
+                    task != null -> view.taskLabel(task, s)
+                    cell != null -> cell.statusText(s)
+                    snapshot.canvas.devices.any { it.id == seat.node } -> s.hiveIdle
+                    else -> s.roomMemberAway
                 }
-                Text(seat.displayName + "  " + current, style = MaterialTheme.typography.bodySmall, maxLines = 1,
-                    color = if (cell?.status == HiveCellStatus.Waiting) colors.primary else colors.onSurfaceVariant,
-                    overflow = TextOverflow.Ellipsis)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    ChatAgentMark(seat.agent, seat.label, 17)
+                    Text(seat.displayName, Modifier.widthIn(max = 112.dp), style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(current, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                        color = if (cell?.waiting == true) colors.primary else colors.onSurfaceVariant,
+                        overflow = TextOverflow.Ellipsis)
+                }
             }
+            val remaining = view.seats.size - limit
+            if (wide && remaining > 0) Text("+$remaining", style = MaterialTheme.typography.bodySmall)
+            if (!wide) Spacer(Modifier.weight(1f))
             val last = view.records.lastOrNull { it.say != null }
             val summary = if (mine || last == null) status else {
                 val speaker = if (last.by == HIVE_ROOM_YOU) s.hiveYou else view.seats[last.by]?.displayName.orEmpty()
                 speaker + "  " + hiveHeadline(last.say.orEmpty())
             }
-            val more = if (view.seats.size > 3 && !mine) "+${view.seats.size - 3}  " else ""
-            Text(more + summary, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+            val more = if (!wide && remaining > 0 && !mine) "+$remaining  " else ""
+            Text(more + summary, style = MaterialTheme.typography.bodySmall, maxLines = if (wide) 2 else 1,
                 color = if (mine) colors.primary else colors.onSurfaceVariant, overflow = TextOverflow.Ellipsis)
         }
     }
