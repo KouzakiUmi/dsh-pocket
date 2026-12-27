@@ -62,12 +62,12 @@ internal fun NewChatPage(
         val file = prepared.file
         val fill = if (file == null || host.acceptsGuide() && images.receiveMarkdown(file)) prepared
             else request.prepare(strings, false, false) { error("No guide available") }
-        draft.question = null
         draft.generation = null
         draft.guideNote = fill.note
         draft.field.setTextAndPlaceCursorAtEnd(mergeGuideText(draft.field.text.toString(), fill.text))
-        androidx.compose.runtime.withFrameNanos { }
+        // Clearing the effect key cancels any outstanding frame wait.
         if (current()) focus.requestFocus()
+        draft.question = null
     }
     val voice = rememberVoiceSession(
         strings, owner = draft, localCarrier = host.takeIf { model.managedLocal },
