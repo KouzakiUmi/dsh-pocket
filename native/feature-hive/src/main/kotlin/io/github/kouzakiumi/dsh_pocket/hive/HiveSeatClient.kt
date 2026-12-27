@@ -210,9 +210,17 @@ internal class HiveSeatClient(
         val key = checkNotNull(target.key)
         require(previous.source === this && previous.canPick(pick))
         val fresh = read()
-        if (fresh.channelId != previous.channelId || fresh.caps.model != previous.caps.model ||
-            !fresh.canPick(pick)
-        ) return HiveSeatResult(fresh, HiveSeatIssue.Refused)
+        if (fresh.restart || fresh.channelId != previous.channelId) {
+            return HiveSeatResult(fresh, HiveSeatIssue.Refused)
+        }
+        // Another view may have just applied this same choice. Never replay a write or report
+        // a false refusal for a confirmed current option, including an AGY preflight refresh.
+        if (pick is HiveSeatChoice.Model && pick.id == fresh.caps.model && fresh.choices.any { it.id == pick.id }) {
+            return HiveSeatResult(fresh)
+        }
+        if (fresh.caps.model != previous.caps.model) return HiveSeatResult(fresh, HiveSeatIssue.Refused)
+        if (pick is HiveSeatChoice.Effort && pick.id == fresh.caps.effort) return HiveSeatResult(fresh)
+        if (!fresh.canPick(pick)) return HiveSeatResult(fresh, HiveSeatIssue.Refused)
 
         val accepted = when (pick) {
             is HiveSeatChoice.Model -> operations.setModel(key, pick.id)

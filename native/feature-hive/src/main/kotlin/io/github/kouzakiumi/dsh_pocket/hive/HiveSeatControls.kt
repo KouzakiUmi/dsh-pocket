@@ -217,7 +217,7 @@ internal fun HiveSeatSheet(
         skipPartiallyExpanded = true, confirmValueChange = { !writing || it != SheetValue.Hidden },
     )
 
-    fun perform(change: Boolean, action: suspend () -> Unit) {
+    fun perform(change: Boolean, choice: HiveSeatChoice? = null, action: suspend () -> Unit) {
         if (busy) return
         busy = true
         writing = change
@@ -230,10 +230,14 @@ internal fun HiveSeatSheet(
             } catch (failure: Exception) {
                 error = when {
                     failure is DshRemoteException && failure.code == "agent-backends/not-live" -> strings.sessionModelDormant
+                    choice is HiveSeatChoice.Model -> strings.stateChatModelSwitchFailed
+                    choice is HiveSeatChoice.Effort -> strings.agentEffortUnconfirmed
                     change -> strings.botsTeamModeFailed
                     else -> strings.sessionModelUnavailable
                 }
-                catalog = null
+                if (!change || failure is DshRemoteException && failure.code == "agent-backends/not-live") {
+                    catalog = null
+                }
             } finally {
                 busy = false
                 writing = false
@@ -245,13 +249,13 @@ internal fun HiveSeatSheet(
     }
     fun pick(from: HiveSeatCatalog, choice: HiveSeatChoice) {
         if (from !== catalog) return
-        perform(true) {
+        perform(true, choice) {
             val result = member.change(from, choice)
             catalog = result.catalog
             error = when (result.issue) {
                 HiveSeatIssue.Refused -> if (choice is HiveSeatChoice.Model) {
                     strings.stateChatModelSwitchFailed
-                } else strings.botsTeamModeFailed
+                } else strings.agentEffortUnconfirmed
                 HiveSeatIssue.ModelUnconfirmed -> strings.sessionModelMismatch
                 HiveSeatIssue.EffortUnconfirmed -> strings.agentEffortUnconfirmed
                 null -> null

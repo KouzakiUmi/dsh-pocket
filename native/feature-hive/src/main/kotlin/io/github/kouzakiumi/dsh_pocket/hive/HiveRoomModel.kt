@@ -44,6 +44,13 @@ data class HiveRoomMade(
     val here: Boolean = false,
 )
 
+internal fun hiveAgentName(agent: String, label: String) = when (agent) {
+    "dsh", "acp:dsh" -> "DSH"
+    "codex" -> "Codex"
+    "claude" -> "Claude"
+    else -> label.ifBlank { agent }
+}
+
 /** One room member seat resolved from `seat` / `seatMode` records. */
 data class HiveRoomSeat(
     val id: String,
@@ -54,7 +61,7 @@ data class HiveRoomSeat(
     val mode: String? = null,
 ) {
     val displayName: String
-        get() = name.ifBlank { label.ifBlank { agent.ifBlank { id } } }
+        get() = name.ifBlank { hiveAgentName(agent, label).ifBlank { id } }
 }
 
 /** Alternate result from a member that finished a task on a competing branch. */
@@ -539,7 +546,7 @@ data class HiveHostView(
                 val map = entry as? JsonObject ?: return@mapNotNull null
                 val id = map.str("id") ?: return@mapNotNull null
                 if (id == "acp:gemini") return@mapNotNull null
-                HiveHostAgent(id = id, label = map.str("label") ?: id)
+                HiveHostAgent(id = id, label = hiveAgentName(id, map.str("label") ?: id))
             } ?: emptyList()
 
             val sessions = here.arr("sessions")?.mapNotNull { entry ->
