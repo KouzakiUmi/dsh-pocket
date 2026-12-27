@@ -78,6 +78,7 @@ internal data class AgentSettingsState(
     val disabled: Set<String>? = null,
     val toggling: String? = null,
     val notice: AgentNotice? = null,
+    val detection: Int = 0,
 )
 
 internal val AgentBackendInfo.detectionTimedOut: Boolean
@@ -136,6 +137,7 @@ internal class AgentSettingsController(
                         phase = AgentSettingsPhase.Ready,
                         refreshing = false,
                         backends = snapshot.backends,
+                        detection = generation,
                         // A read-back made while this list was in flight is newer.
                         live = if (liveAt == liveVersion) snapshot.live.alive() else it.live,
                         loadError = null,

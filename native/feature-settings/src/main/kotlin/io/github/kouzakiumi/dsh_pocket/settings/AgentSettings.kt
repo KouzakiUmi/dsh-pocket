@@ -171,12 +171,18 @@ fun AgentSettings(
     modifier: Modifier = Modifier,
     availability: AgentAvailability? = null,
     customPage: (@Composable (AgentChannel, () -> Boolean, () -> Unit) -> Unit)? = null,
+    onDetected: ((List<AgentBackendInfo>) -> Unit)? = null,
 ) {
     val model: AgentSettingsModel = viewModel { AgentSettingsModel() }
     val lang = if (strings.locale.tag.startsWith("zh")) "zh" else "en"
     val controller = remember(model, carrier, lang, availability?.key) { model.bind(carrier, lang, availability) }
     val state by controller.state.collectAsState()
     LaunchedEffect(controller) { controller.load() }
+    LaunchedEffect(controller, state.detection) {
+        val latest = controller.state.value
+        if (latest.detection != 0 && latest.detection == state.detection && !latest.refreshing &&
+            latest.loadError == null && latest.phase == AgentSettingsPhase.Ready) onDetected?.invoke(latest.backends)
+    }
     val leave = {
         model.release()
         onBack()

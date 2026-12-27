@@ -131,6 +131,8 @@ data class AgentUiState(
     val history: AgentHistory? = null,
     val chat: AgentChat? = null,
     val notice: AgentNotice? = null,
+    /** Only an accepted list reply can advance this counter. */
+    val detection: Int = 0,
 )
 
 private typealias ConfigReply = Pair<(AgentSessionCapabilities) -> AgentSessionCapabilities, AgentNotice?>
@@ -294,7 +296,7 @@ class AgentController(
                 // Ambiguous keys cannot be attached safely or serve as distinct LazyColumn keys.
                 val live = snapshot.live.groupBy { it.key }.values.mapNotNull { it.singleOrNull() }
                     .filter { it.key.isNotBlank() && it.status != "disposed" }
-                mutable.update { it.copy(loading = false, backends = snapshot.backends, live = live) }
+                mutable.update { it.copy(loading = false, backends = snapshot.backends, live = live, detection = read) }
                 if (initialSessionKey == null || owner != generation || history != historyRead) return@launch
                 val session = live.singleOrNull {
                     it.key == initialSessionKey && it.backendId.isNotBlank() && it.sessionId.isNotBlank() &&
