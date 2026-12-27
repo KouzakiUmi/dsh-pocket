@@ -31,8 +31,16 @@ private fun DshCarrier.presetCommands(sessionId: String, current: () -> Boolean)
     })
 
 suspend fun DshCarrier.selectPermissionPreset(sessionId: String, preset: String, current: () -> Boolean) {
+    selectPermissionPreset(sessionId, preset, current) {}
+}
+
+suspend fun DshCarrier.selectPermissionPreset(
+    sessionId: String, preset: String, current: () -> Boolean, onCommand: (String) -> Unit,
+) {
     require(preset.matches(Regex("[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}")))
-    presetCommands(sessionId, current).executeCommand("/permission $preset")
+    val result = presetCommands(sessionId, current).executeCommandResult("/permission $preset")
+    if (!result.success) throw DshProtocolException("Command was not confirmed")
+    result.commandId?.let(onCommand)
 }
 
 suspend fun DshCarrier.promptPresetCreator(

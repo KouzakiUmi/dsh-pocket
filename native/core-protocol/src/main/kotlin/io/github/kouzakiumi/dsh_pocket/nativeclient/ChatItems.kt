@@ -93,6 +93,7 @@ class NoticeChatItem(
     val failure: LlmFailure? = null,
     val details: String? = null,
     val senderSessionId: String? = null,
+    val command: SessionCommandNotice? = null,
 ) : ChatItem {
-    override val key: String = "n$seq"
+    override val key: String = command?.let { "cmd${it.id}" } ?: "n$seq"
 }

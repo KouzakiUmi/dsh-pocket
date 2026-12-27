@@ -3,6 +3,9 @@ package io.github.kouzakiumi.dsh_pocket.shell
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import io.github.kouzakiumi.dsh_pocket.nativeclient.NoticeChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionCommandNotice
+import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
 import java.lang.reflect.Proxy
 import java.time.Instant
 import kotlinx.coroutines.runBlocking
@@ -13,6 +16,33 @@ import kotlin.time.Duration
 
 class ComposerReferencesTest {
     private val s = L10n.forTag("en")
+    @Test fun concurrentCommandsUseOnlyTheirReceiptsAndHideOnlyTheInitialPermission() {
+        val message = UserChatItem(5, 0L, "normal", emptyList(), emptyList())
+        val replies = listOf(
+            commandNotice("/plan off", SessionCommandResult("mine", false, "failed"), "missing"),
+            commandNotice("/unknown", SessionCommandResult(null, false, null), "missing"),
+        )
+        val durable = listOf(
+            SessionCommandNotice("init", "permission", " auto", 1),
+            SessionCommandNotice("user", "permission", " auto", 2),
+            SessionCommandNotice("other", "plan", " off", 3),
+            SessionCommandNotice("mine", "plan", " off", 6),
+        )
+        val result = commandTimeline(listOf(message), durable, replies, setOf("init", "other"))
+        assertSame(message, result[2])
+        val commands = result.filterIsInstance<NoticeChatItem>().map { checkNotNull(it.command) }
+        assertEquals(listOf("user", "other", "mine", replies.last().id), commands.map { it.id })
+        assertFalse(commands[1].done)
+        assertTrue(commands[2].done)
+        assertFalse(commands[2].success)
+        assertEquals("failed", commands[2].text)
+        assertEquals("missing", commands[3].text)
+        assertNull(commands[3].seq)
+        val terminal = durable.last().copy(done = true, success = true, text = "durable")
+        val settled = commandTimeline(emptyList(), listOf(terminal), replies.take(1), emptySet())
+        assertEquals(terminal, (settled.single() as NoticeChatItem).command)
+    }
+
     @Test fun queryRespectsCursorQuotesPunctuationAndWireBoundaries() {
         assertNull(referenceQuery("a@b", 3))
         assertNull(referenceQuery("hi @abc，", 8))

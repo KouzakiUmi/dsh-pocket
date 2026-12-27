@@ -14,6 +14,7 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequest
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ApprovalRequestedEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.HostEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
+import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionCommandNotice
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestion
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestionRequest
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestionRequestedEvent
@@ -26,6 +27,48 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatScreenStateTest {
+    @Test fun onlyCompleteBuiltinCommandResultsGetLocalized() {
+        val zh = L10n.forTag("zh")
+        val samples = listOf(
+            Triple("compact", "Compacted 9 history items (~34000 tokens).", "已压缩 9 条历史记录（约 34K tokens）"),
+            Triple("compact", "Compaction cancelled.", "已取消压缩"),
+            Triple("compact", "Compaction finished, but the session could not be saved.", "已压缩，但没能保存"),
+            Triple("plan", "Plan mode off.", "已退出计划模式"),
+            Triple("plan", "Leaving plan mode (applies from the next step).", "下一步起退出计划模式"),
+            Triple("permission", "preset auto", "已切换为自动审查"),
+            Triple("permission", "current preset workspace-write (available: read-only, workspace-write, auto)", "当前权限：工作区内修改"),
+            Triple("permission", "unknown preset \"bad\" (available: read-only, workspace-write)", "没有这个权限预设"),
+            Triple("feedback", "Feedback recorded for session s1\nAnonymous user: anonymized.", "反馈已提交"),
+            Triple("feedback", "Feedback text is required. Usage: /feedback <text>", "写上反馈内容再发送"),
+            Triple("goal", "No goal to clear.", "还没有目标"),
+            Triple("goal", "Goal cleared.", "已清除目标"),
+        )
+        for ((name, raw, expected) in samples) {
+            assertEquals(expected, commandResultCopy(name, raw, zh))
+            assertNull(commandResultCopy(name, "$raw extra", zh))
+            assertNull(commandResultCopy("extension", raw, zh))
+        }
+        assertNull(commandResultCopy("compact", "Compacted 9 history items (~9999999999999999999999 tokens).", zh))
+        val pending = SessionCommandNotice("c", "goal")
+        assertNull(pending.displayResult(zh))
+        assertEquals("Plugin says done.", pending.copy(done = true, text = "Plugin says done.").displayResult(zh))
+    }
+
+    @Test fun multilineGoalKeepsItsObjectiveAndUsesTheCurrentLocale() {
+        for (phase in listOf("active", "paused", "blocked", "complete")) {
+            val reason = if (phase == "blocked") "Blocker: TOOL: waiting\n" else ""
+            val raw = "Goal updated\nStatus: $phase\n" + reason +
+                "Objective: 第一行\n第二行\nRounds: 2/10\nActivation: armed\n\n" +
+                "Commands: /goal edit <objective>, /goal pause, /goal clear"
+            val result = checkNotNull(commandResultCopy("goal", raw, L10n.forTag("zh")))
+            assertEquals(3, result.lines().size)
+            assertEquals("第一行 第二行", result.lines()[1])
+            assertTrue(result.endsWith("第 2/10 轮"))
+            assertTrue(commandResultCopy("goal", raw, L10n.forTag("en"))!!.endsWith("Round 2/10"))
+            assertNull(commandResultCopy("goal", "$raw\nextra", L10n.forTag("zh")))
+        }
+    }
+
     @Test fun compactChromeOnlyFoldsDuringTypingAndOnlyNarrowTallPanesOfferTheFooter() {
         assertEquals(ChatViewport(true, false), chatViewport(false, 479, true))
         assertEquals(ChatViewport(false, false), chatViewport(true, 479, false))

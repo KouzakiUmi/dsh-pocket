@@ -1662,13 +1662,17 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         if (execution != null) add(execution)
         else if (narrow && folder != null) add(folder)
     }
+    val initialPermissions = model.initialPermissionCommands(chat)
+    val items = remember(frame.items, frame.commands, chat.commandResults, initialPermissions) {
+        commandTimeline(frame.items, frame.commands, chat.commandResults, initialPermissions)
+    }
     val state = ChatScreenState(
         sessionKey = chat.key,
         quote = chat.restoredQuote,
         draftRevision = chat.draftVersion,
         title = chatTitleShown(frame.title ?: row?.title.orEmpty(), strings),
         subtitle = header.joinToString(" · "),
-        items = frame.items,
+        items = items,
         pendingRequests = manualRequests,
         continuedQuestions = continued,
         questionDrafts = chat.questionDrafts,
@@ -1707,11 +1711,6 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         }
     }
     val query = slash.takeIf { generation == null }
-    chat.commandResult?.let { output ->
-        AlertDialog(onDismissRequest = { chat.commandResult = null },
-            text = { Text(output, Modifier.verticalScroll(rememberScrollState())) },
-            confirmButton = { TextButton(onClick = { chat.commandResult = null }) { Text(strings.commonClose) } })
-    }
 
     val entry = chat.pendingEntry
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -1755,7 +1754,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         }
     }
     val workspaceCwd = frame.cwd
-    val turns = rememberChatTurnLayout(frame, LocalChatPreferences.current.foldCompletedTurns)
+    val turns = rememberChatTurnLayout(frame, LocalChatPreferences.current.foldCompletedTurns, items)
     fun stillCurrent() = chat === model.selection && model.owns(host) && chat.session.state.value.actions === actions
     fun writable() = stillCurrent() && actions != null && chat.owns(actions) && !chat.busy &&
         !chat.stopping && !callOpen && manualRequests.isEmpty() && chat.session.state.value.phase == Phase.READY

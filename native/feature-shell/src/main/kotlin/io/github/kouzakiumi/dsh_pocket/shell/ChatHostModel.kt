@@ -32,6 +32,8 @@ import io.github.kouzakiumi.dsh_pocket.settings.VoicePlatform
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatCreateFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatModelSwitchFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatCommandFailed
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateCommandMissing
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateCommandFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatSyncRequired
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewNewChatModesFailed
 import io.github.kouzakiumi.dsh_pocket.settings.applyNewChatPermission
@@ -123,6 +125,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         val binding: Int = connection.binding(bindings)
         val approvalAttempts = ApprovalAttempts()
         var commandList: Pair<String, List<ComposerCommand>>? = null
+        val initialPermissions = mutableStateMapOf<String, Set<String>>()
         val childDrafts = io.github.kouzakiumi.dsh_pocket.agent.ChildDrafts(
             read = { view.drafts.take(it)?.text }, write = { id, text -> view.drafts.save(id, text, null) })
         val agentDrafts = io.github.kouzakiumi.dsh_pocket.agent.AgentDrafts(
@@ -791,7 +794,11 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 permission = { id ->
                     val wanted = confirmed?.also { check(it.id == id) } ?: newChatPermissions(
                         source.carrier, labels, ::live).single { it.id == id && it.enabled }
-                    applyNewChatPermission(source.carrier, chat.id, wanted, ::live) reconfirm@{
+                    applyNewChatPermission(source.carrier, chat.id, wanted, ::live, onCommand = { commandId ->
+                        if (source.connection.remote == null && current(chat, actions)) {
+                            source.initialPermissions[chat.id] = source.initialPermissions[chat.id].orEmpty() + commandId
+                        }
+                    }) reconfirm@{
                         if (confirmed != null) return@reconfirm true
                         // A saved id alone cannot authorize an elevated or custom permission.
                         check(interactive && live() && chat.permissionRequest == null)
@@ -1174,6 +1181,32 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun initialPermissionCommands(chat: Conversation): Set<String> =
+        if (current(chat)) host?.initialPermissions?.get(chat.id).orEmpty() else emptySet()
+
+    private suspend fun executeHostCommand(
+        chat: Conversation, actions: SessionActions, line: String, failure: String, draft: ChatDraftSubmission? = null,
+    ) {
+        checkCurrent(chat, actions)
+        if (draft != null) {
+            if (chat.draft != draft.text || draft.attachments.isNotEmpty() || draft.quote != null) return
+            // A Host command consumes its own editor once. Its result can arrive after the user
+            // starts another draft and must never clear or resubmit that new text.
+            chat.retry = null
+            chat.accept(draft.text)
+        }
+        val result = try {
+            actions.commands.executeCommandResult(line)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            SessionCommandResult(null, false, shortcutStrings?.stateCommandFailed ?: failure)
+        }
+        checkCurrent(chat, actions)
+        val row = commandNotice(line, result, shortcutStrings?.stateCommandMissing ?: failure)
+        chat.commandResults = chat.commandResults.filterNot { it.id == row.id } + row
+    }
+
     // A plugin's explicit slash command must never fall back to sending an ordinary prompt,
     // or consume a matching unsent draft in the keyboard.
     fun extensionCommand(chat: Conversation, line: String, failure: String) {
@@ -1185,9 +1218,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         chat.busy = true
         chat.runOperation(actions, failure, { chat.busy = false }) {
             if (!settlePicks(chat, actions, shortcutStrings)) return@runOperation
-            val output = actions.commands.executeCommand(line)
-            checkCurrent(chat, actions)
-            chat.commandResult = output?.takeIf { it.isNotBlank() }
+            executeHostCommand(chat, actions, line, failure)
         }
     }
 
@@ -1213,11 +1244,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 chat.accept(draft.text, prompt = true)
                 return@runOperation
             }
-            val output = actions.commands.executeCommand(line)
-            checkCurrent(chat, actions)
-            chat.commandResult = output?.takeIf { it.isNotBlank() }
-            chat.retry = null
-            chat.accept(draft.text)
+            executeHostCommand(chat, actions, line, failure, draft)
         }
     }
 
@@ -1778,7 +1805,7 @@ internal class Conversation private constructor(
     var generation by mutableStateOf<MediaGeneration?>(null)
     val questionDrafts = QuestionDraftStore()
     val replyingContinued = mutableSetOf<Pair<SessionActions, String>>()
-    var commandResult by mutableStateOf<String?>(null)
+    var commandResults by mutableStateOf(emptyList<SessionCommandNotice>())
     var pendingEntry by mutableStateOf<ShellEntry.Compose?>(null)
     var importedText: String? = null
     var restoredQuote by mutableStateOf<String?>(null)

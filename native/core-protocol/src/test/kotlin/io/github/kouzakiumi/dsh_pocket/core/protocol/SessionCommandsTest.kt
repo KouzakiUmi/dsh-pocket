@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.core.protocol
 
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionLogEvent
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatTranscript
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
@@ -84,6 +85,42 @@ class SessionCommandsTest {
         assertEquals(JsonPrimitive("/plan help"), rpc.calls.last().args["line"])
         assertEquals("[]", rpc.calls.last().args["submittedAttachments"].toString())
         assertTrue(runCatching { SessionCommands("s", FakeRpc()).executeCommand("/plan") }.isFailure)
+    }
+
+    @Test fun commandResponsesKeepRejectionsWithoutRelaxingSettingsChecks(): Unit = runBlocking {
+        val rpc = FakeRpc { _, _ -> kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"commandId":"host-id","result":{"kind":"failure","text":"No goal to clear."}}""") }
+        val commands = SessionCommands("selected", rpc)
+        assertEquals(SessionCommandResult("host-id", false, "No goal to clear."),
+            commands.executeCommandResult("/goal clear"))
+        assertTrue(runCatching { commands.executeCommand("/permission auto") }.isFailure)
+        assertEquals(listOf("commands/execute", "commands/execute"), rpc.endpoints)
+        val missing = SessionCommands("s", FakeRpc { _, _ -> kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"result":{"kind":"error","text":"unknown"}}""") })
+        assertEquals(SessionCommandResult(null, false, "unknown"), missing.executeCommandResult("/missing"))
+    }
+
+    @Test fun commandsRemainSeparateFromMessagesAndJoinByIdAcrossEarlierHistory() {
+        val log = ChatTranscript()
+        fun runEvent(seq: Int, id: String) = logEvent(seq, "command/run",
+            JSONObject().put("commandId", id).put("name", "goal").put("args", " pause"))
+        fun done(seq: Int, id: String, result: String) = logEvent(seq, "command/done",
+            JSONObject().put("commandId", id).put("kind", result).put("text", "out-$id"))
+        log.apply(runEvent(4, "second"))
+        val firstView = log.commands
+        assertFalse(firstView.single().done)
+        log.apply(done(5, "first", "failure"))
+        log.apply(done(6, "second", "success"))
+        assertTrue(log.commands.single().success)
+        assertFalse(firstView.single().done)
+        log.apply(runEvent(2, "first"))
+        val rows = log.commands
+        assertEquals(listOf("first", "second"), rows.map { it.id })
+        assertEquals("/goal pause", rows.first().line)
+        assertEquals("out-first", rows.first().text)
+        assertFalse(rows.first().success)
+        assertTrue(rows.all { it.done })
+        assertTrue(log.items.isEmpty())
     }
 
     private fun logEvent(seq: Int, type: String, data: JSONObject = JSONObject()): SessionLogEvent =

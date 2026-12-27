@@ -66,6 +66,7 @@ internal class PermissionSettingsApi(
     val host: PresetHost,
     private val session: String?,
     private val local: PermissionLocalHost?,
+    private val onCommand: (String) -> Unit = {},
 ) {
     private suspend fun projections(): String? {
         if (session.isNullOrBlank() || !host.allows("session/projections")) return null
@@ -119,7 +120,7 @@ internal class PermissionSettingsApi(
                 if (expected.selected != before.selected || action.choice !in before.options ||
                     action.choice !in expected.options) presetFail(PresetIssue.Conflict)
                 if (action.choice.id == before.selected) return before
-                host.carrier.selectPermissionPreset(session, action.choice.id, valid)
+                host.carrier.selectPermissionPreset(session, action.choice.id, valid, onCommand)
             }
             is PermissionAction.Default, PermissionAction.Reset -> {
                 val target = (action as? PermissionAction.Default)?.choice

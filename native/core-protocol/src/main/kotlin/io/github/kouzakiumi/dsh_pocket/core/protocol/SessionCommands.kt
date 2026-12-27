@@ -28,6 +28,9 @@ import java.math.BigInteger
 import java.util.Base64
 import java.util.UUID
 
+/** The result can race a durable command/run. Only this ID can link the two. */
+data class SessionCommandResult(val commandId: String?, val success: Boolean, val text: String?)
+
 /** `queue` waits for the next turn; `steer` injects into the running turn's next step. */
 enum class PromptMode(val wire: String) {
     QUEUE("queue"),
@@ -160,16 +163,24 @@ class SessionCommands internal constructor(
             .distinct()
     }
 
-    suspend fun executeCommand(line: String): String? {
+    suspend fun executeCommandResult(line: String): SessionCommandResult {
         require(line.startsWith("/") && line.length > 1)
         val response = rpc.call("commands/execute", buildJsonObject {
             put("agentId", sessionId)
             put("line", line)
             putJsonArray("submittedAttachments") {}
-        }) as? JsonObject
-        val result = response?.get("result") as? JsonObject
-        if (result?.stringValue("kind") != "success") throw DshProtocolException("Command was not confirmed")
-        return result.stringValue("text")
+        }) as? JsonObject ?: throw DshProtocolException("Missing command response")
+        val result = response["result"] as? JsonObject ?: throw DshProtocolException("Missing command result")
+        val kind = result.stringValue("kind") ?: throw DshProtocolException("Invalid command result")
+        return SessionCommandResult(response.stringValue("commandId")?.takeIf { it.isNotBlank() },
+            kind == "success", result.stringValue("text"))
+    }
+
+    /** Keep settings mutations fail-closed when the command was rejected. */
+    suspend fun executeCommand(line: String): String? {
+        val result = executeCommandResult(line)
+        if (!result.success) throw DshProtocolException("Command was not confirmed")
+        return result.text
     }
 
     /**

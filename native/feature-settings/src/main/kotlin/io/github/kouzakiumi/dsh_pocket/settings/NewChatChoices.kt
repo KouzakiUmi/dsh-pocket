@@ -63,10 +63,11 @@ suspend fun newChatPermissions(carrier: DshCarrier, s: L10n, current: () -> Bool
 /** The confirmation was for the exact option shown. Re-read after creation, including custom descriptions. */
 suspend fun applyNewChatPermission(
     carrier: DshCarrier, sessionId: String, choice: NewChatChoice, current: () -> Boolean,
+    onCommand: (String) -> Unit = {},
     reconfirm: suspend () -> Boolean = { true },
 ) {
     val host = PresetHost(carrier, current)
-    val api = PermissionSettingsApi(host, sessionId, null)
+    val api = PermissionSettingsApi(host, sessionId, null, onCommand)
     val snapshot = api.read()
     val wanted = checkNotNull(choice.permission)
     check(wanted in snapshot.options)

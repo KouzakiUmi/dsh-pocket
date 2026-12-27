@@ -53,6 +53,7 @@ class ChatTranscript(val showSyntheticUserMessages: Boolean = false) {
     internal val eventCount: Int get() = log.size
     internal val presentedFiles: List<String> get() = currentFold().presentedFiles
     internal val artifactLog: SessionArtifactLog? get() = currentFold().artifactLog
+    internal val commands: List<SessionCommandNotice> get() = currentFold().commands.snapshot()
 
     // Queue-confined views for fork lookup. Never retain across a transport callback.
     internal fun eventAt(seq: Int): SessionLogEvent? = log[seq]
@@ -295,7 +296,9 @@ class ChatTranscript(val showSyntheticUserMessages: Boolean = false) {
             durableTail.clear()
         } else {
             // Detail timing markers advance the loaded log without rebuilding chat rows.
-            if (durableFold != null && (affectsItems || appended.inSessionDetails())) durableTail.add(appended)
+            if (durableFold != null && (affectsItems || appended.inSessionDetails() || appended.isCommandEvent())) {
+                durableTail.add(appended)
+            }
             derivedRunning?.let { current ->
                 var next = current
                 if (appended is TurnStartedEvent || appended is StepStartedEvent) next = true
@@ -426,6 +429,7 @@ private class ToolBuilder(
 }
 
 private class DurableFold(private val showSyntheticUserMessages: Boolean) {
+    val commands = SessionCommandFold()
     private val items = ArrayList<Any>()
     private val tools = HashMap<String, ToolBuilder>()
     private val callsBySeq = HashMap<Int, ToolBuilder>()
@@ -463,6 +467,7 @@ private class DurableFold(private val showSyntheticUserMessages: Boolean) {
     }
 
     fun apply(event: SessionLogEvent) {
+        if (event.isCommandEvent()) commands.append(event)
         if (event.inSessionDetails()) artifactLog = SessionArtifactLog(artifactLog, event)
         when (event) {
             is UserMessageEvent -> {
