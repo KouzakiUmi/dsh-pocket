@@ -262,8 +262,14 @@ class PluginWebHost(
         val inventory = reader.inventory ?: reader.document("dsh-go/v1/inventory", optional = true)
         val query = panelQuery(locale, version = version).toMutableMap()
         if (extensions) query["surfaces"] = (extensionSurfaces + listOf("panels", "plugin")).joinToString(",")
-        val native = reader.document("dsh-go/v1/contributions", query, optional = true)
-        conversationPluginsFrom(bundles, inventory, native, locale)
+        val path = "dsh-go/v1/contributions"
+        val initial = reader.document(path, query, optional = true)
+        val features = pluginFeatures(initial, bundles.filter { it.canOpenInPane() }.map { it.name }.toSet())
+        val native = if (features.isEmpty()) initial else {
+            query["features"] = features.sorted().joinToString(",")
+            reader.document(path, query)
+        }
+        conversationPluginsFrom(bundles, inventory, native, locale, "files" in features, features - "files")
     }
 
     internal suspend fun conversationView(
@@ -271,7 +277,7 @@ class PluginWebHost(
         version: String? = null, current: () -> Boolean,
     ): List<PanelLine> = withContext(Dispatchers.IO) {
         val path = panel.bridgePath()
-        val query = panelQuery(locale, session.takeIf { panel.sessionScoped }, version)
+        val query = panelQuery(locale, session.takeIf { panel.sessionScoped }, version, panel.offered)
         panel.lines(checkNotNull(Reader(local, current).document(path, query)))
     }
 
@@ -279,7 +285,7 @@ class PluginWebHost(
         scope: PaneScope, panel: ConversationPanelEntry, current: () -> Boolean,
     ): PluginDocument = withContext(Dispatchers.IO) {
         val path = panel.bridgePath()
-        val query = panelQuery(scope.locale, scope.session.takeIf { panel.sessionScoped }, scope.version)
+        val query = panelQuery(scope.locale, scope.session.takeIf { panel.sessionScoped }, scope.version, panel.offered)
         val response = checkNotNull(Reader(scope.local, current).document(path, query))
         panel.document(response)
     }

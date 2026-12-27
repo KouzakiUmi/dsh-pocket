@@ -232,6 +232,7 @@ internal fun rememberPluginRuntime(
         PluginRuntime(host, scope, web, strings, context, latest, callbacks, activity, jobs)
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    SideEffect { runtime.stream.declare(runtime, panes?.offered) }
     DisposableEffect(runtime, lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) runtime.media.dispose()
@@ -240,6 +241,7 @@ internal fun rememberPluginRuntime(
         onDispose {
             lifecycle.removeObserver(observer)
             runtime.media.dispose()
+            runtime.stream.declare(runtime, null)
         }
     }
     if (panes?.media?.isNotEmpty() == true) {
