@@ -159,6 +159,7 @@ private fun searchRows(strings: L10n, locales: List<L10n>, availability: Setting
     row(Plugins, "pluginsMarketTitle") { it.pluginsMarketTitle to it.searchKwPluginsMarket }
     row(WebSearch, "searchApiKey") { it.searchApiKey to it.searchKwWebSearchKey }
     row(AppearancePage, "shellAccentColor") { it.shellAccentColor to it.searchKwAccent }
+    row(Launcher, "iconShortcutRow") { it.iconShortcutRow to it.searchKwIconShortcut }
     row(AppearancePage, "pluginsFeatureIcons") { it.pluginsFeatureIcons to it.searchKwTileStyle }
     row(AppearancePage, "hubSettingsUiFont") { it.hubSettingsUiFont to it.searchKwUiFont }
     row(AppearancePage, "hubSettingsMonoFont") { it.hubSettingsMonoFont to it.searchKwMonoFont }

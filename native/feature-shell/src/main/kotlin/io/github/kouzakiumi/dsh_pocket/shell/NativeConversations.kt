@@ -511,8 +511,10 @@ private fun HostDestinations(
             if (terminal.showing) terminal.Screen(strings)
             else if (hidden == null) LinearProgressIndicator() else {
                 val member = model.memberChat(carrier)
+                val busySteer = if (!model.agentOnly && !model.safeMode && carrier.allowsEndpoint("settings/describe"))
+                    io.github.kouzakiumi.dsh_pocket.settings.rememberAgentBusySteer(carrier, strings, ::current) else false
                 AgentRoute(agentHost, strings, back, hidden, initialSessionKey = member, drafts = model.agentDrafts,
-                    palette = palette,
+                    palette = palette, busySteer = busySteer,
                     current = ::current,
                     local = model.managedLocal,
                     onLoginTerminal = { command, valid -> terminal.open("", valid, command) },

@@ -57,12 +57,14 @@ internal class ChatAppSession(val source: String, private val budget: ChatAppBud
     var link by mutableStateOf<String?>(null)
     var left by mutableStateOf(false)
     val errors = mutableStateListOf<String>()
+    @Volatile private var document: ByteArray? = null
     private var nonce = ""
     private var style = ""
     private var lastLeft = 0L
     private var paused = false
 
     fun close() {
+        document = null
         val old = web
         web = null
         stopped = true
@@ -97,8 +99,10 @@ internal class ChatAppSession(val source: String, private val budget: ChatAppBud
         nonce = UUID.randomUUID().toString()
         ready = false
         errors.clear()
-        view.loadDataWithBaseURL(origin.toString(), miniAppDocument(source, nonce, style, paused),
-            "text/html", "UTF-8", null)
+        // Serve the entry document in memory at its real per-fence origin. A
+        // synthetic data: top-level navigation is rejected by the navigation guard.
+        document = miniAppDocument(source, nonce, style, paused).encodeToByteArray()
+        if (view.url == origin.toString()) view.reload() else view.loadUrl(origin.toString())
         val token = nonce
         view.postDelayed({ if (view === web && token == nonce) ready = true }, 8000)
     }
@@ -148,6 +152,13 @@ internal class ChatAppSession(val source: String, private val budget: ChatAppBud
                 }
                 override fun shouldInterceptRequest(v: WebView, request: WebResourceRequest): WebResourceResponse? {
                     val u = request.url
+                    if (request.isForMainFrame && request.method == "GET" && u.toString() == origin.toString()) {
+                        document?.let { bytes ->
+                            return WebResourceResponse("text/html", "UTF-8", 200, "OK",
+                                mapOf("Cache-Control" to "no-store", "Content-Security-Policy" to APP_POLICY),
+                                bytes.inputStream())
+                        }
+                    }
                     if (!request.isForMainFrame && (u.scheme in listOf("data", "blob") ||
                         miniAppNavigation(origin, u.toString()) == AppNavigation.Confirm)) return null
                     return WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(), null)

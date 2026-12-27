@@ -10,7 +10,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
@@ -71,61 +70,67 @@ internal fun rememberOpenChatReader(
             "mineText" to colors.onPrimaryContainer.toArgb(), "other" to colors.surfaceContainerHigh.toArgb())
     }
     val rows by rememberUpdatedState(items)
-    LaunchedEffect(owner, activity, strings, lifecycle, quoting, palette, source.agent) {
-        // The projection can resume on a different dispatcher. Dialog, Toast and
-        // lifecycle callbacks must always use the Activity's main looper.
-        withContext(Dispatchers.Main.immediate) {
-            var dialog: NativeChatReader? = null
-            var attached = true
-            fun live() = attached && open && current.owner == owner && current.waiting == null &&
-                !activity.isFinishing && !activity.isDestroyed && current.current()
-            fun unavailable() {
-                if (live()) Toast.makeText(activity, strings.nativeReaderUnavailable, Toast.LENGTH_SHORT).show()
-                open = false
+    // Project off the UI thread. Only the composition owns the Android window.
+    // In particular, cancelling a projection on STOP must not dismiss a newer reader.
+    key(owner, activity, strings, lifecycle, quoting, palette, source.agent) {
+        var window by remember { mutableStateOf<ReaderWindow?>(null) }
+        var dialog by remember { mutableStateOf<NativeChatReader?>(null) }
+        val live = {
+            open && current.owner == owner && current.waiting == null && !activity.isFinishing &&
+                !activity.isDestroyed && current.current()
+        }
+        fun unavailable() {
+            if (live()) Toast.makeText(activity, strings.nativeReaderUnavailable, Toast.LENGTH_SHORT).show()
+            open = false
+        }
+        LaunchedEffect(Unit) {
+            val projection = ChatReaderProjection(strings, source.agent)
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                snapshotFlow { rows }.conflate().collect { next ->
+                    if (!live()) {
+                        open = false
+                        return@collect
+                    }
+                    val projected = withContext(Dispatchers.Default) { projection.project(next) }
+                    if (live()) window = projected
+                    delay(80)
+                }
             }
-            try {
-                lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                    val projection = ChatReaderProjection(strings, source.agent)
-                    var first = true
-                    snapshotFlow { rows to current.running }.conflate().collect { (items, running) ->
-                        if (!live()) {
-                            open = false
-                            return@collect
-                        }
-                        val window = withContext(Dispatchers.Default) { projection.project(items) }
-                        if (!live()) {
-                            open = false
-                            return@collect
-                        }
-                        val subtitle = window.subtitle(running, strings)
-                        val existing = dialog
-                        if (existing == null) {
-                            if (window.rows.isEmpty()) return@collect unavailable()
-                            val payload = NativeChatPayload(window.rows, strings.readerLabels(subtitle, quoting), palette)
-                            val useQuote: ((NativeChatRow) -> Unit)? = if (!quoting) null else { row ->
-                                if (live() && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                                    open = false
-                                    dialog?.dismiss()
-                                    onQuote?.invoke(row.text)
-                                }
-                            }
-                            dialog = NativeChatReader(activity, payload, useQuote).apply {
-                                setOnDismissListener { if (attached) open = false }
-                                show()
-                            }
-                        } else existing.render(window.rows, subtitle, if (first) -1 else window.changedFrom)
-                        first = false
-                        delay(80)
+        }
+        val shown = window
+        if (shown != null && shown.rows.isEmpty()) {
+            SideEffect { unavailable() }
+        } else if (shown != null) {
+            val subtitle = shown.subtitle(source.running, strings)
+            DisposableEffect(Unit) {
+                val payload = NativeChatPayload(shown.rows, strings.readerLabels(subtitle, quoting), palette)
+                val useQuote: ((NativeChatRow) -> Unit)? = if (!quoting) null else { row ->
+                    if (live() && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                        open = false
+                        dialog?.dismiss()
+                        onQuote?.invoke(row.text)
                     }
                 }
-            } catch (cancel: CancellationException) {
-                throw cancel
-            } catch (_: Exception) {
-                unavailable()
-            } finally {
-                attached = false
-                dialog?.setOnDismissListener(null)
-                dialog?.dismiss()
+                var attached = true
+                val reader = NativeChatReader(activity, payload, useQuote)
+                reader.setOnDismissListener { if (attached) open = false }
+                try {
+                    if (live()) {
+                        reader.show()
+                        dialog = reader
+                    }
+                } catch (_: android.view.WindowManager.BadTokenException) {
+                    unavailable()
+                }
+                onDispose {
+                    attached = false
+                    reader.setOnDismissListener(null)
+                    reader.dismiss()
+                }
+            }
+            val active = dialog
+            SideEffect {
+                if (active?.isShowing == true && live()) active.render(shown.rows, subtitle, shown.changedFrom)
             }
         }
     }

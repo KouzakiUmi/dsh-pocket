@@ -6,6 +6,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.core.view.descendants
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
@@ -49,8 +52,17 @@ class ChatMarkdownTest {
         rule.waitUntil(5_000) {
             rule.onAllNodesWithTag("chat-app-viewport").fetchSemanticsNodes().size == 1
         }
-        rule.waitUntil(15_000) {
-            rule.onAllNodesWithText(strings.viewAppErrors(1)).fetchSemanticsNodes().isNotEmpty()
+        try {
+            rule.waitUntil(15_000) {
+                rule.onAllNodesWithText(strings.viewAppErrors(1)).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
+            val browser = rule.runOnUiThread {
+                android.view.inspector.WindowInspector.getGlobalWindowViews().filterIsInstance<android.view.ViewGroup>()
+                    .asSequence().flatMap { it.descendants }.filterIsInstance<android.webkit.WebView>()
+                    .map { "title=" + it.title + ", progress=" + it.progress + ", visible=" + it.isShown }.toList()
+            }
+            throw AssertionError("Synthetic mini app $browser " + rule.onRoot().printToString(), timeout)
         }
         rule.onNodeWithText(strings.viewAppFullscreen).performClick()
         rule.onNodeWithContentDescription(strings.commonClose).performClick()

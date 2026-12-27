@@ -81,6 +81,15 @@
 | 图表、问答和模型卡片 | `9755bd950`、`e32a4afb0` → `86e0e1bc5`，`49290eb4d` → `2d908e62b`，`4aae90221` → `de220393e`，`4a974ac78` → `0d5212474`，`181867235` → `a3f29928f` | VisualReplyTest、ChatMarkdownTest。雷达图维度、空段、历史答卷、模型格式兼容、触摸抬起读数与双击复位。 |
 | 本机维护和安全模式 | `f17c9e964` → `606fe9b13`，`c059010fa` → `534762a1d`，`2ccdc7361` → `e2607905c` | EngineReportTest、ManagedEngineTest、ProfilePatchMigrationTest、SetupPagesTest。Root 复查、重启、共享目录、索引救援、保留选项、恢复预检和日志。未对真实数据做重置。 |
 | MCP 运行和导入 | `acda41f84` → `c867438a6`，`a4225dc26` → `cad97482f`，`a806919ad` → `ab0ef2ec0` | McpSettingsLogicTest、McpSettingsTest。订阅状态，显式探测和重启，预览后导入，登录变化或摘要失效不重放。 |
+| 设置导航与搜索 | `af85a3573`、`bb3caa92b`、`945e6d31f` | NativeSettingsSearchIndexTest、EngineSettingsTest。多语言别名、一次性打开当前主机、界面页通用字段和隐私页分享配置。开启日志上报仍需确认。 |
+| 低权限和本机工具 | `709996e42` → `59db15e96`，`957582338` → `7d0c333a2`，`f7cabaa9e` → `fe9d2de03`、`25593ace9` | EngineReportTest、SetupPagesTest、PhoneTraceReportTest、PhoneOperatorModelsTest、RuntimeLogsTest。安全模式修复草稿、同任务操作回执、启动日志。宿主 mkfifo 用例依赖 Linux。 |
+| 插件、账号和 MCP | `66256524e` → `79006c5b9`，`dcc0297ba` → `abe8a9050`，`a6c06128f` → `061e02711`，`871211ea5` → `09a3c75d9`、`25593ace9`，`00e016c42` → `410521523`，`53d16a13b`、`bb706ba48` → `75b295b46` | HttpWsCarrierTest、McpSettingsLogicTest、McpSettingsTest、PluginSettingsLogicTest。按随包 bridge 的 /dsh-go/v1/plugin-config 接口读写，主机配置、高级页、官方连接器、授权与嵌套类型。只在直连主机开放该配置接口。 |
+| 对话展示 | `d16195e51` → `476c74d70`，`b725eb73f` → `3dbcc2893`，`6d4833319` → `eb73f0471`，`c34ae6262` → `f5a8746cc`，`5f788a764` → `f6c1d7efa` | VisualReplyTest、ChatMarkdownTest、ChatScreenStateTest、ChatScreenTest、SetupPagesTest、ManagedEngineTest。模型组件、表格、动态工具栏与按偏好显示的动效。旧 Android 的模糊效果分段近似。 |
+| 计划与文件 | `9605bfa04`、`0198e3589`、`18199e0e3` | ChatTimelineModelTest、ChatTimelineTest、SessionArtifactsTest。计划工具按回执区分已执行和下一步，保留原文。修改卡最多三项，交付卡默认四项，预览沿用会话隔离和历史快照。 |
+| 外观与应用图标 | `3a169866d` → `064e482f6`，`3bfaac0ed` → `bbc362e4a` | SetupPagesTest、ManagedEngineTest、ShellShortcutsTest。恢复三套图标、四列桌面图标和图片快捷方式，实际固定以系统回执为准。 |
+| Agent 审批与发送 | `945e6d31f`、`0f4abe1aa` → `a6106eb76` | AgentTimelineTest、AgentControllerTest、AgentScreenTest、EngineSettingsLogicTest。展示授权规则范围，中断等待旧轮次停止，同一登录和同一进程才继续。 |
+
+[52054536302](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/52054536302)（`af85a3573`）的 Android 宿主、平台和综合交互通过。Linux 上的符号链接和文件覆盖用例已通过。verify 发现字幕下载取消后删除没有等写入 Job 完全退出，见 `25593ace9`。函数图已通过。小应用报错、阅读器、渠道快捷弹层由集成负责人跟进复验。
 
 [52052040531](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/52052040531)（`1d544d9e7`）除聊天外验证通过。阅读器对话框与延时创建 WebView 的主线程调度见 `a89b4fe77`，函数图点按见 `a3f29928f`，由主线集成负责人跟进。Windows 宿主补测的两项符号链接用例在创建链接时因系统权限失败，交 Linux CI 复验。
 

@@ -211,7 +211,14 @@ class ChatTimelineTest {
         fun open() {
             rule.onNodeWithTag("chat_item-a2-more").performClick()
             rule.onNodeWithTag("chat_item-a2-reader").performScrollTo().performClick()
-            rule.waitUntil(5_000) { shown() }
+            try {
+                rule.waitUntil(5_000) { shown() }
+            } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
+                val contents = rule.runOnUiThread {
+                    readerViews().filterIsInstance<TextView>().map { it.text.toString().take(80) }.toList()
+                }
+                throw AssertionError("Synthetic reader visible text $contents", timeout)
+            }
         }
         open()
         rule.waitUntil(5_000) {
