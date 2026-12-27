@@ -26,7 +26,12 @@ import io.github.kouzakiumi.dsh_pocket.shell.DeviceSettingsHost
 import io.github.kouzakiumi.dsh_pocket.shell.NativeMainActivity
 import io.github.kouzakiumi.dsh_pocket.shell.StandaloneChatHost
 
-class PocketApplication : Application(), StandaloneChatHost, VoicePlatform by PocketVoicePlatform() {
+class PocketApplication : Application(), StandaloneChatHost, VoicePlatform by PocketVoicePlatform(),
+    io.github.kouzakiumi.dsh_pocket.shell.PocketUpdateHost {
+    override val pocketUpdateInstaller by lazy {
+        io.github.kouzakiumi.dsh_pocket.update.AndroidPocketUpdateInstaller(this)
+    }
+
     override fun saveLegacyDownload(input: java.io.InputStream, directory: java.io.File, name: String) =
         io.github.kouzakiumi.dsh_pocket.files.LegacyDownloads.copy(input, directory, name)
 
