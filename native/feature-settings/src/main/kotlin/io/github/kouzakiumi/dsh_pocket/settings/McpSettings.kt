@@ -67,6 +67,8 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRetry
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonSave
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonSaved
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpAddTitle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpAdvanced
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpAdvancedHint
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpArgLines
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpArgs
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mcpAuth
@@ -176,6 +178,8 @@ private fun McpSettingsPage(
     val gateway = remember(carrier) { CarrierMcpSettingsGateway(carrier) { active() } }
     val controller = remember(gateway, scope) { McpSettingsController(gateway, scope) }
     var importing by remember { mutableStateOf(false) }
+    var advanced by remember { mutableStateOf<CustomMcpServer?>(null) }
+    val plugins = remember(carrier) { CarrierPluginSettingsGateway(carrier) { active() } }
     val state by controller.state.collectAsState()
     val hosted = remember(carrier, scope) { McpHostPage(PresetHost(carrier) { active() }, scope) }
     val runtime = remember(carrier, scope) {
@@ -192,10 +196,13 @@ private fun McpSettingsPage(
         hosted.refresh()
     }
     DisposableEffect(controller) { onDispose { controller.cancel(); hosted.dispose() } }
-    BackHandler(enabled = state.page is McpPageMode.Edit) { controller.navigateBack() }
+    BackHandler(enabled = state.page is McpPageMode.Edit && advanced == null) { controller.navigateBack() }
 
     val hostEditor = hosted.editor
-    if (hostEditor != null) {
+    val row = advanced
+    if (row != null) {
+        McpAdvancedPage(plugins, controller, row, strings, modifier) { advanced = null }
+    } else if (hostEditor != null) {
         val names = state.servers.map { it.name } + runtime.rows.keys + hostEditor.before.rows.map { it.name }
         McpHostForm(hosted, hostEditor, runtime, names, strings, modifier)
     } else McpSettingsContent(
@@ -218,6 +225,10 @@ private fun McpSettingsPage(
         modifier = modifier,
         runtime = runtime,
         hosted = hosted,
+        onAdvanced = if (plugins.capabilities().canConfigure) ({ server ->
+            if (active() && controller.state.value.acceptsRuntime(server.name) &&
+                controller.state.value.servers.any { it === server }) advanced = server
+        }) else null,
         onImport = if (gateway.canImport) ({ if (active()) importing = true }) else null,
     )
     if (importing) McpImportSheet(gateway, strings) {
@@ -244,6 +255,7 @@ internal fun McpSettingsContent(
     modifier: Modifier = Modifier,
     runtime: McpRuntime? = null,
     hosted: McpHostPage? = null,
+    onAdvanced: ((CustomMcpServer) -> Unit)? = null,
     onImport: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -595,7 +607,15 @@ internal fun McpSettingsContent(
                             )
                         }
 
-                        if (runtime != null && managed != null && state.servers.any { it.id == page.editingId && it.enabled }) {
+                        val existing = state.servers.singleOrNull { it.id == page.editingId && it.enabled }
+                        if (onAdvanced != null && existing != null) {
+                            DshSettingsSection {
+                                DshSettingsRow(strings.mcpAdvanced, Modifier.testTag("mcp-advanced"),
+                                    subtitle = strings.mcpAdvancedHint, onClick = { onAdvanced(existing) },
+                                    enabled = state.acceptsRuntime(existing.name) && runtime?.busy.isNullOrEmpty())
+                            }
+                        }
+                        if (runtime != null && managed != null && existing != null) {
                             McpEditorActions(runtime, managed, strings, state.acceptsRuntime(managed.name))
                         }
                         Button(

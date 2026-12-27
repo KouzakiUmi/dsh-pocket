@@ -624,6 +624,22 @@ internal class McpSettingsController(
         }
     }
 
+    /** An advanced edit may update the row's base only if the ordinary form is still identical. */
+    suspend fun refreshAdvanced(server: CustomMcpServer) {
+        val state = _state.value
+        val page = state.page as? McpPageMode.Edit ?: return
+        if (cancelled || page.editingId != server.id || !state.acceptsRuntime(server.name) ||
+            state.servers.none { it === server }) return
+        val list = gateway.listCustomServers() ?: return
+        if (cancelled || !list.available || list.revision == null) return
+        val next = list.servers.singleOrNull { it.id == server.id } ?: return
+        if (next.editableDraft != server.editableDraft || next.inherited != server.inherited || !next.enabled) return
+        _state.update { old ->
+            if (old.page !== page || old.draft != state.draft || old.saving) old
+            else old.copy(servers = list.servers, revision = list.revision)
+        }
+    }
+
     fun navigateBack(): Boolean {
         if (_state.value.page is McpPageMode.Edit) {
             if (_state.value.saving) return true

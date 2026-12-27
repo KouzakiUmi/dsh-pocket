@@ -178,24 +178,7 @@ internal fun McpHostForm(
                     McpInput(draft, "env", s.mcpEnv, enabled, update, s.mcpEnvLines, multiline = true, masked = true)
                     McpInput(draft, "cwd", s.mcpCwd, enabled, update, s.mcpCwdHint)
                 }
-                Text(s.mcpToolLoading, style = MaterialTheme.typography.titleSmall)
-                McpChoice(s.mcpToolLoadingEager, s.mcpToolLoadingOnDemand, !draft.onDemand, enabled) {
-                    editor.draft = draft.copy(onDemand = !it)
-                }
-                Text(s.mcpToolLoadingHint, style = MaterialTheme.typography.bodySmall)
-                Text(s.mcpTimeouts, style = MaterialTheme.typography.titleSmall)
-                McpInput(draft, "toolCallTimeoutMs", s.mcpTimeoutToolCall, enabled, update, "60")
-                McpInput(draft, "startupTimeoutMs", s.mcpTimeoutStartup, enabled, update, "30")
-                McpInput(draft, "closeTimeoutMs", s.mcpTimeoutClose, enabled, update, "5")
-                Text(s.mcpDefaultsHint, style = MaterialTheme.typography.bodySmall)
-                DshSettingsRow(s.mcpReconnectOn, trailing = {
-                    Switch(draft.reconnect, { editor.draft = draft.copy(reconnect = it) }, enabled = enabled)
-                })
-                if (draft.reconnect) {
-                    McpInput(draft, "maxAttempts", s.mcpReconnectAttempts, enabled, update, "10")
-                    McpInput(draft, "initialDelayMs", s.mcpReconnectFirst, enabled, update, "0.5")
-                    McpInput(draft, "maxDelayMs", s.mcpReconnectLongest, enabled, update, "30")
-                }
+                McpOptions(draft, enabled, s) { editor.draft = it }
                 val managed = original?.name?.let { runtime.rows[it] }
                 if (managed != null && original?.enabled == true) {
                     McpEditorActions(runtime, managed, s, !busy && draft == editor.initial)
@@ -227,6 +210,29 @@ internal fun McpHostForm(
 }
 
 @Composable
+internal fun McpOptions(draft: McpHostDraft, enabled: Boolean, s: L10n, change: (McpHostDraft) -> Unit) {
+    val update: (String, String) -> Unit = { key, text -> change(draft.text(key, text)) }
+    Text(s.mcpToolLoading, style = MaterialTheme.typography.titleSmall)
+    McpChoice(s.mcpToolLoadingEager, s.mcpToolLoadingOnDemand, !draft.onDemand, enabled) {
+        change(draft.copy(onDemand = !it))
+    }
+    Text(s.mcpToolLoadingHint, style = MaterialTheme.typography.bodySmall)
+    Text(s.mcpTimeouts, style = MaterialTheme.typography.titleSmall)
+    McpInput(draft, "toolCallTimeoutMs", s.mcpTimeoutToolCall, enabled, update, "60")
+    McpInput(draft, "startupTimeoutMs", s.mcpTimeoutStartup, enabled, update, "30")
+    McpInput(draft, "closeTimeoutMs", s.mcpTimeoutClose, enabled, update, "5")
+    Text(s.mcpDefaultsHint, style = MaterialTheme.typography.bodySmall)
+    DshSettingsRow(s.mcpReconnectOn, trailing = {
+        Switch(draft.reconnect, { change(draft.copy(reconnect = it)) }, enabled = enabled)
+    })
+    if (draft.reconnect) {
+        McpInput(draft, "maxAttempts", s.mcpReconnectAttempts, enabled, update, "10")
+        McpInput(draft, "initialDelayMs", s.mcpReconnectFirst, enabled, update, "0.5")
+        McpInput(draft, "maxDelayMs", s.mcpReconnectLongest, enabled, update, "30")
+    }
+}
+
+@Composable
 private fun McpChoice(left: String, right: String, first: Boolean, enabled: Boolean, choose: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterChip(first, { choose(true) }, { Text(left) }, Modifier.weight(1f), enabled = enabled)
@@ -235,7 +241,7 @@ private fun McpChoice(left: String, right: String, first: Boolean, enabled: Bool
 }
 
 @Composable
-private fun McpInput(
+internal fun McpInput(
     draft: McpHostDraft, key: String, label: String, enabled: Boolean,
     update: (String, String) -> Unit, hint: String = "", multiline: Boolean = false, masked: Boolean = false,
 ) {
