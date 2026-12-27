@@ -11,6 +11,8 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.coroutines.suspendCoroutine
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 
 /** Owns the user-confirmed sequence even if its originating page is popped during a stop.
@@ -44,12 +46,19 @@ internal class PocketEngineRecovery(private val app: Context) : EngineRepairHost
 
     override fun failureLog(expected: EngineReport): List<String> {
         verify(expected)
-        val source = runtime.failureLog().ifEmpty { runtime.recentLogs(300) }
+        val source = runtime.failureLog().ifEmpty { runtime.diagnosticLogs().takeLast(300) }
         val guard = LogRedactor()
         val lines = source.map { LogRedactor.redact(guard.line(it)).take(4096) }
         verify(expected)
         return lines
     }
+
+    override fun engineLogs(): Flow<List<String>> = callbackFlow<Unit> {
+        val sink = RuntimeController.EventSink { event -> if (event["type"] == "logs") trySend(Unit) }
+        runtime.addSink(sink)
+        trySend(Unit)
+        awaitClose { runtime.removeSink(sink) }
+    }.conflate().map { runtime.diagnosticLogs() }.flowOn(Dispatchers.IO)
 
     override fun openEngineFiles(activity: Activity, expected: EngineReport): Boolean {
         if (activity.isFinishing || activity.isDestroyed || !expected.showSharing) return false

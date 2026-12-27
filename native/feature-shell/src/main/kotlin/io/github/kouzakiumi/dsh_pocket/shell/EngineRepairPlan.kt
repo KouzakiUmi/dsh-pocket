@@ -5,6 +5,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 interface EngineRepairHost : EngineRecoveryHost {
     suspend fun inspect(expected: EngineReport): EngineRepairPlan
     fun failureLog(expected: EngineReport): List<String>
+    fun engineLogs(): kotlinx.coroutines.flow.Flow<List<String>>
 }
 
 sealed interface SafeRepair : EngineRecovery {
@@ -53,6 +54,7 @@ data class EngineRepairPlan(
     val thirdParty: List<String>, val hazards: List<EngineHazard>, val restore: EngineRestorePlan?,
     val failure: EngineFailureKind?, val failedSafe: Boolean, val reason: String?,
     val suspects: List<String>, val requires: List<String>, val tawc: Boolean,
+    val showFailure: Boolean,
 ) {
     fun matches(request: SafeRepair): Boolean = when (request) {
         is SafeRepair.Restore -> restore == request.plan && request.plan.useful
@@ -102,7 +104,9 @@ data class EngineRepairPlan(
                 EngineFailureKind.entries.firstOrNull { it.key == failure["kind"] }, failure["safeMode"] == true,
                 raw["safeReason"]?.takeIf { it == "auto" || it == "probation" } as? String,
                 (failure.names("suspects") + failure.names("recent")).distinct(), failure.names("requiredRows"),
-                raw["tawcRecoveryAvailable"] == true && raw["personalRootEnabled"] != true)
+                raw["tawcRecoveryAvailable"] == true && raw["personalRootEnabled"] != true,
+                raw["failure"] != null && raw["phase"] in setOf("error", "installed") &&
+                    !(raw["phase"] == "error" && (raw["error"] as? String)?.trim()?.startsWith("start failed:") == true))
         }
     }
 }

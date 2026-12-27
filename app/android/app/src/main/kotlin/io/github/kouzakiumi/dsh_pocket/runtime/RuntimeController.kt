@@ -1284,6 +1284,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
     }
 
     fun recentLogs(lines: Int): List<String> = runtimeLogs.recent(lines)
+    internal fun diagnosticLogs(): List<String> = runtimeLogs.diagnostics()
     fun logSnapshot(lines: Int): Map<String, Any?> = runtimeLogs.snapshot(lines).toMap()
 
     // ── Safe mode / last known good (called by RuntimePlugin) ───────────────────────
