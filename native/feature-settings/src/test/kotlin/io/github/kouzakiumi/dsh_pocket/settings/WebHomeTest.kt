@@ -142,6 +142,23 @@ class WebHomeTest {
         assertTrue(WebChrome.Seat.layout().contains("--dsh-app-lead-h:39px"))
     }
 
+    @Test fun explicitDestinationsUseTheSameQuotedTargetsAtHomeAndInAStandaloneDocument() {
+        val session = "quoted \"id\""
+        val chat = webLaunch(session = session, cordis = true)
+        assertEquals(session, chat.session)
+        assertEquals(JsonPrimitive("cordis"), chat.target["panel"])
+        assertEquals(webSessionTarget(session, true), chat.script())
+        assertTrue(chat.script().contains(JsonPrimitive(session).toString()))
+        assertEquals(JsonPrimitive(true), webLaunch(sidebar = true).target["sidebar"])
+        assertEquals(JsonPrimitive("plugins"), webLaunch(place = PluginWebPlace.SettingsPlugins).target["settings"])
+        assertEquals(JsonPrimitive("general"), webLaunch(place = PluginWebPlace.Settings).target["settings"])
+        assertEquals(JsonPrimitive(true), webLaunch(place = PluginWebPlace.NewChat).target["newSession"])
+        assertTrue(webLaunch(place = PluginWebPlace.VoiceInput).script().contains("Voice input"))
+        assertTrue(webLaunch(name = "sample-addon").script().contains("sample-addon"))
+        assertTrue(runCatching { webLaunch(name = "https://other.invalid/") }.isFailure)
+        assertEquals("", WebLaunch.home().script())
+    }
+
     @Test fun backgroundRecoveryReloadsOnlyASuspendedForwardAfterOneMinute() {
         assertFalse(reloadWebOnResume(local = true, hiddenAt = 123, now = 100_000))
         assertFalse(reloadWebOnResume(local = false, hiddenAt = 0, now = 100_000))

@@ -35,10 +35,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -114,9 +111,47 @@ internal fun webSessionHop(root: String, candidate: String): Boolean {
     return stamp.length in 1..19 && stamp.all { it in '0'..'9' }
 }
 
-internal fun webSessionTarget(id: String, cordis: Boolean = false) =
-    "window.__dshAppOpen && window.__dshAppOpen({session:" + JsonPrimitive(id) +
-        (if (cordis) ",panel:'cordis'" else "") + "});"
+/** A native page may request one of DSH's own controls, never a URL or arbitrary script. */
+class WebLaunch internal constructor(internal val target: JsonObject) {
+    internal val session get() = target.field("session")
+    internal fun script() = if (target.isEmpty()) "" else "window.__dshAppOpen && window.__dshAppOpen($target);"
+
+    companion object {
+        fun home() = WebLaunch(buildJsonObject {})
+    }
+}
+
+val LocalWebHomeLaunch = compositionLocalOf<((WebLaunch) -> Unit)?> { null }
+
+internal fun webLaunch(
+    name: String? = null, session: String? = null, cordis: Boolean = false, sidebar: Boolean = false,
+    place: PluginWebPlace? = null, landing: PluginIsland? = null,
+): WebLaunch {
+    if (landing != null) {
+        check(name == null && session == null)
+        return WebLaunch(landing.openTarget())
+    }
+    return WebLaunch(buildJsonObject {
+        when {
+            name != null -> {
+                require(validPluginName(name))
+                putJsonArray("pluginItem") { add(name) }
+            }
+            !session.isNullOrBlank() -> {
+                put("session", session)
+                if (cordis) put("panel", "cordis")
+            }
+            sidebar -> put("sidebar", true)
+            place == PluginWebPlace.VoiceInput -> putJsonArray("pluginItem") { add("语音输入"); add("Voice input") }
+            place == PluginWebPlace.Settings -> put("settings", "general")
+            place == PluginWebPlace.SettingsPlugins -> put("settings", "plugins")
+            place == PluginWebPlace.NewChat -> put("newSession", true)
+            else -> Unit
+        }
+    })
+}
+
+internal fun webSessionTarget(id: String, cordis: Boolean = false) = webLaunch(session = id, cordis = cordis).script()
 
 /** The shell supplies a live local or SSH login, never a URL coming from the market. */
 class PluginWebHost(
@@ -402,15 +437,18 @@ class PluginWebHost(
         theme: () -> JsonObject, onReady: (Boolean) -> Unit, onGone: () -> Unit, fail: () -> Unit,
     ) {
         check(current() && (name == null || validPluginName(name)))
-        val destination = landing?.also { check(name == null && session == null && page.island == null) }?.openTarget()
-        val target = session?.takeIf { name == null && it.isNotBlank() }
         val island = page.island
+        check(island == null || landing == null)
+        val destination = webLaunch(name, session, cordis, sidebar, place, landing)
+        val target = destination.session
         val fragment = island?.spec?.fragment.orEmpty()
         fun withoutFragment(url: String) = if (fragment.isEmpty()) url else url.removeSuffix(fragment)
-        fun matches(url: String) = withoutFragment(url) == root || (target != null && webSessionHop(root, withoutFragment(url)))
+        fun sessionHop(url: String) = (target != null || bridge?.openingSession == true) &&
+            webSessionHop(root, withoutFragment(url))
+        fun matches(url: String) = withoutFragment(url) == root || sessionHop(url)
         var load = 0
         if (bridge != null) {
-            check(island == null && (!bridge.isHome || (name == null && destination == null)))
+            check(island == null && (!bridge.isHome || (name == null && landing == null)))
             bridge.attach(view, root, target, current)
         }
         if (island != null) {
@@ -453,10 +491,10 @@ class PluginWebHost(
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (!current() || !request.isForMainFrame || request.method != "GET") return true
                 val url = request.url.toString()
-                if (target != null && webSessionHop(root, withoutFragment(url))) return false
+                if (sessionHop(url)) return false
                 // Feedback is window.open(..., "_blank"). Only a user gesture on the
                 // active first-party page can leave its isolated WebView.
-                if (bridge != null && name == null && island == null && destination == null && request.hasGesture() &&
+                if (bridge != null && name == null && island == null && landing == null && request.hasGesture() &&
                     !request.isRedirect && webExternalLink(root, url)
                 ) view.context.forumBrowser(url)
                 return true
@@ -519,15 +557,7 @@ class PluginWebHost(
                 if (island == null) onReady(true)
                 val open = when {
                     island != null -> island.script(++load, theme())
-                    destination != null && !opened -> "window.__dshAppOpen(" + destination + ");"
-                    name != null && !opened -> "window.__dshAppOpen({pluginItem:[${JsonPrimitive(name)}]});"
-                    target != null && !opened -> webSessionTarget(target, cordis)
-                    sidebar && !opened -> "window.__dshAppOpen && window.__dshAppOpen({sidebar:true});"
-                    place == PluginWebPlace.VoiceInput && !opened ->
-                        """window.__dshAppOpen({pluginItem:["语音输入","Voice input"]});"""
-                    place == PluginWebPlace.Settings && !opened -> "window.__dshAppOpen({settings:'general'});"
-                    place == PluginWebPlace.SettingsPlugins && !opened -> "window.__dshAppOpen({settings:'plugins'});"
-                    place == PluginWebPlace.NewChat && !opened -> "window.__dshAppOpen({newSession:true});"
+                    !opened -> destination.script()
                     else -> ""
                 }
                 opened = true
@@ -573,6 +603,12 @@ fun SessionWeb(
     voiceInput: Boolean = false,
 ) {
     val remote = LocalRelayWeb.current
+    val launch = LocalWebHomeLaunch.current
+    if (relay && launch != null) {
+        // A relay cannot receive a target. Return to its one existing lease.
+        LaunchedEffect(Unit) { if (current()) launch(WebLaunch.home()) }
+        return
+    }
     if (relay && remote != null) {
         remote(current, onClose)
         return
@@ -596,6 +632,23 @@ internal fun AuthenticatedWeb(
     current: () -> Boolean, onClose: () -> Unit, cordis: Boolean = false, sidebar: Boolean = false,
     place: PluginWebPlace? = null, landing: PluginIsland? = null,
 ) {
+    val launch = LocalWebHomeLaunch.current
+    if (launch != null) {
+        // Only explicit full-page destinations pass here. Embedded plugin frames
+        // and configuration controls remain in their original native route.
+        val request = remember(host, name, session, cordis, sidebar, place, landing) {
+            runCatching { webLaunch(name, session, cordis, sidebar, place, landing) }.getOrNull()
+        }
+        if (request == null) {
+            BackHandler(onBack = onClose)
+            TextButton(onClick = onClose, modifier = Modifier.safeDrawingPadding()) {
+                Text(strings.webTargetPageFailed)
+            }
+        } else LaunchedEffect(request) {
+            if (current()) launch(request)
+        }
+        return
+    }
     val adapt = LocalWebPhoneLayout.current
     val bridge = remember(host, adapt, name, session, cordis, sidebar, place, landing) { WebHomeBridge(adapt) }
     WebPage(bridge, strings, local, onClose) {

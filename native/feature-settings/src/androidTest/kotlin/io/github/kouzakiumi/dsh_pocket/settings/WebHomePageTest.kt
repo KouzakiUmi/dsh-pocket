@@ -262,6 +262,45 @@ class WebHomePageTest {
         assertEquals("booted", result.get())
     }
 
+    @Test fun explicitSubpageTargetsReturnToWebHomeWithoutOpeningAnotherBrowserOrRelay() {
+        val opens = mutableListOf<WebLaunch>()
+        val host = PluginWebHost(0, "unused")
+        val views = object : PluginWebViews {
+            override fun setDark(webView: WebView, dark: Boolean) = error("unexpected browser")
+            override fun setTextZoom(webView: WebView, percent: Int) = error("unexpected browser")
+            override fun guard(webView: WebView, onGone: (Boolean) -> Unit) = error("unexpected browser")
+            override fun destroy(webView: WebView) = error("unexpected browser")
+        }
+        var route by mutableIntStateOf(0)
+        compose.setContent {
+            val relay: @Composable (() -> Boolean, (() -> Unit)?) -> Unit = { _, _ -> error("second lease") }
+            val handoff: (WebLaunch) -> Unit = { opens += it }
+            CompositionLocalProvider(LocalRelayWeb provides relay, LocalWebHomeLaunch provides handoff) {
+                when (route) {
+                    0 -> TextButton(onClick = { route++ }) { Text("Open plugin in Web") }
+                    1 -> AuthenticatedWeb(host, views, "test-addon", null, true, s, { true }, {})
+                    2 -> AuthenticatedWeb(host, views, null, "stale", true, s, { false }, {}, cordis = true)
+                    3 -> SessionWeb(null, "private", false, true, s, { true }, {}, cordis = true)
+                    else -> Unit
+                }
+            }
+        }
+        compose.runOnIdle { assertEquals(0, opens.size) }
+        compose.onNodeWithText("Open plugin in Web").performClick()
+        compose.runOnIdle {
+            assertEquals(webLaunch(name = "test-addon").target, opens.single().target)
+            route++
+        }
+        compose.runOnIdle {
+            assertEquals(1, opens.size)
+            route++
+        }
+        compose.runOnIdle {
+            assertEquals(2, opens.size)
+            assertEquals("", opens.last().script())
+        }
+    }
+
     @Test fun relayUsesTheLoginLauncherForHomeAndStandalonePagesWithoutAScriptTarget() {
         var standalone by mutableStateOf(true)
         compose.setContent {

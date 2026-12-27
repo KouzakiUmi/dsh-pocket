@@ -14,9 +14,11 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.entry.NativeShareIntake
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.WorkspaceSnapshot
+import io.github.kouzakiumi.dsh_pocket.settings.LocalWebHomeLaunch
 import io.github.kouzakiumi.dsh_pocket.settings.PluginWebHost
 import io.github.kouzakiumi.dsh_pocket.settings.WebHome
 import io.github.kouzakiumi.dsh_pocket.settings.WebHomeDraft
+import io.github.kouzakiumi.dsh_pocket.settings.WebLaunch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -32,6 +34,30 @@ internal fun ShellEntry.Page.hostRoute(): Any? = when (page) {
     ShellPage.EngineSettings, ShellPage.WebSearch, ShellPage.Subagent,
     ShellPage.PluginInventory, ShellPage.AgentLoop, ShellPage.Shell -> EngineSettingsPage(page.engineNamespace)
     else -> null
+}
+
+/** In Web mode an explicit “Open in Web” from a native subpage targets the
+ * existing login. The outer settings menu and the host navigator each supply
+ * the correct return path through returnToChat. */
+@Composable
+internal fun WithWebHomeLaunch(
+    model: ChatHostModel, carrier: DshCarrier, enabled: Boolean, returnToChat: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val visit = model.webVisit
+    val relay = model.relayHost
+    // Keep the NavHost in one composition slot while the directory resolves.
+    val available by rememberUpdatedState(enabled && !model.safeMode && !model.agentOnly && (relay || visit != null))
+    val launch: ((WebLaunch) -> Unit)? = if (!available) null else { request ->
+        if (available && model.owns(carrier) && !model.safeMode && !model.agentOnly &&
+            model.status != ChatHomeStatus.SignInRequired && model.relayHost == relay &&
+            (relay || model.webVisit === visit)
+        ) {
+            if (!relay) visit?.request(request)
+            returnToChat()
+        }
+    }
+    CompositionLocalProvider(LocalWebHomeLaunch provides launch, content = content)
 }
 
 @Composable
@@ -67,7 +93,8 @@ internal fun WebHomeRoute(
         WebHome(host, landing, newChat, model.managedLocal, model.relayHost, options.webPhoneLayout, s,
             current = { live() && (relay || model.webVisit === page && page != null) },
             onSession = { id -> if (page != null && live()) model.webSession(carrier, page, id) },
-            restore = { page?.session },
+            restore = { page?.session }, launch = page?.launch,
+            onLaunched = { item -> if (live() && model.webVisit === page) page?.delivered(item) },
             onNative = { if (model.owns(carrier)) shell.change { interfaceMode(false) } },
             onSettings = onSettings, onHost = { if (model.owns(carrier)) switching = true },
             onBack = { context.findComponentActivity()?.moveTaskToBack(true) },
