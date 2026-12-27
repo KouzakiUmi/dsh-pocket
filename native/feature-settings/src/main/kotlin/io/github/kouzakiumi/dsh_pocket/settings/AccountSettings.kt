@@ -351,6 +351,7 @@ fun AccountSettings(
             DshSettingsSection {
                 DshSettingsRow(s.searchApiKey, subtitle = s.engineProvidersTitle, enabled = ready,
                     onClick = onProviders, modifier = Modifier.testTag("account-providers"))
+                BalanceSettingsLine(s)
             }
         }
     }

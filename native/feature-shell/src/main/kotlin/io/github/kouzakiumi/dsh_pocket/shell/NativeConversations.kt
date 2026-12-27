@@ -53,6 +53,9 @@ import io.github.kouzakiumi.dsh_pocket.settings.share.isShareLink
 import io.github.kouzakiumi.dsh_pocket.settings.AgentSettings
 import io.github.kouzakiumi.dsh_pocket.settings.EngineSettings
 import io.github.kouzakiumi.dsh_pocket.settings.AccountSettings
+import io.github.kouzakiumi.dsh_pocket.settings.WithHostBalance
+import io.github.kouzakiumi.dsh_pocket.settings.LowBalanceBanner
+import io.github.kouzakiumi.dsh_pocket.settings.ChatUsageFooter
 import io.github.kouzakiumi.dsh_pocket.settings.VoiceSettings
 import io.github.kouzakiumi.dsh_pocket.settings.LocalVoiceModel
 import io.github.kouzakiumi.dsh_pocket.settings.VoiceModelNotices
@@ -330,8 +333,14 @@ internal fun NativeConversations(
         }
         val voiceModel = model.voiceModel
         CompositionLocalProvider(LocalRelayWeb provides relay, LocalVoiceModel provides voiceModel) {
-            HostDestinations(strings, model, carrier, activityLifecycle, publisher, inbox, options, onVisualReplies,
-                onEngine, onSettings, onSettingsSearch, quick, onSetupPage, shell)
+            val origin = model.localOrigin.takeIf { model.managedLocal && !model.safeMode && !model.agentOnly }
+            WithHostBalance(carrier, origin, model.modelRevision, strings, current = {
+                origin != null && model.owns(carrier) && origin == model.localOrigin &&
+                    model.managedLocal && !model.safeMode && !model.agentOnly
+            }) {
+                HostDestinations(strings, model, carrier, activityLifecycle, publisher, inbox, options, onVisualReplies,
+                    onEngine, onSettings, onSettingsSearch, quick, onSetupPage, shell)
+            }
             if (voiceModel != null) VoiceModelNotices(strings, voiceModel)
         }
     }
@@ -1696,6 +1705,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     )
     val row = model.sessions.firstOrNull { it.sessionId == chat.id }
     var picking by remember(chat) { mutableStateOf(false) }
+    var showUsage by remember(chat, actions) { mutableStateOf(false) }
     var chooseMedia by remember(chat, actions) { mutableStateOf(false) }
     val generation = chat.generation
     if (picking) ChatAttachmentSheet(strings, images, includeFiles = true, onDismiss = { picking = false },
@@ -1704,6 +1714,12 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             val local = LocalContext.current.applicationContext as? StandaloneChatHost
             fun available() = picking && model.selection === chat && model.owns(host) &&
                 actions != null && chat.owns(actions) && !chat.busy
+            SessionUsageChoice(frame, strings) {
+                if (available()) {
+                    picking = false
+                    showUsage = true
+                }
+            }
             io.github.kouzakiumi.dsh_pocket.settings.SessionModeRows(host, frame, strings,
                 row?.projections?.permissionPreset, under = false, readOnly = row?.isSubagent == true,
                 local = local?.localPermissions.takeIf { model.managedLocal && !model.safeMode }, current = ::available)
@@ -1721,6 +1737,11 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     }
     var chooseModel by remember(actions, model.modelRevision) { mutableStateOf(false) }
     val currentModel = chat.chosenModel ?: row?.projections?.nextModel
+    if (showUsage && actions != null) SessionUsageSheet(frame, strings, currentModel, { showUsage = false }) {
+        ChatUsageFooter(host, strings, currentModel?.provider, model.workOnly || model.safeMode) {
+            showUsage && model.owns(host) && model.selection === chat && chat.owns(actions)
+        }
+    }
     val execution = rememberExecHostSubtitle(model, host, chat.id, strings) {
         chat === model.selection && model.owns(host) && chat.session.state.value.actions === actions
     }
@@ -1974,6 +1995,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         reuse = { mode -> if (writable()) chat.generation = mode }) {
     WithReplyVersions(model, chat, frame, strings, timeline, images, imageLoader) {
         ChatScreen(state, strings, ChatScreenCallbacks(
+            balanceBanner = { LowBalanceBanner(strings, frame.running) },
             showRequests = !callOpen, editorOwner = chat, onEditor = { editor.field = it },
             placeholder = generation?.hint(strings, images.images.isNotEmpty()),
             onPreviewKey = candidates::key, onExpand = { candidates.expanded = it }, onPickMention = candidates::pick,
