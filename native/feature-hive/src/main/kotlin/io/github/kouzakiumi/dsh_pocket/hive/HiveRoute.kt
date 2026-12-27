@@ -89,7 +89,7 @@ fun HiveRoute(
         BackHandler { leave() }
         HiveRoomScreen(HiveRoomScreenState(loading = target == null,
             error = if (target != null) strings.chatDisconnected else null), strings,
-            HiveRoomCallbacks(onBack = ::leave, onRetry = { primary?.refresh() }), modifier)
+            HiveRoomCallbacks(onBack = ::leave, onRetry = { network?.refresh() ?: primary?.refresh() }), modifier)
         return
     }
     val profiles = network?.profiles.orEmpty()
@@ -198,7 +198,7 @@ internal fun HiveConnected(
         DisposableEffect(client) { onDispose { client.closeAsync() } }
     }
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, client) {
+    if (network == null) DisposableEffect(lifecycleOwner, client) {
         var paused = false
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE) paused = true
