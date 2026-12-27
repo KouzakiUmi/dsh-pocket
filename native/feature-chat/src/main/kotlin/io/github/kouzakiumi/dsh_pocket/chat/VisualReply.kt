@@ -145,9 +145,76 @@ internal fun parseVisualReply(
                 in visualInputTypes -> replyInput(type, obj, requireNotNull(data))
                 "form" -> {
                     require(model && bound != null)
-                    obj.only("children", "submitLabel")
+                    obj.only("children", "submitLabel", "label")
                     val children = obj.itemsOf("children", 16).map { part(it.jsonObject, depth + 1) }
-                    ReplyForm(children, obj["submitLabel"]?.label(40)).also { require(it.fields.isNotEmpty()) }
+                    ReplyForm(children, obj["submitLabel"].displayText(80), obj["label"].displayText())
+                        .also { require(it.fields.isNotEmpty()) }
+                }
+                in sectionKinds, "collapsible", "grid" -> {
+                    require(model)
+                    val layout = mutableListOf<ReplyPart>()
+                    val labels = mutableListOf<String>()
+                    var hidden = 0
+                    fun content(section: JsonObject): ReplyPart.Group {
+                        val all = section["children"]?.jsonArray.orEmpty()
+                        val shown = all.take(16).map { part(it.jsonObject, depth + 1) }
+                        return ReplyPart.Group(false, shown, all.size - shown.size)
+                    }
+                    if (type in sectionKinds) {
+                        obj.only("items", "expanded")
+                        val items = obj.getValue("items").jsonArray
+                        val shown = items.take(if (type == "timeline") 24 else 8)
+                        hidden = items.size - shown.size
+                        for (item in shown) {
+                            val section = item.jsonObject
+                            section.only("label", "children")
+                            val label = section["label"].displayText() ?: continue
+                            require(++nodes <= 40)
+                            labels += label
+                            layout += content(section)
+                        }
+                    } else {
+                        obj.only("columns", "label", "children", "expanded")
+                        val body = content(obj)
+                        if (type == "grid") {
+                            layout.addAll(body.items)
+                            labels.addAll(List(body.items.size) { "" })
+                            hidden = body.hidden
+                        } else {
+                            layout += body
+                            labels += obj["label"].displayText().orEmpty()
+                        }
+                    }
+                    require(layout.isNotEmpty())
+                    ReplyLayout(type, layout, labels, obj["expanded"].chartFlag(),
+                        obj["columns"].panelNumber(2.0).toInt().coerceIn(1, 4), hidden)
+                }
+                "keyValue", "progress", "badge", "tag", "codeBlock", "divider", "spacer" -> {
+                    require(model)
+                    when (type) {
+                        "keyValue" -> {
+                            obj.only("items")
+                            val values = obj["items"]
+                            require(values is JsonArray || values is JsonObject)
+                            if (values is JsonArray) for (value in values) {
+                                if (value is JsonObject) value.only("label", "name", "value", "tone")
+                            }
+                        }
+                        "progress" -> {
+                            obj.only("label", "value", "max", "caption", "shape", "tone")
+                            require(obj["value"] is JsonPrimitive)
+                        }
+                        "badge", "tag" -> {
+                            obj.only("label", "text", "tone")
+                            require(obj.firstValue("text", "label") is JsonPrimitive)
+                        }
+                        "codeBlock" -> {
+                            obj.only("code", "language", "tone")
+                            require(obj.getValue("code").jsonPrimitive.isString)
+                        }
+                        else -> obj.only("size")
+                    }
+                    ReplyDisplay(type, obj)
                 }
                 "stack", "row" -> {
                     obj.only("children")

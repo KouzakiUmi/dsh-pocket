@@ -119,6 +119,7 @@ internal fun VisualInteraction.forCard(card: VisualReply): VisualInteraction {
     if (reply.title != null && card.title != null && reply.title != card.title) return VisualInteraction.Expired
     fun match(part: ReplyPart): VisualInteraction.Answered? {
         if (part is ReplyPart.Group) return part.items.firstNotNullOfOrNull(::match)
+        if (part is ReplyLayout) return part.items.firstNotNullOfOrNull(::match)
         return when {
             part is ReplyForm && reply.kind == ReplyKind.Form -> VisualInteraction.Answered(part)
             part is ReplyPart.Confirm && (reply.kind == ReplyKind.Confirm || reply.kind == ReplyKind.Cancel) ->

@@ -15,6 +15,49 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VisualReplyTest {
+    @Test fun liveSectionsShareInputValuesButNeverAcquirePluginActions() {
+        val raw = """{"v":2,"type":"form","label":"Plan","children":[
+            {"type":"tabs","items":[
+              {"label":"Budget","children":[{"type":"stepper","bind":"cost","value":35,"label":"Cost"}]},
+              {"label":"Summary","children":[{"type":"progress","value":{"=":"cost"},"shape":"ring"},
+                {"type":"keyValue","items":{"Total":{"$":"data.cost"}}}]}
+            ]},
+            {"type":"collapsible","label":"More","children":[
+              {"type":"grid","columns":2,"children":[{"type":"badge","text":"Hi"},{"type":"tag","text":"v2"}]},
+              {"type":"divider"},{"type":"spacer","size":"L"},{"type":"codeBlock","code":"a()"}
+            ]}
+        ]}"""
+        val block = MarkdownBlock.CodeBlock("dsh-ui", raw)
+        val edited = Json.parseToJsonElement("""{"data.cost":45}""").jsonObject
+        val card = parseVisualReply(block, changes = edited)!!
+        val form = card.body as ReplyForm
+        val tabs = form.children[0] as ReplyLayout
+        assertEquals(listOf("Budget", "Summary"), tabs.labels)
+        val summary = tabs.items.last() as ReplyPart.Group
+        assertEquals(JsonPrimitive(45), (summary.items.first() as ReplyDisplay).raw["value"])
+        assertEquals("Cost", form.fields.single().label)
+        assertEquals("Submit: Cost=45", form.submission(card.live!!.data, L10n.forTag("en")))
+        assertNull(parseVisualReply(block, model = false))
+        for (unsupported in listOf("actions", "image", "avatar", "gallery", "emptyState")) {
+            assertNull(parseVisualReply(block.copy(code = raw.replace("\"divider\"", "\"$unsupported\""))))
+        }
+        assertNull(parseVisualReply(block.copy(code = raw.replace("\"progress\"", "\"progress\",\"action\":\"send\""))))
+    }
+
+    @Test fun onlyTemplateChildrenMayBecomeControlsAndSectionsRespectTheirOwnBudgets() {
+        val raw = """{"type":"stack","data":{"nodes":[{"type":"confirm"}]},"children":{"$":"data.nodes"}}"""
+        val block = MarkdownBlock.CodeBlock("dsh-ui", raw)
+        assertNull(parseVisualReply(block))
+        val entries = (1..10).joinToString(",") { """{"label":"Step $it","children":[]}""" }
+        fun layout(kind: String) = parseVisualReply(block.copy(code =
+            """{"type":"$kind","items":[$entries]}"""))!!.body as ReplyLayout
+        for (kind in listOf("tabs", "accordion", "carousel")) {
+            assertEquals(8, layout(kind).items.size)
+            assertEquals(2, layout(kind).hidden)
+        }
+        assertEquals(10, layout("timeline").items.size)
+    }
+
     @Test fun commentsAndTrailingCommasPreserveStringContentAndOriginalLimits() {
         val raw = """{
             // orphan brackets here are not structure ]}} " [[

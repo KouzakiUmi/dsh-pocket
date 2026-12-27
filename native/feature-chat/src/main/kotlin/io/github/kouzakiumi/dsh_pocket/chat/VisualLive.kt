@@ -19,13 +19,14 @@ import kotlinx.serialization.json.*
 
 internal class LiveReply(val block: MarkdownBlock.CodeBlock, val data: JsonObject)
 internal class ReplyInput(val node: VisualControl, val label: String, val value: JsonElement) : ReplyPart
-internal class ReplyForm(val children: List<ReplyPart>, val submit: String?) : ReplyPart {
+internal class ReplyForm(val children: List<ReplyPart>, val submit: String?, val label: String? = null) : ReplyPart {
     val fields = buildList<ReplyInput> {
         fun collect(part: ReplyPart) {
             when (part) {
                 is ReplyForm -> error("Nested form")
                 is ReplyInput -> if (!part.node.readOnly) add(part)
                 is ReplyPart.Group -> part.items.forEach(::collect)
+                is ReplyLayout -> part.items.forEach(::collect)
                 else -> Unit
             }
         }
@@ -59,6 +60,9 @@ internal fun prepareLiveReply(source: JsonObject, edits: JsonObject): JsonObject
     fun reserve(node: JsonObject) {
         node["bind"].panelText()?.removePrefix("data.")?.substringBefore('.')?.let { reserved += it }
         (node["children"] as? JsonArray)?.filterIsInstance<JsonObject>()?.forEach(::reserve)
+        if (node["type"].panelText() in sectionKinds) {
+            (node["items"] as? JsonArray)?.filterIsInstance<JsonObject>()?.forEach(::reserve)
+        }
     }
     reserve(source)
     var next = 0
@@ -66,8 +70,16 @@ internal fun prepareLiveReply(source: JsonObject, edits: JsonObject): JsonObject
     fun assign(input: JsonObject): JsonObject {
         val type = input["type"].panelText()
         if (type !in visualInputTypes) {
-            val children = input["children"] as? JsonArray ?: return input
-            return JsonObject(input + ("children" to JsonArray(children.map { assign(it.jsonObject) })))
+            val field = if (type in sectionKinds) "items" else "children"
+            // Structural children are template nodes. A binding is only a source of values.
+            if (field in input) require(input[field] is JsonArray)
+            val children = input[field] as? JsonArray ?: return input
+            return JsonObject(input + (field to JsonArray(children.map {
+                val child = it.jsonObject
+                require("$" !in child && "=" !in child)
+                if (field == "children") require(child["type"] is JsonPrimitive)
+                assign(child)
+            })))
         }
         require(++count <= 32)
         val requested = input["bind"].panelText()?.removePrefix("data.")
@@ -234,6 +246,7 @@ internal fun LiveForm(
     val mode = LocalVisualInteraction.current
     val locked = mode == VisualInteraction.Expired || mode is VisualInteraction.Answered
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        form.label?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
         CompositionLocalProvider(LocalFormLocked provides locked) {
             form.children.forEach { VisualPart(it, s, null, title) }
         }

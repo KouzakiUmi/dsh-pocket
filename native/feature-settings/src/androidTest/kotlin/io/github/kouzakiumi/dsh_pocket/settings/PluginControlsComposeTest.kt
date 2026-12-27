@@ -85,6 +85,25 @@ class PluginControlsComposeTest {
         compose.runOnIdle { assertEquals(listOf(false), answers) }
     }
 
+    @Test fun sharedTabsDisplayBoundTextAndProgressWithoutInterpretingCodeAsAnAction() {
+        val tree = pluginTree(Json.parseToJsonElement("""{"v":2,"type":"tabs","items":[
+            {"label":"Progress","children":[{"type":"progress","value":{"$":"data.percent"}}]},
+            {"label":"Code","children":[{"type":"codeBlock","language":"dsh-ui","code":{"$":"data.text"}}]}
+        ]}""").jsonObject, strings)
+        val model = buildJsonObject { put("percent", 75); put("text", """{"type":"confirm","id":"send"}""") }
+        compose.setContent {
+            val jobs = rememberCoroutineScope()
+            val drafts = remember { PluginDrafts(model, strings, jobs) { _, _ -> error("Display cannot invoke actions") } }
+            DshTheme(darkTheme = false) { PluginControl(tree, drafts) }
+        }
+        compose.onNodeWithText("75%").assertExists()
+        compose.onNodeWithText("Code").performClick()
+        compose.onNodeWithTag("markdown_code_copy").assertExists()
+        compose.onNodeWithTag("chat-visual-reply").assertDoesNotExist()
+        compose.onNodeWithText("Progress").performClick()
+        compose.onNodeWithText("75%").assertExists()
+    }
+
     @Test fun boundGalleryRowsCanPreviewButCannotInventPluginActions() {
         val view = Json.parseToJsonElement("""{"v":2,"type":"gallery","items":{"$":"data.rows"}}""").jsonObject
         val model = Json.parseToJsonElement("""{"rows":[{"src":"asset:a.png","action":"not-declared","alt":"Tiny"}]}""")
