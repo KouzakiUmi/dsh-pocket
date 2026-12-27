@@ -34,6 +34,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 
 /** A surface with a live reply callback submits an explicit choice independently of its draft. */
 val LocalVisualReplyImmediate = staticCompositionLocalOf { false }
+internal val LocalVisualRepair = staticCompositionLocalOf { false }
 
 @Composable
 internal fun VisualReplyCard(

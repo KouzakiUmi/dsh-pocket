@@ -82,6 +82,9 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatPreview
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCopied
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCopy
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewUiUnavailablePart
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewUiDialectInvalid
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewUiInvalid
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewUiResend
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -312,7 +315,8 @@ private fun MarkdownBlockList(
                 }
 
                 is MarkdownBlock.CodeBlock -> {
-                    val card = if (visualStrings != null && block.language == "dsh-ui" && cardCount++ < 2) {
+                    val withinLimit = visualStrings != null && block.language == "dsh-ui" && cardCount++ < 2
+                    val card = if (withinLimit) {
                         remember(block) { parseVisualReply(block) }
                     } else null
                     val appStrings = visualStrings ?: labels.strings?.takeIf { LocalAppStreaming.current && !block.closed }
@@ -333,8 +337,21 @@ private fun MarkdownBlockList(
                         }
                     } else {
                         if (block.closed && visualStrings != null && block.language == "dsh-ui") {
-                            Text(visualStrings.viewUiUnavailablePart, style = MaterialTheme.typography.labelMedium,
+                            val prompt = if (withinLimit) remember(block.code, visualStrings) {
+                                visualRepairPrompt(block.code, visualStrings)
+                            } else null
+                            val hint = when {
+                                !withinLimit -> visualStrings.viewUiUnavailablePart
+                                prompt == null -> visualStrings.viewUiDialectInvalid
+                                else -> visualStrings.viewUiInvalid
+                            }
+                            Text(hint, style = MaterialTheme.typography.labelMedium,
                                 color = colors.textTertiary)
+                            if (prompt != null && LocalVisualRepair.current && onVisualDraft != null) {
+                                TextButton(onClick = { onVisualDraft(prompt) }, modifier = Modifier.testTag("dsh-ui-resend")) {
+                                    Text(visualStrings.viewUiResend)
+                                }
+                            }
                         }
                         MarkdownCodeBlock(block, labels)
                     }

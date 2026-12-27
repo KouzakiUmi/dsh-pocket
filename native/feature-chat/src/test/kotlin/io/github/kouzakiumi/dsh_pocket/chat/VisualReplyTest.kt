@@ -5,6 +5,8 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewUiReplyChoice
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewUiReplyForm
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewUiReplyOther
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewUiBytesLimit
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewUiEmptyCode
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
 import java.time.ZoneId
@@ -15,6 +17,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VisualReplyTest {
+    @Test fun invalidCardCorrectionContainsOnlyTheSafeIssueAndExcludesForeignDialects() {
+        val strings = L10n.forTag("en")
+        val secret = "untrusted-input"
+        val text = requireNotNull(visualRepairPrompt("""{"private":"$secret","broken":""", strings))
+        assertFalse(secret in text)
+        assertTrue(strings.viewUiEmptyCode in requireNotNull(visualRepairPrompt("   ", strings)))
+        assertTrue(strings.viewUiBytesLimit(18_000, 16_384) in requireNotNull(visualRepairPrompt("文".repeat(6000), strings)))
+        assertNull(visualRepairPrompt("""{"items":[{"type":"stat"}]}""", strings))
+        assertNull(visualRepairPrompt("""[{"type":"card"}]""", strings))
+        assertNull(visualRepairPrompt("""{"type":"chart","data":[]}""", strings))
+        assertNull(visualRepairPrompt("""{"type":"row","items":[]}""", strings))
+        assertNull(visualRepairPrompt("""{"type":"text","content":"$secret"}""", strings))
+        assertNull(visualRepairPrompt("""{"type":"card","body":"${"x".repeat(CARD_BYTES)}"}""", strings))
+        assertNotNull(visualRepairPrompt("""{"v":2,"type":"tabs"}""", strings))
+    }
+
     @Test fun cardCsvQuotesCellsAndNeverPastesAnExecutableFormula() {
         val table = visualTable(listOf("Label", "@value"), emptyList(), listOf(
             listOf("a,b", "-1,200"), listOf("=cmd()", "+3.20e-5%"), listOf("line\n\"two\"", "-text"),

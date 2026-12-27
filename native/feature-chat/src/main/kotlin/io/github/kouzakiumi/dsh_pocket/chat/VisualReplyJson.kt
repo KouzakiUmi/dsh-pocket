@@ -1,5 +1,12 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewLabeledValue
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewUiBytesLimit
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewUiEmptyCode
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewUiExpectedObject
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewUiInvalid
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewUiResendMessage
 import kotlinx.serialization.json.*
 
 /** The saved dsh_ui_model.dart accepts JSON comments and trailing commas in model output.
@@ -7,6 +14,10 @@ import kotlinx.serialization.json.*
  * Mask comments in place, leaving all strings and their escapes untouched. */
 internal fun replyJson(text: String, model: Boolean): JsonElement {
     require(text.length <= CARD_BYTES && text.encodeToByteArray().size <= CARD_BYTES)
+    return decodeReplyJson(text, model)
+}
+
+private fun decodeReplyJson(text: String, model: Boolean): JsonElement {
     var cleaned: StringBuilder? = null
     fun erase(start: Int, end: Int) {
         val buffer = cleaned ?: StringBuilder(text).also { cleaned = it }
@@ -50,6 +61,50 @@ internal fun replyJson(text: String, model: Boolean): JsonElement {
     require(depth == 0)
     val raw = Json.parseToJsonElement(cleaned?.toString() ?: text)
     return if (model) unwrapItems(raw) else raw
+}
+
+// The third-party genui dialect shares the fence name. It does not accept dsh-ui corrections.
+private val genuiTypes = setOf(
+    "col", "grid", "card", "carousel", "divider", "spacer", "arrow", "hero", "stat", "badge", "progress",
+    "list", "table", "keyvalue", "avatar", "image", "image-group", "audio", "video", "timeline", "file-tree",
+    "breadcrumb", "diff", "json", "code", "icon", "blocks", "plot", "echart", "button", "input", "select",
+    "checkbox", "radio", "switch", "slider", "textarea", "tabs", "accordion", "copy", "link", "submit", "svg",
+    "mermaid", "diagram", "scene3d", "quiz", "map",
+)
+
+private fun isGenui(raw: JsonElement?): Boolean {
+    fun type(node: JsonElement) = ((node as? JsonObject)?.get("type") as? JsonPrimitive)?.contentOrNull
+    if (raw is JsonArray) return raw.any { type(it)?.let(genuiTypes::contains) == true }
+    if (raw !is JsonObject || raw["v"] == JsonPrimitive(2)) return false
+    val name = type(raw) ?: return raw["items"] is JsonArray
+    return name in genuiTypes || when (name) {
+        "text", "callout" -> (raw["content"] as? JsonPrimitive)?.isString == true && raw["text"] == null
+        "row" -> raw["items"] is JsonArray && raw["children"] == null
+        "steps" -> raw["steps"] is JsonArray && raw["items"] == null
+        "chart" -> raw["data"] is JsonArray && raw["categories"] == null
+        else -> false
+    }
+}
+
+/** Only called for a closed, rejected model card. Keep parser errors and all model data off the wire. */
+internal fun visualRepairPrompt(source: String, s: L10n): String? {
+    val bytes = source.encodeToByteArray().size
+    // The wider panel limit only applies to dialect recognition, never to rendering a model card.
+    val raw = if (bytes > 32_768) null else try {
+        decodeReplyJson(source, model = true)
+    } catch (_: IllegalArgumentException) {
+        null
+    } catch (_: IllegalStateException) {
+        null
+    }
+    if (isGenui(raw)) return null
+    val issue = when {
+        bytes > CARD_BYTES -> s.viewUiBytesLimit(bytes.toLong(), CARD_BYTES.toLong())
+        source.isBlank() -> s.viewUiEmptyCode
+        raw is JsonPrimitive -> s.viewUiExpectedObject
+        else -> s.viewUiInvalid
+    }
+    return s.viewUiResendMessage(s.viewLabeledValue("view", issue))
 }
 
 // Some providers return XML-style lists, including nested {"item":{"item":[...]}}.
