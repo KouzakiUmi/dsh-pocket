@@ -68,6 +68,7 @@ import io.github.kouzakiumi.dsh_pocket.settings.McpSettings
 import io.github.kouzakiumi.dsh_pocket.settings.PluginSettings
 import io.github.kouzakiumi.dsh_pocket.settings.marketPluginLinkName
 import io.github.kouzakiumi.dsh_pocket.settings.MediaGenerationSheet
+import io.github.kouzakiumi.dsh_pocket.settings.WithGeneratedMedia
 import io.github.kouzakiumi.dsh_pocket.settings.MediaSettings
 import io.github.kouzakiumi.dsh_pocket.agent.AgentRoute
 import io.github.kouzakiumi.dsh_pocket.hive.HiveRoute
@@ -1723,10 +1724,34 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     }
     val workspaceCwd = frame.cwd
     val turns = rememberChatTurnLayout(frame, LocalChatPreferences.current.foldCompletedTurns)
+    fun stillCurrent() = chat === model.selection && model.owns(host) && chat.session.state.value.actions === actions
+    fun writable() = stillCurrent() && actions != null && chat.owns(actions) && !chat.busy &&
+        !chat.stopping && !callOpen && manualRequests.isEmpty() && chat.session.state.value.phase == Phase.READY
     CompositionLocalProvider(LocalChatTurnLayout provides turns) {
+    WithGeneratedMedia(host, chat.id, strings, images, ::stillCurrent, ::writable,
+        openFile = { path -> previewFile(workspaceCwd, path) },
+        revise = { text, mode ->
+            if (writable()) {
+                chat.draft = text
+                chat.draftVersion++
+                chat.generation = mode
+                if (mode == null && host.allowsEndpoint("settings/describe")) chooseMedia = true
+            }
+        },
+        regenerate = { text ->
+            if (writable() && actions != null) {
+                val id = java.util.UUID.randomUUID().toString()
+                model.updateQueue(chat, actions, strings.chatRegenerateFailed) {
+                    check(stillCurrent())
+                    actions.commands.prompt(text, requestId = id, timeZone = java.util.TimeZone.getDefault().id)
+                }
+            }
+        },
+        reuse = { mode -> if (writable()) chat.generation = mode }) {
     WithReplyVersions(model, chat, frame, strings, timeline, images, imageLoader) {
         ChatScreen(state, strings, ChatScreenCallbacks(
             showRequests = !callOpen, onEditor = { editor.field = it },
+            placeholder = generation?.hint(strings, images.images.isNotEmpty()),
             onPreviewKey = candidates::key, onExpand = { candidates.expanded = it }, onPickMention = candidates::pick,
             loadImage = imageLoader,
             workspaceCwd = workspaceCwd,
@@ -1870,6 +1895,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             onEdit = actions?.let { available -> { item -> model.editPrompt(chat, available, item, strings) } },
             onLink = chatLinkHandler(model, chat, inbox, strings),
         ), Modifier.imePadding(), timeline = timeline)
+    }
     }
     }
 }
