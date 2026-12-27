@@ -3,6 +3,14 @@ package io.github.kouzakiumi.dsh_pocket.settings
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionArtifactInput.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionTraceEvent
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLink
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxOptions
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
+import io.github.kouzakiumi.dsh_pocket.core.protocol.WorkspaceFileClient
+import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
+import kotlin.time.Duration
+import kotlinx.serialization.json.*
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import kotlinx.coroutines.*
@@ -13,6 +21,54 @@ import org.junit.Test
 
 class SessionArtifactsLogicTest {
     @get:Rule val temporary = TemporaryFolder()
+
+    @Test fun replyImageLinksStayUnderTheSessionRootAndNeverOpenUrlsOrContentProviders() {
+        val cwd = "/home/me/work"
+        assertEquals("pic/one two.png", workspaceReplyImagePath("./pic/one%20two.png", cwd))
+        assertEquals("pic/one two.png", workspaceReplyImagePath("<$cwd/pic/one two.png>", cwd))
+        assertEquals("a/b.jpg", workspaceReplyImagePath("C:\\work\\a\\b.jpg", "C:\\work"))
+        assertEquals("x.webp", workspaceReplyImagePath("x.webp", null))
+        for (path in listOf("/private/secret.png", "../a.png", "%2e%2e/a.png", "D:\\work\\a.png",
+            "file://$cwd/in.png", "content://local/a.png", "//files/a.png", "https://host/a.png",
+            "data:image/png;base64,abc", "a.svg", "a.html", "dir/x:ads.jpg", "a%00.png")) {
+            assertNull(path, workspaceReplyImagePath(path, cwd))
+        }
+    }
+
+    @Test fun replyGallerySharesTheFrozenTurnButCannotReuseItAfterLogout() = runBlocking {
+        val calls = mutableListOf<String>()
+        var allowed = true
+        val host = object : DshCarrier {
+            override val kind = "fixture"
+            override fun allowsEndpoint(endpoint: String) = allowed
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("No second subscription")
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                assertEquals("room", args.getValue("workspaceFileScopeId").jsonPrimitive.content)
+                assertEquals("photo.png", args.getValue("path").jsonPrimitive.content)
+                calls += endpoint
+                return DshRpcResult.Ok(when (endpoint) {
+                    "workspaceFiles/stat" -> Json.parseToJsonElement("""{"version":"v","bytes":3}""")
+                    "workspaceFiles/readBytes" -> Json.parseToJsonElement("""{"version":"v","eof":true,"data":"AAH/"}""")
+                    else -> error(endpoint)
+                })
+            }
+        }
+        val reply = AssistantChatItem("a", "text", "", seq = 2, turn = 1)
+        val pictures = workspaceReplyImages(WorkspaceFileClient(host, "room"), "room", "host", "/work",
+            SessionImageSnapshots(temporary.newFolder("images"))) { it === reply }
+        assertNull(pictures.resolve(AssistantChatItem("draft", "", "", streaming = true), "photo.png"))
+        val picture = checkNotNull(pictures.resolve(reply, "/work/photo.png"))
+        assertTrue(calls.isEmpty())
+        assertArrayEquals(byteArrayOf(0, 1, -1), picture.load())
+        assertArrayEquals(byteArrayOf(0, 1, -1), picture.load())
+        assertEquals(3, calls.size)
+        val other = checkNotNull(pictures.resolve(AssistantChatItem("a", "", "", seq = 2, turn = 1), "photo.png"))
+        assertTrue(runCatching { other.load() }.exceptionOrNull() is CancellationException)
+        allowed = false
+        assertNull(pictures.resolve(reply, "photo.png"))
+        assertTrue(runCatching { picture.load() }.exceptionOrNull() is CancellationException)
+        assertEquals(3, calls.size)
+    }
 
     @Test fun outputsRequireBothGrantsAndStayWithinTwoDownloadTrees() = runBlocking {
         val root = temporary.newFolder("Download").canonicalFile

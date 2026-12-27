@@ -33,6 +33,43 @@ class ChatMarkdownTest {
     @get:Rule
     val rule = createComposeRule()
 
+    @Test fun workspaceImageRetriesUnderTheSameOwnerAndDropsItsGalleryWhenReplaced() {
+        val strings = L10n.forTag("en")
+        val source = java.io.ByteArrayOutputStream().also {
+            android.graphics.Bitmap.createBitmap(12, 8, android.graphics.Bitmap.Config.ARGB_8888)
+                .compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+        }.toByteArray()
+        val attempts = java.util.concurrent.atomic.AtomicInteger()
+        val resolver: (String) -> ChatPictureSource? = { path ->
+            if (path != "picture.png") null else ChatPictureSource(path) {
+                if (attempts.incrementAndGet() == 1) error("missing")
+                source
+            }
+        }
+        val owner = mutableStateOf<ChatWorkspacePictures?>(ChatWorkspacePictures { _, path -> resolver(path) })
+        val rows = listOf(io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem(
+            "a1", "![photo](picture.png)", "", seq = 1))
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalChatWorkspacePictures provides owner.value) {
+                    ChatTimeline(rows, buildChatTimelineLabels(strings), onImage = { error("No external image launch") })
+                }
+            }
+        }
+        fun waitFor(tag: String) {
+            rule.waitUntil(5_000) { rule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+        }
+        waitFor("markdown_workspace_retry")
+        rule.onNodeWithTag("markdown_workspace_retry").performClick()
+        waitFor("markdown_workspace_image")
+        rule.onNodeWithTag("markdown_workspace_image").performClick()
+        waitFor("attachment-picture-0")
+        rule.runOnIdle { owner.value = null }
+        rule.onNodeWithTag("attachment-gallery").assertDoesNotExist()
+        rule.onNodeWithTag("markdown_workspace_image").assertDoesNotExist()
+        rule.onNodeWithTag("markdown_image_blocked").assertExists()
+    }
+
     @Test fun mermaidRequiresAnExplicitPreviewOfAClosedFence() {
         val strings = L10n.forTag("en")
         val source = "graph LR\nA-->B"

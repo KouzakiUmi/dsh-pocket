@@ -41,13 +41,13 @@ internal fun pictureFileName(name: String, type: String): String {
     return imageFileName(safe, type)
 }
 
-private suspend fun loadPicture(source: ChatPictureSource): ChatPicture = withContext(Dispatchers.IO) {
+internal suspend fun loadPicture(source: ChatPictureSource, side: Int = MaxChatImageSide): ChatPicture = withContext(Dispatchers.IO) {
     val bytes = source.load()
     require(bytes.size in 1..MaxChatImagesTotalBytes)
     val info = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, info)
     require(info.outWidth in 1..16384 && info.outHeight in 1..16384 && info.outWidth.toLong() * info.outHeight <= 40_000_000L)
-    val bitmap = checkNotNull(decodeUpright(bytes, MaxChatImageSide)).asImageBitmap()
+    val bitmap = checkNotNull(decodeUpright(bytes, side)).asImageBitmap()
     val type = sniffImageType(bytes)
     ChatPicture(bitmap, type?.let { pictureFileName(source.name, it) }, bytes.takeIf { type != null })
 }
@@ -59,7 +59,7 @@ internal val LocalChatPictures = compositionLocalOf<((ChatPictureSelection) -> U
 /** The dialog must survive disposal of a scrolled-off bubble, but never outlive its registration. */
 @Composable
 internal fun rememberPictureOpener(owner: Any, loader: Any?, strings: L10n?): (ChatPictureSelection) -> Unit {
-    val open = remember(owner, loader) { mutableStateOf<ChatPictureSelection?>(null) }
+    val open = remember(owner, loader, LocalChatWorkspacePictures.current) { mutableStateOf<ChatPictureSelection?>(null) }
     open.value?.let { selected ->
         key(selected) {
             if (selected.menu) {

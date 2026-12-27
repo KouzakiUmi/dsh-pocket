@@ -71,6 +71,7 @@ import io.github.kouzakiumi.dsh_pocket.settings.PluginSettings
 import io.github.kouzakiumi.dsh_pocket.settings.marketPluginLinkName
 import io.github.kouzakiumi.dsh_pocket.settings.MediaGenerationSheet
 import io.github.kouzakiumi.dsh_pocket.settings.WithGeneratedMedia
+import io.github.kouzakiumi.dsh_pocket.settings.rememberWorkspaceReplyImages
 import io.github.kouzakiumi.dsh_pocket.settings.MediaSettings
 import io.github.kouzakiumi.dsh_pocket.agent.AgentRoute
 import io.github.kouzakiumi.dsh_pocket.hive.HiveRoute
@@ -1785,8 +1786,14 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             }
         },
     )
+    val pictures = rememberWorkspaceReplyImages(host, chat.id, model.chatView?.hostId ?: model.loginIdentity,
+        workspaceCwd, actions) { reply ->
+        val shown = chat.session.state.value
+        actions != null && stillCurrent() && chat.owns(actions) && shown.cwd == workspaceCwd &&
+            shown.items.any { it === reply }
+    }
     CompositionLocalProvider(LocalChatTurnLayout provides turns, LocalReasoningTranslator provides translator,
-        LocalVisualTimerAlarm provides timer) {
+        LocalVisualTimerAlarm provides timer, LocalChatWorkspacePictures provides pictures) {
     WithGeneratedMedia(host, chat.id, strings, images, ::stillCurrent, ::writable,
         openFile = { path -> previewFile(workspaceCwd, path) },
         revise = { text, mode ->

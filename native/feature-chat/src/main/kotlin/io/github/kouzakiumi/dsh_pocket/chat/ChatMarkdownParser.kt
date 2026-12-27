@@ -103,7 +103,7 @@ object ChatMarkdownParser {
         "data:image/webp;base64,",
         "data:image/gif;base64,",
     )
-    private val STANDALONE_IMAGE = Regex("""^!\[([^\]]*)]\(([^)\s]+)(?:\s+"[^"]*")?\)\s*$""")
+    private val STANDALONE_IMAGE = Regex("""^!\[([^\]]*)]\((<[^>\r\n]+>|[^)\s]+)(?:\s+"[^"]*")?\)\s*$""")
     private val HEADING = Regex("""^(#{1,6})(?:\s+(.*?))?\s*#*\s*$""")
     internal val FENCE_OPEN = Regex("""^ {0,3}(`{3,}|~{3,})(.*)$""")
     private val UNORDERED_ITEM = Regex("""^ {0,3}[-*+]\s+(.*)$""")
@@ -358,7 +358,7 @@ object ChatMarkdownParser {
             val imageMatch = STANDALONE_IMAGE.find(trimmed)
             if (imageMatch != null) {
                 val alt = imageMatch.groupValues[1]
-                val url = imageMatch.groupValues[2]
+                val url = imageMatch.groupValues[2].removeSurrounding("<", ">")
                 addBlock(MarkdownBlock.Image(alt = alt, url = url, safe = isSafeImageUrl(url)))
                 index++
                 continue
@@ -839,10 +839,9 @@ object ChatMarkdownParser {
         }
         if (closeParen < 0) return null
         val label = input.substring(openBracket + 1, closeBracket)
-        val destination = input.substring(closeBracket + 2, closeParen).trim()
-            .substringBefore(' ')
-            .removePrefix("<")
-            .removeSuffix(">")
+        val raw = input.substring(closeBracket + 2, closeParen).trim()
+        val destination = if (raw.startsWith('<') && '>' in raw) raw.substring(1, raw.indexOf('>'))
+            else raw.substringBefore(' ')
         if (destination.isEmpty()) return null
         return BracketLink(label = label, url = destination, endIndex = closeParen + 1)
     }

@@ -291,6 +291,7 @@ private fun AssistantMessage(
             ) {
                 Column {
                     BoundedMessage(item.text, labels) {
+                        val workspace = LocalChatWorkspacePictures.current
                         ChatMarkdown(
                             labels = labels.markdown,
                             text = item.text,
@@ -298,6 +299,9 @@ private fun AssistantMessage(
                             onLink = onLink,
                             onImage = onImage,
                             useReadingFont = true,
+                            workspaceImage = remember(workspace, item) {
+                                workspace?.let { source -> { url: String -> source.resolve(item, url) } }
+                            },
                             visualStrings = if (item.settledReply && LocalChatPreferences.current.visualReplies)
                                 labels.visualStrings else null,
                             onVisualDraft = onVisualDraft,
