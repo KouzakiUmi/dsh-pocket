@@ -69,6 +69,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.ChatJumpToBottom
 import io.github.kouzakiumi.dsh_pocket.chat.ChatMarkdownParser
 import io.github.kouzakiumi.dsh_pocket.chat.ChatReaderSource
 import io.github.kouzakiumi.dsh_pocket.chat.ChatSendMenu
+import io.github.kouzakiumi.dsh_pocket.chat.chatScrollEdges
 import io.github.kouzakiumi.dsh_pocket.chat.ChatTimeline
 import io.github.kouzakiumi.dsh_pocket.chat.ChatTopBar
 import io.github.kouzakiumi.dsh_pocket.chat.LocalChatPreferences
@@ -610,7 +611,7 @@ private fun ChatPage(
                 }, onControls = ::openControls)
                 log.items.isEmpty() && log.running && pending == 0 -> Text(strings.chatReplying)
                 else -> ChatTimeline(
-                    log.items, remember(strings) { buildChatTimelineLabels(strings) }, Modifier.fillMaxSize(),
+                    log.items, remember(strings) { buildChatTimelineLabels(strings) }, Modifier.fillMaxSize().chatScrollEdges(timeline),
                     state = timeline,
                     peerSelf = chat.backendId,
                     reader = ChatReaderSource(

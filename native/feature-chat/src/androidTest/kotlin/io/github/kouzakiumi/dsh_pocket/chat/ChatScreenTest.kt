@@ -212,6 +212,14 @@ class ChatScreenTest {
         }
     }
 
+    @Test fun progressiveEdgeShaderAcceptsBothTheHeaderAndTheComposerMask() {
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            val shader = EdgeShader()
+            checkNotNull(shader.effect(720f, 1280f, 2f, ChatEdges(1f, .25f)))
+            checkNotNull(shader.effect(1280f, 160f, 2f, ChatEdges(.5f, 1f)))
+        }
+    }
+
     @Test fun shortTitleTransitionKeepsTheFinalTextReadableThroughoutTheSwap() {
         var title by mutableStateOf("Initial")
         rule.setContent {
