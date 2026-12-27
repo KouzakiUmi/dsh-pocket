@@ -19,6 +19,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
@@ -89,6 +90,7 @@ class ChatHomeShellTest {
         current: String? = "a",
         add: (() -> Unit)? = null,
         leading: (@Composable (() -> Unit) -> Unit)? = null,
+        actions: ChatDrawerActions? = null,
     ) {
         DeviceConfigurationOverride(
             DeviceConfigurationOverride.ForcedSize(DpSize(width.dp, height.dp)),
@@ -124,6 +126,7 @@ class ChatHomeShellTest {
                     now = now,
                     zone = ZoneOffset.UTC,
                     leading = leading,
+                    drawerActions = actions,
                 ) { openDrawer ->
                     Column(Modifier.fillMaxSize().testTag("body")) {
                         Button(openDrawer, Modifier.testTag("menu")) { Text("menu") }
@@ -136,6 +139,56 @@ class ChatHomeShellTest {
     }
 
     private fun tag(value: String) = compose.onNodeWithTag(value)
+
+    private fun drawerActions() = object : ChatDrawerActions {
+        override val strings = L10n.of(L10nLocale.Zh)
+        override val folders = ChatFolderStore(ChatFolderLayout(listOf(
+            ChatFolder("work", "Work", sessions = listOf("b"), collapsed = true))))
+        override fun current() = true
+        override fun group(id: String) = id
+        override fun closeSelected(ids: Set<String>) = Unit
+        override fun newChat(folderId: String) = Unit
+        override fun refresh() = Unit
+        override suspend fun firstEvent(id: String): Instant? = null
+        override suspend fun pin(id: String, pinned: Boolean): String? { events += "pin:$id"; return null }
+        override suspend fun archive(id: String): String? { events += "archive:$id"; return null }
+        override suspend fun deletionSupported() = false
+        override suspend fun delete(id: String): String? = error("unsupported")
+    }
+
+    @Test fun allExcludesCollapsedChildrenAndMovingIntoAFolderCanBeUndone() {
+        val actions = drawerActions()
+        compose.setContent { Shell(host = true, actions = actions) }
+        openDrawer()
+        row("b").assertDoesNotExist()
+        tag("home-view-options").performClick()
+        tag("home-multi-select").performClick()
+        tag("home-select-all").performClick()
+        row("a").assertIsSelected()
+        tag("home-batch-delete").assertIsNotEnabled()
+        tag("home-batch-move").performClick()
+        tag("home-move-to-work").performClick()
+        compose.runOnIdle { assertEquals(listOf("a", "b"), actions.folders.layout.folders.single().sessions) }
+        tag("home-undo").performClick()
+        compose.runOnIdle { assertEquals(listOf("b"), actions.folders.layout.folders.single().sessions) }
+        tag("home-folder-work").performClick()
+        row("b").assertExists()
+        assertEquals(emptyList<String>(), recorded())
+    }
+
+    @Test fun aLongPressCanStartABatchWithoutOpeningTheConversation() {
+        val actions = drawerActions()
+        compose.setContent { Shell(host = true, actions = actions) }
+        openDrawer()
+        row("a").performSemanticsAction(SemanticsActions.OnLongClick)
+        tag("home-multi-select").performClick()
+        tag("home-folder-work").performClick()
+        row("b").performClick()
+        tag("home-batch-pin").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("pin:b", "pin:a"), recorded())
+        tag("home-select-all").assertDoesNotExist()
+    }
     private fun row(id: String) = tag(ChatHomeTags.session(id))
     private fun openDrawer() {
         tag("menu").performClick()

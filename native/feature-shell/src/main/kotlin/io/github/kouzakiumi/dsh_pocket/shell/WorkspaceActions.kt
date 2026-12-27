@@ -103,6 +103,12 @@ internal class WorkspaceActions(
         }
     }
 
+    suspend fun archive(id: String, strings: L10n): String? = write(strings, strings.shellArchiveFailed) { current ->
+        if (id.isBlank() || id in current.archivedIds) return@write strings.shellArchiveFailed
+        val reply = directory.archiveSession(id, stopActivity = true)
+        if (id in reply && confirmed { id in it.archivedIds }) null else unconfirmed(strings)
+    }
+
     suspend fun pin(id: String, pinned: Boolean, strings: L10n): String? {
         val fallback = if (pinned) strings.shellPinFailed else strings.shellUnpinFailed
         return write(strings, fallback) { current ->

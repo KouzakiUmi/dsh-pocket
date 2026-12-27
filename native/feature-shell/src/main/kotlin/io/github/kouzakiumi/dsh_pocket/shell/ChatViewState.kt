@@ -3,6 +3,8 @@ package io.github.kouzakiumi.dsh_pocket.shell
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.kouzakiumi.dsh_pocket.chat.ChatFolderLayout
+import io.github.kouzakiumi.dsh_pocket.chat.ChatFolderStore
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.ChatViewPrefs
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
@@ -14,6 +16,8 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.preferenceHostId
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.time.Instant
+import org.json.JSONObject
 
 /** One phone view per authenticated login. Only identifiers and drawer preferences survive it. */
 internal class ChatViewState(
@@ -109,8 +113,16 @@ internal class ChatViewPersistence private constructor(
     val hostId: String? = null,
     draftTexts: Map<String, String> = emptyMap(),
     replies: ReplyIndex = ReplyIndex(),
+    layout: ChatFolderLayout = ChatFolderLayout(),
+    times: Map<String, Instant> = emptyMap(),
+    writeDrawer: (String, String) -> Boolean = { _, _ -> true },
     writeReplies: (ReplyIndex) -> Boolean = { true },
 ) {
+    val folders = ChatFolderStore(layout, times,
+        writeLayout = { value -> save { writeDrawer("view", value.encode()) } },
+        writeCreated = { value -> save { writeDrawer("created", JSONObject(value.mapValues { it.value.toEpochMilli() }).toString()) } },
+    )
+    var pendingFolder: String? = null
     val versions = ReplyVersions(replies) { index -> save { writeReplies(index) } }
     val drafts = SessionDrafts(draftTexts) { id, text -> save { saveDraft(id, text) } }
     val state = ChatViewState(
@@ -160,8 +172,19 @@ internal class ChatViewPersistence private constructor(
                     } catch (_: ClassCastException) {
                         ReplyIndex()
                     }
+                    fun readDrawer(key: String) = runCatching { store.string("drawer.$key.$kind.$profile") }.getOrNull()
+                    val created = readDrawer("created")?.let { runCatching { JSONObject(it) }.getOrNull() }
+                    val times = buildMap {
+                        if (created != null) for (id in created.keys()) {
+                            val time = (created.opt(id) as? Number)?.toLong() ?: continue
+                            if (time > 0) put(id, Instant.ofEpochMilli(time))
+                        }
+                    }
                     ChatViewPersistence(target, scope, target.loadWorkspace(), target.loadSelection(),
-                        "$kind:$profile", target.loadDrafts(), replies) { index ->
+                        "$kind:$profile", target.loadDrafts(), replies,
+                        ChatFolderLayout.decode(readDrawer("view")), times, writeDrawer = { key, value ->
+                            runCatching { store.putString("drawer.$key.$kind.$profile", value) }.getOrDefault(false)
+                        }) { index ->
                         try {
                             store.putString(repliesKey, index.encode())
                         } catch (_: RuntimeException) {

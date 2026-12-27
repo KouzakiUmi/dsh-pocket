@@ -14,7 +14,7 @@ import java.time.temporal.TemporalAdjusters
  * (sessions_state.dart `_visible`, drawer_view_state.dart `drawerBlocks`).
  */
 
-enum class ChatHomeSection { Pinned, Today, Yesterday, ThisWeek, Earlier, Results }
+enum class ChatHomeSection { Pinned, Folders, Today, Yesterday, ThisWeek, Earlier, Results }
 
 enum class ChatHomeFilter { All, Running, Pending, Unread }
 
@@ -46,7 +46,10 @@ internal class ChatHomeSeen {
     }
 }
 
-data class ChatHomeGroup(val section: ChatHomeSection, val sessions: List<SessionSummary>)
+data class ChatHomeGroup(val section: ChatHomeSection, val sessions: List<SessionSummary>, val folder: ChatFolder? = null)
+
+internal fun List<ChatHomeGroup>.selectableIds(): Set<String> =
+    filter { it.folder?.collapsed != true }.flatMapTo(linkedSetOf()) { block -> block.sessions.map { it.sessionId } }
 
 internal data class WorkspaceSection(val title: String?, val rows: List<Workspace>)
 
@@ -157,7 +160,19 @@ internal fun List<SessionSummary>.sections(
     filter: ChatHomeFilter,
     pendingIds: Set<String>,
     unreadIds: Set<String>,
+    layout: ChatFolderLayout = ChatFolderLayout(),
+    index: ChatFolderIndex = ChatFolderIndex(layout, pinnedIds) { it },
+    collapse: ((List<SessionSummary>) -> List<SessionSummary>)? = null,
+    scoped: Boolean = false,
+    created: Map<String, Instant> = emptyMap(),
+    order: List<String>? = null,
 ): List<ChatHomeGroup> {
+    fun date(row: SessionSummary) = if (layout.created) created[row.sessionId] ?: row.updatedAt else row.updatedAt
+    fun representatives(rows: List<SessionSummary>): List<SessionSummary> {
+        val visible = collapse?.invoke(rows) ?: rows
+        return if (!layout.created) visible
+            else visible.sortedWith(compareByDescending<SessionSummary>(::date).thenBy { it.sessionId })
+    }
     val terms = query.split(Regex("\\s+")).filter { it.isNotEmpty() }
     if (terms.isNotEmpty() || filter != ChatHomeFilter.All) {
         // Status results form one flat list in activity order, irrespective of pin order.
@@ -172,17 +187,19 @@ internal fun List<SessionSummary>.sections(
                 terms.all { title.contains(it, ignoreCase = true) }
             })
         }
-        return if (matches.isEmpty()) emptyList() else listOf(ChatHomeGroup(ChatHomeSection.Results, matches))
+        return if (matches.isEmpty()) emptyList() else listOf(ChatHomeGroup(ChatHomeSection.Results, representatives(matches)))
     }
 
-    val byId = associateBy { it.sessionId }
-    val pinned = pinnedIds.distinct().mapNotNull { byId[it] }
+    val visible = representatives(this)
+    val byId = visible.associateBy { index.group(it.sessionId) }
+    val pinned = index.pinned.keys.mapNotNull { byId[it] }.filter { index.folder(it.sessionId) == null }
+    val filed = visible.groupBy { index.folder(it.sessionId) }
     val pinnedSet = pinned.mapTo(HashSet()) { it.sessionId }
     val today = now.atZone(zone).toLocalDate()
     // Weeks start on Monday.
     val monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-    val days = filterNot { it.sessionId in pinnedSet }.groupBy { session ->
-        val date = session.updatedAt.atZone(zone).toLocalDate()
+    val days = filed[null].orEmpty().filterNot { it.sessionId in pinnedSet }.groupBy { session ->
+        val date = date(session).atZone(zone).toLocalDate()
         val age = ChronoUnit.DAYS.between(date, today)
         when {
             age <= 0 -> ChatHomeSection.Today
@@ -192,9 +209,18 @@ internal fun List<SessionSummary>.sections(
         }
     }
     return buildList {
-        if (pinned.isNotEmpty()) add(ChatHomeGroup(ChatHomeSection.Pinned, pinned))
-        for (section in ChatHomeSection.entries) {
-            days[section]?.let { add(ChatHomeGroup(section, it)) }
+        val preferred = order.orEmpty().mapNotNull { key ->
+            ChatHomeSection.entries.firstOrNull { it.name.equals(key, ignoreCase = true) }
+        }
+        for (section in (preferred + ChatHomeSection.entries).distinct()) when (section) {
+            ChatHomeSection.Pinned -> if (pinned.isNotEmpty()) add(ChatHomeGroup(section, pinned))
+            ChatHomeSection.Folders -> for (folder in layout.folders) {
+                val members = filed[folder.id].orEmpty()
+                if (scoped && members.isEmpty()) continue
+                val sorted = members.sortedBy { index.group(it.sessionId) !in index.pinned }
+                add(ChatHomeGroup(section, sorted, folder))
+            }
+            else -> days[section]?.let { add(ChatHomeGroup(section, it)) }
         }
     }
 }

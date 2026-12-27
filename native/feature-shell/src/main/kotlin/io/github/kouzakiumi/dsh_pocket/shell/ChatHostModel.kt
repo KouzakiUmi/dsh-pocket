@@ -609,9 +609,10 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** The + key returns to the unsent draft. It is not a session/create request. */
-    fun showNewChat(expected: Conversation?) {
+    fun showNewChat(expected: Conversation?, folderId: String? = null) {
         val source = directoryHost ?: return
         if (expected !== selection) return
+        source.view.pendingFolder = folderId
         source.view.state.cancelRestore()
         requestedSession = null
         if (expected == null) return
@@ -687,8 +688,10 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             currentCoroutineContext().ensureActive()
             if (!ownsDraft()) return null
             failure = strings.stateChatSyncRequired
+            val targetFolder = source.view.pendingFolder
             select(id, submission.text)
             val chat = selection?.takeIf { it.id == id && it.hostKey == source.key } ?: return null
+            if (targetFolder != null) source.view.folders.let { it.update(it.layout.move(setOf(id), targetFolder)) }
             created = chat
             chat.inputKey = draft.key
             chat.chosenModel = model
@@ -883,6 +886,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     private fun select(id: String, draft: String? = null, restoring: Boolean = false) {
         val source = host ?: return
         if (!visible || id.isBlank() || !source.current()) return
+        source.view.pendingFolder = null
         selection?.close()
         selection = null
         error = null

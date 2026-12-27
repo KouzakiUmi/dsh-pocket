@@ -44,6 +44,22 @@ class WorkspaceActionsTest {
     private suspend fun WorkspaceActions.applyEdit(edit: WorkspaceEdit) =
         this.edit(initial, edit, strings) { selected.add(it) }
 
+    @Test(timeout = 10_000) fun archiveWaitsForAnOwnedFeedCutAndCannotReplayAfterRetirement(): Unit = runBlocking {
+        val owner = actions { """{"archivedSessionIds":["s"]}""" }
+        val result = async(start = CoroutineStart.UNDISPATCHED) { owner.archive("s", strings) }
+        assertFalse(result.isCompleted)
+        val (method, request) = calls.single()
+        assertEquals("workspace/archiveSession", method)
+        assertEquals("s", request.getValue("sessionId").jsonPrimitive.content)
+        assertEquals("true", request.getValue("stopActivity").jsonPrimitive.content)
+        owner.update(initial.copy(archivedIds = setOf("s")))
+        assertNull(result.await())
+        assertNotNull(owner.archive("s", strings))
+        owner.retire()
+        assertNotNull(owner.archive("other", strings))
+        assertEquals(1, calls.size)
+    }
+
     @Test(timeout = 10_000) fun movesUseTheDisplayedOrderAndOmitTheLastAnchor(): Unit = runBlocking {
         suspend fun checkMove(row: Workspace, up: Boolean, order: List<Workspace>, before: String?) {
             val actions = actions {
