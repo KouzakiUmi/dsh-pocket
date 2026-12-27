@@ -4,7 +4,6 @@ import android.app.WallpaperManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
@@ -21,10 +20,8 @@ import androidx.compose.ui.platform.testTag
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.*
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
-private object LocalThemePicker : ActivityResultContracts.OpenDocument() {
+internal object LocalThemePicker : ActivityResultContracts.OpenDocument() {
     override fun createIntent(context: Context, input: Array<String>): Intent =
         super.createIntent(context, input).putExtra(Intent.EXTRA_LOCAL_ONLY, true)
 }
@@ -70,23 +67,7 @@ internal fun AppearanceChoices(
     val failed by model.saveFailed.collectAsState()
     if (showLanguage) ChoiceRow("language", strings.engineLanguageTitle, strings, snapshot.language,
         AppLanguagePreference.entries, saving, { it.displayName(strings) }) { model.save { setLanguage(it) } }
-    val installed by produceState<List<ThemePack>>(emptyList(), model, pack?.id) {
-        value = withContext(Dispatchers.IO) { model.installedThemes() }
-    }
-    ChoiceRow("pack", strings.engineFieldTheme, strings, pack,
-        listOf(null) + ThemePack.BUILT_INS + installed, saving,
-        { it?.displayName(strings.locale.tag) ?: strings.commonDefault }) { model.save { setThemePack(it?.id) } }
-    val picker = rememberLauncherForActivityResult(LocalThemePicker) { uri ->
-        if (uri != null) model.importTheme(uri)
-    }
-    var pickerFailed by remember { mutableStateOf(false) }
-    DshSettingsRow(strings.pluginsImportLocal, subtitle = strings.pluginsWorkshopKindTheme + " · ZIP",
-        enabled = !saving, onClick = {
-            pickerFailed = runCatching {
-                picker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
-            }.isFailure
-        })
-    if (pickerFailed) Text(strings.dsImportFailed)
+    ThemePacksSection(model, pack, strings, saving)
     val presets = accentPresets(strings)
     if (pack == null) {
         fun AppearancePrefs.selectAccent(source: AccentSourcePreference): Boolean =
