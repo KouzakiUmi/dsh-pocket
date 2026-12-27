@@ -36,13 +36,20 @@ fun ProviderSettings(carrier: DshCarrier, strings: L10n, localSecrets: SecretSto
 @Composable
 fun ProviderSettings(
     carrier: DshCarrier, strings: L10n, localSecrets: SecretStore?, workOnly: Boolean, onBack: () -> Unit,
+) = ProviderSettings(carrier, strings, localSecrets, workOnly, ProviderEntry.List, onBack)
+
+@NonSkippableComposable
+@Composable
+fun ProviderSettings(
+    carrier: DshCarrier, strings: L10n, localSecrets: SecretStore?, workOnly: Boolean, entry: ProviderEntry, onBack: () -> Unit,
 ) {
-    key(ProviderOwner(carrier, localSecrets), workOnly) {
+    key(ProviderOwner(carrier, localSecrets), workOnly, entry) {
         val scope = rememberCoroutineScope()
         val controller = remember {
             ProviderController(ProviderApi(carrier, localSecrets?.let(::DeviceProviderKeys), workOnly), scope)
         }
         val state by controller.state.collectAsState()
+        var pending by remember { mutableStateOf(entry) }
         LaunchedEffect(controller) { controller.load() }
         DisposableEffect(controller) { onDispose { controller.close() } }
         var discard by remember { mutableStateOf(false) }
@@ -59,7 +66,8 @@ fun ProviderSettings(
         BackHandler(enabled = state.page != ProviderPage.List || state.busy, onBack = ::back)
         key(state.page, state.route) {
             when (state.page) {
-                ProviderPage.List -> ProviderDirectory(state, controller, strings, localSecrets != null, ::back)
+                ProviderPage.List -> ProviderDirectory(state, controller, strings, localSecrets != null,
+                    pending, { pending = ProviderEntry.List }, ::back)
                 ProviderPage.Detail -> ProviderDetails(state, controller, strings, ::back)
                 ProviderPage.Editor -> ProviderEditor(state, controller, strings, ::back)
                 ProviderPage.Candidates -> ProviderCandidates(state, controller, strings, ::back)
@@ -190,12 +198,24 @@ private fun ProviderDirectory(
     controller: ProviderController,
     s: L10n,
     local: Boolean,
+    pending: ProviderEntry,
+    consume: () -> Unit,
     back: () -> Unit,
 ) {
     val snapshot = state.snapshot
     val deepSeek = snapshot?.deepSeek
     var enterKey by remember { mutableStateOf(false) }
     var clearKey by remember { mutableStateOf(false) }
+    LaunchedEffect(snapshot, state.busy, pending) {
+        if (snapshot != null && !state.busy && pending != ProviderEntry.List) {
+            consume()
+            // A login or provider may have been configured since the empty picker was shown.
+            if (snapshot.profiles.isEmpty() && deepSeek?.configured == false && deepSeek.writable) {
+                if (pending == ProviderEntry.EnterKey) enterKey = true
+                else if (snapshot.writable) controller.editor()
+            }
+        }
+    }
     val destination = if (local) s.commonThisPhone else s.commonRemoteHost
     DshSettingsScaffold(
         title = s.engineProvidersTitle, modifier = Modifier.testTag("provider-settings"),

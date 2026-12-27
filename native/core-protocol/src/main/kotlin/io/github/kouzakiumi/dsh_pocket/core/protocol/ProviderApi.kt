@@ -107,6 +107,10 @@ private class Settings(val sections: Map<String, JsonObject>, val writable: Bool
     }
 }
 
+enum class ProviderEntry { List, EnterKey, Add }
+
+data class ProviderSetup(val enterKey: Boolean, val add: Boolean)
+
 /** One carrier per screen lifetime. No credential reads, raw error text, durable drafts or write retries. */
 class ProviderApi(
     private val carrier: DshCarrier,
@@ -239,6 +243,16 @@ class ProviderApi(
         read()
     } catch (_: ProviderFailure) {
         null
+    }
+
+    /** Empty model picker only. Read presence and access flags, never the key or a second catalog. */
+    suspend fun setup(): ProviderSetup? {
+        val settings = optional { settings() } ?: return null
+        if (settings.providers.isNotEmpty()) return null
+        val key = optional { credentials(setOf(deepSeekRef))[deepSeekRef] } ?: return null
+        if (key.configured || !key.writable) return null
+        return ProviderSetup(carrier.allowsEndpoint("credentials/set"), settings.writable && settings.section != null)
+            .takeIf { it.enterKey || it.add }
     }
 
     suspend fun load(): ProviderSnapshot = coroutineScope {

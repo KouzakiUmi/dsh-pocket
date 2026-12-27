@@ -107,6 +107,7 @@ private class ChatFilePreview(val chat: Conversation, val cwd: String?, val path
 @Serializable internal data class HostSettingsPage(val destination: ShellPage)
 @Serializable internal object ChannelSettingsPage
 @Serializable internal object ProviderSettingsPage
+@Serializable internal data class ProviderSetupPage(val enterKey: Boolean)
 @Serializable internal object SkillSettingsPage
 @Serializable internal object SessionWebRoute
 @Serializable internal object TeamRoute
@@ -428,7 +429,22 @@ private fun HostDestinations(
                     ThemePackBackdrop(reducedMotion = !options.animations, lightweight = options.lightweight)
                 }
                 val catalog = rememberHeaderCatalog(model)
-                CompositionLocalProvider(LocalHeaderCatalog provides catalog, LocalChatPreferences provides options.chat.copy(
+                val selected = model.selection
+                val setup = remember(selected, carrier) {
+                    fun active() = !routeLeaving && model.owns(carrier) && model.selection === selected &&
+                        nav.currentDestination?.hasRoute<ChatListRoute>() == true
+                    ChatModelSetup(read = {
+                        if (active()) ProviderApi(carrier).setup()?.takeIf { active() } else null
+                    }, open = { entry ->
+                        if (active()) openDestination(when (entry) {
+                            ProviderEntry.List -> ProviderSettingsPage
+                            ProviderEntry.EnterKey -> ProviderSetupPage(true)
+                            ProviderEntry.Add -> ProviderSetupPage(false)
+                        })
+                    })
+                }
+                CompositionLocalProvider(LocalHeaderCatalog provides catalog, LocalChatModelSetup provides setup,
+                    LocalChatPreferences provides options.chat.copy(
                     wallpaper = wallpaper || packBackground, visualReplies = options.visualReplies, animations = options.animations,
                 )) {
                     ChatListContent(
@@ -703,6 +719,11 @@ private fun HostDestinations(
         composable<ProviderSettingsPage> {
             val local = remember(model, carrier) { model.providerStore(carrier) }
             ProviderSettings(carrier, strings, local, model.workOnly, back)
+        }
+        composable<ProviderSetupPage> { entry ->
+            val local = remember(model, carrier) { model.providerStore(carrier) }
+            val action = if (entry.toRoute<ProviderSetupPage>().enterKey) ProviderEntry.EnterKey else ProviderEntry.Add
+            ProviderSettings(carrier, strings, local, model.workOnly, action, back)
         }
         composable<AgentSettingsPage> { AgentSettings(agentHost, strings, back, availability = availability) }
         composable<WorkspaceBrowserPage> {

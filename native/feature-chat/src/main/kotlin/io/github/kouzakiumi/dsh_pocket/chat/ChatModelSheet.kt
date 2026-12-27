@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -42,6 +44,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -79,6 +82,14 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewModelSelect
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelInfo
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelProviderFailure
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ProviderGroup
+import io.github.kouzakiumi.dsh_pocket.core.protocol.ProviderEntry
+import io.github.kouzakiumi.dsh_pocket.core.protocol.ProviderSetup
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewModelEnterKey
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewModelKeyRequired
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewModelProvidersHint
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewModelKeyHint
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewModelAddProvider
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewModelManageProviders
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionActions
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection
 
@@ -195,6 +206,48 @@ fun NewChatModelSheet(
     }
 }
 
+class ChatModelSetup(val read: suspend () -> ProviderSetup?, val open: (ProviderEntry) -> Unit)
+
+/** The shell supplies this only for its authenticated DSH conversation stack. */
+val LocalChatModelSetup = staticCompositionLocalOf<ChatModelSetup?> { null }
+
+@Composable
+private fun EmptyModelPicker(setup: ChatModelSetup, strings: L10n, failures: List<ModelProviderFailure>) {
+    var choices by remember(setup, failures) { mutableStateOf<ProviderSetup?>(null) }
+    var loading by remember(setup, failures) { mutableStateOf(failures.isEmpty()) }
+    LaunchedEffect(setup, failures) {
+        if (failures.isEmpty()) {
+            choices = setup.read()
+            loading = false
+        }
+    }
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(DshSheetGutter)
+            .testTag(ChatModelSheetTags.Empty),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(DshSpace.sm),
+    ) {
+        val access = choices
+        if (loading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+        else if (access == null) {
+            Text(strings.viewModelNone, style = MaterialTheme.typography.titleMedium)
+            if (failures.isEmpty()) Text(strings.viewModelKeyHint) else failures.forEach { ProviderFailureRow(it) }
+            Button({ setup.open(ProviderEntry.List) }, Modifier.testTag("chat-model-manage")) {
+                Text(strings.viewModelManageProviders)
+            }
+        } else {
+            Text(strings.viewModelKeyRequired, style = MaterialTheme.typography.titleMedium)
+            Text(strings.viewModelProvidersHint, style = MaterialTheme.typography.bodyMedium)
+            if (access.enterKey) Button({ setup.open(ProviderEntry.EnterKey) }, Modifier.testTag("chat-model-key")) {
+                Text(strings.viewModelEnterKey)
+            }
+            if (access.add) TextButton({ setup.open(ProviderEntry.Add) }, Modifier.testTag("chat-model-add")) {
+                Text(strings.viewModelAddProvider)
+            }
+        }
+    }
+}
+
 @Composable
 internal fun ChatModelSheetContent(
     state: ChatModelSheetState,
@@ -298,6 +351,11 @@ internal fun ChatModelSheetContent(
             }
 
             is ChatModelPhase.Ready -> {
+                val setup = LocalChatModelSetup.current
+                if (phase.catalog.models.isEmpty() && setup != null) {
+                    EmptyModelPicker(setup, strings, phase.catalog.failures)
+                    return@Column
+                }
                 val filteredGroups = remember(phase.catalog.groups, state.query) {
                     filterModelGroups(phase.catalog.groups, state.query)
                 }

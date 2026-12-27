@@ -8,6 +8,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ProviderApiTest {
+    @Test fun emptyPickerChecksOnlyPresenceAndPreservesUnknownOrReadOnlyKeys(): Unit = runBlocking {
+        val host = Host()
+        val api = ProviderApi(host)
+        assertEquals(ProviderSetup(true, true), api.setup())
+        assertEquals(listOf("settings/describe", "credentials/describe"), host.calls.map { it.first })
+        host.writable = false
+        assertEquals(ProviderSetup(true, false), api.setup())
+        host.omitConfigured = true
+        assertNull(api.setup())
+        host.omitConfigured = false
+        host.stored += "DEEPSEEK_API_KEY"
+        assertNull(api.setup())
+        host.stored.clear()
+        host.saved()
+        assertNull(api.setup())
+        assertTrue(host.calls.all { it.first.endsWith("/describe") })
+    }
+
     private fun json(text: String) = Json.parseToJsonElement(text)
     private val route = "custom-team"
     private val ref = "CUSTOM_TEAM_API_KEY"

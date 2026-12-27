@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
@@ -17,6 +18,8 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelCatalog
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelInfo
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelProviderFailure
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ProviderGroup
+import io.github.kouzakiumi.dsh_pocket.core.protocol.ProviderEntry
+import io.github.kouzakiumi.dsh_pocket.core.protocol.ProviderSetup
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ReasoningEffort
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection
 import org.junit.Assert.assertEquals
@@ -68,6 +71,30 @@ class ChatModelSheetTest {
             ModelProviderFailure("pi-ai", "Pi AI", "Missing key"),
         ),
     )
+
+    @Test fun emptyCatalogUsesSetupOnlyForAnExplicitlyMissingKeyAndNeverForAFailedProvider() {
+        val opened = mutableListOf<ProviderEntry>()
+        var reads = 0
+        val setup = ChatModelSetup({ reads++; ProviderSetup(true, true) }) { opened += it }
+        var empty by mutableStateOf(catalog.copy(groups = emptyList(), failures = emptyList()))
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalChatModelSetup provides setup) {
+                    ChatModelSheetContent(ChatModelSheetState(phase = ChatModelPhase.Ready(empty, null)),
+                        en, {}, {}, { error("no selection") }, {}, {})
+                }
+            }
+        }
+        rule.onNodeWithTag("chat-model-key").performClick()
+        rule.onNodeWithTag("chat-model-add").performClick()
+        empty = empty.copy(failures = catalog.failures)
+        rule.onNodeWithTag("chat-model-key").assertDoesNotExist()
+        rule.onNodeWithTag("chat-model-manage").performClick()
+        rule.runOnIdle {
+            assertEquals(1, reads)
+            assertEquals(listOf(ProviderEntry.EnterKey, ProviderEntry.Add, ProviderEntry.List), opened)
+        }
+    }
 
     @Test
     fun loadingAndLoadErrorStatesExposeRetryAction() {
