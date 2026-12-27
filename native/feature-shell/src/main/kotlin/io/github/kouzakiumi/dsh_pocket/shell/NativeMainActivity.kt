@@ -583,9 +583,12 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                         LaunchedEffect(entry) { if (nav.currentBackStackEntry === entry) showChat() }
                         return@composable
                     }
+                    // Clearing a temporary pre-login model must not cancel unrelated
+                    // shares or deep links queued for the activity while this page is open.
+                    val inbox = if (owner === entry) remember(entry) { ShellInbox() } else model.inbox
                     CompositionLocalProvider(LocalChatPreferences provides options.chat) {
                         NativeConversations(
-                            strings, checkNotNull(model.sessionPublisher), model.inbox,
+                            strings, checkNotNull(model.sessionPublisher), inbox,
                             options = options, shell = model, config = config,
                             onVisualReplies = { value -> model.change { set(SwitchKey.VisualReplies, value) } },
                             onSimple = { value -> model.change { simple(value) } },
