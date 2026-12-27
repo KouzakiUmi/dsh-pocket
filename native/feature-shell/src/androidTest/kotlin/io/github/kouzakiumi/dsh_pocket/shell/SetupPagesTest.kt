@@ -1,6 +1,10 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -9,6 +13,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.phoneModeAutoUnlockNote
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonFailedTryAgain
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.phoneui.Confirmation
 import org.junit.Assert.*
@@ -45,6 +50,46 @@ class SetupPagesTest {
             assertEquals("test.two", selected)
             assertFalse(checkNotNull(prepared).sending)
         }
+    }
+
+    @Test fun localRecoveryRequiresExplicitChoicesAndNeverOpensFilesWhenNoScopeIsShared() {
+        val report = EngineReport("installed", null, "2", "2", false, true, false,
+            files = EngineFiles(available = true))
+        val changes = mutableListOf<EngineRecovery>()
+        val fake = object : EngineRecoveryHost {
+            override suspend fun recover(expected: EngineReport, request: EngineRecovery) = error("No real operation")
+            override fun openEngineFiles(activity: android.app.Activity, expected: EngineReport) =
+                error("No documents scope")
+        }
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                var ask by remember { mutableStateOf<EngineRecovery?>(null) }
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    EngineFileSettings(fake, strings, report, true, { ask = it }, { changes.add(it) })
+                }
+                ask?.let { action ->
+                    EngineRecoveryDialog(strings, report, action, dismiss = { ask = null }) {
+                        changes.add(it)
+                        ask = null
+                    }
+                }
+            }
+        }
+        click("saf-open-documents-ui")
+        compose.onNodeWithText(strings.fileSharingMountGuideEnableFirst, substring = true).assertExists()
+        compose.onNodeWithText(strings.commonClose).performClick()
+        for (tag in listOf("saf-root-maintenance", "workspace-recovery", "engine-uninstall", "engine-reset")) {
+            click(tag)
+            compose.onNodeWithText(strings.commonCancel).performClick()
+        }
+        assertTrue(changes.isEmpty())
+        click("engine-reset")
+        compose.onNodeWithTag("engine-keep-ui").assertIsOn()
+        compose.onNodeWithTag("engine-keep-plugins").assertIsOff()
+        click("engine-keep-plugins")
+        compose.onNodeWithText(strings.phoneResetBodyChatsWorkspaces).assertExists()
+        compose.onNodeWithTag("engine-reset-confirm").performClick()
+        compose.runOnIdle { assertEquals(listOf(EngineRecovery.Reset(true, true)), changes) }
     }
 
     @Test fun diagnosticsRetryAndEvictedPhoneCounterCannotExportAnotherRecord() {

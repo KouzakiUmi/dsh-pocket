@@ -7,6 +7,36 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EngineReportTest {
+    @Test fun fileRecoveryRequiresTheSameInstalledRunAndCannotBypassAReviewOrMaintenanceLock() {
+        val active = EngineReport.from(mapOf(
+            "phase" to "running", "autoSafe" to true, "installedVersion" to "2", "bundledVersion" to "2",
+            "safShareAvailable" to true, "workspaceShareEnabled" to true, "workspaceRecovery" to true,
+            "engineGeneration" to 7, "rootRestartOwner" to "owner-secret", "token" to "login-secret",
+        ))
+        assertEquals(EngineFiles(true, true, true), active.files)
+        assertEquals(7, active.generation)
+        assertNotEquals(active, active.copy(generation = 8))
+        assertFalse(active.toString().contains("secret"))
+        assertTrue(active.allows(EngineRecovery.Restart))
+        assertFalse(active.allows(EngineRecovery.CancelRestart))
+        val waiting = active.copy(phase = "stopping", rootProgress = RootProgress.Waiting)
+        assertTrue(waiting.allows(EngineRecovery.CancelRestart))
+        assertFalse(waiting.copy(rootProgress = RootProgress.Timeout).allows(EngineRecovery.CancelRestart))
+        for (request in listOf(EngineRecovery.Index, EngineRecovery.Reset(), EngineRecovery.Uninstall)) {
+            assertTrue(active.allows(request))
+            assertFalse(active.copy(maintenance = true).allows(request))
+            assertFalse(active.copy(phase = "error", rootProgress = RootProgress.Review).allows(request))
+            assertFalse(waiting.allows(request))
+            assertFalse(active.copy(phase = "installing").allows(request))
+        }
+        val fresh = active.copy(phase = "notInstalled", installed = null, files = EngineFiles(available = true))
+        assertFalse(fresh.showSharing)
+        assertFalse(fresh.hasRuntime)
+        assertTrue(fresh.copy(maintenance = true).allows(EngineRecovery.Maintenance))
+        assertTrue(fresh.copy(files = active.files).allows(EngineRecovery.Share))
+        assertFalse(active.copy(installed = "1").allows(EngineRecovery.Index))
+    }
+
     @Test fun rootHandoffNeverRevealsItsOwnerOrOffersAnotherStartWhileReviewIsPending() {
         val raw = mapOf("phase" to "error", "autoSafe" to true, "mode" to "safe",
             "rootRestartOwner" to "private-owner", "bundledVersion" to "2", "installedVersion" to "2")

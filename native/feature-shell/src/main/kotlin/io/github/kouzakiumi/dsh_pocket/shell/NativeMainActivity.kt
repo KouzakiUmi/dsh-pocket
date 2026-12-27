@@ -496,8 +496,13 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                         )
                     }
                 }
-                composable<EnginePage> {
+                composable<EnginePage> { entry ->
+                    val chat = if (managed) remember(entry) {
+                        runCatching { nav.getBackStackEntry<Conversations>() }.getOrNull()
+                    } else null
                     if (engine != null) EngineStatus(engine, strings,
+                        sessionOwner = if (chat != null) viewModel<ChatHostModel>(viewModelStoreOwner = chat) else null,
+                        onReset = ::showChat,
                         onDiagnostics = if (model.device != null) ({ openPage(ShellPage.Diagnostics) }) else null,
                     ) { nav.popBackStack() }
                 }

@@ -37,6 +37,8 @@ data class EngineReport(
     val automatic: Boolean,
     val maintenance: Boolean,
     val rootProgress: RootProgress? = null,
+    val generation: Int = 0,
+    val files: EngineFiles = EngineFiles(),
 ) {
     fun actions(): List<EngineAction> = when {
         maintenance -> emptyList()
@@ -69,6 +71,8 @@ data class EngineReport(
             automatic = status["autoSafe"] as? Boolean ?: error("Missing recovery preference"),
             maintenance = status["rootMaintenanceEnabled"] == true,
             rootProgress = RootProgress.entries.firstOrNull { it.wire == status["rootRestartStep"] },
+            generation = status["engineGeneration"] as? Int ?: 0,
+            files = EngineFiles.from(status),
         )
     }
 }
@@ -99,6 +103,7 @@ internal fun EngineStatus(
     host: EngineSettingsHost, strings: L10n, login: ChatHostModel? = null,
     onRemote: (() -> Unit)? = null, onDiagnostics: (() -> Unit)? = null,
     setup: LaunchPage? = null, refreshSetup: () -> Unit = {}, skipKey: () -> Unit = {},
+    sessionOwner: ChatHostModel? = login, onReset: () -> Unit = refreshSetup,
     back: () -> Unit,
 ) {
     var revision by remember(host) { mutableIntStateOf(0) }
@@ -110,16 +115,25 @@ internal fun EngineStatus(
     var report by remember(host) { mutableStateOf<EngineReport?>(null) }
     var failed by remember(host) { mutableStateOf(false) }
     var busy by remember(host) { mutableStateOf(true) }
+    var dirty by remember(host) { mutableStateOf(false) }
+    val identity = sessionOwner?.loginIdentity
+    var pendingRepair by remember(host, identity, report) { mutableStateOf<EngineRecovery?>(null) }
+    var repair by remember(host) { mutableStateOf<EngineRecovery?>(null) }
+    var repairError by remember(host) { mutableStateOf<String?>(null) }
+    val canRecover = !busy && !failed && sessionOwner?.connecting != true
 
     LaunchedEffect(host, revision) {
         val write = requested
         val action = command
         val restart = leaveMaintenance
+        val change = repair
+        repairError = null
         if ((action != null && action != EngineAction.STOP && action != EngineAction.RECHECK) ||
             restart == true) manualStart = true
         val expected = report
         try {
             val current = withContext(Dispatchers.IO) {
+                if (change != null) (host as EngineRecoveryHost).recover(checkNotNull(expected), change)
                 if (restart != null) {
                     val released = (host as RootMaintenanceHost).leaveMaintenance(checkNotNull(expected))
                     if (restart && EngineAction.START in released.actions()) host.perform(EngineAction.START, released)
@@ -131,15 +145,18 @@ internal fun EngineStatus(
             }
             report = current
             failed = write != null && current.automatic != write
+            if (change is EngineRecovery.Reset) onReset()
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
-            if (restart != null || action != null) {
+        } catch (error: Exception) {
+            if (change != null) repairError = change.errorMessage(strings, error)
+            if (restart != null || action != null || change != null) {
                 report = withContext(Dispatchers.IO) { runCatching { host.read() }.getOrNull() } ?: report
             }
             failed = true
         } finally {
             command = null
+            repair = null
             leaveMaintenance = null
             requested = null
             busy = false
@@ -150,9 +167,16 @@ internal fun EngineStatus(
         busy = true
         revision++
     }
+    fun recover(request: EngineRecovery) {
+        if (!busy && !failed && !dirty && sessionOwner?.connecting != true &&
+            sessionOwner?.loginIdentity == identity && report?.allows(request) == true) {
+            pendingRepair = null
+            repair = request
+            refresh()
+        }
+    }
     // A runtime event only invalidates the displayed snapshot. A change during a
     // command schedules one read after it finishes, never a second command.
-    var dirty by remember(host) { mutableStateOf(false) }
     androidx.lifecycle.compose.LifecycleStartEffect(host) {
         val unsubscribe = host.observe { dirty = true }
         if (!busy) dirty = true
@@ -162,10 +186,17 @@ internal fun EngineStatus(
         if (dirty && !busy) {
             dirty = false
             confirm = null
+            pendingRepair = null
             if (!failed) refresh()
         }
     }
     val snapshot = report
+    val question = pendingRepair
+    if (question != null && snapshot != null && canRecover && !dirty) {
+        EngineRecoveryDialog(strings, snapshot, question, dismiss = { pendingRepair = null }) {
+            if (question == pendingRepair) recover(it)
+        }
+    }
     LaunchedEffect(snapshot, setup, busy, failed) {
         if (login == null || snapshot == null || busy || failed || snapshot.maintenance ||
             snapshot.rootProgress != null) return@LaunchedEffect
@@ -223,7 +254,7 @@ internal fun EngineStatus(
                     modifier = Modifier.testTag("engine-remote"), onClick = onRemote,
                 )
                 DshSettingsRow(if (failed) strings.commonRetry else strings.webRefresh,
-                    subtitle = if (failed) strings.phoneEngineError else null, enabled = !busy,
+                    subtitle = repairError ?: if (failed) strings.phoneEngineError else null, enabled = !busy,
                     showChevron = false, onClick = ::refresh)
             }
         }
@@ -276,6 +307,14 @@ internal fun EngineStatus(
                         },
                     )
                 }
+                if (host is EngineRecoveryHost) {
+                    if (current.allows(EngineRecovery.Restart)) DshSettingsRow(
+                        strings.phoneEngineRestart, Modifier.testTag("engine-restart"),
+                        enabled = canRecover, onClick = { recover(EngineRecovery.Restart) })
+                    if (current.allows(EngineRecovery.CancelRestart)) DshSettingsRow(
+                        strings.rootRestartCancel, Modifier.testTag("engine-cancel-restart"),
+                        enabled = canRecover, onClick = { recover(EngineRecovery.CancelRestart) })
+                }
             }
         }
         item {
@@ -293,6 +332,10 @@ internal fun EngineStatus(
                     },
                 )
             }
+        }
+        if (host is EngineRecoveryHost) item {
+            EngineFileSettings(host, strings, current, canRecover,
+                ask = { if (!busy && !dirty) pendingRepair = it }, run = ::recover)
         }
     }
 }

@@ -6,6 +6,7 @@ import io.github.kouzakiumi.dsh_pocket.runtime.RuntimeController
 import io.github.kouzakiumi.dsh_pocket.shell.EngineAction
 import io.github.kouzakiumi.dsh_pocket.shell.EngineLaunchHost
 import io.github.kouzakiumi.dsh_pocket.shell.EngineLaunchOptions
+import io.github.kouzakiumi.dsh_pocket.shell.EngineRecoveryHost
 import io.github.kouzakiumi.dsh_pocket.shell.LaunchMethod
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -15,7 +16,8 @@ import io.github.kouzakiumi.dsh_pocket.shell.RootMaintenanceHost
 import io.github.kouzakiumi.dsh_pocket.shell.ManagedEngineRun
 
 /** The preview may inspect the runtime. Only a StandaloneChatHost may sign in to it. */
-internal class PocketEngineSettings(context: android.content.Context) : RootMaintenanceHost, EngineLaunchHost {
+internal class PocketEngineSettings(context: android.content.Context) : RootMaintenanceHost, EngineLaunchHost,
+    EngineRecoveryHost by PocketEngineRecovery(context.applicationContext) {
     private val applicationContext = context.applicationContext
     override fun currentRun(): ManagedEngineRun? {
         val controller = runtime
