@@ -145,7 +145,7 @@ private fun HiveMemberRow(
         place == null -> s.roomMemberAway
         observed?.waiting == true || !observed?.asks.isNullOrEmpty() -> s.hiveWaitsForYou
         active != null -> active.title
-        observed?.busy == true -> observed.doing?.title ?: s.hiveBusy
+        observed?.busy == true -> s.hiveNowText(observed) ?: s.hiveBusy
         else -> place.name.ifBlank { place.id }
     }
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {

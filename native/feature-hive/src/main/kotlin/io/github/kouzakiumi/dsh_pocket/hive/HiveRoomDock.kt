@@ -1,74 +1,264 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.chat.ChatAgentMark
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlin.math.abs
 
-/** The compact task and live summaries stay beside the conversation. Only one detail panel opens at once. */
+private const val dockPreference = "chat_dock_folded"
+
+/** A member's previous two distinct activities stay available while the live card is folded. */
+internal data class HiveWorkTrace(val since: Long, val doing: String?, val earlier: List<String> = emptyList()) {
+    fun note(next: String?) = if (next == null || next == doing) this
+        else copy(doing = next, earlier = (earlier + listOfNotNull(doing)).takeLast(2))
+}
+
 @Composable
 internal fun HiveRoomDock(
-    active: HiveRoomTab,
-    room: HiveRoomView?,
-    live: Boolean,
-    sessions: List<HiveHostSession>,
-    s: L10n,
-    select: (HiveRoomTab) -> Unit,
-    toggleLive: () -> Unit,
+    room: String, view: HiveRoomView, state: HiveRoomScreenState, s: L10n, callbacks: HiveRoomCallbacks,
+    maxDetail: Dp, wide: Boolean,
 ) {
-    val tasks = room?.tasks.orEmpty().values
-    val need = tasks.firstOrNull { it.state == HiveRoomTaskState.Need }
-    val doing = tasks.firstOrNull { it.state == HiveRoomTaskState.Doing }
-    val done = tasks.count { it.state == HiveRoomTaskState.Done }
-    val task = need ?: doing
-    val who = task?.who?.let { room?.seats?.get(it)?.displayName }
-    val title = when {
-        room?.paused == true -> s.roomPaused
-        room?.allFinished == true -> s.hiveAllDone
-        task != null && who != null -> s.hiveDoing(who, task.title)
-        task != null -> task.title
-        else -> s.roomBoard
+    val context = LocalContext.current.applicationContext
+    val prefs = remember(context) { FlutterSharedPrefsStore(context) }
+    val changes = remember(prefs) { Channel<Boolean>(Channel.CONFLATED) }
+    var touched by remember { mutableStateOf(false) }
+    var folded by remember { mutableStateOf(true) }
+    LaunchedEffect(prefs) {
+        val stored = withContext(Dispatchers.IO) { runCatching { prefs.boolean(dockPreference) }.getOrNull() }
+        if (!touched && stored != null) folded = stored
+        for (value in changes) withContext(Dispatchers.IO) { runCatching { prefs.putBoolean(dockPreference, value) } }
     }
-    val busy = sessions.filter { it.busy || it.waiting || it.asks.isNotEmpty() }
-    val liveNames = busy.mapNotNull { room?.seats?.get(it.seat)?.displayName }.joinToString("、")
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 3.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (active == HiveRoomTab.Timeline) {
-            Surface(onClick = { select(HiveRoomTab.Board) },
-                modifier = Modifier.weight(1f).testTag(HiveRoomTags.TabBoard), shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                Row(Modifier.padding(horizontal = 10.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+    val haptic = LocalHapticFeedback.current
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { delay(10_000); now = System.currentTimeMillis() } }
+    val workers = view.seats.values.mapNotNull { seat ->
+        val session = state.host.observedSession(room, seat)?.takeIf { it.busy } ?: return@mapNotNull null
+        seat to session
+    }
+    val tasks = view.tasks.values
+    val stuck = view.stalledTask(state.host, room, now)
+    val hasTasks = view.paused || tasks.isNotEmpty()
+    val deck = hasTasks && workers.isNotEmpty()
+    val stack = deck && folded
+    val canOpen = tasks.isNotEmpty() && !wide
+    var live by remember { mutableStateOf(false) }
+    var tasksFront by remember(stack) { mutableStateOf(false) }
+    var previous by remember { mutableStateOf(emptyMap<String, HiveWorkTrace>()) }
+    var leader by remember { mutableStateOf<String?>(null) }
+    val traces = workers.associate { (seat, session) ->
+        val details = if (session.still == null) s.hiveNowText(session, now) else null
+        seat.id to (previous[seat.id] ?: HiveWorkTrace(now, null)).note(details)
+    }
+    val alive = workers.filter { !it.second.waiting && it.second.still == null }
+    val lead = alive.firstOrNull { traces[it.first.id]?.doing != previous[it.first.id]?.doing }
+        ?: alive.firstOrNull { it.first.id == leader } ?: alive.firstOrNull() ?: workers.firstOrNull()
+    SideEffect {
+        previous = traces
+        leader = lead?.first?.id
+    }
+    val board = state.activeTab == HiveRoomTab.Board
+    LaunchedEffect(stack, canOpen, workers.isEmpty(), board) {
+        if (stack || workers.isEmpty() || board) live = false
+        if (board && (stack || !canOpen)) callbacks.onSelectTab(HiveRoomTab.Timeline)
+    }
+    fun fold(next: Boolean) {
+        if (next) {
+            live = false
+            if (board) callbacks.onSelectTab(HiveRoomTab.Timeline)
+        }
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        touched = true
+        folded = next
+        changes.trySend(next)
+    }
+    fun turn(): Boolean {
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        tasksFront = !tasksFront
+        return true
+    }
+    if (!hasTasks && workers.isEmpty()) return
+    val density = LocalDensity.current.density
+    var drag by remember { mutableFloatStateOf(0f) }
+    val swipe = rememberDraggableState { drag += it }
+    val gesture = if (stack) Modifier.testTag("hive-dock-folded")
+        .draggable(swipe, Orientation.Vertical, onDragStarted = { drag = 0f },
+            onDragStopped = { if (abs(it) / density > 300 || abs(drag) / density > 16.8f) turn() })
+        .clickable(role = Role.Button, onClickLabel = s.chatDockSpread) { fold(false) }
+        .semantics {
+            contentDescription = s.chatDockFolded(2L)
+            customActions = listOf(CustomAccessibilityAction(s.chatDockNext, ::turn),
+                CustomAccessibilityAction(s.chatDockPrevious, ::turn))
+        } else Modifier
+
+    val stop = callbacks.onStopRoom?.takeIf { !view.paused && stuck == null }
+    val done = tasks.count { it.state == HiveRoomTaskState.Done }
+    val current = tasks.firstOrNull { it.state == HiveRoomTaskState.Need }
+        ?: tasks.firstOrNull { it.state == HiveRoomTaskState.Doing }
+    val who = view.seats[current?.who]
+    val silent = workers.firstOrNull { it.second.still != null }
+    val taskWords = when {
+        view.paused -> s.roomPaused
+        stuck != null -> s.roomStuck(stuck.title)
+        silent != null -> s.hiveStillWho(silent.first.displayName,
+            ((now - checkNotNull(silent.second.still)) / 60_000).coerceAtLeast(1))
+        done == tasks.size -> s.hiveAllDone
+        current?.state == HiveRoomTaskState.Need -> current.question ?: current.title
+        view.each && workers.isNotEmpty() -> s.hiveThinking(workers.joinToString("、") { it.first.displayName })
+        who != null && current != null -> s.hiveDoing(who.displayName, current.title)
+        current != null -> current.title
+        else -> s.hiveNobodyYet
+    }
+
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp).animateContentSize(tween(190)),
+        verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        if (hasTasks && (!stack || tasksFront)) Row(verticalAlignment = Alignment.Bottom) {
+            HiveDockCard(Modifier.weight(1f).then(gesture), stack, board && canOpen && !stack, maxDetail,
+                tag = if (board) HiveRoomTags.TabTimeline else HiveRoomTags.TabBoard, label = s.roomBoard,
+                title = taskWords, extra = if (tasks.isEmpty()) null else "$done/" + tasks.size, member = null,
+                progress = if (tasks.isEmpty()) null else done.toFloat() / tasks.size,
+                toggle = if (!canOpen) null else ({
+                    live = false
+                    callbacks.onSelectTab(if (board) HiveRoomTab.Timeline else HiveRoomTab.Board)
+                })) {
+                HiveTaskBoardContent(room, view, s, callbacks.onAnswerTask, callbacks.onAssign,
+                    state.inactiveTasks, onAddTask = callbacks.onAddTask,
+                    state = state, onAction = callbacks.onTaskAction)
+            }
+            if (deck && !stack) {
+                IconButton({ fold(true) }, Modifier.size(40.dp).testTag("hive-dock-fold")
+                    .semantics { contentDescription = s.chatDockFold }) { Text("≡") }
+            } else if (stop != null) StopRoomButton(s) { stop(room) }
+        }
+        if (lead != null && (!stack || !tasksFront)) Row(verticalAlignment = Alignment.Bottom) {
+            val (seat, session) = lead
+            val detail = liveWords(session, traces[seat.id], now, s)
+            HiveDockCard(Modifier.weight(1f).then(gesture), stack, live && !stack && !board, maxDetail,
+                tag = "hive-live-toggle", label = s.hiveNowTitle, title = seat.displayName + "  " + detail,
+                extra = if (workers.size > 1) "+" + (workers.size - 1) else null, member = seat, progress = null,
+                toggle = {
+                    if (board) callbacks.onSelectTab(HiveRoomTab.Timeline)
+                    live = !live
+                }) {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).testTag(HiveRoomTags.MemberStrip)) {
+                    for ((worker, currentSession) in workers) key(worker.id) {
+                        LiveWorker(room, worker, currentSession, traces[worker.id], state.host, view, s, now, callbacks)
+                    }
+                }
+            }
+            if (stop != null) StopRoomButton(s) { stop(room) }
+        }
+    }
+}
+
+@Composable
+private fun StopRoomButton(s: L10n, stop: () -> Unit) {
+    IconButton(stop, Modifier.size(40.dp).testTag(HiveRoomTags.StopRoom)
+        .semantics { contentDescription = s.roomStopAll }) {
+        Text("■", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.titleLarge)
+    }
+}
+
+@Composable
+private fun HiveDockCard(
+    modifier: Modifier, stack: Boolean, open: Boolean, maxDetail: Dp, tag: String, label: String,
+    title: String, extra: String?, member: HiveRoomSeat?, progress: Float?, toggle: (() -> Unit)?,
+    content: @Composable () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Box(modifier) {
+        if (stack) Box(Modifier.align(Alignment.TopCenter).fillMaxWidth(.95f).height(32.dp)
+            .background(colors.surfaceContainerHighest, MaterialTheme.shapes.large))
+        Surface(Modifier.fillMaxWidth().padding(top = if (stack) 6.dp else 0.dp),
+            shape = MaterialTheme.shapes.large, color = colors.surfaceContainerHigh) {
+            Column {
+                if (open && maxDetail > 0.dp) {
+                    Box(Modifier.fillMaxWidth().heightIn(max = maxDetail)) { content() }
+                    HorizontalDivider()
+                }
+                val action = if (stack) Modifier else Modifier.testTag(tag)
+                    .semantics { contentDescription = label }
+                    .then(if (toggle == null) Modifier else Modifier.clickable(onClick = toggle))
+                Row(Modifier.fillMaxWidth().then(action).heightIn(min = 38.dp).padding(horizontal = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (member != null) ChatAgentMark(member.agent, member.label, 20) else Text("☑")
                     Text(title, Modifier.weight(1f), overflow = TextOverflow.Ellipsis,
                         maxLines = 1, style = MaterialTheme.typography.labelLarge)
-                    if (tasks.isNotEmpty()) Text(" $done/" + tasks.size, style = MaterialTheme.typography.labelMedium)
-                    Text("  ⌃")
+                    if (extra != null) Text(extra, style = MaterialTheme.typography.labelMedium)
+                    if (progress != null) LinearProgressIndicator({ progress }, Modifier.width(34.dp))
+                    if (!stack && toggle != null) Text(if (open) "⌄" else "⌃")
                 }
-            }
-            if (!room?.seats.isNullOrEmpty()) {
-                TextButton(toggleLive, Modifier.widthIn(max = 135.dp).testTag("hive-live-toggle")) {
-                    Text(if (live) s.commonClose else liveNames.ifEmpty { s.roomMembersTitle },
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        } else {
-            TextButton({ select(HiveRoomTab.Timeline) }, Modifier.weight(1f).testTag(HiveRoomTags.TabTimeline)) {
-                Text(s.chatTimeline, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            if (active == HiveRoomTab.Rooms) {
-                TextButton({ select(HiveRoomTab.Board) }, Modifier.testTag(HiveRoomTags.TabBoard)) { Text(s.roomBoard) }
             }
         }
-        if (active != HiveRoomTab.Rooms) {
-            TextButton({ select(HiveRoomTab.Rooms) }, Modifier.testTag(HiveRoomTags.TabRooms)) {
-                Text(s.desktopHiveRooms, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+private fun liveWords(session: HiveHostSession, trace: HiveWorkTrace?, now: Long, s: L10n) = when {
+    session.waiting -> s.hiveWaitsForYou
+    session.still != null -> s.hiveStill(((now - session.still) / 60_000).coerceAtLeast(1))
+    else -> trace?.doing ?: s.roomLiveThinking
+}
+
+@Composable
+private fun LiveWorker(
+    room: String, seat: HiveRoomSeat, session: HiveHostSession, trace: HiveWorkTrace?, host: HiveHostView,
+    view: HiveRoomView, s: L10n, now: Long, callbacks: HiveRoomCallbacks,
+) {
+    val direct = host.seatTarget(room, seat.id)?.let { host.directSession(it) }
+    val task = view.held(seat.id)
+    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        ChatAgentMark(seat.agent, seat.label, 24)
+        Column(Modifier.weight(1f).testTag(HiveRoomTags.member(session.key))
+            .clickable(enabled = callbacks.onManageMember != null || direct != null && callbacks.onOpenMemberChat != null) {
+                if (direct != null && callbacks.onOpenMemberChat != null) callbacks.onOpenMemberChat.invoke(direct)
+                else callbacks.onManageMember?.invoke(room, seat.id)
+            }.padding(vertical = 4.dp)) {
+            Text(seat.displayName + "  " + s.roomSpan(task?.since ?: trace?.since ?: now, now),
+                style = MaterialTheme.typography.titleSmall)
+            if (task != null) Text(task.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall)
+            Text(liveWords(session, trace, now, s), style = MaterialTheme.typography.bodySmall)
+            trace?.earlier?.asReversed()?.forEach {
+                Text(s.roomLiveBefore(it), style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (callbacks.onManageMember != null) {
+            TextButton({ callbacks.onManageMember.invoke(room, seat.id) }, Modifier.testTag(HiveRoomTags.manage(seat.id))) {
+                Text(s.commonMore)
+            }
+        }
+        if (direct != null && callbacks.onStopMember != null) {
+            TextButton({ callbacks.onStopMember.invoke(direct.key) }, Modifier.testTag(HiveRoomTags.stopMember(direct.key))) {
+                Text(s.botsStopMember, color = MaterialTheme.colorScheme.error)
             }
         }
     }
