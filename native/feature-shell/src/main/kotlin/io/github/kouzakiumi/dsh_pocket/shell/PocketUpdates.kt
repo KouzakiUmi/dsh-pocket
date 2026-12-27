@@ -3,14 +3,11 @@ package io.github.kouzakiumi.dsh_pocket.shell
 import android.app.Application
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
-import android.text.format.Formatter
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.runtime.*
-import androidx.compose.ui.platform.LocalContext
+import android.content.ActivityNotFoundException
+import android.app.Activity
 import androidx.core.content.FileProvider
-import io.github.kouzakiumi.dsh_pocket.core.design.*
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import java.lang.ref.WeakReference
+import kotlinx.coroutines.flow.update
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
 import io.github.kouzakiumi.dsh_pocket.update.ApkInstaller
 import java.io.File
@@ -38,46 +35,74 @@ internal class PocketUpdates(
     @Volatile private var requested: okhttp3.Call? = null
     val canUpdate = app is StandaloneChatHost && app.packageName == "io.github.kouzakiumi.dsh_pocket" &&
         File(app.applicationInfo.nativeLibraryDir.orEmpty()).name in setOf("arm64", "arm64-v8a")
-    val state = MutableStateFlow(Status())
+    val state = MutableStateFlow(PocketUpdateStatus())
+    private val host by lazy { if (canUpdate) (app as? PocketUpdateHost)?.pocketUpdateInstaller else null }
+    @Volatile private var attempt = 0L
+    private var waitingForSession = false
 
-    data class Status(
-        val auto: Boolean = true,
-        val checking: Boolean = false,
-        val checked: Boolean = false,
-        val offer: PocketRelease? = null,
-        val progress: Float? = null,
-        val ready: File? = null,
-        val failed: Boolean = false,
-        val rateLimited: Boolean = false,
-    )
-
-    init {
-        if (canUpdate) scope.launch {
-            val (auto, due) = withContext(Dispatchers.IO) {
-                val now = System.currentTimeMillis()
-                fun elapsed(field: String, hours: Int): Boolean {
-                    val since = prefs.long("${key}_$field") ?: return true
-                    return now < since || now - since >= hours * 3600000L
-                }
-                runCatching {
-                    (prefs.boolean("update_auto_check") ?: true) to
-                        (elapsed("last_checked", 24) && elapsed("last_attempt", 4) &&
-                            prefs.boolean("onboarding_welcome_seen") == true)
-                }.getOrDefault(false to false)
-            }
-            state.value = state.value.copy(auto = auto)
-            if (auto && due) checkNow(automatic = true)
-        }
+    @Suppress("DEPRECATION")
+    private fun installed(): InstalledPocket {
+        val info = app.packageManager.getPackageInfo(app.packageName, 0)
+        return InstalledPocket(checkNotNull(info.versionName), ApkInstaller.versionCodeOf(info))
     }
 
-    fun auto(enabled: Boolean) {
+    private val loading = scope.launch {
+        val initial = withContext(Dispatchers.IO) {
+            val current = runCatching { installed() }.getOrDefault(InstalledPocket())
+            val cached = runCatching {
+                if (canUpdate) prefs.string("${key}_latest")?.let(::cachedUpdate) else null
+            }.getOrNull()?.takeIf { current.accepts(it.first) }
+            val receipt = runCatching { host?.reconcile()?.let { UpdateReceipt.read(it, current) } }.getOrNull()
+            PocketUpdateStatus(
+                loaded = true, current = current, offer = cached?.first, published = cached?.second,
+                auto = runCatching { prefs.boolean("update_auto_check") ?: true }.getOrDefault(false),
+                skipped = runCatching { prefs.string("${key}_skipped_version") }.getOrNull(),
+                receipt = receipt ?: UpdateReceipt(),
+            )
+        }
+        state.value = initial
+    }
+
+    fun auto(enabled: Boolean, onFailure: () -> Unit) {
+        val before = state.value
+        if (!canUpdate || !before.loaded || before.saving) return
+        state.update { it.copy(auto = enabled, saving = true) }
         scope.launch {
             val saved = withContext(Dispatchers.IO) {
                 runCatching { prefs.putBoolean("update_auto_check", enabled) }.getOrDefault(false)
             }
-            if (saved) state.value = state.value.copy(auto = enabled)
-            else state.value = state.value.copy(failed = true)
+            state.update { it.copy(auto = if (saved) enabled else before.auto, saving = false) }
+            if (!saved) onFailure()
         }
+    }
+
+    fun skip(release: PocketRelease, onFailure: () -> Unit) {
+        if (!canUpdate || state.value.offer !== release || state.value.busy || state.value.saving) return
+        val version = release.tag.drop(1)
+        state.update { it.copy(saving = true) }
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching { prefs.putString("${key}_skipped_version", version) }.getOrDefault(false)
+            }
+            state.update { it.copy(skipped = if (saved) version else it.skipped, saving = false) }
+            if (!saved) onFailure()
+        }
+    }
+
+    suspend fun automatic(): Boolean {
+        if (!canUpdate) return false
+        loading.join()
+        if (!state.value.auto || state.value.busy || state.value.checking) return false
+        val due = withContext(Dispatchers.IO) {
+            runCatching {
+                prefs.boolean("onboarding_welcome_seen") == true &&
+                    updateDue(System.currentTimeMillis(), prefs.long("${key}_last_checked"), prefs.long("${key}_last_attempt"))
+            }.getOrDefault(false)
+        }
+        if (!due || !state.value.auto || state.value.saving) return false
+        val request = checkNow() ?: return false
+        request.join()
+        return job === request && !request.isCancelled && state.value.mayPrompt
     }
 
     private suspend fun <T> fetch(url: String, redirect: Boolean = true, block: suspend (Response) -> T): T {
@@ -108,13 +133,11 @@ internal class PocketUpdates(
 
     private class Quota : IOException()
 
-    private suspend fun latest(): PocketRelease? {
-        @Suppress("DEPRECATION")
-        val info = app.packageManager.getPackageInfo(app.packageName, 0)
-        val name = checkNotNull(info.versionName)
-        val build = ApkInstaller.versionCodeOf(info)
+    private suspend fun latest(): Pair<PocketRelease, String?>? {
+        val current = installed()
+        fun parse(data: JSONObject) = PocketRelease.parse(data) to (data.opt("published_at") as? String)
         val release = try {
-            PocketRelease.parse(metadata("https://api.github.com/repos/$POCKET_REPO/releases/latest"))
+            parse(metadata("https://api.github.com/repos/$POCKET_REPO/releases/latest"))
         } catch (limit: Quota) {
             // A redirect identifies a stable tag, never an APK. The bound snapshot must
             // still establish the canonical asset, checksum and version for that tag.
@@ -125,45 +148,51 @@ internal class PocketUpdates(
                     require(location.startsWith("$RELEASES/tag/"))
                     location.removePrefix("$RELEASES/tag/").also { require(validReleaseTag(it)) }
                 }
-                if (tag == "v$name+$build") return null
-                PocketRelease.parse(metadata("$RELEASES/download/metadata-$tag/pocket-release.json"))
-                    .also { require(it.tag == tag) }
+                if (tag == "v$current") return null
+                parse(metadata("$RELEASES/download/metadata-$tag/pocket-release.json"))
+                    .also { require(it.first.tag == tag) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
                 throw limit
             }
         }
-        return release.takeIf { it.newer(name, build) && it.code > build }
+        return release.takeIf { current.accepts(it.first) }
     }
 
-    fun checkNow(automatic: Boolean = false) {
-        if (job?.isActive == true) return
-        state.value = Status(auto = state.value.auto, checking = true)
-        job = scope.launch {
+    fun checkNow(): Job? {
+        if (!state.value.loaded || state.value.busy || job?.isActive == true) return null
+        state.update { it.copy(checking = true, checkFailed = false, rateLimited = false) }
+        return scope.launch {
             try {
                 val offer = withContext(Dispatchers.IO) {
                     if (canUpdate) prefs.putLong("${key}_last_attempt", System.currentTimeMillis())
                     val result = latest()
-                    if (canUpdate) prefs.putLong("${key}_last_checked", System.currentTimeMillis())
+                    if (canUpdate) {
+                        if (result == null) prefs.remove("${key}_latest")
+                        else prefs.putString("${key}_latest", result.first.cacheRecord(result.second))
+                        prefs.putLong("${key}_last_checked", System.currentTimeMillis())
+                    }
                     result
                 }
-                state.value = state.value.copy(checked = true, offer = offer.takeIf { !automatic || state.value.auto })
+                state.update { it.checked(offer?.first, offer?.second) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
-                state.value = state.value.copy(failed = true, rateLimited = e is Quota)
+                // A failed refresh cannot discard a verified file or an older offer.
+                state.update { it.copy(checking = false, checkFailed = true, rateLimited = e is Quota) }
             } finally {
-                state.value = state.value.copy(checking = false)
+                state.update { it.copy(checking = false) }
             }
-        }
+        }.also { job = it }
     }
 
     private suspend fun download(tag: String, asset: UpdateAsset, out: File) {
+        state.update { it.copy(received = 0, total = asset.size) }
         fetch("$RELEASES/download/$tag/${asset.name}") { response ->
-            require(response.code == 200)
+            if (response.code != 200) throw UpdateFailure(UpdateIssue.Unavailable)
             val body = checkNotNull(response.body)
-            require(body.contentLength() == -1L || body.contentLength() == asset.size)
+            if (body.contentLength() !in listOf(-1L, asset.size)) throw UpdateFailure(UpdateIssue.Checksum)
             val buffer = ByteArray(65536)
             var received = 0L
             var percent = -1L
@@ -174,16 +203,20 @@ internal class PocketUpdates(
                     val count = stream.read(buffer)
                     if (count < 0) break
                     received += count
-                    require(received <= asset.size)
-                    sink.write(buffer, 0, count)
+                    if (received > asset.size) throw UpdateFailure(UpdateIssue.Checksum)
+                    try {
+                        sink.write(buffer, 0, count)
+                    } catch (_: IOException) {
+                        throw UpdateFailure(UpdateIssue.Storage)
+                    }
                     val next = received * 100 / asset.size
                     if (next != percent) {
                         percent = next
-                        state.value = state.value.copy(progress = next / 100f)
+                        state.update { it.copy(received = received) }
                     }
                 }
             }
-            require(received == asset.size)
+            if (received != asset.size) throw UpdateFailure(UpdateIssue.Network)
         }
     }
 
@@ -210,39 +243,60 @@ internal class PocketUpdates(
     }
 
     private suspend fun verify(apk: File, release: PocketRelease, hashed: Boolean = false) {
-        require(apk.parentFile == cache && apk.isFile && apk.length() == release.apk.size)
-        if (!hashed) require(apk.updateDigest() == release.apk.digest)
+        if (apk.canonicalFile.parentFile != cache.canonicalFile || !apk.isFile || apk.length() != release.apk.size ||
+            (!hashed && apk.updateDigest() != release.apk.digest)) throw UpdateFailure(UpdateIssue.Checksum)
         val info = installer.inspect(apk)
-        require(info["valid"] == true && info["samePackage"] == true && info["signatureMatches"] == true &&
-            info["versionName"] == release.version && info["versionCode"] == release.code)
+        when {
+            info["valid"] != true -> throw UpdateFailure(UpdateIssue.Invalid)
+            info["samePackage"] != true -> throw UpdateFailure(UpdateIssue.Package)
+            info["signatureMatches"] != true -> throw UpdateFailure(UpdateIssue.Signature)
+            info["versionName"] != release.version || info["versionCode"] != release.code ->
+                throw UpdateFailure(UpdateIssue.Checksum)
+            !installed().accepts(release) -> throw UpdateFailure(UpdateIssue.Downgrade)
+        }
     }
 
     fun prepare(release: PocketRelease) {
-        if (!canUpdate || state.value.offer !== release || job?.isActive == true) return
-        state.value = state.value.copy(progress = 0f, failed = false, ready = null)
+        if (!canUpdate || state.value.offer !== release || state.value.busy || job?.isActive == true) return
+        state.update { it.copy(task = UpdateTask.Downloading, received = 0, total = release.apk.size, ready = null,
+            issue = null, privilegedError = null, receipt = UpdateReceipt()) }
         job = scope.launch {
             try {
                 val file = withContext(Dispatchers.IO) {
-                    check(cache.isDirectory || cache.mkdirs())
+                    if (!cache.isDirectory && !cache.mkdirs()) throw UpdateFailure(UpdateIssue.Storage)
                     val output = File(cache, release.apk.name)
-                    if (!output.isFile || output.length() != release.apk.size || output.updateDigest() != release.apk.digest) {
-                        require(cache.usableSpace > release.apk.size)
+                    if (output.isFile && output.length() == release.apk.size && output.updateDigest() == release.apk.digest) {
+                        currentCoroutineContext().ensureActive()
+                        state.update { it.copy(task = UpdateTask.Verifying) }
+                        verify(output, release, hashed = true)
+                    } else {
+                        if (cache.usableSpace <= release.apk.size) throw UpdateFailure(UpdateIssue.Space)
                         val part = File(cache, "pocket.part.apk")
                         try {
                             val patched = tryPatch(release, part)
                             if (!patched) download(release.tag, release.apk, part)
+                            currentCoroutineContext().ensureActive()
+                            state.update { it.copy(task = UpdateTask.Verifying) }
                             verify(part, release, hashed = patched)
-                            check(part.renameTo(output))
+                            currentCoroutineContext().ensureActive()
+                            if (!part.renameTo(output)) throw UpdateFailure(UpdateIssue.Storage)
                         } finally { part.delete() }
-                    } else verify(output, release, hashed = true)
+                    }
                     output
                 }
-                state.value = state.value.copy(ready = file)
+                state.update { it.copy(ready = file, task = UpdateTask.Ready) }
+                refreshRoutes()
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
-                state.value = state.value.copy(failed = true)
+                val issue = when (e) {
+                    is UpdateFailure -> e.issue
+                    is java.io.FileNotFoundException -> UpdateIssue.Storage
+                    is IOException -> UpdateIssue.Network
+                    else -> UpdateIssue.Invalid
+                }
+                state.update { it.failed(issue) }
             } finally {
-                state.value = state.value.copy(progress = null)
+                if (!isActive) state.update { it.copy(task = UpdateTask.Idle, ready = null, received = 0, total = null) }
             }
         }
     }
@@ -252,70 +306,222 @@ internal class PocketUpdates(
         requested?.cancel()
     }
 
-    suspend fun openInstaller(context: Context, release: PocketRelease, apk: File) {
-        check(canUpdate && release === state.value.offer && apk == state.value.ready)
+    fun select(route: UpdateRoute) {
+        state.update { if (it.busy || it.reading) it else it.copy(route = route, privilegedError = null) }
+    }
+
+    fun refreshRoutes() {
+        val access = host ?: return
+        if (state.value.reading || state.value.busy) return
+        state.update { it.copy(reading = true) }
+        scope.launch {
+            val routes = withContext(Dispatchers.IO) {
+                runCatching { UpdateRoutes.read(access.status()) }.getOrDefault(UpdateRoutes())
+            }
+            state.update { it.copy(reading = false, routes = routes) }
+        }
+    }
+
+    fun requestPermission(context: Context) {
+        if (!canUpdate || state.value.task != UpdateTask.Permission || state.value.busy) return
+        if (!runCatching { installer.openInstallPermission(context) }.getOrDefault(false)) {
+            state.update { it.failed(UpdateIssue.Settings) }
+        }
+    }
+
+    fun authorize(activity: Activity) {
+        val access = host ?: return
+        if (state.value.busy || state.value.route != UpdateRoute.Shizuku || !state.value.routes.shizuku) return
+        state.update { it.copy(externalPrompt = true) }
+        scope.launch {
+            val granted = awaitFocus(activity) && runCatching { access.authorize(activity) }.getOrDefault(false)
+            state.update { it.copy(externalPrompt = false, privilegedError = if (granted) null else "permissionRequired") }
+            refreshRoutes()
+        }
+    }
+
+    // A Compose bottom sheet owns a dialog window. Return focus to the Activity before the
+    // native confirmation checks it. No focus, no action.
+    private suspend fun awaitFocus(activity: Activity): Boolean {
+        repeat(20) {
+            if (activity.isDestroyed || activity.isFinishing) return false
+            if (activity.hasWindowFocus()) return true
+            delay(25)
+        }
+        return false
+    }
+
+    private suspend fun receipt(result: Map<String, Any?>?, fallback: UpdateReceipt): Pair<UpdateReceipt, InstalledPocket> =
+        withContext(Dispatchers.IO) {
+            val current = runCatching { installed() }.getOrDefault(state.value.current)
+            (result?.let { UpdateReceipt.read(it, current) } ?: fallback) to current
+        }
+
+    private fun publishReceipt(result: Pair<UpdateReceipt, InstalledPocket>) {
+        val (receipt, current) = result
+        state.update { previous ->
+            val value = previous.copy(current = current, receipt = receipt, reading = false, externalPrompt = false)
+            when {
+                receipt.verified -> value.copy(task = UpdateTask.Idle, ready = null, issue = null,
+                    offer = value.offer?.takeIf(current::accepts), privilegedError = null)
+                receipt.status == "failed" -> value.failed(UpdateIssue.Install)
+                value.task == UpdateTask.Installing || receipt.status == "none" ->
+                    value.copy(task = if (value.ready != null) UpdateTask.Ready else UpdateTask.Idle)
+                else -> value
+            }
+        }
+    }
+
+    fun reconcile(acknowledge: Activity? = null) {
+        val access = host ?: return
+        val before = state.value
+        if (!before.receipt.unresolved || before.reading || before.externalPrompt ||
+            (acknowledge != null && !before.receipt.canEnd)) return
+        state.update { it.copy(reading = true, externalPrompt = acknowledge != null) }
+        scope.launch {
+            val owner = currentCoroutineContext()
+            val focused = acknowledge == null || awaitFocus(acknowledge)
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (acknowledge != null && focused) access.acknowledge(acknowledge) { owner.isActive }
+                    else access.reconcile()
+                }.getOrNull()
+            }
+            publishReceipt(receipt(result, before.receipt))
+        }
+    }
+
+    suspend fun resumed(activity: Activity) {
+        loading.join()
+        val now = state.value
+        when {
+            now.receipt.unresolved -> reconcile()
+            now.task == UpdateTask.Permission && now.route == UpdateRoute.System && now.offer != null -> {
+                if (runCatching { installer.canRequestInstalls() }.getOrDefault(false))
+                    install(activity, now.offer, "")
+            }
+            waitingForSession -> {
+                val owner = attempt
+                delay(3000)
+                if (waitingForSession && owner == attempt && state.value.task == UpdateTask.Installing) {
+                    ++attempt
+                    waitingForSession = false
+                    state.update { it.failed(UpdateIssue.Unconfirmed) }
+                }
+            }
+            now.ready != null -> refreshRoutes()
+        }
+    }
+
+    fun install(activity: Activity, release: PocketRelease, port: String, systemOnly: Boolean = false) {
+        val before = state.value
+        if (!canUpdate || before.busy || before.checking || before.reading || before.offer !== release ||
+            before.issue?.browserOnly == true || job?.isActive == true || activity.isFinishing || activity.isDestroyed) return
+        val file = before.ready ?: return
+        val route = before.route
+        if (!before.routes.accepts(route, port) || (systemOnly && route != UpdateRoute.System)) return
+        val owner = ++attempt
+        state.update { it.copy(task = UpdateTask.Installing, issue = null, privilegedError = null,
+            receipt = UpdateReceipt(), externalPrompt = route != UpdateRoute.System) }
+        job = scope.launch {
+            val started = currentCoroutineContext()
+            fun owns() = owner == attempt && started.isActive && state.value.offer === release && state.value.ready == file
+            try {
+                withContext(Dispatchers.IO) { verify(file, release) }
+                if (!owns()) return@launch
+                if (activity.isFinishing || activity.isDestroyed) throw UpdateFailure(UpdateIssue.Cancelled)
+                if (route == UpdateRoute.System) {
+                    openSystem(activity, file, owner, systemOnly)
+                    return@launch
+                }
+                val access = checkNotNull(host)
+                if (!awaitFocus(activity)) throw UpdateFailure(UpdateIssue.Cancelled)
+                val outcome = withContext(Dispatchers.IO) {
+                    runCatching {
+                        access.install(activity, file, release.apk.digest, release.code, route.name.lowercase(),
+                            port.toIntOrNull(), ::owns)
+                    }.getOrElse { mapOf("status" to "unknown", "outcomeUnknown" to true) }
+                }
+                if (!owns()) return@launch
+                val status = outcome["status"] as? String ?: "unknown"
+                if (status in setOf("unknown", "success") || outcome["outcomeUnknown"] == true ||
+                    outcome["errorCode"] == "outcomeUnknown") {
+                    val journal = withContext(Dispatchers.IO) { runCatching { access.reconcile() }.getOrNull() }
+                    val read = receipt(journal?.takeUnless { it["state"] == "none" }, UpdateReceipt("unknown", "outcomeUnknown"))
+                    if (owns()) publishReceipt(read)
+                } else {
+                    state.update { it.installResult(status, outcome["errorCode"] as? String) }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (owns()) state.update { it.failed((error as? UpdateFailure)?.issue ?: UpdateIssue.Install) }
+            }
+        }
+    }
+
+    private suspend fun openSystem(activity: Activity, file: File, owner: Long, systemOnly: Boolean) {
+        // As in the Android UpdatePlugin: the user's default handler gets the APK. Handoff
+        // provides no installation result. Only an absent handler falls back to a session.
+        try {
+            val uri = FileProvider.getUriForFile(activity, "${app.packageName}.files", file.canonicalFile)
+            activity.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, APK_MIME)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            state.update { it.installResult("handedOff") }
+            return
+        } catch (_: SecurityException) {
+            throw UpdateFailure(UpdateIssue.Blocked)
+        } catch (_: ActivityNotFoundException) {
+            if (systemOnly) throw UpdateFailure(UpdateIssue.Install)
+        }
         if (!installer.canRequestInstalls()) {
-            check(installer.openInstallPermission(context))
+            state.update { it.installResult("needsPermission") }
             return
         }
-        withContext(Dispatchers.IO) { verify(apk, release) }
-        check(release === state.value.offer && apk == state.value.ready)
-        val uri = FileProvider.getUriForFile(context, "${app.packageName}.files", apk)
-        context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-    }
-}
-
-@Composable
-internal fun UpdateRows(updates: PocketUpdates, strings: L10n) {
-    val state by updates.state.collectAsState()
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val offer = state.offer
-    val file = state.ready
-    val busy = state.checking || state.progress != null
-    var opening by remember { mutableStateOf(false) }
-    var failed by remember(offer) { mutableStateOf(false) }
-    DshSettingsSection(title = strings.updateCheck) {
-        if (updates.canUpdate) DshSettingsSwitchRow(strings.updateAutoCheck, state.auto, updates::auto,
-            subtitle = strings.updateAutoCheckDaily, enabled = !busy)
-        if (state.checking) LinearProgressIndicator()
-        state.progress?.let { progress ->
-            LinearProgressIndicator(progress = { progress })
-            DshSettingsRow(strings.updateCancelDownload, onClick = updates::cancel)
-        }
-        val status = when {
-            state.rateLimited -> strings.updateRateLimited
-            state.failed -> strings.updateCheckUnavailable
-            failed -> strings.updateSystemInstallerFailed
-            offer != null -> strings.updateTileNewVersion(offer.version)
-            state.checked -> strings.updateUpToDate
-            else -> null
-        }
-        DshSettingsRow(strings.updateCheck, subtitle = status, enabled = !busy && !opening, onClick = { updates.checkNow() })
-        if (offer != null) {
-            DshSettingsRow(strings.updateReleaseNotes, subtitle = offer.notes.take(3000).ifBlank { strings.updateNoReleaseNotes })
-            if (updates.canUpdate && file == null) DshSettingsRow(strings.updateUpdateNow,
-                subtitle = Formatter.formatFileSize(context, offer.apk.size), enabled = !busy, onClick = { updates.prepare(offer) })
-            if (updates.canUpdate && file != null) DshSettingsRow(strings.updateInstallWithSystem,
-                subtitle = strings.updateInstallKeepsData, enabled = !opening && !busy, onClick = {
-                    opening = true
-                    scope.launch {
-                        try {
-                            updates.openInstaller(context, offer, file)
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            failed = true
-                        } finally {
-                            opening = false
+        val window = WeakReference(activity)
+        val service = installer
+        val model = WeakReference(this)
+        withContext(Dispatchers.IO) {
+            service.install(file, confirm = { intent ->
+                val target = window.get()
+                val active = model.get()
+                if (target == null || target.isFinishing || target.isDestroyed || active == null ||
+                    owner != active.attempt || !active.scope.isActive || active.state.value.task != UpdateTask.Installing) false
+                else runCatching { target.startActivity(intent); active.waitingForSession = true; true }.getOrDefault(false)
+            }, onResult = { result ->
+                model.get()?.let { active ->
+                    active.scope.launch {
+                        if (owner == active.attempt && active.state.value.task == UpdateTask.Installing) {
+                            active.waitingForSession = false
+                            active.state.update { it.installResult(result["status"] as? String ?: "failure") }
                         }
                     }
-                })
+                }
+            })
         }
-        DshSettingsRow(strings.updateOpenReleasePage, onClick = {
-            val page = if (offer == null) "$RELEASES/latest" else "$RELEASES/tag/${offer.tag}"
-            failed = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(page))) }.isFailure
-        })
+    }
+
+    suspend fun export(release: PocketRelease): String? {
+        val before = state.value
+        val file = before.ready ?: return null
+        if (!canUpdate || before.offer !== release || before.busy || before.checking) return null
+        state.update { it.copy(exporting = true) }
+        return try {
+            withContext(Dispatchers.IO) {
+                verify(file, release)
+                val path = app.publishDownload(file, APK_MIME) { state.value.offer === release && state.value.ready == file }
+                if (path.endsWith(".apk")) path else path.removePrefix("Download/") + "/" + file.name
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        } finally {
+            state.update { it.copy(exporting = false) }
+        }
+    }
+
+    private companion object {
+        const val APK_MIME = "application/vnd.android.package-archive"
     }
 }
