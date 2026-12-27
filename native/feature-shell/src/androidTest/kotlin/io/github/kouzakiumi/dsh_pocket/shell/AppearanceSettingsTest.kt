@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -51,8 +52,16 @@ class AppearanceSettingsTest {
             revision++
         }
         choice("suggestion-3").assertIsSelected()
-        choice("hue").performTouchInput { swipeLeft() }
-        compose.runOnIdle { assertNotEquals(moss, prefs.snapshot().accentCustomColor) }
+        // Start on the selected hue (135°) and release inside the track, away from the screen edge.
+        choice("hue").assertIsEnabled().performTouchInput {
+            swipe(Offset(width * .38f, centerY), Offset(width * .74f, centerY), durationMillis = 450L)
+        }
+        compose.waitUntil(5_000) { prefs.snapshot().accentCustomColor != moss }
+        compose.runOnIdle {
+            val updated = prefs.snapshot().accentCustomColor
+            assertNotEquals(moss, updated)
+            assertTrue(Oklch.fromArgb(updated.toInt()).h in 220.0..320.0)
+        }
         choice("amber").performClick()
         compose.onNodeWithTag("accent-hue").assertDoesNotExist()
         choice("wallpaper").performClick()
