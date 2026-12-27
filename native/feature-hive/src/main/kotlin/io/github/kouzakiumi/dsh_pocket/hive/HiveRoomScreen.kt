@@ -1,14 +1,11 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,8 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.heightIn
@@ -32,16 +27,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -56,7 +47,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -68,53 +58,19 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.botsStopMember
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatTimeline
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatTimelineActive
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatTimelineDone
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatTimelineEmpty
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonBack
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonConfirm
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonPaused
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRetry
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonSend
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonStop
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.desktopHiveRooms
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveAfresh
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveAllDone
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveAskDeny
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveAskAllowForRoom
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveAskRejectWithReason
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveAskRejectReasonHint
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveAsksApproveAllOnce
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveRecipientKey
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.roomMemberAway
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.roomOther
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveAskOwnWords
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveAsksTitle
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveBusy
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveEmptyTitle
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveEverybody
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveIdle
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveSayTo
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveNobodyYet
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveSend
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonMore
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveTitle
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveNewRoom
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.roomAddTask
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.roomGiveTo
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveWaitsForYou
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveYou
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.roomBoard
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.roomMembersTitle
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.roomMembers
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.roomSideOpen
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateLoading
 
 enum class HiveRoomTab {
-    Rooms,
     Board,
     Timeline,
 }
@@ -133,10 +89,9 @@ data class HiveRoomAskAnswer(
 data class HiveRoomScreenState(
     val host: HiveHostView = HiveHostView.empty,
     val selectedRoomId: String? = null,
-    val activeTab: HiveRoomTab = HiveRoomTab.Board,
+    val activeTab: HiveRoomTab = HiveRoomTab.Timeline,
     val selectedCellId: String? = null,
     val selectedDeviceIndex: Int? = null,
-    val showCanvas: Boolean = true,
     val loading: Boolean = false,
     val error: String? = null,
     val messageDraft: String = "",
@@ -186,7 +141,6 @@ object HiveRoomTags {
     const val Retry = "hive-room-retry"
     const val Canvas = "hive-room-canvas"
     const val MemberStrip = "hive-room-members"
-    const val TabRooms = "hive-room-tab-rooms"
     const val TabBoard = "hive-room-tab-board"
     const val TabTimeline = "hive-room-tab-timeline"
     const val RoomList = "hive-room-list"
@@ -211,8 +165,7 @@ object HiveRoomTags {
 }
 
 /**
- * Pure Compose Hive room screen integrating [HiveCanvas], room list, member strip,
- * pending ask/permission cards, task board, and append-only timeline.
+ * Room selection lives on [HiveHome]. Within a room, the live and task cards expand above the draft.
  *
  * All mutations (answer ask, answer task, stop member/room, open member chat) are
  * delegated through [callbacks]. All user-visible strings come from [strings].
@@ -229,15 +182,6 @@ fun HiveRoomScreen(
     val homeScroll = rememberScrollState()
     val roomView = remember(state.host, effectiveRoomId) {
         effectiveRoomId?.let { state.host.rooms[it]?.view(hostId = { state.host.id }) }
-    }
-    val summaries = remember(state.host) { state.host.roomSummaries() }
-    val canvasLabels = remember(strings) { hiveCanvasLabels(strings) }
-    val canvasState = remember(state.host, effectiveRoomId, state.selectedCellId, state.selectedDeviceIndex) {
-        state.host.toCanvasState(
-            selectedRoomId = effectiveRoomId,
-            selectedCellId = state.selectedCellId,
-            selectedDeviceIndex = state.selectedDeviceIndex,
-        )
     }
     val roomSessions = remember(state.host, effectiveRoomId) {
         if (effectiveRoomId == null) {
@@ -269,21 +213,9 @@ fun HiveRoomScreen(
                     HiveMembersKey(effectiveRoomId, roomView, state, strings, callbacks)
                 }
             },
-            paused = roomView?.paused == true,
-            allFinished = roomView?.allFinished == true,
             strings = strings,
-            onBack = if (effectiveRoomId != null && state.activeTab != HiveRoomTab.Timeline) {
-                { callbacks.onSelectTab(HiveRoomTab.Timeline) }
-            } else callbacks.onBack,
+            onBack = callbacks.onBack,
             onCreateRoom = callbacks.onCreateRoom,
-            onAddTask = if (roomView != null && effectiveRoomId != null && callbacks.onAddTask != null) {
-                { currentCallbacks.onAddTask?.invoke(effectiveRoomId) }
-            } else null,
-            onStopRoom = if (effectiveRoomId != null && roomView?.paused != true && callbacks.onStopRoom != null) {
-                { currentCallbacks.onStopRoom?.invoke(effectiveRoomId) }
-            } else {
-                null
-            },
         )
 
         if (state.loading) {
@@ -349,93 +281,30 @@ fun HiveRoomScreen(
         } else androidx.compose.runtime.key(effectiveRoomId) {
             val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
             val height = LocalConfiguration.current.screenHeightDp
-            var live by remember { mutableStateOf(state.showCanvas) }
-            fun panel(tab: HiveRoomTab) {
-                live = false
-                callbacks.onSelectTab(tab)
-            }
-            BackHandler(enabled = live && !state.showCanvas || state.activeTab != HiveRoomTab.Timeline) {
-                panel(HiveRoomTab.Timeline)
-            }
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                when (state.activeTab) {
-                    HiveRoomTab.Rooms -> HiveRoomListContent(
-                        summaries = summaries,
-                        selectedRoomId = effectiveRoomId,
-                        strings = strings,
-                        onSelectRoom = callbacks.onSelectRoom,
-                    )
-                    HiveRoomTab.Board -> HiveTaskBoardContent(
-                        roomId = effectiveRoomId,
-                        roomView = roomView,
-                        strings = strings,
-                        onAnswerTask = callbacks.onAnswerTask,
-                        onAssign = callbacks.onAssign,
-                        inactiveTasks = state.inactiveTasks,
-                        onAddTask = callbacks.onAddTask,
-                        state = state, onAction = callbacks.onTaskAction,
-                    )
-                    HiveRoomTab.Timeline -> HiveRoomTimelineContent(
-                        roomId = effectiveRoomId,
-                        host = state.host,
-                        roomView = roomView,
-                        strings = strings,
-                        onManage = if (callbacks.onOpenMemberChat == null) callbacks.onManageMember else ({ id, seat ->
-                            val session = roomSessions.singleOrNull { it.room == id && it.seat == seat }
-                            if (session != null) callbacks.onOpenMemberChat.invoke(session)
-                            else callbacks.onManageMember?.invoke(id, seat)
-                            Unit
-                        }),
-                    )
-                }
-            }
-
-            HiveRoomDock(
-                state.activeTab, roomView, live, roomSessions, strings, ::panel, toggleLive = { live = !live },
-            )
-            // A long list of approvals must not displace the draft or obscure its keyboard.
-            val fraction = when {
-                keyboard -> .20f
-                state.showCanvas -> .53f
-                else -> .44f
-            }
-            Column(Modifier.fillMaxWidth().heightIn(max = (height * fraction).dp)
-                .verticalScroll(rememberScrollState())) {
-                if (state.showCanvas) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = DshSpace.gutter, vertical = DshSpace.xs)
-                            .height(160.dp)
-                            .testTag(HiveRoomTags.Canvas),
-                        shape = DshThemeTokens.style.cardShape(),
-                        color = DshThemeTokens.surfaces.card.effectiveFill(DshThemeTokens.surfaces.blurEnabled),
-                        border = BorderStroke(DshThemeTokens.style.borderWidth, DshThemeTokens.surfaces.card.hairline),
-                    ) {
-                        HiveCanvas(
-                            state = canvasState,
-                            labels = canvasLabels,
-                            onSelectCell = callbacks.onSelectCell,
-                            onSelectDevice = callbacks.onSelectDevice,
+            val wide = roomView != null && showDetails == null
+            val maxDetail = (height * if (keyboard) .20f else .44f).dp
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val roomForDetails = (maxHeight - 96.dp).coerceIn(0.dp, maxDetail)
+                Column(Modifier.fillMaxSize()) {
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        HiveRoomTimelineContent(
+                            roomId = effectiveRoomId, host = state.host, roomView = roomView, strings = strings,
+                            onManage = if (callbacks.onOpenMemberChat == null) callbacks.onManageMember else ({ id, seat ->
+                                val session = roomSessions.singleOrNull { it.room == id && it.seat == seat }
+                                if (session != null) callbacks.onOpenMemberChat.invoke(session)
+                                else callbacks.onManageMember?.invoke(id, seat)
+                                Unit
+                            }),
                         )
                     }
+                    if (roomView != null) HiveRoomDock(effectiveRoomId, roomView, state, strings, callbacks,
+                        maxDetail = roomForDetails, wide = wide)
                 }
+            }
 
-                if (live && (roomSessions.isNotEmpty() || !roomView?.seats.isNullOrEmpty())) {
-                    HiveMemberStrip(
-                        sessions = roomSessions,
-                        host = state.host,
-                        seats = roomView?.seats.orEmpty(),
-                        selectedCellId = state.selectedCellId,
-                        strings = strings,
-                        onOpenMemberChat = callbacks.onOpenMemberChat,
-                        onStopMember = callbacks.onStopMember,
-                        onManage = if (effectiveRoomId != null && callbacks.onManageMember != null) {
-                            { seat -> callbacks.onManageMember?.invoke(effectiveRoomId, seat) }
-                        } else null,
-                    )
-                }
-
+            // Keep the chat and draft mounted when a panel opens, including with the IME visible.
+            val approvals = if (state.activeTab == HiveRoomTab.Board) minOf(maxDetail, (height * .24f).dp) else maxDetail
+            Column(Modifier.fillMaxWidth().heightIn(max = approvals).verticalScroll(rememberScrollState())) {
                 HivePendingAsks(pendingAsks, state, strings, callbacks)
                 if (roomView != null) HiveWaitingRoom(effectiveRoomId, roomView, roomSessions, state, callbacks, strings)
             }
@@ -501,17 +370,12 @@ private fun HiveRoomTopBar(
     subtitle: String?,
     showDetails: (() -> Unit)?,
     members: @Composable () -> Unit,
-    paused: Boolean,
-    allFinished: Boolean,
     strings: L10n,
     onBack: (() -> Unit)?,
     onCreateRoom: (() -> Unit)?,
-    onAddTask: (() -> Unit)?,
-    onStopRoom: (() -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
     val chrome = DshThemeTokens.surfaces.chrome
-    val dshColors = DshThemeTokens.colors
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -552,15 +416,9 @@ private fun HiveRoomTopBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (subtitle != null && !paused && !allFinished) {
+                if (subtitle != null) {
                     Text(subtitle, style = MaterialTheme.typography.bodySmall, maxLines = 1,
                         overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant)
-                } else if (paused || allFinished) {
-                    Text(
-                        text = if (paused) strings.commonPaused else strings.hiveAllDone,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (paused) dshColors.warning else dshColors.success,
-                    )
                 }
             }
 
@@ -569,251 +427,9 @@ private fun HiveRoomTopBar(
                     Text("+", style = MaterialTheme.typography.headlineSmall,
                         modifier = Modifier.semantics { contentDescription = strings.hiveNewRoom })
                 }
-            } else if (onCreateRoom != null || onAddTask != null) {
-                Box {
-                    var expanded by remember { mutableStateOf(false) }
-                    TextButton(onClick = { expanded = true }, modifier = Modifier.testTag("hive-actions")) {
-                        Text(strings.commonMore, maxLines = 1)
-                    }
-                    androidx.compose.material3.DropdownMenu(expanded, { expanded = false }) {
-                        if (onCreateRoom != null) androidx.compose.material3.DropdownMenuItem(
-                            text = { Text(strings.hiveNewRoom) },
-                            onClick = { expanded = false; onCreateRoom() },
-                            modifier = Modifier.testTag("hive-create-room"),
-                        )
-                        if (onAddTask != null) androidx.compose.material3.DropdownMenuItem(
-                            text = { Text(strings.roomAddTask) },
-                            onClick = { expanded = false; onAddTask() },
-                            modifier = Modifier.testTag("hive-add-task"),
-                        )
-                    }
-                }
-            }
-            if (onStopRoom != null) {
-                TextButton(
-                    onClick = onStopRoom,
-                    modifier = Modifier.testTag(HiveRoomTags.StopRoom),
-                ) {
-                    Text(text = strings.commonStop, color = colors.error)
-                }
             }
             members()
         }
         HorizontalDivider(thickness = 1.dp, color = chrome.hairline)
-    }
-}
-
-@Composable
-private fun HiveMemberStrip(
-    sessions: List<HiveHostSession>,
-    host: HiveHostView,
-    seats: Map<String, HiveRoomSeat>,
-    selectedCellId: String?,
-    strings: L10n,
-    onOpenMemberChat: ((HiveHostSession) -> Unit)?,
-    onStopMember: ((String) -> Unit)?,
-    onManage: ((String) -> Unit)?,
-) {
-    val colors = MaterialTheme.colorScheme
-    val dshColors = DshThemeTokens.colors
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = DshSpace.xs)
-            .testTag(HiveRoomTags.MemberStrip),
-    ) {
-        Text(
-            text = strings.roomMembersTitle,
-            style = MaterialTheme.typography.labelSmall,
-            color = colors.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = DshSpace.gutter, vertical = DshSpace.xxs),
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = DshSpace.gutter),
-            horizontalArrangement = Arrangement.spacedBy(DshSpace.sm),
-        ) {
-            val members = if (seats.isEmpty()) sessions.map { null to it }
-                else seats.values.map { seat -> seat to sessions.singleOrNull { it.seat == seat.id } }
-            for ((seat, session) in members) {
-                val isSelected = session != null && selectedCellId == session.key
-                val away = seat != null && host.place(seat.node) == null
-                val mode = session?.mode ?: seat?.mode
-                val waiting = session?.waiting == true || !session?.asks.isNullOrEmpty()
-                val dotColor = when {
-                    away -> colors.outline
-                    waiting -> colors.primary
-                    session?.busy == true -> dshColors.warning
-                    else -> dshColors.success
-                }
-                val statusLabel = when {
-                    away -> strings.roomMemberAway
-                    waiting -> strings.hiveWaitsForYou
-                    session?.busy == true -> strings.hiveBusy
-                    else -> strings.hiveIdle
-                }
-                Surface(
-                    shape = DshShapeTokens.radiusMd,
-                    color = if (isSelected) colors.primaryContainer.copy(alpha = 0.45f) else colors.surfaceVariant.copy(alpha = 0.6f),
-                    border = BorderStroke(1.dp, if (isSelected) colors.primary else DshThemeTokens.surfaces.card.hairline),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = DshSpace.sm, vertical = DshSpace.xs),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(DshSpace.xs),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .testTag(HiveRoomTags.member(session?.key ?: seat?.id.orEmpty()))
-                                .clickable(enabled = seat != null && onManage != null ||
-                                    session != null && onOpenMemberChat != null) {
-                                    if (seat != null && onManage != null) onManage(seat.id)
-                                    else if (session != null) onOpenMemberChat?.invoke(session)
-                                },
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(DshSpace.xs),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(dotColor),
-                            )
-                            Column {
-                                Text(
-                                    text = seat?.displayName ?: session?.label.orEmpty(),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colors.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = statusLabel + (mode?.let { " · " + strings.hiveModeName(it) } ?: ""),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (skipsHiveApproval(mode)) colors.error else colors.onSurfaceVariant,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                        if (seat != null && onManage != null) {
-                            TextButton(
-                                onClick = { onManage(seat.id) },
-                                contentPadding = PaddingValues(horizontal = DshSpace.xs, vertical = 0.dp),
-                                modifier = Modifier.testTag(HiveRoomTags.manage(seat.id)),
-                            ) { Text(strings.commonMore) }
-                        }
-                        if (seat != null && session?.busy == true && onStopMember != null) {
-                            TextButton(
-                                onClick = { onStopMember(session.key) },
-                                contentPadding = PaddingValues(horizontal = DshSpace.xs, vertical = 0.dp),
-                                modifier = Modifier.testTag(HiveRoomTags.stopMember(session.key)),
-                            ) {
-                                Text(
-                                    text = strings.botsStopMember,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.error,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HiveRoomListContent(
-    summaries: List<HiveRoomSummary>,
-    selectedRoomId: String?,
-    strings: L10n,
-    onSelectRoom: (String) -> Unit,
-) {
-    if (summaries.isEmpty()) {
-        HiveEmptyState(message = strings.hiveEmptyTitle)
-        return
-    }
-    val colors = MaterialTheme.colorScheme
-    val dshColors = DshThemeTokens.colors
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag(HiveRoomTags.RoomList),
-        contentPadding = PaddingValues(horizontal = DshSpace.gutter, vertical = DshSpace.sm),
-        verticalArrangement = Arrangement.spacedBy(DshSpace.sm),
-    ) {
-        items(summaries, key = { it.id }) { room ->
-            val selected = room.id == selectedRoomId
-            Surface(
-                onClick = { onSelectRoom(room.id) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag(HiveRoomTags.roomItem(room.id)),
-                shape = DshThemeTokens.style.cardShape(),
-                color = if (selected) colors.primaryContainer.copy(alpha = 0.25f) else DshThemeTokens.surfaces.card.effectiveFill(DshThemeTokens.surfaces.blurEnabled),
-                border = BorderStroke(1.dp, if (selected) colors.primary else DshThemeTokens.surfaces.card.hairline),
-            ) {
-                Column(
-                    modifier = Modifier.padding(DshSpace.md),
-                    verticalArrangement = Arrangement.spacedBy(DshSpace.xs),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = room.title,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
-                            color = colors.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (room.paused) {
-                            Text(
-                                text = strings.commonPaused,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = dshColors.warning,
-                            )
-                        } else if (room.allFinished) {
-                            Text(
-                                text = strings.hiveAllDone,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = dshColors.success,
-                            )
-                        }
-                    }
-                    if (!room.lastPreview.isNullOrBlank()) {
-                        Text(
-                            text = room.lastPreview,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    Text(
-                        text = "${room.memberCount} · ${room.activeTaskCount}/${room.totalTaskCount}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = dshColors.textTertiary,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HiveEmptyState(message: String) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(DshSpace.xl),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = message,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }

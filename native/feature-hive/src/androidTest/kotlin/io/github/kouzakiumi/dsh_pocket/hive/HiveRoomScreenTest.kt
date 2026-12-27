@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.longClick
@@ -73,7 +74,7 @@ class HiveRoomScreenTest {
     fun heldKeySlidesToMemberWithoutOpeningSideAndOutsideReleaseDoesNotRetarget() {
         val picked = mutableListOf<String?>()
         var state by mutableStateOf(HiveRoomScreenState(
-            host = buildHost(), selectedRoomId = "room-1", activeTab = HiveRoomTab.Timeline, showCanvas = false,
+            host = buildHost(), selectedRoomId = "room-1", activeTab = HiveRoomTab.Timeline,
         ))
         rule.setContent {
             DshTheme(darkTheme = false) {
@@ -168,7 +169,7 @@ class HiveRoomScreenTest {
     }
 
     @Test
-    fun roomTabsCallbacksAsksTasksAndStopsWorkEndToEnd() {
+    fun roomDockKeepsTalkAndDraftMountedWhileAnsweringAsksTasksAndStoppingMembers() {
         val host = buildHost()
         val openedMembers = mutableListOf<String>()
         val stoppedMembers = mutableListOf<String>()
@@ -182,7 +183,7 @@ class HiveRoomScreenTest {
             HiveRoomScreenState(
                 host = host,
                 selectedRoomId = "room-1",
-                activeTab = HiveRoomTab.Board,
+                messageDraft = "Draft",
                 error = "Feed lagged",
             ),
         )
@@ -198,6 +199,8 @@ class HiveRoomScreenTest {
                             state = state.copy(selectedRoomId = id)
                         },
                         onSelectTab = { tab -> state = state.copy(activeTab = tab) },
+                        onBack = { state = state.copy(selectedRoomId = null, activeTab = HiveRoomTab.Timeline) },
+                        onSendMessage = { _, _ -> },
                         onOpenMemberChat = { session -> openedMembers.add(session.key) },
                         onStopMember = { key -> stoppedMembers.add(key) },
                         onStopRoom = { id -> stoppedRooms.add(id) },
@@ -209,12 +212,18 @@ class HiveRoomScreenTest {
             }
         }
 
-        rule.onNodeWithTag(HiveRoomTags.Canvas).assertIsDisplayed()
+        rule.onNodeWithTag(HiveRoomTags.Canvas).assertDoesNotExist()
+        rule.onNodeWithTag(HiveRoomTags.Timeline).assertIsDisplayed()
         rule.onNodeWithTag(HiveRoomTags.Error).assertIsDisplayed()
         rule.onNodeWithTag(HiveRoomTags.Retry).performClick()
         rule.onNodeWithTag(HiveRoomTags.StopRoom).performClick()
-        rule.onNodeWithTag(HiveRoomTags.member("dsh/1")).performClick()
-        rule.onNodeWithTag(HiveRoomTags.stopMember("dsh/1")).performClick()
+        if (rule.onAllNodesWithTag("hive-dock-folded").fetchSemanticsNodes().isNotEmpty()) {
+            rule.onNodeWithTag("hive-dock-folded").performClick()
+        }
+        rule.onNodeWithTag("hive-live-toggle").performClick()
+        rule.onNodeWithTag(HiveRoomTags.member("dsh/1")).performScrollTo().performClick()
+        rule.onNodeWithTag(HiveRoomTags.stopMember("dsh/1")).performScrollTo().performClick()
+        rule.onNodeWithTag("hive-live-toggle").performClick()
         assertEquals(1, retried)
         assertEquals(listOf("room-1"), stoppedRooms)
         assertEquals(listOf("dsh/1"), openedMembers)
@@ -232,21 +241,21 @@ class HiveRoomScreenTest {
             askAnswers,
         )
 
-        // Task board option click.
+        // Opening a task list no longer replaces the room.
+        rule.onNodeWithTag(HiveRoomTags.TabBoard).performClick()
         rule.onNodeWithTag(HiveRoomTags.Board).assertIsDisplayed()
+        rule.onNodeWithTag(HiveRoomTags.Timeline).assertExists()
+        rule.runOnIdle { assertEquals("Draft", state.messageDraft) }
         rule.onNodeWithTag(HiveRoomTags.taskOption("t1", 0)).performScrollTo().assertIsDisplayed().performClick()
         assertEquals(listOf(Triple("room-1", "t1", "Ship")), taskAnswers)
 
-        // Switch to Rooms tab and pick room.
-        rule.onNodeWithTag(HiveRoomTags.TabRooms).performClick()
-        rule.waitForIdle()
-        rule.onNodeWithTag(HiveRoomTags.RoomList).assertIsDisplayed()
+        rule.onNodeWithTag(HiveRoomTags.TabTimeline).performClick()
+        rule.onNodeWithTag(HiveRoomTags.Board).assertDoesNotExist()
+        rule.onNodeWithTag(HiveRoomTags.Timeline).assertIsDisplayed()
+        rule.onNodeWithTag(HiveRoomTags.Back).performClick()
+        rule.onNodeWithTag(HiveRoomTags.RoomList).performScrollTo().assertIsDisplayed()
         rule.onNodeWithTag(HiveRoomTags.roomItem("room-1")).performClick()
         assertEquals(listOf("room-1"), selectedRooms)
-
-        // Switch to Timeline tab and verify record renders.
-        rule.onNodeWithTag(HiveRoomTags.TabTimeline).performClick()
-        rule.waitForIdle()
         rule.onNodeWithTag(HiveRoomTags.Timeline).assertIsDisplayed()
         rule.onNodeWithTag(HiveRoomTags.record("r1")).assertIsDisplayed()
     }
