@@ -119,7 +119,6 @@ import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
-import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
@@ -133,13 +132,6 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAddAttachment
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatFile
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatGallery
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatImage
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatInterruptAndSend
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatInterruptHint
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatQueue
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatQueueHint
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSendMode
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSteer
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSteerHint
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatTakePhoto
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mediaInstallTitle
@@ -230,6 +222,7 @@ fun ChatComposer(
     modeLabel: String? = null,
     maxLines: Int? = null,
     accessory: (@Composable () -> Unit)? = null,
+    sendMenu: ChatSendMenu? = null,
     /** The phone model picker joins the bottom row while typing or editing a wrapped draft. */
     footer: (@Composable () -> Unit)? = null,
 ) {
@@ -331,6 +324,10 @@ fun ChatComposer(
         if (composing && enter) return true
         if (fullscreen && event.key == Key.Escape) {
             if (!composing && event.nativeKeyEvent.repeatCount == 0) resize(false)
+            return true
+        }
+        if (!fullscreen && !composing && sendMenu != null && event.key == Key.Escape) {
+            if (event.nativeKeyEvent.repeatCount == 0) sendMenu.onDismiss()
             return true
         }
         if (!fullscreen && !composing && onPreviewKey?.invoke(event) == true) return true
@@ -450,6 +447,7 @@ fun ChatComposer(
 
     val showModel = footer != null && !voiceActive
     ComposerSurface(modifier, draft, textStyle, lines > 1, typing = showModel && focused && !keyboardDown) { open, onKeys ->
+        sendMenu?.Present()
         if (modeLabel != null) Text(modeLabel, Modifier.testTag("composer-mode")
             .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 6.dp),
             style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
@@ -485,7 +483,10 @@ fun ChatComposer(
                     labels = labels,
                     onSend = ::submit,
                     onStop = ::stopReply,
-                    onSendOptions = onSendOptions,
+                    onSendOptions = onSendOptions ?: if (!status.running && voiceState == ComposerVoiceState.Idle) ({
+                        focusManager.clearFocus()
+                        voice?.onStart?.invoke(false)
+                    }) else null,
                     voice = voice,
                     onVoiceStart = { hold ->
                         // Dictation writes into the field; the keyboard would only cover it.
@@ -523,28 +524,6 @@ private fun FullscreenDraft(labels: ChatComposerLabels, onDone: () -> Unit, edit
                     Box(Modifier.weight(1f).fillMaxWidth()) { editor() }
                 }
             }
-        }
-    }
-}
-
-@Composable
-fun ChatSendModeSheet(strings: L10n, onDismiss: () -> Unit, onSelect: (steer: Boolean) -> Unit) =
-    ChatSendModeSheet(strings, onDismiss, onSelect, onInterrupt = null)
-
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-@Composable
-internal fun ChatSendModeSheet(strings: L10n, onDismiss: () -> Unit, onSelect: (steer: Boolean) -> Unit,
-                              onInterrupt: (() -> Unit)?) {
-    DshBottomSheet(onDismissRequest = onDismiss, title = strings.chatSendMode) {
-        if (onInterrupt == null) DshSettingsRow(strings.chatQueue, subtitle = strings.chatQueueHint,
-            showChevron = false, onClick = { onSelect(false) })
-        DshSettingsRow(strings.chatSteer, subtitle = strings.chatSteerHint, showChevron = false,
-            onClick = { onSelect(true) })
-        if (onInterrupt != null) {
-            DshSettingsRow(strings.chatInterruptAndSend, subtitle = strings.chatInterruptHint,
-                showChevron = false, onClick = onInterrupt)
-            DshSettingsRow(strings.chatQueue, subtitle = strings.chatQueueHint, showChevron = false,
-                onClick = { onSelect(false) })
         }
     }
 }

@@ -1,5 +1,9 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatConnecting
@@ -27,6 +31,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatScreenStateTest {
+    @Test fun dynamicSendToolbarStaysAboveTheEditorAndInsideTheWindow() {
+        val position = SendMenuPosition(8)
+        val editor = IntRect(12, 330, 388, 400)
+        val window = IntSize(400, 720)
+        val popup = IntSize(280, 52)
+        assertEquals(IntOffset(108, 270), position.calculatePosition(editor, window, LayoutDirection.Ltr, popup))
+        assertEquals(IntOffset(12, 270), position.calculatePosition(editor, window, LayoutDirection.Rtl, popup))
+        assertEquals(IntOffset.Zero, position.calculatePosition(IntRect(12, 36, 388, 96),
+            window, LayoutDirection.Ltr, IntSize(400, 52)))
+    }
+
     @Test fun onlyCompleteBuiltinCommandResultsGetLocalized() {
         val zh = L10n.forTag("zh")
         val samples = listOf(

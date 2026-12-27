@@ -68,7 +68,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerStatus
 import io.github.kouzakiumi.dsh_pocket.chat.ChatJumpToBottom
 import io.github.kouzakiumi.dsh_pocket.chat.ChatMarkdownParser
 import io.github.kouzakiumi.dsh_pocket.chat.ChatReaderSource
-import io.github.kouzakiumi.dsh_pocket.chat.ChatSendModeSheet
+import io.github.kouzakiumi.dsh_pocket.chat.ChatSendMenu
 import io.github.kouzakiumi.dsh_pocket.chat.ChatTimeline
 import io.github.kouzakiumi.dsh_pocket.chat.ChatTopBar
 import io.github.kouzakiumi.dsh_pocket.chat.LocalChatPreferences
@@ -436,7 +436,7 @@ private fun ChatPage(
     fun send(choice: AgentSendMenu? = null, steer: Boolean = false, picked: Boolean = false) {
         if (!actions.ownsComposer(chat)) return
         val text = draft.text.toString()
-        if (!picked && palette?.pick() == true) return
+        if (choice == null && !picked && palette?.pick() == true) return
         if (answer != null && choice == null && quote == null && images.attachments.isEmpty()) {
             actions.onComposerAnswer?.invoke(answer, text) {
                 if (draft.text.toString() == text) draft.clearText()
@@ -453,24 +453,21 @@ private fun ChatPage(
         else actions.onSendMode?.invoke(choice.turn, steer, message, images.images)
     }
 
-    menu?.let { choice ->
+    val sendMenu = menu?.let { choice ->
         fun current() = actions.ownsComposer(chat) && choice.turn === turn && !images.busy && draft.text.toString() == choice.text &&
             images.attachments.map { it.id } == choice.images && quote == choice.quote
         fun dismiss() { if (menu === choice) menu = null }
         if (!current()) {
             SideEffect { dismiss() }
+            null
         } else {
             DisposableEffect(choice) { onDispose { dismiss() } }
-            ChatSendModeSheet(
-                strings = strings,
-                onDismiss = ::dismiss,
-                onSelect = { steer ->
-                    if (menu === choice) {
-                        menu = null
-                        if (current()) send(choice, steer)
-                    }
-                },
-            )
+            fun choose(steer: Boolean) {
+                if (menu !== choice) return
+                dismiss()
+                if (current()) send(choice, steer)
+            }
+            ChatSendMenu(strings, ::dismiss, onSteer = { choose(true) }, onQueue = { choose(false) })
         }
     }
 
@@ -722,6 +719,7 @@ private fun ChatPage(
             },
             runningHint = if (chat.takesInputNow) strings.agentRunningHintQueue else strings.agentBackendBusy,
             onSend = { send() },
+            sendMenu = sendMenu,
             onSendOptions = if (turn != null && actions.onSendMode != null && !images.busy) {
                 { menu = AgentSendMenu(turn, draft.text.toString(), images.attachments.map { it.id }, quote) }
             } else null,
