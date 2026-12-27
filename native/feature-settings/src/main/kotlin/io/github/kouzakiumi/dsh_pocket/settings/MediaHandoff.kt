@@ -12,6 +12,7 @@ import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import io.github.kouzakiumi.dsh_pocket.core.protocol.WorkspaceFileClient
+import io.github.kouzakiumi.dsh_pocket.core.protocol.WorkspaceFileStat
 import io.github.kouzakiumi.dsh_pocket.core.protocol.validWorkspaceFilePath
 import java.io.File
 import java.io.OutputStream
@@ -46,7 +47,8 @@ internal enum class MediaDestination { Gallery, Share, Open }
 
 internal suspend fun deliverMedia(
     context: Context, source: WorkspaceFileClient, paths: List<String>, destination: MediaDestination,
-    title: String, current: () -> Boolean, progress: (Long, Long?) -> Unit,
+    title: String, current: () -> Boolean,
+    expected: Map<String, WorkspaceFileStat> = emptyMap(), progress: (Long, Long?) -> Unit,
 ) {
     require(paths.isNotEmpty() && paths.all(::validWorkspaceFilePath))
     val staged = mutableListOf<File>()
@@ -60,7 +62,7 @@ internal suspend fun deliverMedia(
                 }
                 suspend fun write(out: OutputStream) {
                     checkOwner()
-                    val saved = source.copyTo(path, out, progress = { done, total ->
+                    val saved = source.copyTo(path, out, expected = expected[path], progress = { done, total ->
                         checkOwner()
                         progress(done, total)
                     })
