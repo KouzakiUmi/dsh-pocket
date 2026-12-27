@@ -845,14 +845,18 @@ class NativeChatDeviceTest {
             node("hive-room-list").performScrollTo().assertIsDisplayed()
             node("hive-room-item:r").assertIsDisplayed().performClick()
             node("hive-room-timeline").assertExists()
-            node("hive-live-toggle").performClick()
-            node("hive-manage:s").performScrollTo().performClick()
-            node("hive-member-sheet").performScrollToNode(hasTestTag("hive-member-chat"))
-            node("hive-member-chat").performClick()
+            node("hive-members-key").performClick()
+            node("hive-side-to-s").performScrollTo().performClick()
+            node("hive-recipient-clear").assertExists()
+            node("hive-room-composer-input").performTextInput("directed draft")
+            node("hive-members-key").performClick()
+            node("hive-side-seat-s").performScrollTo().performClick()
             node("chat-nav-back").assertExists()
             assertEquals("member", take(selectedSessions))
             node("chat-nav-back").performClick()
             node("hive-room-timeline").assertExists()
+            node("hive-recipient-clear").assertExists()
+            node("hive-room-composer-input").assertTextContains("directed draft")
             node("hive-room-back").performClick()
             node("hive-home").assertExists()
             UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
@@ -895,6 +899,19 @@ class NativeChatDeviceTest {
         if (!gone("home-sidebar")) {
             compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             compose.waitUntil(10_000) { gone("home-sidebar") }
+        }
+        assertTrue(prompts.isEmpty())
+    }
+
+    @Test fun drawerSettingsReturnsToTheConversationWithBothBackControls() = withMainChat(3) {
+        node("composer-field").performTextInput("keep settings draft")
+        repeat(2) { visit ->
+            node("chat-nav-drawer").performSemanticsAction(SemanticsActions.OnClick)
+            node("home-settings").performClick()
+            node("settings-search").assertExists()
+            if (visit == 0) UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
+            else compose.onNodeWithContentDescription("Back").performClick()
+            node("composer-field").assert(hasText("keep settings draft"))
         }
         assertTrue(prompts.isEmpty())
     }

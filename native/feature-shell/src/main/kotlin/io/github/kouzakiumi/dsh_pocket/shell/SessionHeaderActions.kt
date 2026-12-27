@@ -17,7 +17,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kouzakiumi.dsh_pocket.agent.headerAgents
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
@@ -25,7 +24,6 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.hive.HiveHostView
-import io.github.kouzakiumi.dsh_pocket.hive.HiveWatchClient
 import io.github.kouzakiumi.dsh_pocket.hive.roomSummaries
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -72,9 +70,12 @@ internal fun SessionHeaderAgents(
 
 internal data class HiveGlance(val room: String?, val title: String?, val waiting: Boolean, val busy: Boolean)
 
-internal fun hiveGlance(view: HiveHostView, id: String?): HiveGlance? {
+internal fun hiveGlance(view: HiveHostView, id: String?): HiveGlance? =
+    hiveGlanceForKey(view, id?.let { "dsh/$it" })
+
+internal fun hiveGlanceForKey(view: HiveHostView, key: String?): HiveGlance? {
     if (view.agents.size < 2 && view.rooms.isEmpty()) return null
-    val roomId = id?.let { session -> view.sessions.firstOrNull { it.key == "dsh/" + session }?.room }
+    val roomId = key?.let { session -> view.sessions.singleOrNull { it.key == session }?.room }
     val rooms = view.roomSummaries()
     val room = rooms.firstOrNull { it.id == roomId }
     return HiveGlance(room?.id, room?.title, rooms.any { it.waitingCount > 0 } || view.sessions.any { it.waiting },
@@ -83,7 +84,10 @@ internal fun hiveGlance(view: HiveHostView, id: String?): HiveGlance? {
 
 /** Match hiveGlanceProvider: DSH-only users who never opened Hive start no Hive feed. */
 @Composable
-internal fun HiveHeaderButton(model: ChatHostModel, chat: Conversation?, s: L10n, open: (String?) -> Unit) {
+internal fun HiveHeaderButton(
+    model: ChatHostModel, chat: Conversation?, s: L10n, agent: Boolean = false, agentKey: String? = null,
+    open: (String?) -> Unit,
+) {
     val carrier = model.agentCarrier ?: return
     val context = LocalContext.current.applicationContext
     val seen by produceState(false, carrier) {
@@ -91,27 +95,17 @@ internal fun HiveHeaderButton(model: ChatHostModel, chat: Conversation?, s: L10n
             runCatching { FlutterSharedPrefsStore(context).boolean("hive_seen") == true }.getOrDefault(false)
         }
     }
-    if (!seen) return
-    val mesh = io.github.kouzakiumi.dsh_pocket.hive.rememberHiveAcross()
-    if (!mesh.loaded) return
-    var client by remember(carrier, mesh.enabled) { mutableStateOf<HiveWatchClient?>(null) }
-    LifecycleStartEffect(carrier, mesh.enabled) {
-        val watch = HiveWatchClient(carrier, mesh.enabled)
-        client = watch
-        watch.start()
-        onStopOrDispose {
-            client = null
-            watch.closeAsync()
-        }
-    }
-    val watch = client ?: return
+    if (!agent && !seen) return
+    val network = io.github.kouzakiumi.dsh_pocket.hive.LocalHiveNetwork.current ?: return
+    val watch = network.watch() ?: return
     val view by watch.view.collectAsStateWithLifecycle()
     val connected by watch.connected.collectAsStateWithLifecycle()
     if (!connected) return
-    val glance = remember(view, chat) { hiveGlance(view, chat?.id) } ?: return
+    val key = if (agent) agentKey else chat?.id?.let { "dsh/$it" }
+    val glance = remember(view, key) { hiveGlanceForKey(view, key) } ?: return
     fun visit(room: String?) {
-        if (model.selection === chat && carrier === model.agentCarrier && client === watch &&
-            watch.connected.value && hiveGlance(watch.view.value, chat?.id) == glance) open(room)
+        if ((agent || model.selection === chat) && carrier === model.agentCarrier &&
+            watch.connected.value && hiveGlanceForKey(watch.view.value, key) == glance) open(room)
     }
     HeaderKey(0xe09c, "open-hive", glance.title?.let { s.hiveKeyRoom(it) } ?: s.hiveKeyTooltip, 0,
         when {

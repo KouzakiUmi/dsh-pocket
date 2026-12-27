@@ -170,6 +170,8 @@ data class AgentScreenActions(
     val onAllowForSession: ((AgentChat, AgentPermissionRequest, Boolean) -> Unit)? = null,
     val onCustom: (() -> Unit)? = null,
     val onBackendSettings: ((AgentBackendInfo) -> Unit)? = null,
+    val hive: (@Composable (String?) -> Unit)? = null,
+    val hiveEntry: (@Composable () -> Unit)? = null,
 )
 
 object AgentTags {
@@ -310,6 +312,7 @@ private fun Loading() {
 @Composable
 private fun ListPage(state: AgentUiState, strings: L10n, actions: AgentScreenActions) {
     LazyColumn(Modifier.fillMaxSize()) {
+        actions.hiveEntry?.let { entry -> item(key = "hive-entry") { entry() } }
         if (state.loading) item { Loading() }
         if (state.listFailed) {
             item {
@@ -664,6 +667,7 @@ private fun ChatPage(
             onNavigateBack = actions.onLeaveChat,
             onTitle = { details = true },
             modelPicker = if (modelInHeader) modelPicker else null,
+            headerActions = actions.hive?.let { button -> { button(chat.key) } },
         )
         val disconnected = chat.connection == AgentConnection.Disconnected
         NoticeBar(notice, strings, actions.onDismissNotice,
@@ -860,15 +864,8 @@ private fun Requests(chat: AgentChat, strings: L10n, actions: AgentScreenActions
     }
 }
 
-private val alwaysPrefix = Regex(
-    """^(?:always\s+allow|allow\s+always|always|总是允许|始终允许)[\s:：·-]*""", RegexOption.IGNORE_CASE,
-)
-
-/** A backend's persistent rule is narrower than granting the whole conversation. */
-internal fun formatAllowAlwaysLabel(strings: L10n, raw: String?): String {
-    val scope = raw.orEmpty().trim().replaceFirst(alwaysPrefix, "").trim()
-    return if (scope.isEmpty()) strings.chatAllowSimilar else strings.chatAllowSimilarRule(scope)
-}
+internal fun formatAllowAlwaysLabel(strings: L10n, raw: String?): String =
+    io.github.kouzakiumi.dsh_pocket.chat.formatAllowAlwaysLabel(strings, raw)
 
 @Composable
 private fun PermissionCard(

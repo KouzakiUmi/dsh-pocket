@@ -197,7 +197,9 @@ internal fun HiveRoomTimelineContent(
     val scroll = rememberLazyListState()
     val arrived = remember(roomId) { rows.mapTo(hashSetOf()) { it.identity } }
     val now = LocalHiveRoomTime.current
-    var follow by remember { mutableStateOf(true) }
+    var follow by rememberSaveable(roomId) {
+        mutableStateOf(scroll.firstVisibleItemIndex == 0 && scroll.firstVisibleItemScrollOffset == 0)
+    }
     LaunchedEffect(scroll) {
         snapshotFlow { scroll.isScrollInProgress to (scroll.firstVisibleItemIndex == 0 && scroll.firstVisibleItemScrollOffset == 0) }
             .collect { (scrolling, bottom) -> if (scrolling || bottom) follow = bottom }

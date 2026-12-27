@@ -32,18 +32,27 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 
 internal typealias AgentImageReader = suspend (ImageAttachment) -> ByteArray
+
+/** A local-only projection of the pending turn when a member overlay is popped. */
+class AgentReplyTail(
+    val active: () -> Boolean,
+    val take: (List<ChatItem>, Boolean, Boolean) -> Boolean,
+    val close: () -> Unit,
+)
 
 /** One channel and controller for one carrier. Closing it does not close the carrier. */
 private class AgentBinding(
     val carrier: DshCarrier,
     val lang: String,
-    parent: CoroutineScope,
+    parent: CoroutineScope, allowTail: Boolean,
 ) {
     val channel = AgentSocketChannel(carrier)
-    private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext.job))
+    private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(if (allowTail) null else parent.coroutineContext.job))
     val controller = AgentController(AgentOperations(channel), channel.pushes, scope, lang)
 
     fun images(chat: AgentChat): AgentImageReader? {
@@ -60,6 +69,28 @@ private class AgentBinding(
         )
     }
 
+    // The original channel is kept only while its accepted, still-running prompt is pending.
+    // Never attach again or follow another chat after navigating away.
+    fun finish(key: String, tail: AgentReplyTail) {
+        controller.onAcceptedText = null
+        scope.launch {
+            try {
+                withTimeoutOrNull(30 * 60_000L) {
+                    controller.state.first { state ->
+                        val chat = state.chat
+                        if (!tail.active() || chat == null || chat.key != key) return@first true
+                        if (chat.connection != AgentConnection.Connected || chat.awaitingHistory) return@first false
+                        val live = chat.timeline
+                        !tail.take(live.items, live.running, live.queue.isNotEmpty())
+                    }
+                }
+            } finally {
+                tail.close()
+                close()
+            }
+        }
+    }
+
     fun close() {
         scope.cancel()
         // Outlives the view model so the Host observers are released.
@@ -72,21 +103,27 @@ internal class AgentRouteModel : ViewModel() {
     val entry = AgentRouteEntry()
     var signIn by mutableStateOf<String?>(null)
 
-    fun bind(carrier: DshCarrier, lang: String): AgentController {
+    var onDismiss: ((String) -> AgentReplyTail?)? = null
+    var member: String? = null
+
+    fun bind(carrier: DshCarrier, lang: String, allowTail: Boolean = false): AgentController {
         binding?.let {
             if (it.carrier === carrier && it.lang == lang) return it.controller
             signIn = null
             it.close()
         }
-        return AgentBinding(carrier, lang, viewModelScope).also { binding = it }.controller
+        return AgentBinding(carrier, lang, viewModelScope, allowTail).also { binding = it }.controller
     }
 
     fun images(chat: AgentChat): AgentImageReader? = binding?.images(chat)
     fun channel(controller: AgentController) = binding?.takeIf { it.controller === controller }?.channel
 
     override fun onCleared() {
-        binding?.close()
+        val live = binding ?: return
         binding = null
+        val key = member
+        val tail = key?.let { onDismiss?.invoke(it) }
+        if (tail != null) live.finish(key, tail) else live.close()
     }
 }
 
@@ -139,17 +176,25 @@ fun AgentRoute(
     onLocalSend: ((String, String, String) -> Unit)? = null,
     onLocalFrame: ((String, List<ChatItem>, Boolean, Boolean) -> Unit)? = null,
     onLocalLeave: (() -> Unit)? = null,
+    onLocalDismiss: ((String) -> AgentReplyTail?)? = null,
+    overHive: Boolean = false,
+    hive: (@Composable (String?) -> Unit)? = null,
+    hiveEntry: (@Composable () -> Unit)? = null,
 ) {
     val model: AgentRouteModel = viewModel { AgentRouteModel() }
     // bind compares carrier identity. Equal-valued replacements still own different sockets.
-    val controller = model.bind(carrier, strings.locale.tag)
+    val controller = model.bind(carrier, strings.locale.tag, onLocalDismiss != null && initialSessionKey != null)
     key(controller) {
         val state by controller.state.collectAsStateWithLifecycle()
         val hidden by rememberUpdatedState(disabled)
         val active by rememberUpdatedState(current)
         // Only a handoff to this exact live member can start a local projection.
         // Never follow a subsequently opened backend from the same list page.
-        val visit = remember(controller) { initialSessionKey }
+        val visit = remember(controller) { initialSessionKey ?: model.member }
+        if (visit != null) {
+            model.member = visit
+            model.onDismiss = onLocalDismiss
+        }
         val sent by rememberUpdatedState(onLocalSend)
         val frame by rememberUpdatedState(onLocalFrame)
         val leave by rememberUpdatedState(onLocalLeave)
@@ -167,17 +212,18 @@ fun AgentRoute(
                 }
                 onDispose {
                     controller.onAcceptedText = null
-                    leave?.invoke()
+                    if (model.onDismiss == null) leave?.invoke()
                 }
             }
             LaunchedEffect(controller, state.chat?.key, state.chat?.connection, state.chat?.timeline) {
                 val chat = controller.state.value.chat
-                if (active() && chat != null && chat.key == visit && chat.connection == AgentConnection.Connected) {
+                if (active() && chat != null && chat.key == visit && chat.connection == AgentConnection.Connected && !chat.awaitingHistory) {
                     bound = true
                     val live = chat.timeline
                     frame?.invoke(visit, live.items, live.running, live.queue.isNotEmpty())
                 } else if (bound && chat?.key != visit) {
                     controller.onAcceptedText = null
+                    model.member = null
                     leave?.invoke()
                 }
             }
@@ -200,6 +246,7 @@ fun AgentRoute(
         BackHandler {
             when {
                 state.history != null -> controller.closeHistory()
+                overHive -> onBack()
                 state.chat != null -> controller.leaveChat()
                 else -> onBack()
             }
@@ -233,7 +280,8 @@ fun AgentRoute(
                 })
         } else {
             AgentScreen(state.copy(backends = visible), strings, controller.actions(images, { it !in hidden }, current, onBack)
-                .copy(palette = palette, checklist = checklist, channelPicker = channelPicker, busySteer = busySteer,
+                .copy(onLeaveChat = if (overHive) onBack else controller::leaveChat, hive = hive, hiveEntry = hiveEntry,
+                    palette = palette, checklist = checklist, channelPicker = channelPicker, busySteer = busySteer,
                     onCustom = { if (current() && model.channel(controller) != null) custom = true },
                     onBackendSettings = if (onBackendSettings == null) null else ({ backend ->
                         val latest = controller.state.value

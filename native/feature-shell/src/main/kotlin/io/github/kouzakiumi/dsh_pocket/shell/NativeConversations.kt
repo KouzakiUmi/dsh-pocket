@@ -78,7 +78,10 @@ import io.github.kouzakiumi.dsh_pocket.settings.WithGeneratedMedia
 import io.github.kouzakiumi.dsh_pocket.settings.rememberWorkspaceReplyImages
 import io.github.kouzakiumi.dsh_pocket.settings.MediaSettings
 import io.github.kouzakiumi.dsh_pocket.agent.AgentRoute
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.WorkspacePrefs
 import io.github.kouzakiumi.dsh_pocket.hive.HiveRoute
+import io.github.kouzakiumi.dsh_pocket.hive.LocalHiveWorkspacePicker
+import io.github.kouzakiumi.dsh_pocket.hive.LocalHiveHostPreferenceKey
 import io.github.kouzakiumi.dsh_pocket.settings.SessionLibrary
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -169,6 +172,7 @@ internal fun NativeConversations(
     onSettingsSearch: () -> Unit = onSettings,
     model: ChatHostModel = viewModel(),
     menu: SettingsVisit? = null,
+    onCloseRemoteMenu: () -> Unit = {},
 ) {
     SideEffect {
         model.bindInbox(inbox)
@@ -229,6 +233,7 @@ internal fun NativeConversations(
                         RemoteHostPicker(
                             strings, model, source = null, offer = incoming?.entry as? ShellEntry.Pairing,
                             reopenRelay = incoming?.entry == ShellEntry.RelaySwitch,
+                            focus = (incoming?.entry as? ShellEntry.Page)?.focus,
                             previous = if (incoming == null && model.firstLogin) previous else null,
                             onAccepted = {
                                 remote = true
@@ -239,7 +244,10 @@ internal fun NativeConversations(
                                 if (setup == LaunchPage.Remote) refresh()
                                 remote = false
                                 model.stayOnLogin()
+                                val returnToMenu = incoming === inbox.current &&
+                                    (incoming?.entry as? ShellEntry.Page)?.fromSettings == true
                                 incoming?.let(model::finishEntry)
+                                if (returnToMenu) onCloseRemoteMenu()
                             },
                         )
                     }
@@ -368,8 +376,10 @@ internal fun NativeConversations(
                 origin != null && model.owns(carrier) && origin == model.localOrigin &&
                     model.managedLocal && !model.safeMode && !model.agentOnly
             }) {
-                HostDestinations(strings, model, carrier, activityLifecycle, publisher, inbox, options, onVisualReplies,
-                    onEngine, onSettings, onSettingsSearch, quick, onSetupPage, shell, menu)
+                WithHostHive(model, carrier) {
+                    HostDestinations(strings, model, carrier, activityLifecycle, publisher, inbox, options, onVisualReplies,
+                        onEngine, onSettings, onSettingsSearch, quick, onSetupPage, shell, menu)
+                }
             }
             if (voiceModel != null) VoiceModelNotices(strings, voiceModel)
         }
@@ -425,7 +435,17 @@ private fun HostDestinations(
         return
     }
     val active by nav.currentBackStackEntryAsState()
+    if (active != null && nav.previousBackStackEntry?.destination?.hasRoute<RoomsRoute>() == true) {
+        // The overlay and its room share one connection, including any in-memory attachment tray.
+        io.github.kouzakiumi.dsh_pocket.hive.LocalHiveNetwork.current?.watch(full = true)
+    }
     LaunchedEffect(carrier, active) { model.refreshKnownAgents(carrier) }
+    val transfer = model.hiveTransfer
+    LaunchedEffect(carrier, transfer, active) {
+        if (transfer != null && active?.destination?.hasRoute<ChatListRoute>() == true && model.owns(carrier)) {
+            nav.navigate(RoomsRoute()) { launchSingleTop = true }
+        }
+    }
     val delivery = inbox.current?.takeIf { it.routed }
     if (delivery != null && active != null && active?.destination?.hasRoute<ChatListRoute>() == false) {
         // Do not silently discard an open editor when another app brings the task forward.
@@ -500,7 +520,8 @@ private fun HostDestinations(
                         activityStarted = activityLifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
                         routeLeaving = routeLeaving,
                     )
-                    model.foreground(false, keepSession = keepSession)
+                    val finishing = member != null && hivePrivate.waitingFor("dsh/$member")
+                    model.foreground(false, keepSession = keepSession || finishing)
                 }
             }
             if (member != null) {
@@ -515,10 +536,15 @@ private fun HostDestinations(
                 if (chat != null && target != null) {
                     val frame by chat.session.state.collectAsStateWithLifecycle()
                     LaunchedEffect(chat, frame) {
-                        hivePrivate.update("dsh/" + chat.id, frame.items, frame.running, frame.inbox.isNotEmpty())
+                        if (frame.phase == Phase.READY && frame.session == chat.id && model.selection === chat &&
+                            model.owns(carrier)) {
+                            hivePrivate.update("dsh/" + chat.id, frame.items, frame.running, frame.inbox.isNotEmpty())
+                        }
                     }
                 }
-                DisposableEffect(pageEntry) { onDispose { hivePrivate.leave() } }
+                DisposableEffect(pageEntry) {
+                    onDispose { if (target != null) model.finishHiveChat(carrier, target) }
+                }
             }
             if (webHome && model.status != ChatHomeStatus.SignInRequired) {
                 WebHomeRoute(strings, model, carrier, shell, options, request, ::openDestination,
@@ -608,11 +634,37 @@ private fun HostDestinations(
             val hidden = disabled
             if (terminal.showing) terminal.Screen(strings)
             else if (hidden == null) LinearProgressIndicator() else {
-                val member = model.memberChat(carrier)
+                val member = remember(entry) { model.memberChat(carrier) }
+                val overHive = remember(entry) { nav.previousBackStackEntry?.destination?.hasRoute<RoomsRoute>() == true }
                 val busySteer = if (!model.agentOnly && !model.safeMode && carrier.allowsEndpoint("settings/describe"))
                     io.github.kouzakiumi.dsh_pocket.settings.rememberAgentBusySteer(carrier, strings, ::current) else false
                 AgentRoute(agentHost, strings, back, hidden, initialSessionKey = member, drafts = model.agentDrafts,
                     onLocalSend = hivePrivate::sent, onLocalFrame = hivePrivate::update, onLocalLeave = hivePrivate::leave,
+                    overHive = overHive,
+                    hiveEntry = {
+                        val watch = io.github.kouzakiumi.dsh_pocket.hive.LocalHiveNetwork.current?.watch(full = true)
+                        if (watch != null) {
+                            val snapshot by watch.view.collectAsStateWithLifecycle()
+                            io.github.kouzakiumi.dsh_pocket.hive.HiveEntryCard(snapshot, strings) {
+                                if (current()) {
+                                    if (overHive) back() else nav.navigate(RoomsRoute())
+                                }
+                            }
+                        }
+                    },
+                    hive = { key ->
+                        HiveHeaderButton(model, null, strings, agent = true, agentKey = key) { room ->
+                            if (current()) {
+                                if (overHive) back() else nav.navigate(RoomsRoute(room))
+                            }
+                        }
+                    },
+                    onLocalDismiss = { key ->
+                        hivePrivate.dismiss(key)?.let { tail ->
+                            io.github.kouzakiumi.dsh_pocket.agent.AgentReplyTail(
+                                { model.owns(carrier) && tail.active }, tail::take, tail::close)
+                        }
+                    },
                     onDetected = { if (current()) model.rememberAgents(carrier, agentHost, it) },
                     palette = palette, busySteer = busySteer,
                     current = ::current,
@@ -995,7 +1047,7 @@ private fun HostDestinations(
             else LaunchedEffect(Unit) { back() }
         }
         composable<RoomsRoute> { source ->
-            val mesh = io.github.kouzakiumi.dsh_pocket.hive.rememberHiveAcross()
+            val mesh = LocalHostHiveAcross.current ?: io.github.kouzakiumi.dsh_pocket.hive.rememberHiveAcross()
             val initialRoom = remember(source) { source.toRoute<RoomsRoute>().room }
             LaunchedEffect(source) {
                 withContext(Dispatchers.IO) {
@@ -1007,35 +1059,60 @@ private fun HostDestinations(
             }
             val hidden = disabled
             if (hidden == null) LinearProgressIndicator()
-            else HiveRoute(
-                agentHost, strings, back, disabledLocally = hidden, isLocalHost = model.managedLocal, initialRoom = initialRoom,
-                defaultCwd = model.workspace?.workspaces?.firstOrNull {
-                    it.workspaceId == model.drawer?.workspaceId
-                }?.path ?: model.defaultCwd,
-                across = mesh.enabled, mesh = mesh, privateLog = hivePrivate,
-                onOpenMemberChat = { member ->
-                    if (nav.currentBackStackEntry === source && model.owns(carrier)) {
-                        val id = member.key.substringAfter('/', "")
-                        if (member.agent == "dsh" && member.key.startsWith("dsh/")) {
-                            if (id.isNotBlank() && model.stageHiveChat(carrier, id)) nav.navigate(ChatListRoute(id))
-                            else hivePrivate.leave()
-                        } else if (model.setMemberChat(carrier, member.key)) {
-                            nav.navigate(AgentRoutePage) { launchSingleTop = true }
-                        }
-                    }
+            else CompositionLocalProvider(
+                LocalHiveHostPreferenceKey provides profile?.replaceFirst(':', '.'),
+                LocalHiveWorkspacePicker provides { cwd, select, dismiss ->
+                    val registry = model.workspace
+                    val prefs = model.chatView?.state?.prefs ?: WorkspacePrefs()
+                    val items = registry?.workspaces.orEmpty()
+                    ChatHomeWorkspaceSheet(items, ChatHomeLabels.from(strings), prefs,
+                        items.firstOrNull { it.path == cwd }?.workspaceId, onDismiss = dismiss,
+                        onSelected = { id ->
+                            if (model.owns(carrier)) select(items.firstOrNull { it.workspaceId == id }?.path)
+                            else dismiss()
+                        },
+                        sessions = model.sessions, archivedIds = registry?.archivedIds.orEmpty(),
+                        local = model.managedLocal)
                 },
-                onNewMemberChat = { agent ->
-                    if (nav.currentBackStackEntry === source && model.owns(carrier)) {
-                        hivePrivate.leave()
-                        if (agent == "dsh") {
-                            if (model.stageHiveChat(carrier, "")) nav.navigate(ChatListRoute(""))
-                        } else if (model.setMemberChat(carrier, null)) {
-                            nav.navigate(AgentRoutePage) { launchSingleTop = true }
-                            nav.currentBackStackEntry?.let { AgentVisit.of(it).select(agentHost, agent) }
+            ) {
+                HiveRoute(
+                    agentHost, strings, {
+                        model.clearHiveTransfer(carrier)
+                        back()
+                    }, disabledLocally = hidden, isLocalHost = model.managedLocal, initialRoom = initialRoom,
+                    visit = viewModel<io.github.kouzakiumi.dsh_pocket.hive.HiveVisit>(source),
+                    transfer = transfer, consumed = { model.clearHiveTransfer(carrier) },
+                    switchHost = { target ->
+                        nav.currentBackStackEntry === source && model.visitHiveHost(carrier, target)
+                    },
+                    defaultCwd = model.workspace?.workspaces?.firstOrNull {
+                        it.workspaceId == model.drawer?.workspaceId
+                    }?.path ?: model.defaultCwd,
+                    across = mesh.enabled, mesh = mesh, privateLog = hivePrivate,
+                    onOpenMemberChat = { member ->
+                        if (nav.currentBackStackEntry === source && model.owns(carrier)) {
+                            val id = member.key.substringAfter('/', "")
+                            if (member.agent == "dsh" && member.key.startsWith("dsh/")) {
+                                if (id.isNotBlank() && model.stageHiveChat(carrier, id)) nav.navigate(ChatListRoute(id))
+                                else hivePrivate.leave()
+                            } else if (model.setMemberChat(carrier, member.key)) {
+                                nav.navigate(AgentRoutePage) { launchSingleTop = true }
+                            }
                         }
-                    }
-                },
-            )
+                    },
+                    onNewMemberChat = { agent ->
+                        if (nav.currentBackStackEntry === source && model.owns(carrier)) {
+                            hivePrivate.leave()
+                            if (agent == "dsh") {
+                                if (model.stageHiveChat(carrier, "")) nav.navigate(ChatListRoute(""))
+                            } else if (model.setMemberChat(carrier, null)) {
+                                nav.navigate(AgentRoutePage) { launchSingleTop = true }
+                                nav.currentBackStackEntry?.let { AgentVisit.of(it).select(agentHost, agent) }
+                            }
+                        }
+                    },
+                )
+            }
         }
         composable<LibraryRoute> { entry ->
             SessionLibrary(carrier, strings, back, { id ->

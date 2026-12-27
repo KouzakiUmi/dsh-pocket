@@ -77,6 +77,17 @@ suspend fun connectHiveComputer(
     return connector.connectHive(id, onConnected)
 }
 
+/** An explicit "Open conversation" changes the active host through the usual paired login. */
+suspend fun selectHiveComputer(
+    context: Context, id: String, onConnected: (ComputerForward) -> Boolean,
+): Boolean {
+    val (connector, paired) = withContext(Dispatchers.IO) {
+        val store = computerStore(context)
+        computerConnector(store) to store.all().singleOrNull { it.id == id }
+    }
+    return connector.connect(paired ?: return false, onConnected = onConnected)
+}
+
 suspend fun computerBookmarks(context: Context): List<ComputerBookmark> = withContext(Dispatchers.IO) {
     computerStore(context).all().map {
         ComputerBookmark(it.id, it.name, it.addresses.firstOrNull())

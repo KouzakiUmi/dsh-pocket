@@ -23,6 +23,29 @@ private class HiveCarrierKey(val carrier: DshCarrier) {
     override fun hashCode() = System.identityHashCode(carrier)
 }
 
+/**
+ * One Room route in the login's back stack. Never put chat drafts or file bytes in saved state.
+ * A retired feed loses its pending uploads. Re-entering the same member overlay keeps the
+ * recipient instead of silently turning a directed draft into a room broadcast.
+ */
+class HiveVisit : androidx.lifecycle.ViewModel() {
+    internal class Editor {
+        val drafts = mutableStateMapOf<String, String>()
+        val recipients = mutableStateMapOf<String, String>()
+        val trays = mutableStateMapOf<String, List<HiveUpload>>()
+        var owner: HiveConnection? = null
+        fun bind(next: HiveConnection?) {
+            if (next !== owner) {
+                trays.clear()
+                owner = next
+            }
+        }
+    }
+    private val editors = mutableMapOf<String, Editor>()
+    internal fun editor(host: String): Editor = editors.getOrPut(host) { Editor() }
+    override fun onCleared() { editors.clear() }
+}
+
 /** The shell must explicitly identify a managed local runtime before DSH full access is offered. */
 @Composable
 fun HiveRoute(
@@ -39,6 +62,10 @@ fun HiveRoute(
     mesh: HiveAcrossState = rememberHiveAcross(),
     privateLog: HivePrivateLog? = null,
     onNewMemberChat: ((String) -> Unit)? = null,
+    visit: HiveVisit = remember { HiveVisit() },
+    switchHost: ((HiveTransfer) -> Boolean)? = null,
+    transfer: HiveTransfer? = null,
+    consumed: () -> Unit = {},
 ) {
     // A new feed client is created when this back stack entry comes back. Save only
     // the location outside key(client), never editor contents or a previous login.
@@ -48,23 +75,51 @@ fun HiveRoute(
         return
     }
     val joined = across && mesh.enabled
-    val client = remember(HiveCarrierKey(carrier), joined) { HiveWatchClient(carrier, joined) }
-    CompositionLocalProvider(LocalHiveAcross provides mesh, LocalHivePrivateLog provides privateLog) {
+    val network = LocalHiveNetwork.current
+    val primary = if (network == null) remember(HiveCarrierKey(carrier), joined) {
+        HiveWatchClient(carrier, joined)
+    } else network.watch(full = true)
+    val target = location.peer.value
+    val peer = target?.let { network?.direct(it) }
+    val client = if (target == null) primary else peer?.client
+    if (client == null) {
+        fun leave() {
+            if (target == null) onBack() else location.peer.value = null
+        }
+        BackHandler { leave() }
+        HiveRoomScreen(HiveRoomScreenState(loading = target == null,
+            error = if (target != null) strings.chatDisconnected else null), strings,
+            HiveRoomCallbacks(onBack = ::leave, onRetry = { primary?.refresh() }), modifier)
+        return
+    }
+    val profiles = network?.profiles.orEmpty()
+    CompositionLocalProvider(LocalHiveAcross provides mesh, LocalHivePrivateLog provides privateLog,
+        LocalHiveProfiles provides profiles,
+        LocalHiveHostPreferenceKey provides (peer?.profile ?: LocalHiveHostPreferenceKey.current)) {
         key(client) {
-            HiveConnected(client, strings, onBack, modifier, onOpenMemberChat, disabledLocally, isLocalHost,
-                initialRoom, defaultCwd, onNewMemberChat, location)
+            HiveConnected(client, strings, onBack, modifier,
+                onOpenMemberChat,
+                if (peer == null) disabledLocally else emptySet(),
+                if (peer == null) isLocalHost else peer.profile == "local.local",
+                initialRoom, defaultCwd, onNewMemberChat, location, switchHost, transfer, consumed, visit)
         }
     }
 }
 
 internal class HiveLocation(
     val host: MutableState<String?>, val room: MutableState<String?>,
+    val peer: MutableState<String?>,
+    val cell: MutableState<String?>, val device: MutableState<Int?>, val tab: MutableState<HiveRoomTab>,
 )
 
 @Composable
 private fun rememberHiveLocation(initial: String?) = HiveLocation(
     rememberSaveable(initial) { mutableStateOf<String?>(null) },
     rememberSaveable(initial) { mutableStateOf<String?>(null) },
+    rememberSaveable(initial) { mutableStateOf<String?>(null) },
+    rememberSaveable(initial) { mutableStateOf<String?>(null) },
+    rememberSaveable(initial) { mutableStateOf<Int?>(null) },
+    rememberSaveable(initial) { mutableStateOf(HiveRoomTab.Timeline) },
 )
 
 private data class StopTarget(val room: String, val name: String, val member: HiveMemberStop? = null)
@@ -83,6 +138,10 @@ internal fun HiveConnected(
     defaultCwd: String? = null,
     onNewMemberChat: ((String) -> Unit)? = null,
     location: HiveLocation = rememberHiveLocation(initialRoom),
+    switchHost: ((HiveTransfer) -> Boolean)? = null,
+    transfer: HiveTransfer? = null,
+    consumed: () -> Unit = {},
+    visit: HiveVisit = remember { HiveVisit() },
 ) {
     // Capture the displayed snapshot in callbacks, including ask identity and room revision.
     val host = client.view.collectAsState().value
@@ -95,16 +154,7 @@ internal fun HiveConnected(
     val latestDisabled by rememberUpdatedState(disabledLocally)
     val latestLocal by rememberUpdatedState(isLocalHost)
     val privateLog = LocalHivePrivateLog.current
-    fun openMember(shown: HiveHostSession) {
-        if (owner == null || onOpenMemberChat == null || client.connection.value !== owner) return
-        val latest = client.view.value
-        val session = latest.sessions.singleOrNull { it.key == shown.key && it.agent == shown.agent &&
-            it.room == shown.room && it.seat == shown.seat } ?: return
-        if (session.room != null && session.seat?.let { latest.seatTarget(session.room, it)?.key } != session.key) return
-        privateLog?.enter(latest, session)
-        onOpenMemberChat(session)
-    }
-
+    val network = LocalHiveNetwork.current
     // The hive feed and room feeds arrive independently. Never substitute the
     // first announced room for either the overview or a pending deep link.
     var savedHost by location.host
@@ -112,18 +162,26 @@ internal fun HiveConnected(
     var selectedRoomId by remember(client, host.id, initialRoom) {
         mutableStateOf(if (host.id.isNotBlank() && savedHost == host.id) savedRoom else initialRoom)
     }
-    LaunchedEffect(host.id, selectedRoomId) {
+    val restoring = host.id.isNotBlank() && savedHost == host.id
+    var activeTab by remember(client, host.id) {
+        mutableStateOf(if (restoring) location.tab.value else HiveRoomTab.Timeline)
+    }
+    var selectedCellId by remember(client, host.id) { mutableStateOf(location.cell.value.takeIf { restoring }) }
+    var selectedDeviceIndex by remember(client, host.id) { mutableStateOf(location.device.value.takeIf { restoring }) }
+    LaunchedEffect(host.id, selectedRoomId, selectedCellId, selectedDeviceIndex, activeTab) {
         if (host.id.isNotBlank()) {
             savedHost = host.id
             savedRoom = selectedRoomId
+            location.cell.value = selectedCellId
+            location.device.value = selectedDeviceIndex
+            location.tab.value = activeTab
         }
     }
-    var activeTab by remember(client, host.id) { mutableStateOf(HiveRoomTab.Timeline) }
-    var selectedCellId by remember(client, host.id) { mutableStateOf<String?>(null) }
-    var selectedDeviceIndex by remember(client, host.id) { mutableStateOf<Int?>(null) }
-    val drafts = remember(client, host.id) { mutableStateMapOf<String, String>() }
-    val recipients = remember(client, host.id) { mutableStateMapOf<String, String>() }
-    val trays = remember(client, owner) { mutableStateMapOf<String, List<HiveUpload>>() }
+    val editor = remember(visit, host.id) { visit.editor(host.id) }
+    val drafts = editor.drafts
+    val recipients = editor.recipients
+    val trays = editor.trays
+    SideEffect { editor.bind(owner) }
     val answered = remember(client, owner) { mutableStateMapOf<Pair<String, HiveHostAsk>, Boolean>() }
     val answeredTasks = remember(client, owner) { mutableStateMapOf<Pair<String, String>, String>() }
 
@@ -131,15 +189,23 @@ internal fun HiveConnected(
     var actionError by remember(client, owner) { mutableStateOf<String?>(null) }
     var work by remember(client, owner) { mutableStateOf<HiveWorkTarget?>(null) }
     var managing by remember(client, owner) { mutableStateOf<HiveSeatTarget?>(null) }
+    var memberPanel by remember(client, owner) { mutableStateOf(HiveSeatPanel.Member) }
     var stopping by remember(client, owner) { mutableStateOf<StopTarget?>(null) }
     val pending = remember(client, owner) { mutableStateMapOf<List<String>, Boolean>() }
 
-    LaunchedEffect(client) { client.start() }
-    DisposableEffect(client) { onDispose { client.closeAsync() } }
+    if (LocalHiveNetwork.current == null) {
+        LaunchedEffect(client) { client.start() }
+        DisposableEffect(client) { onDispose { client.closeAsync() } }
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, client) {
+        var paused = false
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) client.refresh()
+            if (event == Lifecycle.Event.ON_PAUSE) paused = true
+            if (event == Lifecycle.Event.ON_RESUME && paused) {
+                paused = false
+                client.refresh()
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -159,7 +225,26 @@ internal fun HiveConnected(
             timedOut = true
         }
     }
+    fun openAt(destination: String, id: String) {
+        if (destination != host.id) {
+            location.host.value = destination
+            location.room.value = id
+            location.tab.value = HiveRoomTab.Timeline
+            location.cell.value = null
+            location.device.value = null
+            location.peer.value = destination
+        } else {
+            selectedRoomId = id
+            selectedCellId = null
+            activeTab = HiveRoomTab.Timeline
+        }
+        actionError = null
+    }
     fun goBack() {
+        if (location.peer.value != null) {
+            location.peer.value = null
+            return
+        }
         if (selectedRoomId == null || initialRoom != null) onBack() else {
             selectedRoomId = null
             selectedCellId = null
@@ -172,6 +257,69 @@ internal fun HiveConnected(
     val asks = remember(host.sessions) { host.sessions.flatMap { s -> s.asks.map { s.key to it } }.toSet() }
     LaunchedEffect(host) {
         answered.keys.filterNot { it in asks }.forEach { answered.remove(it) }
+    }
+
+    fun visitPeer(node: String, agent: String, shown: HiveHostSession?) {
+        val bound = network?.direct(node)
+        val key = bound?.profile
+        if (bound == null || key == null || !bound.current() || switchHost == null) {
+            actionError = strings.sessionModelUnavailable
+            return
+        }
+        val move = HiveTransfer(key, node, agent, shown?.key, shown?.room, shown?.seat, roomId)
+        val snapshot = bound.client.source.value
+        val available = if (shown != null) move.resolve(snapshot) != null
+            else snapshot.roomCandidates(emptySet()).any { it.id == agent }
+        if (!available || !bound.current() || !switchHost(move)) actionError = strings.sessionModelUnavailable
+    }
+
+    fun openMember(shown: HiveHostSession) {
+        if (owner == null || onOpenMemberChat == null || client.connection.value !== owner) return
+        val latest = client.view.value
+        val session = latest.sessions.singleOrNull { it.key == shown.key && it.agent == shown.agent &&
+            it.room == shown.room && it.seat == shown.seat } ?: return
+        if (session.room != null && session.seat?.let { latest.seatTarget(session.room, it)?.key } != session.key) return
+        if (network != null && client !== network.primary) {
+            visitPeer(latest.id, session.agent, session)
+            return
+        }
+        privateLog?.enter(latest, session)
+        onOpenMemberChat(session)
+    }
+
+    // Switching host replaces the login-scoped back stack. Reopen only after the
+    // destination publishes the exact host, seat and session, never by a bare key.
+    LaunchedEffect(transfer, owner, host, retry) {
+        val pendingVisit = transfer ?: return@LaunchedEffect
+        if (owner == null) return@LaunchedEffect
+        if (host.id != pendingVisit.node) {
+            consumed()
+            actionError = strings.sessionModelUnavailable
+            return@LaunchedEffect
+        }
+        val id = pendingVisit.fromRoom
+        if (id != null) selectedRoomId = id
+        if (pendingVisit.sessionKey == null) {
+            if (host.roomCandidates(latestDisabled).any { it.id == pendingVisit.agent }) {
+                consumed()
+                onNewMemberChat?.invoke(pendingVisit.agent)
+            }
+        } else {
+            pendingVisit.resolve(host)?.let {
+                if (id == null) selectedCellId = host.overview(latestDisabled).members.singleOrNull { cell ->
+                    cell.node == host.id && cell.session?.key == it.key
+                }?.id
+                consumed()
+                openMember(it)
+            }
+        }
+    }
+    LaunchedEffect(transfer, owner) {
+        if (transfer != null && owner != null) {
+            delay(12_000)
+            consumed()
+            actionError = strings.sessionModelUnavailable
+        }
     }
 
     fun runAction(id: List<String>, error: String = strings.hiveAskFailed, action: suspend (HiveConnection) -> Unit) {
@@ -204,9 +352,7 @@ internal fun HiveConnected(
             check(session.room == source.room && session.seat == source.seat && session.agent == source.agent)
             check(ask in session.asks && (target == null || latest.seatTarget(target.room, target.seat) == target))
             if (response == null) {
-                check(ask.kind == "permission" && ask.options.any { it.kind == "allow-once" })
-                val mode = if (source.agent == "codex") "full-access" else "bypassPermissions"
-                client.member(origin, checkNotNull(target), latestLocal).setMode(mode, riskAccepted = true)
+                client.allowHiveAsk(origin, session, ask, target, latestLocal, latestDisabled)
             } else {
                 check(response.optionId == null || ask.options.any { it.id == response.optionId })
                 client.answerAsk(sessionKey, ask.id, response.optionId, response.text)
@@ -225,11 +371,21 @@ internal fun HiveConnected(
                 check(latest.id == target.hostId)
                 val id = target.room
                 if (id == null) {
-                    val created = client.createRoom(owner, input.text, checkNotNull(input.setup), latestDisabled, latestLocal)
-                    client.current(owner)
-                    selectedRoomId = created
-                    selectedCellId = null
-                    activeTab = HiveRoomTab.Timeline
+                    val setup = checkNotNull(input.setup)
+                    val selected = setup.seats.first().candidate.node
+                    val destination = network?.direct(selected)?.takeIf { selected != latest.id }
+                    if (destination == null) {
+                        val created = client.createRoom(owner, input.text, setup, latestDisabled, latestLocal)
+                        client.current(owner)
+                        openAt(latest.id, created)
+                    } else {
+                        check(destination.current())
+                        val created = destination.client.createRoom(destination.owner, input.text,
+                            setup.forHost(latest.id, selected), emptySet(), destination.profile == "local.local")
+                        client.current(owner)
+                        check(destination.current())
+                        openAt(selected, created)
+                    }
                 } else {
                     check(target.accepts(latest, latestDisabled, input.seat))
                     if (target.task == null) client.addTask(id, input.text, input.seat)
@@ -257,7 +413,7 @@ internal fun HiveConnected(
                     action(latest)
                 }
                 HiveSeatSheet(
-                    member, host, disabledLocally, strings, onDismiss = { managing = null },
+                    member, host, disabledLocally, strings, onDismiss = { managing = null }, panel = memberPanel,
                     onSayTo = { withSeat {
                         selectedRoomId = target.room
                         selectedCellId = null
@@ -299,7 +455,7 @@ internal fun HiveConnected(
         }
     }
 
-    val held = roomId?.let { trays[it] }.orEmpty()
+    val held = roomId?.takeIf { owner != null && editor.owner === owner }?.let { trays[it] }.orEmpty()
     val files = if (roomOwner != null && roomId != null && room != null) {
         val uploads = roomId
         val limits = host.attachments.bounded()
@@ -319,6 +475,14 @@ internal fun HiveConnected(
         })
     } else null
     val memberActions = if (owner != null && roomId == null) HiveMapActions(
+        local = isLocalHost,
+        newPeerChat = if (switchHost != null) ({ member ->
+            if (member.session == null && selectedRoomId == null) visitPeer(member.node, member.agent, null)
+        }) else null,
+        changeMode = { member, mode, risk ->
+            check(selectedRoomId == null && selectedCellId == member.id)
+            client.setMapMode(owner, member, mode, risk, latestLocal)
+        },
         canSend = { member -> member.canSpeak(host, disabledLocally) },
         send = { member, text ->
             check(selectedRoomId == null && selectedCellId == member.id)
@@ -344,7 +508,6 @@ internal fun HiveConnected(
                     activeTab = activeTab,
                     selectedCellId = selectedCellId,
                     selectedDeviceIndex = selectedDeviceIndex,
-                    showCanvas = false,
                     loading = waiting && !timedOut,
                     error = actionError ?: when {
                         supported == false -> strings.remoteWorkspaceErrUnsupported
@@ -371,21 +534,43 @@ internal fun HiveConnected(
                     onCreateRoom = if (owner != null && host.candidates(disabledLocally).isNotEmpty()) {
                         { work = HiveWorkTarget(host.id) }
                     } else null,
+                    onTaskAction = if (roomOwner != null) ({ action ->
+                        check(selectedRoomId == action.target.room)
+                        client.applyTaskAction(roomOwner, latestDisabled, action)
+                    }) else null,
                     onAddTask = if (roomOwner != null) ({ id -> work = HiveWorkTarget(host.id, id) }) else null,
                     onAssign = if (roomOwner != null) ({ id, task ->
                         work = HiveWorkTarget(host.id, id, task, revision = host.rooms[id]?.view()?.tasks?.get(task)?.rev)
                     }) else null,
                     onSelectRoom = { id ->
-                        selectedRoomId = id
-                        selectedCellId = null
-                        activeTab = HiveRoomTab.Timeline
-                        actionError = null
+                        val direct = if (host.rooms[id]?.size ?: 0 > 0) null else host.neighbours.firstOrNull {
+                            (it.rooms[id]?.size ?: 0) > 0 && network?.direct(it.id) != null
+                        }
+                        openAt(direct?.id ?: host.id, id)
                     },
                     onOpenMemberChat = if (owner != null && onOpenMemberChat != null) ::openMember else null,
+                    onPeerChat = if (switchHost != null) ({ node, session ->
+                        if (network?.direct(node)?.client === network?.primary) {
+                            val root = network?.primary
+                            val live = root?.source?.value
+                            if (live != null && live.id == node &&
+                                HiveTransfer("", node, session.agent, session.key, session.room, session.seat, roomId)
+                                    .resolve(live) != null) {
+                                privateLog?.enter(live, session)
+                                onOpenMemberChat?.invoke(session)
+                            } else actionError = strings.sessionModelUnavailable
+                        } else visitPeer(node, session.agent, session)
+                    }) else null,
                     onSelectTab = { activeTab = it },
                     onSelectCell = { selectedCellId = it },
                     onSelectDevice = { selectedDeviceIndex = it },
+                    onManageSeat = if (roomOwner != null) ({ id, seat, panel ->
+                        memberPanel = panel
+                        managing = host.seatTarget(id, seat)
+                        if (managing == null) actionError = strings.sessionModelUnavailable
+                    }) else null,
                     onManageMember = if (roomOwner != null) ({ id, seat ->
+                        memberPanel = HiveSeatPanel.Member
                         managing = host.seatTarget(id, seat)
                         if (managing == null) actionError = strings.sessionModelUnavailable
                     }) else null,
@@ -440,14 +625,11 @@ internal fun HiveConnected(
                                 val view = checkNotNull(latest.rooms[id]).view()
                                 if (recipient != null) check(latest.canAddress(view.seats.getValue(recipient), latestDisabled))
                                 check(recipients[id] == recipient && trays[id].orEmpty() == held && selectedRoomId == id)
-                                if (held.isEmpty()) client.say(id, text, recipient)
-                                else client.sendAttachments(origin, id, text.ifBlank { strings.hiveFilesOnly }, recipient, held)
+                                if (held.isEmpty()) client.say(id, text.trim(), recipient)
+                                else client.sendAttachments(origin, id, text.trim().ifBlank { strings.hiveFilesOnly }, recipient, held)
                                 client.current(origin)
                                 if (trays[id] == held) trays.remove(id)
-                                if (drafts[id] == text && recipients[id] == recipient) {
-                                    drafts.remove(id)
-                                    recipients.remove(id)
-                                }
+                                if (drafts[id].orEmpty() == text && recipients[id] == recipient) drafts.remove(id)
                             }
                         }
                         Unit

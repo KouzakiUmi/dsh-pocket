@@ -152,11 +152,18 @@ class HiveWatchClient internal constructor(
     private val selfBoot: String = UUID.randomUUID().toString().take(8),
     private val reconnectDelayMs: Long = 2_000L,
     private val across: Boolean = true,
+    private val mesh: HiveMesh? = null,
 ) {
     constructor(carrier: DshCarrier, across: Boolean = true) : this(
         transport = AgentSocketHiveTransport(carrier),
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
         across = across,
+    )
+
+    internal constructor(carrier: DshCarrier, group: HiveMesh) : this(
+        transport = AgentSocketHiveTransport(carrier),
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        selfNodeId = group.id, mesh = group,
     )
 
     private val lock = Any()
@@ -166,6 +173,8 @@ class HiveWatchClient internal constructor(
     internal val connection = _connection.asStateFlow()
 
     private val _view = MutableStateFlow(HiveHostView.empty)
+    private val _source = MutableStateFlow(HiveHostView.empty)
+    internal val source = _source.asStateFlow()
     val view: StateFlow<HiveHostView> = _view.asStateFlow()
 
     private val _supported = MutableStateFlow<Boolean?>(null)
@@ -180,7 +189,19 @@ class HiveWatchClient internal constructor(
     @Volatile
     private var closed = false
     private var generation = 0
+    private var announcement = 0L
     private var activeLink: AgentFeedLink? = null
+    private val direct = linkedMapOf<HiveWatchClient, HiveHostView>()
+
+    internal fun peer(source: HiveWatchClient, snapshot: HiveHostView?) = synchronized(lock) {
+        if (closed) return@synchronized
+        if (snapshot == null || snapshot.id.isBlank()) direct.remove(source) else direct[source] = snapshot
+        publishView()
+    }
+
+    internal fun directSource(host: String): HiveWatchClient? = synchronized(lock) {
+        if (host == _view.value.id) this else direct.entries.singleOrNull { it.value.id == host }?.key
+    }
     private var hostId: String? = null
     private var here: JsonObject = JsonObject(emptyMap())
     private var talk: List<HiveHostTalk> = emptyList()
@@ -189,6 +210,7 @@ class HiveWatchClient internal constructor(
     private val feedsByChannel = HashMap<Int, FeedSubscription>()
     private val neighbours = LinkedHashMap<String, NeighbourState>()
     private val nodeCards = HashMap<String, NodeCard>()
+    private val incomingCards = HashMap<String, NodeCard>()
     private var pushJob: Job? = null
     private var reconnectJob: Job? = null
     private var startJob: Job? = null
@@ -206,7 +228,7 @@ class HiveWatchClient internal constructor(
                     }
                 }
             }
-            if (startJob?.isActive == true) return
+            if (activeLink != null || startJob?.isActive == true) return
             startJob = scope.launch {
                 connectInternal()
             }
@@ -377,6 +399,21 @@ class HiveWatchClient internal constructor(
     internal fun member(owner: HiveConnection, target: HiveSeatTarget, isLocalHost: Boolean = false) =
         HiveSeatClient(transport, target, isLocalHost) { current(owner) }
 
+    internal val agentChannel: AgentChannel get() = transport
+
+    internal fun sessionOperations() = AgentOperations(transport)
+
+    /** Direct, non-room sessions only. A room owns its seats' modes via room-seat-mode. */
+    internal suspend fun setSessionMode(owner: HiveConnection, session: HiveHostSession, mode: String) {
+        require(mode.isNotBlank() && session.room == null && session.seat == null &&
+            session.key.startsWith(session.agent + "/") && session.key.substringAfter('/').isNotBlank())
+        val live = current(owner).sessions.single { it.key == session.key }
+        check(live.agent == session.agent && live.room == null && live.seat == null &&
+            live.mode == session.mode && live.syntheticBypass == session.syntheticBypass)
+        check(AgentOperations(transport).setMode(live.key, mode).mode == mode)
+        current(owner)
+    }
+
     /** A session-only cancel is refused for working Agents. Resolve and pin the actual live turn. */
     suspend fun stopMember(sessionKey: String) {
         val owner = connection.value ?: throw DshClosedException()
@@ -479,6 +516,7 @@ class HiveWatchClient internal constructor(
             _connection.value = null
             generation += 1
             oldLink = activeLink
+            if (oldLink != null) mesh?.leave(oldLink)
             activeLink = null
             feedsByName.clear()
             feedsByChannel.clear()
@@ -522,6 +560,7 @@ class HiveWatchClient internal constructor(
             if (closed) return@withLock
             if (activeLink != null) return@withLock
             gen = ++generation
+            incomingCards.clear()
         }
         _error.value = null
         try {
@@ -545,6 +584,18 @@ class HiveWatchClient internal constructor(
                         hostId = link.host
                         clearHost()
                     }
+                    mesh?.join(link, scope, channelSeq::incrementAndGet) {
+                        synchronized(lock) { if (activeLink === link) onLinkDown() }
+                    }
+                    // AgentSocketChannel can deliver initial cards before link() returns.
+                    for ((id, card) in incomingCards) {
+                        mesh?.receive(link, buildJsonArray {
+                            add("node"); add(id); add(card.seq); addJsonArray { card.links.forEach { add(it) } }; add(card.boot)
+                        })
+                        if (card.seq > (nodeCards[id]?.seq ?: -1L)) nodeCards[id] = card
+                    }
+                    incomingCards.clear()
+                    syncNeighbours(link)
                     shouldAnnounce = true
                 }
             }
@@ -557,12 +608,12 @@ class HiveWatchClient internal constructor(
                 _supported.value = null
                 publishView()
             }
-            // Announce ephemeral client node card once per link.
-            link.send(
+            // Shared devices announce one phone card containing all direct links.
+            if (mesh == null) link.send(
                 buildJsonArray {
                     add("node")
                     add(selfNodeId)
-                    add(1)
+                    add(++announcement)
                     addJsonArray { add(link.host) }
                     add(selfBoot)
                 },
@@ -688,12 +739,16 @@ class HiveWatchClient internal constructor(
         feed: String,
         onEntries: (AgentFeedLink, List<HiveFeedEntry>, HiveFeedChange) -> Unit,
         onGone: () -> Unit,
+        peer: NeighbourState? = null,
+        resuming: FeedSubscription? = null,
     ) {
         val sub: FeedSubscription
         val oldCh: Int?
         synchronized(lock) {
             if (closed || activeLink !== link) return
+            if (peer != null && neighbours[peer.nodeId] !== peer) return
             val existing = feedsByName[feed]
+            if (resuming != null && existing !== resuming) return
             if (existing != null) {
                 oldCh = existing.channelId.takeIf { feedsByChannel.remove(it) === existing }
                 existing.channelId = channelSeq.incrementAndGet()
@@ -735,24 +790,22 @@ class HiveWatchClient internal constructor(
     }
 
     private suspend fun reopenFeed(link: AgentFeedLink, sub: FeedSubscription) {
-        openOrReopenFeed(link, sub.feed, sub.onEntries, sub.onGone)
+        openOrReopenFeed(link, sub.feed, sub.onEntries, sub.onGone, resuming = sub)
     }
 
     private fun onFrame(gen: Int, raw: JsonElement) {
         val frame = raw as? JsonArray ?: return
         if (frame.isEmpty()) return
+        synchronized(lock) {
+            if (closed || gen != generation) return
+            val link = activeLink
+            if (link != null && mesh?.receive(link, frame) == true) return
+        }
+        // "close" retires a channel served to the peer. It must never retire an
+        // unrelated reader that happened to use the same numeric channel.
         when (frame[0].strOrNull()) {
             "node" -> handleNodeCard(gen, frame)
             "data" -> handleDataFrame(gen, frame)
-            "close" -> {
-                val ch = frame.getOrNull(1)?.intOrNull() ?: return
-                synchronized(lock) {
-                    if (closed || gen != generation) return
-                    feedsByChannel.remove(ch)?.let { sub ->
-                        if (feedsByName[sub.feed] === sub) feedsByName.remove(sub.feed)
-                    }
-                }
-            }
         }
     }
 
@@ -762,32 +815,64 @@ class HiveWatchClient internal constructor(
         val seq = frame.getOrNull(2)?.longOrNull() ?: return
         val links = (frame.getOrNull(3) as? JsonArray)?.mapNotNull { it.strOrNull() }.orEmpty()
         val boot = frame.getOrNull(4)?.strOrNull() ?: ""
-        val discovered: String?
-        val link: AgentFeedLink?
+        if (id == selfNodeId || id.isBlank() || '/' in id) return
         synchronized(lock) {
             if (closed || gen != generation) return
-            val existing = nodeCards[id]
-            if (existing != null && seq <= existing.seq && boot == existing.boot) return
-            nodeCards[id] = NodeCard(seq, links, boot)
-            val currentHost = hostId
-            if (id != selfNodeId && id != currentHost && currentHost != null && currentHost in links && id !in neighbours) {
-                neighbours[id] = NeighbourState(id)
-                discovered = id
-                link = activeLink
-            } else {
-                discovered = null
-                link = null
+            if (activeLink == null) {
+                if (seq > (incomingCards[id]?.seq ?: -1L)) incomingCards[id] = NodeCard(seq, links, boot)
+                return
             }
-        }
-        if (discovered != null && link != null) {
-            scope.launch { followNeighbour(link, discovered) }
+            val existing = nodeCards[id]
+            if (existing != null && seq <= existing.seq) return
+            nodeCards[id] = NodeCard(seq, links, boot)
+            val link = activeLink ?: return
+            if (existing != null && boot != existing.boot) dropNeighbour(link, id)
+            syncNeighbours(link)
         }
     }
 
-    private suspend fun followNeighbour(link: AgentFeedLink, neighbourId: String) {
+    // Like HiveNode.nextHop, only traverse reciprocal edges. Some older Hosts omit their
+    // own card, so a direct peer's backlink remains sufficient until that first card.
+    private fun syncNeighbours(link: AgentFeedLink) {
+        if (!across) return
+        val reachable = linkedSetOf(link.host)
+        val queue = ArrayDeque(reachable)
+        while (queue.isNotEmpty()) {
+            val from = queue.removeFirst()
+            val edges = nodeCards[from]?.links ?: if (from == link.host) nodeCards.keys else emptyList()
+            for (to in edges) {
+                if (to == selfNodeId || to in reachable || nodeCards[to]?.links?.contains(from) != true) continue
+                reachable.add(to)
+                queue.addLast(to)
+            }
+        }
+        neighbours.keys.filterNot(reachable::contains).forEach { dropNeighbour(link, it) }
+        for (id in reachable) {
+            if (id == link.host || id in neighbours) continue
+            val peer = NeighbourState(id)
+            neighbours[id] = peer
+            scope.launch { followNeighbour(link, peer) }
+        }
+    }
+
+    private fun dropNeighbour(link: AgentFeedLink, id: String) {
+        if (neighbours.remove(id) == null) return
+        val closing = feedsByName.keys.filter { it.startsWith("$id/") }.mapNotNull {
+            val sub = feedsByName.remove(it) ?: return@mapNotNull null
+            feedsByChannel.remove(sub.channelId)?.channelId
+        }
+        publishView()
+        scope.launch {
+            for (channel in closing) runCatching { link.send(buildJsonArray { add("close"); add(channel) }) }
+        }
+    }
+
+    private suspend fun followNeighbour(link: AgentFeedLink, peer: NeighbourState) {
+        val neighbourId = peer.nodeId
         openOrReopenFeed(
             link = link,
             feed = "$neighbourId/hive",
+            peer = peer,
             onEntries = { liveLink, entries, _ ->
                 val newRooms = ArrayList<String>()
                 var shouldFollowTalk = false
@@ -796,8 +881,12 @@ class HiveWatchClient internal constructor(
                     for (entry in entries) {
                         val body = entry.body as? JsonObject ?: continue
                         (body["here"] as? JsonObject)?.let { hereObj ->
-                            state.here = hereObj
                             val remoteId = hereObj.str("id").orEmpty()
+                            if (remoteId.isNotEmpty()) {
+                                neighbours.values.filter { it !== state && it.here.str("id") == remoteId }
+                                    .forEach { dropNeighbour(liveLink, it.nodeId) }
+                            }
+                            state.here = hereObj
                             if (remoteId.isNotEmpty() && !feedsByName.containsKey("$neighbourId/talk")) {
                                 shouldFollowTalk = true
                             }
@@ -812,6 +901,7 @@ class HiveWatchClient internal constructor(
                             openOrReopenFeed(
                                 link = liveLink,
                                 feed = "$neighbourId/talk",
+                                peer = peer,
                                 onEntries = { _, talkEntries, change ->
                                     synchronized(lock) {
                                         val state = neighbours[neighbourId] ?: return@synchronized
@@ -837,14 +927,18 @@ class HiveWatchClient internal constructor(
                                 openOrReopenFeed(
                                     link = liveLink,
                                     feed = feedName,
+                                    peer = peer,
                                     onEntries = { _, roomEntries, _ ->
                                         synchronized(lock) {
                                             val state = neighbours[neighbourId] ?: return@synchronized
-                                            state.rooms.appendRoomEntries(roomId, roomEntries, here.str("id"))
+                                            state.rooms.appendRoomEntries(roomId, roomEntries, state.here.str("id"))
                                         }
                                         publishView()
                                     },
-                                    onGone = {},
+                                    onGone = {
+                                        peer.rooms.remove(roomId)
+                                        publishView()
+                                    },
                                 )
                             }
                         }
@@ -934,6 +1028,7 @@ class HiveWatchClient internal constructor(
             if (closed) return
             gen = ++generation
             oldLink = activeLink
+            if (oldLink != null) mesh?.leave(oldLink)
             activeLink = null
             feedsByChannel.clear()
             _connection.value = null
@@ -968,7 +1063,12 @@ class HiveWatchClient internal constructor(
                 if (pid.isEmpty() || !seenHosts.add(pid)) continue
                 peerViews.add(HiveHostView.fromJson(peer.here, peer.rooms, peer.talk))
             }
-            _view.value = HiveHostView.fromJson(here, rooms, talk, peerViews)
+            val self = HiveHostView.fromJson(here, rooms, talk, peerViews)
+            _source.value = self
+            val all = direct.values.map { it.copy(neighbours = emptyList()) } + peerViews +
+                direct.values.flatMap { it.neighbours }
+            _view.value = if (direct.isEmpty()) self else self.copy(
+                neighbours = all.filterNot { it.id == ownId }.distinctBy { it.id })
             updateConnection()
         }
     }

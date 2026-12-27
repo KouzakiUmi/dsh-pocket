@@ -250,6 +250,44 @@ class HiveRoomModelTest {
     }
 
     @Test
+    fun dismissedVisitOnlyFinishesTheAcceptedTurnAndTransferRechecksIdentity() {
+        val room = HiveRoomLog().apply {
+            know(record("""{"id":"o","at":[1],"time":10,"open":{"title":"Work"}}"""))
+            know(record("""{"id":"s","at":[2],"time":11,"seat":{"id":"seat","node":"h","agent":"codex"}}"""))
+        }
+        val host = HiveHostView.fromJson(Json.parseToJsonElement("""
+            {"id":"h","sessions":[{"key":"codex/live","room":"r","seat":"seat"}]}
+        """).jsonObject, rooms = mapOf("r" to room))
+        val member = host.sessions.single()
+        val transfer = HiveTransfer("computer.test", "h", "codex", member.key, "r", "seat", "r")
+        assertEquals(member, transfer.resolve(host))
+        assertNull(transfer.resolve(host.copy(id = "different")))
+        assertNull(transfer.resolve(host.copy(sessions = listOf(member.copy(seat = "new")))))
+        assertNull(transfer.resolve(host.copy(sessions = listOf(member, member))))
+        assertNull(transfer.resolve(host.copy(rooms = emptyMap())))
+        val user = UserChatItem(20, 20L, "prompt", emptyList(), emptyList(), "before")
+        val later = UserChatItem(21, 21L, "another", emptyList(), emptyList(), "after")
+        val reply = AssistantChatItem("a", "done", "", time = 25L)
+        val log = HivePrivateLog()
+        log.enter(host, member)
+        log.sent(member.key, "before", "prompt")
+        val tail = checkNotNull(log.dismiss(member.key))
+        log.sent(member.key, "after", "another")
+        assertTrue(tail.take(listOf(user), true, false))
+        assertFalse(tail.take(listOf(user, reply), false, false))
+        assertFalse(tail.take(listOf(user, later, reply), false, false))
+        assertEquals(listOf("prompt", "done"), log.lines(host, "r", room.view()).map { it.text })
+        log.enter(host, member)
+        log.sent(member.key, "after", "another")
+        tail.close()
+        assertTrue(log.waitingFor(member.key))
+        val pending = checkNotNull(log.dismiss(member.key))
+        log.clear()
+        assertFalse(pending.take(listOf(later, reply), false, false))
+        assertTrue(log.lines(host, "r", room.view()).isEmpty())
+    }
+
+    @Test
     fun timelineKeepsQuotesAndDirectTalkLocalToCurrentRoomAndSkipsCompletedClaims() {
         val log = HiveRoomLog()
         fun insert(body: String) { log.know(record(body)) }

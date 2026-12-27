@@ -37,11 +37,46 @@ class HiveBridgeTest {
         }
     }
 
-    private class Bridge : DshCarrier {
+    @Test(timeout = 40_000) fun twoAgentHostsExchangeRoomTrafficThroughOnePocketNode() = runBlocking {
+        val phone = Bridge()
+        val desktop = Bridge("desk")
+        val mesh = HiveMesh()
+        val first = HiveWatchClient(phone, mesh)
+        val second = HiveWatchClient(desktop, mesh)
+        try {
+            withTimeout(24_000) {
+                first.start()
+                second.start()
+                first.connection.first { it != null }
+                second.connection.first { it != null }
+                val peer = second.view.first { it.agents.any { agent -> agent.id == "helper" } }
+                assertNotEquals(first.view.value.id, peer.id)
+                first.peer(second, peer)
+                assertSame(second, first.directSource(peer.id))
+                val room = first.openRoom("Please review on the desktop", listOf("helper@" + peer.id, "helper"),
+                    title = "Shared")
+                val copy = second.view.first { view ->
+                    view.rooms[room]?.all?.any { it.say == "Answered by desktop" } == true
+                }
+                val original = first.view.first { view ->
+                    view.rooms[room]?.all?.any { it.say == "Answered by desktop" } == true
+                }
+                assertEquals("Shared", copy.rooms.getValue(room).view().title)
+                assertEquals(1, original.rooms.getValue(room).all.count { it.say == "Answered by desktop" })
+            }
+        } finally {
+            first.close()
+            second.close()
+            phone.close()
+            desktop.close()
+        }
+    }
+
+    private class Bridge(name: String = "host") : DshCarrier {
         override val kind = "fixture"
         private val root = generateSequence(File(System.getProperty("user.dir"))) { it.parentFile }
             .first { it.resolve("runtime/tests/fixtures/native-hive.mjs").isFile }
-        private val process = ProcessBuilder("node", "runtime/tests/fixtures/native-hive.mjs").directory(root)
+        private val process = ProcessBuilder("node", "runtime/tests/fixtures/native-hive.mjs", name).directory(root)
             .redirectError(ProcessBuilder.Redirect.INHERIT).start()
         private val output = process.outputStream.bufferedWriter(Charsets.UTF_8)
         private val pending = ConcurrentHashMap<String, CompletableDeferred<JsonElement>>()

@@ -5,7 +5,9 @@ import { stage } from './room-stage.mjs';
 import { createAgentRemote } from '../../bridge/dsh-go-bridge/lib/agents/remote.js';
 
 const cleanup = [];
-const host = await stage({ after: fn => cleanup.push(fn) }, ['helper'], async () => 'Finished review');
+const name = process.argv[2] === 'desk' ? 'desk' : 'host';
+const host = await stage({ after: fn => cleanup.push(fn) }, ['helper'],
+  async () => name === 'desk' ? 'Answered by desktop' : 'Finished review', undefined, name);
 const peer = { signal: new AbortController().signal, principal: { kind: 'owner' } };
 const remote = createAgentRemote({ invocation: { peer } }, { getHub: () => host });
 const watchers = new Map();

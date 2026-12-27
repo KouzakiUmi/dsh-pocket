@@ -6,6 +6,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshClosedException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import kotlin.time.Duration
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -150,6 +151,67 @@ class HiveWatchClientTest {
             yield()
             assertTrue(transport.openChannelFor("host-a/t/live") > resumed)
             assertFalse(transport.sentFrames.any { it.toString().contains("/t/stale") })
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun relayOnlyRoutesRoomFeedsAndKeepsTheTwoChannelDirectionsSeparate() = runBlocking {
+        val mesh = HiveMesh()
+        val a = mutableListOf<JsonElement>()
+        val b = mutableListOf<JsonElement>()
+        val phone = AgentFeedLink("phone", { a.add(it) }, {})
+        val desktop = AgentFeedLink("desk", { b.add(it) }, {})
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        fun receive(link: AgentFeedLink, json: String) = mesh.receive(link, Json.parseToJsonElement(json).jsonArray)
+        try {
+            mesh.join(phone, scope, { 70 }, { error("phone failed") })
+            mesh.join(desktop, scope, { 80 }, { error("desktop failed") })
+            assertTrue(receive(phone, """["open",1,"desk/session/private",{}]"""))
+            assertEquals("""["data",1,null]""", a.last().toString())
+            assertFalse(b.any { it.toString().contains("private") })
+            assertTrue(receive(phone, """["open",1,"desk/t/r",{"epoch":"e","after":7}]"""))
+            assertEquals("""["open",80,"desk/t/r",{"epoch":"e","after":7}]""", b.last().toString())
+            assertFalse(receive(phone, """["data",1,[]]"""))
+            assertTrue(receive(desktop, """["data",80,[[8,"turn"]]]"""))
+            assertEquals("""["data",1,[[8,"turn"]]]""", a.last().toString())
+            assertTrue(receive(phone, """["ack",1,"e",8]"""))
+            assertEquals("""["ack",80,"e",8]""", b.last().toString())
+            mesh.leave(desktop)
+            assertTrue(a.any { it.toString() == """["data",1,null]""" })
+            assertTrue(receive(desktop, """["data",80,[[9,"late"]]]"""))
+            assertFalse(a.any { it.toString().contains("late") })
+        } finally {
+            mesh.leave(phone)
+            scope.coroutineContext.job.cancel()
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun followsReciprocalPathsAndDropsEveryStaleFeedBeforeRejoining() = runBlocking {
+        val transport = FakeTransport()
+        val client = HiveWatchClient(transport, CoroutineScope(SupervisorJob() + Dispatchers.Unconfined))
+        try {
+            client.start()
+            client.start()
+            assertEquals(1, transport.linkCount)
+            transport.emitFrame("""["node","host-a",1,["desktop"],"a"]""")
+            transport.emitFrame("""["node","third",1,["desktop"],"c"]""")
+            assertFalse(transport.sentFrames.any { it.toString().contains("third/hive") })
+            transport.emitFrame("""["node","desktop",1,["host-a","third"],"b"]""")
+            val channel = transport.openChannelFor("third/hive")
+            transport.emitFrame("""["data",$channel,[[1,{"here":{"id":"other"},"room":"r"}]]]""")
+            val room = transport.openChannelFor("third/t/r")
+            assertEquals("other", client.view.value.neighbours.single().id)
+            transport.emitFrame("""["node","host-a",2,[],"a"]""")
+            assertTrue(client.view.value.neighbours.isEmpty())
+            assertTrue(transport.sentFrames.any { it.toString() == """["close",$room]""" })
+            transport.emitFrame("""["node","host-a",1,["desktop"],"old"]""")
+            transport.emitFrame("""["data",$channel,[[2,{"here":{"id":"stale"}}]]]""")
+            assertTrue(client.view.value.neighbours.isEmpty())
+            transport.emitFrame("""["node","host-a",3,["desktop"],"a"]""")
+            assertTrue(transport.openChannelFor("third/hive") > channel)
         } finally {
             client.close()
         }

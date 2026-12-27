@@ -149,6 +149,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         val initialPermissions = mutableStateMapOf<String, Set<String>>()
         val childDrafts = io.github.kouzakiumi.dsh_pocket.agent.ChildDrafts(
             read = { view.drafts.take(it)?.text }, write = { id, text -> view.drafts.save(id, text, null) })
+        var hiveTransfer by mutableStateOf<io.github.kouzakiumi.dsh_pocket.hive.HiveTransfer?>(null)
         val hivePrivate = io.github.kouzakiumi.dsh_pocket.hive.HivePrivateLog()
         val agentDrafts = io.github.kouzakiumi.dsh_pocket.agent.AgentDrafts(
             read = { view.drafts.take(it)?.text }, write = { id, text -> view.drafts.save(id, text, null) })
@@ -456,6 +457,31 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         return beginLogin(null, previous) { ready }
     }
 
+    val hiveTransfer get() = host?.hiveTransfer
+
+    fun clearHiveTransfer(source: DshCarrier) {
+        if (owns(source)) host?.hiveTransfer = null
+    }
+
+    fun visitHiveHost(source: DshCarrier, target: io.github.kouzakiumi.dsh_pocket.hive.HiveTransfer): Boolean {
+        val previous = host?.takeIf { owns(source) } ?: return false
+        val profile = target.profile
+        val local = if (profile == "local.local") engine ?: return false else null
+        if (local == null && !profile.startsWith("computer.")) return false
+        if (previous.view.hostId?.replaceFirst(':', '.') == profile) return false
+        return beginLogin(local, previous, hiveTransfer = target) {
+            if (local != null) {
+                val run = withContext(Dispatchers.IO) { checkNotNull(local.currentRun()) }
+                check(run.current() && !run.safeMode)
+                ChatConnection.local(run.port, run.signIn(), run)
+            } else {
+                openHiveComputer(getApplication(), profile.removePrefix("computer."), target.agent == "dsh") {
+                    owns(source)
+                }
+            }
+        }
+    }
+
     fun cancelSwitch(source: DshCarrier) {
         if (carrier === source && connecting) login?.cancel()
     }
@@ -463,6 +489,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     private fun beginLogin(
         owner: ManagedEngineHost?, previous: Host? = null, configure: Boolean = false, account: Boolean = false,
         automatic: Boolean = false,
+        hiveTransfer: io.github.kouzakiumi.dsh_pocket.hive.HiveTransfer? = null,
         acquire: suspend () -> ChatConnection,
     ): Boolean {
         if (host !== previous || (previous == null && !visible) || connecting || !viewModelScope.isActive) return false
@@ -477,8 +504,12 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                     ensureActive()
                     check(host === previous && previous?.current() != false && connection.current())
                     val result = Host(connection, view)
+                    if (hiveTransfer != null) {
+                        check(view.hostId?.replaceFirst(':', '.') == hiveTransfer.profile)
+                        result.hiveTransfer = hiveTransfer
+                    }
                     if (owner != null) {
-                        stopObserving = owner.observe {
+                        if (previous == null) stopObserving = owner.observe {
                             if (host === result && !result.current()) closeHost(signOut = false)
                         }
                         connection.restoreProviderKeys(saved = {
@@ -504,6 +535,9 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 // Publishing the host replaces the login route. The chat list starts both
                 // readers in foreground(true) once the login lifecycle has been disposed.
                 host = connectedHost
+                if (previous != null && owner != null) stopObserving = owner.observe {
+                    if (host === connectedHost && !connectedHost.current()) closeHost(signOut = false)
+                }
                 connectedHost.voiceModel?.refresh()
                 watchExecHosts(connectedHost)
                 if (engine != null && (owner != null || connection.remote != null)) {
@@ -594,7 +628,41 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
 
     fun disconnect() = closeHost(signOut = true)
 
+    private var hiveReply: Job? = null
+
+    // Use only the existing session reader. No second subscription and no room RPC.
+    fun finishHiveChat(source: DshCarrier, member: String) {
+        val own = host?.takeIf { owns(source) } ?: return
+        val tail = own.hivePrivate.dismiss("dsh/$member") ?: return
+        val chat = selection?.takeIf { it.id == member } ?: return tail.close()
+        hiveReply?.cancel()
+        hiveReply = viewModelScope.launch {
+            try {
+                if (!visible && tail.active) chat.session.foreground(true)
+                withTimeoutOrNull(30 * 60_000L) {
+                    chat.session.state.first { frame ->
+                        if (!tail.active || host !== own || selection !== chat || !own.current() ||
+                            frame.session != member) return@first true
+                        when (frame.phase) {
+                            NativeChatFrame.Phase.READY -> !tail.take(frame.items, frame.running, frame.inbox.isNotEmpty())
+                            NativeChatFrame.Phase.RECONNECTING, NativeChatFrame.Phase.LOADING -> false
+                            else -> true
+                        }
+                    }
+                }
+            } finally {
+                tail.close()
+                if (host === own && selection === chat && !visible && !own.hivePrivate.waitingFor(tail.key)) {
+                    chat.foreground(false)
+                }
+            }
+        }
+    }
+
     private fun closeHost(signOut: Boolean, switching: Boolean = false) {
+        hiveReply?.cancel()
+        hiveReply = null
+        host?.hivePrivate?.clear()
         watchExecHosts(null)
         monitor?.cancel()
         monitor = null

@@ -32,6 +32,9 @@ import io.github.kouzakiumi.dsh_pocket.computer.ComputerSettings
 import io.github.kouzakiumi.dsh_pocket.computer.ComputerBookmark
 import io.github.kouzakiumi.dsh_pocket.computer.computerBookmarks
 import io.github.kouzakiumi.dsh_pocket.computer.agentCarrier
+import io.github.kouzakiumi.dsh_pocket.hive.HiveEntryMarks
+import io.github.kouzakiumi.dsh_pocket.hive.LocalHiveNetwork
+import io.github.kouzakiumi.dsh_pocket.hive.entryStatus
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
@@ -427,6 +430,7 @@ private fun HostChooser(
 ) {
     val profile = model.remoteProfile
     val available = !model.connecting
+    val overview = LocalHiveNetwork.current?.watch()?.view?.collectAsState()?.value
     val noHosts = computers.isNullOrEmpty() && hosts.isNullOrEmpty() && account.hosts.isEmpty()
     val agent = model.agentCarrier
     val carrier = model.carrier
@@ -437,8 +441,10 @@ private fun HostChooser(
         Column(Modifier.fillMaxWidth().heightIn(max = maxHeight).verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             DshSettingsSection {
-                DshSettingsRow(s.hiveTitle, Modifier.testTag("switcher-hive"), subtitle = s.hiveSubtitle,
-                    leading = { ChatGlyph(0xe09c) }, enabled = available, onClick = switcher.hive)
+                DshSettingsRow(s.hiveTitle, Modifier.testTag("switcher-hive"), subtitle = overview?.entryStatus(s) ?: s.hiveSubtitle,
+                    leading = { ChatGlyph(0xe09c) },
+                    trailing = overview?.takeIf { it.agents.isNotEmpty() }?.let { view -> { HiveEntryMarks(view) } },
+                    enabled = available, onClick = switcher.hive)
                 if (model.engine != null || profile == null) {
                     DshSettingsRow(s.commonThisPhone, Modifier.testTag("switcher-local"),
                         subtitle = s.remoteThisPhoneDsh, leading = { ChatGlyph(0xe079) },

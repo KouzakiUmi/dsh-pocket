@@ -10,6 +10,8 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
 import org.json.JSONObject
 
 internal data class ToolHeading(val label: String, val icon: Int, val tone: ToolTone)
+fun chatToolLabel(name: String, s: L10n, arguments: String) = toolHeading(name, s, arguments).label
+
 internal fun toolHeading(name: String, s: L10n, arguments: String): ToolHeading = when (name) {
     "bash" -> ToolHeading(s.botsGlyphRun, 0xe04d, ToolTone.terminal)
     "pwsh" -> ToolHeading(s.botsGlyphRun, 0xe04d, ToolTone.terminal)

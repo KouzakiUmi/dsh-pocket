@@ -19,6 +19,33 @@ class HivePrivateLog {
     private val pending = linkedMapOf<String, String>()
     private var target: Destination? = null
     private var waiting: String? = null
+    private var accepting = false
+    private var visitId = 0L
+
+    fun waitingFor(key: String): Boolean =
+        target?.key == key && (pending.isNotEmpty() || waiting != null)
+
+    /** Stop accepting sends. Only the already observed member may finish this exchange. */
+    fun dismiss(key: String): Tail? {
+        if (target?.key != key || !accepting) return null
+        accepting = false
+        if (!waitingFor(key)) {
+            leave()
+            return null
+        }
+        return Tail(visitId, key)
+    }
+
+    inner class Tail internal constructor(private val visit: Long, val key: String) {
+        val active get() = visitId == visit && waitingFor(key)
+        fun take(items: List<ChatItem>, running: Boolean, queued: Boolean): Boolean {
+            if (active) update(key, items, running, queued)
+            return active
+        }
+        fun close() {
+            if (visitId == visit) leave()
+        }
+    }
 
     internal fun enter(host: HiveHostView, member: HiveHostSession) {
         leave()
@@ -27,11 +54,12 @@ class HivePrivateLog {
         val binding = host.seatTarget(room, seat) ?: return
         if (binding.agent != member.agent || binding.key != member.key || binding.node != host.id) return
         target = Destination(host.id, room, seat, member.key)
+        accepting = true
     }
 
     /** Called by the local submit path. A receipt alone does not authorize displaying the text. */
     fun sent(key: String, requestId: String, text: String) {
-        if (key != target?.key || requestId.isBlank() || text.isBlank()) return
+        if (!accepting || key != target?.key || requestId.isBlank() || text.isBlank()) return
         pending.putIfAbsent(requestId, text)
         if (pending.size > 200) pending.remove(pending.keys.first())
     }
@@ -85,6 +113,8 @@ class HivePrivateLog {
     }
 
     fun leave() {
+        visitId++
+        accepting = false
         target = null
         pending.clear()
         waiting = null
