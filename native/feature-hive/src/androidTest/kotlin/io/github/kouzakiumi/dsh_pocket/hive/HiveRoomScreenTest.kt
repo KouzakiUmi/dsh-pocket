@@ -8,6 +8,9 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
@@ -200,6 +203,54 @@ class HiveRoomScreenTest {
             assertEquals(listOf("check again"), answers)
             assertEquals(listOf("room-1" to "Next"), sent)
         }
+    }
+
+    @Test
+    fun seventyOneTasksAndSevenWorkersStayReachableWhenTheLastWorkerLeaves() {
+        val seed = buildHost()
+        val log = seed.rooms.getValue("room-1")
+        for (i in 2..7) log.know(HiveRoomRecord.fromJson(Json.parseToJsonElement("""
+            {"id":"seat$i","at":[${10 + i}],"time":150,"seat":{"id":"s$i","agent":"dsh","node":"host-a","name":"Agent $i"}}
+        """))!!)
+        for (i in 2..71) log.know(HiveRoomRecord.fromJson(Json.parseToJsonElement("""
+            {"id":"work$i","at":[${20 + i}],"time":170,"by":"s1","add":{"id":"task$i","title":"Work $i"}}
+        """))!!)
+        val host = seed.copy(sessions = (1..7).map { i ->
+            seed.sessions.single().copy(key = "dsh/$i", seat = "s$i", waiting = false, asks = emptyList())
+        })
+        var state by mutableStateOf(HiveRoomScreenState(host = host, selectedRoomId = "room-1"))
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                HiveRoomScreen(state, en, HiveRoomCallbacks(
+                    onSelectTab = { state = state.copy(activeTab = it) },
+                    onMessageDraftChange = { _, text -> state = state.copy(messageDraft = text) },
+                    onSendMessage = { _, _ -> },
+                ))
+            }
+        }
+        val foldedInitially = rule.onAllNodesWithTag("hive-dock-folded").fetchSemanticsNodes().isNotEmpty()
+        if (!foldedInitially) rule.onNodeWithTag("hive-dock-fold").performClick()
+        rule.onNodeWithTag("hive-dock-folded").performTouchInput { swipeUp() }.performClick()
+        rule.onNodeWithTag(HiveRoomTags.ComposerInput).performClick().performTextInput("Keep")
+        rule.onNodeWithTag(HiveRoomTags.TabBoard).assertIsDisplayed().performClick()
+        rule.onNodeWithTag(HiveRoomTags.Board).performScrollToNode(hasTestTag(HiveRoomTags.task("task71")))
+        rule.onNodeWithTag(HiveRoomTags.task("task71")).assertIsDisplayed()
+        rule.onNodeWithTag("hive-live-toggle").assertIsDisplayed().performClick()
+        rule.onNodeWithTag(HiveRoomTags.Board).assertDoesNotExist()
+        rule.onNodeWithTag(HiveRoomTags.member("dsh/7")).performScrollTo().assertIsDisplayed()
+        rule.onNodeWithTag("hive-dock-fold").performClick()
+        rule.onNodeWithTag(HiveRoomTags.MemberStrip).assertDoesNotExist()
+        rule.onNodeWithTag("hive-dock-folded").performClick()
+        rule.onNodeWithTag(HiveRoomTags.TabBoard).performClick()
+        rule.runOnIdle { state = state.copy(host = host.copy(sessions = emptyList())) }
+        rule.onNodeWithTag("hive-live-toggle").assertDoesNotExist()
+        rule.onNodeWithTag(HiveRoomTags.TabTimeline).assertIsDisplayed().performClick()
+        rule.onNodeWithTag(HiveRoomTags.Board).assertDoesNotExist()
+        rule.runOnIdle {
+            assertEquals("Keep", state.messageDraft)
+            state = state.copy(host = host)
+        }
+        if (foldedInitially) rule.onNodeWithTag("hive-dock-fold").performClick()
     }
 
     @Test

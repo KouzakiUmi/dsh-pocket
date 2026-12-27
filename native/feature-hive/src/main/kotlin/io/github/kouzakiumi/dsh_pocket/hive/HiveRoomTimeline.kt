@@ -29,7 +29,6 @@ import io.github.kouzakiumi.dsh_pocket.chat.ChatMarkdown
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import kotlinx.coroutines.delay
 import kotlinx.serialization.json.intOrNull
 import io.github.kouzakiumi.dsh_pocket.chat.ChatMarkdownLabels
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -109,7 +108,7 @@ internal fun List<HiveLine>.listed(): List<HiveLine> {
 
 /** A private exchange is display-only. Resolve both local and key@host addresses to exact room seats. */
 internal fun HiveRoomView.lines(host: HiveHostView, room: String): List<HiveLine> {
-    val created = records.firstOrNull()?.time ?: return emptyList()
+    val created = records.firstOrNull()?.time ?: Long.MIN_VALUE
     val lines = roomHistory().listed().toMutableList()
     val sources = (listOf(host) + host.neighbours).groupBy { it.id }.mapNotNull { (id, peers) ->
         peers.singleOrNull()?.let { id to it }
@@ -123,8 +122,10 @@ internal fun HiveRoomView.lines(host: HiveHostView, room: String): List<HiveLine
             key to seat.id
         }.toMap()
     }
-    fun member(node: String, address: String): String? =
-        seatsByKey[address.substringAfter('@', node)]?.get(address.substringBefore('@'))
+    fun member(node: String, address: String): String? {
+        if (address == HIVE_ROOM_YOU && node == host.id) return HIVE_ROOM_YOU
+        return seatsByKey[address.substringAfter('@', node)]?.get(address.substringBefore('@'))
+    }
 
     val questions = mutableMapOf<String, HiveLine>()
     val talks = sources.values.flatMap { source -> source.talk.distinct().map { source.id to it } }
@@ -134,6 +135,7 @@ internal fun HiveRoomView.lines(host: HiveHostView, room: String): List<HiveLine
         if (talk.time < created || talk.text.isBlank()) continue
         val from = member(node, talk.from) ?: continue
         val to = member(node, talk.to) ?: continue
+        if (from == HIVE_ROOM_YOU && to == HIVE_ROOM_YOU) continue
         val about = talk.ask?.let { if ('@' in it) it else "$node:$it" }
         if (!seen.add(listOf(talk.time, from, to, talk.kind, about, talk.text))) continue
         val quote = if (talk.kind == "ask") null else questions[about]
@@ -187,8 +189,7 @@ internal fun HiveRoomTimelineContent(
     }
     val scroll = rememberLazyListState()
     val arrived = remember(roomId) { rows.mapTo(hashSetOf()) { it.identity } }
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { delay(10_000); now = System.currentTimeMillis() } }
+    val now = LocalHiveRoomTime.current
     var follow by remember { mutableStateOf(true) }
     LaunchedEffect(scroll) {
         snapshotFlow { scroll.isScrollInProgress to (scroll.firstVisibleItemIndex == 0 && scroll.firstVisibleItemScrollOffset == 0) }
