@@ -67,6 +67,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatAttachmentSheet
+import androidx.compose.runtime.CompositionLocalProvider
+import io.github.kouzakiumi.dsh_pocket.chat.ChatSecondLook
+import io.github.kouzakiumi.dsh_pocket.chat.LocalChatSecondLook
+import io.github.kouzakiumi.dsh_pocket.chat.SecondLookAgent
+import io.github.kouzakiumi.dsh_pocket.chat.SecondLookSheet
+import io.github.kouzakiumi.dsh_pocket.chat.secondLookAgents
+import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposer
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerLabels
 import io.github.kouzakiumi.dsh_pocket.chat.ChatComposerStatus
@@ -145,6 +152,7 @@ data class AgentScreenActions(
     val loadImage: (suspend (ImageAttachment) -> ByteArray)? = null,
     val onComposerAnswer: ((AgentQuestionRequest, String, () -> Unit) -> Unit)? = null,
     val onHandoff: ((AgentChat, String, String) -> Boolean)? = null,
+    val onReview: ((AgentChat, List<SecondLookAgent>, String) -> Unit)? = null,
     val onSendAttachments: ((AgentWorkId?, Boolean, String, List<PromptImage>, List<ChatFileDraft>) -> Unit)? = null,
     val ownsRequest: (AgentWorkId) -> Boolean = { true },
     val palette: AgentPalette? = null,
@@ -535,6 +543,26 @@ private fun ChatPage(
         }
     }
     val pending = log.permissions.size + log.questions.size
+    val peers = remember(page.backends, chat.backendId) { secondLookAgents(chat.backendId, page.backends) }
+    val lastAnswer = log.items.lastOrNull { it is AssistantChatItem } as? AssistantChatItem
+    val availableAnswer = lastAnswer?.takeIf {
+        !log.running && pending == 0 && !chat.sending && !chat.stopping && !chat.configuring &&
+            chat.connection == AgentConnection.Connected && actions.onReview != null && peers.isNotEmpty()
+    }
+    var reviewing by remember(chat.activity.visit, chat.activity.attachment, availableAnswer, peers) { mutableStateOf(false) }
+    val review = availableAnswer?.let { answer ->
+        ChatSecondLook(canReview = { it === answer }) {
+            if (it === answer && actions.ownsComposer(chat)) reviewing = true
+        }
+    }
+    if (reviewing && availableAnswer != null) {
+        SecondLookSheet(peers, strings, onDismiss = { reviewing = false }) { ask ->
+            if (reviewing && actions.ownsComposer(chat)) {
+                reviewing = false
+                actions.onReview?.invoke(chat, peers, ask)
+            }
+        }
+    }
     val welcome = log.items.isEmpty() && !log.running && pending == 0 && log.queue.isEmpty() &&
         !chat.awaitingHistory && chat.connection != AgentConnection.Ended
     val config = LocalConfiguration.current
@@ -644,31 +672,33 @@ private fun ChatPage(
                     focus.requestFocus()
                 }, onControls = ::openControls, onResetMode = ::resetMode)
                 log.items.isEmpty() && log.running && pending == 0 -> Text(strings.chatReplying)
-                else -> ChatTimeline(
-                    log.items, remember(strings) { buildChatTimelineLabels(strings) }, Modifier.fillMaxSize().chatScrollEdges(timeline),
-                    state = timeline,
-                    peerSelf = chat.backendId,
-                    reader = ChatReaderSource(
-                        owner = Triple(chat.draftKey, chat.key, chat.activity.attachment),
-                        running = log.running, agent = true,
-                        waiting = when {
-                            log.permissions.isNotEmpty() -> strings.activityWaitingApproval
-                            log.questions.isNotEmpty() -> strings.activityWaitingAnswer
-                            else -> null
+                else -> CompositionLocalProvider(LocalChatSecondLook provides review) {
+                    ChatTimeline(
+                        log.items, remember(strings) { buildChatTimelineLabels(strings), Modifier.fillMaxSize().chatScrollEdges(timeline),
+                        state = timeline,
+                        peerSelf = chat.backendId,
+                        reader = ChatReaderSource(
+                            owner = Triple(chat.draftKey, chat.key, chat.activity.attachment),
+                            running = log.running, agent = true,
+                            waiting = when {
+                                log.permissions.isNotEmpty() -> strings.activityWaitingApproval
+                                log.questions.isNotEmpty() -> strings.activityWaitingAnswer
+                                else -> null
+                            },
+                            current = { actions.ownsComposer(chat) },
+                        ),
+                        onQuote = { passage ->
+                            if (passage.isNotBlank() && actions.ownsComposer(chat)) {
+                                quote = passage
+                                focus.requestFocus()
+                            }
                         },
-                        current = { actions.ownsComposer(chat) },
-                    ),
-                    onQuote = { passage ->
-                        if (passage.isNotBlank() && actions.ownsComposer(chat)) {
-                            quote = passage
-                            focus.requestFocus()
-                        }
-                    },
-                    onLink = ::openWebPage,
-                    onImage = ::openWebPage,
-                    onTool = { openAgentTool(chat, it, actions.activity) },
-                    loadImage = actions.loadImage,
-                )
+                        onLink = ::openWebPage,
+                        onImage = ::openWebPage,
+                        onTool = { openAgentTool(chat, it, actions.activity) },
+                        loadImage = actions.loadImage,
+                    ) }
+                }
             }
             if (!timeline.pinned && log.items.isNotEmpty()) {
                 ChatJumpToBottom(timeline, strings, pending, Modifier.align(Alignment.BottomEnd))

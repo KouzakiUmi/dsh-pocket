@@ -22,6 +22,15 @@ Android 基线为 `147aa2cb0` 的 `app/lib/ui/remote/`、`app/lib/ui/terminal/` 
 
 回归用例补在 `TerminalControllerTest` 与 `TerminalScreenTest`，包括长按后台标签重命名、选中状态、加号和 Shell 分流、重命名拒绝及断线后无输入重放。
 
+## 外部 Agent 消息
+
+| 原版页面与操作 | 状态 | 原生路径与证据 |
+| --- | --- | --- |
+| `agent_chat_list.dart` 和 `agent_chat_screen.dart` 的「叫别的 Agent 看看」 | 修复，待验证 | 只在当前可操作会话最后一条已结束的回复显示操作。复用主聊天候选和确认弹窗，保留 DSH 和当前可用的其他后端。确认时重查会话、连接代次和候选名单，只把用户确认的指令发入原会话，草稿和附件不参与。 |
+| 供主聊天使用的可选 Agent | 修复，待验证 | 设置和会话目录仅在拿到有效主机快照后调用当前主机的缓存入口。探测失败不清空旧快照，不在回复菜单中启动探测。 |
+
+回归用例为 `AgentScreenTest`、`AgentControllerTest` 与 `AgentSettingsLogicTest`。
+
 ## 其他页面
 
 | 路径 | 状态 |
