@@ -73,6 +73,24 @@ class HiveSeatControlsTest {
     }
 
     @Test
+    fun directFirstDeviceOwnsAddressesButOnlyTheParticipatingActiveDeviceGetsAFolderOverride() {
+        val plan = HiveRoomSetup(cwd = "/work").toggle(far).toggle(here).startWith(here)
+        val desk = host.neighbours.single().copy(neighbours = listOf(host.copy(neighbours = emptyList())))
+        val selected = plan.forHost(host.id, desk.id)
+        assertEquals(mapOf(host.id to "/work"), selected.folders)
+        assertEquals(listOf("codex", "codex@phone"), selected.starters.map { it.address(desk.id) })
+        assertTrue(selected.validFor(desk, emptySet(), false))
+        assertTrue(plan.toggle(here).forHost(host.id, desk.id).folders.isEmpty())
+        assertTrue(plan.copy(cwd = "").forHost(host.id, desk.id).folders.isEmpty())
+        assertTrue(plan.forHost(host.id, host.id).folders.isEmpty())
+        assertTrue(runCatching { plan.forHost(host.id, "unrelated") }.isFailure)
+        val localFirst = HiveRoomSetup(seats = listOf(HiveSeatPick(dsh, "danger-full-access", true), HiveSeatPick(far)))
+        assertFalse(localFirst.validFor(desk, emptySet(), false))
+        assertTrue(localFirst.validFor(desk, emptySet(), false, localOwner = "phone"))
+        assertTrue(localFirst.forHost(desk.id, host.id).validFor(host, emptySet(), true))
+    }
+
+    @Test
     fun previousHostDefaultsNeverRestoreLocalDshFullAccessOrUnknownModes() {
         assertEquals("read-only", savedHiveMode("codex", """{"mode":"read-only"}"""))
         assertNull(savedHiveMode("dsh", """{"mode":"danger-full-access"}"""))

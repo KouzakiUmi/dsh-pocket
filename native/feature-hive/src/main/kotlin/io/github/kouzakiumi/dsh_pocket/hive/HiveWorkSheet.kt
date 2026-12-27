@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
 
 /** Supplied by the session shell, which owns the actual list of workspaces and its management route. */
 val LocalHiveWorkspacePicker = compositionLocalOf<(@Composable (
@@ -31,6 +32,9 @@ val LocalHiveWorkspacePicker = compositionLocalOf<(@Composable (
 /** HostRef kind.id, never the untrusted node identifier in a mesh feed. */
 val LocalHiveHostPreferenceKey = compositionLocalOf<String?> { null }
 
+/** Only authenticated direct connections have a host-specific preference key. */
+internal val LocalHiveProfiles = compositionLocalOf<Map<String, String>> { emptyMap() }
+
 internal fun savedHiveMode(agent: String, json: String?): String? {
     if (json == null) return null
     val entry = try { Json.parseToJsonElement(json) as? JsonObject } catch (_: IllegalArgumentException) { null }
@@ -39,20 +43,38 @@ internal fun savedHiveMode(agent: String, json: String?): String? {
     return mode?.takeIf { it in hiveModes(agent, localDsh = false) }
 }
 
-@Composable
-private fun rememberHiveModes(host: HiveHostView, local: Boolean): Map<HiveCandidate, String> {
-    val hostKey = if (local) "local.local" else LocalHiveHostPreferenceKey.current ?: return emptyMap()
-    val context = LocalContext.current.applicationContext
-    val ids = host.agents.map { it.id }
-    var saved by remember(hostKey, host.id) { mutableStateOf(emptyMap<HiveCandidate, String>()) }
-    LaunchedEffect(hostKey, host.id, ids) {
-        saved = withContext(Dispatchers.IO) {
-            val prefs = FlutterSharedPrefsStore(context)
-            ids.mapNotNull { agent ->
-                val value = runCatching { prefs.string("agent_defaults.$hostKey.$agent") }.getOrNull()
-                savedHiveMode(agent, value)?.let { HiveCandidate(host.id, agent) to it }
-            }.toMap()
+internal data class HiveRoomPreferences(
+    val modes: Map<HiveCandidate, String> = emptyMap(),
+    val disabled: Set<HiveCandidate> = emptySet(),
+)
+
+/** Never borrow the current device's saved choices for another device with the same backend. */
+internal fun readHiveRoomPreferences(
+    store: PrefsStore, profiles: Map<String, String>, agents: Set<HiveCandidate>,
+): HiveRoomPreferences {
+    val modes = mutableMapOf<HiveCandidate, String>()
+    val disabled = mutableSetOf<HiveCandidate>()
+    for ((node, candidates) in agents.groupBy { it.node }) {
+        val key = profiles[node]?.takeIf { it.isNotBlank() } ?: continue
+        val hidden = runCatching { store.stringList("agent_disabled.$key") }.getOrNull().orEmpty()
+        for (candidate in candidates) {
+            val raw = runCatching { store.string("agent_defaults.$key.${candidate.agent}") }.getOrNull()
+            savedHiveMode(candidate.agent, raw)?.let { modes[candidate] = it }
+            if (candidate.agent in hidden && candidate.agent !in setOf("acp:dsh", "dsh")) disabled.add(candidate)
         }
+    }
+    return HiveRoomPreferences(modes, disabled)
+}
+
+@Composable
+private fun rememberHivePreferences(
+    profiles: Map<String, String>, agents: Set<HiveCandidate>,
+): HiveRoomPreferences? {
+    if (profiles.isEmpty()) return HiveRoomPreferences()
+    val context = LocalContext.current.applicationContext
+    var saved by remember(profiles, agents) { mutableStateOf<HiveRoomPreferences?>(null) }
+    LaunchedEffect(profiles, agents) {
+        saved = withContext(Dispatchers.IO) { readHiveRoomPreferences(FlutterSharedPrefsStore(context), profiles, agents) }
     }
     return saved
 }
@@ -75,15 +97,22 @@ internal fun HiveWorkSheet(
     val view = target.room?.let { host.rooms[it]?.view() }
     val scope = rememberCoroutineScope()
     var text by remember(target) { mutableStateOf("") }
-    val roster = host.candidates(disabled)
-    val saved = if (creating) rememberHiveModes(host, isLocalHost) else emptyMap()
-    var draft by remember(target, isLocalHost) { mutableStateOf<HiveRoomSetup?>(null) }
-    val initial = host.initialSetup(disabled, defaultCwd)
+    val active = if (isLocalHost) "local.local" else LocalHiveHostPreferenceKey.current
+    val profiles = LocalHiveProfiles.current.let { if (active == null) it else it + (host.id to active) }
+    val localNode = if (isLocalHost) host.id else profiles.entries.singleOrNull { it.value == "local.local" }?.key
+    val candidates = host.candidates(disabled)
+    val prefs = if (creating) rememberHivePreferences(profiles, candidates.keys) else HiveRoomPreferences()
+    val saved = prefs?.modes.orEmpty()
+    val roster = candidates.filterKeys {
+        host.place(it.node)?.hasAvailability == true || it !in prefs?.disabled.orEmpty()
+    }
+    var draft by remember(target, active) { mutableStateOf<HiveRoomSetup?>(null) }
+    val initial = host.initialSetup(disabled, defaultCwd, roster.keys)
     val setup = (draft ?: initial.copy(seats = initial.seats.map { pick ->
         saved[pick.candidate]?.let { pick.copy(mode = it) } ?: pick
-    })).available(roster.keys, host.id, isLocalHost)
+    })).available(roster.keys, localNode.orEmpty(), localNode != null)
     // Forget removed members (including any associated permission confirmation) even if they reappear.
-    if (draft != null && draft != setup) SideEffect { draft = setup }
+    if (prefs != null && draft != null && draft != setup) SideEffect { draft = setup }
     val pending = setup.seats.firstOrNull { skipsHiveApproval(it.mode) && !it.riskAccepted }
     var confirming by remember(target, pending) { mutableStateOf(false) }
     if (confirming && pending != null) {
@@ -97,7 +126,8 @@ internal fun HiveWorkSheet(
     var busy by remember(target) { mutableStateOf(false) }
     var failed by remember(target) { mutableStateOf(false) }
     val canSend = connected && target.hostId == host.id && !busy && (assigning || text.isNotBlank()) &&
-        if (creating) (pending != null || setup.validFor(host, disabled, isLocalHost)) else target.accepts(host, disabled, seat)
+        if (creating) prefs != null && (pending != null || setup.validFor(host, disabled, isLocalHost, localNode))
+        else target.accepts(host, disabled, seat)
     val title = when {
         creating -> strings.hiveNewRoom
         assigning -> strings.roomGiveTo
@@ -121,7 +151,7 @@ internal fun HiveWorkSheet(
                 )
             }
             if (creating) {
-                HiveRoomSetupFields(host, disabled, isLocalHost, strings, setup, saved, !busy) { draft = it }
+                HiveRoomSetupFields(host, roster, localNode, strings, setup, saved, !busy && prefs != null) { draft = it }
             } else {
                 target.task?.let { id -> view?.tasks?.get(id)?.let { Text(it.title) } }
                 if (!assigning) FilterChip(selected = seat == null, enabled = !busy,
@@ -187,15 +217,14 @@ internal fun HiveWorkSheet(
 @Composable
 private fun HiveRoomSetupFields(
     host: HiveHostView,
-    disabled: Set<String>,
-    isLocalHost: Boolean,
+    roster: Map<HiveCandidate, String>,
+    localNode: String?,
     strings: L10n,
     setup: HiveRoomSetup,
     saved: Map<HiveCandidate, String>,
     enabled: Boolean,
     change: (HiveRoomSetup) -> Unit,
 ) {
-    val roster = host.candidates(disabled)
     val seats = setup.seats
     val devices = roster.keys.groupBy { it.node }
     val spread = seats.map { it.candidate.node }.distinct().size > 1
@@ -217,7 +246,7 @@ private fun HiveRoomSetupFields(
                 FilterChip(
                     selected = picked, enabled = enabled && (picked || seats.size < MAX_ROOM_AGENTS),
                     onClick = {
-                        val current = if (across) setup else setup.available(candidates.toSet(), host.id, isLocalHost)
+                        val current = if (across) setup else setup.available(candidates.toSet(), localNode.orEmpty(), localNode != null)
                         val next = current.toggle(candidate)
                         val mode = saved[candidate]
                         change(if (mode == null || picked) next else next.copy(seats = next.seats.map {
@@ -233,12 +262,12 @@ private fun HiveRoomSetupFields(
     }
     if (seats.isNotEmpty()) {
         Text(strings.hiveNewRoomPermissions)
-        val localRoom = isLocalHost && seats.first().candidate.node == host.id
+        val localRoom = localNode != null && seats.first().candidate.node == localNode
         for (pick in seats) key(pick.candidate) {
             val candidate = pick.candidate
             val label = if (spread) "${name(candidate)} · ${device(candidate.node)}" else name(candidate)
             HiveModeButton(
-                label, candidate.agent, pick.mode, localRoom && candidate.node == host.id,
+                label, candidate.agent, pick.mode, localRoom && candidate.node == localNode,
                 strings, enabled && candidate in roster, "hive-pick-mode-" + candidate.address(host.id),
             ) { mode, confirmed ->
                 change(setup.copy(seats = seats.map {
