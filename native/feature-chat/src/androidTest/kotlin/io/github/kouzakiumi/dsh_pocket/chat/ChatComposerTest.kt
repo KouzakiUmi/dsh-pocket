@@ -284,8 +284,11 @@ class ChatComposerTest {
         compose.runOnUiThread {
             input.setComposingText("nihao", 1)
             input.commitText("你好", 1)
+            // Assert synchronously before AOSP LatinIME asynchronously re-marks the committed word over Binder.
+            assertNull(draft.composition)
+            assertTrue(draft.text.toString().startsWith("你好"))
         }
-        compose.runOnIdle { assertNull(draft.composition) }
+        compose.waitForIdle()
         assertTrue(text().startsWith("你好"))
     }
 
