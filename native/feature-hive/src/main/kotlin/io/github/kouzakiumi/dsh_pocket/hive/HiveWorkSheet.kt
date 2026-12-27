@@ -1,6 +1,10 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -13,6 +17,44 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
+
+/** Supplied by the session shell, which owns the actual list of workspaces and its management route. */
+val LocalHiveWorkspacePicker = compositionLocalOf<(@Composable (
+    cwd: String?, select: (String?) -> Unit, dismiss: () -> Unit,
+) -> Unit)?> { null }
+
+/** HostRef kind.id, never the untrusted node identifier in a mesh feed. */
+val LocalHiveHostPreferenceKey = compositionLocalOf<String?> { null }
+
+internal fun savedHiveMode(agent: String, json: String?): String? {
+    if (json == null) return null
+    val entry = try { Json.parseToJsonElement(json) as? JsonObject } catch (_: IllegalArgumentException) { null }
+    val mode = (entry?.get("mode") as? JsonPrimitive)?.takeIf { it.isString }?.content
+    // A local DSH full-access grant is per room. Other saved bypasses still require confirmation.
+    return mode?.takeIf { it in hiveModes(agent, localDsh = false) }
+}
+
+@Composable
+private fun rememberHiveModes(host: HiveHostView, local: Boolean): Map<HiveCandidate, String> {
+    val hostKey = if (local) "local.local" else LocalHiveHostPreferenceKey.current ?: return emptyMap()
+    val context = LocalContext.current.applicationContext
+    val ids = host.agents.map { it.id }
+    var saved by remember(hostKey, host.id) { mutableStateOf(emptyMap<HiveCandidate, String>()) }
+    LaunchedEffect(hostKey, host.id, ids) {
+        saved = withContext(Dispatchers.IO) {
+            val prefs = FlutterSharedPrefsStore(context)
+            ids.mapNotNull { agent ->
+                val value = runCatching { prefs.string("agent_defaults.$hostKey.$agent") }.getOrNull()
+                savedHiveMode(agent, value)?.let { HiveCandidate(host.id, agent) to it }
+            }.toMap()
+        }
+    }
+    return saved
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -32,12 +74,29 @@ internal fun HiveWorkSheet(
     val view = target.room?.let { host.rooms[it]?.view() }
     val scope = rememberCoroutineScope()
     var text by remember(target) { mutableStateOf("") }
-    var setup by remember(target, isLocalHost) { mutableStateOf(host.initialSetup(disabled, defaultCwd)) }
+    val roster = host.candidates(disabled)
+    val saved = if (creating) rememberHiveModes(host, isLocalHost) else emptyMap()
+    var draft by remember(target, isLocalHost) { mutableStateOf<HiveRoomSetup?>(null) }
+    val initial = host.initialSetup(disabled, defaultCwd)
+    val setup = (draft ?: initial.copy(seats = initial.seats.map { pick ->
+        saved[pick.candidate]?.let { pick.copy(mode = it) } ?: pick
+    })).available(roster.keys, host.id, isLocalHost)
+    // Forget removed members (including any associated permission confirmation) even if they reappear.
+    if (draft != null && draft != setup) SideEffect { draft = setup }
+    val pending = setup.seats.firstOrNull { skipsHiveApproval(it.mode) && !it.riskAccepted }
+    var confirming by remember(target, pending) { mutableStateOf(false) }
+    if (confirming && pending != null) {
+        HiveRiskDialog(roster[pending.candidate] ?: pending.candidate.agent, strings, { confirming = false }) {
+            confirming = false
+            draft = setup.copy(seats = setup.seats.map { if (it == pending) it.copy(riskAccepted = true) else it })
+        }
+    }
+    val focus = remember(target) { FocusRequester() }
     var seat by remember(target) { mutableStateOf(target.seat) }
     var busy by remember(target) { mutableStateOf(false) }
     var failed by remember(target) { mutableStateOf(false) }
     val canSend = connected && target.hostId == host.id && !busy && (assigning || text.isNotBlank()) &&
-        if (creating) setup.validFor(host, disabled, isLocalHost) else target.accepts(host, disabled, seat)
+        if (creating) (pending != null || setup.validFor(host, disabled, isLocalHost)) else target.accepts(host, disabled, seat)
     val title = when {
         creating -> strings.hiveNewRoom
         assigning -> strings.roomGiveTo
@@ -51,14 +110,17 @@ internal fun HiveWorkSheet(
             Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (!assigning) OutlinedTextField(
-                value = text, onValueChange = { if (it.length <= (if (creating) 100_000 else 1_000)) text = it },
-                enabled = !busy, maxLines = 6,
-                label = { Text(if (creating) strings.hiveNewRoomHint else strings.roomNewTask) },
-                modifier = Modifier.fillMaxWidth().testTag("hive-work-text"),
-            )
+            if (!assigning) {
+                LaunchedEffect(focus) { focus.requestFocus() }
+                OutlinedTextField(
+                    value = text, onValueChange = { if (it.length <= (if (creating) 100_000 else 1_000)) text = it },
+                    enabled = !busy, minLines = if (creating) 3 else 1, maxLines = if (creating) 8 else 6,
+                    placeholder = { Text(if (creating) strings.hiveNewRoomHint else strings.roomNewTask) },
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus).testTag("hive-work-text"),
+                )
+            }
             if (creating) {
-                HiveRoomSetupFields(host, disabled, isLocalHost, strings, setup, !busy) { setup = it }
+                HiveRoomSetupFields(host, disabled, isLocalHost, strings, setup, saved, !busy) { draft = it }
             } else {
                 target.task?.let { id -> view?.tasks?.get(id)?.let { Text(it.title) } }
                 if (!assigning) FilterChip(selected = seat == null, enabled = !busy,
@@ -75,7 +137,9 @@ internal fun HiveWorkSheet(
                 enabled = canSend,
                 modifier = Modifier.fillMaxWidth().testTag("hive-work-submit"),
                 onClick = {
-                    if (canSend && !busy) {
+                    if (creating && pending != null) {
+                        confirming = true
+                    } else if (canSend && !busy) {
                         busy = true
                         failed = false
                         val input = HiveWorkRequest(text.trim(), setup.takeIf { creating }, seat)
@@ -101,10 +165,24 @@ internal fun HiveWorkSheet(
                     else -> strings.commonAdd
                 })
             }
+            if (creating && setup.seats.isNotEmpty()) {
+                val starters = setup.starters.map { roster[it] ?: it.agent }
+                val separator = if (strings.locale.tag.startsWith("zh")) "、" else ", "
+                val first = setup.seats.first().candidate
+                val hint = when {
+                    setup.each -> strings.hiveNewRoomEach(roster[first] ?: first.agent)
+                    starters.size == 1 -> strings.hiveNewRoomSplit(starters.first())
+                    else -> strings.hiveNewRoomSplitWith(starters.first(), starters.drop(1).joinToString(separator))
+                }
+                Text(hint, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(Modifier.height(12.dp))
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HiveRoomSetupFields(
     host: HiveHostView,
@@ -112,71 +190,53 @@ private fun HiveRoomSetupFields(
     isLocalHost: Boolean,
     strings: L10n,
     setup: HiveRoomSetup,
+    saved: Map<HiveCandidate, String>,
     enabled: Boolean,
     change: (HiveRoomSetup) -> Unit,
 ) {
     val roster = host.candidates(disabled)
     val seats = setup.seats
-    fun name(candidate: HiveCandidate): String {
-        val label = roster[candidate] ?: candidate.agent
-        if (host.neighbours.isEmpty() && candidate.node == host.id) return label
-        val device = host.place(candidate.node)?.name?.takeIf { it.isNotBlank() } ?: candidate.node
-        return "$label · $device"
+    val devices = roster.keys.groupBy { it.node }
+    val spread = seats.map { it.candidate.node }.distinct().size > 1
+    val across = LocalHiveAcross.current?.enabled != false
+    fun device(id: String) = host.place(id)?.name?.takeIf { it.isNotBlank() } ?: id
+    fun name(candidate: HiveCandidate) = roster[candidate] ?: candidate.agent
+    Text(strings.hiveHow)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        for (each in listOf(false, true)) {
+            HiveHow(each, setup.each == each, enabled, strings) { change(setup.copy(each = each)) }
+        }
     }
-    OutlinedTextField(
-        value = setup.title, onValueChange = { if (it.length <= 120) change(setup.copy(title = it)) },
-        label = { Text(strings.commonName) }, enabled = enabled, singleLine = true,
-        modifier = Modifier.fillMaxWidth().testTag("hive-work-title"),
-    )
     Text(if (roster.isEmpty()) strings.hiveNoAgents else strings.hiveNewRoomWho)
-    for (candidate in roster.keys + seats.map { it.candidate }) {
-        val order = seats.indexOfFirst { it.candidate == candidate }
-        val picked = order >= 0
-        FilterChip(
-            selected = picked, enabled = enabled && (picked || seats.size < MAX_ROOM_AGENTS),
-            onClick = { change(setup.toggle(candidate)) },
-            label = {
-                val prefix = if (picked) "${order + 1}. " else ""
-                val suffix = if (candidate !in roster) " · ${strings.remoteUnavailable}" else ""
-                Text(prefix + name(candidate) + suffix)
-            },
-            modifier = Modifier.testTag("hive-pick-" + candidate.address(host.id)),
-        )
-    }
-    if (seats.size > 1) {
-        Text(strings.hiveHow)
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (each in listOf(false, true)) {
+    for ((node, candidates) in devices) {
+        if (devices.size > 1) Text(device(node), style = MaterialTheme.typography.bodySmall)
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (candidate in candidates) {
+                val picked = seats.any { it.candidate == candidate }
                 FilterChip(
-                    selected = setup.separate == each, enabled = enabled,
-                    onClick = { change(setup.copy(each = each)) },
-                    label = { Text(if (each) strings.hiveHowEach else strings.hiveHowSplit) },
-                    modifier = Modifier.testTag(if (each) "hive-work-each" else "hive-work-split"),
+                    selected = picked, enabled = enabled && (picked || seats.size < MAX_ROOM_AGENTS),
+                    onClick = {
+                        val current = if (across) setup else setup.available(candidates.toSet(), host.id, isLocalHost)
+                        val next = current.toggle(candidate)
+                        val mode = saved[candidate]
+                        change(if (mode == null || picked) next else next.copy(seats = next.seats.map {
+                            if (it.candidate == candidate) it.copy(mode = mode) else it
+                        }))
+                    },
+                    label = { Text(name(candidate)) },
+                    modifier = Modifier.testTag("hive-pick-" + candidate.address(host.id)),
                 )
             }
         }
-        val starters = setup.starters
-        if (!setup.separate) {
-            Text(strings.hiveNewRoomFirst)
-            for (candidate in seats.map { it.candidate }) FilterChip(
-                selected = candidate in starters, enabled = enabled,
-                onClick = { change(setup.startWith(candidate)) },
-                label = { Text(name(candidate)) },
-                modifier = Modifier.testTag("hive-first-" + candidate.address(host.id)),
-            )
-        }
-        Text(when {
-            setup.separate -> strings.hiveNewRoomEach(name(seats.first().candidate))
-            starters.size == 1 -> strings.hiveNewRoomSplit(name(starters.first()))
-            else -> strings.hiveNewRoomSplitWith(name(starters.first()), starters.drop(1).joinToString { name(it) })
-        }, style = MaterialTheme.typography.bodySmall)
     }
     if (seats.isNotEmpty()) {
         Text(strings.hiveNewRoomPermissions)
+        val localRoom = isLocalHost && seats.first().candidate.node == host.id
         for (pick in seats) key(pick.candidate) {
             val candidate = pick.candidate
+            val label = if (spread) "${name(candidate)} · ${device(candidate.node)}" else name(candidate)
             HiveModeButton(
-                name(candidate), candidate.agent, pick.mode, isLocalHost && candidate.node == host.id,
+                label, candidate.agent, pick.mode, localRoom && candidate.node == host.id,
                 strings, enabled && candidate in roster, "hive-pick-mode-" + candidate.address(host.id),
             ) { mode, confirmed ->
                 change(setup.copy(seats = seats.map {
@@ -184,22 +244,31 @@ private fun HiveRoomSetupFields(
                 }))
             }
         }
-        Text(strings.sessionModelDormant, style = MaterialTheme.typography.bodySmall)
     }
-    OutlinedTextField(
-        value = setup.cwd, onValueChange = { if (it.length <= 4096) change(setup.copy(cwd = it)) },
-        enabled = enabled, singleLine = true, label = { Text(strings.hiveNewRoomWhere) },
-        placeholder = { Text(strings.hiveNewRoomHome) },
-        modifier = Modifier.fillMaxWidth().testTag("hive-work-cwd"),
-    )
-    for (node in seats.map { it.candidate.node }.distinct().filterNot { it == host.id }) {
-        val device = host.place(node)?.name?.takeIf { it.isNotBlank() } ?: node
-        OutlinedTextField(
-            value = setup.folders[node].orEmpty(),
-            onValueChange = { if (it.length <= 4096) change(setup.copy(folders = setup.folders + (node to it))) },
-            enabled = enabled, singleLine = true, label = { Text("${strings.hiveNewRoomWhere} · $device") },
-            placeholder = { Text(strings.hiveNewRoomElsewhere) },
-            modifier = Modifier.fillMaxWidth().testTag("hive-work-cwd-$node"),
-        )
+    if (seats.size > 1 && !setup.each) {
+        Text(strings.hiveNewRoomFirst)
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (candidate in seats.map { it.candidate }) FilterChip(
+                selected = candidate in setup.starters, enabled = enabled,
+                onClick = { change(setup.startWith(candidate)) },
+                label = { Text(name(candidate)) },
+                modifier = Modifier.testTag("hive-first-" + candidate.address(host.id)),
+            )
+        }
     }
+    Text(strings.hiveNewRoomWhere)
+    val picker = LocalHiveWorkspacePicker.current
+    var picking by remember { mutableStateOf(false) }
+    val path = setup.cwd.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\')
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedButton(onClick = { picking = true }, enabled = enabled && picker != null,
+            modifier = Modifier.testTag("hive-work-cwd")) {
+            Text(path.ifEmpty { setup.cwd.ifBlank { strings.hiveNewRoomHome } })
+        }
+        if (spread) Text(strings.hiveNewRoomElsewhere, style = MaterialTheme.typography.bodySmall)
+    }
+    if (picking && picker != null) picker(setup.cwd.ifBlank { null }, { selected ->
+        change(setup.copy(cwd = selected.orEmpty()))
+        picking = false
+    }, { picking = false })
 }

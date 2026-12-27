@@ -1,5 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -101,8 +103,12 @@ class HiveSeatScreenTest {
         val client = HiveWatchClient(host, CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate))
         rule.setContent {
             DshTheme(darkTheme = false) {
-                HiveConnected(client, strings, {}, onOpenMemberChat = { opened.add(it.key) }, initialRoom = initialRoom,
-                    onNewMemberChat = { fresh.add(it) })
+                CompositionLocalProvider(LocalHiveWorkspacePicker provides { _, select, _ ->
+                    LaunchedEffect(Unit) { select("/work") }
+                }) {
+                    HiveConnected(client, strings, {}, onOpenMemberChat = { opened.add(it.key) }, initialRoom = initialRoom,
+                        onNewMemberChat = { fresh.add(it) })
+                }
             }
         }
         rule.waitForIdle()
@@ -263,7 +269,7 @@ class HiveSeatScreenTest {
         show(enter = false)
         node("hive-create-room").performClick()
         node("hive-work-text").performTextInput("review")
-        node("hive-work-title").performScrollTo().performTextInput("Check")
+        node("hive-work-title").assertDoesNotExist()
         node("hive-pick-dsh").assertIsSelected()
         node("hive-pick-codex").assertIsSelected()
         click("hive-pick-codex")
@@ -280,7 +286,8 @@ class HiveSeatScreenTest {
         click("hive-pick-mode-codex")
         click("hive-mode-full-access")
         node("hive-risk-confirm").performClick()
-        node("hive-work-cwd").performScrollTo().performTextInput("/work")
+        click("hive-work-cwd")
+        node("hive-work-cwd").assertTextContains("work")
         // The keyboard can still be moving the sheet. Wait for the asynchronous submit to dismiss it.
         node("hive-work-submit").performScrollTo().assertIsEnabled()
             .performSemanticsAction(SemanticsActions.OnClick)
@@ -290,8 +297,27 @@ class HiveSeatScreenTest {
         rule.runOnIdle {
             val sent = host.calls.single { it.first == "room-open" }
             assertEquals(Json.parseToJsonElement("""
-                {"text":"review","title":"Check","cwd":"/work","agents":["dsh","codex"],
+                {"text":"review","cwd":"/work","agents":["dsh","codex"],
                 "first":["codex"],"modes":{"codex":"full-access","dsh":"default"}}
+            """), sent.second)
+        }
+    }
+
+    @Test
+    fun eachModeCanStartWithOneMemberAndNoSplitStarter() {
+        show(enter = false)
+        node("hive-create-room").performClick()
+        node("hive-work-text").performTextInput("independent")
+        click("hive-work-each")
+        click("hive-pick-dsh")
+        node("hive-work-each").assertIsSelected()
+        node("hive-first-codex").assertDoesNotExist()
+        click("hive-work-submit")
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("hive-work-submit").fetchSemanticsNodes().isEmpty() }
+        rule.runOnIdle {
+            val sent = host.calls.single { it.first == "room-open" }
+            assertEquals(Json.parseToJsonElement("""
+                {"text":"independent","agents":["codex"],"each":true,"modes":{"codex":"auto"}}
             """), sent.second)
         }
     }
