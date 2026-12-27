@@ -325,7 +325,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                 // deep-link inbox would pop all the way to Conversations first.
                 page.menuRoute() != null &&
                     nav.currentDestination?.hasRoute<Conversations>() != true &&
-                    runCatching { nav.getBackStackEntry<Conversations>() }.isSuccess -> {
+                    (page.availableBeforeLogin || runCatching { nav.getBackStackEntry<Conversations>() }.isSuccess) -> {
                     nav.navigate(ConnectedPreferences(page, focus))
                 }
                 else -> {
@@ -557,7 +557,14 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                     ) { if (nav.currentBackStackEntry === entry) nav.popBackStack() }
                 }
                 composable<ConnectedPreferences> { entry ->
-                    val owner = remember(entry) { runCatching { nav.getBackStackEntry<Conversations>() }.getOrNull() }
+                    val target = entry.toRoute<ConnectedPreferences>()
+                    val page = target.destination
+                    val owner = remember(entry) {
+                        // The standalone hub can open local voice and phone pages before
+                        // Conversations exists. Keep their state scoped to this menu visit.
+                        runCatching { nav.getBackStackEntry<Conversations>() }.getOrNull()
+                            ?: entry.takeIf { page.availableBeforeLogin }
+                    }
                     fun leave() {
                         if (nav.currentBackStackEntry === entry) nav.popBackStack()
                     }
@@ -567,7 +574,6 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                     }
                     val chat = viewModel<ChatHostModel>(viewModelStoreOwner = owner)
                     val source = remember(entry) { chat.carrier }
-                    val page = entry.toRoute<ConnectedPreferences>().destination
                     if (source !== chat.carrier) {
                         // An accepted host switch must retire the old editor, including any nested routes.
                         LaunchedEffect(entry) { if (nav.currentBackStackEntry === entry) showChat() }
@@ -583,7 +589,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                             onSettingsSearch = { openPage(ShellPage.Search) },
                             onEngine = { openPage(ShellPage.Engine) },
                             onSettings = { openPage(ShellPage.Settings) },
-                            model = chat, menu = SettingsVisit(page, ::leave, ::showChat, entry.toRoute<ConnectedPreferences>().focus),
+                            model = chat, menu = SettingsVisit(page, ::leave, ::showChat, target.focus),
                         )
                     }
                 }

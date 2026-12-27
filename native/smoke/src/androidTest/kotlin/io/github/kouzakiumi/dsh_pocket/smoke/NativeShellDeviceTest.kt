@@ -63,6 +63,21 @@ class NativeShellDeviceTest {
         awaitChatEntry()
     }
 
+    @Test fun coldVoiceReadingResultReturnsToTheSameQueryWithoutInsertingASignIn() {
+        compose.waitUntil(10_000) { compose.onAllNodes(hasTestTag("settings-search")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("settings-search").performClick()
+        compose.onNodeWithTag("settings-query").performTextInput("Reading voice")
+        compose.onNodeWithTag("result-VoiceReading").performClick()
+        compose.onNodeWithTag("voice-reading").assertExists()
+        compose.activityRule.scenario.recreate()
+        compose.onNodeWithTag("voice-reading").assertExists()
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithTag("settings-query").assert(hasText("Reading voice"))
+        compose.onNodeWithTag("engine-token").assertDoesNotExist()
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithTag("open-chats").assertExists()
+    }
+
     @Test fun target28LaunchAndThemePreviewSurviveRecreationWithoutChangingPreferences() {
         val app = compose.activity.application
         assertEquals(28, app.applicationInfo.targetSdkVersion)
