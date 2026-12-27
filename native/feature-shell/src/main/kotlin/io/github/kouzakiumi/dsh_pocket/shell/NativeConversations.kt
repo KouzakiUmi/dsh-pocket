@@ -800,7 +800,14 @@ private fun HostDestinations(
             val action = if (entry.toRoute<ProviderSetupPage>().enterKey) ProviderEntry.EnterKey else ProviderEntry.Add
             ProviderSettings(carrier, strings, local, model.workOnly, action, back)
         }
-        composable<AgentSettingsPage> { AgentSettings(agentHost, strings, back, availability = availability) }
+        composable<AgentSettingsPage> { entry ->
+            fun current() = model.owns(carrier) && model.agentCarrier === agentHost && nav.currentBackStackEntry === entry
+            AgentSettings(agentHost, strings, back, availability = availability,
+                customPage = { channel, visible, leave ->
+                    io.github.kouzakiumi.dsh_pocket.agent.AgentCustomPage(channel, strings,
+                        current = { current() && visible() }, back = { if (current() && visible()) leave() })
+                })
+        }
         composable<WorkspaceBrowserPage> {
             val selected = model.selection
             val file = preview

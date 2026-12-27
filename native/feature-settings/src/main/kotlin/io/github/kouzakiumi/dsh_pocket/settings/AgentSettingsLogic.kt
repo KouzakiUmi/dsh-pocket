@@ -97,7 +97,7 @@ internal fun AgentSettingsState.canToggle(backend: AgentBackendInfo): Boolean =
  * never retried, and followed by a read of what the Host holds.
  */
 internal class AgentSettingsController(
-    private val channel: AgentChannel,
+    val channel: AgentChannel,
     private val lang: String,
     private val availability: AgentAvailability?,
     private val scope: CoroutineScope,

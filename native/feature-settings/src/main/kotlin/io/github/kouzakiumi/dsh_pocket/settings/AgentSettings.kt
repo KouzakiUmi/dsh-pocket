@@ -71,6 +71,8 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLiveNote
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLiveTitle
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLiveWaiting
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentMcpDisabled
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentCustomTitle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentCustomEntryHint
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentNotChecked
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentSettingsUnavailable
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentSignInAccount
@@ -85,6 +87,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hostCardUnconfirmed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.modelChannelsRunsOn
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.pluginsRefresh
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSocketChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
@@ -167,6 +170,7 @@ fun AgentSettings(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     availability: AgentAvailability? = null,
+    customPage: (@Composable (AgentChannel, () -> Boolean, () -> Unit) -> Unit)? = null,
 ) {
     val model: AgentSettingsModel = viewModel { AgentSettingsModel() }
     val lang = if (strings.locale.tag.startsWith("zh")) "zh" else "en"
@@ -178,6 +182,14 @@ fun AgentSettings(
         onBack()
     }
     BackHandler(onBack = leave)
+    var custom by remember(controller) { mutableStateOf(false) }
+    if (custom && customPage != null) {
+        customPage(controller.channel, { custom }) {
+            custom = false
+            controller.load(refresh = true)
+        }
+        return
+    }
     AgentSettingsScreen(
         state,
         strings,
@@ -193,6 +205,7 @@ fun AgentSettings(
             onMaxLive = controller::setMaxLive,
             onCodexExtendedContext = controller::setCodexExtendedContext,
             onDismissNotice = controller::dismissNotice,
+            onCustom = if (customPage == null) null else ({ custom = true }),
         ),
         modifier,
     )
@@ -210,6 +223,7 @@ internal class AgentSettingsActions(
     val onMaxLive: (Int) -> Unit,
     val onCodexExtendedContext: (Boolean) -> Unit,
     val onDismissNotice: () -> Unit,
+    val onCustom: (() -> Unit)? = null,
 )
 
 private enum class AgentPicker { Idle, MaxLive }
@@ -297,6 +311,13 @@ internal fun AgentSettingsScreen(
                                 BackendRow(state, backend, strings, actions)
                             }
                         }
+                    }
+                }
+                if (actions.onCustom != null) item(key = "custom") {
+                    DshSettingsSection {
+                        DshSettingsRow(strings.agentCustomTitle, Modifier.testTag("agent-settings-custom"),
+                            subtitle = strings.agentCustomEntryHint, enabled = state.loadError == null && !state.refreshing,
+                            onClick = actions.onCustom)
                     }
                 }
                 if (state.live.isNotEmpty()) {

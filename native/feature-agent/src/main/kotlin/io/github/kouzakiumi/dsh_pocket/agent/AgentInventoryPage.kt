@@ -145,6 +145,10 @@ internal fun AgentInventoryPage(
                     DshSettingsRow(s.agentSettingsTitle, subtitle = s.agentSettingsEntryHint,
                         leading = { ChatGlyph(0xe03c) }, onClick = { destination("settings") })
                     DshSettingsRow(s.commonVersion, value = backend?.version ?: "—")
+                    if (backend?.id?.startsWith("acp:custom-") == true && actions.onCustom != null) {
+                        DshSettingsRow(s.agentCustomTitle, Modifier.testTag("agent-settings-custom"),
+                            subtitle = s.agentCustomEntryHint, onClick = { if (active()) actions.onCustom.invoke() })
+                    }
                 }
             }
             message?.let { failure -> item { Text(failure, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error) } }

@@ -146,7 +146,18 @@ fun AgentRoute(
         val images = remember(chat?.activity?.attachment) { chat?.let(model::images) }
         val hidden by rememberUpdatedState(disabled)
         val login = visible.singleOrNull { it.id == model.signIn }
-        if (login != null) key(login.id) {
+        var custom by remember { mutableStateOf(false) }
+        val rosterChannel = model.channel(controller)
+        if (custom && rosterChannel != null) {
+            AgentCustomPage(rosterChannel, strings, current = {
+                custom && current() && model.channel(controller) === rosterChannel
+            }) {
+                if (custom && current()) {
+                    custom = false
+                    controller.loadList(null, refresh = true)
+                }
+            }
+        } else if (login != null) key(login.id) {
             AgentSignInPage(carrier, login, strings, local,
                 current = { model.signIn == login.id && current() && login.id !in hidden },
                 onTerminal = onLoginTerminal, onChannels = if (onBackendChannels == null) onChannels else ({
@@ -160,6 +171,7 @@ fun AgentRoute(
         } else {
             AgentScreen(state.copy(backends = visible), strings, controller.actions(images, { it !in hidden }, current, onBack)
                 .copy(palette = palette, checklist = checklist, channelPicker = channelPicker, busySteer = busySteer,
+                    onCustom = { if (current() && model.channel(controller) != null) custom = true },
                     keyPage = { id, valid, back ->
                         val channel = model.channel(controller)
                         if (channel != null) AgentKeyPage(channel, id, strings, current = {

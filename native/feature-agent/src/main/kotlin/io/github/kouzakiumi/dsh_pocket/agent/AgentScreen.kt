@@ -87,6 +87,7 @@ import io.github.kouzakiumi.dsh_pocket.chat.shouldClearDraftAfterAccept
 import io.github.kouzakiumi.dsh_pocket.chat.shouldClearQuoteAfterAccept
 import io.github.kouzakiumi.dsh_pocket.chat.slashQuery
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.AskGuideLink
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
@@ -158,6 +159,7 @@ data class AgentScreenActions(
     val onInterrupt: ((AgentWorkId, String, List<PromptImage>, List<ChatFileDraft>) -> Unit)? = null,
     val busySteer: Boolean = false,
     val onAllowForSession: ((AgentChat, AgentPermissionRequest, Boolean) -> Unit)? = null,
+    val onCustom: (() -> Unit)? = null,
 )
 
 object AgentTags {
@@ -325,6 +327,10 @@ private fun ListPage(state: AgentUiState, strings: L10n, actions: AgentScreenAct
             item { Text(strings.hiveNoAgents, Modifier.padding(16.dp)) }
         }
         items(state.backends, key = { "backend:${it.id}" }) { backend -> BackendCard(backend, strings, actions) }
+        if (!state.listFailed && !state.loading && actions.onCustom != null) item {
+            DshSettingsRow(strings.agentCustomTitle, Modifier.testTag("agent-custom-open"),
+                subtitle = strings.agentCustomEntryHint, onClick = actions.onCustom)
+        }
     }
 }
 
