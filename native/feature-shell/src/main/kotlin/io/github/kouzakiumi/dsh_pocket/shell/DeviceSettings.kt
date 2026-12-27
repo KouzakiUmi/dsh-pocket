@@ -39,6 +39,8 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSecureSecret
 import io.github.kouzakiumi.dsh_pocket.settings.share.visibleHostedLinkCount
 import io.github.kouzakiumi.dsh_pocket.phoneui.title as phoneTitle
 import io.github.kouzakiumi.dsh_pocket.settings.ForumSettings
+import io.github.kouzakiumi.dsh_pocket.settings.LocalWebPhoneLayout
+import io.github.kouzakiumi.dsh_pocket.settings.SessionWeb
 import io.github.kouzakiumi.dsh_pocket.settings.QuickPanelSettings
 import io.github.kouzakiumi.dsh_pocket.settings.WallpaperSettings
 import kotlinx.coroutines.Dispatchers
@@ -194,8 +196,9 @@ internal fun DeviceSettingsPage(
         if (settingsChat.relayHost) RelayWebPage(source, strings, ::ownsLogin, close)
         else {
             val host = remember(source) { settingsChat.pluginWeb(source) }
-            io.github.kouzakiumi.dsh_pocket.settings.SessionWeb(host, null, settingsChat.managedLocal,
-                false, strings, ::ownsLogin, close)
+            CompositionLocalProvider(LocalWebPhoneLayout provides options.webPhoneLayout) {
+                SessionWeb(host, null, settingsChat.managedLocal, false, strings, ::ownsLogin, close)
+            }
         }
         return
     }
