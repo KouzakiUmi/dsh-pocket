@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Narrow seam over [SessionDirectory] and [workspaceFeed] for JVM testing. */
 internal interface SessionLibraryGateway {
@@ -68,6 +69,7 @@ data class SessionLibraryRow(
     val session: SessionSummary,
     val archived: Boolean,
     val snippet: String? = null,
+    val folder: String? = null,
 )
 
 /** Immutable UI state for [SessionLibrary]. */
@@ -106,7 +108,7 @@ fun filterAndSortSessionRows(
     contentHits: List<SessionSearchHit> = emptyList(),
     filter: SessionLibraryFilter = SessionLibraryFilter.All,
 ): List<SessionLibraryRow> {
-    val tokens = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    val tokens = libraryTerms(query)
     val snippetById = LinkedHashMap<String, String>()
     for (hit in contentHits) {
         if (hit.sessionId.isNotBlank() && !snippetById.containsKey(hit.sessionId)) {
@@ -114,31 +116,25 @@ fun filterAndSortSessionRows(
         }
     }
 
-    val eligible = sessions.filter { !it.isSubagent }
-    val filtered = eligible.mapNotNull { session ->
+    val eligible = sessions.filterNot { it.isSubagent || it.blank }
+    val firstFolder = libraryFolder(eligible.firstOrNull()?.cwd)
+    val showFolders = eligible.any { libraryFolder(it.cwd) != firstFolder }
+    val ranked = snippetById.keys.withIndex().associate { it.value to it.index }
+    val titles = mutableListOf<SessionLibraryRow>()
+    val content = mutableListOf<SessionLibraryRow>()
+    for (session in eligible) {
         val archived = session.sessionId in archivedIds
-        if (filter == SessionLibraryFilter.Archived && !archived) return@mapNotNull null
-        val snippet = snippetById[session.sessionId]
-        if (tokens.isEmpty()) {
-            return@mapNotNull SessionLibraryRow(session = session, archived = archived)
-        }
-        val haystack = buildString {
-            session.title?.let { append(it).append(' ') }
-            append(session.sessionId).append(' ')
-            session.cwd?.let { append(it) }
-        }.lowercase()
-        val titleMatches = tokens.all { token -> haystack.contains(token) }
-        if (titleMatches || snippet != null) {
-            SessionLibraryRow(session = session, archived = archived, snippet = snippet)
-        } else {
-            null
-        }
+        if (filter == SessionLibraryFilter.Archived && !archived) continue
+        val folder = if (showFolders) libraryFolder(session.cwd) else null
+        val title = if (tokens.isEmpty()) "" else foldLibraryText(session.title.orEmpty().trim() + "\n" + folder.orEmpty())
+        val row = SessionLibraryRow(session, archived, snippetById[session.sessionId], folder)
+        if (tokens.all(title::contains)) titles.add(row)
+        else if (row.snippet != null) content.add(row)
     }
-
-    return filtered.sortedWith(
-        compareBy<SessionLibraryRow> { it.archived }
-            .thenByDescending { it.session.updatedAt },
-    )
+    titles.sortWith(compareByDescending<SessionLibraryRow> { it.session.updatedAt }.thenBy { it.session.sessionId })
+    content.sortBy { ranked[it.session.sessionId] }
+    // The host ranks content-only hits. Local matches have priority within each section.
+    return (titles + content).sortedBy { it.archived }
 }
 
 /**
@@ -152,8 +148,9 @@ internal class SessionLibraryController(
     private val gateway: SessionLibraryGateway,
     private val scope: CoroutineScope,
     private val searchDebounceMs: Long = 250L,
+    initialFilter: SessionLibraryFilter = SessionLibraryFilter.All,
 ) {
-    private val _state = MutableStateFlow(SessionLibraryState())
+    private val _state = MutableStateFlow(SessionLibraryState(filter = initialFilter))
     val state: StateFlow<SessionLibraryState> = _state.asStateFlow()
 
     @Volatile
@@ -222,6 +219,13 @@ internal class SessionLibraryController(
 
     fun updateQuery(query: String) {
         if (cancelled) return
+        val previous = _state.value
+        if (sameLibraryQuery(previous.query, query) &&
+            previous.contentSearchStatus !in setOf(SessionContentSearchStatus.Idle, SessionContentSearchStatus.Failed)
+        ) {
+            _state.update { it.copy(query = query) }
+            return
+        }
         searchJob?.cancel()
         val gen = ++searchGeneration
         val trimmed = query.trim()
@@ -248,7 +252,8 @@ internal class SessionLibraryController(
             if (searchDebounceMs > 0L) delay(searchDebounceMs)
             if (cancelled || gen != searchGeneration) return@launch
             try {
-                val page = gateway.searchSessionsPage(trimmed)
+                val page = withTimeoutOrNull(20_000) { gateway.searchSessionsPage(trimmed) }
+                    ?: error("Session search timed out")
                 if (cancelled || gen != searchGeneration) return@launch
                 _state.update {
                     it.copy(

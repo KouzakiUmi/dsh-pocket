@@ -93,6 +93,8 @@ class SessionLibraryTest {
             }
         }
 
+        rule.onNodeWithTag("session-library-prompt").assertIsDisplayed()
+        rule.onNodeWithTag(SessionLibraryTags.Search).performTextInput("a")
         // Running session requires confirmation before archiving with stopActivity = true.
         rule.onNodeWithTag(SessionLibraryTags.action("s-run")).performClick()
         rule.onNodeWithTag(SessionLibraryTags.ArchiveConfirmDialog).assertIsDisplayed()
@@ -107,6 +109,7 @@ class SessionLibraryTest {
         assertEquals(emptyList<String>(), opened)
 
         // Filter chip narrows to archived only.
+        rule.onNodeWithTag(SessionLibraryTags.SearchClear).performClick()
         rule.onNodeWithTag(SessionLibraryTags.FilterArchived).performClick()
         rule.waitForIdle()
         rule.onNodeWithTag(SessionLibraryTags.row("s-arch")).assertIsDisplayed()
