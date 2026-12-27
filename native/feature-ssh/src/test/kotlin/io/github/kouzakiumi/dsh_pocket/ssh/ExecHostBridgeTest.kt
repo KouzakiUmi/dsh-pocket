@@ -84,7 +84,9 @@ private class BridgeFixture : ExecHostChannel {
             val published = next("hosts").getValue("hosts").jsonArray.single().jsonObject
             assertEquals(setOf("id", "name", "host", "port", "user", "hostKeyType", "hostKeyFingerprint"), published.keys)
             assertFalse(published.toString().contains(fixturePassword.password))
-            assertEquals(1, updates.receive().count)
+            val initial = updates.receive()
+            assertEquals(1, initial.count)
+            assertTrue(initial.rosterChanged)
             test(running)
         } finally { running.cancelAndJoin() }
     }
@@ -139,7 +141,9 @@ class ExecHostBridgeTest {
             next("stderr")
             engine("""{"type":"ack","id":"one","stream":"stderr","seq":0}""")
             engine("""{"type":"status","hostId":"ssh-test","phase":"ready"}""")
-            assertEquals("ready", updates.receive().phases[host.id])
+            val phase = updates.receive()
+            assertEquals("ready", phase.phases[host.id])
+            assertFalse(phase.rosterChanged)
             assertTrue(emitted.tryReceive().isFailure)
             engine("""{"type":"ack","id":"one","stream":"stdout","seq":0}""")
             assertEquals(7, next("exit").getValue("code").jsonPrimitive.int)
