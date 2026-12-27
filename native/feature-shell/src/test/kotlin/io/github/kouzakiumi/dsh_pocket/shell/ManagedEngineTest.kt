@@ -218,6 +218,18 @@ class ManagedEngineTest {
         assertEquals(shipped, offline.cached())
     }
 
+    @Test fun pushAndPopUseOneFullWidthAndAQuarterWidthRecessionUnlessMotionIsOff() {
+        val standard = ShellPageMotion(enabled = true, fluid = false)
+        assertEquals(300, standard.duration)
+        assertEquals(720, standard.offset(720, foreground = true))
+        assertEquals(-180, standard.offset(720, foreground = false))
+        assertEquals(360, ShellPageMotion(enabled = true, fluid = true).duration)
+        val reduced = ShellPageMotion(enabled = false, fluid = true)
+        assertEquals(0, reduced.duration)
+        assertEquals(0, reduced.offset(720, foreground = true))
+        assertEquals(0, reduced.offset(720, foreground = false))
+    }
+
     @Test fun effectsFollowTheModeAndResetDormantOverridesWithoutTouchingAutoStart() {
         val store = FlutterSharedPrefsStore(app)
         val prefs = ShellPreferences(store, null)

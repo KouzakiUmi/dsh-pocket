@@ -9,10 +9,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.selection.selectable
@@ -345,9 +341,13 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
         }
         CompositionLocalProvider(LocalAskGuide provides guide, LocalFeatureTileStyle provides options.tiles) {
         HostUiBox(ui, model.hostUi.restored) {
+            val motion = ShellPageMotion(options.animations, options.chat.motion.fluid)
             NavHost(navController = nav, startDestination = if (managed) Conversations else Home,
-                enterTransition = { if (options.animations) fadeIn() else EnterTransition.None },
-                exitTransition = { if (options.animations) fadeOut() else ExitTransition.None },
+                enterTransition = { motion.enter(pop = false) },
+                exitTransition = { motion.exit(pop = false) },
+                popEnterTransition = { motion.enter(pop = true) },
+                popExitTransition = { motion.exit(pop = true) },
+            ) {
             ) {
                 composable<Home> { entry ->
                     if (managed) {

@@ -35,8 +35,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -440,8 +438,13 @@ private fun HostDestinations(
         )
     }
     val firstPage = remember(menu?.page) { menu?.page?.menuRoute() ?: ChatListRoute }
+    val motion = ShellPageMotion(options.animations, options.chat.motion.fluid)
     NavHost(nav, startDestination = firstPage,
-        enterTransition = { EnterTransition.None }, exitTransition = { ExitTransition.None }) {
+        enterTransition = { motion.enter(pop = false) },
+        exitTransition = { motion.exit(pop = false) },
+        popEnterTransition = { motion.enter(pop = true) },
+        popExitTransition = { motion.exit(pop = true) },
+    ) {
         composable<ChatListRoute> {
             var routeLeaving by remember { mutableStateOf(false) }
             fun openDestination(route: Any) {
