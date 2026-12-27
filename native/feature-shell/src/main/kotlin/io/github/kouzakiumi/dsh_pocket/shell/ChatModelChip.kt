@@ -15,7 +15,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.kouzakiumi.dsh_pocket.chat.*
@@ -78,8 +77,8 @@ internal fun ModelPickerButton(selection: ModelSelection?, strings: L10n, enable
             if (maxWidth >= em * 2.5f) {
                 val label = if (effort != null && measure.measure(full, style, maxLines = 1).size.width > constraints.maxWidth)
                     AnnotatedString(name) else full
-                Text(label, style = style, color = if (enabled) colors.onSurface else muted,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(end = 3.dp))
+                ChatMotionLabel(label, style = style, color = if (enabled) colors.onSurface else muted,
+                    modifier = Modifier.padding(end = 3.dp))
             }
         }
         ChatGlyph(0xe007, size = 16, color = muted)

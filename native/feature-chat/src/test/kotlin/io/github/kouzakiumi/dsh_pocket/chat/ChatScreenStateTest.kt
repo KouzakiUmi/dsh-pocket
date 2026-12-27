@@ -31,6 +31,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatScreenStateTest {
+    @Test fun shortLabelScramblePreservesScriptSymbolsAndSupplementaryCharacters() {
+        val target = "aZ4 文…🦋β"
+        val first = scrambleTextFrame(target, 0f, kotlin.random.Random(5))
+        assertTrue(first[0] in 'a'..'z' && first[0] != 'a')
+        assertTrue(first[1] in 'A'..'Z' && first[1] != 'Z')
+        assertTrue(first[2] in '0'..'9' && first[2] != '4')
+        assertEquals(' ', first[3])
+        assertTrue(first[4].code in 0x4e00..0x9fff)
+        assertEquals("…🦋β", first.substring(5))
+        assertEquals("aZ4 ", scrambleTextFrame(target, .5f).take(4))
+        assertEquals(target, scrambleTextFrame(target, 1f))
+    }
+
     @Test fun dynamicSendToolbarStaysAboveTheEditorAndInsideTheWindow() {
         val position = SendMenuPosition(8)
         val editor = IntRect(12, 330, 388, 400)

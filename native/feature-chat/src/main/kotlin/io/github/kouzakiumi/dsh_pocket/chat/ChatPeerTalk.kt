@@ -124,7 +124,8 @@ internal fun PeerTalkRow(
                 for (who in (listOf(own) + others).take(4)) ChatAgentMark(who.agent, who.name, 18)
             }
             Spacer(Modifier.width(8.dp))
-            Text(title, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelLarge,
+            ChatShimmerText(title, active = talk.live, modifier = Modifier.weight(1f, fill = false),
+                style = MaterialTheme.typography.labelLarge,
                 color = if (talk.live) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
             val last = talk.lines.lastOrNull()

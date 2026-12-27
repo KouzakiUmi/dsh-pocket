@@ -146,7 +146,8 @@ internal fun ChatAppCard(
             when {
                 showCode -> source()
                 reason != null -> {
-                    Text(reason, Modifier.padding(12.dp), style = MaterialTheme.typography.bodyMedium)
+                    ChatShimmerText(reason, active = writing, modifier = Modifier.padding(12.dp),
+                        style = MaterialTheme.typography.bodyMedium)
                     if (writing) LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
                 app.fullscreen -> Text(strings.viewAppInFullscreen, Modifier.padding(16.dp))

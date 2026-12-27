@@ -667,12 +667,13 @@ fun ChatTopBar(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f, fill = false).heightIn(min = 44.dp).testTag("chat-title-pill").then(click)
                             .padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.Center) {
-                            Text(state.title.ifBlank { strings.chatChat }, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            ChatMotionLabel(androidx.compose.ui.text.AnnotatedString(state.title.ifBlank { strings.chatChat }),
+                                fluidSwap = false,
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
                             state.subtitle?.takeIf { it.isNotBlank() }?.let { subtitle ->
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                     Box(Modifier.size(6.dp).background(status, CircleShape))
-                                    Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant,
+                                    ChatMotionLabel(androidx.compose.ui.text.AnnotatedString(subtitle), color = colors.onSurfaceVariant,
                                         style = MaterialTheme.typography.labelSmall)
                                 }
                             }
@@ -829,11 +830,8 @@ private fun ChatHistoryHeader(
                 horizontalArrangement = Arrangement.spacedBy(DshSpace.sm),
                 modifier = Modifier.padding(vertical = DshSpace.xs),
             ) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(14.dp),
-                    strokeWidth = 2.dp,
-                    color = colors.onSurfaceVariant,
-                )
+                if (currentChatMotion().fluid) FluidLoadingArc(colors.primary)
+                else CircularProgressIndicator(Modifier.size(14.dp), color = colors.onSurfaceVariant, strokeWidth = 2.dp)
                 Text(
                     text = strings.stateLoading,
                     style = MaterialTheme.typography.labelMedium,
@@ -900,6 +898,7 @@ fun ChatJumpToBottom(state: ChatTimelineState, strings: L10n, pendingCount: Int,
         onClick = { scope.launch { state.scrollToBottom() } },
         modifier = modifier
             .padding(end = DshSpace.gutter, bottom = DshSpace.md)
+            .fluidJumpEntrance()
             .testTag(ChatScreenTags.JumpToBottom),
         shape = RoundedCornerShape(20.dp),
         color = chrome.fallbackFill,
