@@ -22,6 +22,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -190,6 +191,7 @@ fun resolveEffortLabel(effort: ReasoningEffort, strings: L10n): String = when (e
 internal class ChatModelSheetController(
     private val gateway: ChatModelGateway,
     private val scope: CoroutineScope,
+    private val shared: ChatModelCatalog? = null,
 ) {
     private val _state = MutableStateFlow(ChatModelSheetState())
     val state: StateFlow<ChatModelSheetState> = _state.asStateFlow()
@@ -199,9 +201,45 @@ internal class ChatModelSheetController(
     private var selectGeneration = 0
     private var loadJob: Job? = null
     private var selectJob: Job? = null
+    private var shown: ChatModelCatalog.Snapshot? = null
+
+    private suspend fun observeCatalog(catalogs: ChatModelCatalog) {
+        catalogs.state.collectLatest { snapshot ->
+            if (cancelled) return@collectLatest
+            val previous = _state.value.phase as? ChatModelPhase.Ready
+            val catalog = snapshot.catalog
+            when {
+                snapshot.loading -> if (previous == null) _state.update { it.copy(phase = ChatModelPhase.Loading) }
+                catalog == null -> _state.update { it.copy(phase = ChatModelPhase.Error(null)) }
+                else -> {
+                    // Refresh only the shared rows. A slow projection must not undo a selection
+                    // confirmed while a model-settings event was being processed.
+                    val selection = if (previous != null) previous.currentSelection else currentSelection()
+                    if (cancelled || !catalogs.accepts(snapshot)) return@collectLatest
+                    shown = snapshot
+                    _state.update { it.copy(phase = ChatModelPhase.Ready(catalog, selection)) }
+                }
+            }
+        }
+    }
+
+    private suspend fun currentSelection() = try {
+        gateway.readModelSelection()
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (_: Exception) {
+        null
+    }
 
     fun load() {
         if (cancelled) return
+        if (shared != null) {
+            if (loadJob == null) {
+                shared.start()
+                loadJob = scope.launch { observeCatalog(shared) }
+            } else shared.refresh()
+            return
+        }
         loadJob?.cancel()
         val gen = ++loadGeneration
         _state.update {
@@ -215,13 +253,7 @@ internal class ChatModelSheetController(
             try {
                 val catalog = gateway.listModels()
                 if (cancelled || gen != loadGeneration) return@launch
-                val current = try {
-                    gateway.readModelSelection()
-                } catch (c: CancellationException) {
-                    throw c
-                } catch (_: Throwable) {
-                    null
-                }
+                val current = currentSelection()
                 if (cancelled || gen != loadGeneration) return@launch
                 _state.update {
                     it.copy(phase = ChatModelPhase.Ready(catalog, current))
@@ -244,6 +276,7 @@ internal class ChatModelSheetController(
 
     fun select(selection: ModelSelection, onConfirmed: (ModelSelection) -> Unit) {
         if (cancelled) return
+        if (shared != null && shown?.let(shared::accepts) != true) return
         if (_state.value.selecting != null) return
         if (_state.value.phase !is ChatModelPhase.Ready) return
         val gen = ++selectGeneration

@@ -1,0 +1,67 @@
+package io.github.kouzakiumi.dsh_pocket.chat
+
+import androidx.compose.runtime.staticCompositionLocalOf
+import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelCatalog
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+/** One main-thread owner for the header and both pickers of a single DSH login.
+ * Projections, model writes and their confirmations stay session-bound. */
+class ChatModelCatalog(
+    private val scope: CoroutineScope,
+    private val current: () -> Boolean = { true },
+    private val read: suspend () -> ModelCatalog,
+) {
+    // Identity matters even if two consecutive replies have exactly the same model rows.
+    class Snapshot internal constructor(val catalog: ModelCatalog?, val loading: Boolean)
+
+    private val result = MutableStateFlow(Snapshot(null, true))
+    val state = result.asStateFlow()
+    private var job: Job? = null
+    private var retired = false
+
+    fun start() {
+        if (job == null) refresh()
+    }
+
+    fun accepts(snapshot: Snapshot) = !retired && snapshot === result.value &&
+        !snapshot.loading && snapshot.catalog != null && current()
+
+    /** A new session's first ready joins the login read. Later ready events mean reconnect. */
+    fun hostChanged(revision: Long) {
+        if (revision > 1 || (revision == 1L && !result.value.loading && result.value.catalog == null)) refresh()
+    }
+
+    fun refresh() {
+        if (retired || !current()) return
+        job?.cancel()
+        val pending = Snapshot(result.value.catalog, true)
+        result.value = pending
+        job = scope.launch {
+            if (!current()) return@launch
+            val catalog = try {
+                read()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                null // Offer explicit retry without exposing transport details.
+            }
+            if (isActive && !retired && pending === result.value && current()) {
+                result.value = Snapshot(catalog, false)
+            }
+        }
+    }
+
+    fun retire() {
+        retired = true
+        job?.cancel()
+        result.value = Snapshot(null, true)
+    }
+}
+
+val LocalChatModelCatalog = staticCompositionLocalOf<ChatModelCatalog?> { null }

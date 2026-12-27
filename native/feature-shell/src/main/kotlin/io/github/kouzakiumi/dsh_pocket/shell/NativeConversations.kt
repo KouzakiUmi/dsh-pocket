@@ -569,7 +569,8 @@ private fun HostDestinations(
                 if (packBackground) Box(Modifier.fillMaxSize().dshBackdrop()) {
                     ThemePackBackdrop(reducedMotion = !options.animations, lightweight = options.lightweight)
                 }
-                val catalog = rememberHeaderCatalog(model)
+                val catalogs = rememberHeaderCatalog(model)
+                val catalog = catalogs?.state?.collectAsStateWithLifecycle()?.value?.catalog
                 val selected = model.selection
                 val setup = remember(selected, carrier) {
                     fun active() = !routeLeaving && model.owns(carrier) && model.selection === selected &&
@@ -584,14 +585,19 @@ private fun HostDestinations(
                         })
                     })
                 }
-                val extras = remember(selected, carrier, model.modelRevision, model.managedLocal, model.safeMode) {
-                    if (model.agentOnly) null else HostModelExtras(carrier, model.managedLocal && !model.safeMode,
+                val credentials = model.modelRevision
+                val safe = model.safeMode
+                val extras = remember(selected, carrier, credentials, model.managedLocal, safe) {
+                    if (model.agentOnly) null else HostModelExtras(carrier, model.managedLocal && !safe,
                         active = { !routeLeaving && model.owns(carrier) && model.selection === selected &&
+                            model.modelRevision == credentials && model.safeMode == safe &&
                             nav.currentDestination?.hasRoute<ChatListRoute>() == true },
-                        root = { id -> selected?.id == id && model.sessions.any { it.sessionId == id && !it.isSubagent } })
+                        root = { id -> selected != null && selected.id == id &&
+                            selected.session.state.value.actions?.let(selected::owns) == true &&
+                            model.sessions.any { it.sessionId == id && !it.isSubagent } })
                 }
                 CompositionLocalProvider(LocalHeaderCatalog provides catalog, LocalChatModelSetup provides setup,
-                    io.github.kouzakiumi.dsh_pocket.chat.LocalChatModelExtras provides extras,
+                    LocalChatModelCatalog provides catalogs, LocalChatModelExtras provides extras,
                     LocalChatPreferences provides options.chat.copy(
                     wallpaper = wallpaper || packBackground, visualReplies = options.visualReplies, animations = options.animations,
                 )) {
@@ -660,6 +666,7 @@ private fun HostDestinations(
                 val busySteer = if (!model.agentOnly && !model.safeMode && carrier.allowsEndpoint("settings/describe"))
                     io.github.kouzakiumi.dsh_pocket.settings.rememberAgentBusySteer(carrier, strings, ::current) else false
                 AgentRoute(agentHost, strings, back, hidden, initialSessionKey = member?.key, drafts = model.agentDrafts,
+                    channelLabel = { channel, id -> io.github.kouzakiumi.dsh_pocket.settings.rememberAgentChannelLabel(channel, id, strings) },
                     initialRoomSession = member?.takeIf { overHive }?.let {
                         io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary(
                             it.key.substringAfter('/'), it.title.orEmpty(), it.cwd)
@@ -1070,6 +1077,7 @@ private fun HostDestinations(
                             strings, request.current, request.back)
                     } else {
                         io.github.kouzakiumi.dsh_pocket.agent.AgentSignInPage(agentHost, request.backend, strings,
+                            channelLabel = { channel, id -> io.github.kouzakiumi.dsh_pocket.settings.rememberAgentChannelLabel(channel, id, strings) },
                             local = model.managedLocal, current = request.current,
                             onTerminal = { command, valid -> terminal.open("", valid, command) },
                             onChannels = { if (request.current()) channels(request.backend.id) }, back = request.back)

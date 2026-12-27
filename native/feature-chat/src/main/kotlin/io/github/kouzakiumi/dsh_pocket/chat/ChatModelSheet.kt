@@ -23,7 +23,6 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.ProviderSetup
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionActions
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionDirectory
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -100,7 +99,7 @@ private val ChatModelSheetState.picking: Boolean
 /**
  * Pure Compose model-selection bottom sheet wired to a single [SessionActions] generation.
  *
- * - Loads the catalog via `actions.directory.listModels()` and current selection via
+ * - Shares the login's catalog with the header and loads the current selection via
  *   `actions.directory.readModelSelection(actions.sessionId)`.
  * - Writes selections via `actions.directory.setModelResult(...)` and confirms them with a
  *   subsequent `readModelSelection(...)` before invoking [onSelected].
@@ -117,8 +116,10 @@ fun ChatModelSheet(
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
-    val controller = remember(actions, scope) {
-        ChatModelSheetController(actions.modelGateway(), scope)
+    val catalogs = LocalChatModelCatalog.current
+    val snapshot = catalogs?.state?.collectAsState()?.value
+    val controller = remember(actions, scope, catalogs) {
+        ChatModelSheetController(actions.modelGateway(), scope, catalogs)
     }
     val state by controller.state.collectAsState()
     val currentOnSelected by rememberUpdatedState(onSelected)
@@ -147,6 +148,7 @@ fun ChatModelSheet(
             strings = strings,
             onQueryChange = controller::updateQuery,
             onRetryLoad = controller::load,
+            readOnly = snapshot?.loading == true,
             sessionId = actions.sessionId,
             onReselect = dismissal::close,
             interruptClose = dismissal::interrupt,
@@ -188,43 +190,45 @@ fun NewChatModelSheet(
     saveError: String? = null,
     onSelected: (ModelSelection) -> Unit,
 ) {
-    val dismissal = rememberPickerDismissal(directory, onDismiss)
-    var submitted by remember(directory) { mutableStateOf(false) }
-    var state by remember(directory) { mutableStateOf(ChatModelSheetState()) }
-    var attempt by remember(directory) { mutableStateOf(0) }
-    LaunchedEffect(directory, attempt) {
-        state = state.copy(phase = ChatModelPhase.Loading)
-        try {
-            val catalog = directory.listModels()
-            state = state.copy(phase = ChatModelPhase.Ready(catalog, selected ?: catalog.defaultSelection))
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            state = state.copy(phase = ChatModelPhase.Error(null))
+    val scope = rememberCoroutineScope()
+    val catalogs = LocalChatModelCatalog.current ?: remember(directory) {
+        ChatModelCatalog(scope, read = directory::listModels)
+    }.also { own ->
+        DisposableEffect(own) {
+            own.start()
+            onDispose { own.retire() }
         }
     }
+    val dismissal = rememberPickerDismissal(catalogs, onDismiss)
+    var submitted by remember(catalogs) { mutableStateOf(false) }
+    var query by remember(catalogs) { mutableStateOf("") }
+    val snapshot by catalogs.state.collectAsState()
+    val shown = snapshot
+    val phase = shown.catalog?.let { ChatModelPhase.Ready(it, selected ?: it.defaultSelection) }
+        ?: if (shown.loading) ChatModelPhase.Loading else ChatModelPhase.Error(null)
+    val state = ChatModelSheetState(phase, query)
     DshBottomSheet(
         onDismissRequest = dismissal::close, modifier = Modifier.testTag(ChatModelSheetTags.Sheet),
         title = strings.viewModelSelect.takeUnless { state.picking }, closeContentDescription = strings.commonClose,
     ) {
         ChatModelSheetContent(
             if (submitted) state.copy(actionError = saveError) else state,
-            strings, { state = state.copy(query = it) }, { attempt++ },
-            readOnly = readOnly,
+            strings, { query = it }, catalogs::refresh,
+            readOnly = readOnly || shown.loading,
             onSelect = {
-                submitted = true
-                onSelected(it)
-                if (autoDismiss) dismissal.close()
+                if (!readOnly && catalogs.accepts(shown)) {
+                    submitted = true
+                    onSelected(it)
+                    if (autoDismiss) dismissal.close()
+                }
             },
             onRetrySelect = {},
             onDismissActionError = { submitted = false },
             onReselect = dismissal::close,
             interruptClose = dismissal::interrupt,
             onEffort = { next ->
-                val ready = state.phase as? ChatModelPhase.Ready
-                if (ready != null) {
+                if (!readOnly && catalogs.accepts(shown)) {
                     submitted = true
-                    if (autoDismiss) state = state.copy(phase = ready.copy(currentSelection = next))
                     onSelected(next)
                     if (autoDismiss) dismissal.afterEffort().invoke()
                 }

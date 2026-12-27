@@ -22,22 +22,34 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelCatalog
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ReasoningEffort
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection
-import kotlinx.coroutines.CancellationException
+import androidx.lifecycle.compose.LifecycleStartEffect
 
 internal val LocalHeaderCatalog = compositionLocalOf<ModelCatalog?> { null }
 
 /** Shared by the title and keyboard. Never pin the host's displayed default as the user's choice. */
 @Composable
-internal fun rememberHeaderCatalog(model: ChatHostModel): ModelCatalog? {
+internal fun rememberHeaderCatalog(model: ChatHostModel): ChatModelCatalog? {
     val directory = model.chatDirectory ?: return null
     val carrier = model.carrier ?: return null
-    var catalog by remember(directory) { mutableStateOf<ModelCatalog?>(null) }
-    LaunchedEffect(directory, model.modelRevision) {
-        if (!carrier.allowsEndpoint("models/catalog")) return@LaunchedEffect
-        val value = try { directory.listModels() }
-        catch (cancel: CancellationException) { throw cancel }
-        catch (_: Exception) { null } // The picker owns the explicit retry if the catalogue is unavailable.
-        if (model.owns(carrier) && directory === model.chatDirectory) catalog = value
+    val revision = model.modelRevision
+    val scope = rememberCoroutineScope()
+    val catalog = remember(directory, carrier, revision) {
+        ChatModelCatalog(scope, current = {
+            model.owns(carrier) && model.chatDirectory === directory && model.modelRevision == revision
+        }) {
+            check(carrier.allowsEndpoint("models/catalog"))
+            directory.listModels()
+        }
+    }
+    DisposableEffect(catalog) { onDispose { catalog.retire() } }
+    val session = model.selection?.session
+    LifecycleStartEffect(catalog) {
+        // A new-chat draft has no session stream to signal a return from provider settings.
+        catalog.refresh()
+        onStopOrDispose { }
+    }
+    LaunchedEffect(catalog, session) {
+        session?.modelCatalogRevision?.collect(catalog::hostChanged)
     }
     return catalog
 }
