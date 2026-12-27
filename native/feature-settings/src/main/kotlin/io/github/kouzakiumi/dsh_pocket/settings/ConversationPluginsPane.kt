@@ -441,7 +441,8 @@ internal fun NativeConversationPanel(panel: ConversationPanelEntry, runtime: Plu
                     val jobs = rememberCoroutineScope()
                     val target = pluginScope(scope.session.takeIf { panel.sessionScoped })
                     val drafts = remember {
-                        PluginDrafts(content.first.data, s, jobs) { action, gesture ->
+                        val assets = runtime.web.pluginAssets(scope.local, panel.pkg) { jobs.isActive && runtime.host.live() }
+                        PluginDrafts(content.first.data, s, jobs, assets) { action, gesture ->
                             val call = PluginInvocation(panel.pkg, panel.id, "panel", target, scope.locale, action.id, action.args)
                             runtime.invoke(call, gesture, panel) { jobs.isActive && runtime.host.live() }
                         }
