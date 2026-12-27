@@ -9,11 +9,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsScaffold
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSecureSecretStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -36,7 +38,14 @@ internal fun PluginMarket(
     var community by remember { mutableStateOf(MarketSource.Pro) }
     var refresh by remember { mutableIntStateOf(0) }
     var query by remember { mutableStateOf("") }
-    var showWeb by remember { mutableStateOf(false) }
+    var officialFilter by remember { mutableStateOf(MarketFilter()) }
+    var communityFilter by remember { mutableStateOf(MarketFilter()) }
+    val official = source == MarketSource.Official
+    val filter = if (official) officialFilter else communityFilter
+    var details by remember(source, refresh, linked) { mutableStateOf(linked) }
+    var stats by remember { mutableStateOf(emptyMap<String, MarketCounts>()) }
+    var choices by remember { mutableStateOf<Map<String, MarketChoice>?>(null) }
+    val votes = remember(context) { MarketVotes(FlutterSecureSecretStore(context.applicationContext)) }
     var catalog by remember(source, refresh) { mutableStateOf<List<MarketEntry>?>(null) }
     var failed by remember(source, refresh) { mutableStateOf(false) }
     LaunchedEffect(prefs) {
@@ -70,13 +79,47 @@ internal fun PluginMarket(
             failed = true
         }
     }
+    LaunchedEffect(accepted) {
+        if (accepted == true) choices = marketChoices(prefs)
+    }
+    LaunchedEffect(accepted, refresh) {
+        if (accepted == true) stats = loadMarketStats(prefs, refresh = refresh > 0)
+    }
 
     val installed = remember(state.bundles) { state.bundles.associateBy { it.name } }
-    val count = remember(catalog) { catalog.orEmpty().count { it.webOnly } }
-    val entries = remember(catalog, query, showWeb, linked) {
-        if (linked != null) return@remember catalog.orEmpty().filter { it.name == linked }
-        val terms = query.lowercase().trim().split(Regex("\\s+"))
-        catalog.orEmpty().filter { entry -> (showWeb || !entry.webOnly) && terms.all(entry.search::contains) }
+    val results = remember(catalog, query, filter, official, linked, stats) {
+        if (linked != null) MarketResults(catalog.orEmpty().filter { it.name == linked }, emptyList(), emptyList(), 0)
+        else filter.apply(catalog.orEmpty(), official, query, stats)
+    }
+    val entries = results.entries
+    fun label(entry: MarketEntry): String {
+        val prior = installed[entry.name]
+        return when {
+            !entry.sourceReady -> marketSectionFailed
+            prior?.version in entry.withdrawn || entry.version in entry.withdrawn -> marketBlockedBadge
+            entry.needsApp != null -> marketNeedsApp(entry.needsApp)
+            prior?.installed == true -> if (entry.allowsInstall(prior)) marketUpdateAvailable else commonInstalled
+            entry.risk == "high" -> marketRiskHigh
+            entry.risk == "medium" -> marketRiskMedium
+            else -> entry.version
+        }
+    }
+    val detail = details?.let { name -> catalog?.firstOrNull { it.name == name } }
+    if (detail != null) {
+        val name = detail.name
+        val target = "plugin:$name"
+        val vote = MarketVote(choices?.get(target) ?: MarketChoice(), stats[name] ?: MarketCounts())
+        MarketDetails(
+            strings, detail, installed[name], label(detail), state.loading || state.busyKeys.isNotEmpty(),
+            vote, choices != null,
+            send = { next, like -> votes.send(name, next, like, prefs) },
+            onConfirmed = { confirmed ->
+                choices = choices.orEmpty() + (target to confirmed.choice)
+                stats = stats + (name to confirmed.counts)
+            },
+            onSelect = onSelect,
+            onDismiss = { if (linked == null) details = null else onBack() },
+        )
     }
     DshSettingsScaffold(
         title = if (linked == null) pluginsMarketTitle else pluginsDetailsTitle,
@@ -91,25 +134,31 @@ internal fun PluginMarket(
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(source == MarketSource.Official, { source = MarketSource.Official }, { Text(marketViewOfficial) })
                     FilterChip(source != MarketSource.Official, { source = community }, { Text(marketViewCommunity) })
-                    if (source != MarketSource.Official) {
-                        TextButton(onClick = {
-                            val next = if (source == MarketSource.Pro) MarketSource.Dshfind else MarketSource.Pro
-                            source = next
-                            community = next
-                            scope.launch(Dispatchers.IO) { runCatching { prefs.putString(COMMUNITY, next.key) } }
-                        }) { Text(marketSwitchSource) }
-                    }
                 }
-                if (source != MarketSource.Official) Text(
-                    if (source == MarketSource.Pro) marketSourceNotePro else marketSourceNoteDshfind,
-                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 12.dp),
-                )
+                if (!official) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (next in listOf(MarketSource.Pro, MarketSource.Dshfind)) {
+                            FilterChip(source == next, {
+                                if (source != next) {
+                                    source = next
+                                    community = next
+                                    communityFilter = communityFilter.reset()
+                                    scope.launch(Dispatchers.IO) { runCatching { prefs.putString(COMMUNITY, next.key) } }
+                                }
+                            }, { Text(if (next == MarketSource.Pro) marketSourcePro else marketSourceDshfind) })
+                        }
+                    }
+                    Text(
+                        if (source == MarketSource.Pro) marketSourceNotePro else marketSourceNoteDshfind,
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(bottom = 12.dp),
+                    )
+                }
                 OutlinedTextField(
                     value = query, onValueChange = { query = it }, singleLine = true,
                     placeholder = { Text(pluginsSearch) }, modifier = Modifier.fillMaxWidth(),
                 )
-                if (count > 0) TextButton(onClick = { showWeb = !showWeb }) {
-                    Text(if (showWeb) pluginsHideWeb else pluginsShowWebCount(count.toLong()))
+                MarketFilterRows(strings, results, filter, official) {
+                    if (official) officialFilter = it else communityFilter = it
                 }
             }
         }
@@ -121,27 +170,66 @@ internal fun PluginMarket(
                 DshSettingsRow(if (linked == null) marketNoFilteredPlugins else marketLinkNotFound(linked))
             }
             else -> items(entries, key = { it.name }) { entry ->
-                val prior = installed[entry.name]
-                val label = when {
-                    !entry.sourceReady -> marketSectionFailed
-                    prior?.version in entry.withdrawn -> marketBlockedBadge
-                    entry.version in entry.withdrawn -> marketBlockedBadge
-                    entry.needsApp != null -> marketNeedsApp(entry.needsApp)
-                    prior?.installed == true -> if (entry.allowsInstall(prior)) marketUpdateAvailable else commonInstalled
-                    entry.risk == "high" -> marketRiskHigh
-                    entry.risk == "medium" -> marketRiskMedium
-                    else -> entry.version
-                }
-                if (linked != null) {
-                    DshSettingsRow(entry.title, subtitle = entry.summary, value = label)
-                    DshSettingsRow(pluginsSource, subtitle = entry.target.spec)
-                    DshSettingsRow(pluginsDetailsTitle, subtitle = entry.name,
-                        enabled = !state.loading, onClick = { onSelect(PluginChange(prior, entry)) })
-                } else DshSettingsRow(
-                    title = entry.title, subtitle = "${entry.name} · ${entry.summary}", value = label,
-                    enabled = !state.loading, onClick = { onSelect(PluginChange(prior, entry)) },
+                val metrics = marketMetrics(stats[entry.name], choices?.get("plugin:" + entry.name)?.liked == true)
+                DshSettingsRow(
+                    title = entry.title, value = label(entry),
+                    subtitle = listOfNotNull(metrics, entry.name + " · " + entry.summary).joinToString("\n"),
+                    modifier = Modifier.testTag("market-row:" + entry.name), onClick = { details = entry.name },
                 )
             }
+        }
+    }
+}
+
+@Composable
+internal fun MarketFilterRows(
+    s: L10n, results: MarketResults, filter: MarketFilter, official: Boolean, change: (MarketFilter) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    fun orderLabel(order: MarketOrder) = when (order) {
+        MarketOrder.Default -> s.marketSortDefault
+        MarketOrder.Trending -> s.marketSortTrending
+        MarketOrder.Downloads -> s.marketSortDownloads
+        MarketOrder.Likes -> s.marketSortLikes
+        MarketOrder.Newest -> s.marketSortNewest
+    }
+    val gap = Arrangement.spacedBy(8.dp)
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = gap) {
+        if (official) {
+            for ((section, title) in listOf(null to s.marketSectionAll,
+                MarketSection.Official to s.marketSectionOfficial, MarketSection.Adapted to s.marketSectionAdapted)) {
+                FilterChip(filter.section == section, { change(filter.copy(section = section)) }, { Text(title) })
+            }
+        } else if (results.hidden > 0 || filter.web) {
+            TextButton(onClick = { change(filter.copy(web = !filter.web)) }) {
+                Text(if (filter.web) s.pluginsHideWeb else s.pluginsShowWebCount(results.hidden.toLong()))
+            }
+        }
+        Box {
+            TextButton(onClick = { expanded = true }, modifier = Modifier.testTag("market-sort")) {
+                Text(s.marketSortLabel + " · " + orderLabel(filter.order))
+            }
+            DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+                for (order in MarketOrder.entries) DropdownMenuItem(
+                    text = { Text(orderLabel(order)) },
+                    onClick = { expanded = false; change(filter.copy(order = order)) },
+                )
+            }
+        }
+        if (filter.active) TextButton(onClick = { change(filter.reset()) }) { Text(s.marketResetFilters) }
+    }
+    if (results.categories.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = gap) {
+        FilterChip(filter.category == null, { change(filter.copy(category = null)) }, { Text(s.marketAllCategories) })
+        for (category in results.categories) {
+            FilterChip(filter.category == category.id, { change(filter.copy(category = category.id)) }, { Text(category.text) })
+        }
+    }
+    if (results.tags.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = gap) {
+        for (tag in results.tags) {
+            val selected = tag.id in filter.tags
+            FilterChip(selected, {
+                change(filter.copy(tags = if (selected) filter.tags - tag.id else filter.tags + tag.id))
+            }, { Text(tag.text) })
         }
     }
 }

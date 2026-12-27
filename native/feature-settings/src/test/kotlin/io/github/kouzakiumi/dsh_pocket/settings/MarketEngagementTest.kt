@@ -4,6 +4,8 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.storage.SecretStore
 import java.time.Instant
 import java.util.Base64
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import okhttp3.*
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
@@ -14,6 +16,41 @@ import org.junit.Test
 
 class MarketEngagementTest {
     private val epoch = Instant.ofEpochSecond(1_700_000_000)
+
+    @Test fun countsAndFiltersMatchBothDirectoriesAndKeepOfficialPins() {
+        assertEquals("999", formatMarketCount(999, "zh"))
+        assertEquals("1.2k", formatMarketCount(1200, "en"))
+        assertEquals("1.5w", formatMarketCount(15000, "zh-Hans"))
+        assertEquals("15k", formatMarketCount(15000, "en"))
+        assertEquals("12w", formatMarketCount(120000, "zh"))
+        assertEquals("1.2M", formatMarketCount(1200000, "en"))
+        val index = Json.parseToJsonElement("""{"format":1,"metadata":{
+            "categories":{"tools":{"title":{"zh":"工具","en":"Tools"}}},
+            "labels":{"npm":{"title":"npm"},"editor":{"title":{"zh":"编辑","en":"Editor"}}}
+        },"plugins":[{"name":"package","metadata":{"category":"tools","labels":["npm","editor"]},
+            "versions":[{"version":"1.0.0","publishTimestamp":30,"source":{"type":"npm"}}]}]}""").jsonObject
+        val sidecar = Json.parseToJsonElement("""{"schema":1,"plugins":{
+            "package":{"tier":"community","version":"1.0.0","dshGo":{"adapted":true},
+            "risk":{"level":"low","flags":[]}}}}""").jsonObject
+        val pin = parseMarket(index, sidecar, "en", "2.3.25").single()
+        val web = pin.copy(name = "web", webOnly = true)
+        val older = pin.copy(name = "older", target = pin.target.copy(published = 10))
+        val incoming = listOf(older, pin.copy(target = MarketTarget("2.0.0", "package@2.0.0")), web)
+        val rows = mergeMarket(incoming, listOf(pin))
+        assertEquals(listOf(older, pin, web), rows)
+        assertTrue(mergeMarket(incoming, null).none { it.allowsInstall(null) })
+        val filter = MarketFilter(tags = setOf("editor"))
+        val stats = mapOf("package" to MarketCounts(20, 3, 5), "older" to MarketCounts(30, 1, 5))
+        val community = filter.apply(rows, false, "编辑 tools", stats)
+        assertEquals(listOf("Editor"), community.tags.map { it.text })
+        assertEquals(listOf(older, pin), community.entries)
+        assertEquals(1, community.hidden)
+        assertEquals(rows, filter.copy(category = "tools").apply(rows, false, "", stats).entries)
+        assertEquals(rows, filter.copy(section = MarketSection.Adapted).apply(rows, true, "", stats).entries)
+        assertEquals(listOf(pin, older), filter.copy(order = MarketOrder.Trending).apply(rows, false, "", stats).entries)
+        assertEquals(listOf(pin, web, older), filter.copy(order = MarketOrder.Newest).apply(rows, true, "", stats).entries)
+    }
+
     private class Secrets : SecretStore {
         var stored: String? = null
         override suspend fun read(key: String): String? {
