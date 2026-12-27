@@ -122,6 +122,38 @@ class HiveSeatScreenTest {
     }
 
     @Test
+    fun crossDeviceSwitchHonoursLegacyOptOutThenSavesToTheSamePreference() {
+        val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "hive-test-" + java.util.UUID.randomUUID()
+        val prefs = io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore(context, name)
+        val restore = StateRestorationTester(rule)
+        try {
+            assertTrue(prefs.putBoolean("hive_across", false))
+            restore.setContent {
+                DshTheme(darkTheme = false) {
+                    val mesh = rememberHiveAcross(prefs)
+                    if (mesh.loaded && !mesh.saving) HiveAcrossRow(mesh, strings)
+                }
+            }
+            fun ready() {
+                rule.waitUntil(5_000) { rule.onAllNodesWithTag("hive-across").fetchSemanticsNodes().size == 1 }
+            }
+            ready()
+            node("hive-across").assertIsOff().performClick()
+            rule.waitUntil(5_000) { prefs.boolean("hive_across") == true }
+            ready()
+            restore.emulateSavedInstanceStateRestore()
+            ready()
+            node("hive-across").assertIsOn().performClick()
+            rule.waitUntil(5_000) { prefs.boolean("hive_across") == false }
+            ready()
+            node("hive-across").assertIsOff()
+        } finally {
+            context.deleteSharedPreferences(name)
+        }
+    }
+
+    @Test
     fun backClosesRoomDetailsFirstAndMemberShortcutKeepsTheRecipient() {
         show()
         node("hive-side-show").performClick()

@@ -36,10 +36,18 @@ fun HiveRoute(
     initialRoom: String? = null,
     defaultCwd: String? = null,
     across: Boolean = true,
+    mesh: HiveAcrossState = rememberHiveAcross(),
 ) {
-    val client = remember(HiveCarrierKey(carrier), across) { HiveWatchClient(carrier, across) }
-    key(client) {
-        HiveConnected(client, strings, onBack, modifier, onOpenMemberChat, disabledLocally, isLocalHost, initialRoom, defaultCwd)
+    if (!mesh.loaded) {
+        HiveRoomScreen(HiveRoomScreenState(loading = true), strings, HiveRoomCallbacks(onBack = onBack), modifier)
+        return
+    }
+    val joined = across && mesh.enabled
+    val client = remember(HiveCarrierKey(carrier), joined) { HiveWatchClient(carrier, joined) }
+    CompositionLocalProvider(LocalHiveAcross provides mesh) {
+        key(client) {
+            HiveConnected(client, strings, onBack, modifier, onOpenMemberChat, disabledLocally, isLocalHost, initialRoom, defaultCwd)
+        }
     }
 }
 
