@@ -191,20 +191,20 @@ fun NewChatModelSheet(
     onSelected: (ModelSelection) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val catalogs = LocalChatModelCatalog.current ?: remember(directory) {
+    val shared = LocalChatModelCatalog.current
+    val catalogs = shared ?: remember(directory) {
         ChatModelCatalog(scope, read = directory::listModels)
-    }.also { own ->
-        DisposableEffect(own) {
-            own.start()
-            onDispose { own.retire() }
-        }
+    }
+    DisposableEffect(catalogs) {
+        catalogs.start()
+        onDispose { if (shared == null) catalogs.retire() }
     }
     val dismissal = rememberPickerDismissal(catalogs, onDismiss)
     var submitted by remember(catalogs) { mutableStateOf(false) }
     var query by remember(catalogs) { mutableStateOf("") }
     val snapshot by catalogs.state.collectAsState()
     val shown = snapshot
-    val phase = shown.catalog?.let { ChatModelPhase.Ready(it, selected ?: it.defaultSelection) }
+    val phase = shown.catalog?.let { ChatModelPhase.Ready(it, selected) }
         ?: if (shown.loading) ChatModelPhase.Loading else ChatModelPhase.Error(null)
     val state = ChatModelSheetState(phase, query)
     DshBottomSheet(
@@ -215,6 +215,7 @@ fun NewChatModelSheet(
             if (submitted) state.copy(actionError = saveError) else state,
             strings, { query = it }, catalogs::refresh,
             readOnly = readOnly || shown.loading,
+            useCatalogDefault = autoDismiss,
             onSelect = {
                 if (!readOnly && catalogs.accepts(shown)) {
                     submitted = true

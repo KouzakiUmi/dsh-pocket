@@ -928,10 +928,19 @@ private fun HostDestinations(
         }
         composable<BotsRoute> { entry ->
             fun active() = model.owns(carrier) && nav.currentBackStackEntry === entry
-            BotPage(carrier, strings, back, ::active, directory = model.chatDirectory,
-                hostKind = model.hostKind, alerts = botAlerts,
-                web = remember(entry) { model.pluginWeb(carrier) }, local = model.managedLocal, relay = model.relayHost) {
-                if (active()) nav.navigate(PluginSettingsPage("ds-bot"))
+            val credentials = model.modelRevision
+            val safe = model.safeMode
+            val extras = remember(entry, carrier, credentials, model.managedLocal, safe) {
+                if (model.agentOnly) null else HostModelExtras(carrier, model.managedLocal && !safe,
+                    active = { active() && model.modelRevision == credentials && model.safeMode == safe },
+                    root = { false })
+            }
+            CompositionLocalProvider(LocalChatModelCatalog provides model.chatCatalog, LocalChatModelExtras provides extras) {
+                BotPage(carrier, strings, back, ::active, directory = model.chatDirectory,
+                    hostKind = model.hostKind, alerts = botAlerts,
+                    web = remember(entry) { model.pluginWeb(carrier) }, local = model.managedLocal, relay = model.relayHost) {
+                    if (active()) nav.navigate(PluginSettingsPage("ds-bot"))
+                }
             }
         }
         composable<JobsRoute> { entry ->

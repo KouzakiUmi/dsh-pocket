@@ -38,6 +38,7 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.SocketPolicy
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -116,6 +117,16 @@ class NativeChatDeviceTest {
     private val createdDraft = AtomicBoolean()
     private val draftSent = AtomicBoolean()
     private val failAfterCreate = AtomicBoolean()
+
+    private class ModelHost {
+        val reads = AtomicInteger()
+        val release = java.util.concurrent.CountDownLatch(1)
+        val writes = LinkedBlockingQueue<JSONObject>()
+        val picks = java.util.concurrent.ConcurrentHashMap<String, JSONObject>()
+        val fail = AtomicBoolean()
+    }
+
+    private var models: ModelHost? = null
 
     // Only restoration tests expose a stable engine ID and manually release the first baseline.
     private class RestoreHost {
@@ -273,10 +284,32 @@ class NativeChatDeviceTest {
                     }
                     val rpc = JSONObject(request.body.readUtf8())
                     val value = when (val path = request.path) {
-                        "/api/models/catalog" -> JSONObject("""{
+                        "/api/models/catalog" -> models?.let { host ->
+                            val count = host.reads.incrementAndGet()
+                            if (count == 1) {
+                                check(host.release.await(20, java.util.concurrent.TimeUnit.SECONDS))
+                                return MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
+                            }
+                            if (host.fail.get()) return MockResponse().setResponseCode(503)
+                            JSONObject("""{"default":{"provider":"fixture","model":"p"},
+                                "groups":[{"id":"fixture","models":[{"id":"p","name":"First"},
+                                {"id":"alt","name":"Alternate $count"}]}]}""")
+                        } ?: JSONObject("""{
                             "default":{"provider":"fixture","model":"p","reasoningEffort":"high"},
                             "groups":[{"id":"fixture","models":[{"id":"p","name":"DeepSeek-V4-Pro"}]}]
                         }""")
+                        "/api/session/selectModel" -> {
+                            val host = models ?: return MockResponse().setResponseCode(404)
+                            val pick = rpc.getJSONObject("payload").getJSONObject("args").getJSONObject("request")
+                            host.writes.add(pick)
+                            host.picks[pick.getString("sessionId")] = pick
+                            JSONObject().put("selected", pick)
+                        }
+                        "/api/session/projections" -> {
+                            val host = models ?: return MockResponse().setResponseCode(404)
+                            val id = rpc.getJSONObject("payload").getJSONObject("args").getJSONObject("request").getString("sessionId")
+                            JSONObject().put("values", JSONObject().put("modelSelection", JSONObject().put("next", host.picks[id])))
+                        }
                         "/api/deviceHub/list" -> {
                             if (restore == null || request.method != "POST") return MockResponse().setResponseCode(404)
                             restore.identities.add(rpc)
@@ -601,6 +634,69 @@ class NativeChatDeviceTest {
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP))
         }
         node("entry-preview-text").assert(hasText(text))
+    }
+
+    private fun openModels() {
+        val buttons = compose.onAllNodes(hasTestTag("chat-model-picker") and isEnabled())
+        compose.waitUntil(10_000) { buttons.fetchSemanticsNodes().isNotEmpty() }
+        buttons.onFirst().performSemanticsAction(SemanticsActions.OnClick)
+        node("chat-model-sheet").assertExists()
+    }
+
+    @Test fun newChatSharesDelayedCatalogAndAppliesOneVerifiedChoiceOnFirstSend() {
+        val host = ModelHost().also { models = it }
+        withChatHost(1) { port ->
+            signIn(port)
+            node("directory-ready").assertExists()
+            openModels()
+            node("chat-model-loading").assertExists()
+            compose.waitUntil(5_000) { host.reads.get() > 0 }
+            assertEquals(1, host.reads.get())
+            host.release.countDown()
+            node("chat-model-row:fixture/alt").performClick()
+            compose.waitUntil(10_000) { gone("chat-model-sheet") }
+            assertEquals(2, host.reads.get())
+            assertTrue(host.writes.isEmpty() && draftCreates.isEmpty())
+            node("composer-field").performTextReplacement("send using alt")
+            enabledNode("composer-primary").performClick()
+            take(draftCreates)
+            val selected = take(host.writes)
+            assertEquals("shared", selected.getString("sessionId"))
+            assertEquals("alt", selected.getString("model"))
+            assertEquals("shared", take(prompts).getString("sessionId"))
+            assertTrue(host.writes.isEmpty())
+        }
+    }
+
+    @Test fun existingChatRefreshesOpenPickerOnHostEventAndRetriesOnlyTheRead() {
+        val host = ModelHost().also { models = it }
+        withMainChat(1) {
+            openModels()
+            node("chat-model-loading").assertExists()
+            assertEquals(1, host.reads.get())
+            host.release.countDown()
+            node("chat-model-row:fixture/alt").assertExists()
+            assertEquals(2, host.reads.get())
+            host.fail.set(true)
+            val (socket, stream) = take(eventStreams)
+            assertTrue(socket.send(JSONObject().put("type", "item").put("streamId", stream)
+                .put("value", JSONObject().put("type", "emit").put("event", "llm/adapters-updated")).toString()))
+            node("chat-model-load-error").assertExists()
+            assertEquals(3, host.reads.get())
+            assertTrue(host.writes.isEmpty())
+            host.fail.set(false)
+            node("chat-model-retry").performClick()
+            node("chat-model-row:fixture/alt").performClick()
+            val selected = take(host.writes)
+            assertEquals("main", selected.getString("sessionId"))
+            assertEquals("alt", selected.getString("model"))
+            compose.waitUntil(10_000) { gone("chat-model-sheet") }
+            assertEquals(4, host.reads.get())
+            node("composer-field").performTextInput("existing")
+            enabledNode("composer-primary").performClick()
+            assertEquals("main", take(prompts).getString("sessionId"))
+            assertTrue(host.writes.isEmpty())
+        }
     }
 
     @Test fun newChatDefersCreationAndDoubleSubmitDeliversOnlyOneFirstPrompt() = withChatHost(1) { port ->

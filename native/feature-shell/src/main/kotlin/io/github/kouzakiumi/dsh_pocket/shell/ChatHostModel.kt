@@ -137,6 +137,18 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             check(connection.hasDsh)
             SessionDirectory.from(carrier)
         }
+        private fun newCatalog() = ChatModelCatalog(viewModelScope, current = {
+            host === this && connection.hasDsh && current() && status != ChatHomeStatus.SignInRequired
+        }) {
+            check(carrier.allowsEndpoint("models/catalog"))
+            directory.listModels()
+        }
+        var catalog by mutableStateOf(newCatalog())
+            private set
+        fun replaceCatalog() {
+            catalog.retire()
+            catalog = newCatalog()
+        }
         val key = UUID.randomUUID().toString()
         val binding: Int = connection.binding(bindings)
         val approvalAttempts = ApprovalAttempts()
@@ -274,6 +286,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         private set
     fun credentialsChanged(source: DshCarrier) {
         if (owns(source) && managedLocal) {
+            host?.replaceCatalog()
             modelRevision++
             selection?.chosenModel = null
             refresh()
@@ -324,6 +337,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         connection.remote?.let { it.kind + ":" + it.id } ?: "local:local".takeIf { managedLocal }
     }
     val chatDirectory get() = host?.takeIf { it.connection.hasDsh }?.directory
+    val chatCatalog get() = host?.takeIf { it.connection.hasDsh }?.catalog
     val chatView get() = host?.view
     val childDrafts get() = host?.childDrafts
     val hivePrivate get() = host?.hivePrivate
@@ -690,6 +704,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         emitNotifications(notifications.onHostChanged(null))
         val previous = host
         host = null
+        previous?.catalog?.retire()
         previous?.voiceModel?.close()
         if (!switching) bindings.clear()
         requestedSession = null
@@ -840,11 +855,23 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         workspaceTask?.cancel()
         awaitWorkspace(source)
         workspaceTask = launchDirectoryTask(source, onFailure = { workspaceFailed = true }) {
+            var refreshDraftModels = false
             workspaceFeed(source.carrier, onReset = {
-                if (isActive && source === directoryHost) awaitWorkspace(source)
+                if (isActive && source === directoryHost) {
+                    // A draft has no session ready event. Retire its rows until the replacement baseline.
+                    if (selection == null) {
+                        source.catalog.invalidate()
+                        refreshDraftModels = true
+                    }
+                    awaitWorkspace(source)
+                }
             }).collect {
                 ensureActive()
                 if (source !== directoryHost) return@collect
+                if (refreshDraftModels) {
+                    source.catalog.start()
+                    refreshDraftModels = false
+                }
                 workspace = it
                 val actions = workspaceActions
                 if (actions == null) {

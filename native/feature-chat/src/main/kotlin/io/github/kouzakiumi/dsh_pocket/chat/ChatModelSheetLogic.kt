@@ -209,7 +209,9 @@ internal class ChatModelSheetController(
             val previous = _state.value.phase as? ChatModelPhase.Ready
             val catalog = snapshot.catalog
             when {
-                snapshot.loading -> if (previous == null) _state.update { it.copy(phase = ChatModelPhase.Loading) }
+                snapshot.loading -> if (previous == null || catalog == null) {
+                    _state.update { it.copy(phase = ChatModelPhase.Loading) }
+                }
                 catalog == null -> _state.update { it.copy(phase = ChatModelPhase.Error(null)) }
                 else -> {
                     // Refresh only the shared rows. A slow projection must not undo a selection

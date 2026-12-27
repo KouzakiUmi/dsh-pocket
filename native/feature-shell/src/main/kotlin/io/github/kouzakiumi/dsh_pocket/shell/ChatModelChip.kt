@@ -29,24 +29,14 @@ internal val LocalHeaderCatalog = compositionLocalOf<ModelCatalog?> { null }
 /** Shared by the title and keyboard. Never pin the host's displayed default as the user's choice. */
 @Composable
 internal fun rememberHeaderCatalog(model: ChatHostModel): ChatModelCatalog? {
-    val directory = model.chatDirectory ?: return null
-    val carrier = model.carrier ?: return null
-    val revision = model.modelRevision
-    val scope = rememberCoroutineScope()
-    val catalog = remember(directory, carrier, revision) {
-        ChatModelCatalog(scope, current = {
-            model.owns(carrier) && model.chatDirectory === directory && model.modelRevision == revision
-        }) {
-            check(carrier.allowsEndpoint("models/catalog"))
-            directory.listModels()
-        }
-    }
-    DisposableEffect(catalog) { onDispose { catalog.retire() } }
+    val catalog = model.chatCatalog ?: return null
     val session = model.selection?.session
     LifecycleStartEffect(catalog) {
-        // A new-chat draft has no session stream to signal a return from provider settings.
-        catalog.refresh()
-        onStopOrDispose { }
+        catalog.start()
+        onStopOrDispose {
+            // Do not reuse a draft's catalog after a visit to provider settings.
+            if (model.selection == null) catalog.invalidate()
+        }
     }
     LaunchedEffect(catalog, session) {
         session?.modelCatalogRevision?.collect(catalog::hostChanged)

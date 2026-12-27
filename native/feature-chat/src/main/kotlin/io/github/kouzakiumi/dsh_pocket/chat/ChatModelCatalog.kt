@@ -57,10 +57,15 @@ class ChatModelCatalog(
         }
     }
 
+    fun invalidate() {
+        job?.cancel()
+        job = null
+        result.value = Snapshot(null, true)
+    }
+
     fun retire() {
         retired = true
-        job?.cancel()
-        result.value = Snapshot(null, true)
+        invalidate()
     }
 }
 
