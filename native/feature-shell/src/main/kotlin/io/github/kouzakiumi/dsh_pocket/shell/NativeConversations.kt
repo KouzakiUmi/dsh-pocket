@@ -115,7 +115,7 @@ private class ChatFilePreview(val chat: Conversation, val cwd: String?, val path
 @Serializable internal data class PluginSettingsPage(val plugin: String? = null)
 @Serializable internal object MediaSettingsPage
 @Serializable internal object AgentRoutePage
-@Serializable internal object LibraryRoute
+@Serializable internal data class LibraryRoute(val archivedOnly: Boolean = false)
 
 internal tailrec fun Context.findComponentActivity(): ComponentActivity? = when (this) {
     is ComponentActivity -> this
@@ -687,13 +687,13 @@ private fun HostDestinations(
                 },
             )
         }
-        composable<LibraryRoute> {
+        composable<LibraryRoute> { entry ->
             SessionLibrary(carrier, strings, back, { id ->
-                if (model.carrier === carrier) {
+                if (model.owns(carrier)) {
                     model.requestSession(carrier, id)
                     back()
                 }
-            })
+            }, archivedOnly = entry.toRoute<LibraryRoute>().archivedOnly)
         }
     }
 }
@@ -932,7 +932,7 @@ private fun ChatListContent(
                 "forum" -> onSetupPage(ShellPage.Forum)
                 "community" -> onSetupPage(ShellPage.Community)
                 "share-profile" -> inbox.offer(ShellEntry.Share())
-                "search" -> navigate(LibraryRoute)
+                "search" -> navigate(LibraryRoute())
                 "workspaces" -> manage?.invoke()
                 "web" -> navigate(SessionWebRoute)
                 "models" -> navigate(ProviderSettingsPage)
@@ -1000,7 +1000,7 @@ private fun ChatListContent(
         val botDrawer = botAlerts.drawer(model.sessions, workspace, shell.workspaceId, strings) { navigate(BotsRoute) }
         ChatHomeShell(
             drawerActions = rememberDrawerActions(model, view, workspaceActions, strings,
-                onArchived = { navigate(LibraryRoute) }),
+                onArchived = { navigate(LibraryRoute(archivedOnly = true)) }),
             onShare = { row ->
                 val owner = model.carrier
                 if (owner != null && model.drawer === shell && model.owns(owner) &&
@@ -1012,7 +1012,7 @@ private fun ChatListContent(
             leading = botDrawer.leading, collapseVersions = view.versions.index::collapse,
             hostLabel = hostLabel, hostKind = model.hostKind,
             hostStatus = if (drawerStatus == ChatHomeStatus.Ready) strings.remoteConnected else null,
-            onSwitchHost = { navigate(RemoteHostsPage) }, onOpenLibrary = { navigate(LibraryRoute) },
+            onSwitchHost = { navigate(RemoteHostsPage) }, onOpenLibrary = { navigate(LibraryRoute()) },
             onOpenAgents = { navigate(AgentRoutePage) }, onSettingsSearch = onSettingsSearch,
             onHostDetails = if (model.managedLocal) onEngine else null,
             onOpenFeatures = ::showFeatures, onAddWorkspace = addWorkspace, detailOpen = details != null,
@@ -1064,7 +1064,7 @@ private fun ChatListContent(
                         if (model.drawer === shell) model.refresh()
                     })
                 DropdownMenuItem(text = { Text(strings.shellSearchChats) },
-                    onClick = { expanded = false; navigate(LibraryRoute) }, modifier = Modifier.testTag("open-library"))
+                    onClick = { expanded = false; navigate(LibraryRoute()) }, modifier = Modifier.testTag("open-library"))
                 DropdownMenuItem(text = { Text(strings.remoteSwitchHost) },
                     onClick = { expanded = false; navigate(RemoteHostsPage) }, modifier = Modifier.testTag("open-remote"))
                 if (chat != null) DropdownMenuItem(text = { Text(strings.commonShare) }, onClick = {

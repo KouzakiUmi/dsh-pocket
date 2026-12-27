@@ -90,8 +90,9 @@ class SessionLibraryLogicTest {
             query = "alpha",
             contentHits = listOf(SessionSearchHit("s3", "matched alpha in body")),
         )
-        assertEquals(listOf("s3", "s1", "s2"), rows.map { it.session.sessionId })
-        assertEquals("matched alpha in body", rows.first().snippet)
+        // 2.3.25 puts local title matches before the host's ranked content-only hits.
+        assertEquals(listOf("s1", "s3", "s2"), rows.map { it.session.sessionId })
+        assertEquals("matched alpha in body", rows[1].snippet)
         assertFalse(rows[0].archived)
         assertTrue(rows[2].archived)
 
@@ -102,6 +103,34 @@ class SessionLibraryLogicTest {
             filter = SessionLibraryFilter.Archived,
         )
         assertEquals(listOf("s2"), archivedOnly.map { it.session.sessionId })
+    }
+
+    @Test fun fullWidthTermsAndFolderNamesRespectVisibilityAndHostRanking() {
+        val rows = listOf(summary("id-only", "AＢＣ build", cwd = "/private/repo"),
+            summary("x", "Other", 80L, cwd = "/work/Project"),
+            summary("y", "Other", 150L, cwd = "C:\\work\\archive\\"),
+            summary("blank", "ABC build").copy(blank = true))
+        fun find(query: String) = filterAndSortSessionRows(rows, emptySet(), query).map { it.session.sessionId }
+        assertEquals(listOf("id-only"), find("ＢuIld　abc ABC"))
+        assertEquals(listOf("x"), find("project other"))
+        assertEquals(listOf("y"), find("archive"))
+        assertTrue(find("private").isEmpty())
+        assertTrue(find("id-only").isEmpty())
+        val hits = listOf(SessionSearchHit("x", "alpha"), SessionSearchHit("y", "alpha"),
+            SessionSearchHit("x", "duplicate"), SessionSearchHit("blank", "alpha"))
+        val ranked = filterAndSortSessionRows(rows, emptySet(), "alpha", hits)
+        assertEquals(listOf("x", "y"), ranked.map { it.session.sessionId })
+        assertEquals("alpha", ranked.first().snippet)
+        assertTrue(sameLibraryQuery(" a B  ", "A    b"))
+        assertFalse(sameLibraryQuery("Ａ", "a"))
+        assertFalse(sameLibraryQuery("a", "a a"))
+    }
+
+    @Test fun excerptOffsetsSurviveSurrogatePairsAndOverlappingTerms() {
+        val excerpt = libraryExcerpt("0123456789🙂0123456789012ＡＢＣ", listOf("ab", "bc"))
+        assertTrue(excerpt.text.startsWith("…🙂"))
+        assertEquals("ＡＢＣ", excerpt.text.substring(excerpt.matches.single()))
+        assertEquals(listOf(1..2), libraryExcerpt("a𐐀b", listOf("𐐨")).matches)
     }
 
     @Test(timeout = 30_000)
@@ -138,6 +167,9 @@ class SessionLibraryLogicTest {
             assertEquals(SessionContentSearchStatus.Ok, controller.state.value.contentSearchStatus)
             assertTrue(controller.state.value.contentHasMore)
             assertEquals(listOf("s2"), controller.state.value.contentHits.map { it.sessionId })
+            controller.updateQuery(" NEW  ")
+            assertEquals(SessionContentSearchStatus.Ok, controller.state.value.contentSearchStatus)
+            assertEquals(listOf("old", "new"), gateway.searchCalls)
 
             mode = "unsupported"
             controller.updateQuery("x")

@@ -30,9 +30,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
@@ -50,6 +54,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClear
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClose
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRetry
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRunning
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonUntitledChat
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellAll
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellArchive
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellArchiveFailed
@@ -107,10 +112,12 @@ fun SessionLibrary(
     onBack: () -> Unit,
     onOpenSession: (String) -> Unit,
     modifier: Modifier = Modifier,
+    archivedOnly: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
-    val controller = remember(carrier, scope) {
-        SessionLibraryController(CarrierSessionLibraryGateway(carrier), scope)
+    val controller = remember(carrier, scope, archivedOnly) {
+        SessionLibraryController(CarrierSessionLibraryGateway(carrier), scope,
+            initialFilter = if (archivedOnly) SessionLibraryFilter.Archived else SessionLibraryFilter.All)
     }
     val state by controller.state.collectAsState()
     val currentOnOpenSession by rememberUpdatedState(onOpenSession)
@@ -158,6 +165,10 @@ internal fun SessionLibraryContent(
 ) {
     val colors = MaterialTheme.colorScheme
     val dshColors = DshThemeTokens.colors
+    val focus = remember { FocusRequester() }
+    val archive = state.filter == SessionLibraryFilter.Archived
+    val terms = remember(state.query) { libraryTerms(state.query) }
+    var autoFocus by remember { mutableStateOf(!archive) }
     var confirmArchive by remember { mutableStateOf<SessionSummary?>(null) }
     var confirmRestoreOpen by remember { mutableStateOf<SessionSummary?>(null) }
     val rows = remember(state.sessions, state.archivedIds, state.query, state.contentHits, state.filter) {
@@ -167,13 +178,19 @@ internal fun SessionLibraryContent(
     val archivedRows = remember(rows) { rows.filter { it.archived } }
 
     DshSettingsScaffold(
-        title = strings.shellSearchChats,
+        title = if (archive) strings.shellArchived else strings.shellSearchChats,
         modifier = modifier.testTag(SessionLibraryTags.Root),
         onNavigateBack = onBack,
         backContentDescription = strings.commonBack,
         contentPadding = PaddingValues(top = DshSpace.sm, bottom = DshSpace.xxxl),
     ) {
         item(key = "controls") {
+            LaunchedEffect(focus) {
+                if (autoFocus) {
+                    autoFocus = false
+                    focus.requestFocus()
+                }
+            }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -186,7 +203,7 @@ internal fun SessionLibraryContent(
                     singleLine = true,
                     placeholder = {
                         Text(
-                            text = strings.shellSearchContentHint,
+                            text = if (archive) strings.shellArchived else strings.shellSearchContentHint,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -209,6 +226,7 @@ internal fun SessionLibraryContent(
                     shape = DshShapeTokens.radiusMd,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .focusRequester(focus)
                         .testTag(SessionLibraryTags.Search),
                 )
 
@@ -294,6 +312,12 @@ internal fun SessionLibraryContent(
         }
 
         when {
+            !archive && terms.isEmpty() -> item(key = "prompt") {
+                Text(strings.shellSearchContentHint,
+                    Modifier.padding(horizontal = DshSpace.gutter, vertical = DshSpace.xxl)
+                        .testTag("session-library-prompt"),
+                    style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+            }
             state.loading && state.sessions.isEmpty() -> item(key = "loading") {
                 Row(
                     modifier = Modifier
@@ -364,6 +388,7 @@ internal fun SessionLibraryContent(
                                 if (index > 0) DshSettingsDivider()
                                 SessionLibraryRowItem(
                                     row = row,
+                                    terms = terms,
                                     busy = row.session.sessionId in state.busySessionIds,
                                     strings = strings,
                                     onClick = { onOpenActiveSession(row.session.sessionId) },
@@ -387,6 +412,7 @@ internal fun SessionLibraryContent(
                                 if (index > 0) DshSettingsDivider()
                                 SessionLibraryRowItem(
                                     row = row,
+                                    terms = terms,
                                     busy = row.session.sessionId in state.busySessionIds,
                                     strings = strings,
                                     onClick = { confirmRestoreOpen = row.session },
@@ -404,7 +430,7 @@ internal fun SessionLibraryContent(
         AlertDialog(
             onDismissRequest = { confirmArchive = null },
             modifier = Modifier.testTag(SessionLibraryTags.ArchiveConfirmDialog),
-            title = { Text(session.title?.takeIf { it.isNotBlank() } ?: session.sessionId) },
+            title = { Text(session.title?.takeIf { it.isNotBlank() } ?: strings.commonUntitledChat) },
             text = { Text(strings.shellArchiveStopsTurn) },
             confirmButton = {
                 TextButton(
@@ -429,7 +455,7 @@ internal fun SessionLibraryContent(
         AlertDialog(
             onDismissRequest = { confirmRestoreOpen = null },
             modifier = Modifier.testTag(SessionLibraryTags.RestoreOpenDialog),
-            title = { Text(session.title?.takeIf { it.isNotBlank() } ?: session.sessionId) },
+            title = { Text(session.title?.takeIf { it.isNotBlank() } ?: strings.commonUntitledChat) },
             text = { Text(strings.shellRestoreBeforeOpening) },
             confirmButton = {
                 TextButton(
@@ -452,8 +478,22 @@ internal fun SessionLibraryContent(
 }
 
 @Composable
+private fun highlighted(text: String, terms: List<String>): androidx.compose.ui.text.AnnotatedString {
+    val excerpt = remember(text, terms) { libraryExcerpt(text, terms) }
+    val primary = MaterialTheme.colorScheme.primary
+    return remember(excerpt, primary) {
+        buildAnnotatedString {
+            append(excerpt.text)
+            for (hit in excerpt.matches) addStyle(SpanStyle(color = primary, fontWeight = FontWeight.SemiBold),
+                hit.first, hit.last + 1)
+        }
+    }
+}
+
+@Composable
 private fun SessionLibraryRowItem(
     row: SessionLibraryRow,
+    terms: List<String>,
     busy: Boolean,
     strings: L10n,
     onClick: () -> Unit,
@@ -461,7 +501,7 @@ private fun SessionLibraryRowItem(
 ) {
     val colors = MaterialTheme.colorScheme
     val dshColors = DshThemeTokens.colors
-    val title = row.session.title?.takeIf { it.isNotBlank() } ?: row.session.sessionId
+    val title = row.session.title?.takeIf { it.isNotBlank() } ?: strings.commonUntitledChat
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -481,7 +521,7 @@ private fun SessionLibraryRowItem(
                 horizontalArrangement = Arrangement.spacedBy(DshSpace.xs),
             ) {
                 Text(
-                    text = title,
+                    text = highlighted(title, terms),
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
                     color = colors.onSurface,
                     maxLines = 1,
@@ -506,15 +546,16 @@ private fun SessionLibraryRowItem(
             val snippet = row.snippet?.takeIf { it.isNotBlank() }
             if (snippet != null) {
                 Text(
-                    text = snippet,
+                    text = highlighted(snippet, terms),
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-            } else if (!row.session.cwd.isNullOrBlank()) {
+            }
+            if (row.folder != null) {
                 Text(
-                    text = row.session.cwd!!,
+                    text = highlighted(row.folder, terms),
                     style = MaterialTheme.typography.bodySmall,
                     color = dshColors.textTertiary,
                     maxLines = 1,
