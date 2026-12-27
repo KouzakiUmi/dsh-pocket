@@ -34,6 +34,18 @@ class PocketInputs(unittest.TestCase):
         self.assertNotIn(b"fallbackRegistries", web)
         self.assertNotIn("root/.npmrc", overlay)
 
+    def test_local_web_uses_the_live_loopback_handshake_while_offline(self):
+        def overlay(version, bridge=True):
+            files = rt.overlay_entries({"dshVersion": version}, with_pnpm=True, with_bridge=bridge)
+            return files[rt.DSH_WEB_PATCH.lstrip("/")].read()
+
+        patch = overlay("0.3.0-rc.4")
+        self.assertIn(b"- id: connection\n  config:\n    recovery:\n      followBrowserNetwork: false\n", patch)
+        self.assertIn(b"- id: dsh-go-bridge", patch)
+        self.assertNotIn(b"trustedHosts", patch)
+        self.assertNotIn(b"followBrowserNetwork", overlay("0.3.0-rc.4", bridge=False))
+        self.assertNotIn(b"followBrowserNetwork", overlay("0.2.1-rc.4"))
+
     def test_linux_tool_cache_must_match_both_size_and_sha256(self):
         data = b"valid"
         record = dict(filename="pool/main/test.deb", size=len(data), sha256=hashlib.sha256(data).hexdigest())

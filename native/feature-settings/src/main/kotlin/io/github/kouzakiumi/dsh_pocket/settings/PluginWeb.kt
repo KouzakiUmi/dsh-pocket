@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
 import android.view.View
+import android.view.ViewGroup
+import androidx.core.view.doOnLayout
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.webkit.*
@@ -61,6 +63,26 @@ interface PluginWebViews {
     fun acceptsDocument(uri: Uri): Boolean = false
     val pluginFileBudget: ((Int, Int, Int) -> PluginFileBudget)? get() = null
     val pluginMedia: PluginMediaHost? get() = null
+}
+
+// Compose fills its parent but AndroidView otherwise defaults to WRAP_CONTENT.
+// In that mode Chromium can report all viewport height units as zero, clipping
+// the sidebar account menu, mode picker and other portalled surfaces to padding.
+internal fun sizePluginWebView(view: WebView) {
+    view.layoutParams = ViewGroup.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
+    )
+}
+
+internal fun webExternalLink(root: String, url: String): Boolean {
+    val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return false
+    return when (uri.scheme?.lowercase()) {
+        "mailto" -> !uri.rawSchemeSpecificPart.isNullOrBlank()
+        "http", "https" -> !uri.host.isNullOrBlank() && uri.userInfo == null &&
+            uri.host.lowercase() !in setOf("127.0.0.1", "localhost", "[::1]") &&
+            !url.startsWith(root, ignoreCase = true)
+        else -> false
+    }
 }
 
 internal const val WEB_MOUNTED = "Boolean(document.querySelector('#root > *'))"
@@ -423,9 +445,17 @@ class PluginWebHost(
             "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws://127.0.0.1:$port; " +
             "object-src 'none'; frame-src 'none'; base-uri 'self'; worker-src 'none'; form-action 'self'"
         view.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
-                !(current() && target != null && request.isForMainFrame && request.method == "GET" &&
-                    webSessionHop(root, withoutFragment(request.url.toString())))
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (!current() || !request.isForMainFrame || request.method != "GET") return true
+                val url = request.url.toString()
+                if (target != null && webSessionHop(root, withoutFragment(url))) return false
+                // Feedback is window.open(..., "_blank"). Only a user gesture on the
+                // active first-party page can leave its isolated WebView.
+                if (home != null && name == null && island == null && request.hasGesture() &&
+                    !request.isRedirect && webExternalLink(root, url)
+                ) view.context.forumBrowser(url)
+                return true
+            }
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val url = request.url.toString()
@@ -510,7 +540,11 @@ class PluginWebHost(
         }
         platform.guard(view) { fail() }
         cookies.setCookie(root, "${page.browserCookie}; Path=/; HttpOnly; SameSite=Strict") { ok ->
-            if (ok && current()) view.loadUrl(root + fragment) else fail()
+            if (!ok || !current()) fail()
+            else view.doOnLayout {
+                if (!current()) return@doOnLayout
+                view.loadUrl(root + fragment)
+            }
         }
     }
 }
@@ -622,6 +656,7 @@ internal fun PluginWebFrame(
                         val view = if (overlay) PluginOverlayView(context) else WebView(context)
                         ready = view
                         WebViewCompat.setProfile(view, profile)
+                        sizePluginWebView(view)
                         val isolated = WebViewCompat.getProfile(view).cookieManager
                         cookies = isolated
                         view.isSaveEnabled = false

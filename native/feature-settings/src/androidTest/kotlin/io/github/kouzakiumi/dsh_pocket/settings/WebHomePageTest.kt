@@ -4,6 +4,9 @@ import android.annotation.SuppressLint
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import androidx.core.view.doOnLayout
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -81,6 +84,47 @@ class WebHomePageTest {
                 document.title = ok && calls.length === 1 ? 'booted' : 'unsafe';
             })().catch(() => document.title = 'unsafe');
         """)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Test fun bottomAccountMenuKeepsAllThreeRowsInsideTheViewport() {
+        // The official page portals its footer menu into body, outside the fixed #root.
+        // A zero CSS viewport leaves only the card padding visible on modern WebView.
+        val html = """<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+            <style>
+            body{margin:0}#root{position:fixed;inset:0}
+            [role=menu]{position:fixed;bottom:44px;left:12px;display:flex;flex-direction:column;
+             padding:4px;max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px)}
+            section{display:flex;flex-direction:column;overflow-y:auto;min-height:0}
+            button{min-height:40px}
+            </style><div id="root"></div>
+            <div role="menu"><section><button>Settings</button><button>Feedback</button><button>Log in</button></section></div>
+            <script>
+             requestAnimationFrame(function() {
+               const card=document.querySelector('[role=menu]').getBoundingClientRect();
+               const rows=[...document.querySelectorAll('button')].map(b=>b.getBoundingClientRect());
+               document.title=card.height>=127 && card.top>=0 && card.bottom<=innerHeight &&
+                rows.every(r=>r.height>=39 && r.top>=card.top && r.bottom<=card.bottom) ? 'visible' : 'clipped';
+             })
+            </script>"""
+        val result = java.util.concurrent.atomic.AtomicReference<String>()
+        compose.setContent {
+            AndroidView(modifier = Modifier.fillMaxSize(), factory = { context ->
+                WebView(context).apply {
+                    sizePluginWebView(this)
+                    settings.javaScriptEnabled = true
+                    settings.blockNetworkLoads = true
+                    webChromeClient = object : WebChromeClient() {
+                        override fun onReceivedTitle(view: WebView, title: String?) {
+                            if (title == "visible" || title == "clipped") result.set(title)
+                        }
+                    }
+                    doOnLayout { loadDataWithBaseURL("https://web.invalid/", html, "text/html", "UTF-8", null) }
+                }
+            }, onReset = null, onRelease = { it.destroy() })
+        }
+        compose.waitUntil(15_000) { result.get() != null }
+        assertEquals("visible", result.get())
     }
 
     @SuppressLint("SetJavaScriptEnabled")

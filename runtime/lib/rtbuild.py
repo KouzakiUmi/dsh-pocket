@@ -1107,6 +1107,13 @@ def overlay_entries(runtime_info, with_python=False, with_pnpm=False, with_bridg
         if not with_bridge:
             patch += "[]\n"
         if with_bridge:
+            # The phone can reach its own authenticated loopback without an Android
+            # default network. Keep the real gateway handshake and reconnect policy.
+            if runtime_info.get("dshVersion") == "0.3.0-rc.4":
+                patch += ("- id: connection\n"
+                          "  config:\n"
+                          "    recovery:\n"
+                          "      followBrowserNetwork: false\n")
             patch += ("#\n"
                       "# dsh-go-bridge: plugin inventory for the app (GET /dsh-go/v1/inventory), loaded by path.\n"
                       "# Do not also install dsh-go-bridge into a profile: two sources of one browser package\n"

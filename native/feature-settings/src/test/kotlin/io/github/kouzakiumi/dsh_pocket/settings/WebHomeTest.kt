@@ -11,6 +11,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WebHomeTest {
+    @Test fun feedbackAndMailLinksLeaveThePageWithoutHandingOffLocalOrUnsafeTargets() {
+        val root = "http://127.0.0.1:4567/"
+        assertTrue(webExternalLink(root, "https://forms.example.org/form?q=ok"))
+        assertTrue(webExternalLink(root, "mailto:feedback@example.org"))
+        for (url in listOf(root, root + "?token=fixture", "http://localhost:12/", "https://[::1]/",
+            "https://user:pass@example.org", "intent://settings", "javascript:alert(1)", "file:///test", "/c/one")) {
+            assertFalse(url, webExternalLink(root, url))
+        }
+    }
+
     @Test fun forwardedBrowserUsesItsOwnAuthorityAndNeverReusesTheNativeCookie(): Unit = runBlocking {
         MockWebServer().use { server ->
             server.start()
