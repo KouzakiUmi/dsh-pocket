@@ -101,6 +101,11 @@ internal class PluginPage(
         }
 }
 
+/** The returning picker result belongs to one document, even on a same-URL reload. */
+internal data class WebPickOrigin(val generation: Int, val url: String) {
+    fun matches(document: Int, current: String?) = generation == document && url == current
+}
+
 /** Only the one-time second load from the original dsh_web_open.js can replace the document. */
 internal fun webSessionHop(root: String, candidate: String): Boolean {
     val prefix = root + "?dsh-go-hop="
@@ -393,8 +398,8 @@ class PluginWebHost(
     internal fun open(
         view: WebView, platform: PluginWebViews, cookies: CookieManager, name: String?, page: PluginPage,
         session: String?, cordis: Boolean, sidebar: Boolean, place: PluginWebPlace?, landing: PluginIsland?,
-        home: WebHomeBridge?, current: () -> Boolean,
-        theme: () -> JsonObject, onReady: (Boolean) -> Unit, fail: () -> Unit,
+        bridge: WebHomeBridge?, current: () -> Boolean,
+        theme: () -> JsonObject, onReady: (Boolean) -> Unit, onGone: () -> Unit, fail: () -> Unit,
     ) {
         check(current() && (name == null || validPluginName(name)))
         val destination = landing?.also { check(name == null && session == null && page.island == null) }?.openTarget()
@@ -404,9 +409,9 @@ class PluginWebHost(
         fun withoutFragment(url: String) = if (fragment.isEmpty()) url else url.removeSuffix(fragment)
         fun matches(url: String) = withoutFragment(url) == root || (target != null && webSessionHop(root, withoutFragment(url)))
         var load = 0
-        if (home != null) {
-            check(island == null && name == null && destination == null)
-            home.attach(view, root, current)
+        if (bridge != null) {
+            check(island == null && (!bridge.isHome || (name == null && destination == null)))
+            bridge.attach(view, root, target, current)
         }
         if (island != null) {
             check(WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER))
@@ -451,7 +456,7 @@ class PluginWebHost(
                 if (target != null && webSessionHop(root, withoutFragment(url))) return false
                 // Feedback is window.open(..., "_blank"). Only a user gesture on the
                 // active first-party page can leave its isolated WebView.
-                if (home != null && name == null && island == null && request.hasGesture() &&
+                if (bridge != null && name == null && island == null && destination == null && request.hasGesture() &&
                     !request.isRedirect && webExternalLink(root, url)
                 ) view.context.forumBrowser(url)
                 return true
@@ -485,7 +490,7 @@ class PluginWebHost(
                 if (!current()) return
                 if (view is PluginOverlayView) view.regions = emptyList()
                 load++
-                home?.started()
+                bridge?.started()
                 onReady(false)
             }
 
@@ -515,7 +520,7 @@ class PluginWebHost(
                 val open = when {
                     island != null -> island.script(++load, theme())
                     destination != null && !opened -> "window.__dshAppOpen(" + destination + ");"
-                    name != null -> "window.__dshAppOpen({pluginItem:[${JsonPrimitive(name)}]});"
+                    name != null && !opened -> "window.__dshAppOpen({pluginItem:[${JsonPrimitive(name)}]});"
                     target != null && !opened -> webSessionTarget(target, cordis)
                     sidebar && !opened -> "window.__dshAppOpen && window.__dshAppOpen({sidebar:true});"
                     place == PluginWebPlace.VoiceInput && !opened ->
@@ -526,8 +531,8 @@ class PluginWebHost(
                     else -> ""
                 }
                 opened = true
-                view.evaluateJavascript(page.opener + "\n" + open, null)
-                home?.finished(view)
+                val opener = page.opener + "\n" + open
+                if (bridge != null) bridge.finished(view, opener) else view.evaluateJavascript(opener, null)
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -538,7 +543,7 @@ class PluginWebHost(
                 if (request.isForMainFrame || response.statusCode == 401) fail()
             }
         }
-        platform.guard(view) { fail() }
+        platform.guard(view) { onGone() }
         cookies.setCookie(root, "${page.browserCookie}; Path=/; HttpOnly; SameSite=Strict") { ok ->
             if (!ok || !current()) fail()
             else view.doOnLayout {
@@ -574,6 +579,7 @@ fun SessionWeb(
     }
     val platform = PluginWebHost.views
     if (relay || host == null || platform == null) {
+        BackHandler(onBack = onClose)
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             TextButton(onClick = onClose) { Text(strings.commonBack) }
             Text(if (relay) strings.webRelayUnavailable else strings.webHostUnavailable)
@@ -590,13 +596,11 @@ internal fun AuthenticatedWeb(
     current: () -> Boolean, onClose: () -> Unit, cordis: Boolean = false, sidebar: Boolean = false,
     place: PluginWebPlace? = null, landing: PluginIsland? = null,
 ) {
-    BackHandler(onBack = onClose)
-    Column(Modifier.fillMaxSize().systemBarsPadding()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onClose) { Text(strings.commonBack) }
-            Text(name ?: strings.commonWeb, maxLines = 1)
-        }
-        PluginWebFrame(host, views, name, session, local, strings, current, cordis, sidebar, place = place, landing = landing)
+    val adapt = LocalWebPhoneLayout.current
+    val bridge = remember(host, adapt, name, session, cordis, sidebar, place, landing) { WebHomeBridge(adapt) }
+    WebPage(bridge, strings, local, onClose) {
+        PluginWebFrame(host, views, name, session, local, strings, current, cordis, sidebar, place = place,
+            landing = landing, bridge = bridge)
     }
 }
 
@@ -605,7 +609,7 @@ internal fun PluginWebFrame(
     host: PluginWebHost, views: PluginWebViews, name: String?, session: String?, local: Boolean, strings: L10n,
     current: () -> Boolean, cordis: Boolean = false, sidebar: Boolean = false,
     island: PluginIsland? = null, onIslandFailure: (() -> Unit)? = null,
-    place: PluginWebPlace? = null, landing: PluginIsland? = null, home: WebHomeBridge? = null,
+    place: PluginWebPlace? = null, landing: PluginIsland? = null, bridge: WebHomeBridge? = null,
 ) {
     val context = LocalContext.current
     var retry by remember { mutableIntStateOf(0) }
@@ -623,17 +627,24 @@ internal fun PluginWebFrame(
     Column(Modifier.fillMaxSize()) {
         key(host, name, session, cordis, sidebar, island, place, landing, retry) {
             var failed by remember { mutableStateOf(false) }
+            var gone by remember { mutableStateOf(false) }
             var unavailable by remember { mutableStateOf(false) }
             var loaded by remember { mutableStateOf(false) }
             val visible = island == null || loaded
             var ready by remember { mutableStateOf<WebView?>(null) }
             var pending by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
             var multiple by remember { mutableStateOf(false) }
+            var document by remember { mutableIntStateOf(0) }
+            var pickedFrom by remember { mutableStateOf<WebPickOrigin?>(null) }
             fun deliver(result: List<Uri>) {
                 val callback = pending ?: return
                 pending = null
-                val valid = result.isNotEmpty() && (multiple || result.size == 1) && result.all(views::acceptsDocument)
-                callback.onReceiveValue(if (valid && owner() && !failed) result.toTypedArray() else null)
+                val origin = pickedFrom
+                pickedFrom = null
+                val valid = result.isNotEmpty() && !failed && loaded && owner() &&
+                    origin?.matches(document, ready?.url) == true &&
+                    (multiple || result.size == 1) && result.all(views::acceptsDocument)
+                callback.onReceiveValue(if (valid) result.toTypedArray() else null)
             }
             val single = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { deliver(listOfNotNull(it)) }
             val many = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { deliver(it) }
@@ -647,10 +658,10 @@ internal fun PluginWebFrame(
                     var cookies: CookieManager? = null
                     try {
                         unavailable = !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) ||
-                            (home != null || island != null) &&
+                            (bridge != null || island != null) &&
                             !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
                         check(!unavailable)
-                        home?.prepare(context)
+                        bridge?.prepare(context)
                         val page = host.prepare(context, local, { live.get() && owner() }, island)
                         check(owner())
                         val view = if (overlay) PluginOverlayView(context) else WebView(context)
@@ -666,11 +677,13 @@ internal fun PluginWebFrame(
                             override fun onShowFileChooser(
                                 webView: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams,
                             ): Boolean {
-                                if (!owner() || !live.get() || pending != null || webView !== view ||
+                                val url = webView.url
+                                if (!owner() || !live.get() || !loaded || failed || url == null || pending != null || webView !== view ||
                                     params.mode !in listOf(FileChooserParams.MODE_OPEN, FileChooserParams.MODE_OPEN_MULTIPLE)) {
                                     callback.onReceiveValue(null)
                                     return true
                                 }
+                                pickedFrom = WebPickOrigin(document, url)
                                 pending = callback
                                 multiple = params.mode == FileChooserParams.MODE_OPEN_MULTIPLE
                                 val types = views.acceptedTypes(params.acceptTypes.toList()).toTypedArray()
@@ -680,8 +693,13 @@ internal fun PluginWebFrame(
                                 return true
                             }
                         }
-                        host.open(view, views, isolated, name, page, session, cordis, sidebar, place, landing, home,
-                            { live.get() && owner() && !failed }, { theme }, { loaded = it }) { failed = true }
+                        val target = if (bridge != null) bridge.landing(session) else session
+                        host.open(view, views, isolated, name, page, target, cordis, sidebar, place, landing, bridge,
+                            { live.get() && owner() && !failed }, { theme }, { readyNow ->
+                                loaded = readyNow
+                                if (!readyNow) document++
+                            },
+                            onGone = { gone = true; failed = true }) { failed = true }
                         awaitCancellation()
                     } catch (cancel: CancellationException) {
                         throw cancel
@@ -693,7 +711,7 @@ internal fun PluginWebFrame(
                         // Never clear the default profile if isolation was unavailable or setup failed.
                         runCatching { cookies?.removeAllCookies(null) }
                         ready?.let { view ->
-                            home?.detach(view)
+                            bridge?.detach(view)
                             runCatching { views.destroy(view) }
                             runCatching { ProfileStore.getInstance().deleteProfile(profile) }
                             ready = null
@@ -724,9 +742,9 @@ internal fun PluginWebFrame(
             }
             when {
                 failed && onIslandFailure != null -> Unit
-                failed -> PluginWebError(strings, unavailable, name != null || island != null) { retry++ }
+                failed -> PluginWebError(strings, unavailable, name != null || island != null, gone) { retry++ }
                 view == null && overlay -> Unit
-                view == null && home != null -> LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
+                view == null && bridge != null -> LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
                 view == null -> Text(if (name == null) strings.stateLoading else strings.pluginsIslandOpening)
                 else -> Box(Modifier.fillMaxSize()) {
                     AndroidView(factory = { view }, modifier = Modifier.fillMaxSize()) {
@@ -743,12 +761,18 @@ internal fun PluginWebFrame(
 }
 
 @Composable
-internal fun PluginWebError(strings: L10n, unavailable: Boolean, plugin: Boolean, retry: () -> Unit) {
+internal fun PluginWebError(
+    strings: L10n, unavailable: Boolean, plugin: Boolean, gone: Boolean = false, retry: () -> Unit,
+) {
     // Leave the floating home and drawer controls clear of the retry action.
     Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
-        Text(if (plugin) strings.pluginsIslandFailed else strings.webPageNotOpened)
+        Text(when {
+            gone -> strings.webPageClosed
+            plugin -> strings.pluginsIslandFailed
+            else -> strings.webPageNotOpened
+        })
         if (unavailable) Text("${strings.commonUpdate} Android System WebView")
-        Button(onClick = retry) { Text(strings.commonRetry) }
+        Button(onClick = retry) { Text(if (gone) strings.webReopen else strings.commonRetry) }
     }
 }

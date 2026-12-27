@@ -130,6 +130,46 @@ class WebHomeTest {
         for (step in listOf(null, "\"none\"", "true", "\"unsupported\"")) assertFalse(webTookBack(step))
     }
 
+    @Test fun backgroundRecoveryReloadsOnlyASuspendedForwardAfterOneMinute() {
+        assertFalse(reloadWebOnResume(local = true, hiddenAt = 123, now = 100_000))
+        assertFalse(reloadWebOnResume(local = false, hiddenAt = 0, now = 100_000))
+        assertFalse(reloadWebOnResume(local = false, hiddenAt = 123, now = 60_123))
+        assertTrue(reloadWebOnResume(local = false, hiddenAt = 123, now = 60_124))
+    }
+
+    @Test fun onlyHomeCanRestoreTheCurrentVerifiedConversationOnReopen() {
+        var verified: String? = "first"
+        val home = WebHomeBridge(true, { verified }) {}
+        val standalone = WebHomeBridge(true)
+        verified = "second"
+        assertEquals("second", home.landing("first"))
+        assertEquals("first", standalone.landing("first"))
+        verified = null
+        assertNull(home.landing("first"))
+        assertNull(standalone.landing(null))
+    }
+
+    @Test fun anOutstandingFileChoiceExpiresEvenOnASameUrlReload() {
+        val url = "http://127.0.0.1:6789/"
+        val choice = WebPickOrigin(1, url)
+        assertTrue(choice.matches(1, url))
+        assertFalse(choice.matches(2, url))
+        assertFalse(choice.matches(1, null))
+        assertFalse(choice.matches(1, url + "?dsh-go-hop=42"))
+    }
+
+    @Test fun targetedPagesReportTheFailedStepInsteadOfAlwaysBlamingAConversation() {
+        val s = L10n.forTag("en")
+        val expected = mapOf(
+            "session" to s.webTargetSessionMissing, "boot" to s.webTargetNotLoaded,
+            "settings" to s.webTargetSettingsMissing, "pluginItem" to s.webTargetPluginMissing,
+            "pluginsTab" to s.webTargetTabMissing, "rightbar" to s.webTargetSidebarFailed,
+            "cordis" to s.webTargetCordisMissing, "newSession" to s.webTargetNewChatFailed,
+            "unknown" to s.webTargetPageFailed,
+        )
+        for ((step, message) in expected) assertEquals(message, webTargetProblem(step, s))
+    }
+
     @Test fun aSharedDraftRequiresItsOwnReceiptAndNeverSubmitsOrReplays() {
         val s = L10n.forTag("en")
         val text = "\");alert('blocked');\n"
