@@ -59,6 +59,7 @@ dependencies {
     implementation(libs.coil.gif)
     implementation(libs.okhttp)
     implementation("com.google.zxing:core:3.5.3")
+    implementation("androidx.webkit:webkit:1.15.0")
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.junit)
     androidTestImplementation(libs.androidx.runner)

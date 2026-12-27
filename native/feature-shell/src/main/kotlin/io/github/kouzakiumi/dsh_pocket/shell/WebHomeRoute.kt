@@ -1,5 +1,10 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -52,12 +57,14 @@ internal fun WebHomeRoute(
     var manage by remember { mutableStateOf(false) }
     val live = { model.owns(carrier) && !model.safeMode && !model.agentOnly &&
         model.status != ChatHomeStatus.SignInRequired && shell.configuration.value?.getOrNull()?.options?.webHome == true }
-    key(page) {
+    val relay = model.relayHost
+    // A relay landing has no script target. Directory updates must never reopen the lease.
+    key(if (relay) carrier else page) {
         // Reporting a session updates the remembered destination for a later visit, not this WebView's key.
         val landing = remember { page?.session }
         val newChat = remember { page?.newChat == true && landing == null }
         WebHome(host, landing, newChat, model.managedLocal, model.relayHost, options.webPhoneLayout, s,
-            current = { live() && model.webVisit === page && page != null },
+            current = { live() && (relay || model.webVisit === page && page != null) },
             onSession = { id -> if (page != null && live()) model.webSession(carrier, page, id) },
             onNative = { if (model.owns(carrier)) shell.change { interfaceMode(false) } },
             onSettings = onSettings, onHost = { open(RemoteHostsPage) },
@@ -81,7 +88,35 @@ internal fun WebHomeRoute(
     if (request != null && incoming != null && !incoming.opensRemote() &&
         (incoming as? ShellEntry.Page)?.page?.availableBeforeLogin != true) {
         if (incoming is ShellEntry.Compose && draft == null) {
-            if (host == null || PluginWebHost.views == null) {
+            if (relay) {
+                // Never inject drafts or files into a tunnel. Offer the original text fallback
+                // only on an explicit copy gesture, without opening any incoming URI.
+                val share = incoming.share
+                val text = share?.text.orEmpty().trim()
+                val files = incoming.replay != null || !share?.images.isNullOrEmpty() ||
+                    !share?.files.isNullOrEmpty() || (share?.skipped ?: 0) > 0
+                if (text.isEmpty()) EntryProblem(if (files) s.webAttachmentFailed else s.webTargetNotLoaded, s) {
+                    model.finishEntry(request)
+                } else AlertDialog(
+                    onDismissRequest = { model.finishEntry(request) }, title = { Text(s.commonCopy) },
+                    text = { Text(text.take(1200) + if (files) "\n\n" + s.webAttachmentFailed else "") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            if (live() && shell.inbox.current === request) {
+                                issue = try {
+                                    checkNotNull(context.getSystemService(ClipboardManager::class.java))
+                                        .setPrimaryClip(ClipData.newPlainText(s.commonCopy, text))
+                                    s.webTextCopied
+                                } catch (_: Exception) { s.commonFailedTryAgain }
+                                model.finishEntry(request)
+                            }
+                        }) { Text(s.commonCopy) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { model.finishEntry(request) }) { Text(s.commonCancel) }
+                    },
+                )
+            } else if (host == null || PluginWebHost.views == null) {
                 EntryProblem(s.webHostUnavailable, s) { model.finishEntry(request) }
             } else EntryDraftDialog(model, request, incoming, s, status, actions, webDraft = {
                 fun owns() = live() && shell.inbox.current === request && model.workspaceActions === actions

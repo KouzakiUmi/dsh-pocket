@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.settings.AgentAvailability
+import io.github.kouzakiumi.dsh_pocket.settings.LocalRelayWeb
 import io.github.kouzakiumi.dsh_pocket.settings.rememberSessionJobs
 import io.github.kouzakiumi.dsh_pocket.settings.QuickPanelPreferences
 import io.github.kouzakiumi.dsh_pocket.settings.QuickPanelDestination
@@ -304,8 +305,16 @@ internal fun NativeConversations(
     // client's open editor must not be restored with a new host or a different service set.
     key(login) {
         val quick by quickPanel.state.collectAsStateWithLifecycle()
-        HostDestinations(strings, model, carrier, activityLifecycle, publisher, inbox, options, onVisualReplies,
-            onEngine, onSettings, onSettingsSearch, quick, onSetupPage, shell)
+        val relay: @Composable (() -> Boolean, (() -> Unit)?) -> Unit = { owner, close ->
+            RelayWebPage(carrier, strings, current = {
+                model.owns(carrier) && model.relayHost && !model.agentOnly && !model.safeMode &&
+                    model.status != ChatHomeStatus.SignInRequired && owner()
+            }, onClose = close)
+        }
+        CompositionLocalProvider(LocalRelayWeb provides relay) {
+            HostDestinations(strings, model, carrier, activityLifecycle, publisher, inbox, options, onVisualReplies,
+                onEngine, onSettings, onSettingsSearch, quick, onSetupPage, shell)
+        }
     }
 }
 

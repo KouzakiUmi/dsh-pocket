@@ -267,6 +267,7 @@ fun WebHome(
     val session by rememberUpdatedState(onSession)
     val bridge = remember(host, adapt, initial, newChat) { WebHomeBridge(adapt, initial) { session(it) } }
     val platform = PluginWebHost.views
+    val remote = LocalRelayWeb.current
     LaunchedEffect(bridge, draft, pending, retry == null) {
         if (draft != null && !pending && retry == null) {
             val result = try { bridge.paste(draft) } catch (cancel: CancellationException) {
@@ -285,11 +286,12 @@ fun WebHome(
     val typing = WindowInsets.ime.getBottom(LocalDensity.current) != 0
     Surface(Modifier.fillMaxSize()) {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-            val chrome = webChrome(maxWidth.value, maxHeight.value, adapt, typing)
+            val chrome = if (relay) WebChrome.Bar else webChrome(maxWidth.value, maxHeight.value, adapt, typing)
             SideEffect { bridge.layout(chrome) }
             when {
+                relay && remote != null -> remote(current, null)
                 pending -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                host == null || platform == null || retry != null -> Column(Modifier.align(Alignment.Center).padding(24.dp)) {
+                relay || host == null || platform == null || retry != null -> Column(Modifier.align(Alignment.Center).padding(24.dp)) {
                     Text(when {
                         retry != null -> s.webPageNotOpened
                         relay -> s.webRelayUnavailable
@@ -313,7 +315,7 @@ fun WebHome(
                     WebChrome.Drawer -> 10.dp
                     else -> 6.dp
                 }), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val button = if (chrome == WebChrome.Seat) 28.dp else 40.dp
+                    val button = if (relay) 44.dp else if (chrome == WebChrome.Seat) 28.dp else 40.dp
                     val context = LocalContext.current
                     val mark = remember(context) {
                         val id = context.resources.getIdentifier("ic_launcher_foreground", "mipmap", context.packageName)
