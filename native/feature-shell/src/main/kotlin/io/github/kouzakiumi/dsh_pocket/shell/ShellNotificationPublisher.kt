@@ -235,11 +235,29 @@ internal class ShellNotificationDispatcher(
     }
 }
 
+/** The opaque category is the only tap input. Each pending request has its own tag. */
+internal class NotificationTaps {
+    private class Tap(val group: String, val open: () -> Unit)
+    private val actions = mutableMapOf<String, Tap>()
+    fun register(effect: ShellNotificationEffect.PostSystem, open: () -> Unit) {
+        val tag = ShellNotificationPublisherPolicy.tagFor(effect.alert.kind.attention, effect.group, effect.key)
+        actions[tag] = Tap(effect.group, open)
+    }
+    fun cancel(effect: ShellNotificationEffect.CancelSystem) {
+        actions.remove(ShellNotificationPublisherPolicy.tagFor(effect.attention, effect.group, effect.key))
+    }
+    fun clear(group: String? = null) {
+        actions.entries.removeAll { group == null || it.value.group == group }
+    }
+    fun take(tag: String, active: (String) -> Boolean): (() -> Unit)? =
+        actions.remove(tag)?.takeIf { active(tag) }?.open
+}
+
 internal class ShellNotificationPublisher(context: Context) {
     private val app = context.applicationContext
     private val sink = AndroidShellNotificationSink(app)
     private val dispatcher = ShellNotificationDispatcher(sink)
-    private val botTaps = BotTapRegistry()
+    private val taps = NotificationTaps()
     private var observer: ShellNotificationAccessObserver? = null
 
     fun prepare(strings: L10n) {
@@ -247,10 +265,15 @@ internal class ShellNotificationPublisher(context: Context) {
         sink.prepare(strings)
     }
 
-    fun publish(effects: List<ShellNotificationEffect>) {
+    fun publish(effects: List<ShellNotificationEffect>, open: ((ShellSessionTarget) -> Unit)? = null) {
         for (effect in effects) when (effect) {
-            is ShellNotificationEffect.CancelGroup -> botTaps.clear(effect.group)
-            ShellNotificationEffect.CancelAll -> botTaps.clear()
+            is ShellNotificationEffect.PostSystem -> if (open != null) {
+                val target = effect.alert.target
+                taps.register(effect) { open(target) }
+            }
+            is ShellNotificationEffect.CancelSystem -> taps.cancel(effect)
+            is ShellNotificationEffect.CancelGroup -> taps.clear(effect.group)
+            ShellNotificationEffect.CancelAll -> taps.clear()
             else -> Unit
         }
         dispatcher.publish(effects)
@@ -259,15 +282,16 @@ internal class ShellNotificationPublisher(context: Context) {
 
     fun postBot(effect: ShellNotificationEffect.PostSystem, open: () -> Unit) {
         publish(listOf(ShellNotificationEffect.CancelGroup(effect.group), effect))
-        botTaps.register(effect, open)
+        taps.register(effect, open)
     }
 
     /** The activity keeps its sanitized resume path. A random, still-posted one-shot category
-     * can additionally restore a Bot in this login. Never read route data from intent extras. */
-    fun consumeBotTap(source: Intent) {
+     * can additionally restore a conversation in this login. Never read route data from intent extras. */
+    fun consumeTap(source: Intent) {
+        if (source.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         if (source.action != ShellNotificationPublisherPolicy.RESUME_ACTION) return
         val tag = source.categories?.singleOrNull() ?: return
-        botTaps.take(tag, dispatcher::currentlyPosted)?.invoke()
+        taps.take(tag, dispatcher::currentlyPosted)?.invoke()
     }
 
     fun refreshAccess() {
@@ -276,7 +300,7 @@ internal class ShellNotificationPublisher(context: Context) {
     }
 
     fun clear() {
-        botTaps.clear()
+        taps.clear()
         dispatcher.clear()
         observer?.update()
     }

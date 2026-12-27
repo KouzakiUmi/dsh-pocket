@@ -227,7 +227,9 @@ internal fun NativeConversations(
     }
     DisposableEffect(model, login, publisher, strings) {
         publisher.prepare(strings)
-        val subscription = model.attachNotifications(strings, publisher::publish)
+        val subscription = model.attachNotifications(strings) { effects ->
+            publisher.publish(effects, model::openNotification)
+        }
         val access = publisher.observeAccessChanges {
             model.refreshNotificationRequests()
             publisher.refreshAccess()

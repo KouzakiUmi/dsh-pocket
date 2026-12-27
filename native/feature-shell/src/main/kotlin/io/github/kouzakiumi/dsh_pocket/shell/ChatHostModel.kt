@@ -942,13 +942,27 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // A live notification binds the route to a specific login. It never supplies a host
+    // credential, a prompt or an approval. Recheck the login again after navigating home.
+    fun openNotification(target: ShellSessionTarget) {
+        val source = directoryHost ?: return
+        if (target.hostKey != source.key || !source.current() || target.sessionId.isBlank()) return
+        inbox?.offer(ShellEntry.Recent(source.view.hostId.orEmpty(), target.sessionId))?.owner = source.key
+    }
+
     fun openRecent(delivery: ShellDelivery, missing: String) {
         val source = directoryHost ?: return
         val registry = workspace ?: return
         val recent = delivery.entry as? ShellEntry.Recent ?: return
         if (inbox?.current !== delivery || status != ChatHomeStatus.Ready || workspaceActions == null) return
+        val owner = delivery.owner
+        if (owner != null && (source.key != owner || !source.current())) {
+            finishEntry(delivery)
+            return
+        }
         source.view.state.cancelRestore()
-        if (recent.host == source.view.hostId && canOpenSavedChat(recent.sessionId, sessions, registry)) {
+        val matches = if (owner == null) recent.host == source.view.hostId else recent.host == source.view.hostId.orEmpty()
+        if (matches && canOpenSavedChat(recent.sessionId, sessions, registry)) {
             this.open(recent.sessionId)
         } else error = missing
         finishEntry(delivery)

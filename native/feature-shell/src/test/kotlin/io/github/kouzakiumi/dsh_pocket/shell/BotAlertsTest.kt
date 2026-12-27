@@ -104,7 +104,7 @@ class BotAlertsTest {
     }
 
     @Test fun tapIsBoundToOpaqueCurrentCategoryAndNeverReplays() {
-        val taps = BotTapRegistry()
+        val taps = NotificationTaps()
         var opened = 0
         fun register(id: String): String {
             val effect = botNotification("hostKey", id, ShellAlertKind.QUESTION, "public")
@@ -112,6 +112,7 @@ class BotAlertsTest {
             assertFalse(spec.tag.contains("hostKey"))
             assertEquals("public", spec.text)
             assertFalse(spec.text.contains(id))
+            taps.clear(effect.group)
             taps.register(effect) { opened++ }
             return spec.tag
         }

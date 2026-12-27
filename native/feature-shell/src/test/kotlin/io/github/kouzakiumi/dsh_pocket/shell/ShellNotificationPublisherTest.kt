@@ -119,6 +119,29 @@ class ShellNotificationPublisherTest {
         )
     }
 
+    @Test fun tapRoutesAreIndependentAndRetireWithTheSessionOrTheSpecificRequest() {
+        val taps = NotificationTaps()
+        var opened: ShellSessionTarget? = null
+        fun register(effect: ShellNotificationEffect.PostSystem): String {
+            val target = effect.alert.target
+            taps.register(effect) { opened = target }
+            return ShellNotificationPublisherPolicy.toSpec(effect).tag
+        }
+        val request = postEffect(key = "turn")
+        val pending = register(request)
+        val done = register(postEffect(kind = ShellAlertKind.DONE, key = "turn"))
+        assertNull(taps.take("invented") { true })
+        taps.cancel(ShellNotificationEffect.CancelSystem(request.group, 1, "turn", emptyList()))
+        assertNull(taps.take(pending) { true })
+        checkNotNull(taps.take(done) { true }).invoke()
+        assertEquals(request.alert.target, opened)
+        assertNull(taps.take(done) { true })
+        assertNull(taps.take(register(request)) { false })
+        val old = register(request)
+        taps.clear(request.group)
+        assertNull(taps.take(old) { true })
+    }
+
     @Test fun manualRequestUsesGenericPublicContentAndReusesPlanRules() {
         val sink = FakeSink()
         val dispatcher = ShellNotificationDispatcher(sink)

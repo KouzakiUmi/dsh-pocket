@@ -126,7 +126,7 @@ internal class ShellModel(app: Application, private val saved: SavedStateHandle)
 
     fun receive(source: Intent) {
         val app = getApplication<Application>()
-        sessionPublisher?.consumeBotTap(source)
+        sessionPublisher?.consumeTap(source)
         if (app is StandaloneChatHost) inbox.receive(app, source, viewModelScope)
     }
     val localGit = (app as? StandaloneChatHost)?.localGit

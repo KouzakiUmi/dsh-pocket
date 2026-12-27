@@ -19,22 +19,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 
-/** The opaque category is the only tap input. One active notification per conversation. */
-internal class BotTapRegistry {
-    private class Tap(val group: String, val open: () -> Unit)
-    private val actions = mutableMapOf<String, Tap>()
-    fun register(effect: ShellNotificationEffect.PostSystem, open: () -> Unit) {
-        clear(effect.group)
-        val tag = ShellNotificationPublisherPolicy.tagFor(effect.alert.kind.attention, effect.group, effect.key)
-        actions[tag] = Tap(effect.group, open)
-    }
-    fun clear(group: String? = null) {
-        actions.entries.removeAll { group == null || it.value.group == group }
-    }
-    fun take(tag: String, active: (String) -> Boolean): (() -> Unit)? =
-        actions.remove(tag)?.takeIf { active(tag) }?.open
-}
-
 internal fun JsonObject.noticeKind(): ShellAlertKind? = when (textValue("kind")) {
     "approval" -> ShellAlertKind.APPROVAL
     "question", "view" -> ShellAlertKind.QUESTION
