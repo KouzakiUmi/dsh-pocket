@@ -147,6 +147,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             private set
         fun replaceCatalog() {
             catalog.retire()
+            newChat.model = null
             catalog = newCatalog()
         }
         val key = UUID.randomUUID().toString()
@@ -819,6 +820,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     private fun requireDirectorySignIn() {
         if (selection != null) return
         status = ChatHomeStatus.SignInRequired
+        host?.catalog?.retire()
         host?.voiceModel?.close()
         stopDirectory()
     }
@@ -858,6 +860,8 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             var refreshDraftModels = false
             workspaceFeed(source.carrier, onReset = {
                 if (isActive && source === directoryHost) {
+                    // A model chosen under the old access grant must not be applied to a new session.
+                    source.newChat.model = null
                     // A draft has no session ready event. Retire its rows until the replacement baseline.
                     if (selection == null) {
                         source.catalog.invalidate()

@@ -75,12 +75,11 @@ internal fun ModelPickerButton(selection: ModelSelection?, strings: L10n, enable
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .padding(start = 6.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        BoxWithConstraints(Modifier.weight(1f, fill = false).widthIn(max = em * 10f)) {
+        BoxWithConstraints(Modifier.weight(1f, fill = false).padding(end = 3.dp).widthIn(max = em * 10f)) {
             if (maxWidth >= em * 2.5f) {
                 val label = if (effort != null && measure.measure(full, style, maxLines = 1).size.width > constraints.maxWidth)
                     AnnotatedString(name) else full
-                ChatMotionLabel(label, style = style, color = if (enabled) colors.onSurface else muted,
-                    modifier = Modifier.padding(end = 3.dp))
+                ChatMotionLabel(label, style = style, color = if (enabled) colors.onSurface else muted)
             }
         }
         ChatGlyph(0xe007, size = 16, color = muted)

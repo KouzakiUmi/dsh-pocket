@@ -668,6 +668,32 @@ class NativeChatDeviceTest {
         }
     }
 
+    @Test fun replacementWorkspaceRetainsDraftTextButDoesNotApplyThePreviousAccessModel() {
+        val host = ModelHost().also { models = it }
+        withChatHost(1) { port ->
+            signIn(port)
+            node("directory-ready").assertExists()
+            val publish = workspacePublisher()
+            openModels()
+            host.release.countDown()
+            node("chat-model-row:fixture/alt").performClick()
+            compose.waitUntil(10_000) { gone("chat-model-sheet") }
+            node("composer-field").performTextReplacement("keep my text")
+            publish(JSONObject().put("type", "replace").put("value", JSONObject().put("items", JSONArray())))
+            compose.waitUntil(10_000) {
+                host.reads.get() >= 3 && compose.onAllNodes(hasTestTag("chat-model-picker") and
+                    hasContentDescription("First", substring = true)).fetchSemanticsNodes().isNotEmpty()
+            }
+            assertEquals(3, host.reads.get())
+            node("composer-field").assert(hasText("keep my text"))
+            assertTrue(host.writes.isEmpty() && draftCreates.isEmpty() && prompts.isEmpty())
+            enabledNode("composer-primary").performClick()
+            take(draftCreates)
+            assertEquals("shared", take(prompts).getString("sessionId"))
+            assertTrue(host.writes.isEmpty())
+        }
+    }
+
     @Test fun existingChatRefreshesOpenPickerOnHostEventAndRetriesOnlyTheRead() {
         val host = ModelHost().also { models = it }
         withMainChat(1) {

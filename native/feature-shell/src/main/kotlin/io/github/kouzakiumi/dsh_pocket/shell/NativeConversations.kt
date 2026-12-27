@@ -570,7 +570,7 @@ private fun HostDestinations(
                     ThemePackBackdrop(reducedMotion = !options.animations, lightweight = options.lightweight)
                 }
                 val catalogs = rememberHeaderCatalog(model)
-                val catalog = catalogs?.state?.collectAsStateWithLifecycle()?.value?.catalog
+                val catalog = catalogs?.state?.collectAsStateWithLifecycle()?.value?.takeUnless { it.loading }?.catalog
                 val selected = model.selection
                 val setup = remember(selected, carrier) {
                     fun active() = !routeLeaving && model.owns(carrier) && model.selection === selected &&
