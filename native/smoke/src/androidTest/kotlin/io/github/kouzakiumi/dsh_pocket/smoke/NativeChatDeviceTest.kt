@@ -796,6 +796,22 @@ class NativeChatDeviceTest {
     }
 
     @Test fun titleOpensTrajectoryAndTabsWithoutReplacingTheEditorOrSubscription() = withMainChat(1) {
+        val follow = take(followStreams)
+        fun message(role: String, source: String, text: String) = JSONObject()
+            .put("role", role).put("id", "$role-1").put("source", JSONObject().put("kind", source))
+            .put("content", JSONArray().put(JSONObject().put("type", "text").put("text", text)))
+        val question = "Which files changed?"
+        val answer = "I updated the README and added a test."
+        sendLogRecord(follow, "user/message", message("user", "user", question))
+        startTurn(follow, 1)
+        sendLogRecord(follow, "assistant/message", JSONObject().put("turn", 1).put("step", 1)
+            .put("message", message("assistant", "model", answer)))
+        endTurn(follow, 1, completedReason())
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasText(answer, substring = true)).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(question, substring = true).assertIsDisplayed()
+        compose.onNodeWithText(answer, substring = true).assertIsDisplayed()
         captureFixture("conversation")
         node("composer-field").performTextInput("unsent in detail")
         node("chat-title-pill").performClick()

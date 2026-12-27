@@ -1,5 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -57,6 +59,26 @@ class ChatScreenTest {
     val rule = createComposeRule()
 
     private val en = L10n.of(L10nLocale.En)
+
+    @Test fun suggestionDetailsDisappearTogetherWhenOneDoesNotFitAndLastCardKeepsItsWidth() {
+        var long by mutableStateOf(false)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                val card = ChatSuggestion(0xe01c, androidx.compose.ui.graphics.Color.Blue, "Title", "Hint", "draft")
+                ChatWelcomeContent(true, {}, listOf(card, card.copy(detail = if (long) "X".repeat(300) else "OK"), card),
+                    emptyList(), "Hello", "", {}, modifier = androidx.compose.ui.Modifier.requiredWidth(350.dp))
+            }
+        }
+        rule.onNodeWithText("OK").assertExists()
+        val first = rule.onNodeWithTag("chat-suggest-0").fetchSemanticsNode().boundsInRoot
+        val second = rule.onNodeWithTag("chat-suggest-1").fetchSemanticsNode().boundsInRoot
+        val last = rule.onNodeWithTag("chat-suggest-2").fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertTrue(first.right < second.left)
+        org.junit.Assert.assertEquals(first.width, last.width, 1f)
+        rule.runOnIdle { long = true }
+        rule.onNodeWithText("Hint").assertDoesNotExist()
+        rule.onNodeWithTag("chat-suggest-2").assertExists()
+    }
 
     @Test fun originalWelcomeOnlyOffersSuggestionsWhenConnectedAndReturnsThePrompt() {
         var ready by mutableStateOf(false)

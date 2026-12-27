@@ -108,12 +108,17 @@ class ChatComposerTest {
         compose.waitUntil(10_000) {
             compose.runOnUiThread { editor.isAttachedToWindow && editor.hasWindowFocus() && ime.isActive(editor) }
         }
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val now = android.os.SystemClock.uptimeMillis()
-        for (action in listOf(AndroidKey.ACTION_DOWN, AndroidKey.ACTION_UP)) {
-            instrumentation.sendKeySync(AndroidKey(now, now, action, code, 0, meta))
+        // Deliver to this window's actual AndroidComposeView. System-wide injection via
+        // sendKeySync can be consumed by the emulator's soft keyboard before it reaches
+        // either Compose route. Exercise both the pre-IME and forwarded key paths.
+        compose.runOnUiThread {
+            val now = android.os.SystemClock.uptimeMillis()
+            for (action in listOf(AndroidKey.ACTION_DOWN, AndroidKey.ACTION_UP)) {
+                val key = AndroidKey(now, now, action, code, 0, meta)
+                val consumed = editor.dispatchKeyEventPreIme(key) || editor.dispatchKeyEvent(key)
+                if (action == AndroidKey.ACTION_DOWN) assertTrue("Editor did not handle key $code", consumed)
+            }
         }
-        instrumentation.waitForIdleSync()
         compose.waitForIdle()
     }
     private fun focus() {
@@ -261,9 +266,12 @@ class ChatComposerTest {
         assertTrue(field().getUnclippedBoundsInRoot().bottom <= model.top)
         field().assertIsFocused()
         compose.runOnIdle { focusManager.clearFocus() }
+        // The footer disappears halfway through the original 280 ms transition.
+        compose.mainClock.advanceTimeBy(320)
         footer.assertDoesNotExist()
         field().performTextInput("one\ntwo")
         compose.runOnIdle { focusManager.clearFocus() }
+        compose.mainClock.advanceTimeBy(320)
         footer.assertExists()
         assertEquals("one\ntwo", text())
     }

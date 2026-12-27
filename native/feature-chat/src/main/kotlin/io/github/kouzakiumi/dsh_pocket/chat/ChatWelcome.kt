@@ -5,7 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -147,8 +148,6 @@ fun ChatWelcomeContent(
     modifier: Modifier = Modifier,
     options: @Composable ColumnScope.() -> Unit = {},
 ) {
-    val fire = LocalHostUiAction.current
-    val palette = MaterialTheme.colorScheme
     val style = DshThemeTokens.style
     val spec = style.emptyState
     val compact = spec.layout == ThemeEmptyLayout.compact
@@ -188,38 +187,102 @@ fun ChatWelcomeContent(
             }
             if (ready && expanded && (tips.isNotEmpty() || suggestions.isNotEmpty())) {
                 Spacer(Modifier.height(when { collapsible -> 6.dp; compact || height < 440.dp -> 14.dp; else -> 28.dp }))
-                val columns = if (this@BoxWithConstraints.maxWidth < 334.dp || androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.4f) 1 else 2
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    suggestions.chunked(columns).forEachIndexed { rowIndex, row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.height(IntrinsicSize.Min)) {
-                            row.forEachIndexed { columnIndex, item ->
-                                Surface(
-                                    onClick = {
-                                        if (item.action != null) fire?.invoke(item.action) else onSuggestion(item.prompt)
-                                    },
-                                    modifier = Modifier.weight(1f).fillMaxHeight().testTag("chat-suggest-" + (rowIndex * columns + columnIndex)),
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = DshThemeTokens.surfaces.card.effectiveFill(DshThemeTokens.surfaces.blurEnabled),
-                                ) {
-                                    Row(Modifier.padding(12.dp),
-                                        verticalAlignment = Alignment.CenterVertically) {
-                                        Box(Modifier.size(34.dp).background(item.color.copy(alpha = 0.12f), CircleShape),
-                                            contentAlignment = Alignment.Center) {
-                                            ChatGlyph(item.icon, size = 18, color = item.color)
-                                        }
-                                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                                            Text(item.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                                style = MaterialTheme.typography.labelLarge)
-                                            if (item.detail.isNotEmpty()) Text(item.detail, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                                color = palette.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                                        }
+                if (suggestions.isNotEmpty()) WelcomeSuggestions(suggestions, onSuggestion)
+                if (tips.isNotEmpty()) WelcomeTip(tips)
+            }
+        }
+    }
+}
+
+@Composable
+private fun WelcomeSuggestions(suggestions: List<ChatSuggestion>, onSuggestion: (String) -> Unit) {
+    val fire = LocalHostUiAction.current
+    val style = DshThemeTokens.style
+    val surfaces = DshThemeTokens.surfaces
+    val dark = DshThemeTokens.isDark
+    val palette = MaterialTheme.colorScheme
+    val themed = style.pack != null
+    val variant = style.components.suggestionCardStyle
+    val glass = variant == ThemeSuggestionCardStyle.glass
+    val step = when (variant) {
+        ThemeSuggestionCardStyle.glass -> DshShapeTokens.lg
+        ThemeSuggestionCardStyle.minimal -> DshShapeTokens.sm
+        else -> DshShapeTokens.md
+    }
+    val shape = DshShapeTokens.cornerShape(style.shapes.cardRadius?.toFloat() ?: style.scaleRadius(step.value),
+        style = style.shapes.cornerStyle)
+    val card = surfaces.card
+    val chrome = surfaces.chrome
+    val fill = when {
+        variant == ThemeSuggestionCardStyle.paper -> palette.surfaceContainerLow
+        !glass -> Color.Transparent
+        themed -> card.effectiveFill(surfaces.blurEnabled)
+        surfaces.hasWallpaper -> chrome.effectiveFill(surfaces.blurEnabled)
+        dark -> Color.White.copy(alpha = .07f)
+        else -> palette.onSurface.copy(alpha = .05f)
+    }
+    val border = when (variant) {
+        ThemeSuggestionCardStyle.paper -> BorderStroke(style.borderWidth.coerceIn(.5.dp, 2.dp), palette.outlineVariant)
+        ThemeSuggestionCardStyle.outlined -> BorderStroke(style.borderWidth.coerceIn(1.dp, 2.dp), palette.outline)
+        ThemeSuggestionCardStyle.minimal -> null
+        ThemeSuggestionCardStyle.glass -> when {
+            themed -> BorderStroke(card.hairlineWidthDp.dp, card.hairline)
+            surfaces.hasWallpaper -> BorderStroke(chrome.hairlineWidthDp.dp, chrome.hairline)
+            else -> BorderStroke(.5.dp, if (dark) Color.White.copy(alpha = .08f) else palette.onSurface.copy(alpha = .06f))
+        }
+    }
+    val detail = MaterialTheme.typography.bodySmall
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val gap = 10.dp
+        val cell = (maxWidth - gap) / 2
+        val preferGrid = style.emptyState.suggestionsDisplay == ThemeSuggestionsDisplay.grid
+        val columns = if (cell >= (if (preferGrid) 128.dp else 150.dp)) 2 else 1
+        // 12dp padding on each side of a 34dp badge, followed by a 12dp gap.
+        val textWidth = (if (columns == 2) cell else maxWidth) - 70.dp
+        val width = with(LocalDensity.current) { textWidth.roundToPx().coerceAtLeast(0) }
+        val lines = remember(measurer, detail, suggestions, width, themed) {
+            val fits = suggestions.all {
+                it.detail.isEmpty() || !measurer.measure(it.detail, detail, maxLines = 1,
+                    constraints = Constraints(maxWidth = width)).hasVisualOverflow
+            }
+            when { fits -> 1; themed -> 2; else -> 0 }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+            suggestions.chunked(columns).forEachIndexed { rowIndex, row ->
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    row.forEachIndexed { columnIndex, item ->
+                        val tint = if (glass) item.color else palette.primary
+                        val badge = if (glass || variant == ThemeSuggestionCardStyle.minimal)
+                            tint.copy(alpha = .14f) else Color.Transparent
+                        val showDetail = lines > 0 && item.detail.isNotEmpty()
+                        Surface(
+                            onClick = {
+                                if (item.action != null) fire?.invoke(item.action) else onSuggestion(item.prompt)
+                            },
+                            modifier = Modifier.weight(1f).fillMaxHeight().testTag("chat-suggest-" + (rowIndex * columns + columnIndex)),
+                            shape = shape, color = fill, border = border,
+                        ) {
+                            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(34.dp).background(badge, DshShapeTokens.radiusSm),
+                                    contentAlignment = Alignment.Center) {
+                                    ChatGlyph(item.icon, size = 18, color = tint)
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(item.title, maxLines = if (showDetail) 1 else 2, overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.titleSmall, color = palette.onSurface)
+                                    if (showDetail) {
+                                        Spacer(Modifier.height(1.dp))
+                                        Text(item.detail, maxLines = lines, overflow = TextOverflow.Ellipsis,
+                                            color = DshThemeTokens.colors.textTertiary, style = detail)
                                     }
                                 }
                             }
                         }
                     }
+                    if (row.size < columns) Spacer(Modifier.weight(1f))
                 }
-                if (tips.isNotEmpty()) WelcomeTip(tips)
             }
         }
     }

@@ -73,6 +73,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
 import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.dshShadows
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatViewChatDetails
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveTitle
@@ -563,9 +564,18 @@ fun ChatTopBar(
         state.connection != ChatConnectionState.Connected || !state.sessionReady -> DshThemeTokens.colors.textTertiary
         else -> DshThemeTokens.colors.success
     }
+    val rim = BorderStroke(chrome.hairlineWidthDp.dp, chrome.hairline)
+    val pill = Modifier.dshShadows(CircleShape, chrome)
+    @Composable fun modelKey(modifier: Modifier) {
+        Surface(modifier = modifier.then(pill), shape = CircleShape, color = chrome.fallbackFill, border = rim) {
+            Box(Modifier.heightIn(min = 44.dp).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
+                modelPicker?.invoke()
+            }
+        }
+    }
     @Composable fun roundKey(tag: String, icon: Int, label: String, click: () -> Unit) {
         Surface(onClick = click, shape = CircleShape, color = chrome.fallbackFill,
-            modifier = Modifier.size(44.dp).testTag(tag), border = BorderStroke(1.dp, chrome.hairline)) {
+            modifier = pill.size(44.dp).testTag(tag), border = rim) {
             Box(contentAlignment = Alignment.Center) { ChatGlyph(icon, label) }
         }
     }
@@ -586,7 +596,7 @@ fun ChatTopBar(
                 val click = if (onTitle == null) Modifier else Modifier.clickable(
                     role = Role.Button, onClickLabel = strings.chatViewChatDetails, onClick = onTitle,
                 )
-                Surface(shape = CircleShape, color = chrome.fallbackFill, border = BorderStroke(1.dp, chrome.hairline)) {
+                Surface(modifier = pill, shape = CircleShape, color = chrome.fallbackFill, border = rim) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f, fill = false).heightIn(min = 44.dp).testTag("chat-title-pill").then(click)
                             .padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.Center) {
@@ -609,7 +619,7 @@ fun ChatTopBar(
             if (custom == null || fire == null) {
                 headerActions?.invoke()
                 if (modelPicker != null && (wide || compactModel)) {
-                    Box(Modifier.widthIn(max = if (wide) 184.dp else this@BoxWithConstraints.maxWidth * 0.32f)) { modelPicker() }
+                    modelKey(Modifier.widthIn(max = if (wide) 184.dp else this@BoxWithConstraints.maxWidth * 0.32f))
                 }
                 if (onHive != null) roundKey("open-hive", 0xe09c, strings.hiveTitle, onHive)
                 if (onCall != null) roundKey("chat-call", 0xe0e9, strings.speechCallTile, onCall)
@@ -619,7 +629,7 @@ fun ChatTopBar(
                     .horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (item in custom) when (item.builtin) {
-                        "model" -> if (modelPicker != null) Box(Modifier.widthIn(max = 164.dp)) { modelPicker() }
+                        "model" -> if (modelPicker != null) modelKey(Modifier.widthIn(max = 164.dp))
                         "newChat" -> if (onNewChat != null) roundKey(ChatScreenTags.NewChat, 0xe03f, strings.commonNewChat, onNewChat)
                         "detail" -> if (onTitle != null) roundKey("header-detail", 0xe04c, strings.chatViewChatDetails, onTitle)
                         "schedule" -> roundKey("header-schedule", 0xe0df, strings.viewScheduleTitle) {

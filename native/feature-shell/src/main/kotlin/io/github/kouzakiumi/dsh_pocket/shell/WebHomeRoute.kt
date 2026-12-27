@@ -3,6 +3,7 @@ package io.github.kouzakiumi.dsh_pocket.shell
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.kouzakiumi.dsh_pocket.chat.ChatHomeStatus
 import io.github.kouzakiumi.dsh_pocket.core.platform.entry.IncomingShareFile
 import io.github.kouzakiumi.dsh_pocket.core.platform.entry.NativeShareIntake
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*

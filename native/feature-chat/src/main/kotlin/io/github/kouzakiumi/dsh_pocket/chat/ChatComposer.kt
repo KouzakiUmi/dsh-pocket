@@ -123,6 +123,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.dshShadows
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeSendButtonShape
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeSendButtonStyle
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
@@ -600,9 +601,10 @@ private fun ComposerSurface(
         val shape = DshShapeTokens.cornerShape(radius, style = style.shapes.cornerStyle)
         Column(
             Modifier.fillMaxWidth().testTag(ChatComposerTags.Root)
+                .dshShadows(shape, chrome)
                 .clip(shape)
                 .background(style.composerFill ?: chrome.fallbackFill)
-                .border(1.dp, style.composerBorder ?: chrome.hairline, shape),
+                .border(chrome.hairlineWidthDp.dp, style.composerBorder ?: chrome.hairline, shape),
         ) {
             content(open) { trailingWidth = it }
         }

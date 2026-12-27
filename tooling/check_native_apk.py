@@ -80,7 +80,8 @@ def verify_assets(apk):
         *(f"assets/pocket/activity_{index}.png" for index in range(1, 5)),
         *("assets/agents/" + path.name for path in (ROOT / "app/assets/agents").glob("*.png")),
         "assets/islands/island.js", "assets/islands/island.css", "assets/islands/recipes.json",
-        "assets/web/dsh_web_open.js", "assets/viewer.html", "assets/viewer.js", "assets/viewer.css",
+        *(f"assets/web/dsh_web_{name}.js" for name in ("open", "state", "back", "sidebar", "phone")),
+        "assets/web/dsh_web_phone.css", "assets/viewer.html", "assets/viewer.js", "assets/viewer.css",
         *(AGENT_HOST + name for name in AGENT_FILES),
         *("assets/" + path.relative_to(ROOT / "app/assets").as_posix()
           for path in (ROOT / "app/assets/engine/auth").rglob("*.mjs")),

@@ -1,9 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
-import androidx.compose.foundation.background
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.dshBackdrop
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -41,6 +39,5 @@ internal fun ChatTextScale(content: @Composable () -> Unit) {
 @Composable
 fun Modifier.chatBackdrop(): Modifier {
     if (LocalChatPreferences.current.wallpaper) return this
-    val surfaces = DshThemeTokens.surfaces
-    return background(Brush.verticalGradient(listOf(surfaces.backdropTop, surfaces.backdropBottom)))
+    return dshBackdrop()
 }
