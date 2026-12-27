@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.rememberScrollState
@@ -10,6 +11,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
@@ -23,11 +25,16 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLink
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxLossHandler
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshMuxOptions
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -52,6 +59,101 @@ class HiveRouteTest {
             override fun cancel(streamId: String) = Unit
             override suspend fun close(code: Int, reason: String) = Unit
         }
+    }
+
+    /** Both authenticated hosts intentionally issue the same session key and both request IDs. */
+    private class AskingHost(private val id: String) : DshCarrier by StubCarrier() {
+        val writes = CopyOnWriteArrayList<JsonObject>()
+        private lateinit var emit: (JsonObject) -> Unit
+        override suspend fun openLink(options: DshMuxOptions): DshMuxLink = object : DshMuxLink {
+            lateinit var frames: DshMuxFrameHandler
+            override fun start(onFrame: DshMuxFrameHandler, onLost: DshMuxLossHandler) { frames = onFrame }
+            override fun open(streamId: String, endpoint: String, payload: JsonObject) {
+                emit = { value -> frames(buildJsonObject {
+                    put("type", "item")
+                    put("streamId", streamId)
+                    put("value", value)
+                }) }
+                emit(buildJsonObject { put("node", id) })
+            }
+            override fun sendItem(streamId: String, value: JsonElement?) = Unit
+            override fun endUplink(streamId: String) = Unit
+            override fun cancel(streamId: String) = Unit
+            override suspend fun close(code: Int, reason: String) = Unit
+        }
+
+        override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+            val request = args.getValue("request").jsonObject
+            when (request.getValue("op").jsonPrimitive.content) {
+                "ask-answer", "room-seat-mode" -> writes.add(request)
+                "frames" -> for (raw in request.getValue("frames").jsonArray) {
+                    val frame = raw.jsonArray
+                    if (frame[0].jsonPrimitive.content != "open") continue
+                    val data = when (frame[2].jsonPrimitive.content) {
+                        "$id/hive" -> """
+                            [1,{"room":"r","here":{"id":"$id","name":"$id","agents":[{"id":"codex"}],
+                            "sessions":[{"key":"codex/1","room":"r","seat":"$id","waiting":true,"asks":[
+                            {"id":"a","kind":"permission","title":"Allow?","options":[
+                                {"id":"once","kind":"allow-once","label":"Yes"}]},
+                            {"id":"q","kind":"question","title":"How?","free":true}]}]}}]
+                        """
+                        "$id/t/r" -> """
+                            [1,{"id":"room","at":[1],"open":{"title":"Work"}}],
+                            [2,{"id":"a","at":[2],"seat":{"id":"phone","agent":"codex","node":"phone"}}],
+                            [3,{"id":"b","at":[3],"seat":{"id":"desk","agent":"codex","node":"desk"}}]
+                        """
+                        else -> continue
+                    }
+                    emit(Json.parseToJsonElement("""{"frames":[["data",${frame[1]},[$data]]]}""").jsonObject)
+                }
+            }
+            return DshRpcResult.Ok(Json.parseToJsonElement("""{"ok":true,"result":{}}"""))
+        }
+    }
+
+    @Test
+    fun directHostsWithIdenticalKeysAnswerSeparatelyAcrossOverviewAndRoom() {
+        val phone = AskingHost("phone")
+        val desk = AskingHost("desk")
+        var online by mutableStateOf(true)
+        rule.setContent {
+            val network = HiveNetwork.rememberFor(phone, across = true, profile = null)
+            network.Maintain(keepAlive = true)
+            if (online) LaunchedEffect(network) { network.follow(desk, "computer.test") { online } }
+            CompositionLocalProvider(LocalHiveNetwork provides network) {
+                DshTheme(darkTheme = false) {
+                    network.primary?.let { HiveConnected(it, en, {}) }
+                }
+            }
+        }
+        rule.waitUntil(10_000) { rule.onAllNodesWithTag("hive-approve-once").fetchSemanticsNodes().size == 1 }
+        rule.onNodeWithTag("hive-approve-once").performScrollTo().performClick()
+        rule.waitUntil(10_000) { phone.writes.isNotEmpty() && desk.writes.isNotEmpty() }
+        val permission = Json.parseToJsonElement("""{"op":"ask-answer","key":"codex/1","ask":"a","option":"once"}""")
+        assertEquals(permission, phone.writes.single())
+        assertEquals(permission, desk.writes.single())
+        rule.onNodeWithTag(HiveRoomTags.RoomList).performScrollTo()
+        rule.onNodeWithTag(HiveRoomTags.roomItem("r")).performClick()
+        rule.onNodeWithTag("hive-held-codex/1").assertDoesNotExist()
+        rule.onNodeWithTag("hive-asks-more").performScrollTo().performClick()
+        val once = rule.onAllNodesWithTag(HiveRoomTags.askOption("a", "once"))
+        once[0].assertIsNotEnabled()
+        once[1].assertIsNotEnabled()
+        val fields = rule.onAllNodesWithTag(HiveRoomTags.askFreeText("q"))
+        fields[1].performScrollTo().performTextInput("Only the desktop")
+        rule.onAllNodesWithTag(HiveRoomTags.askSubmit("q"))[1].performScrollTo().performClick()
+        rule.waitUntil(10_000) { desk.writes.size == 2 }
+        assertEquals(Json.parseToJsonElement("""{"op":"ask-answer","key":"codex/1","ask":"q","text":"Only the desktop"}"""),
+            desk.writes.last())
+        fields[1].assertIsNotEnabled()
+        fields[0].assertIsEnabled()
+        rule.runOnIdle { online = false }
+        rule.waitUntil(10_000) { fields.fetchSemanticsNodes().size == 1 }
+        fields[0].performScrollTo().performTextInput("Only the phone")
+        rule.onNodeWithTag(HiveRoomTags.askSubmit("q")).performScrollTo().performClick()
+        rule.waitUntil(10_000) { phone.writes.size == 2 }
+        assertEquals("Only the phone", phone.writes.last().getValue("text").jsonPrimitive.content)
+        assertEquals(2, desk.writes.size)
     }
 
     @Test
