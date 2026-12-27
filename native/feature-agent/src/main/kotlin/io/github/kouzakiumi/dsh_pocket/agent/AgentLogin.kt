@@ -7,6 +7,20 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 
+internal class AgentProvider(val id: String, val name: String, data: JsonObject) {
+    val ready = data.text("state") == "ready"
+    val source = data.text("source")
+    val via = data.text("via")
+    val oauth = data.text("signIn") != null
+    val key = data.text("apiKey") != null
+    val removable = ready && source == "stored"
+    fun supports(type: String) = !(ready && via == type) && when (type) {
+        "oauth" -> oauth
+        "api_key" -> key
+        else -> false
+    }
+}
+
 /** Login jobs never live in a transcript, saved state, a route, or a log message. */
 internal class AgentLogin(val data: JsonObject) {
     val backend = data.text("backend")
@@ -14,6 +28,17 @@ internal class AgentLogin(val data: JsonObject) {
     val state = data.text("state")
     val code = data.text("code")?.takeIf { it.isNotBlank() && it.none(Char::isISOControl) }
     val paste get() = data.text("input") == "code"
+    val prompt = (data["prompt"] as? JsonObject)?.takeIf { backend == "acp:pi" }
+    val options = (prompt?.get("options") as? JsonArray).orEmpty().mapNotNull {
+        val row = it as? JsonObject ?: return@mapNotNull null
+        val id = row.text("id")?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+        id to (row.text("label") ?: id)
+    }
+    val providers = (data["providers"] as? JsonArray).orEmpty().mapNotNull {
+        val row = it as? JsonObject ?: return@mapNotNull null
+        val id = row.text("id")?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+        AgentProvider(id, row.text("name") ?: id, row)
+    }.groupBy { it.id }.values.mapNotNull { it.singleOrNull() }
     val account get() = data.text("auth")
     val canLogin get() = data.flag("login") == true
     val running get() = state == "starting" || state == "waiting"
@@ -30,6 +55,8 @@ internal fun agentLoginPage(backend: String, job: AgentLogin): String? {
         host.split('.').any { it.isEmpty() || it.startsWith("xn--") }) return null
     val method = job.data.text("method")
     val path = uri.rawPath
+    // pi supplies service-specific HTTPS origins with its provider-scoped login job.
+    if (backend == "acp:pi" && method == "providers" && !job.data.text("provider").isNullOrBlank()) return value
     if (method == "device-code" && job.data.text("input") == null && job.code != null) {
         return when (backend) {
             "codex" -> value.takeIf { it == "https://auth.openai.com/codex/device" }
@@ -71,9 +98,12 @@ internal class AgentLoginClient(
     private var opening: CompletableDeferred<Unit>? = null
     private var released = false
     private var ticket: String? = null
+    private var listed: AgentLogin? = null
+    private var providerId: String? = null
 
     private suspend fun auth(
         action: String, id: String? = null, force: Boolean = false, code: String? = null,
+        provider: String? = null, type: String? = null,
     ): AgentLogin {
         val payload = buildJsonObject {
             put("backend", backend)
@@ -81,6 +111,8 @@ internal class AgentLoginClient(
             if (force) put("force", true)
             if (id != null) put("loginId", id)
             if (code != null) put("code", code)
+            if (provider != null) put("provider", provider)
+            if (type != null) put("type", type)
         }
         val result = channel.request("auth", payload, 90.seconds) as? JsonObject
             ?: throw DshProtocolException("Invalid Agent sign-in response")
@@ -93,19 +125,29 @@ internal class AgentLoginClient(
 
     suspend fun status(): AgentLogin {
         check(active() && ticket == null && opening == null)
-        return auth("status").also { check(active()) }
+        return auth("status").also { check(active()); listed = it }
     }
 
-    suspend fun start(force: Boolean): AgentLogin {
+    suspend fun disconnect(provider: AgentProvider): AgentLogin {
+        check(active() && opening == null && ticket == null && backend == "acp:pi")
+        check(provider.removable && listed?.providers?.any { it === provider } == true)
+        listed = null
+        return auth("logout", provider = provider.id).also { check(active()); listed = it }
+    }
+
+    suspend fun start(force: Boolean, provider: AgentProvider? = null, type: String = "oauth"): AgentLogin {
         currentCoroutineContext().ensureActive()
         check(active() && ticket == null && opening == null)
+        if (backend == "acp:pi") check(provider != null && !force)
+        if (provider != null) check(listed?.providers?.any { it === provider } == true && provider.supports(type))
+        providerId = provider?.id
         val pending = CompletableDeferred<Unit>()
         opening = pending
         try {
             // Disposing the UI must not abandon a just-issued Host login whose id is still on the wire.
             return withContext(NonCancellable) {
-                val job = auth("login", force = force)
-                if (job.running) ticket = job.id
+                val job = auth("login", force = force, provider = providerId, type = type.takeIf { backend == "acp:pi" })
+                if (job.running && (providerId == null || job.data.text("provider") == providerId)) ticket = job.id
                 apply(job)
             }
         } finally {
@@ -116,18 +158,26 @@ internal class AgentLoginClient(
 
     suspend fun update(job: AgentLogin, code: String? = null): AgentLogin {
         val id = checkNotNull(ticket)
-        check(active() && job.id == id && job.running && (code == null || job.paste && code.isNotBlank()))
+        check(active() && job.id == id && job.running)
+        if (code != null) {
+            check(code.isNotBlank() && (job.paste || job.prompt != null))
+            if (job.prompt?.text("type") == "select") check(job.options.singleOrNull { it.first == code } != null)
+        }
         val next = auth(if (code == null) "status" else "submit", id, code = code)
         if (next.id != id || ticket != id) throw DshProtocolException("Agent sign-in job changed")
         return apply(next)
     }
 
     private suspend fun apply(job: AgentLogin): AgentLogin {
-        if (!active() || job.running && job.id == null || job.state == "waiting" && job.page == null) {
+        val pi = backend == "acp:pi"
+        val invalidPage = job.state == "waiting" && job.page == null && (!pi || job.data.text("url") != null)
+        if (!active() || job.running && job.id == null || invalidPage ||
+            providerId != null && job.data.text("provider") != providerId) {
             cancel()
             throw DshProtocolException("Invalid or retired Agent sign-in challenge")
         }
         if (!job.running) ticket = null
+        if (pi && job.state == "done") listed = job
         return job
     }
 
