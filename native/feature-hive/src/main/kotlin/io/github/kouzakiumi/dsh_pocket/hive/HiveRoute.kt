@@ -37,6 +37,7 @@ fun HiveRoute(
     defaultCwd: String? = null,
     across: Boolean = true,
     mesh: HiveAcrossState = rememberHiveAcross(),
+    privateLog: HivePrivateLog? = null,
 ) {
     if (!mesh.loaded) {
         HiveRoomScreen(HiveRoomScreenState(loading = true), strings, HiveRoomCallbacks(onBack = onBack), modifier)
@@ -44,7 +45,7 @@ fun HiveRoute(
     }
     val joined = across && mesh.enabled
     val client = remember(HiveCarrierKey(carrier), joined) { HiveWatchClient(carrier, joined) }
-    CompositionLocalProvider(LocalHiveAcross provides mesh) {
+    CompositionLocalProvider(LocalHiveAcross provides mesh, LocalHivePrivateLog provides privateLog) {
         key(client) {
             HiveConnected(client, strings, onBack, modifier, onOpenMemberChat, disabledLocally, isLocalHost, initialRoom, defaultCwd)
         }
@@ -76,6 +77,16 @@ internal fun HiveConnected(
     val scope = rememberCoroutineScope()
     val latestDisabled by rememberUpdatedState(disabledLocally)
     val latestLocal by rememberUpdatedState(isLocalHost)
+    val privateLog = LocalHivePrivateLog.current
+    fun openMember(shown: HiveHostSession) {
+        if (owner == null || onOpenMemberChat == null || client.connection.value !== owner) return
+        val latest = client.view.value
+        val session = latest.sessions.singleOrNull { it.key == shown.key && it.agent == shown.agent &&
+            it.room == shown.room && it.seat == shown.seat } ?: return
+        if (session.room != null && session.seat?.let { latest.seatTarget(session.room, it)?.key } != session.key) return
+        privateLog?.enter(latest, session)
+        onOpenMemberChat(session)
+    }
 
     // The hive feed and room feeds arrive independently. Never substitute the
     // first announced room for either the overview or a pending deep link.
@@ -236,7 +247,7 @@ internal fun HiveConnected(
                     } },
                     onAddTask = { withSeat { work = HiveWorkTarget(target.host, target.room, seat = target.seat) } },
                     onOpenChat = if (onOpenMemberChat != null && target.key != null) {
-                        { withSeat { latest -> latest.directSession(target)?.let(onOpenMemberChat) } }
+                        { withSeat { latest -> latest.directSession(target)?.let(::openMember) } }
                     } else null,
                 )
             }
@@ -335,14 +346,7 @@ internal fun HiveConnected(
                         activeTab = HiveRoomTab.Timeline
                         actionError = null
                     },
-                    onOpenMemberChat = if (owner != null && onOpenMemberChat != null) ({ shown ->
-                        val latest = client.view.value
-                        val session = latest.sessions.singleOrNull { it.key == shown.key && it.agent == shown.agent &&
-                            it.room == shown.room && it.seat == shown.seat }
-                        if (session != null && client.connection.value === owner &&
-                            (session.room == null || session.seat?.let { latest.seatTarget(session.room, it)?.key } == session.key)
-                        ) onOpenMemberChat(session)
-                    }) else null,
+                    onOpenMemberChat = if (owner != null && onOpenMemberChat != null) ::openMember else null,
                     onSelectTab = { activeTab = it },
                     onSelectCell = { selectedCellId = it },
                     onSelectDevice = { selectedDeviceIndex = it },

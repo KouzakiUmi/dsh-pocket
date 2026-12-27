@@ -3,6 +3,7 @@ package io.github.kouzakiumi.dsh_pocket.agent
 import androidx.activity.compose.BackHandler
 import io.github.kouzakiumi.dsh_pocket.chat.secondLookAgents
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,6 +24,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSocketChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeProgressTodo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -134,6 +136,9 @@ fun AgentRoute(
     initialBackend: String? = null,
     initialLive: AgentLiveSession? = null,
     onBackendSettings: ((String) -> Unit)? = null,
+    onLocalSend: ((String, String, String) -> Unit)? = null,
+    onLocalFrame: ((String, List<ChatItem>, Boolean, Boolean) -> Unit)? = null,
+    onLocalLeave: (() -> Unit)? = null,
 ) {
     val model: AgentRouteModel = viewModel { AgentRouteModel() }
     // bind compares carrier identity. Equal-valued replacements still own different sockets.
@@ -142,6 +147,41 @@ fun AgentRoute(
         val state by controller.state.collectAsStateWithLifecycle()
         val hidden by rememberUpdatedState(disabled)
         val active by rememberUpdatedState(current)
+        // Only a handoff to this exact live member can start a local projection.
+        // Never follow a subsequently opened backend from the same list page.
+        val visit = remember(controller) { initialSessionKey }
+        val sent by rememberUpdatedState(onLocalSend)
+        val frame by rememberUpdatedState(onLocalFrame)
+        val leave by rememberUpdatedState(onLocalLeave)
+        var bound by remember(controller) { mutableStateOf(false) }
+        if (visit != null) {
+            DisposableEffect(controller, visit) {
+                controller.onAcceptedText = { key, request, text ->
+                    val chat = controller.state.value.chat
+                    if (active() && key == visit && chat != null && chat.key == visit && chat.connection == AgentConnection.Connected) {
+                        sent?.invoke(key, request, text)
+                        // A push may have reached the single existing observer before the receipt.
+                        val live = chat.timeline
+                        frame?.invoke(key, live.items, live.running, live.queue.isNotEmpty())
+                    }
+                }
+                onDispose {
+                    controller.onAcceptedText = null
+                    leave?.invoke()
+                }
+            }
+            LaunchedEffect(controller, state.chat?.key, state.chat?.connection, state.chat?.timeline) {
+                val chat = controller.state.value.chat
+                if (active() && chat != null && chat.key == visit && chat.connection == AgentConnection.Connected) {
+                    bound = true
+                    val live = chat.timeline
+                    frame?.invoke(visit, live.items, live.running, live.queue.isNotEmpty())
+                } else if (bound && chat?.key != visit) {
+                    controller.onAcceptedText = null
+                    leave?.invoke()
+                }
+            }
+        }
         LifecycleStartEffect(controller) {
             controller.activity.foreground(true)
             onStopOrDispose { controller.activity.foreground(false) }

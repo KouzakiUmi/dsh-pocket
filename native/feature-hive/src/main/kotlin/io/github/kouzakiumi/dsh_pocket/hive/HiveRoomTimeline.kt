@@ -39,6 +39,7 @@ internal data class HiveLine(
     val task: HiveRoomTask? = null,
     val files: List<HiveRoomFile> = emptyList(),
     val memberChat: Boolean = false,
+    val privateChat: Boolean = false,
 )
 
 /** A private exchange is display-only. Never infer its participants by backend or display name. */
@@ -100,7 +101,12 @@ internal fun HiveRoomView.lines(host: HiveHostView, room: String): List<HiveLine
 internal fun HiveRoomTimelineContent(
     roomId: String, host: HiveHostView, roomView: HiveRoomView?, strings: L10n, onManage: ((String, String) -> Unit)?,
 ) {
-    val rows = remember(host, roomId, roomView) { roomView?.lines(host, roomId).orEmpty().asReversed() }
+    val local = if (roomView == null) null else LocalHivePrivateLog.current?.lines(host, roomId, roomView)
+    val rows = remember(host, roomId, roomView, local) {
+        val timeline = roomView?.lines(host, roomId).orEmpty()
+        val merged = if (local.isNullOrEmpty()) timeline else (timeline + local).sortedBy { it.time }
+        merged.asReversed()
+    }
     val scroll = rememberLazyListState()
     var follow by remember { mutableStateOf(true) }
     LaunchedEffect(scroll) {
@@ -113,10 +119,15 @@ internal fun HiveRoomTimelineContent(
     LazyColumn(Modifier.fillMaxSize().testTag(HiveRoomTags.Timeline),
         state = scroll, reverseLayout = true, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
         if (rows.isEmpty()) item { Text(strings.chatTimelineEmpty) }
-        itemsIndexed(rows, key = { _, line -> (if (line.memberChat) "direct:" else "event:") + line.id }) { index, line ->
+        itemsIndexed(rows, key = { _, line -> when {
+            line.privateChat -> "local:" + line.id
+            line.memberChat -> "direct:" + line.id
+            else -> "event:" + line.id
+        } }) { index, line ->
             val before = rows.getOrNull(index + 1)
             val continues = before != null && before.sender == line.sender && before.event == null &&
-                line.event == null && !line.memberChat && !before.memberChat && line.time - before.time < 180_000L
+                line.event == null && !line.memberChat && !before.memberChat && !line.privateChat &&
+                !before.privateChat && line.time - before.time < 180_000L
             val seats = roomView?.seats.orEmpty()
             val name = if (line.sender == HIVE_ROOM_YOU) strings.hiveYou else seats[line.sender]?.displayName ?: line.sender
             val to = line.to.filterNot { it == HIVE_ROOM_YOU }.joinToString(", ") { seats[it]?.displayName ?: it }
@@ -129,8 +140,13 @@ internal fun HiveRoomTimelineContent(
                     else -> Alignment.Start
                 }) {
                 if (line.event == null) {
-                    if (!continues && line.sender != HIVE_ROOM_YOU) {
-                        Text(if (line.memberChat) strings.roomMemberChat + " · " + name else name,
+                    if (!continues && (line.sender != HIVE_ROOM_YOU || line.privateChat)) {
+                        val heading = when {
+                            line.privateChat -> strings.roomPrivateChat + " · " + name
+                            line.memberChat -> strings.roomMemberChat + " · " + name
+                            else -> name
+                        }
+                        Text(heading,
                             Modifier.clickable(enabled = open != null) { open?.invoke() }.padding(bottom = 4.dp),
                             color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
                     }
