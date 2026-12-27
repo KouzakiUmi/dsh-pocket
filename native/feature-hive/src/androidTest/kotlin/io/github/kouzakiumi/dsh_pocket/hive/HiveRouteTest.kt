@@ -53,6 +53,40 @@ class HiveRouteTest {
     }
 
     @Test
+    fun overviewKeepsPeerAsksRoomActivityAndPlaybackOnTheSameCells() {
+        val room = HiveRoomLog()
+        fun add(n: Int, fields: String) {
+            room.know(checkNotNull(HiveRoomRecord.fromJson(Json.parseToJsonElement(
+                """{"id":"$n","at":[$n],"time":$n,$fields}""",
+            ))))
+        }
+        add(1, """"by":"you","open":{"title":"Feature"}""")
+        add(2, """"seat":{"id":"s","agent":"codex","node":"h"}""")
+        add(3, """"by":"you","say":"Hi","to":["s"]""")
+        add(4, """"by":"you","add":{"id":"t","title":"Review","steps":["read","reply"]}""")
+        add(5, """"by":"s","task":"t","on":"4","change":{"state":"doing","who":"s"}""")
+        add(6, """"by":"s","task":"t","on":"5","change":{"step":1}""")
+        add(7, """"by":"s","task":"t","on":"6","change":{"state":"done","result":"yes"}""")
+        val peer = HiveHostView.empty.copy(id = "there", agents = listOf(HiveHostAgent("dsh", "DSH")))
+        val host = HiveHostView.fromJson(Json.parseToJsonElement("""
+            {"id":"h","agents":[{"id":"codex"}],
+             "sessions":[{"key":"codex/chat","room":"r","seat":"s","busy":true}]}
+        """).jsonObject, rooms = mapOf("r" to room), neighbours = listOf(peer),
+            talk = listOf(HiveHostTalk(8, "dsh/direct@there", "codex/chat", "ask", "Ready?", "one@there")))
+        val model = host.overview(emptySet())
+        assertEquals(listOf("you", "0/codex", "1/dsh"), model.canvas.cells.map { it.id })
+        assertEquals(setOf("you"), model.mates("0/codex"))
+        assertEquals(HiveCellStatus.Asked, model.members.first().status)
+        assertEquals(listOf("0/codex"), model.activity.first().to)
+        assertEquals("1/dsh", model.activity.first().cell)
+        assertEquals(listOf(8L, 7L, 3L), model.listed.map { it.time })
+        val past = host.overview(emptySet(), until = 6)
+        assertEquals(HiveCellStatus.Busy, past.members.first().status)
+        assertEquals("reply", past.activity.first().text)
+        assertEquals(listOf(5L, 3L), past.listed.map { it.time })
+    }
+
+    @Test
     fun newRoomRequiresAnAllowedAgentAndKeepsPickOrder() {
         val host = HiveHostView.empty.copy(id = "local",
             agents = listOf("codex", "dsh", "hidden").map { HiveHostAgent(it, it) })
