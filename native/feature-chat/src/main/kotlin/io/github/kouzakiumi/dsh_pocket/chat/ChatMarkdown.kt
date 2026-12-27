@@ -156,8 +156,10 @@ fun ChatMarkdown(
     val currentOnLink by rememberUpdatedState(onLink)
     val currentOnImage by rememberUpdatedState(onImage)
 
+    val repairViews = visualStrings != null && text.length <= ChatMarkdownParser.MAX_INPUT_CHARS
+    fun parse() = ChatMarkdownParser.parse(if (repairViews) fenceBareVisualReplies(text) else text)
     val parsed = if (text.length < ChatMarkdownParser.ASYNC_PARSE_THRESHOLD) {
-        remember(text) { ChatMarkdownParser.parse(text) }
+        remember(text, repairViews) { parse() }
     } else {
         val initial = remember(text) {
             val safe = if (text.length > ChatMarkdownParser.MAX_INPUT_CHARS) {
@@ -176,9 +178,9 @@ fun ChatMarkdown(
             )
         }
         // A changed answer must not retain the previous card while its parse is pending.
-        key(text) {
+        key(text, repairViews) {
             val state by produceState(initialValue = initial) {
-                value = withContext(Dispatchers.Default) { ChatMarkdownParser.parse(text) }
+                value = withContext(Dispatchers.Default) { parse() }
             }
             state
         }

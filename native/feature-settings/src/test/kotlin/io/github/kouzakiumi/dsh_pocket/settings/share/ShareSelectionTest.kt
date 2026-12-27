@@ -11,6 +11,19 @@ class ShareSelectionTest {
     private val strings = L10n.forTag("en")
     private val token = "shareOnlyCredential1234567890"
 
+    @Test fun replySummaryIsRedactedForHumansWhileReplayRetainsItsCardStructure() {
+        val body = "~~~dsh-ui\n" + """{"type":"text","text":"Bearer $token"}""" + "\n~~~"
+        val row = shareSource(listOf(AssistantChatItem("a2", body, "", seq = 2)), "test", strings)
+            .entries.single()
+        assertTrue("~~~dsh-ui" in row.text)
+        val plain = checkNotNull(row.plain)
+        assertTrue(plain.startsWith("[View] Text:"))
+        assertFalse("dsh-ui" in plain)
+        assertFalse(token in plain || token in row.text)
+        assertNull(shareSource(listOf(AssistantChatItem("a3", "hello", "", seq = 3)), "test", strings)
+            .entries.single().plain)
+    }
+
     @Test fun flutterGalleryAndCaptureThresholds() {
         assertEquals(1200, decodeBound(0))
         assertEquals(1200, decodeBound(8))

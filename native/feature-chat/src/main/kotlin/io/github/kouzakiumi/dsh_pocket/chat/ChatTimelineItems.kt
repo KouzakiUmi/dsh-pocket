@@ -85,6 +85,7 @@ internal fun ChatTimelineItem(
     footnote: ChatTurnFootnote? = null,
     hideReasoning: Boolean = false,
     groupedEdit: Boolean = false,
+    replyMenu: ChatReplyMenu? = null,
 ) {
     Column(
         Modifier
@@ -114,6 +115,7 @@ internal fun ChatTimelineItem(
                 labels = labels,
                 onFork = onFork,
                 replyActions = replyActions,
+                replyMenu = replyMenu,
                 footnote = footnote,
                 onVisualDraft = onVisualDraft,
                 onQuote = onQuote,
@@ -231,6 +233,7 @@ private fun AssistantMessage(
     itemKey: String,
     labels: ChatTimelineLabels,
     replyActions: (@Composable (AssistantChatItem) -> Unit)?,
+    replyMenu: ChatReplyMenu?,
     footnote: ChatTurnFootnote?,
     onVisualDraft: ((String) -> Unit)?,
     onFork: ((AssistantChatItem) -> Unit)?,
@@ -247,7 +250,13 @@ private fun AssistantMessage(
     val regenerate = actions?.takeIf { showActions && it.regenerateSeq != null && it.regenerateSeq == item.seq }
     val hasText = item.text.isNotBlank()
     if (menu && hasText && !item.streaming) {
-        MessageMenu(itemKey, item.text, labels, onQuote, onFork = fork, messageId = item.messageId,
+        val plain = remember(item.text, labels.visualStrings) {
+            labels.visualStrings?.let { chatReplyPlainText(item.text, it) } ?: item.text
+        }
+        MessageMenu(itemKey, plain, labels, onQuote, onFork = fork, messageId = item.messageId,
+            pluginText = item.text, reading = replyMenu?.reading == item.id,
+            onShare = replyMenu?.takeIf { item.settledReply }?.let { actions -> { actions.onShare(item) } },
+            onRead = replyMenu?.let { actions -> { actions.onRead(item, plain) } },
             regenerate = regenerate, onClose = { menu = false })
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {

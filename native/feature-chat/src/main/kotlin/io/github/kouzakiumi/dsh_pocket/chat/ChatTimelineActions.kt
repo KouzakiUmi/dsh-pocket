@@ -47,11 +47,19 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGroup
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import kotlinx.coroutines.delay
 import java.text.DateFormat
 import java.util.Date
 
 private enum class MessageAction { Edit, Quote, More }
+
+/** Supplied only by the owning transcript. Nested previews must not share another room's reply. */
+class ChatReplyMenu(
+    val onShare: (AssistantChatItem) -> Unit,
+    val onRead: (AssistantChatItem, String) -> Unit,
+    val reading: String? = null,
+)
 
 /** Keep inline selection available. The sheet is also reachable via the selection toolbar. */
 internal fun Modifier.messageGestures(
@@ -83,12 +91,12 @@ internal fun MessageStamp(time: Long, model: String? = null) {
 
 @Composable
 @Suppress("DEPRECATION")
-private fun copyAction(text: String, labels: ChatTimelineLabels, copied: () -> Unit): () -> Unit {
+private fun copyAction(text: () -> String, labels: ChatTimelineLabels, copied: () -> Unit): () -> Unit {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     return {
         try {
-            clipboard.setText(AnnotatedString(text))
+            clipboard.setText(AnnotatedString(text()))
             copied()
         } catch (_: RuntimeException) {
             labels.visualStrings?.let { Toast.makeText(context, it.commonFailedTryAgain, Toast.LENGTH_SHORT).show() }
@@ -118,7 +126,7 @@ internal fun ReplyActions(
             else labels.visualStrings?.commonCopy ?: labels.markdown.copy
         if (label.isNotBlank()) ReplyButton(
             if (copied) MarkdownIcons.Check else MarkdownIcons.Copy, label, "$tag-copy",
-            copyAction(text, labels) { copied = true },
+            copyAction({ labels.visualStrings?.let { chatReplyPlainText(text, it) } ?: text }, labels) { copied = true },
         )
         extra()
         if (onFork != null) ReplyButton(branchIcon, labels.fork, "$tag-fork", onFork)
@@ -179,13 +187,17 @@ internal fun MessageMenu(
     onFork: (() -> Unit)? = null,
     messageId: String? = null,
     regenerate: ChatReplyActions? = null,
+    pluginText: String = text,
+    onShare: (() -> Unit)? = null,
+    onRead: (() -> Unit)? = null,
+    reading: Boolean = false,
     onClose: () -> Unit,
 ) {
     val strings = labels.visualStrings
     val tag = "$TIMELINE_ITEM_TAG-$itemKey"
     var selecting by remember(text) { mutableStateOf(false) }
     val context = LocalContext.current
-    val copy = copyAction(text, labels) {
+    val copy = copyAction({ text }, labels) {
         strings?.let { Toast.makeText(context, it.commonCopied, Toast.LENGTH_SHORT).show() }
         onClose()
     }
@@ -232,8 +244,13 @@ internal fun MessageMenu(
                     }
                     if (onQuote != null && wholeQuote.isNotBlank()) DshSettingsRow(labels.quote,
                         Modifier.testTag("$tag-quote"), showChevron = false, onClick = { onClose(); onQuote(wholeQuote) })
+                    if (onShare != null && strings != null) DshSettingsRow(strings.commonShare,
+                        Modifier.testTag("$tag-menu-share"), showChevron = false, onClick = { onClose(); onShare() })
+                    if (onRead != null && strings != null) DshSettingsRow(
+                        if (reading) strings.speechReadAloudStop else strings.speechReadAloud,
+                        Modifier.testTag("$tag-menu-read"), showChevron = false, onClick = { onClose(); onRead() })
                 }
-                MessageExtensions(messageId, text, onClose)
+                MessageExtensions(messageId, pluginText, onClose)
                 if (onEdit != null || onFork != null || regenerate != null) DshSheetGroup {
                     if (regenerate != null && strings != null) DshSettingsRow(strings.chatRegenerate,
                         Modifier.testTag("$tag-menu-regenerate"), subtitle = strings.chatRegenerateHint,

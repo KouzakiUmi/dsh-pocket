@@ -92,6 +92,7 @@ fun ChatTimeline(
     workspaceCwd: String? = null,
     onWorkspaceFile: ((String) -> Unit)? = null,
     turnFootnotes: ChatTurnFootnotes? = null,
+    replyMenu: ChatReplyMenu? = null,
 ) {
     var previousKeys by remember(state) { mutableStateOf(emptyList<String>()) }
     var previousSource by remember(state) { mutableStateOf(emptyList<String>()) }
@@ -209,6 +210,7 @@ fun ChatTimeline(
                     onFileAttachment = onFileAttachment,
                     loadImage = loadImage,
                     replyActions = replyActions,
+                    replyMenu = replyMenu,
                     footnote = turnFootnotes?.forItem(item),
                     onVisualDraft = if (item === visualOwner) onVisualDraft else null,
                 )

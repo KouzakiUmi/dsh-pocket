@@ -11,6 +11,35 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VisualReplyTest {
+    @Test fun visualCopyUsesTheFlutterSummaryForBareAndFencedCardsWithoutEatingCodeExamples() {
+        val zh = L10n.of(L10nLocale.Zh)
+        val value = """{"type":"stack","title":"支出","children":[{"type":"metric","label":"月均","value":"¥4,180"}]}"""
+        val expected = "结论在这里。\n\n[视图] 支出：月均=¥4,180\n\n后记"
+        val bare = "结论在这里。\n\n$value\n\n后记"
+        val fenced = "结论在这里。\n\n```dsh-ui\n$value\n```\n\n后记"
+        assertEquals(fenced, fenceBareVisualReplies(bare))
+        assertEquals(expected, chatReplyPlainText(bare, zh))
+        assertEquals(expected, chatReplyPlainText(fenced, zh))
+        val example = "~~~~markdown\n~~~dsh-ui\n$value\n~~~\n~~~~\n~~~json\n$value\n~~~"
+        assertEquals(example, chatReplyPlainText(example, zh))
+        assertEquals(example, fenceBareVisualReplies(example))
+        assertEquals("前文\n[视图]（格式有误，未能显示）", chatReplyPlainText("前文\n~~~dsh-ui\n{\"type\":\"te", zh))
+        assertEquals("prefix $value\n$value suffix", fenceBareVisualReplies("prefix $value\n$value suffix"))
+        val partial = value.dropLast(1)
+        assertEquals(partial, fenceBareVisualReplies(partial))
+    }
+
+    @Test fun quotedAppTitlesAndValidMultilineCardsDoNotIncludeTheirImplementation() {
+        val en = L10n.forTag("en")
+        val app = "> > ~~~dsh-app demo\n> > <TITLE>  <b>Clock</b>   app</TITLE>\n> > <script>run()</script>\n> > ~~~\nMore"
+        assertEquals("> > [Mini app] Clock app\nMore", chatReplyPlainText(app, en))
+        assertEquals("[Mini app] Mini app", chatReplyPlainText("~~~dsh-app\n<title>missing end", en))
+        val body = "{\n\"type\":\"text\",\n\"text\":\"} inside a string\"\n}"
+        assertEquals("[View] Text: } inside a string", chatReplyPlainText(body, en))
+        assertEquals("[View] Chart: A=3,800 USD, B=4,100 USD", chatReplyPlainText(
+            """{"type":"chart","kind":"bar","unit":"USD","categories":["A","B"],"series":[{"values":[3800,4100]}]}""", en))
+    }
+
     @Test fun onlyRoomyTablesAndNonDonutChartsGetTheFullscreenKey() {
         fun table(n: Int, m: Int) = visualTable(List(n) { "Column $it" }, emptyList(), List(m) { listOf("1") })
         assertFalse(table(3, 6).expands())
