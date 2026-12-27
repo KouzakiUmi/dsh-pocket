@@ -19,6 +19,23 @@ internal sealed interface RelayPrompt {
 
 internal enum class Operation { Load, Connect, Browser, Account, Resolve, Pair, Save }
 
+private fun storedOrigin(value: String?) = serverOrigin(value?.takeIf { it.isNotEmpty() } ?: DEFAULT_SERVER)
+
+// A relay id is scoped to a server. A late logout must not forget the next server's host.
+internal fun PrefsStore.forgetSignedOutRelay(origin: String): Boolean = synchronized(ChatViewPrefs) {
+    storedOrigin(string(SERVER_PREF)) != origin || ChatViewPrefs.forgetRemote(this, "relay")
+}
+
+internal fun PrefsStore.saveRelayServer(url: String): Unit = synchronized(ChatViewPrefs) {
+    val previous = string(SERVER_PREF)
+    if (runCatching { storedOrigin(previous) }.getOrNull() == url) return@synchronized
+    val saved = if (url == DEFAULT_SERVER) remove(SERVER_PREF) else putString(SERVER_PREF, url)
+    if (!saved || !runCatching { ChatViewPrefs.forgetRemote(this, "relay") }.getOrDefault(false)) {
+        if (previous == null) remove(SERVER_PREF) else putString(SERVER_PREF, previous)
+        throw RelayFailure("SAVE_FAILED")
+    }
+}
+
 /** UI lifetime owns in-progress operations. A successful shell handoff is the only place
  * where the page relinquishes its obligation to close a newly opened session. */
 internal class RelayPresenter(
@@ -93,8 +110,7 @@ internal class RelayPresenter(
 
     fun restoreHost(id: String?, directory: Boolean = false) = perform(Operation.Load) {
         val saved = withContext(Dispatchers.IO) {
-            val value = preferences.string(SERVER_PREF)?.takeIf { it.isNotEmpty() } ?: DEFAULT_SERVER
-            serverOrigin(value) to (preferences.boolean(COMPACT_PREF) ?: false)
+            storedOrigin(preferences.string(SERVER_PREF)) to (preferences.boolean(COMPACT_PREF) ?: false)
         }
         compact = saved.second
         select(saved.first, persist = false)
@@ -117,11 +133,7 @@ internal class RelayPresenter(
 
     private suspend fun select(value: String, persist: Boolean) {
         val url = serverOrigin(value)
-        if (persist) withContext(Dispatchers.IO) {
-            val ok = if (url == DEFAULT_SERVER) preferences.remove(SERVER_PREF)
-                else preferences.putString(SERVER_PREF, url)
-            if (!ok) throw RelayFailure("SAVE_FAILED")
-        }
+        if (persist) withContext(Dispatchers.IO) { preferences.saveRelayServer(url) }
         server = url
         origin = url
         user = null
@@ -184,8 +196,14 @@ internal class RelayPresenter(
 
     fun logout() = perform(Operation.Save) {
         val account = active()
-        withContext(Dispatchers.IO) { account.logout() }
+        var saved = true
+        withContext(Dispatchers.IO) {
+            account.logout {
+                saved = runCatching { preferences.forgetSignedOutRelay(account.api.origin) }.getOrDefault(false)
+            }
+        }
         refresh()
+        if (!saved) throw RelayFailure("SAVE_FAILED")
     }
 
     fun reset(id: String) = perform(Operation.Save) {

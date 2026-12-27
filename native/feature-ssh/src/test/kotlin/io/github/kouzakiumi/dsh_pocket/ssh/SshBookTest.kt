@@ -34,11 +34,14 @@ internal class FakeVault : SecretStore {
 
 internal class BookFixture(var raw: String? = null) {
     var refuseCommit = false
+    var refuseForget = false
+    val forgotten = mutableListOf<String>()
     val vault = FakeVault()
     val book = SshBook(
         { raw },
         { next -> raw = next; !refuseCommit },
         vault,
+        { id -> forgotten += id; !refuseForget },
     )
 }
 
@@ -114,9 +117,27 @@ class SshBookTest {
         assertFalse(state.raw!!.contains("fixture-"))
         assertFalse(loaded.toString().contains("fixture-"))
         assertFalse("remote.ssh.ssh-test.password" in state.vault.entries)
+        assertTrue(state.forgotten.isEmpty())
         state.book.remove(next)
+        assertEquals(listOf(next.id), state.forgotten)
         assertTrue(state.book.hosts().isEmpty())
         assertEquals(mapOf(other to "unrelated"), state.vault.entries)
+    }
+
+    @Test fun failedRemovalKeepsTheHostItsCredentialsAndTheOriginalRetry(): Unit = runBlocking {
+        val state = BookFixture()
+        state.book.save(null, fixtureHost, fixturePassword)
+        val source = state.book.origin(fixtureHost)
+        state.refuseCommit = true
+        assertTrue(runCatching { state.book.remove(fixtureHost) }.isFailure)
+        assertTrue(state.forgotten.isEmpty())
+        state.refuseCommit = false
+        state.refuseForget = true
+        assertTrue(runCatching { state.book.remove(fixtureHost) }.isFailure)
+        assertEquals(listOf(fixtureHost.id), state.forgotten)
+        assertEquals(fixtureHost, state.book.hosts().single())
+        assertTrue(source.current())
+        assertEquals(fixturePassword.password, source.credentials(fixtureHost).password)
     }
 
     @Test fun missingOrCorruptMetadataAndFailedSecretReadsNeverOverwriteExistingBytes(): Unit = runBlocking {

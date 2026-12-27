@@ -245,6 +245,24 @@ class ChatViewPrefs(private val store: PrefsStore, private val kind: String, pri
 
         fun canReplaceActiveHost(store: PrefsStore): Boolean =
             !draftMigrationPending(store) && (!store.contains(LEGACY_ID) || store.contains(SELECTION))
+
+        /** Like Flutter's ActiveHostController.forget, also handles an inactive saved choice. */
+        fun forgetRemote(store: PrefsStore, kind: String, id: String? = null): Boolean = synchronized(this) {
+            require((kind == "ssh" && !id.isNullOrBlank()) || (kind == "relay" && id == null))
+            val local = ChatViewPrefs(store, "local", "local")
+            val raw = store.string("active_host") ?: return@synchronized true
+            val saved = local.safely(null) { local.legacyView() } ?: return@synchronized true
+            if (saved.kind != kind || (id != null && saved.id != id)) return@synchronized true
+            // Never reinterpret a Flutter remote session or draft as belonging to this phone.
+            saved.bindLegacySelection()
+            if (!canReplaceActiveHost(store)) return@synchronized false
+            if (store.string("active_host") != raw) return@synchronized true
+            val fallback = """{"kind":"local","id":"local"}"""
+            if (store.putString("active_host", fallback)) return@synchronized true
+            // A failed SharedPreferences commit may have updated its in-memory map.
+            if (store.string("active_host") == fallback) store.putString("active_host", raw)
+            false
+        }
     }
 }
 
