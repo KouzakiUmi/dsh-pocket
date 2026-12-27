@@ -1,6 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshProtocolException
 import java.net.URI
 import kotlin.time.Duration.Companion.minutes
@@ -53,6 +55,15 @@ internal class ModelRoutes(private val channel: AgentChannel) {
     private fun invalid(): Nothing = throw DshProtocolException("Unexpected channel response")
 
     private suspend fun snapshot() = channel.request("channels", buildJsonObject {}) as? JsonObject ?: invalid()
+
+    suspend fun restartCandidates(row: ChannelSummary, backend: String, target: ChannelTarget, lang: String): List<AgentLiveSession> {
+        if (target.many) return emptyList()
+        val live = AgentOperations(channel).list(lang).live.filter { it.backendId == backend && it.status != "disposed" }
+        if (live.distinctBy { it.key }.size != live.size || live.any { it.sessionId.isBlank() ||
+                it.key != "${it.backendId}/${it.sessionId}" }) invalid()
+        val hot = backend !in row.uses && backend != "acp:pi" && row.transport == "gateway" && live.all { it.viaGateway == true }
+        return if (hot) emptyList() else live
+    }
 
     private fun summary(row: JsonObject): ChannelSummary {
         val id = row.textField("id")?.takeIf { it.isNotBlank() } ?: invalid()

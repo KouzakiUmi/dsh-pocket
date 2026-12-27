@@ -185,6 +185,9 @@ internal fun AgentController.actions(
     activity = this.activity,
     onBack = onBack,
     onRefresh = this::refresh,
+    onRestart = { chat, sessions, name ->
+        restartForChannel(chat, sessions, name) { current() && enabled(chat.backendId) }
+    },
     onNew = this::startNew,
     onInit = this::initialize,
     onGoal = this::goal,

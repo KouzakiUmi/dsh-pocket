@@ -15,10 +15,13 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import kotlinx.coroutines.*
 
+private class ChannelChoice(val row: ChannelSummary, val sessions: List<AgentLiveSession>)
+
 @Composable
 fun AgentChannelSheet(
     carrier: DshCarrier, strings: L10n, backend: String, current: () -> Boolean,
     onManage: () -> Unit, onSwitched: () -> Unit, onDismiss: () -> Unit,
+    onRestart: (List<AgentLiveSession>, String) -> Unit, onLogin: (() -> Unit)?,
 ) {
     key(EngineOwner(carrier), backend) {
         val channel = remember { AgentSocketChannel(carrier) }
@@ -26,7 +29,7 @@ fun AgentChannelSheet(
             onDispose { CoroutineScope(Dispatchers.Default).launch { channel.close() } }
         }
         AgentChannelChoices(remember(channel) { ModelRoutes(channel) }, strings, backend, current,
-            onManage, onSwitched, onDismiss)
+            onManage, onSwitched, onDismiss, onRestart, onLogin)
     }
 }
 
@@ -35,6 +38,7 @@ fun AgentChannelSheet(
 internal fun AgentChannelChoices(
     routes: ModelRoutes, s: L10n, backend: String, current: () -> Boolean,
     onManage: () -> Unit, onSwitched: () -> Unit, onDismiss: () -> Unit,
+    onRestart: ((List<AgentLiveSession>, String) -> Unit)? = null, onLogin: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -43,7 +47,8 @@ internal fun AgentChannelChoices(
     var revision by remember { mutableIntStateOf(0) }
     var data by remember { mutableStateOf<ChannelDirectory?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    var pending by remember { mutableStateOf<ChannelSummary?>(null) }
+    val restart by rememberUpdatedState(onRestart)
+    var pending by remember { mutableStateOf<ChannelChoice?>(null) }
     var busy by remember { mutableStateOf(false) }
     var updated by remember { mutableStateOf(false) }
     fun active() = scope.isActive && live()
@@ -65,7 +70,19 @@ internal fun AgentChannelChoices(
     val snapshot = data
     val target = snapshot?.targets?.get(backend)
     fun choose(row: ChannelSummary) {
-        if (!busy && pending == null && active() && data === snapshot) pending = row
+        if (busy || pending != null || !active() || data !== snapshot || target == null) return
+        busy = true
+        scope.launch {
+            try {
+                val sessions = if (restart == null) emptyList() else
+                    routes.restartCandidates(row, backend, target, s.locale.tag)
+                if (active() && data === snapshot) pending = ChannelChoice(row, sessions)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (active()) error = s.modelChannelsLoadFailed
+            } finally { busy = false }
+        }
     }
     DshBottomSheet(
         onDismissRequest = { if (updated && active()) changed() else onDismiss() },
@@ -91,7 +108,12 @@ internal fun AgentChannelChoices(
                     }
                     DshSettingsRow(s.channelOfficialTitle, Modifier.testTag("channel-official"), subtitle = status,
                         value = if (!target.many && selected == null && target.active == null) s.channelInUse else null,
-                        enabled = !busy, onClick = if (!target.many && selected != null) ({ choose(selected) }) else null)
+                        enabled = !busy, onClick = when {
+                            !target.many && selected != null -> ({ choose(selected) })
+                            onLogin != null && (target.many || target.oauth == "missing") ->
+                                ({ if (!busy && active()) onLogin() })
+                            else -> null
+                        })
                 }
                 if (choices.isNotEmpty()) DshSettingsSection(title = s.channelCustomGroup) {
                     choices.forEach { row ->
@@ -111,41 +133,62 @@ internal fun AgentChannelChoices(
                 Modifier.fillMaxWidth().testTag("channel-sheet-manage"), enabled = !busy) { Text(s.channelManage) }
         }
     }
-    val row = pending
-    if (row != null && snapshot != null && target != null) {
+    val choice = pending
+    if (choice != null && snapshot != null && target != null) {
+        val row = choice.row
         val enable = backend !in row.uses
         val name = if (enable || target.many) row.name else s.channelOfficial
-        DshConfirmDialog(
+        var working by remember(choice) { mutableStateOf(false) }
+        fun apply(restartNow: Boolean) {
+            if (busy || pending !== choice || !active() || data !== snapshot) return
+            pending = null
+            busy = true
+            scope.launch {
+                try {
+                    val result = routes.assign(row, backend, enable, snapshot, ::active)
+                    if (active()) {
+                        val wake = restart
+                        if (restartNow && result.restartRequired && !result.hot && wake != null) {
+                            wake(choice.sessions, name)
+                        } else {
+                            val notice = if (result.hot) s.channelSwitchedHot(name) else s.channelSwitchedNewChats(name)
+                            Toast.makeText(context, notice, Toast.LENGTH_LONG).show()
+                            if (target.many) {
+                                updated = true
+                                data = result.directory
+                            } else changed()
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    if (active()) {
+                        data = null
+                        error = s.commonSaveFailed
+                    }
+                } finally { busy = false }
+            }
+        }
+        if (working) DshConfirmDialog(
+            title = if (choice.sessions.size == 1) s.agentLiveEndTitle else s.agentLiveEndAllTitle(choice.sessions.size.toLong()),
+            message = s.agentLiveEndBody, destructive = true,
+            confirmLabel = s.agentLiveEnd, dismissLabel = s.commonCancel,
+            onDismiss = { pending = null }, onConfirm = { apply(true) },
+        ) else if (choice.sessions.isNotEmpty()) AlertDialog(
+            title = { Text(s.channelRestartTitle) },
+            text = { Text(s.channelRestartBody(target.label, name)) },
+            onDismissRequest = { pending = null },
+            dismissButton = { TextButton({ apply(false) }) { Text(s.channelRestartLater) } },
+            confirmButton = {
+                Button({
+                    if (choice.sessions.any { it.status == "running" }) working = true else apply(true)
+                }) { Text(s.channelRestartNow) }
+            },
+        ) else DshConfirmDialog(
             title = "${target.label} · $name",
             message = if (enable) s.modelChannelSwitches else s.modelChannelsAccount,
             confirmLabel = s.commonConfirm, dismissLabel = s.commonCancel,
-            onDismiss = { pending = null },
-            onConfirm = {
-                if (!busy && pending === row && active() && data === snapshot) {
-                    pending = null
-                    busy = true
-                    scope.launch {
-                        try {
-                            val result = routes.assign(row, backend, enable, snapshot, ::active)
-                            if (active()) {
-                                val notice = if (result.hot) s.channelSwitchedHot(name) else s.channelSwitchedNewChats(name)
-                                Toast.makeText(context, notice, Toast.LENGTH_LONG).show()
-                                if (target.many) {
-                                    updated = true
-                                    data = result.directory
-                                } else changed()
-                            }
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (_: Exception) {
-                            if (active()) {
-                                data = null
-                                error = s.commonSaveFailed
-                            }
-                        } finally { busy = false }
-                    }
-                }
-            },
+            onDismiss = { pending = null }, onConfirm = { apply(false) },
         )
     }
 }
