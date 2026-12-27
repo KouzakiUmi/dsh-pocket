@@ -24,6 +24,7 @@ private fun leaf(name: String): String = name.substringAfterLast('/').substringA
 internal class HiveUpload(name: String, type: String?, bytes: ByteArray) {
     val size = bytes.size.toLong().also { require(it in 1..HIVE_MAX_FILE) }
     val name = leaf(name)
+    val thumbnail = bytes.takeIf { safeMime(type).startsWith("image/") }
     val payload = buildJsonObject {
         put("name", this@HiveUpload.name)
         put("mediaType", safeMime(type))
@@ -53,6 +54,22 @@ internal sealed interface HiveDocument {
 }
 
 internal class HiveDownload(val name: String, val mime: String, val bytes: ByteArray)
+
+internal enum class HivePreview { Image, Markdown, Text, Binary }
+
+/** Host file type information can be generic for source files and task products. */
+internal fun HiveDownload.preview(document: HiveDocument): HivePreview {
+    val extension = name.substringAfterLast('.', "").lowercase()
+    if (mime in setOf("image/png", "image/jpeg", "image/gif", "image/webp") ||
+        document is HiveDocument.Made && extension in setOf("png", "jpg", "jpeg", "gif", "webp")) {
+        return HivePreview.Image
+    }
+    if ((0 until minOf(2048, bytes.size)).any { bytes[it] == 0.toByte() }) return HivePreview.Binary
+    if (mime == "text/markdown" || extension in setOf("md", "markdown")) return HivePreview.Markdown
+    return if (document is HiveDocument.Made || mime.startsWith("text/") || mime == "application/json") {
+        HivePreview.Text
+    } else HivePreview.Binary
+}
 
 /** A path must originate in the latest finished branch of this exact room on the direct owner. */
 internal fun HiveHostView.containsDocument(room: String, document: HiveDocument): Boolean {
