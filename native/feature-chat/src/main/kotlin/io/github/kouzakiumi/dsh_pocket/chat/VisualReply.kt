@@ -23,6 +23,10 @@ internal sealed interface ReplyPart {
     data class Confirm(val yes: String?, val no: String?) : ReplyPart
     data class Checklist(val label: String?, val items: List<Entry>, val checked: Set<Int>) : ReplyPart
     data class Timer(val label: String?, val seconds: Int = 0, val until: Long? = null) : ReplyPart
+    data class Table(
+        val columns: List<String>, val rows: List<List<String>>, val right: Set<Int>,
+        val trimmedColumns: Boolean, val trimmedRows: Boolean,
+    ) : ReplyPart
 }
 
 private const val CARD_BYTES = 16_384
@@ -116,6 +120,23 @@ internal fun parseVisualReply(block: MarkdownBlock.CodeBlock): VisualReply? {
                     })
                 }
                 "chart" -> chart(obj)
+                "table" -> {
+                    obj.only("columns", "rows")
+                    fun cell(value: JsonElement?, limit: Int) = value?.jsonPrimitive?.contentOrNull
+                        ?.takeIf { it.isNotBlank() }?.let { JsonPrimitive(it).label(CARD_BYTES).take(limit) }.orEmpty()
+                    val columns = obj.getValue("columns").jsonArray
+                    val headers = columns.map {
+                        if (it is JsonObject) {
+                            it.only("label", "align")
+                            cell(it["label"], 40)
+                        } else cell(it, 40)
+                    }
+                    val alignment = columns.map { (it as? JsonObject)?.get("align")?.label() }
+                    val rows = obj.getValue("rows").jsonArray.map { row ->
+                        row.jsonArray.take(8).map { cell(it, 80) }
+                    }
+                    visualTable(headers, alignment, rows)
+                }
                 "checklist" -> {
                     obj.only("label", "title", "items", "options")
                     val checked = mutableSetOf<Int>()
@@ -160,6 +181,28 @@ internal fun parseVisualReply(block: MarkdownBlock.CodeBlock): VisualReply? {
         }
         VisualReply(title, part(JsonObject(root - "title" - "v"), 1))
     } catch (_: Exception) { null }
+}
+
+private val numericCell = Regex("""\s*[¥\x24€£+\-−]?\s*\d[\d,]*(\.\d+)?\s*(%|‰|[A-Za-z]{1,3}|[一-鿿]{1,2})?\s*""")
+
+internal fun visualTable(headers: List<String>, align: List<String?>, input: List<List<String>>): ReplyPart.Table {
+    require(headers.isNotEmpty() && input.isNotEmpty())
+    val columns = headers.take(8)
+    val rows = input.take(50).map { line -> List(columns.size) { line.getOrNull(it).orEmpty() } }
+    val right = columns.indices.filterTo(mutableSetOf()) { i ->
+        when (align.getOrNull(i)) {
+            "end", "right" -> true
+            "start", "left" -> false
+            else -> rows.any { it[i].isNotEmpty() } && rows.all { it[i].isEmpty() || numericCell.matches(it[i]) }
+        }
+    }
+    return ReplyPart.Table(columns, rows, right, headers.size > 8, input.size > 50)
+}
+
+internal fun ReplyPart.expands() = when (this) {
+    is ReplyPart.Table -> columns.size > 3 || rows.size > 6
+    is ReplyPart.Chart -> kind != "donut" && kind != "gauge"
+    else -> false
 }
 
 private fun chart(obj: JsonObject): ReplyPart.Chart {

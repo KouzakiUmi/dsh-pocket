@@ -16,6 +16,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.chat.PluginVisualPart
+import io.github.kouzakiumi.dsh_pocket.chat.PluginVisualTable
 import kotlinx.serialization.json.*
 
 @Composable
@@ -157,17 +158,16 @@ internal fun PluginControl(node: ControlNode, drafts: PluginDrafts) {
                 fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
         }
         "table" -> {
-            val columns = array("columns").take(8)
-            val rows = array("rows").filterIsInstance<JsonArray>().take(50)
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                columns.forEachIndexed { index, header ->
-                    val name = drafts.resolve((header as? JsonObject)?.get("label") ?: header).panelText(40)
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(name.orEmpty(), style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                        for (row in rows) Text(drafts.resolve(row.getOrNull(index)).panelText(80).orEmpty(), maxLines = 1)
-                    }
-                }
-            }
+            // One extra row and column let the shared renderer disclose truncation.
+            val columns = array("columns").take(9)
+            val rows = array("rows").asSequence().filterIsInstance<JsonArray>().take(51).map { row ->
+                row.take(8).map { drafts.resolve(it).panelText(80).orEmpty() }
+            }.toList()
+            PluginVisualTable(
+                columns.map { drafts.resolve((it as? JsonObject)?.get("label") ?: it).panelText(40).orEmpty() },
+                columns.map { (it as? JsonObject)?.get("align").panelText(8) },
+                rows, s,
+            )
         }
         "list" -> Column(Modifier.fillMaxWidth()) {
             val bound = raw["items"] is JsonObject
