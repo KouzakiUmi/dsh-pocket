@@ -27,6 +27,8 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.*
 import io.github.kouzakiumi.dsh_pocket.phoneui.PhoneSettingsHost
 import io.github.kouzakiumi.dsh_pocket.core.platform.phone.LocalSkillGateway
 import io.github.kouzakiumi.dsh_pocket.settings.PermissionLocalHost
+import io.github.kouzakiumi.dsh_pocket.settings.VoiceEngineModel
+import io.github.kouzakiumi.dsh_pocket.settings.VoicePlatform
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatCreateFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatModelSwitchFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatCommandFailed
@@ -126,6 +128,15 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             read = { view.drafts.take(it)?.text }, write = { id, text -> view.drafts.save(id, text, null) })
         val drawer = ChatHomeShellState()
         val home = WebHomeTransfer()
+        val voiceModel = connection.localExecCarrier()?.takeIf { run?.safeMode == false }?.let { local ->
+            val app = getApplication<Application>()
+            (app as? VoicePlatform)?.voiceRoot(app)?.let { root ->
+                VoiceEngineModel(local, prefs, root, viewModelScope) {
+                    host === this && status != ChatHomeStatus.SignInRequired && run?.safeMode == false &&
+                        connection.localExecCarrier() === local
+                }
+            }
+        }
         val gist = io.github.kouzakiumi.dsh_pocket.settings.share.GistSession()
         var newChat by mutableStateOf(NewConversation(view.drafts.take(NEW_DRAFT)?.text.orEmpty()))
         var firstSend: Job? = null
@@ -146,6 +157,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     fun stayOnLogin() { firstLogin = false }
     val carrier: DshCarrier? get() = host?.carrier
     val loginIdentity get() = host?.key
+    val voiceModel get() = host?.voiceModel
     fun owns(source: DshCarrier) = host?.let { it.carrier === source && it.current() } == true
     val agentCarrier get() = host?.connection?.agentCarrier
     val agentOnly get() = host?.connection?.hasDsh == false
@@ -385,6 +397,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 // Publishing the host replaces the login route. The chat list starts both
                 // readers in foreground(true) once the login lifecycle has been disposed.
                 host = connectedHost
+                connectedHost.voiceModel?.refresh()
                 watchExecHosts(connectedHost)
                 if (engine != null && (owner != null || connection.remote != null)) {
                     viewModelScope.launch(Dispatchers.IO) {
@@ -501,6 +514,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         emitNotifications(notifications.onHostChanged(null))
         val previous = host
         host = null
+        previous?.voiceModel?.close()
         if (!switching) bindings.clear()
         requestedSession = null
         status = ChatHomeStatus.Loading
@@ -616,6 +630,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     private fun requireDirectorySignIn() {
         if (selection != null) return
         status = ChatHomeStatus.SignInRequired
+        host?.voiceModel?.close()
         stopDirectory()
     }
 

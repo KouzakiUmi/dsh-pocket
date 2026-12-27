@@ -53,6 +53,8 @@ import io.github.kouzakiumi.dsh_pocket.settings.AgentSettings
 import io.github.kouzakiumi.dsh_pocket.settings.EngineSettings
 import io.github.kouzakiumi.dsh_pocket.settings.AccountSettings
 import io.github.kouzakiumi.dsh_pocket.settings.VoiceSettings
+import io.github.kouzakiumi.dsh_pocket.settings.LocalVoiceModel
+import io.github.kouzakiumi.dsh_pocket.settings.VoiceModelNotices
 import io.github.kouzakiumi.dsh_pocket.settings.rememberVoiceSession
 import io.github.kouzakiumi.dsh_pocket.settings.PermissionSettings
 import io.github.kouzakiumi.dsh_pocket.settings.PresetSettings
@@ -313,9 +315,11 @@ internal fun NativeConversations(
                     model.status != ChatHomeStatus.SignInRequired && owner()
             }, onClose = close)
         }
-        CompositionLocalProvider(LocalRelayWeb provides relay) {
+        val voiceModel = model.voiceModel
+        CompositionLocalProvider(LocalRelayWeb provides relay, LocalVoiceModel provides voiceModel) {
             HostDestinations(strings, model, carrier, activityLifecycle, publisher, inbox, options, onVisualReplies,
                 onEngine, onSettings, onSettingsSearch, quick, onSetupPage, shell)
+            if (voiceModel != null) VoiceModelNotices(strings, voiceModel)
         }
     }
 }

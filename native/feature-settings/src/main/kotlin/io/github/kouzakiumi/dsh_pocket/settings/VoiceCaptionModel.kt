@@ -32,6 +32,86 @@ private val http by lazy {
         .readTimeout(30, TimeUnit.SECONDS).retryOnConnectionFailure(false).build()
 }
 
+internal val voiceTransferGate = Mutex()
+internal class VoiceMirrorUnavailable : IOException()
+
+/** Shared bounded, resumable transport. Each model owns its own cancellation handle. */
+internal class VoiceAssetTransfer {
+    @Volatile private var transfer: Call? = null
+    fun cancel() { transfer?.cancel() }
+
+    suspend fun fetch(file: CaptionFile, partial: File, urls: List<String>,
+                      checkOwner: () -> Unit = {}, progress: (Long) -> Unit) {
+        val job = currentCoroutineContext().job
+        for (url in urls) {
+            job.ensureActive()
+            checkOwner()
+            var offset = partial.length()
+            val request = Request.Builder().url(url).header("Accept-Encoding", "identity")
+            if (offset > 0) request.header("Range", "bytes=" + offset + "-")
+            val call = http.newCall(request.build())
+            transfer = call
+            try {
+                job.ensureActive()
+                call.execute().use { response ->
+                    when (response.code) {
+                        200 -> offset = 0
+                        206 -> {
+                            val expected = "bytes " + offset + "-" + (file.size - 1) + "/" + file.size
+                            if (response.header("Content-Range") != expected) throw IOException()
+                        }
+                        else -> throw IOException()
+                    }
+                    val input = checkNotNull(response.body).byteStream()
+                    partial.outputStreamFor(offset).use { output ->
+                        val buffer = ByteArray(65536)
+                        var last = System.nanoTime()
+                        while (true) {
+                            job.ensureActive()
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            checkOwner()
+                            if (offset + n > file.size) throw IOException()
+                            output.write(buffer, 0, n)
+                            offset += n
+                            val now = System.nanoTime()
+                            if (now - last >= 250_000_000L) {
+                                progress(offset)
+                                last = now
+                            }
+                        }
+                        if (offset != file.size) throw IOException()
+                    }
+                }
+                return
+            } catch (_: IOException) {
+                job.ensureActive()
+            } finally { transfer = null }
+        }
+        throw VoiceMirrorUnavailable()
+    }
+
+    private fun File.outputStreamFor(offset: Long) = java.nio.file.Files.newOutputStream(
+        toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS, java.nio.file.StandardOpenOption.CREATE,
+        if (offset > 0) java.nio.file.StandardOpenOption.APPEND else java.nio.file.StandardOpenOption.TRUNCATE_EXISTING,
+    )
+
+    suspend fun verify(file: CaptionFile, part: File): Boolean {
+        if (part.length() != file.size) return false
+        val digest = MessageDigest.getInstance("SHA-256")
+        java.nio.file.Files.newInputStream(part.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS).use { input ->
+            val buffer = ByteArray(65536)
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val n = input.read(buffer)
+                if (n < 0) break
+                digest.update(buffer, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) } == file.digest
+    }
+}
+
 internal enum class CaptionPhase { Absent, Downloading, Verifying, Ready, Failed, Blocked, Removing }
 internal data class CaptionStatus(val phase: CaptionPhase, val bytes: Long, val integrity: Boolean = false)
 
@@ -52,7 +132,7 @@ internal class VoiceCaptionStore(
     private var writer: Job? = null
     private var reader: Job? = null
     private var deleting: Job? = null
-    @Volatile private var transfer: Call? = null
+    private val transport = VoiceAssetTransfer()
     val total = files.sumOf { it.size }
     val state = MutableStateFlow(CaptionStatus(CaptionPhase.Absent, 0))
 
@@ -100,9 +180,13 @@ internal class VoiceCaptionStore(
                             val partial = part(file)
                             if (partial.length() > file.size) drop(partial.name)
                             state.value = CaptionStatus(CaptionPhase.Downloading, before + partial.length())
-                            if (partial.length() < file.size) fetch(file, before)
+                            if (partial.length() < file.size) voiceTransferGate.withLock {
+                                transport.fetch(file, partial, mirrors.map { it + file.name }) { bytes ->
+                                    state.value = CaptionStatus(CaptionPhase.Downloading, before + bytes)
+                                }
+                            }
                             state.value = CaptionStatus(CaptionPhase.Verifying, before + file.size)
-                            if (!verify(file, partial)) {
+                            if (!transport.verify(file, partial)) {
                                 drop(partial.name)
                                 state.value = CaptionStatus(CaptionPhase.Failed, amount(), integrity = true)
                                 return@withLock
@@ -116,7 +200,7 @@ internal class VoiceCaptionStore(
                 } catch (_: Exception) {
                     state.value = CaptionStatus(if (isActive) CaptionPhase.Failed else CaptionPhase.Absent,
                         runCatching { amount() }.getOrDefault(0L))
-                } finally { transfer = null }
+                }
             }
         }.also { writer = it }
     }
@@ -124,7 +208,7 @@ internal class VoiceCaptionStore(
     @Synchronized
     fun cancel() {
         writer?.cancel()
-        transfer?.cancel()
+        transport.cancel()
     }
 
     @Synchronized
@@ -149,71 +233,7 @@ internal class VoiceCaptionStore(
         }.also { deleting = it }
     }
 
-    private suspend fun fetch(file: CaptionFile, before: Long) {
-        val job = currentCoroutineContext().job
-        for (mirror in mirrors) {
-            job.ensureActive()
-            val partial = part(file)
-            var offset = partial.length()
-            val request = Request.Builder().url(mirror + file.name).header("Accept-Encoding", "identity")
-            if (offset > 0) request.header("Range", "bytes=" + offset + "-")
-            val call = http.newCall(request.build())
-            transfer = call
-            try {
-                job.ensureActive()
-                call.execute().use { response ->
-                    when (response.code) {
-                        200 -> offset = 0
-                        206 -> {
-                            val expected = "bytes " + offset + "-" + (file.size - 1) + "/" + file.size
-                            if (response.header("Content-Range") != expected) throw IOException()
-                        }
-                        else -> throw IOException()
-                    }
-                    val input = checkNotNull(response.body).byteStream()
-                    partial.outputStreamFor(offset).use { output ->
-                        val buffer = ByteArray(65536)
-                        var last = System.nanoTime()
-                        while (true) {
-                            job.ensureActive()
-                            val n = input.read(buffer)
-                            if (n < 0) break
-                            if (offset + n > file.size) throw IOException()
-                            output.write(buffer, 0, n)
-                            offset += n
-                            val now = System.nanoTime()
-                            if (now - last >= 250_000_000L) {
-                                state.value = CaptionStatus(CaptionPhase.Downloading, before + offset)
-                                last = now
-                            }
-                        }
-                        if (offset != file.size) throw IOException()
-                    }
-                }
-                return
-            } catch (_: IOException) {
-                job.ensureActive()
-            } finally { transfer = null }
-        }
-        throw IOException()
-    }
 
-    private fun File.outputStreamFor(offset: Long) = java.io.FileOutputStream(this, offset > 0)
-
-    private suspend fun verify(file: CaptionFile, part: File): Boolean {
-        if (part.length() != file.size) return false
-        val digest = MessageDigest.getInstance("SHA-256")
-        part.inputStream().use { input ->
-            val buffer = ByteArray(65536)
-            while (true) {
-                currentCoroutineContext().ensureActive()
-                val n = input.read(buffer)
-                if (n < 0) break
-                digest.update(buffer, 0, n)
-            }
-        }
-        return digest.digest().joinToString("") { "%02x".format(it) } == file.digest
-    }
 
     /** A cancelled decoder exits before the model can be removed. No second owner can consume
      * an old recording or treat another running decoder's startup mark as a crash. */

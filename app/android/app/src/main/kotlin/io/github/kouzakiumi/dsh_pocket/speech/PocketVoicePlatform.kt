@@ -1,6 +1,8 @@
 package io.github.kouzakiumi.dsh_pocket.speech
 
 import android.content.Context
+import io.github.kouzakiumi.dsh_pocket.files.GuestFiles
+import io.github.kouzakiumi.dsh_pocket.runtime.DshService
 import io.github.kouzakiumi.dsh_pocket.nativemedia.MicArbiter
 import io.github.kouzakiumi.dsh_pocket.settings.VoicePlatform
 import io.github.kouzakiumi.dsh_pocket.settings.VoiceCallDevice
@@ -15,6 +17,12 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
 class PocketVoicePlatform : VoicePlatform {
+    override fun voiceRoot(context: Context) = GuestFiles.rootfs(context)
+
+    override fun voiceNotice(context: Context, line: String?, progress: Int?) {
+        DshService.setVoiceLine(context, line, progress)
+    }
+
     override fun liveWords(context: Context, call: Boolean, words: (String) -> Unit): AutoCloseable =
         SpeechCaptionReader(context, if (call) "call" else "dictation", words)
 
