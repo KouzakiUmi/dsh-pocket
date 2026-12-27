@@ -20,6 +20,9 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
@@ -33,6 +36,8 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 
 private object PluginConfigRequest
+
+class VoiceScribeInactive : Exception("Voice settings plugin unavailable")
 
 /**
  * Default HTTP + WebSocket carrier for one `dsh web` Host.
@@ -131,6 +136,37 @@ class HttpWsCarrier(
                 call.enqueue(callback)
             }
         }.also { checkOpen() }
+    }
+
+    /** The voice plugin owns a fixed REST mount. Check its live registration on this exact
+     * authenticated carrier before every read, write and readback. Never accept a URL or raw patch. */
+    suspend fun voiceScribeSettings(
+        entryId: String, language: String? = null, polishPrompt: String? = null, current: () -> Boolean,
+    ): JsonObject? {
+        require(entryId.isNotBlank() && (language == null || polishPrompt == null))
+        val prompt = polishPrompt?.trim()
+        require(prompt == null || prompt.length <= 8000)
+        fun verify() {
+            checkOpen()
+            check(credential != null && current()) { "Voice settings login changed" }
+        }
+        verify()
+        val endpoint = "pluginInventory/list"
+        check(allowsEndpoint(endpoint))
+        val inventory = (call(endpoint, JsonObject(emptyMap()), 15.seconds) as? DshRpcResult.Ok)?.value as? JsonObject
+        verify()
+        val entry = (inventory?.get("entries") as? JsonArray)?.filterIsInstance<JsonObject>()
+            ?.singleOrNull { it["entryId"] == JsonPrimitive(entryId) }
+        if (entry == null || entry["moduleName"] != JsonPrimitive("dsh-voice-scribe") ||
+            entry["enabled"] != JsonPrimitive(true) || entry["fiberPhase"] != JsonPrimitive("active")) {
+            throw VoiceScribeInactive()
+        }
+        return unary.voiceScribeSettings(language?.trim(), prompt) { call, callback ->
+            synchronized(closed) {
+                verify()
+                call.enqueue(callback)
+            }
+        }.also { verify() }
     }
 
     /** A fresh authenticated capability read. A missing bridge never grants deletion. */
@@ -621,6 +657,37 @@ internal class HttpUnary(
             }
         }
         return (result as DshRpcResult.Ok).value
+    }
+
+    suspend fun voiceScribeSettings(
+        language: String?, prompt: String?, enqueue: (Call, Callback) -> Unit,
+    ): JsonObject? {
+        val read = language == null && prompt == null
+        val bytes = buildJsonObject {
+            put("action", if (read) "get-settings" else "set-settings")
+            if (!read) putJsonObject("patch") {
+                if (language != null) put("language", language) else put("polishPrompt", checkNotNull(prompt))
+            }
+        }.toString().encodeToByteArray()
+        val request = host.request("voice-input", checkNotNull(credential))
+            .post(oneShot(bytes, DshWire.JSON)).build()
+        val result = exchange(request, "voice-input", 15.seconds, enqueue) { response ->
+            response.use {
+                val body = it.body
+                if (it.code != 200 || body == null || body.contentType()?.type != "application" ||
+                    body.contentType()?.subtype != "json" || body.source().request(256L * 1024 + 1)) {
+                    throw DshProtocolException("Voice settings response unavailable")
+                }
+                val data = runCatching {
+                    kotlinx.serialization.json.Json.parseToJsonElement(body.string()) as? JsonObject
+                }.getOrNull()
+                if (data == null || data["ok"] != JsonPrimitive(true) || read && data["value"] !is JsonObject) {
+                    throw DshProtocolException("Voice settings response invalid")
+                }
+                DshRpcResult.Ok(if (read) data["value"] else null)
+            }
+        }
+        return (result as DshRpcResult.Ok).value as? JsonObject
     }
 
     /** Dedicated bridge, without the RPC envelope. Never retry an inconclusive permanent write. */

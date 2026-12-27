@@ -30,6 +30,81 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class HttpWsCarrierTest {
+    @Test(timeout = 15_000) fun voiceScribeRechecksTheLivePluginAndOnlyWritesTheChosenSetting(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            var inventory = """{"entryId":"include:voice","moduleName":"dsh-voice-scribe","enabled":true,"fiberPhase":"active"}"""
+            var active = true
+            var loseAfterInventory = false
+            val replies = LinkedBlockingQueue<MockResponse>()
+            fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json; charset=utf-8").setBody(body)
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    if (request.path == "/site/api/pluginInventory/list") {
+                        if (loseAfterInventory) active = false
+                        val id = Json.parseToJsonElement(request.body.clone().readUtf8()).jsonObject.string("rpcId")
+                        return json("""{"type":"server-response","rpcId":"$id","result":{"ok":true,"value":{"entries":[$inventory]}}}""")
+                    }
+                    return replies.poll() ?: MockResponse().setResponseCode(400)
+                }
+            }
+            server.start()
+            val url = server.url("/site/").toString()
+            val id = "include:voice"
+            val anonymous = HttpWsCarrier(url)
+            try {
+                assertTrue(runCatching { anonymous.voiceScribeSettings(id) { true } }.isFailure)
+                assertEquals(0, server.requestCount)
+            } finally { anonymous.close() }
+            val carrier = HttpWsCarrier(url, "dsh-auth-test=fixture")
+            try {
+                assertTrue(runCatching { carrier.voiceScribeSettings(id, "a", "b") { true } }.isFailure)
+                assertTrue(runCatching { carrier.voiceScribeSettings(id, polishPrompt = "x".repeat(8001)) { true } }.isFailure)
+                assertEquals(0, server.requestCount)
+                replies.add(json("""{"ok":true,"value":{"language":"en"}}"""))
+                replies.add(json("""{"ok":true}"""))
+                replies.add(json("""{"ok":true}"""))
+                assertEquals(JsonPrimitive("en"), carrier.voiceScribeSettings(id) { active }?.get("language"))
+                carrier.voiceScribeSettings(id, language = " zh ") { active }
+                carrier.voiceScribeSettings(id, polishPrompt = "") { active }
+                for (patch in listOf(
+                    """{"action":"get-settings"}""",
+                    """{"action":"set-settings","patch":{"language":"zh"}}""",
+                    """{"action":"set-settings","patch":{"polishPrompt":""}}""",
+                )) {
+                    assertEquals("/site/api/pluginInventory/list", server.takeRequest().path)
+                    val post = server.takeRequest()
+                    assertEquals("/site/voice-input", post.path)
+                    assertEquals("POST", post.method)
+                    assertEquals("dsh-auth-test=fixture", post.getHeader("Cookie"))
+                    assertEquals(patch, post.body.readUtf8())
+                }
+                for (bad in listOf(
+                    MockResponse().setResponseCode(307).setHeader("Location", "/other"),
+                    MockResponse().setHeader("Content-Type", "text/plain").setBody("""{"ok":true}"""),
+                    json("""{"ok":false,"error":"PRIVATE"}"""),
+                    json("""{"ok":true}""" + " ".repeat(256 * 1024)),
+                )) {
+                    val before = server.requestCount
+                    replies.add(bad)
+                    val error = runCatching { carrier.voiceScribeSettings(id, language = "en") { active } }.exceptionOrNull()
+                    assertTrue(error is DshProtocolException)
+                    assertTrue("PRIVATE" !in error?.message.orEmpty())
+                    assertEquals(before + 2, server.requestCount)
+                }
+                val before = server.requestCount
+                loseAfterInventory = true
+                assertTrue(runCatching { carrier.voiceScribeSettings(id, language = "en") { active } }.isFailure)
+                loseAfterInventory = false
+                active = true
+                inventory = inventory.replace("active", "unloading")
+                assertTrue(runCatching { carrier.voiceScribeSettings(id) { active } }.exceptionOrNull() is VoiceScribeInactive)
+                inventory = inventory.replace("unloading", "active").replace("dsh-voice-scribe", "another")
+                assertTrue(runCatching { carrier.voiceScribeSettings(id) { active } }.exceptionOrNull() is VoiceScribeInactive)
+                assertEquals(before + 3, server.requestCount)
+            } finally { carrier.close() }
+        }
+    }
+
     @Test(timeout = 10_000) fun pluginConfigUsesTheAuthenticatedBridgeAndNeverReplaysAnUpdate(): Unit = runBlocking {
         MockWebServer().use { server ->
             fun json(body: String) = MockResponse().addHeader("Content-Type", "application/json; charset=utf-8").setBody(body)
