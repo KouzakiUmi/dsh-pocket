@@ -1,0 +1,80 @@
+package io.github.kouzakiumi.dsh_pocket.shell
+
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.platform.app.InstrumentationRegistry
+import io.github.kouzakiumi.dsh_pocket.core.design.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import java.nio.file.Files
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+class ThemeStudioSheetTest {
+    @get:Rule val compose = createComposeRule()
+    private val s = L10n.of(L10nLocale.En)
+    private val temp = Files.createTempDirectory(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir.toPath(),
+        "studio-test-").toFile()
+    private val library = LocalThemeLibrary(temp)
+    private val work = library.edit(ThemePack.PAPER)
+    private val draft = ThemeStudioDraft(ThemePack.PAPER, false, emptySet(), s)
+    private var saved: ThemePack? = null
+
+    private fun show() {
+        compose.setContent { DshTheme(darkTheme = false) {
+            ThemeStudioSheet(draft, library, work, blur = true, onClose = {}) { data, replacing ->
+                assertNull(replacing)
+                saved = data
+            }
+        } }
+    }
+
+    @After fun cleanup() {
+        work.close()
+        temp.deleteRecursively()
+    }
+
+    @Test fun randomAndTemplateChangesAreReversibleBeforeSave() {
+        show()
+        val original = draft.pack
+        compose.onNodeWithTag("theme-studio-undo").assertIsNotEnabled()
+        compose.onNodeWithTag("theme-studio-randomize").performClick()
+        compose.runOnIdle { assertNotEquals(original, draft.pack) }
+        compose.onNodeWithTag("theme-studio-undo").performClick()
+        compose.runOnIdle { assertFalse(draft.dirty) }
+        compose.onNodeWithTag("theme-studio-template").performClick()
+        compose.onNodeWithTag("theme-studio-template-blank-canvas").performClick()
+        compose.runOnIdle {
+            assertEquals(original.id, draft.pack.id)
+            assertEquals(ThemePaletteSpec(), draft.pack.palette)
+        }
+        compose.onNodeWithTag("theme-studio-fields").performScrollToIndex(StudioSection.entries.size)
+        compose.onNodeWithTag("theme-studio-save").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(draft.forSave, requireNotNull(saved)) }
+    }
+
+    @Test fun jsonApplyWaitsForTheLastValidatedTextAndPreservesAdvancedValues() {
+        show()
+        compose.onNodeWithTag("theme-studio-json").performClick()
+        val input = compose.onNodeWithTag("theme-studio-json-text")
+        input.performTextReplacement("""{"schema":1,"id":"invalid","name":"Invalid","unknown":1}""")
+        val apply = compose.onNodeWithTag("theme-studio-json-apply")
+        apply.assertIsNotEnabled()
+        assertNull(saved)
+        input.performTextReplacement("""{"schema":1,"id":"good","name":"Reader","shapes":{"turnGap":31}}""")
+        compose.waitUntil(5000) {
+            compose.onAllNodes(hasTestTag("theme-studio-json-apply") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
+        apply.performClick()
+        compose.runOnIdle {
+            assertEquals("good", draft.pack.id)
+            assertEquals(31.0, draft.pack.shapes.turnGap, 0.0)
+        }
+        compose.onNodeWithTag("theme-studio-name").performTextReplacement("New reader")
+        compose.runOnIdle {
+            assertEquals("New reader", draft.pack.name)
+            assertEquals(31.0, draft.pack.shapes.turnGap, 0.0)
+        }
+    }
+}
