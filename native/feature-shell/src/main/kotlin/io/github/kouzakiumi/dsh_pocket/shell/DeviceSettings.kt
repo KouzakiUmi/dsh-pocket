@@ -217,6 +217,10 @@ internal fun DeviceSettingsPage(
         DiagnosticsPage(device, strings, back, settingsChat, returnHome)
         return
     }
+    if (page == ShellPage.SystemAccess) {
+        SystemAccessPage(strings, back)
+        return
+    }
     fun launch(intent: Intent) {
         problem = runCatching { context.startActivity(intent) }.isFailure
     }
@@ -366,7 +370,6 @@ internal fun DeviceSettingsPage(
                     }
                 }
             }
-            ShellPage.SystemAccess -> item { AccessRows(strings, notificationsOnly = false, launch = ::launch) }
             ShellPage.Background -> item {
                 if (device != null) {
                     ProtectionRows(strings, device, ::launch)

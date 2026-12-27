@@ -1227,18 +1227,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
         runCatching { A11yKeeper.check(app) }
     }
 
-    private val sideloadedCached: Boolean? by lazy {
-        try {
-            val installer = if (Build.VERSION.SDK_INT >= 30) {
-                app.packageManager.getInstallSourceInfo(app.packageName).installingPackageName
-            } else {
-                @Suppress("DEPRECATION") app.packageManager.getInstallerPackageName(app.packageName)
-            }
-            installer == null || installer !in STORES
-        } catch (_: Exception) {
-            null
-        }
-    }
+    private val sideloadedCached: Boolean? by lazy { readSideloaded(app) }
 
     /** Installed from a browser or file manager rather than a store (Android 13+ restricted settings apply). */
     private fun sideloaded(): Boolean? = sideloadedCached
@@ -1478,6 +1467,17 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
 
         /** How long a call needing the main screen waits for 自动恢复无障碍 to bring it back. */
         private const val KEEPER_WAIT_MS = 3_000L
+
+        internal fun readSideloaded(app: Context): Boolean? = try {
+            val installer = if (Build.VERSION.SDK_INT >= 30) {
+                app.packageManager.getInstallSourceInfo(app.packageName).installingPackageName
+            } else {
+                @Suppress("DEPRECATION") app.packageManager.getInstallerPackageName(app.packageName)
+            }
+            installer == null || installer !in STORES
+        } catch (_: Exception) {
+            null
+        }
 
         /** Installer packages of app stores; anything else (or none) counts as sideloaded. */
         private val STORES = setOf(
