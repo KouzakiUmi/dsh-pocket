@@ -11,6 +11,13 @@ internal fun HiveHostView.withNeighbourRooms(): HiveHostView {
     return copy(rooms = copies.mapValues { (_, logs) -> HiveRoomLog.merged(logs) })
 }
 
+private fun agentName(agent: String, label: String) = when (agent) {
+    "dsh", "acp:dsh" -> "DSH"
+    "claude" -> "Claude"
+    "codex" -> "Codex"
+    else -> label.ifBlank { agent }
+}
+
 internal data class HiveOverviewMember(
     val id: String,
     val device: Int,
@@ -23,6 +30,8 @@ internal data class HiveOverviewMember(
     val node: String,
     val seat: String?,
 ) {
+    val busy get() = session?.busy == true || status == HiveCellStatus.Busy || status == HiveCellStatus.Asked
+    val waiting get() = status == HiveCellStatus.Waiting
     val detail get() = task?.title ?: session?.doing?.title ?: session?.doing?.name ?: session?.title
 }
 
@@ -49,6 +58,20 @@ internal data class HiveOverview(
     val activity: List<HiveOverviewEvent>,
     val seats: Map<String, Map<String, String>>,
 ) {
+    // The slider ticks every 100 ms. Materialize room logs only when a record has actually
+    // changed, including seat joins and task updates which do not show in the activity list.
+    private val changes: List<Long> by lazy {
+        buildSet {
+            for (view in rooms.values) for (record in view.records) add(record.time)
+            for (event in activity) if (event.room == null) add(event.time)
+        }.sorted()
+    }
+
+    fun frameAt(head: Long): Long {
+        val at = changes.binarySearch(head)
+        return if (at >= 0) head else changes.getOrNull(-at - 2) ?: Long.MIN_VALUE
+    }
+
     val listed: List<HiveOverviewEvent> by lazy {
         val finished = activity.asSequence().filter { it.kind == HiveEventKind.Done }
             .map { Triple(it.cell, it.room, it.task) }.toSet()
@@ -129,8 +152,13 @@ internal fun HiveHostView.overview(disabledLocally: Set<String>, until: Long? = 
                 val id = "$index/" + if (slot == 0) agent else checkNotNull(session).key
                 ids.add(id)
                 if (session != null) sessions[index to session.key] = id
-                val bound = if (session == null) views.entries.firstNotNullOfOrNull { (room, view) ->
-                    view.seats.values.singleOrNull { it.agent == agent && it.node == host.id }?.let { room to it }
+                val bound = if (session == null) {
+                    // A dormant member may occur in many rooms. Prefer the task it actually
+                    // holds, then the most recent room, never another live session.
+                    val seats = views.entries.mapNotNull { (room, view) ->
+                        view.seats.values.singleOrNull { it.agent == agent && it.node == host.id }?.let { room to it }
+                    }
+                    seats.firstOrNull { (room, seat) -> views[room]?.held(seat.id) != null } ?: seats.firstOrNull()
                 } else session.room?.let { room ->
                     val view = views[room] ?: return@let null
                     val seat = view.seats[session.seat] ?: return@let null
@@ -144,7 +172,7 @@ internal fun HiveHostView.overview(disabledLocally: Set<String>, until: Long? = 
                     live?.busy == true || (until != null && held?.state == HiveRoomTaskState.Doing) -> HiveCellStatus.Busy
                     else -> HiveCellStatus.Idle
                 }
-                val name = bound?.second?.displayName ?: label.ifBlank { agent }
+                val name = bound?.second?.name?.takeIf { it.isNotBlank() } ?: agentName(agent, label)
                 members.add(HiveOverviewMember(id, index, agent, name, live, bound?.first, held, status, host.id, bound?.second?.id))
             }
         }
@@ -195,7 +223,7 @@ internal fun HiveHostView.overview(disabledLocally: Set<String>, until: Long? = 
     val canvas = HiveCanvasState(
         devices = devices,
         cells = listOf(HiveCanvasCell(HIVE_ROOM_YOU, 0, HIVE_ROOM_YOU, agent = HIVE_ROOM_YOU)) + shown.map {
-            HiveCanvasCell(it.id, it.device, it.name, it.status, it.task?.progress ?: 0f, description = it.detail, agent = it.agent)
+            HiveCanvasCell(it.id, it.device, it.name, it.status, it.task?.progress ?: 0f, description = it.detail, agent = it.agent, busy = it.busy)
         },
         links = hosts.indices.drop(1).map { i -> HiveCanvasLink(0, i) },
         largestCellRadius = when { count <= 8 -> 40f; count <= 14 -> 35f; else -> 31f },

@@ -82,10 +82,30 @@ class HiveRouteTest {
         assertEquals(listOf("0/codex"), model.activity.first().to)
         assertEquals("1/dsh", model.activity.first().cell)
         assertEquals(listOf(8L, 7L, 3L), model.listed.map { it.time })
+        assertEquals(Long.MIN_VALUE, model.frameAt(0))
+        assertEquals(2L, model.frameAt(2)) // the unlisted seat event
+        assertEquals(8L, model.frameAt(100))
         val past = host.overview(emptySet(), until = 6)
         assertEquals(HiveCellStatus.Busy, past.members.first().status)
         assertEquals("reply", past.activity.first().text)
         assertEquals(listOf(5L, 3L), past.listed.map { it.time })
+    }
+
+    @Test
+    fun busyWhileWaitingIsCountedAndConcurrentSessionsStayDistinct() {
+        val host = HiveHostView.fromJson(Json.parseToJsonElement("""
+            {"id":"local","agents":[{"id":"codex"},{"id":"dsh"}],"sessions":[
+                {"key":"codex/r1","room":"r","seat":"one","busy":true,"waiting":true},
+                {"key":"codex/other","busy":true},{"key":"codex/idle"},
+                {"key":"dsh/paused","waiting":true}]}
+        """).jsonObject)
+        val live = host.overview(emptySet())
+        assertEquals(listOf("0/codex", "0/codex/other", "0/dsh"), live.members.map { it.id })
+        assertEquals(listOf("Codex", "Codex", "DSH"), live.members.map { it.name })
+        assertEquals(2, live.members.count { it.busy })
+        assertEquals(2, live.members.count { it.waiting })
+        assertEquals(2, live.canvas.cells.count { it.busy })
+        assertEquals(0, host.overview(emptySet(), 100L).members.count { it.busy || it.waiting })
     }
 
     @Test

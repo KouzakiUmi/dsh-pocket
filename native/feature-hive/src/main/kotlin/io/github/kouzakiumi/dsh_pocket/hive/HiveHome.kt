@@ -26,8 +26,9 @@ internal fun HiveHome(state: HiveRoomScreenState, s: L10n, actions: HiveRoomCall
     if (state.host.id.isBlank()) return
     val live = remember(state.host, state.disabledLocally) { state.host.overview(state.disabledLocally) }
     val hour = rememberHiveHour(live)
-    val snapshot = remember(live, hour.head) {
-        if (hour.head == null) live else state.host.overview(state.disabledLocally, hour.head)
+    val frame = hour.head?.let(live::frameAt)
+    val snapshot = remember(live, frame) {
+        if (frame == null) live else state.host.overview(state.disabledLocally, frame)
     }
     val labels = remember(s, snapshot) {
         hiveCanvasLabels(s).copy(cellDescription = { cell, status ->
@@ -39,8 +40,8 @@ internal fun HiveHome(state: HiveRoomScreenState, s: L10n, actions: HiveRoomCall
             }
         })
     }
-    val active = snapshot.members.filter { it.status != HiveCellStatus.Idle }
-    val busy = active.count { it.session?.busy == true || it.status == HiveCellStatus.Busy }.toLong()
+    val active = snapshot.members.filter { it.busy || it.waiting }
+    val busy = active.count { it.busy }.toLong()
     val members = snapshot.members.size.toLong()
     val devices = snapshot.canvas.devices.size.toLong()
     val map = LocalHiveMapActions.current
@@ -186,12 +187,7 @@ internal fun HiveHome(state: HiveRoomScreenState, s: L10n, actions: HiveRoomCall
                     HiveHourStrip(live, hour, s)
                     if (active.isNotEmpty()) {
                         HiveHeading(s.hiveNowTitle, active.size)
-                        for (member in active) key(member.id) {
-                            val place = snapshot.canvas.devices[member.device].name.takeIf { devices > 1 }
-                            HiveActivityLine(listOfNotNull(member.name, place).joinToString(" · "),
-                                member.doing(s, hour.now) ?: member.detail ?: labels.statusLabel(member.status),
-                                "hive-active-${member.id}") { pick(member.id) }
-                        }
+                        HiveActive(active, snapshot, hour, s, ::pick)
                     }
                     if (rooms.isNotEmpty()) {
                         HiveHeading(s.desktopHiveRooms, rooms.size)
