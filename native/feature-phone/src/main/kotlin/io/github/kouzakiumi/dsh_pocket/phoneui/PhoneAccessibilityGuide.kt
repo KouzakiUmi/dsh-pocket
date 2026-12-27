@@ -100,7 +100,7 @@ internal fun LazyListScope.accessibilityGuide(scope: PhoneScope, status: PhoneSt
 
 /** A noninteractive sketch. TalkBack describes the two steps as one illustration. */
 @Composable
-private fun RestrictedDiagram(s: L10n, advanced: Boolean) {
+fun RestrictedDiagram(s: L10n, advanced: Boolean) {
     val label = if (advanced) s.phoneRestrictedDiagramAdvanced else s.phoneRestrictedDiagramMenu
     Row(Modifier.fillMaxWidth().padding(12.dp).clearAndSetSemantics { contentDescription = label },
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {

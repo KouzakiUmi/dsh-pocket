@@ -7,6 +7,9 @@ import android.content.pm.PackageManager
 import android.os.Build
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.phone.AppVisibility
+import io.github.kouzakiumi.dsh_pocket.phone.PhoneControl
+import io.github.kouzakiumi.dsh_pocket.phone.RestrictedSettings
+import io.github.kouzakiumi.dsh_pocket.phoneui.PhoneDevice
 import io.github.kouzakiumi.dsh_pocket.runtime.LaunchStart
 import io.github.kouzakiumi.dsh_pocket.runtime.PhoneStorage
 import io.github.kouzakiumi.dsh_pocket.runtime.RuntimeController
@@ -20,6 +23,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 internal class PocketSetupAccess(private val app: Context) : SetupAccessHost {
     override val vendor = VendorSettings.vendorOf(Build.MANUFACTURER, Build.BRAND)
+    override fun readDevice() = PhoneDevice(
+        Build.MANUFACTURER, Build.VERSION.SDK_INT, PhoneControl.readSideloaded(app), RestrictedSettings.read(app),
+    )
     override fun storageGranted() = PhoneStorage.isGranted(app)
 
     override suspend fun refreshMounts() {

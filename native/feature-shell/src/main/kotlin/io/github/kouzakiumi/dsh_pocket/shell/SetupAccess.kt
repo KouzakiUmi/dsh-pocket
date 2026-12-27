@@ -36,6 +36,7 @@ import org.json.JSONObject
 
 interface SetupAccessHost {
     val vendor: String?
+    fun readDevice(): PhoneDevice = PhoneDevice()
     fun storageGranted(): Boolean
     fun storageFallback(): Intent?
     fun vendorPages(switch: String): List<Intent>
@@ -89,18 +90,23 @@ internal data class AccessWalk(
     }
 }
 
-internal fun AccessItem.labels(s: L10n) = when (this) {
+internal fun AccessItem.labels(s: L10n, vendor: String? = null) = when (this) {
     AccessItem.mic -> s.accessMicTitle to s.accessMicWhy
     AccessItem.storage -> s.accessStorageTitle to s.accessStorageWhy
     AccessItem.notifications -> s.accessNotifyTitle to s.accessNotifyWhy
     AccessItem.battery -> s.accessBatteryTitle to s.accessBatteryWhy
-    AccessItem.vendorBackground -> s.accessBatteryTitle to s.accessVendorBackgroundWhy
+    AccessItem.vendorBackground -> when (vendor) {
+        "vivo" -> s.pluginsAllowHighPower
+        "xiaomi" -> s.pluginsXiaomiBatterySetting
+        "oppo" -> s.pluginsOppoBatterySetting
+        else -> s.pluginsHuaweiBatterySetting
+    } to s.accessVendorBackgroundWhy
     AccessItem.autostart -> s.accessAutostartTitle to s.accessAutostartWhy
     AccessItem.accessibility -> s.accessA11yTitle to s.accessA11yWhy
     AccessItem.popup -> s.accessPopupTitle to s.accessPopupWhy
 }
 
-private fun AccessFeature.labels(s: L10n) = when (this) {
+internal fun AccessFeature.labels(s: L10n) = when (this) {
     AccessFeature.files -> s.accessFeatureFiles to s.accessFeatureFilesNeeds
     AccessFeature.phone -> s.accessFeaturePhone to s.accessFeaturePhoneNeeds
     AccessFeature.background -> s.accessFeatureBackground to s.accessFeatureBackgroundNeeds
@@ -163,6 +169,42 @@ internal fun SetupPhoneMode(s: L10n, dismiss: () -> Unit, choose: (Confirmation)
         }
     }
 }
+
+@Composable
+internal fun AccessDisclosure(s: L10n, phone: Boolean, dismiss: () -> Unit, accept: () -> Unit) {
+    AlertDialog(onDismissRequest = dismiss, title = {
+        Text(if (phone) s.phoneDisclosureTitle else s.hubSettingsStorageTitle)
+    }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            if (!phone) Text(s.accessFilesRiskBody) else {
+                Text(s.phoneDisclosureIntro)
+                listOf(s.phoneDisclosureWhatTitle to s.phoneDisclosureWhatBody,
+                    s.phoneDisclosureWhenTitle to s.phoneDisclosureWhenBody,
+                    s.phoneDisclosureWhoTitle to s.phoneDisclosureWhoBody,
+                    s.phoneDisclosureNeverTitle to s.phoneDisclosureNeverBody,
+                    s.phoneDisclosureStopTitle to s.phoneDisclosureStopBody).forEach { (title, note) ->
+                    Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 10.dp))
+                    Text(note)
+                }
+            }
+        }
+    }, confirmButton = {
+        TextButton(onClick = accept, modifier = Modifier.testTag("access-agree")) {
+            Text(if (phone) s.phoneDisclosureAgreeEnable else s.hubSettingsStorageAllow)
+        }
+    }, dismissButton = { TextButton(onClick = dismiss) { Text(s.commonCancel) } })
+}
+
+internal fun Context.openAccess(item: AccessItem, host: SetupAccessHost?, first: Boolean, details: Boolean,
+                                ask: (Array<String>) -> Unit): Boolean = runCatching {
+    when {
+        details -> startActivity(appInfo(this))
+        item == AccessItem.mic && first -> ask(arrayOf(Manifest.permission.RECORD_AUDIO))
+        item == AccessItem.storage && first && host?.storageFallback() == null ->
+            ask(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE))
+        else -> check(accessDestinations(item, host).any { runCatching { startActivity(it) }.isSuccess })
+    }
+}.isSuccess
 
 @Composable
 internal fun SetupAccess(s: L10n, enabled: Boolean, next: () -> Unit) {
@@ -302,33 +344,14 @@ internal fun SetupAccess(s: L10n, enabled: Boolean, next: () -> Unit) {
             Text(s.accessSkip)
         }
         disclose?.let { feature ->
-            val phone = feature == AccessFeature.phone
-            AlertDialog(onDismissRequest = { disclose = null }, title = {
-                Text(if (phone) s.phoneDisclosureTitle else s.hubSettingsStorageTitle)
-            }, text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    if (!phone) Text(s.accessFilesRiskBody) else {
-                        Text(s.phoneDisclosureIntro)
-                        listOf(s.phoneDisclosureWhatTitle to s.phoneDisclosureWhatBody,
-                            s.phoneDisclosureWhenTitle to s.phoneDisclosureWhenBody,
-                            s.phoneDisclosureWhoTitle to s.phoneDisclosureWhoBody,
-                            s.phoneDisclosureNeverTitle to s.phoneDisclosureNeverBody,
-                            s.phoneDisclosureStopTitle to s.phoneDisclosureStopBody).forEach { (title, note) ->
-                            Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 10.dp))
-                            Text(note)
-                        }
-                    }
-                }
-            }, confirmButton = { TextButton(onClick = {
+            AccessDisclosure(s, feature == AccessFeature.phone, dismiss = { disclose = null }) {
                 disclose = null
-                if (!phone) picked += feature else update {
+                if (feature != AccessFeature.phone) picked += feature else update {
                     withContext(Dispatchers.IO) { check(store.putBoolean("phone_disclosure_v1", true)) }
                     disclosed = true
                     choosingMode = true
                 }
-            }) {
-                Text(if (phone) s.phoneDisclosureAgreeEnable else s.hubSettingsStorageAllow)
-            } }, dismissButton = { TextButton(onClick = { disclose = null }) { Text(s.commonCancel) } })
+            }
         }
         if (choosingMode) SetupPhoneMode(s, dismiss = { choosingMode = false }) {
             confirmation = it
@@ -343,15 +366,7 @@ internal fun SetupAccess(s: L10n, enabled: Boolean, next: () -> Unit) {
     }
     fun open(target: AccessItem, summary: Boolean = false) {
         val first = opened != target && !summary
-        val result = runCatching {
-            when {
-                target == AccessItem.mic && first -> ask.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
-                target == AccessItem.storage && first && host?.storageFallback() == null ->
-                    ask.launch(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE))
-                else -> check(context.accessDestinations(target, host).any { runCatching { activity.startActivity(it) }.isSuccess })
-            }
-        }
-        openFailed = result.isFailure
+        openFailed = !activity.openAccess(target, host, first, false) { ask.launch(it) }
         if (!openFailed) opened = target
     }
     val item = items.firstOrNull { it !in done && it !in selected.skipped }
@@ -360,7 +375,7 @@ internal fun SetupAccess(s: L10n, enabled: Boolean, next: () -> Unit) {
         SetupHeader(0xe085, if (left == 0) s.accessSummaryAllSet else s.accessSummaryLeft(left.toLong()), s.accessSummaryMessage)
         DshSettingsSection(Modifier.testTag("access-summary-card"),
             footer = s.accessVoiceDownload(voiceSetupMb).takeIf { AccessFeature.voice in selected.features }) {
-            for (row in items) DshSettingsRow(row.labels(s).first, Modifier.testTag("access-summary-" + row.name),
+            for (row in items) DshSettingsRow(row.labels(s, host?.vendor).first, Modifier.testTag("access-summary-" + row.name),
                 value = when {
                     row in confirmed -> s.accessStateVisited
                     row in done -> s.accessStateOn
@@ -373,7 +388,7 @@ internal fun SetupAccess(s: L10n, enabled: Boolean, next: () -> Unit) {
         SetupButton(s.commonContinue, "access-finish", canAct) { finish(selected) }
         return
     }
-    val (title, why) = item.labels(s)
+    val (title, why) = item.labels(s, host?.vendor)
     Text(s.accessStepCount(items.indexOf(item).toLong() + 1, items.size.toLong()))
     Spacer(Modifier.height(24.dp))
     SetupHeader(0xe085, title, why)
