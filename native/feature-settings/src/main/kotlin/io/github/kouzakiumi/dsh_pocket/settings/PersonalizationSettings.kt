@@ -21,6 +21,7 @@ import kotlinx.coroutines.withContext
 
 /** Only the app that owns the local daemon provides this binding. All methods run on IO. */
 interface PersonalizationHost {
+    fun checkpoint(current: () -> Boolean) { error("Profile checkpoint unavailable") }
     fun read(current: () -> Boolean): ReplyPreferences
     fun save(expected: ReplyPreferences, text: String, importing: Boolean, current: () -> Boolean): ReplyPreferences
 }

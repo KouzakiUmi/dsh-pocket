@@ -23,6 +23,7 @@ import kotlinx.coroutines.delay
 internal fun ReplayPage(
     replay: Replay, strings: L10n, onBack: () -> Unit, onEdit: (() -> Unit)?,
     onPreferences: (() -> Unit)? = null,
+    onImport: (() -> Unit)? = null,
 ) = with(strings) {
     BackHandler(onBack = onBack)
     val rows = replay.entries
@@ -110,7 +111,9 @@ internal fun ReplayPage(
                 }
             }
         }
-        if (onPreferences != null) {
+        if (onImport != null) {
+            Button(onClick = onImport, modifier = Modifier.fillMaxWidth()) { Text(pluginsImportProfile) }
+        } else if (onPreferences != null) {
             Button(onClick = onPreferences, modifier = Modifier.fillMaxWidth()) { Text(pluginsPersonalPreferences) }
         }
         if (onEdit != null && replay.conversation && rows.any { it.type == "user" || it.type == "reply" }) {

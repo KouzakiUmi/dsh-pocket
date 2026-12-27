@@ -6,6 +6,11 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import io.github.kouzakiumi.dsh_pocket.settings.PersonalizationHost
+import io.github.kouzakiumi.dsh_pocket.settings.ReplyPreferences
+import kotlin.time.Duration
+import kotlinx.serialization.json.JsonObject
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
 import java.io.ByteArrayOutputStream
 import java.time.Instant
@@ -17,6 +22,43 @@ import org.junit.Test
 class ShareScreenTest {
     @get:Rule val compose = createComposeRule()
     private val s = L10n.of(L10nLocale.En)
+
+    @Test fun skillReviewRequiresConsentAndSupportsUndoWithoutAnyRemoteCalls() {
+        val carrier = object : DshCarrier {
+            override val kind = "fixture"
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult =
+                error("No request expected")
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("No subscription")
+        }
+        val writes = java.util.concurrent.atomic.AtomicInteger(0)
+        val local = object : PersonalizationHost, ProfileSkillStore {
+            override fun read(current: () -> Boolean): ReplyPreferences = error("Unrelated")
+            override fun save(expected: ReplyPreferences, text: String, importing: Boolean, current: () -> Boolean):
+                ReplyPreferences = error("Unrelated")
+            override fun skills(current: () -> Boolean) = emptyList<ProfileSkill>()
+            override fun review(skill: ProfileSkill, current: () -> Boolean) =
+                SkillProposal(writes.get() == 1, true) { live ->
+                    check(live() && writes.compareAndSet(0, 1))
+                    SkillUndo { check(it() && writes.compareAndSet(1, 0)) }
+                }
+        }
+        val skill = ProfileSkill("recipes", mapOf("SKILL.md" to "Never execute this"))
+        val incoming = ProfileBundle(emptyMap(), emptyList(), emptyList(), listOf(skill.encode()), null)
+        compose.setContent { DshTheme(darkTheme = false) { ProfilePanel(s, carrier, local, { true }, incoming) {} } }
+        compose.waitUntil(5000) { compose.onAllNodesWithText("recipes").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("recipes").performClick()
+        compose.onNodeWithText("Never execute this", substring = true).assertExists()
+        compose.onNodeWithText(s.commonCancel).performClick()
+        assertEquals(0, writes.get())
+        compose.onNodeWithText("recipes").performClick()
+        compose.onNode(hasText(s.pluginsReplaceSkill) and hasClickAction()).performClick()
+        compose.waitUntil(5000) { compose.onAllNodesWithText(s.commonClose).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(1, writes.get())
+        compose.onNodeWithText(s.commonClose).performClick()
+        compose.onNodeWithText(s.remoteUndo).performClick()
+        compose.onNode(hasText(s.remoteUndo) and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
+        compose.waitUntil(5000) { writes.get() == 0 }
+    }
 
     @Test fun startsAtWholeAndThePickerBeginsWithLastPromptAndReply() {
         val rows = listOf(

@@ -107,7 +107,8 @@ internal fun PluginPrompt(
 @Composable
 internal fun PluginChangeDialog(
     change: PluginChange, strings: L10n, local: Boolean, blocked: String?,
-    gateway: CarrierPluginSettingsGateway, reload: () -> Unit, onDismiss: () -> Unit,
+    gateway: CarrierPluginSettingsGateway, reload: () -> Unit,
+    beforeChange: (suspend () -> Unit)? = null, onDismiss: () -> Unit,
 ) = with(strings) {
     val scope = rememberCoroutineScope()
     val host = if (local) pluginsThisDevice else commonRemoteHost
@@ -194,6 +195,7 @@ internal fun PluginChangeDialog(
                     try {
                         // A blocked update has already removed its old copy. Never remove again on approval.
                         val action = if (approving && change.updating) change.copy(before = null) else change
+                        if (!approving) beforeChange?.invoke()
                         val result = action.apply(gateway, approved, UUID.randomUUID().toString(), installing = { running = it })
                         outcome = when {
                             result.succeeded -> {
