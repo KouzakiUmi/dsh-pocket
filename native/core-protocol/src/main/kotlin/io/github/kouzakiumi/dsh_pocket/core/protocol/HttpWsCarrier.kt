@@ -155,8 +155,10 @@ class HttpWsCarrier(
         check(allowsEndpoint(endpoint))
         val inventory = (call(endpoint, JsonObject(emptyMap()), 15.seconds) as? DshRpcResult.Ok)?.value as? JsonObject
         verify()
-        val entry = (inventory?.get("entries") as? JsonArray)?.filterIsInstance<JsonObject>()
-            ?.singleOrNull { it["entryId"] == JsonPrimitive(entryId) }
+        // A failed roster RPC does not establish that the selected plugin was removed.
+        val entries = inventory?.get("entries") as? JsonArray
+            ?: throw DshProtocolException("Voice plugin inventory unavailable")
+        val entry = entries.filterIsInstance<JsonObject>().singleOrNull { it["entryId"] == JsonPrimitive(entryId) }
         if (entry == null || entry["moduleName"] != JsonPrimitive("dsh-voice-scribe") ||
             entry["enabled"] != JsonPrimitive(true) || entry["fiberPhase"] != JsonPrimitive("active")) {
             throw VoiceScribeInactive()

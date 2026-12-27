@@ -1,5 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -68,9 +70,18 @@ class VoiceScribeSettingsTest {
     }
 
     @Test fun relayExplainsTheUnavailableTransport() {
-        rule.setContent { DshTheme(darkTheme = false) { VoiceScribePage(null, s, true, true) {} } }
+        lateinit var back: OnBackPressedDispatcher
+        var exits = 0
+        rule.setContent {
+            back = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+            DshTheme(darkTheme = false) { VoiceScribePage(null, s, true, true) { exits++ } }
+        }
         rule.onNodeWithText(s.webRelayUnavailable).assertExists()
         rule.onNodeWithTag("scribe-refresh").assertDoesNotExist()
         rule.onNodeWithTag("scribe-language").assertDoesNotExist()
+        rule.runOnIdle {
+            back.onBackPressed()
+            assertEquals(1, exits)
+        }
     }
 }

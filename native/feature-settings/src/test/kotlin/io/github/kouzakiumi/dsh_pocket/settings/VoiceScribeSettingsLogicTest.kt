@@ -81,6 +81,11 @@ class VoiceScribeSettingsLogicTest {
         assertNull(controller.data)
         assertTrue(api.writes.isEmpty())
         val next = ScribeController(api) { true }
+        api.readHook = { throw VoiceScribeInactive() }
+        next.refresh()
+        assertEquals(ScribeError.Read, next.error)
+        assertFalse(next.retired)
+        api.readHook = { api.source }
         next.refresh()
         api.writeHook = { throw VoiceScribeInactive() }
         assertFalse(next.save(next.data!!, ScribeField.Prompt, "hi"))
