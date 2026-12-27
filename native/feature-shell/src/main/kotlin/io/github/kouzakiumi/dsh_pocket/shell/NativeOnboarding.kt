@@ -308,7 +308,7 @@ internal fun BeforeLocalLogin(
     }
     if (runtime == null) return
     val issue = runtime.failed || (!runtime.active && (report?.maintenance == true || report?.phase == "error"))
-    val locked = report?.maintenance == true
+    val locked = report?.maintenance == true || report?.rootProgress != null
     val done = report?.finishedSetup == true
     val waiting = current == LaunchPage.Finishing || current == LaunchPage.Runtime && !choosing
     LaunchedEffect(report, waiting, enabled, runtime.active, issue, target, requested, model.connecting) {
@@ -351,6 +351,19 @@ internal fun BeforeLocalLogin(
     key(current) {
         OnboardingScaffold(setupStepIndex(current, beside, choosing), capsule = capsule) {
             val maintenance = model.engine as? RootMaintenanceHost
+            if (report != null && report.rootProgress != null) {
+                Text(report.rootProgress.hint(strings), Modifier.testTag("setup-root-progress"))
+                if (EngineAction.RECHECK in report.actions()) {
+                    SetupButton(strings.rootRestartCheck, "setup-root-recheck", !busy && !runtime.active && !model.connecting) {
+                        if (report == runtime.report && !runtime.active && !model.connecting) {
+                            target = null
+                            requested = false
+                            runtime.ensure(retry = true, start = false, recheck = report)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
             if (maintenance != null && report != null && report.maintenance) {
                 RootMaintenanceBanner(maintenance, strings, busy || runtime.active || model.connecting, runtime.failed) { start ->
                     if (!busy && !runtime.active && !model.connecting && report == runtime.report) {

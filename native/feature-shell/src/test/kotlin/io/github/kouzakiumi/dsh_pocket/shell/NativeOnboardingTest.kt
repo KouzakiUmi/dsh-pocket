@@ -52,9 +52,30 @@ class NativeOnboardingTest {
             snapshot = when (action) {
                 EngineAction.INSTALL -> expected.copy(phase = "installed", installed = expected.bundled)
                 EngineAction.START -> expected.copy(phase = "running")
+                EngineAction.RECHECK -> expected.copy(phase = "installed", rootProgress = null)
                 else -> error("Unexpected mode change")
             }
         }
+    }
+
+    @Test fun reviewDuringSetupDoesNotTurnARecheckIntoAnAutomaticStart(): Unit = runBlocking {
+        val review = current.copy(phase = "error", rootProgress = RootProgress.Review)
+        val host = SetupEngine(review)
+        val setup = coroutineScope {
+            val runtime = SetupRuntime(host, this)
+            runtime.resumeSetup(review, LaunchPage.Finishing, false, true, false, true)
+            repeat(2) { runtime.ensure(retry = true, start = false, recheck = review) }
+            runtime
+        }
+        setup.resumeAfterInstall()
+        assertEquals(false, setup.active)
+        assertEquals(false, setup.failed)
+        assertEquals(current, setup.report)
+        assertEquals(listOf(EngineAction.RECHECK), host.calls)
+        coroutineScope {
+            SetupRuntime(host, this).ensure(retry = true, start = false, recheck = review)
+        }
+        assertEquals(listOf(EngineAction.RECHECK), host.calls)
     }
 
     @Test fun safeUpgradesMustUnpackOnceBeforeOfferingBothManualStartOptions(): Unit = runBlocking {

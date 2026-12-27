@@ -7,6 +7,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EngineReportTest {
+    @Test fun rootHandoffNeverRevealsItsOwnerOrOffersAnotherStartWhileReviewIsPending() {
+        val raw = mapOf("phase" to "error", "autoSafe" to true, "mode" to "safe",
+            "rootRestartOwner" to "private-owner", "bundledVersion" to "2", "installedVersion" to "2")
+        for (progress in RootProgress.entries) {
+            val report = EngineReport.from(raw + ("rootRestartStep" to progress.wire))
+            assertEquals(progress, report.rootProgress)
+            assertFalse(report.toString().contains("private-owner"))
+            assertEquals(if (progress == RootProgress.Review) listOf(EngineAction.RECHECK) else emptyList(),
+                report.actions())
+            assertTrue(report.copy(maintenance = true).actions().isEmpty())
+            assertFalse(report.copy(phase = "installed").finishedSetup)
+            assertFalse(EngineLaunchOptions.from(raw + ("rootRestartStep" to progress.wire))
+                .canChange(LaunchMethod.Root))
+        }
+        assertNull(EngineReport.from(raw + ("rootRestartStep" to "not-a-real-phase")).rootProgress)
+    }
+
     @Test fun localLaunchChoicesPreserveOrdinarySettingsAndOnlyChangeWhileStopped() {
         val snapshot = mapOf<String, Any?>(
             "phase" to "installed", "mode" to "normal", "autoSafe" to true,

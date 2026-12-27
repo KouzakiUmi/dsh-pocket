@@ -47,7 +47,7 @@ data class EngineLaunchOptions(
         }
     }
 
-    val stopped get() = engine.phase in setOf("notInstalled", "installed", "error")
+    val stopped get() = engine.rootProgress == null && engine.phase in setOf("notInstalled", "installed", "error")
     val returnCompatible get() = !root && direct && selected == "direct" && failed
 
     fun checked(method: LaunchMethod): Boolean = when (method) {

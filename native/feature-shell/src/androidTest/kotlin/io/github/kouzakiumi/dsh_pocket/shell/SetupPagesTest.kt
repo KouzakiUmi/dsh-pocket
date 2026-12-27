@@ -111,8 +111,25 @@ class SetupPagesTest {
         override suspend fun perform(action: EngineAction, expected: EngineReport) {
             check(expected == snapshot && action in expected.actions())
             calls.add(action.name)
-            snapshot = expected.copy(phase = "running")
+            snapshot = if (action == EngineAction.RECHECK) expected.copy(phase = "installed", rootProgress = null)
+                else expected.copy(phase = "running")
         }
+    }
+
+    @Test fun reviewRequiresExplicitRecheckBeforeTheTwoManualStartChoices() {
+        val engine = MaintenanceEngine()
+        engine.snapshot = engine.snapshot.copy(phase = "error", rootProgress = RootProgress.Review, maintenance = false)
+        compose.setContent { DshTheme(darkTheme = false) { EngineStatus(engine, strings, back = {}) } }
+        compose.waitUntil(5_000L) {
+            compose.onAllNodesWithTag("engine-recheck").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("engine-start").assertDoesNotExist()
+        click("engine-recheck")
+        compose.waitUntil(5_000L) { engine.calls.isNotEmpty() && engine.snapshot.rootProgress == null }
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("engine-start"))
+        compose.onNodeWithTag("engine-start").assertIsEnabled()
+        compose.onNodeWithTag("engine-normal").assertIsEnabled()
+        assertEquals(listOf("RECHECK"), engine.calls.toList())
     }
 
     private fun showMaintenance(): MaintenanceEngine {

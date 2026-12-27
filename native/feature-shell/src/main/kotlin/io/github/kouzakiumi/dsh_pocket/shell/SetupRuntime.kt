@@ -39,14 +39,16 @@ internal class SetupRuntime(private val host: ManagedEngineHost, private val sco
         current: EngineReport, page: LaunchPage, choosing: Boolean, beside: Boolean, declined: Boolean,
         autoStart: Boolean,
     ) {
-        if (declined || current.maintenance || current.phase == "installing") return
+        if (declined || current.maintenance || current.rootProgress != null || current.phase == "installing") return
         if (!beside && (page != LaunchPage.Runtime || choosing)) return
         // A persisted safe profile describes the next start. A bundled upgrade must still
         // finish unpacking before either manual start option can be reached.
         ensure(start = !current.safe && (beside || autoStart))
     }
 
-    fun ensure(retry: Boolean = false, start: Boolean = true, release: EngineReport? = null) {
+    fun ensure(
+        retry: Boolean = false, start: Boolean = true, release: EngineReport? = null, recheck: EngineReport? = null,
+    ) {
         if (active || (attempted && !retry)) return
         attempted = true
         active = true
@@ -54,6 +56,17 @@ internal class SetupRuntime(private val host: ManagedEngineHost, private val sco
         generation++
         scope.launch {
             try {
+                if (recheck != null) {
+                    val checked = withContext(Dispatchers.IO) {
+                        check(release == null && EngineAction.RECHECK in recheck.actions() && host.read() == recheck)
+                        host.perform(EngineAction.RECHECK, recheck)
+                        host.read()
+                    }
+                    report = checked
+                    failed = checked.rootProgress != null || !checked.finishedSetup
+                    // Keep attempted true. A subsequent resumeAfterInstall() cannot launch on a review receipt.
+                    return@launch
+                }
                 var current = withContext(Dispatchers.IO) {
                     if (release == null) host.read() else (host as RootMaintenanceHost).leaveMaintenance(release)
                 }
@@ -117,7 +130,8 @@ internal data class SetupFootprint(val memory: Long?, val free: Long?, val unpac
 }
 
 internal val EngineReport.finishedSetup: Boolean
-    get() = !maintenance && installed != null && installed == bundled && phase in setOf("installed", "starting", "running")
+    get() = !maintenance && rootProgress == null && installed != null && installed == bundled &&
+        phase in setOf("installed", "starting", "running")
 
 internal fun setupStepIndex(page: LaunchPage, beside: Boolean, choosing: Boolean): Int = when {
     page == LaunchPage.Runtime && choosing -> 1
