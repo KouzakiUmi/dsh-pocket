@@ -5,6 +5,8 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import io.github.kouzakiumi.dsh_pocket.chat.systemMotionAllowed
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -21,7 +23,7 @@ internal fun HiveAnimatedMap(
     figure: HiveCanvasState, snapshot: HiveOverview, hour: HiveHour, labels: HiveCanvasLabels, modifier: Modifier,
     pick: (String?) -> Unit, device: (Int) -> Unit,
 ) {
-    val signals = remember(snapshot) {
+    val signals = remember(snapshot.activity) {
         snapshot.activity.mapNotNull { event ->
             val from = event.cell ?: return@mapNotNull null
             HiveCanvasSignal(
@@ -32,7 +34,7 @@ internal fun HiveAnimatedMap(
             )
         }
     }
-    HiveCanvas(figure.copy(signals = signals, scrubbing = hour.dragging), labels, modifier,
+    HiveCanvas(figure.copy(signals = signals, scrubbing = hour.dragging || !hour.foreground), labels, modifier,
         onSelectCell = pick, onSelectDevice = device)
 }
 
@@ -50,13 +52,18 @@ internal class HiveCanvasMotion {
 /** Animate only fresh events. The canvas reads elapsed time in draw, independent of page composition. */
 @Composable
 internal fun rememberHiveMotion(layout: HiveCanvasLayout, signals: List<HiveCanvasSignal>, scrubbing: Boolean): HiveCanvasMotion {
-    val motion = remember(layout) { HiveCanvasMotion() }
+    val moving = systemMotionAllowed()
+    val motion = remember(layout, moving) { HiveCanvasMotion() }
     val scope = rememberCoroutineScope()
+    DisposableEffect(motion) {
+        onDispose { scope.coroutineContext.cancelChildren() }
+    }
     LaunchedEffect(motion, signals, scrubbing) {
         val fresh = signals.filter { it.id !in motion.seen }
         val back = signals.size < motion.seen.size
         val animate = motion.initialized && !back && !scrubbing && fresh.size <= 6
         if (back || scrubbing) {
+            scope.coroutineContext.cancelChildren()
             motion.flights.clear()
             motion.captions.clear()
         }
@@ -67,17 +74,18 @@ internal fun rememberHiveMotion(layout: HiveCanvasLayout, signals: List<HiveCanv
             if (event.from !in layout.cells) continue
             val targets = if (event.to.isEmpty()) listOf(event.from) else event.to.filter { it in layout.cells }
             for ((n, to) in targets.withIndex()) {
-                val duration = if (event.from == to) 0 else
+                val duration = if (!moving || event.from == to) 0 else
                     (420 + layout.route(event.from, to).length * 4.2f).roundToInt().coerceAtMost(1500)
-                val flight = HiveCanvasFlight(event, to, duration)
-                motion.flights.add(flight)
-                scope.launch {
-                    flight.elapsed.animateTo(duration.toFloat() + 1500, tween(duration + 1500, easing = LinearEasing))
-                    motion.flights.remove(flight)
+                if (moving && (duration > 0 || event.done)) {
+                    val flight = HiveCanvasFlight(event, to, duration)
+                    motion.flights.add(flight)
+                    scope.launch {
+                        flight.elapsed.animateTo(duration.toFloat() + 1500, tween(duration + 1500, easing = LinearEasing))
+                        motion.flights.remove(flight)
+                    }
                 }
                 if (n == 0 && !event.done && event.text.isNotBlank()) scope.launch {
                     if (duration > 0) delay(duration.toLong())
-                    if (flight !in motion.flights && duration > 0 && flight.elapsed.value < duration) return@launch
                     if (event.id !in motion.seen) return@launch
                     val caption = to to event
                     motion.captions.removeAll { it.first == to }

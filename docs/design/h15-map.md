@@ -28,3 +28,9 @@
 - `f55b89411` 对照 `room_live.dart` 复用房间侧 `HiveWorkTrace` 和 `roomSpan`，忙碌与等待分别计数。回放按记录的发生时刻复用同一快照，入群等不在动态列表中的变更仍会刷新。
 - 主线实操发现同一个 Agent 跨群时会把另一个群的定向消息显示在当前成员面板。`2ed556614` 将房间、席位、主机和 Agent 绑定。动态收件人沿用该群的原始席位名，未绑定的席位不再借用其他会话所在的格。回归 `sameBackendInTwoRoomsNeverReceivesAnotherSeatsDirectedMessage` 覆盖同名记录、同席位 ID、两个会话与回放。
 - 地图输入框支持键盘发送和按钮发送。失败保留原文，成功后清空。此项、直接点权限与模型、同一 Agent 多会话和设备计数均列入 `HiveCanvasTest` 或 `HiveRouteTest`。执行结果待 CI 验证。
+
+## 入口与直连会话
+
+- `142a6a651` 对照 `hive_entry.dart`。Agent 页面没有成员时隐藏卡片，主机切换页保留入口。优先显示有问题待答的群，无群时卡片显示引导，切换行显示设备、Agent 和忙碌数量。入口只读已有快照，不自行创建连接。
+- `80ee1741a` 对照 `hive_panel.dart`。原先只对当前主机开放对话，现扩展到直连表内的其他设备。已加入直连表、会话、座位、Agent 与主机身份检查。普通邻居不能借用当前主机的同名会话。新增 `peerChatRequiresItsOwnDirectProfileAndNeverUsesLocalKey`，主机切换页和 Agent 页面由外层接线。
+- `524a13cdf` 修正选中后再次点击仍读旧闭包的问题。集成侧第四轮 Android 实操日志报告 37 项通过，保留面板退出断言。后续新入口、跨机对话、会话活动标记和关闭动画时的消息显示仍需新一轮验证。手机只做轻量检查，重型验证交给 CI。
