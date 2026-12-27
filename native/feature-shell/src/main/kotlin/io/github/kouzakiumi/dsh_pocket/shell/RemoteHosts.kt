@@ -482,7 +482,7 @@ private fun HostChooser(
                         if (detecting) DshSettingsRow(s.agentBackendDetecting)
                         else if (failed) DshSettingsRow(s.agentBackendDetectFailed,
                             Modifier.testTag("switcher-retry"), onClick = { attempt++ })
-                        for (row in model.knownAgents.filter { it.installed }) {
+                        for (row in model.knownAgents.filter { it.installed && it.id != "acp:dsh" }) {
                             DshSettingsRow(row.label, Modifier.testTag("switcher-agent-" + row.id),
                                 enabled = available && !detecting && !failed,
                                 onClick = { switcher.selectAgent(row.id) })

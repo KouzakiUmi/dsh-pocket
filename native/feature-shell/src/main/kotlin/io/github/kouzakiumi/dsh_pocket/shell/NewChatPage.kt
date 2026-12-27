@@ -36,7 +36,7 @@ internal fun NewChatPage(
     model: ChatHostModel, draft: NewConversation, strings: L10n, ready: Boolean, images: ChatImageInput, hostLabel: String,
     drawer: (() -> Unit)?, onFeatures: () -> Unit, hive: @Composable () -> Unit, onAgents: () -> Unit,
     openCall: () -> Unit, openTerminal: () -> Unit, workspaceTitle: String?, onWorkspace: () -> Unit, onMediaSettings: () -> Unit,
-    onPhoneConfirmation: () -> Unit,
+    onPhoneConfirmation: () -> Unit, memberBack: (() -> Unit)? = null,
 ) {
     val host = model.carrier ?: return
     val directory = model.chatDirectory ?: return
@@ -141,7 +141,7 @@ internal fun NewChatPage(
         else ChatTopBar(
             ChatScreenState(title = strings.commonNewChat, sessionReady = ready,
                 subtitle = if (ready) hostLabel else strings.viewEmptyConnecting),
-            strings, onOpenDrawer = drawer, menuTag = "open-session-list",
+            strings, onOpenDrawer = drawer, onNavigateBack = memberBack, menuTag = "open-session-list",
             headerActions = hive, modelPicker = if (enabled) chooseModel else null,
             onCall = if (voice.showCallButton && enabled) ::beginCall else null,
         )

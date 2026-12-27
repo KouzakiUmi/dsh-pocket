@@ -149,6 +149,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         val initialPermissions = mutableStateMapOf<String, Set<String>>()
         val childDrafts = io.github.kouzakiumi.dsh_pocket.agent.ChildDrafts(
             read = { view.drafts.take(it)?.text }, write = { id, text -> view.drafts.save(id, text, null) })
+        val hivePrivate = io.github.kouzakiumi.dsh_pocket.hive.HivePrivateLog()
         val agentDrafts = io.github.kouzakiumi.dsh_pocket.agent.AgentDrafts(
             read = { view.drafts.take(it)?.text }, write = { id, text -> view.drafts.save(id, text, null) })
         val drawer = ChatHomeShellState()
@@ -324,6 +325,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     val chatDirectory get() = host?.takeIf { it.connection.hasDsh }?.directory
     val chatView get() = host?.view
     val childDrafts get() = host?.childDrafts
+    val hivePrivate get() = host?.hivePrivate
     val agentDrafts get() = host?.agentDrafts
     fun lastCommands(strings: L10n) = host?.commandList?.takeIf { it.first == strings.locale.tag }?.second ?: appCommands(strings)
     fun cacheCommands(chat: Conversation, strings: L10n, rows: List<ComposerCommand>) {
@@ -1188,6 +1190,21 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Called only for a direct DSH member validated by the same host's current Hive snapshot. */
+    fun stageHiveChat(source: DshCarrier, id: String): Boolean {
+        val owner = host?.takeIf { it.carrier === source && it.connection.hasDsh && it.current() } ?: return false
+        if (id.isNotEmpty() && (id.isBlank() || id in workspace?.archivedIds.orEmpty())) return false
+        owner.view.state.cancelRestore()
+        if (selection?.id != id) {
+            owner.firstSend?.cancel()
+            selection?.close()
+            selection = null
+            owner.view.state.select(null)
+        }
+        requestedSession = id.takeIf { it.isNotEmpty() }
+        return true
+    }
+
     fun open(id: String) {
         if (directoryHost == null) return
         if (sessions.none { it.sessionId == id } || id in workspace?.archivedIds.orEmpty()) return
@@ -1432,6 +1449,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 return@runOperation
             }
             attempt.started(submission, original != null)
+            if (current(chat, actions)) host?.hivePrivate?.sent("dsh/" + chat.id, attempt.requestId, submission.text)
             if (chat.session.state.value.running) tray?.retainQueued(attempt.requestId, ids)
             host?.view?.versions?.dispatch(chat.id, attempt.requestId)
             val asFiles = try {

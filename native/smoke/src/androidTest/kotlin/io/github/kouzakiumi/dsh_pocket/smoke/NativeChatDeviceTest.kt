@@ -793,7 +793,10 @@ class NativeChatDeviceTest {
         node("chat-more").performClick()
     }
 
-    @Test fun hostPillShowsHiveAgentChoiceAndManagementBeforeRemoteDirectory() = withMainChat(1) {
+    @Test fun hostPillShowsHiveAgentChoiceAndManagementBeforeRemoteDirectory() = withMainChat(2) {
+        val previous = take(followStreams)
+        val events = take(eventStreams)
+        assertSame(previous.first, events.first)
         node("composer-field").performTextInput("hold draft")
         node("chat-nav-drawer").performSemanticsAction(SemanticsActions.OnClick)
         node("home-host").performClick()
@@ -805,10 +808,16 @@ class NativeChatDeviceTest {
         compose.waitUntil(10_000) { gone("host-switcher") }
         node("home-session-main").assertIsSelected()
         node("home-host").performClick()
+        assertEquals(1, follows.get())
         node("switcher-manage").performScrollTo().performClick()
+        compose.waitUntil(10_000) {
+            previous.first in closedSockets || (previous.second in cancels && events.second in cancels)
+        }
+        assertEquals(1, follows.get())
         node("remote-hosts").assertExists()
         compose.onNodeWithContentDescription("Back").performClick()
         node("composer-field").assert(hasText("hold draft"))
+        assertSame(take(eventStreams).first, take(followStreams).first)
         if (!gone("home-sidebar")) {
             compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             compose.waitUntil(10_000) { gone("home-sidebar") }
@@ -816,13 +825,20 @@ class NativeChatDeviceTest {
         assertTrue(prompts.isEmpty())
     }
 
-    @Test fun settingsChildrenReturnToTheSearchAndTheHubBeforeTheChat() = withMainChat(1) {
+    @Test fun settingsChildrenReturnToTheSearchAndTheHubBeforeTheChat() = withMainChat(2) {
+        val previous = take(followStreams)
+        val events = take(eventStreams)
+        assertSame(previous.first, events.first)
         node("composer-field").performTextInput("keep the route")
         node("chat-nav-drawer").performSemanticsAction(SemanticsActions.OnClick)
         node("home-features").performClick()
         node("feature-list").performScrollToNode(hasTestTag("all-settings"))
         node("all-settings").performScrollTo().performClick()
         node("settings-query").performTextInput("Remote host")
+        compose.waitUntil(10_000) {
+            previous.first in closedSockets || (previous.second in cancels && events.second in cancels)
+        }
+        assertEquals(1, follows.get())
         node("result-Remote").performScrollTo().performClick()
         node("remote-hosts").assertExists()
         compose.onNodeWithContentDescription("Back").performClick()
@@ -846,6 +862,7 @@ class NativeChatDeviceTest {
         UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
         compose.waitUntil(10_000) { gone("all-features") }
         node("composer-field").assert(hasText("keep the route"))
+        assertSame(take(eventStreams).first, take(followStreams).first)
         assertTrue(prompts.isEmpty())
     }
 

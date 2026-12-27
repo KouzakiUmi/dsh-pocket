@@ -348,7 +348,6 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                 popEnterTransition = { motion.enter(pop = true) },
                 popExitTransition = { motion.exit(pop = true) },
             ) {
-            ) {
                 composable<Home> { entry ->
                     if (managed) {
                         val previous = remember(entry) { nav.previousBackStackEntry }
