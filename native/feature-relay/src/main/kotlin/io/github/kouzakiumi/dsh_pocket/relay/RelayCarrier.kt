@@ -82,6 +82,9 @@ internal class RelayCarrier(
     override val peerCapabilities get() = negotiated
     override val workspaceFileConnection: WorkspaceFileConnection?
         get() = upload.takeIf { current() && "workspace.upload.v1" in negotiated }
+    @Volatile private var issuedFileReceipt = false
+    override fun canStagePromptFile(sessionId: String, name: String, size: Int): Boolean =
+        current() && transfers.fitsInlineFile(sessionId, name, size, issuedFileReceipt)
 
     init {
         enforce("harness.remote.v3" in negotiated && "harness.remote.v1" !in negotiated)
@@ -114,7 +117,13 @@ internal class RelayCarrier(
             } ?: throw DshTransportException("RPC_TIMEOUT")
             if (!current()) throw DshClosedException()
             when (result["ok"].flag()) {
-                true -> DshRpcResult.Ok(result["value"]?.takeUnless { it == JsonNull })
+                true -> {
+                    val value = result["value"]?.takeUnless { it == JsonNull }
+                    if (endpoint == "fileUploads/upload" && value is JsonObject && !value["receiptId"].text().isNullOrBlank()) {
+                        issuedFileReceipt = true
+                    }
+                    DshRpcResult.Ok(value)
+                }
                 false -> DshRpcResult.Error(serviceError(result["error"].obj()))
                 null -> invalid()
             }

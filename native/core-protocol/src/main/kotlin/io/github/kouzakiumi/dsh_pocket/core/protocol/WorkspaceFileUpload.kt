@@ -15,6 +15,9 @@ import kotlinx.serialization.json.*
  */
 interface WorkspaceFileUploadCarrier : DshCarrier {
     val workspaceFileConnection: WorkspaceFileConnection?
+
+    /** Check the negotiated request budget before allocating the base64 payload. */
+    fun canStagePromptFile(sessionId: String, name: String, size: Int): Boolean = true
 }
 
 interface WorkspaceFileConnection {
@@ -34,19 +37,20 @@ class WorkspaceFileUpload private constructor(
     private val owner: WorkspaceFileUploadCarrier,
     private val connection: WorkspaceFileConnection,
     private val sessionId: String,
+    private val current: () -> Boolean,
 ) {
     companion object {
         private const val CAPABILITY = "workspace.upload.v1"
 
-        fun capture(carrier: DshCarrier, sessionId: String): WorkspaceFileUpload? {
+        fun capture(carrier: DshCarrier, sessionId: String, current: () -> Boolean = { true }): WorkspaceFileUpload? {
             if (carrier !is WorkspaceFileUploadCarrier || sessionId.isBlank() || sessionId.length > 512) return null
             val connection = carrier.workspaceFileConnection ?: return null
             if (CAPABILITY !in connection.capabilities) return null
-            return WorkspaceFileUpload(carrier, connection, sessionId)
+            return WorkspaceFileUpload(carrier, connection, sessionId, current)
         }
     }
 
-    val active: Boolean get() = owner.workspaceFileConnection === connection && CAPABILITY in connection.capabilities
+    val active: Boolean get() = current() && owner.workspaceFileConnection === connection && CAPABILITY in connection.capabilities
 
     private suspend fun checkCurrent() {
         currentCoroutineContext().ensureActive()

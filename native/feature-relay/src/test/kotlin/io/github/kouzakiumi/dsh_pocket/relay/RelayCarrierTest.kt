@@ -39,6 +39,26 @@ internal class FakeRpc(
 }
 
 class RelayCarrierTest {
+    @Test fun largeAttachmentsUseWorkspaceUntilTheCurrentTunnelHasIssuedAReceipt(): Unit = runBlocking {
+        val rpc = FakeRpc { _, _ -> RpcReply(buildJsonObject {
+            put("ok", true)
+            putJsonObject("value") { put("receiptId", "receipt") }
+        }) }
+        val carrier = RelayCarrier(rpc, setOf(REMOTE_V3, "workspace.upload.v1", TRANSFER), null)
+        val size = 2 * 1024 * 1024
+        assertTrue(carrier.canStagePromptFile("s", "a.txt", 1))
+        assertFalse(carrier.canStagePromptFile("s", "a.txt", size))
+        assertTrue(rpc.calls.isEmpty())
+        assertTrue(carrier.call("fileUploads/upload", EMPTY) is DshRpcResult.Ok)
+        assertTrue(carrier.canStagePromptFile("s", "a.txt", size))
+        assertFalse(carrier.canStagePromptFile("s", "a.txt", 31 * 1024 * 1024))
+        carrier.close()
+        assertFalse(carrier.canStagePromptFile("s", "a.txt", 1))
+        val direct = RelayCarrier(FakeRpc(), setOf(REMOTE_V3), null)
+        assertFalse(direct.canStagePromptFile("s", "a.txt", size))
+        direct.close()
+    }
+
     private val compactPeer = BackupPeer("https://example.invalid", "host", "Host", "test", "phone")
     private val compactCaps = setOf(REMOTE_V3, COMPACTION_CAPABILITY)
     private val strings = L10n.forTag("en")

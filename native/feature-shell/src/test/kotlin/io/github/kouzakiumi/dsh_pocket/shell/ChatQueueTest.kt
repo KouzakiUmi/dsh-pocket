@@ -1,12 +1,16 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
 import io.github.kouzakiumi.dsh_pocket.chat.ChatDraftSubmission
+import io.github.kouzakiumi.dsh_pocket.chat.ChatFileDraft
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.*
+import kotlin.time.Duration
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.MockResponse
 import org.json.JSONObject
@@ -14,6 +18,123 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ChatQueueTest {
+    private val refusal = DshRemoteException("rejected", "model", buildJsonObject {
+        put("reason", "MODEL_DOES_NOT_SUPPORT_IMAGES")
+    })
+
+    private class Tunnel(override val workspaceFileConnection: WorkspaceFileConnection? = null) : WorkspaceFileUploadCarrier {
+        override val kind = "remote-relay"
+        override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("no reader")
+        override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult = error("unexpected")
+    }
+
+    @Test fun textOnlyRefusalKeepsTheRequestAndStagesEachFileOnceAcrossAnUncertainReply(): Unit = runBlocking {
+        val submitted = Attempt("prompt", listOf("pic", "doc"), "stable")
+        val uploads = mutableListOf<String>()
+        var calls = 0
+        fun delivery() = ChatPromptDelivery(Tunnel(), "chat", submitted,
+            listOf(ChatFileDraft("doc", "doc.txt", byteArrayOf(2))),
+            listOf(PromptImage.fromBytes(byteArrayOf(1), "image/png", "x.png")),
+            L10n.forTag("en"), { true }, { false }, { name, bytes ->
+                uploads += name
+                assertArrayEquals(if (name == "x.png") byteArrayOf(1) else byteArrayOf(2), bytes)
+                name
+            }) { text, images, receipts, id, mode ->
+                assertEquals("stable", id)
+                assertEquals("prompt", text)
+                assertEquals(PromptMode.STEER, mode)
+                if (++calls == 1) {
+                    assertEquals(1, images.size)
+                    assertEquals(listOf("doc.txt"), receipts)
+                    throw refusal
+                }
+                assertTrue(images.isEmpty())
+                assertEquals(listOf("doc.txt", "x.png"), receipts)
+                if (calls == 2) throw DshTransportException("lost")
+            }
+        val first = delivery()
+        first.prepare()
+        assertTrue(runCatching { first.deliver(PromptMode.STEER, false) }.exceptionOrNull() is DshTransportException)
+        assertEquals(2, calls)
+        val retry = delivery()
+        retry.prepare()
+        assertTrue(retry.deliver(PromptMode.STEER, true))
+        assertEquals(3, calls)
+        assertEquals(listOf("doc.txt", "x.png"), uploads)
+    }
+
+    @Test fun unknownAcceptedOrRetiredPromptsNeverUploadOrResendAnImage(): Unit = runBlocking {
+        for (state in listOf("timeout", "denied", "previous", "observed", "retired")) {
+            var calls = 0
+            val delivery = ChatPromptDelivery(Tunnel(), "chat", Attempt("", listOf("pic")), emptyList(),
+                listOf(PromptImage.fromBytes(byteArrayOf(1), "image/png")), L10n.forTag("en"),
+                { state != "retired" || calls == 0 }, { state == "observed" && calls > 0 },
+                { _, _ -> error("must not upload") }) { _, _, _, _, _ ->
+                calls++
+                when (state) {
+                    "timeout" -> throw DshTransportException("lost")
+                    "denied" -> throw DshRemoteException("permission", "denied")
+                    else -> throw refusal
+                }
+            }
+            delivery.prepare()
+            val failure = runCatching { delivery.deliver(PromptMode.QUEUE, state == "previous") }.exceptionOrNull()
+            when (state) {
+                "timeout" -> assertTrue(failure is DshTransportException)
+                "observed" -> assertNull(failure)
+                "retired" -> assertTrue(failure is RetiredSessionOperation)
+                else -> assertTrue(failure is DshRemoteException)
+            }
+            assertEquals(1, calls)
+        }
+    }
+
+    @Test fun onlyExplicitUploadAbsencePublishesAnAcknowledgedQuotedWorkspacePath(): Unit = runBlocking {
+        val methods = mutableListOf<String>()
+        val tunnel = Tunnel(object : WorkspaceFileConnection {
+            override val capabilities = setOf("workspace.upload.v1")
+            override suspend fun request(method: String, args: JsonObject, timeout: Duration): JsonElement {
+                assertEquals(JsonPrimitive("chat"), args["sessionId"])
+                methods += method
+                return buildJsonObject {
+                    put("uploadId", args.getValue("uploadId"))
+                    when (method) {
+                        "workspace.upload.open" -> put("chunkBytes", 4)
+                        "workspace.upload.chunk" -> put("receivedBytes", 1)
+                        "workspace.upload.commit" -> {
+                            put("name", "a (2).txt")
+                            put("path", "./a (2).txt")
+                            put("bytes", 1)
+                        }
+                        else -> error("unexpected transfer")
+                    }
+                }
+            }
+        })
+        val strings = L10n.forTag("en")
+        var sent = 0
+        fun delivery(error: Exception) = ChatPromptDelivery(tunnel, "chat", Attempt("read", listOf("doc")),
+            listOf(ChatFileDraft("doc", "a.txt", byteArrayOf(1))), emptyList(), strings, { true }, { false },
+            { _, _ -> throw error }) { text, _, receipts, _, _ ->
+                sent++
+                assertTrue(receipts.isEmpty())
+                assertEquals("read\n\n${strings.stateWorkspaceFilesHint}\n- \"./a (2).txt\"", text)
+            }
+        fun missing(remote: Boolean) = DshRemoteException("METHOD_NOT_ALLOWED", "missing", buildJsonObject {
+            put("endpoint", "fileUploads/upload")
+            put("remote", remote)
+        })
+        for (failure in listOf(missing(false), DshTransportException("lost"), DshHttpException(403, "denied"))) {
+            assertSame(failure, runCatching { delivery(failure).prepare() }.exceptionOrNull())
+        }
+        assertTrue(methods.isEmpty())
+        val direct = delivery(missing(true))
+        direct.prepare()
+        assertFalse(direct.deliver(PromptMode.QUEUE, false))
+        assertEquals(1, sent)
+        assertEquals(listOf("workspace.upload.open", "workspace.upload.chunk", "workspace.upload.commit"), methods)
+    }
+
     @Test fun defaultSendSteersOnlyNewRunningPromptsAndNeverChangesARetry() {
         val active = Attempt("running", emptyList())
         assertEquals(PromptMode.STEER, active.modeForDispatch(null, running = true))

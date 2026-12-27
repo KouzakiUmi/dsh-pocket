@@ -5,9 +5,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal fun uncertainDelivery(error: Exception, attached: Boolean) =
@@ -209,20 +207,20 @@ private suspend fun ChatHostModel.putBack(
     }
     var sending = false
     try {
-        val receipts = attempt.stage(payload?.files.orEmpty()) { file ->
-            if (!current()) throw RetiredSessionOperation()
-            withContext(Dispatchers.Default) { owner.commands.stageFile(file.name, file.bytes) }
-        }
+        val delivery = ChatPromptDelivery(checkNotNull(carrier), owner, attempt,
+            payload?.files.orEmpty(), payload?.images.orEmpty(), strings, ::current, ::observed)
+        delivery.prepare()
         if (!current()) return false
+        if (observed()) {
+            chat.queuedRecovery = chat.queuedRecovery - row
+            return true
+        }
         val mode = checkNotNull(attempt.modeForDispatch(row.mode))
         sending = true
         attempt.started(ChatDraftSubmission(row.text, attachments = payload?.attachments.orEmpty()))
         chatView?.versions?.dispatch(chat.id, attempt.requestId)
         if (payload != null) images?.retainQueued(attempt.requestId, payload)
-        withContext(Dispatchers.Default) {
-            owner.commands.prompt(row.text, images = payload?.images.orEmpty(), fileReceiptIds = receipts,
-                requestId = attempt.requestId, mode = mode, timeZone = java.util.TimeZone.getDefault().id)
-        }
+        if (delivery.deliver(mode, retrying) && current()) error = strings.stateChatTextOnlyModel
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (e: Exception) {
@@ -236,7 +234,8 @@ private suspend fun ChatHostModel.putBack(
             }
             error = when {
                 uncertain -> strings.chatTimelineReceiptUnknown
-                !sending -> strings.stateAttachmentUploadFailed
+                !sending || e is PromptStageFailure -> strings.stateAttachmentUploadFailed
+                e.imagesRefused() -> strings.stateChatImageModelRequired
                 else -> strings.stateSendFailed
             }
             return false

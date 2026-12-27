@@ -1309,15 +1309,10 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 error = strings.chatCommandCompactionPrevious
                 return@runOperation
             }
-            val receipts = try {
-                attempt.stage(files) { file ->
-                    checkCurrent(chat, actions)
-                    val receipt = withContext(Dispatchers.Default) {
-                        actions.commands.stageFile(file.name, file.bytes)
-                    }
-                    checkCurrent(chat, actions)
-                    receipt
-                }
+            val delivery = ChatPromptDelivery(checkNotNull(carrier), actions, attempt, files, images, strings,
+                { current(chat, actions) }, ::observed)
+            try {
+                delivery.prepare()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -1347,11 +1342,8 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             attempt.started(submission, original != null)
             if (chat.session.state.value.running) tray?.retainQueued(attempt.requestId, ids)
             host?.view?.versions?.dispatch(chat.id, attempt.requestId)
-            try {
-                withContext(Dispatchers.Default) {
-                    actions.commands.prompt(attempt.text, images = images, fileReceiptIds = receipts, requestId = attempt.requestId,
-                        mode = mode, timeZone = java.util.TimeZone.getDefault().id)
-                }
+            val asFiles = try {
+                delivery.deliver(mode, retrying)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1367,6 +1359,8 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                     if (!retrying) chat.retry = null
                     error = if (retrying) strings.chatCommandCompactionPrevious else strings.stateChatTurnEnded
                 } else if (uncertain || retrying) error = strings.chatTimelineReceiptUnknown
+                else if (e is PromptStageFailure) error = strings.stateAttachmentUploadFailed
+                else if (e.imagesRefused()) error = strings.stateChatImageModelRequired
                 else throw e
                 return@runOperation
             }
@@ -1374,7 +1368,8 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             chat.retry = null
             if (chat.restoredQuote == submission.quote) chat.restoredQuote = null
             chat.accept(submission.text, prompt = true)
-            if (stopped == ChatStopResult.Refused) error = strings.stateChatStopSteered
+            if (asFiles) error = strings.stateChatTextOnlyModel
+            else if (stopped == ChatStopResult.Refused) error = strings.stateChatStopSteered
             accepted()
         }
     }
@@ -1731,7 +1726,9 @@ internal suspend fun createInWorkspace(
 }
 
 internal class Attempt(val text: String, val attachments: List<String>, val requestId: String = UUID.randomUUID().toString()) {
-    private val confirmed = mutableMapOf<String, String>()
+    private val confirmed = mutableMapOf<String, StagedPromptFile>()
+    var imagesAsFiles = false
+    var workspaceHint: String? = null
     var dispatched: PromptMode? = null
         private set
     var submittedText: String? = null
@@ -1767,14 +1764,13 @@ internal class Attempt(val text: String, val attachments: List<String>, val requ
 
     // Manual retries of the same submission keep its request ID and already staged receipts.
     // Never retain the actual draft bytes in a previous session's retry state.
-    suspend fun stage(files: List<ChatFileDraft>, upload: suspend (ChatFileDraft) -> String): List<String> =
-        files.map { file ->
-            require(file.id in attachments)
-            confirmed[file.id] ?: upload(file).also { receipt ->
-                require(receipt.isNotBlank())
-                confirmed[file.id] = receipt
-            }
-        }
+    suspend fun stage(files: List<ChatFileDraft>, upload: suspend (ChatFileDraft) -> StagedPromptFile): List<StagedPromptFile> =
+        files.map { file -> stage(file.id) { upload(file) } }
+
+    suspend fun stage(id: String, upload: suspend () -> StagedPromptFile): StagedPromptFile {
+        require(id in attachments)
+        return confirmed[id] ?: upload().also { confirmed[id] = it }
+    }
 }
 internal fun Attempt?.forSubmission(text: String, ids: List<String>): Attempt =
     this?.takeIf { it.text == text && it.attachments == ids } ?: Attempt(text, ids)
