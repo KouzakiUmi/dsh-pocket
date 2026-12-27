@@ -20,6 +20,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import io.github.kouzakiumi.dsh_pocket.core.design.DshHoldToConfirmDialog
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AutoAllowGrant
 import kotlin.math.abs
@@ -28,7 +29,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import io.github.kouzakiumi.dsh_pocket.chat.SessionHero
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.settings.ConversationPluginsPane
+import io.github.kouzakiumi.dsh_pocket.settings.ExecHostRow
 import io.github.kouzakiumi.dsh_pocket.settings.QuickPanelDestination
+import io.github.kouzakiumi.dsh_pocket.settings.selectedExecHostLabel
+
+@Composable
+internal fun rememberExecHostSubtitle(
+    model: ChatHostModel, carrier: DshCarrier, sessionId: String, strings: L10n, current: () -> Boolean,
+): String? {
+    if (!model.managedLocal || model.execHostCount == 0) return null
+    return selectedExecHostLabel(carrier, sessionId, strings, model.execHostRevision, current)
+}
 
 /** Leave vertical scrolling, text selection, multi-touch and horizontal child scrollers alone. */
 @Composable
@@ -132,7 +143,7 @@ internal fun ConversationQuickPanel(
     chat: Conversation?, model: ChatHostModel, carrier: DshCarrier, s: L10n, host: String,
     shortcuts: List<QuickPanelDestination>, current: () -> Boolean, close: () -> Unit,
     open: (QuickPanelDestination) -> Unit, details: (DetailTab) -> Unit, terminal: () -> Unit,
-    rename: (() -> Unit)?,
+    rename: (() -> Unit)?, onAddSsh: (() -> Unit)? = null,
 ) {
     var plugins by remember(chat) { mutableStateOf(false) }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -188,6 +199,10 @@ internal fun ConversationQuickPanel(
                             val frame by chat.session.state.collectAsStateWithLifecycle()
                             val row = model.sessions.firstOrNull { it.sessionId == chat.id }
                             val selectedModel = chat.chosenModel ?: row?.projections?.nextModel
+                            val registration = frame.actions
+                            val workspace = frame.cwd ?: row?.cwd
+                            val under = width - 32.dp < 250.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale
+                            fun mounted() = current() && !plugins && chat.session.state.value.actions === registration
                             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Box(if (rename == null) Modifier else Modifier.clickable(onClick = rename,
@@ -196,8 +211,15 @@ internal fun ConversationQuickPanel(
                                 }
                                 Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
                                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        for ((name, value) in listOf(s.shellPanelWorkspace to frame.cwd,
-                                            s.shellPanelModel to selectedModel?.model,
+                                        if (!workspace.isNullOrBlank()) {
+                                            val folder = workspace.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\')
+                                                .ifEmpty { workspace }
+                                            DshSettingsRow(
+                                                s.shellPanelWorkspace, Modifier.testTag("overview-workspace"),
+                                                subtitle = folder.takeIf { under }, value = folder.takeUnless { under },
+                                                leading = { ChatGlyph(0xe089) }, onClick = { details(DetailTab.Files) })
+                                        }
+                                        for ((name, value) in listOf(s.shellPanelModel to selectedModel?.model,
                                             s.engineFieldReasoningEffort to selectedModel?.reasoningEffort,
                                             s.shellPanelHost to host)) {
                                             if (!value.isNullOrBlank()) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -205,6 +227,11 @@ internal fun ConversationQuickPanel(
                                                 Text(value, style = MaterialTheme.typography.bodyMedium,
                                                     modifier = Modifier.weight(2f), maxLines = 3, overflow = TextOverflow.Ellipsis)
                                             }
+                                        }
+                                        key(registration) {
+                                            ExecHostRow(carrier, chat.id, s, model.managedLocal, model.execHostRevision,
+                                                ::mounted, readOnly = registration == null || row?.isSubagent == true,
+                                                under = under, onAddSsh = onAddSsh)
                                         }
                                     }
                                 }
