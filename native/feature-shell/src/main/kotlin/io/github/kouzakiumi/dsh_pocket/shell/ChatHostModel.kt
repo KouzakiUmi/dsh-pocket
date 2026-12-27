@@ -155,8 +155,12 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         execHostRevision++
         if (!visible || source == null) return
         val local = source.connection.localExecCarrier() ?: return
+        val port = source.run?.port ?: return
         execHostsJob = viewModelScope.launch {
-            savedExecHosts(getApplication<Application>()).collect { update ->
+            val lifetime = coroutineContext.job
+            savedExecHosts(getApplication<Application>(), local, port) {
+                lifetime.isActive && source.connection.localExecCarrier() === local
+            }.collect { update ->
                 if (isActive && visible && host === source && source.connection.localExecCarrier() === local) {
                     execHostCount = update.count
                     execHostPhases = update.phases
