@@ -107,9 +107,11 @@ internal fun List<HiveLine>.listed(): List<HiveLine> {
 }
 
 /** A private exchange is display-only. Resolve both local and key@host addresses to exact room seats. */
-internal fun HiveRoomView.lines(host: HiveHostView, room: String): List<HiveLine> {
+internal fun HiveRoomView.lines(
+    host: HiveHostView, room: String, history: List<HiveLine> = roomHistory().listed(),
+): List<HiveLine> {
     val created = records.firstOrNull()?.time ?: Long.MIN_VALUE
-    val lines = roomHistory().listed().toMutableList()
+    val lines = history.toMutableList()
     val sources = (listOf(host) + host.neighbours).groupBy { it.id }.mapNotNull { (id, peers) ->
         peers.singleOrNull()?.let { id to it }
     }.toMap()
@@ -182,8 +184,12 @@ internal fun HiveRoomTimelineContent(
     roomId: String, host: HiveHostView, roomView: HiveRoomView?, strings: L10n, onManage: ((String, String) -> Unit)?,
 ) {
     val local = if (roomView == null) null else LocalHivePrivateLog.current?.lines(host, roomId, roomView)
-    val rows = remember(host, roomId, roomView, local) {
-        val timeline = roomView?.lines(host, roomId).orEmpty()
+    val history = remember(roomView) { roomView?.roomHistory()?.listed().orEmpty() }
+    val timeline = remember(host, roomId, roomView) {
+        if (host.talk.isEmpty() && host.neighbours.none { it.talk.isNotEmpty() }) history
+        else roomView?.lines(host, roomId, history).orEmpty()
+    }
+    val rows = remember(timeline, local) {
         val merged = if (local.isNullOrEmpty()) timeline else (timeline + local).sortedBy { it.time }
         merged.asReversed()
     }

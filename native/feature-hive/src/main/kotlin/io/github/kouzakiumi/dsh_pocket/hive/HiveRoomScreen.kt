@@ -191,8 +191,10 @@ fun HiveRoomScreen(
     val currentCallbacks by rememberUpdatedState(callbacks)
     val effectiveRoomId = state.selectedRoomId
     val homeScroll = rememberScrollState()
-    val roomView = remember(state.host, effectiveRoomId, strings) {
-        effectiveRoomId?.let { state.host.rooms[it]?.view(hostId = { state.host.id })?.forDisplay(strings) }
+    // Live tool ticks change the Host but the room log only changes when room records arrive.
+    val log = effectiveRoomId?.let { state.host.rooms[it] }
+    val roomView = remember(log, log?.size, state.host.id, strings) {
+        log?.view(hostId = { state.host.id })?.forDisplay(strings)
     }
     val roomSessions = remember(state.host, effectiveRoomId) {
         if (effectiveRoomId == null) {

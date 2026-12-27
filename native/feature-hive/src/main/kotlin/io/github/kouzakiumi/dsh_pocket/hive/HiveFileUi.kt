@@ -58,19 +58,30 @@ private fun hiveSize(bytes: Long): String = if (bytes >= 1_048_576) "%.1f MB".fo
 internal fun HiveFileTray(s: L10n, enabled: Boolean) {
     val binding = LocalHiveFiles.current ?: return
     if (binding.files.isEmpty()) return
-    LazyRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp).testTag("hive-tray"),
+    LazyRow(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).testTag("hive-tray"),
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         itemsIndexed(binding.files) { index, file ->
-            InputChip(selected = false, enabled = enabled, modifier = Modifier.testTag("hive-remove-$index")
-                .semantics { contentDescription = s.hiveFilesRemove(file.name) },
-                onClick = { if (binding.valid()) binding.change(binding.files - file) },
-                leadingIcon = if (file.thumbnail == null) null else ({
-                    AsyncImage(file.thumbnail, file.name, Modifier.size(44.dp).testTag("hive-upload-image-$index"))
-                }),
-                label = {
-                    Text(file.name + " · " + hiveSize(file.size) + "  ×", Modifier.widthIn(max = 200.dp),
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                })
+            Box(Modifier.height(64.dp)) {
+                Surface(Modifier.align(Alignment.BottomStart).padding(end = 7.dp).height(56.dp),
+                    shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.primaryContainer) {
+                    if (file.thumbnail != null) {
+                        AsyncImage(file.thumbnail, file.name, Modifier.size(56.dp).testTag("hive-upload-image-$index"))
+                    } else {
+                        Column(Modifier.widthIn(max = 200.dp).padding(horizontal = 14.dp),
+                            verticalArrangement = Arrangement.Center) {
+                            Text(file.name, style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(hiveSize(file.size), style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+                // Tapping or scrolling a preview must not remove it. Only its close key does.
+                FilledIconButton(
+                    onClick = { if (binding.valid()) binding.change(binding.files - file) }, enabled = enabled,
+                    modifier = Modifier.align(Alignment.TopEnd).size(24.dp).testTag("hive-remove-$index")
+                        .semantics { contentDescription = s.hiveFilesRemove(file.name) },
+                ) { Text("×", style = MaterialTheme.typography.labelMedium) }
+            }
         }
     }
 }
