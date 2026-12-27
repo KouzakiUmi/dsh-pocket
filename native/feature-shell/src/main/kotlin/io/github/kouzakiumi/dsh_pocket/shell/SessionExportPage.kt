@@ -2,13 +2,10 @@ package io.github.kouzakiumi.dsh_pocket.shell
 
 import android.Manifest
 import android.content.ClipData
-import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,6 +21,7 @@ import androidx.core.content.FileProvider
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import io.github.kouzakiumi.dsh_pocket.settings.publishPublicDownload
 import java.io.File
 import java.nio.file.Files
 import kotlinx.coroutines.*
@@ -33,45 +31,8 @@ internal fun sessionLogZipName(id: String) =
 
 private const val ZIP = "application/zip"
 
-@Suppress("DEPRECATION")
-internal suspend fun Context.publishDownload(file: File, mime: String = ZIP, current: () -> Boolean = { true }): String {
-    check(current())
-    val base = Environment.DIRECTORY_DOWNLOADS + "/DSH-Go"
-    if (Build.VERSION.SDK_INT < 29) {
-        val folder = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "DSH-Go")
-        check(folder.mkdirs() || folder.isDirectory)
-        val host = applicationContext as StandaloneChatHost
-        val saved = file.inputStream().use { host.saveLegacyDownload(it, folder, file.name) }
-        return saved.absolutePath
-    }
-    val uri = checkNotNull(contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
-        put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
-        put(MediaStore.MediaColumns.MIME_TYPE, mime)
-        put(MediaStore.MediaColumns.RELATIVE_PATH, base)
-        put(MediaStore.MediaColumns.IS_PENDING, 1)
-    }))
-    try {
-        checkNotNull(contentResolver.openOutputStream(uri, "w")).use { out ->
-            file.inputStream().use { input ->
-                val buffer = ByteArray(64 * 1024)
-                while (true) {
-                    currentCoroutineContext().ensureActive()
-                    val size = input.read(buffer)
-                    if (size < 0) break
-                    out.write(buffer, 0, size)
-                }
-            }
-        }
-        currentCoroutineContext().ensureActive()
-        check(current())
-        val ready = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
-        check(contentResolver.update(uri, ready, null, null) == 1)
-        return base
-    } catch (error: Throwable) {
-        runCatching { contentResolver.delete(uri, null, null) }
-        throw error
-    }
-}
+internal suspend fun Context.publishDownload(file: File, mime: String = ZIP, current: () -> Boolean = { true }): String =
+    file.inputStream().use { publishPublicDownload(it, file.name, mime, current).location }
 
 @Composable
 internal fun SessionExportPage(
@@ -111,7 +72,7 @@ internal fun SessionExportPage(
                     context.startActivity(Intent.createChooser(intent, strings.commonShare))
                     handedOff = true
                 } else {
-                    val location = withContext(Dispatchers.IO) { context.publishDownload(file) }
+                    val location = withContext(Dispatchers.IO) { context.publishDownload(file, current = current) }
                     if (current()) notice = strings.featuresExportSavedTo(location)
                 }
             } catch (cancelled: CancellationException) {

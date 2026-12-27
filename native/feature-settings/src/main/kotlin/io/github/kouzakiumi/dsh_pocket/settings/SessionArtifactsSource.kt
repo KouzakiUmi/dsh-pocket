@@ -21,6 +21,14 @@ internal class ArtifactCopy(
     private val snapshots: SessionImageSnapshots,
     private val current: () -> Boolean,
 ) {
+    /** Phone paths are never forwarded as workspace paths. Only a turn image can need a separate copy. */
+    fun canDownload(path: String): Boolean = path == file.path && current() && file.scoped(cwd) &&
+        if (file.phone != null) file.kind == ArtifactKind.Image && local != null else workspace.canDownload
+
+    fun stillReadable(): Boolean = current() && if (file.phone != null) {
+        local?.phoneFilesAllowed() == true
+    } else workspace.canDownload
+
     private fun verify() {
         if (!current()) throw CancellationException()
         require(file.scoped(cwd))

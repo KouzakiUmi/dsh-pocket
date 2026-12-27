@@ -22,6 +22,18 @@ import org.junit.Test
 class SessionArtifactsLogicTest {
     @get:Rule val temporary = TemporaryFolder()
 
+    @Test fun onlyTheLivePhoneOutputIsAlreadyInDownloadsButNotItsFrozenTurnImage() {
+        val dir = "/sdcard/Download/DSH-Go"
+        val phone = PhoneArtifact("$dir/draft.pdf", 123, 12)
+        assertTrue(SessionArtifact(phone.path, phone = phone).alreadyDownloaded(null))
+        val image = phone.copy(path = "$dir/draft.png")
+        assertFalse(SessionArtifact(image.path, phone = image).alreadyDownloaded(null))
+        assertTrue(SessionArtifact("report.txt").alreadyDownloaded(dir))
+        assertFalse(SessionArtifact("report.txt").alreadyDownloaded("/sdcard/Download-other"))
+        assertFalse(SessionArtifact("report.txt").alreadyDownloaded("/home/owner"))
+    }
+
+
     @Test fun replyImageLinksStayUnderTheSessionRootAndNeverOpenUrlsOrContentProviders() {
         val cwd = "/home/me/work"
         assertEquals("pic/one two.png", workspaceReplyImagePath("./pic/one%20two.png", cwd))
