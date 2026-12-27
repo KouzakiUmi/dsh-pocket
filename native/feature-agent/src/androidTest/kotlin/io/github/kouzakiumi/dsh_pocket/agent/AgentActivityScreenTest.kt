@@ -127,6 +127,30 @@ class AgentActivityScreenTest {
         assertEquals(listOf("session/projections", "session/list", "session/follow", "cancel", "close"), carrier.calls.toList())
     }
 
+    @Test fun liveRosterAndTaskChangesLeaveAnOpenMemberPreviewInPlace() {
+        val carrier = TestTeamCarrier(control = true)
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                AgentTeamPage(carrier, "root", strings, onBack = {}, current = { true })
+            }
+        }
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("agent-team-member-child").fetchSemanticsNodes().isNotEmpty() }
+        click("agent-team-member-child")
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("chat_timeline").fetchSemanticsNodes().isNotEmpty() }
+        compose.runOnIdle {
+            carrier.push("""{"type":"projection","sessionId":"root","seq":2,"changes":[
+                {"key":"subagentCatalog","val":[{"id":"child","mode":"continuable"},{"id":"new","mode":"continuable"}]},
+                {"key":"agentTeam","val":{"enabled":true,"tasks":[{"id":"t1","subject":"new task"}]}}]}""")
+        }
+        compose.onNodeWithText("a member prompt").assertExists()
+        assertEquals(1, carrier.calls.count { it == "session/follow" })
+        click(AgentActivityTags.Back)
+        compose.waitUntil(5_000) { compose.onAllNodesWithTag("agent-team-member-new").fetchSemanticsNodes().isNotEmpty() }
+        click("agent-team-Tasks")
+        compose.onNodeWithText("new task").assertExists()
+        assertEquals(1, carrier.calls.count { it == "session/control" })
+    }
+
     @Test fun handoffStartsOnlyAfterReviewAndOpensAnEditableUnsentDraft() {
         host.replies["list"] = {
             """{"backends":[{"id":"claude","label":"Claude","installed":true},
@@ -303,8 +327,10 @@ class AgentActivityScreenTest {
     }
 }
 
-private class TestTeamCarrier : DshCarrier {
+private class TestTeamCarrier(private val control: Boolean = false) : DshCarrier {
     override val kind = "test"
+    override fun allowsEndpoint(endpoint: String) = endpoint != "session/control" || control
+    lateinit var push: (String) -> Unit
     val calls = CopyOnWriteArrayList<String>()
     override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
         calls += endpoint
@@ -321,6 +347,19 @@ private class TestTeamCarrier : DshCarrier {
         override fun start(onFrame: DshMuxFrameHandler, onLost: DshMuxLossHandler) { deliver = onFrame }
         override fun open(streamId: String, endpoint: String, payload: JsonObject) {
             calls += endpoint
+            if (endpoint == "session/control") {
+                push = { content ->
+                    deliver(buildJsonObject {
+                        put("type", "item")
+                        put("streamId", streamId)
+                        put("value", Json.parseToJsonElement(content))
+                    })
+                }
+                push("""{"type":"baseline","value":{"projections":{"root":{"asOfSeq":1,
+                    "values":{"agentTeam":{"enabled":true},
+                    "subagentCatalog":[{"id":"child","mode":"continuable","label":"Review"}]}}}}}""")
+                return
+            }
             val frame = """{"type":"snapshot","header":{"id":"child","origin":"subagent","parentSession":"root"},
                 "records":[{"event":{"type":"user/message","seq":1,"data":{"role":"user","source":{"kind":"user"},
                 "content":[{"type":"text","text":"a member prompt"}]}}}]}"""

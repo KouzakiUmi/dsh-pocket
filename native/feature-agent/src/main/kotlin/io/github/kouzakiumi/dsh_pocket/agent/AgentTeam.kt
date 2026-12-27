@@ -3,13 +3,13 @@ package io.github.kouzakiumi.dsh_pocket.agent
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHttpException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
-import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionDirectory
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatTranscript
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionSnapshotEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.TextPart
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserMessageEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.parseFollowFrame
+import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -38,6 +38,7 @@ internal data class TeamMember(
     val model: String?,
     val duty: String?,
     val mode: String = "unknown",
+    val updatedAt: Instant? = null,
 )
 
 internal data class TeamTask(
@@ -75,12 +76,13 @@ internal fun teamBoard(lead: String, values: JsonObject, sessions: Map<String, S
         fun member(id: String, name: String, phase: String, error: String?) {
             if (!seen.add(id)) return
             val row = sessions[id]
+            if (row != null && id != lead && (!row.isSubagent || row.parentSessionId != lead)) return
             val identity = row?.projections?.values?.get("subagent") as? JsonObject
             val entry = values.rows("subagentCatalog").singleOrNull { it.text("id") == id }
             val mode = if (row?.isSubagent == true && row.parentSessionId == lead)
                 childMode(entry, identity) else "unknown"
             add(TeamMember(id, name, id == lead, phase, error, row?.running == true,
-                row?.projections?.nextModel?.model, identity?.text("label"), mode))
+                row?.projections?.nextModel?.model, identity?.text("label"), mode, row?.updatedAt))
         }
         if (roster.isNotEmpty() || enabled != true) {
             for (row in roster) {
@@ -108,20 +110,10 @@ internal fun teamBoard(lead: String, values: JsonObject, sessions: Map<String, S
     return TeamBoard(lead, values.text("title") ?: sessions[lead]?.title, enabled, members, tasks, team.text("failure"))
 }
 
-internal suspend fun readTeam(carrier: DshCarrier, lead: String): TeamBoard? {
-    val directory = SessionDirectory.from(carrier)
-    val projection = directory.projections(lead) ?: return null
-    if (!projection.has("agentTeam")) return null
-    val sessions = try {
-        directory.listSessions().associateBy { it.sessionId }
-    } catch (error: CancellationException) {
-        throw error
-    } catch (_: Exception) {
-        // The board is authoritative. Missing activity hints do not erase it.
-        emptyMap()
-    }
-    return teamBoard(lead, projection.values, sessions)
-}
+/** Only membership and turn activity can invalidate the set of recent inbox snapshots. */
+internal data class TeamMailbox(val id: String, val mode: String, val running: Boolean, val updatedAt: Instant?)
+
+internal fun TeamBoard.mailboxes() = members.map { TeamMailbox(it.id, it.mode, it.running, it.updatedAt) }
 
 /** The Host validates root ownership. A refused switch never changes the local projection. */
 internal suspend fun setTeamMode(carrier: DshCarrier, lead: String, enabled: Boolean): Boolean {

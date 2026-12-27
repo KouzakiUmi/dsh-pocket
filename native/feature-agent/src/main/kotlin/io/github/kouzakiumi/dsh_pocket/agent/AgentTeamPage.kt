@@ -40,6 +40,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
@@ -103,20 +106,24 @@ private fun AgentTeamPageBody(
         loading = true
         ticket++
     }
-    LaunchedEffect(ticket) {
+    val lifecycle = LocalLifecycleOwner.current
+    LaunchedEffect(ticket, lifecycle) {
         if (!active() || sessionId.isBlank()) return@LaunchedEffect
-        try {
-            val result = readTeam(carrier, sessionId)
-            if (active()) {
-                board = result
-                failed = false
+        val generation = ticket
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            fun owned() = active() && generation == ticket
+            observeTeam(carrier, sessionId, ::owned) { result, error ->
+                if (owned()) {
+                    if (!error) board = result
+                    failed = error
+                    loading = false
+                    val open = member
+                    if (!error && open != null && (result?.enabled == false ||
+                            result?.members?.none { it.id == open.id && it.phase == "active" && it.mode != "external" } != false)) {
+                        member = null
+                    }
+                }
             }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (_: Exception) {
-            if (active()) failed = true
-        } finally {
-            if (active()) loading = false
         }
     }
     fun toggle(shown: TeamBoard) {
@@ -144,11 +151,14 @@ private fun AgentTeamPageBody(
         }
     }
     val owner = board
-    val child = member
+    val opened = member
+    val child = owner?.members?.singleOrNull { it.id == opened?.id }
     if (child != null && owner != null) {
         ChildPreview(carrier, owner.lead, child, strings, load = { readTeamMember(carrier, owner, child) },
             onBack = { member = null }, drafts = drafts,
-            current = { active() && board === owner && member === child })
+            current = { active() && member === opened && board?.members?.any {
+                it.id == child.id && it.phase == "active" && it.mode == child.mode
+            } == true })
         return
     }
     BackHandler { if (active()) onBack() }
@@ -203,7 +213,7 @@ private fun AgentTeamPageBody(
                                 tab == TeamTab.Members) member = row
                         }
                         TeamTab.Tasks -> TeamTasks(shown.tasks, strings)
-                        TeamTab.Messages -> TeamMessages(carrier, shown, strings) { active() && board === shown }
+                        TeamTab.Messages -> TeamMessages(carrier, shown, strings) { active() && tab == TeamTab.Messages }
                     }
                 }
                 if (!workOnly && shown.enabled == true) {
@@ -290,7 +300,7 @@ private fun TeamRoster(board: TeamBoard, strings: L10n, onMember: (TeamMember) -
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TeamTasks(tasks: List<TeamTask>, strings: L10n) {
-    var selected by remember(tasks) { mutableStateOf<TeamTask?>(null) }
+    var selected by remember { mutableStateOf<String?>(null) }
     LazyColumn {
         if (tasks.isEmpty()) item { Text(strings.botsNoTasks, Modifier.padding(16.dp)) }
         val groups = listOf("pending" to strings.botsTodo, "in_progress" to strings.commonInProgress,
@@ -301,11 +311,11 @@ private fun TeamTasks(tasks: List<TeamTask>, strings: L10n) {
             item { Text(label + " · " + group.size, Modifier.padding(16.dp), style = MaterialTheme.typography.titleSmall) }
             items(group) { task ->
                 DshSettingsRow(task.subject, subtitle = if (task.warnings.isNotEmpty()) strings.botsWriteOverlap
-                    else task.owner ?: strings.botsUnassigned, onClick = { selected = task })
+                    else task.owner ?: strings.botsUnassigned, onClick = { selected = task.id })
             }
         }
     }
-    selected?.let { task ->
+    tasks.singleOrNull { it.id == selected }?.let { task ->
         DshBottomSheet(title = task.subject, closeContentDescription = strings.commonClose, onDismissRequest = { selected = null }) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 val status = when {
@@ -331,16 +341,19 @@ private fun TeamTasks(tasks: List<TeamTask>, strings: L10n) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TeamMessages(carrier: DshCarrier, board: TeamBoard, strings: L10n, current: () -> Boolean) {
+    val activity = remember(board) { board.mailboxes() }
+    val latestActivity by rememberUpdatedState(activity)
     var request by remember { mutableIntStateOf(0) }
-    var inbox by remember { mutableStateOf<TeamInbox?>(null) }
-    var selected by remember { mutableStateOf<TeamMessage?>(null) }
+    val addresses = activity.map { it.id to it.mode }
+    var inbox by remember(addresses) { mutableStateOf<TeamInbox?>(null) }
+    var selected by remember(addresses) { mutableStateOf<TeamMessage?>(null) }
     val names = remember(board) { board.members.associate { it.id to it.name } }
     val clock = remember(strings) { DateFormat.getTimeInstance(DateFormat.SHORT) }
     fun heading(message: TeamMessage): String {
         val sender = message.name ?: message.from?.let(names::get) ?: strings.botsMembers
         return sender + " → " + (names[message.to] ?: strings.botsMembers)
     }
-    LaunchedEffect(request) {
+    LaunchedEffect(request, activity) {
         if (!current()) return@LaunchedEffect
         val result = try {
             readTeamInbox(carrier, board)
@@ -349,7 +362,7 @@ private fun TeamMessages(carrier: DshCarrier, board: TeamBoard, strings: L10n, c
         } catch (_: Exception) {
             TeamInbox(emptyList(), true)
         }
-        if (current()) inbox = result
+        if (current() && latestActivity == activity) inbox = result
     }
     val value = inbox
     if (value == null) {
