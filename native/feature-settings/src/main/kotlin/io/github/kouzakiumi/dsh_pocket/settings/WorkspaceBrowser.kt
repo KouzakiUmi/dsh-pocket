@@ -261,10 +261,9 @@ private fun BrowserForLogin(
                     }
                     is WorkspacePage.Folder -> {
                         if (page.children.isEmpty()) item(key = "empty") {
-                            Text(
-                                if (target.query.isNotBlank()) strings.botsNoResults else strings.botsEmptyFolder,
-                                Modifier.padding(16.dp),
-                            )
+                            if (target.query.isNotBlank()) Text(strings.botsNoResults, Modifier.padding(16.dp))
+                            else FeatureEmptyView(FeatureKind.files, strings.botsEmptyFolder,
+                                Modifier.padding(top = 36.dp, bottom = 24.dp))
                         }
                         items(page.children, key = { "entry/${it.path}" }, contentType = { "entry" }) { entry ->
                             val subtitle = if (target.query.isNotBlank()) entry.path.substringBeforeLast('/', strings.botsWorkspace)

@@ -33,6 +33,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.core.design.FeatureEmptyView
+import io.github.kouzakiumi.dsh_pocket.core.design.FeatureKind
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 
 @Immutable
@@ -105,12 +109,15 @@ fun TerminalScreen(
         HorizontalDivider()
         val tab = state.current
         when {
-            state.unsupported -> Notice(strings.botsTerminalUnsupported, strings.botsTerminalSupportedHosts)
+            state.unsupported -> FeatureEmptyView(FeatureKind.terminal, strings.botsTerminalUnsupported,
+                Modifier.verticalScroll(rememberScrollState()).padding(vertical = 24.dp),
+                message = strings.botsTerminalSupportedHosts)
             state.loading -> Notice(strings.botsTerminalOpening)
             state.failure != null && state.tabs.isEmpty() ->
                 Notice(failureText(state.failure, strings), action = strings.commonRetry to actions.onReload)
-            tab == null -> Notice(
-                strings.botsTerminalNone,
+            tab == null -> FeatureEmptyView(
+                FeatureKind.terminal, strings.botsTerminalNone,
+                Modifier.verticalScroll(rememberScrollState()).padding(vertical = 24.dp),
                 action = strings.botsTerminalNew to { actions.onCreate(null) },
             )
             else -> {

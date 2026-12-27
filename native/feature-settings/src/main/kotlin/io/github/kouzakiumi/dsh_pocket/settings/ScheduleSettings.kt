@@ -46,6 +46,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.core.design.FeatureEmptyView
+import io.github.kouzakiumi.dsh_pocket.core.design.FeatureKind
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsDivider
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsScaffold
@@ -439,23 +441,9 @@ private fun androidx.compose.foundation.lazy.LazyListScope.scheduleListItems(
     if (state.tasks.isEmpty()) {
         item(key = "empty") {
             DshSettingsSection(modifier = Modifier.testTag(ScheduleSettingsTags.Empty)) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(DshSpace.lg),
-                    verticalArrangement = Arrangement.spacedBy(DshSpace.sm),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(strings.featuresSchedulesEmpty, style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        text = strings.featuresSchedulesEmptyHint,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Button(onClick = onOpenCreate) {
-                        Text(strings.featuresScheduleNewTask)
-                    }
-                }
+                FeatureEmptyView(FeatureKind.automation, strings.featuresSchedulesEmpty,
+                    Modifier.padding(top = 40.dp, bottom = 24.dp), message = strings.featuresSchedulesEmptyHint,
+                    action = strings.featuresScheduleNewTask to onOpenCreate)
             }
         }
         return

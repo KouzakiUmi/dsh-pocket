@@ -27,6 +27,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.core.design.FeatureEmptyView
+import io.github.kouzakiumi.dsh_pocket.core.design.FeatureKind
 import io.github.kouzakiumi.dsh_pocket.chat.ChatTimeline
 import io.github.kouzakiumi.dsh_pocket.chat.buildChatTimelineLabels
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGroup
@@ -46,7 +48,7 @@ import kotlinx.serialization.json.JsonObject
 internal fun AgentLanes(chat: AgentChat, strings: L10n, actions: AgentActivityController) {
     val tree = remember(chat.timeline.lanes) { agentLaneTree(chat.timeline.lanes) }
     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (tree.isEmpty()) item { Text(strings.botsNoSubagents, Modifier.padding(DshSheetGutter)) }
+        if (tree.isEmpty()) item { FeatureEmptyView(FeatureKind.subagents, strings.botsNoSubagents, compact = true) }
         items(tree, key = { it.first.callId }) { (lane, indent) ->
             DshSheetGroup(Modifier.padding(start = (indent * 10).dp)) {
                 Column(
