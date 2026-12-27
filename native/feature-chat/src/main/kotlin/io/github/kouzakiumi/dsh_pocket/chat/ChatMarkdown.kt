@@ -28,10 +28,13 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -66,6 +69,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.DshBeat
+import io.github.kouzakiumi.dsh_pocket.core.design.LocalDshFeedback
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeSyntaxColors
@@ -75,6 +80,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCopied
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCopy
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewUiUnavailablePart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.Base64
 
@@ -519,7 +525,14 @@ private fun MarkdownCodeBlock(
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
     var wrap by remember { mutableStateOf(false) }
-    var copied by remember(block.code) { mutableStateOf(false) }
+    var copies by remember(block.code) { mutableIntStateOf(0) }
+    val copied = copies > 0
+    if (copied) LaunchedEffect(copies) {
+        delay(1200)
+        copies = 0
+    }
+    val diff = block.language.equals("diff", true) || block.language.equals("patch", true)
+    val feedback = LocalDshFeedback.current
     val codeTextStyle = style.codeTextStyle(
         TextStyle(
             fontSize = 13.sp,
@@ -528,7 +541,7 @@ private fun MarkdownCodeBlock(
         ),
     )
     val highlighted = remember(block.code, block.language, style.syntax, colors.codeWellFg) {
-        highlightCodeSimple(block.code, style.syntax)
+        if (diff) AnnotatedString("") else highlightCodeSimple(block.code, style.syntax)
     }
 
     Surface(
@@ -548,14 +561,17 @@ private fun MarkdownCodeBlock(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = block.language,
+                    text = block.language.ifBlank { "text" },
                     style = codeTextStyle.copy(fontSize = 12.sp, color = colors.textTertiary),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(
-                    onClick = { wrap = !wrap },
+                    onClick = {
+                        feedback.emit(DshBeat.Tap)
+                        wrap = !wrap
+                    },
                     modifier = Modifier.size(36.dp).testTag("markdown_code_wrap"),
                 ) {
                     Icon(
@@ -565,19 +581,24 @@ private fun MarkdownCodeBlock(
                         modifier = Modifier.size(18.dp),
                     )
                 }
-                IconButton(
+                val copyLabel = if (copied) labels.copied else labels.copy
+                TextButton(
                     onClick = {
                         clipboard.setText(AnnotatedString(block.code))
-                        copied = true
+                        feedback.emit(DshBeat.Tap)
+                        copies++
                     },
-                    modifier = Modifier.size(36.dp).testTag("markdown_code_copy"),
+                    modifier = Modifier.testTag("markdown_code_copy"),
                 ) {
                     Icon(
                         imageVector = if (copied) MarkdownIcons.Check else MarkdownIcons.Copy,
-                        contentDescription = (if (copied) labels.copied else labels.copy).ifEmpty { null },
+                        contentDescription = copyLabel.ifEmpty { null },
                         tint = if (copied) colors.success else colors.textTertiary,
                         modifier = Modifier.size(18.dp),
                     )
+                    if (copyLabel.isNotEmpty()) Text(copyLabel, Modifier.padding(start = 4.dp),
+                        color = if (copied) colors.success else colors.textTertiary,
+                        style = MaterialTheme.typography.labelSmall, maxLines = 1)
                 }
             }
             val codeModifier = if (wrap) {
@@ -588,7 +609,7 @@ private fun MarkdownCodeBlock(
                     .horizontalScroll(rememberScrollState())
                     .padding(DshSpace.md)
             }
-            Text(
+            if (diff) ChatCodeDiff(block.code, wrap, codeTextStyle) else Text(
                 text = highlighted,
                 style = codeTextStyle,
                 softWrap = wrap,
@@ -606,7 +627,7 @@ private val CODE_KEYWORDS = setOf(
 
 /** Fast linear single-pass highlighter (no regex backtracking) using theme pack syntax tokens. */
 private fun highlightCodeSimple(code: String, syntax: ThemeSyntaxColors?): AnnotatedString {
-    if (syntax == null || code.length > 32_000) return AnnotatedString(code)
+    if (syntax == null || code.length > 20_000) return AnnotatedString(code)
     return buildAnnotatedString {
         var i = 0
         val n = code.length
