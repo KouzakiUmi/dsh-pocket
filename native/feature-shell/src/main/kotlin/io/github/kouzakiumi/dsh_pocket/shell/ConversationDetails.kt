@@ -74,10 +74,12 @@ internal fun ConversationDetails(
     model: ChatHostModel, chat: Conversation, carrier: DshCarrier, strings: L10n, initial: DetailTab,
     presentation: DetailPresentation, width: Dp, initialTurn: Int? = null, current: () -> Boolean, back: () -> Unit, more: () -> Unit,
     terminal: () -> Unit, plugins: () -> Unit, renderMarkdown: @Composable (String) -> Unit, jump: (Int) -> Unit,
+    sharedJobs: SessionJobs? = null,
 ) {
     // Keep the editor, request cards and the single session reader mounted behind the detail.
     val frame by chat.session.state.collectAsStateWithLifecycle()
-    val jobs = rememberSessionJobs(carrier, chat.id, strings, current)
+    val jobs = sharedJobs?.takeIf { it.belongsTo(carrier, chat.id) }
+        ?: rememberSessionJobs(carrier, chat.id, strings, current)
     val web = remember(carrier) { model.pluginWeb(carrier) }
     val pluginTabs = hasSessionPlugins(carrier, chat.id, current, model.managedLocal, web,
         model.safeMode, model.pluginPreferenceHost, strings)

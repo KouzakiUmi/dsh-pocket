@@ -30,8 +30,12 @@ import io.github.kouzakiumi.dsh_pocket.chat.SessionHero
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.settings.ConversationPluginsPane
 import io.github.kouzakiumi.dsh_pocket.settings.ExecHostRow
+import io.github.kouzakiumi.dsh_pocket.settings.HeaderSchedule
 import io.github.kouzakiumi.dsh_pocket.settings.PullRequestRow
 import io.github.kouzakiumi.dsh_pocket.settings.QuickPanelDestination
+import io.github.kouzakiumi.dsh_pocket.settings.SessionJobs
+import io.github.kouzakiumi.dsh_pocket.settings.SessionJobsOverview
+import io.github.kouzakiumi.dsh_pocket.settings.rememberSessionJobs
 import io.github.kouzakiumi.dsh_pocket.settings.selectedExecHostLabel
 
 @Composable
@@ -145,6 +149,7 @@ internal fun ConversationQuickPanel(
     shortcuts: List<QuickPanelDestination>, current: () -> Boolean, close: () -> Unit,
     open: (QuickPanelDestination) -> Unit, details: (DetailTab) -> Unit, terminal: () -> Unit,
     rename: (() -> Unit)?, onAddSsh: (() -> Unit)? = null,
+    sharedJobs: SessionJobs? = null, manageSchedule: ((String) -> Unit)? = null,
 ) {
     var plugins by remember(chat) { mutableStateOf(false) }
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -204,6 +209,8 @@ internal fun ConversationQuickPanel(
                             val workspace = frame.cwd ?: row?.cwd
                             val under = width - 32.dp < 250.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale
                             fun mounted() = current() && !plugins && chat.session.state.value.actions === registration
+                            val jobs = sharedJobs?.takeIf { it.belongsTo(carrier, chat.id) }
+                                ?: rememberSessionJobs(carrier, chat.id, s, current)
                             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Box(if (rename == null) Modifier else Modifier.clickable(onClick = rename,
@@ -236,13 +243,24 @@ internal fun ConversationQuickPanel(
                                             }
                                         }
                                         key(registration) {
-                                            ExecHostRow(carrier, chat.id, s, model.managedLocal, model.execHostRevision,
-                                                ::mounted, readOnly = registration == null || row?.isSubagent == true,
+                                            val revision = model.execHostRevision
+                                            ExecHostRow(carrier, chat.id, s, model.managedLocal, revision,
+                                                { mounted() && revision == model.execHostRevision },
+                                                readOnly = registration == null || row?.isSubagent == true,
                                                 under = under, onAddSsh = onAddSsh)
+                                            if (registration != null && manageSchedule != null) {
+                                                HeaderSchedule(carrier, chat.id, frame.scheduleRevision,
+                                                    frame.phase == io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatFrame.Phase.READY,
+                                                    s, ::mounted, queue = { id, text, zone ->
+                                                        check(mounted() && id == chat.id && chat.owns(registration))
+                                                        registration.commands.prompt(text, timeZone = zone)
+                                                    }, manage = manageSchedule, overviewUnder = under)
+                                            }
                                         }
                                     }
                                 }
-                                for (tab in listOf(DetailTab.Progress, DetailTab.Jobs, DetailTab.Subagents,
+                                SessionJobsOverview(jobs, s) { details(DetailTab.Jobs) }
+                                for (tab in listOf(DetailTab.Progress, DetailTab.Subagents,
                                         DetailTab.Changes, DetailTab.Files, DetailTab.Context)) {
                                     Surface(onClick = { details(tab) }, shape = RoundedCornerShape(18.dp),
                                         color = MaterialTheme.colorScheme.surfaceContainerLow) {

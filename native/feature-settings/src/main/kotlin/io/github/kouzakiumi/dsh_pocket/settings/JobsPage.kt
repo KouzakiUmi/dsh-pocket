@@ -24,6 +24,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
@@ -49,6 +51,9 @@ class SessionJobs internal constructor(internal val client: JobsClient, internal
     internal var error by mutableStateOf<String?>(null)
     internal var attempt by mutableIntStateOf(0)
     val count: Int get() = rows?.size ?: 0
+    val liveCount: Int get() = rows?.count { it.live } ?: 0
+    fun belongsTo(carrier: DshCarrier, session: String) =
+        carrier === host.carrier && session == client.sessionId && host.live()
 }
 
 @Composable
@@ -83,6 +88,34 @@ fun SessionJobsTab(state: SessionJobs, strings: L10n, onBack: () -> Unit) {
         } else {
             JobsList(state, strings, onBack) { if (state.host.live()) selected = it }
         }
+    }
+}
+
+/** The overview opens a job's live output directly. The card title still opens the full tab. */
+@Composable
+fun SessionJobsOverview(state: SessionJobs, s: L10n, openList: () -> Unit) {
+    if (!state.host.live()) return
+    val jobs = state.rows.orEmpty()
+    var selected by remember(state) { mutableStateOf<BackgroundJob?>(null) }
+    if (jobs.isNotEmpty()) {
+        val live = state.liveCount
+        SessionOverviewCard(s.featuresJobs, if (live > 0) s.botsRunningCount(live.toLong()) else null,
+            openList, "overview-jobs") {
+            for (job in jobs.take(3)) {
+                DshSettingsRow(job.label.ifBlank { s.featuresJobs }, Modifier.testTag("overview-job|" + job.id),
+                    subtitle = job.summary(s), leading = {
+                        io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph(0xe04d)
+                    }, onClick = {
+                        if (state.host.live() && state.rows.orEmpty().any { it === job }) selected = job
+                    })
+            }
+            if (jobs.size > 3) DshSettingsRow(s.shellPanelMore((jobs.size - 3).toLong()), onClick = openList)
+        }
+    }
+    val job = selected
+    if (job != null) Dialog(onDismissRequest = { selected = null },
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        JobOutputPage(state.client, job, s) { selected = null }
     }
 }
 

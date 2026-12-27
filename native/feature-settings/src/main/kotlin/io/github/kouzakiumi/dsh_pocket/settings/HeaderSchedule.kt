@@ -25,10 +25,11 @@ import kotlinx.serialization.json.JsonPrimitive
 fun HeaderSchedule(
     carrier: DshCarrier, session: String, revision: Long, ready: Boolean, strings: L10n,
     current: () -> Boolean, queue: suspend (String, String, String?) -> Unit, manage: (String) -> Unit,
+    overviewUnder: Boolean? = null,
 ) {
     if (!carrier.allowsEndpoint("schedule/catalog")) return
     key(carrier, session) {
-        HeaderScheduleContent(carrier, session, revision, ready, strings, current, queue, manage)
+        HeaderScheduleContent(carrier, session, revision, ready, strings, current, queue, manage, overviewUnder)
     }
 }
 
@@ -37,6 +38,7 @@ fun HeaderSchedule(
 private fun HeaderScheduleContent(
     carrier: DshCarrier, session: String, revision: Long, ready: Boolean, strings: L10n,
     current: () -> Boolean, queue: suspend (String, String, String?) -> Unit, manage: (String) -> Unit,
+    overviewUnder: Boolean?,
 ) {
     val live by rememberUpdatedState(current)
     val send by rememberUpdatedState(queue)
@@ -72,13 +74,20 @@ private fun HeaderScheduleContent(
             delay(scheduleRetick(first, now))
         }
     }
-    if (tasks.isNotEmpty()) IconButton(onClick = {
+    fun open() {
         if (live()) {
             selected = tasks.singleOrNull()
             fromList = selected == null
             shown = true
         }
-    }, modifier = Modifier.padding(end = 5.dp).size(34.dp).background(
+    }
+    if (tasks.isNotEmpty() && overviewUnder != null) {
+        val value = tasks.first().scheduledInstant()?.let { strings.viewScheduleNext(scheduleStamp(it, now, strings)) }
+            ?: tasks.size.toString()
+        DshSettingsRow(strings.catalogSchedules, Modifier.testTag("overview-schedules"),
+            subtitle = value.takeIf { overviewUnder }, value = value.takeUnless { overviewUnder },
+            leading = { ChatGlyph(0xe0a8) }, onClick = ::open)
+    } else if (tasks.isNotEmpty()) IconButton(onClick = ::open, modifier = Modifier.padding(end = 5.dp).size(34.dp).background(
         MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f), CircleShape).testTag("chat-schedule")) {
         ChatGlyph(0xe018, headerScheduleLabel(tasks, now, strings), 18)
     }
