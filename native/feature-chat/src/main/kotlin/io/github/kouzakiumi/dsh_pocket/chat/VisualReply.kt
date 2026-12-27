@@ -4,8 +4,9 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
 import kotlinx.serialization.json.*
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
-/** Static subset of the cards taught by GuestSetup. Unsupported input stays in the Markdown fence. */
+/** Only recognised declarative nodes can act. Unrecognised data remains readable as Markdown. */
 internal data class VisualReply(val title: String?, val body: ReplyPart)
 
 internal sealed interface ReplyPart {
@@ -18,8 +19,10 @@ internal sealed interface ReplyPart {
         val unit: String, val caption: String?) : ReplyPart
     data class Series(val name: String?, val values: List<Double>)
     data class Options(val choices: List<Entry>, val multi: Boolean, val question: String? = null,
-        val answer: Set<Int>? = null, val explain: String? = null) : ReplyPart
+        val answer: Set<Int>? = null, val explain: String? = null, val freeText: String? = null) : ReplyPart
     data class Confirm(val yes: String?, val no: String?) : ReplyPart
+    data class Checklist(val label: String?, val items: List<Entry>, val checked: Set<Int>) : ReplyPart
+    data class Timer(val label: String?, val seconds: Int = 0, val until: Long? = null) : ReplyPart
 }
 
 private const val CARD_BYTES = 16_384
@@ -113,6 +116,39 @@ internal fun parseVisualReply(block: MarkdownBlock.CodeBlock): VisualReply? {
                     })
                 }
                 "chart" -> chart(obj)
+                "checklist" -> {
+                    obj.only("label", "title", "items", "options")
+                    val checked = mutableSetOf<Int>()
+                    val rows = obj.itemsOf(if ("items" in obj) "items" else "options", 30).mapIndexed { i, row ->
+                        if (row is JsonPrimitive) ReplyPart.Entry(row.label())
+                        else with(row.jsonObject) {
+                            only("label", "text", "detail", "done", "checked")
+                            if (get("done")?.jsonPrimitive?.boolean == true ||
+                                get("checked")?.jsonPrimitive?.boolean == true) checked += i
+                            ReplyPart.Entry((get("label") ?: getValue("text")).label(), get("detail")?.label())
+                        }
+                    }
+                    ReplyPart.Checklist((obj["label"] ?: obj["title"])?.label(), rows, checked)
+                }
+                "timer", "countdown" -> {
+                    obj.only("label", "title", "seconds", "duration", "minutes", "until", "to", "date")
+                    val label = (obj["label"] ?: obj["title"])?.label()
+                    val until = obj["until"] ?: obj["to"] ?: obj["date"]
+                    val duration = obj["seconds"] ?: obj["duration"]
+                    val amount = duration ?: obj["minutes"]
+                    when {
+                        type == "countdown" || until != null ->
+                            ReplyPart.Timer(label, until = visualTimerDate(requireNotNull(until).label()))
+                        amount == null -> ReplyPart.Timer(label)
+                        else -> {
+                            require(!amount.jsonPrimitive.isString)
+                            val value = amount.jsonPrimitive.double.also { require(it.isFinite()) }
+                            val seconds = (value.coerceIn(-1.0, 86401.0) * if (duration == null) 60 else 1).roundToInt()
+                            require(seconds > 0)
+                            ReplyPart.Timer(label, seconds.coerceAtMost(86400))
+                        }
+                    }
+                }
                 "options", "quiz" -> choices(obj, type == "quiz")
                 "confirm" -> {
                     obj.only("id", "confirmLabel", "cancelLabel")
@@ -148,7 +184,7 @@ private fun chart(obj: JsonObject): ReplyPart.Chart {
 private fun choices(obj: JsonObject, quiz: Boolean): ReplyPart.Options {
     if (quiz) obj.only("question", "options", "answer", "explain")
     else {
-        obj.only("options", "id", "multi")
+        obj.only("options", "id", "multi", "freetext")
         obj["id"]?.label()
     }
     val choices = obj.itemsOf("options", 8).map {
@@ -159,7 +195,16 @@ private fun choices(obj: JsonObject, quiz: Boolean): ReplyPart.Options {
         }
     }
     require(choices.distinctBy { flat(it.label) }.size == choices.size)
-    if (!quiz) return ReplyPart.Options(choices, obj["multi"]?.jsonPrimitive?.boolean ?: false)
+    if (!quiz) {
+        val freeText = obj["freetext"]?.jsonPrimitive?.let {
+            when {
+                it.isString && it.content.isNotBlank() -> it.label()
+                !it.isString && it.boolean -> ""
+                else -> null
+            }
+        }
+        return ReplyPart.Options(choices, obj["multi"]?.jsonPrimitive?.boolean ?: false, freeText = freeText)
+    }
     val answer = obj.getValue("answer")
     val correct = (answer as? JsonArray ?: listOf(answer)).map { value ->
         if (value.jsonPrimitive.isString) choices.indexOfFirst { it.label == value.label() } else value.jsonPrimitive.int
@@ -171,8 +216,9 @@ private fun choices(obj: JsonObject, quiz: Boolean): ReplyPart.Options {
 private fun flat(text: String) = text.replace(Regex("[\\r\\n\\t\\u2028\\u2029]+"), " ").trim()
 
 /** The protocol carries visible labels only. No model-supplied IDs, action values or commands. */
-internal fun VisualReply.answer(text: String): String =
-    REPLY + (title?.let { " " + flat(it) } ?: "") + "\n" + flat(text)
+internal fun VisualReply.answer(text: String, other: String? = null): String =
+    (listOf(REPLY + (title?.let { " " + flat(it) } ?: "")) +
+        listOfNotNull(text, other).map(::flat).filter(String::isNotBlank)).joinToString("\n")
 
 val AssistantChatItem.settledReply: Boolean
     get() = seq != null && !streaming && !interrupted && !screenLine

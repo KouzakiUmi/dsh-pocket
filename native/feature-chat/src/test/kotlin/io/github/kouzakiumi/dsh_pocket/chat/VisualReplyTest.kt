@@ -4,12 +4,47 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewUiReplyChoice
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
+import java.time.ZoneId
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.*
 import org.junit.Test
 
 class VisualReplyTest {
+    @Test fun optionalFreeTextIsASeparateVisibleReplyLineAndCannotSupplyAnAction() {
+        val json = """{"type":"options","title":"选一个","options":["北京","上海"],"freetext":"其他城市"}"""
+        val block = MarkdownBlock.CodeBlock("dsh-ui", json)
+        val card = requireNotNull(parseVisualReply(block))
+        assertEquals("其他城市", (card.body as ReplyPart.Options).freeText)
+        assertEquals("[dsh-ui reply] 选一个\n选择：北京\n其他：杭州 下周",
+            card.answer("选择：北京", "其他：杭州\n下周"))
+        assertEquals("[dsh-ui reply] 选一个\n其他：杭州", card.answer("", "其他：杭州"))
+        assertNull(parseVisualReply(block.copy(code = json.replace("\"其他城市\"", """{"action":"send"}"""))))
+    }
+
+    @Test fun countdownDatesCountLocalCalendarDaysEvenThroughClockChanges() {
+        val zone = ZoneId.of("America/New_York")
+        val from = visualTimerDate("2026-03-07 12:30", zone)
+        val to = visualTimerDate("2026-03-08T12:31:05", zone)
+        assertEquals(1L to 65_000L, visualCalendarSpan(from, to, zone))
+        assertEquals("00:00", visualClockText(999))
+        assertEquals("1:05:09", visualClockText(3_909_999))
+        assertEquals(visualTimerDate("2026-03-08T16:31:05Z"), to)
+    }
+
+    @Test fun countdownStopwatchAndChecklistRemainBoundedAndLocal() {
+        fun part(value: String) = parseVisualReply(MarkdownBlock.CodeBlock("dsh-ui", value))?.body
+        assertEquals(ReplyPart.Timer(null), part("""{"type":"timer"}"""))
+        assertEquals(ReplyPart.Timer(null, 90), part("""{"type":"timer","minutes":1.5}"""))
+        assertEquals(ReplyPart.Timer(null, 86400), part("""{"type":"timer","duration":1e30}"""))
+        assertNull(part("""{"type":"timer","minutes":0}"""))
+        assertNull(part("""{"type":"countdown","until":"no date"}"""))
+        assertNull(part("""{"type":"timer","seconds":20,"action":"run"}"""))
+        val list = part("""{"type":"checklist","items":["one",{"text":"two","checked":true}]}""") as ReplyPart.Checklist
+        assertEquals(setOf(1), list.checked)
+        assertNull(part("""{"type":"checklist","items":[{"text":"two","action":"send"}]}"""))
+    }
+
     @Test fun pluginVisualOnlyAcceptsStaticLeavesWithoutChatSideEffects() {
         fun part(raw: String) = pluginVisual(Json.parseToJsonElement(raw).jsonObject)
         assertTrue(part("""{"type":"chart","kind":"line","categories":["A","B"],"series":[{"values":[1,2]}]}""")
