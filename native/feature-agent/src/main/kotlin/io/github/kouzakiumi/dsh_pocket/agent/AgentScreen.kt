@@ -674,7 +674,7 @@ private fun ChatPage(
                 log.items.isEmpty() && log.running && pending == 0 -> Text(strings.chatReplying)
                 else -> CompositionLocalProvider(LocalChatSecondLook provides review) {
                     ChatTimeline(
-                        log.items, remember(strings) { buildChatTimelineLabels(strings), Modifier.fillMaxSize().chatScrollEdges(timeline),
+                        log.items, remember(strings) { buildChatTimelineLabels(strings) }, Modifier.fillMaxSize().chatScrollEdges(timeline),
                         state = timeline,
                         peerSelf = chat.backendId,
                         reader = ChatReaderSource(
@@ -697,7 +697,7 @@ private fun ChatPage(
                         onImage = ::openWebPage,
                         onTool = { openAgentTool(chat, it, actions.activity) },
                         loadImage = actions.loadImage,
-                    ) }
+                    )
                 }
             }
             if (!timeline.pinned && log.items.isNotEmpty()) {
