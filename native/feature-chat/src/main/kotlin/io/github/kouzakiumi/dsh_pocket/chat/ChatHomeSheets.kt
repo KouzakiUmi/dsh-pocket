@@ -8,6 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -22,6 +23,29 @@ import androidx.compose.ui.input.pointer.pointerInput
 import java.util.UUID
 import kotlin.math.roundToInt
 
+/** A modal window cannot blur the list behind it. Resolve the glass over the dimmed backdrop
+ * before drawing the sheet, so text from the drawer cannot bleed through it. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun DrawerBottomSheet(
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    title: String? = null,
+    closeContentDescription: String? = null,
+    showDragHandle: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val surfaces = DshThemeTokens.surfaces
+    val resolved = remember(surfaces) {
+        val base = surfaces.scrim.compositeOver(surfaces.sheet.fallbackFill)
+        surfaces.copy(sheet = surfaces.sheet.copy(fill = surfaces.sheet.fill.compositeOver(base)))
+    }
+    CompositionLocalProvider(LocalDshSurfaces provides resolved) {
+        DshBottomSheet(onDismissRequest, modifier, title = title, closeContentDescription = closeContentDescription,
+            showDragHandle = showDragHandle, content = content)
+    }
+}
+
 /** Both the drawer and a first-send draft use the same folder list. Drafts cannot create folders. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -34,7 +58,7 @@ fun ChatMoveFolderSheet(
     onCreate: (() -> Unit)? = null,
     onChoose: (ChatFolder?) -> Unit,
 ) {
-    DshBottomSheet(onDismissRequest = onDismiss,
+    DrawerBottomSheet(onDismissRequest = onDismiss,
         title = if (onCreate == null) strings.shellFolders else strings.shellMoveToFolder,
         closeContentDescription = strings.commonClose, showDragHandle = false) {
         Column(Modifier.fillMaxWidth().weight(1f, fill = false).imePadding()
@@ -112,7 +136,7 @@ internal fun DrawerSheets(
         is DrawerSheet.Delete -> return
     }
     key(dialog) {
-        DshBottomSheet(onDismissRequest = ::dismiss, title = title, closeContentDescription = s.commonClose,
+        DrawerBottomSheet(onDismissRequest = ::dismiss, title = title, closeContentDescription = s.commonClose,
             showDragHandle = false) {
             Column(Modifier.fillMaxWidth().weight(1f, fill = false).imePadding()
                 .verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 18.dp)) {
@@ -220,7 +244,7 @@ internal fun DrawerSheets(
 }
 
 @Composable
-private fun DrawerAction(title: String, icon: Int, tag: String, enabled: Boolean, hint: String? = null,
+internal fun DrawerAction(title: String, icon: Int, tag: String, enabled: Boolean, hint: String? = null,
                          danger: Boolean = false, action: () -> Unit) {
     val color = if (danger) DshThemeTokens.colors.danger else MaterialTheme.colorScheme.onSurface
     val ink = if (enabled) color else color.copy(alpha = .42f)

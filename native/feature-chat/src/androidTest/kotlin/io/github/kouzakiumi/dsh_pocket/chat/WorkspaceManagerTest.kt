@@ -46,6 +46,36 @@ class WorkspaceManagerTest {
     private fun clickLater(tag: String) =
         checkNotNull(node(tag).fetchSemanticsNode().config[SemanticsActions.OnClick].action)
 
+    @Test fun singleWorkspaceMenuRetiresConfirmationWhenTheSameIdGetsAnotherPath() {
+        val changes = mutableListOf<String>()
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                if (visible) WorkspaceManager(
+                    rows, strings, enabled, { visible = false }, {}, { edits += it; null },
+                    initialWorkspace = alpha, initialChatCount = 1,
+                    onPinWorkspace = { row, _ -> changes += row.workspaceId },
+                )
+            }
+        }
+        node("actions").assertExists()
+        node("rename-b").assertDoesNotExist()
+        compose.onNodeWithText(strings.remoteWorkspaceChatCount(1L)).assertExists()
+        val oldPin = clickLater("pin-a")
+        node("remove-a").performScrollTo().performClick()
+        val oldRemove = clickLater("confirm-remove")
+        compose.runOnIdle { rows = listOf(alpha.copy(path = "/other"), beta) }
+        node("actions").assertDoesNotExist()
+        node("confirm-remove").assertDoesNotExist()
+        compose.runOnIdle {
+            rows = listOf(alpha, beta)
+            oldPin()
+            oldRemove()
+        }
+        compose.waitForIdle()
+        assertTrue(edits.isEmpty())
+        assertTrue(changes.isEmpty())
+    }
+
     @Test fun localWorkspacePinsAndGroupsNeverIssueHostEditsOrChangeMoveAnchors() {
         var prefs by mutableStateOf(WorkspacePrefs(groups = mapOf("b" to "Work", "missing" to "Gone")))
         val changes = mutableListOf<String>()

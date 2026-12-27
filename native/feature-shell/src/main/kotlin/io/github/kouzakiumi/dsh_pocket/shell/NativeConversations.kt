@@ -847,6 +847,7 @@ private fun ChatListContent(
         }
         var editing by remember(workspaceActions) { mutableStateOf<SessionSummary?>(null) }
         var managing by remember(workspaceActions) { mutableStateOf(false) }
+        var managingWorkspace by remember(workspaceActions) { mutableStateOf<Workspace?>(null) }
         var browseFirst by remember(workspaceActions) { mutableStateOf(false) }
         var chooseWorkspace by remember(workspaceActions) { mutableStateOf(false) }
         val timeline = key(chat) { rememberChatTimelineState() }
@@ -880,6 +881,15 @@ private fun ChatListContent(
         }
         val manage: (() -> Unit)? = workspaceActions?.let { actions ->
             { if (model.workspaceActions === actions) managing = true }
+        }
+        val workspaceMenu: ((Workspace) -> Unit)? = workspaceActions?.let { actions ->
+            { row ->
+                if (!managing && model.workspaceActions === actions && model.status == ChatHomeStatus.Ready &&
+                    row in model.workspace?.workspaces.orEmpty()) {
+                    managingWorkspace = row
+                    managing = true
+                }
+            }
         }
         fun openFeature(id: String) {
             if (model.drawer !== shell || model.selection !== chat) return
@@ -980,6 +990,7 @@ private fun ChatListContent(
                 onDismiss = { chooseWorkspace = false },
                 onSelected = { model.filterWorkspace(workspaceActions, it) },
                 onAdd = addWorkspace, onManage = manage, sessions = model.sessions,
+                onWorkspaceLongPress = workspaceMenu,
                 archivedIds = workspace.archivedIds, local = model.managedLocal)
         }
         val botDrawer = botAlerts.drawer(model.sessions, workspace, shell.workspaceId, strings) { navigate(BotsRoute) }
@@ -1022,6 +1033,7 @@ private fun ChatListContent(
             },
             onSessionLongPress = { editing = it },
             onManageWorkspaces = manage,
+            onWorkspaceLongPress = workspaceMenu,
             prefs = view.state.prefs,
             onWorkspaceSelected = { id ->
                 if (workspaceActions != null) model.filterWorkspace(workspaceActions, id)
@@ -1236,14 +1248,16 @@ private fun ChatListContent(
                     model.filterWorkspace(actions, row.workspaceId)
                     model.open(id)
                     managing = false
+                    managingWorkspace = null
                     browseFirst = false
                 }
             },
         )
         if (managing && workspace != null && workspaceActions != null) {
-            key(workspaceActions) {
-                WorkspaceDialogs(model, workspaceActions, workspace, strings, browseFirst, importWorkspace) {
+            key(workspaceActions, managingWorkspace) {
+                WorkspaceDialogs(model, workspaceActions, workspace, strings, browseFirst, importWorkspace, managingWorkspace) {
                     managing = false
+                    managingWorkspace = null
                     browseFirst = false
                 }
             }
@@ -1264,6 +1278,7 @@ private fun WorkspaceDialogs(
     strings: L10n,
     browseFirst: Boolean,
     onImport: ((Workspace) -> Unit)?,
+    initialWorkspace: Workspace?,
     dismiss: () -> Unit,
 ) {
     val carrier = model.carrier ?: return
@@ -1289,8 +1304,15 @@ private fun WorkspaceDialogs(
             workingDir = model.selection?.session?.state?.value?.cwd, locationsFirst = true,
         )
     } else {
+        val count = remember(initialWorkspace, model.sessions, snapshot.archivedIds) {
+            if (initialWorkspace == null) 0 else {
+                val ids = initialWorkspace.sessionIds.toSet()
+                model.sessions.count { it.sessionId in ids && it.sessionId !in snapshot.archivedIds && !it.blank && !it.isSubagent }
+            }
+        }
         WorkspaceManager(
             snapshot.workspaces, strings, enabled = true,
+            initialWorkspace = initialWorkspace, initialChatCount = count, local = model.managedLocal,
             onDismiss = dismiss, onBrowse = { browsing = true }, onEdit = ::submit,
             prefs = prefs,
             onImport = onImport,

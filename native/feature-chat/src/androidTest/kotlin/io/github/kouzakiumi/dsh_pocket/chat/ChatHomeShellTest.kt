@@ -84,6 +84,7 @@ class ChatHomeShellTest {
         manage: (() -> Unit)? = null,
         prefs: WorkspacePrefs = WorkspacePrefs(),
         onSelect: ((String?) -> Unit)? = null,
+        onWorkspaceLongPress: ((Workspace) -> Unit)? = null,
         host: Boolean = false,
         pending: Set<String> = emptySet(),
         unread: Set<String>? = null,
@@ -107,6 +108,7 @@ class ChatHomeShellTest {
                     workspaces = folders,
                     prefs = prefs,
                     onWorkspaceSelected = onSelect,
+                    onWorkspaceLongPress = onWorkspaceLongPress,
                     onManageWorkspaces = manage,
                     currentSessionId = current,
                     pendingIds = pending,
@@ -305,6 +307,17 @@ class ChatHomeShellTest {
         assertEquals(listOf("manage"), recorded())
         row("a").assertIsDisplayed().assertIsSelected()
         compose.runOnIdle { assertNull(state.workspaceId) }
+    }
+
+    @Test fun longPressOpensTheWorkspaceItselfWithoutSelectingItOrSwitchingChats() {
+        compose.setContent { Shell(onWorkspaceLongPress = { events += "menu:${it.path}" }) }
+        openDrawer()
+        tag(ChatHomeTags.Workspace).performClick()
+        tag("home-workspace-w").performSemanticsAction(SemanticsActions.OnLongClick)
+        tag("home-workspace-options").assertDoesNotExist()
+        row("a").assertIsSelected()
+        compose.runOnIdle { assertNull(state.workspaceId) }
+        assertEquals(listOf("menu:/tmp/w"), recorded())
     }
 
     @Test fun workspaceMenuReportsOnlyChosenFiltersAndKeepsSessionPinsSeparate() {
