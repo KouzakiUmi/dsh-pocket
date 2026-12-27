@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -8,14 +9,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.chat.ChatImageInput
+import io.github.kouzakiumi.dsh_pocket.chat.LocalChatQuote
+import io.github.kouzakiumi.dsh_pocket.chat.restoreChatDraft
+import io.github.kouzakiumi.dsh_pocket.chat.withoutAppNotes
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionActions
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
-
-private val appNotes = Regex("<dsh-note>[\\s\\S]*?</dsh-note>\\n?")
 
 private fun QueuedPrompt.preview(strings: L10n): String {
     val attachments = message.parts.mapNotNull {
@@ -25,21 +30,28 @@ private fun QueuedPrompt.preview(strings: L10n): String {
             else -> null
         }
     }
-    return (attachments + text.replace(appNotes, "")).filter { it.isNotBlank() }.joinToString(" · ")
+    return (attachments + withoutAppNotes(text)).filter { it.isNotBlank() }.joinToString(" · ")
 }
+
+internal fun canReturnPrompt(draft: String, quote: String?, composerAvailable: Boolean, awaitingReceipt: Boolean) =
+    draft.isEmpty() && quote == null && composerAvailable && !awaitingReceipt
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeChatFrame,
-                       actions: SessionActions, strings: L10n) {
+                       actions: SessionActions, strings: L10n, images: ChatImageInput? = null,
+                       canRestore: () -> Boolean = { false }) {
     var showQueue by remember { mutableStateOf(false) }
+    val quote by rememberUpdatedState(LocalChatQuote.current)
+    val available by rememberUpdatedState(canRestore)
+    val context = LocalContext.current
     val first = frame.inbox.firstOrNull() ?: return
     fun label(item: QueuedPrompt) = when {
         !frame.running -> strings.chatUnsent
         item.steering -> strings.chatSteerNextStep
         else -> strings.chatQueuedAfterTurn
     }
-    TextButton(onClick = { showQueue = true }, modifier = Modifier.fillMaxWidth()) {
+    TextButton(onClick = { showQueue = true }, modifier = Modifier.fillMaxWidth().testTag("chat-queue")) {
         val preview = remember(first, strings) { first.preview(strings) }
         Text(label(first) + " (" + frame.inbox.size + ") · " + preview,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -69,7 +81,7 @@ internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeCh
             },
             confirmButton = {
                 TextButton(enabled = enabled && (!editing || text.isNotBlank() && text != original),
-                    onClick = {
+                    modifier = Modifier.testTag("chat-queue-confirm"), onClick = {
                         if (selected != target) return@TextButton
                         if (editing) {
                             val updated = text
@@ -77,9 +89,24 @@ internal fun ChatQueue(model: ChatHostModel, chat: Conversation, frame: NativeCh
                                 actions.commands.editQueueItem(target.id, updated)
                             }
                         } else submit(target, strings.stateChatUndoFailed) {
+                            val count = target.message.parts.count { it is ImagePart || it is FilePart }
+                            val attachments = target.requestId?.let { images?.queuedRestore(it, count) }
                             actions.commands.removeQueueItem(target.id)
+                            if (model.selection !== chat || !chat.owns(actions)) return@submit
+                            val draft = restoreChatDraft(withoutAppNotes(target.text))
+                            val restored = canReturnPrompt(chat.draft, quote, available(), chat.retry != null) &&
+                                (count == 0 && (draft.text.isNotEmpty() || draft.quote != null) || attachments?.invoke() == true)
+                            if (restored) {
+                                chat.draft = draft.text
+                                chat.restoredQuote = draft.quote
+                                chat.importedText = draft.text.takeIf { it.trimStart().startsWith("/") }
+                                chat.draftVersion++
+                            }
+                            target.requestId?.let { images?.discardQueued(it) }
+                            Toast.makeText(context, if (restored) strings.chatWithdrawnEditable else strings.chatWithdrawn,
+                                Toast.LENGTH_SHORT).show()
                         }
-                    }) { Text(if (editing) strings.commonSave else strings.commonDelete) }
+                    }) { Text(if (editing) strings.commonSave else strings.chatWithdraw) }
             },
             dismissButton = { TextButton(onClick = { selected = null }) { Text(strings.commonCancel) } })
         return

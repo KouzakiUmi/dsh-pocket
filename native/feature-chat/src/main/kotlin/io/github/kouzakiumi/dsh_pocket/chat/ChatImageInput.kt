@@ -32,7 +32,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.kouzakiumi.dsh_pocket.core.platform.entry.IncomingShareFile
 import io.github.kouzakiumi.dsh_pocket.core.platform.entry.NativeShareIntake
 import io.github.kouzakiumi.dsh_pocket.core.protocol.PromptImage
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
+import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -141,6 +143,10 @@ class ChatImageInput internal constructor(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + main)
     private var entries by mutableStateOf(emptyList<ChatInputEntry>())
+    // Only in this session and only for this phone's own sent queue entries. A server file reference
+    // alone is never sufficient to reconstruct an upload. Reuse the tray's original attachment budget.
+    private val queued = linkedMapOf<String, List<ChatInputEntry>>()
+    private val seenQueued = mutableSetOf<String>()
     private var pending by mutableIntStateOf(0)
     private var generation = 0
     private var queue = Mutex()
@@ -215,6 +221,38 @@ class ChatImageInput internal constructor(
         return true
     }
 
+    fun retainQueued(requestId: String, ids: List<String>) {
+        if (closed || ids.isEmpty() || ids != entries.map { it.attachment.id }) return
+        queued[requestId] = entries
+        while (queued.values.sumOf { parts -> parts.sumOf { it.loaded.byteCount.toLong() } } > MaxChatImagesTotalBytes ||
+            queued.size > MaxChatImages) discardQueued(queued.keys.first())
+    }
+
+    fun discardQueued(requestId: String) {
+        queued.remove(requestId)
+        seenQueued.remove(requestId)
+    }
+
+    fun reconcileQueued(inbox: Set<String>, items: List<ChatItem>) {
+        if (queued.isEmpty()) return
+        for (id in queued.keys.toList()) {
+            if (id in inbox) seenQueued += id
+            else if (id in seenQueued || items.any { it is UserChatItem && it.requestId == id }) discardQueued(id)
+        }
+    }
+
+    /** Capture an immutable receipt before removeQueueItem. Its event can arrive ahead of the RPC response. */
+    fun queuedRestore(requestId: String, count: Int): (() -> Boolean)? {
+        val previous = queued[requestId]?.takeIf { it.size == count } ?: return null
+        return {
+            if (closed || busy || entries.isNotEmpty() || cameraFile != null) false else {
+                entries = previous
+                discardQueued(requestId)
+                true
+            }
+        }
+    }
+
     private fun enqueue(uris: List<Uri>, files: Boolean, photo: File? = null) {
         if (closed || uris.isEmpty()) return
         val owner = generation
@@ -274,6 +312,8 @@ class ChatImageInput internal constructor(
 
     internal fun close() {
         closed = true
+        queued.clear()
+        seenQueued.clear()
         clear()
         scope.cancel()
     }
