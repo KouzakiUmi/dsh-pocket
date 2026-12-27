@@ -34,8 +34,9 @@ private fun PluginError(message: String) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PluginControl(node: ControlNode, drafts: PluginDrafts) {
-    if (node.error != null) {
-        PluginError(node.error)
+    val problem = node.error
+    if (problem != null) {
+        PluginError(problem)
         return
     }
     val raw = node.raw

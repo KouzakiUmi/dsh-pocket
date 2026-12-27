@@ -31,6 +31,8 @@ private fun VisualReply.summary(s: L10n): String {
     fun visit(node: ReplyPart) {
         if (parts.size >= 8) return
         val part = when (node) {
+            is ReplyInput -> node.label
+            is ReplyForm -> node.fields.joinToString("/") { it.label }
             is ReplyPart.Group -> {
                 if (node.items.all { it is ReplyPart.Rows && it.title != null }) {
                     s.viewUiSummaryCompare(node.items.joinToString("/") { (it as ReplyPart.Rows).title.orEmpty() })

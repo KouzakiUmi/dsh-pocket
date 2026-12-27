@@ -33,6 +33,25 @@ class ChatMarkdownTest {
     @get:Rule
     val rule = createComposeRule()
 
+    @Test fun adjustingABoundStepChangesTheDependentMetricWithoutSendingUntilSubmission() {
+        val s = L10n.forTag("zh")
+        val actions = mutableListOf<String>()
+        val raw = """{"type":"form","title":"预算","data":{"n":2},"children":[
+            {"type":"metric","label":"合计","value":{"=":"5000*n","digits":0,"prefix":"¥"}},
+            {"type":"stepper","bind":"n","label":"数量","min":1,"max":9}]}"""
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatMarkdown("~~~dsh-ui\n$raw\n~~~", visualStrings = s, onVisualDraft = { actions += it })
+            }
+        }
+        rule.onNodeWithText("¥10,000").assertExists()
+        rule.onNodeWithContentDescription(s.plugInputIncrease("数量")).performClick()
+        rule.onNodeWithText("¥15,000").assertExists()
+        rule.runOnIdle { assertTrue(actions.isEmpty()) }
+        rule.onNodeWithTag("dsh-ui-form-submit").performClick()
+        rule.runOnIdle { assertEquals(listOf("[dsh-ui reply] 预算\n提交：数量=3"), actions) }
+    }
+
     @Test fun functionPlotReusesFullscreenFigureAndReadsTheSelectedAbscissa() {
         val strings = L10n.forTag("en")
         val json = """{"type":"plot","x":[-2,2],"fn":[{"fn":"x^2+1","name":"f"}]}"""
