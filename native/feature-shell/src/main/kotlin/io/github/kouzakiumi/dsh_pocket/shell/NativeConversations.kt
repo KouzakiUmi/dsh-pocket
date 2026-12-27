@@ -76,6 +76,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.kouzakiumi.dsh_pocket.chat.*
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.dshBackdrop
 import io.github.kouzakiumi.dsh_pocket.core.design.DshHoldToConfirmDialog
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
@@ -414,7 +415,11 @@ private fun HostDestinations(
                         WorkspaceDialogs(model, actions, registry, strings, false, null, null, dismiss)
                     })
             } else WallpaperBackdrop(!options.animations, options.lightweight) { wallpaper ->
-                CompositionLocalProvider(LocalChatPreferences provides options.chat.copy(wallpaper = wallpaper, visualReplies = options.visualReplies, animations = options.animations)) {
+                val packBackground = !wallpaper && hasThemeBackdrop()
+                if (packBackground) Box(Modifier.fillMaxSize().dshBackdrop()) {
+                    ThemePackBackdrop(reducedMotion = !options.animations, lightweight = options.lightweight)
+                }
+                CompositionLocalProvider(LocalChatPreferences provides options.chat.copy(wallpaper = wallpaper || packBackground, visualReplies = options.visualReplies, animations = options.animations)) {
                     ChatListContent(
                         botAlerts = botAlerts,
                         model = model, strings = strings, inbox = inbox, quick = quick, simple = options.simple,
