@@ -382,7 +382,9 @@ private fun HostDestinations(
                 onStopOrDispose {
                     // Use the real Activity lifecycle (not NavBackStackEntry's) so route changes
                     // and pops pause the session, while an actual Activity stop keeps it alive.
-                    val keepSession = shouldKeepSessionOnStop(
+                    // Reading older pages for an explicit share uses this same session.
+                    val sharing = (inbox.current?.entry as? ShellEntry.Share)?.conversation
+                    val keepSession = (sharing != null && sharing === model.selection) || shouldKeepSessionOnStop(
                         activityStarted = activityLifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
                         routeLeaving = routeLeaving,
                     )
@@ -847,11 +849,12 @@ private fun ChatListContent(
         var chooseWorkspace by remember(workspaceActions) { mutableStateOf(false) }
         val timeline = key(chat) { rememberChatTimelineState() }
         val scope = rememberCoroutineScope()
+        var selectedTurn by remember(chat) { mutableStateOf<Int?>(null) }
         var details by remember(chat) { mutableStateOf<DetailTab?>(null) }
         var expanded by remember(chat) { mutableStateOf(false) }
         var shortcuts by remember(chat) { mutableStateOf(false) }
         var features by remember(chat) { mutableStateOf(false) }
-        fun closePanels() { features = false; expanded = false; shortcuts = false; details = null }
+        fun closePanels() { features = false; expanded = false; shortcuts = false; details = null; selectedTurn = null }
         fun showFeatures() { closePanels(); features = true }
         fun showMore() { closePanels(); expanded = true }
         fun showDetails(tab: DetailTab) {
@@ -1163,7 +1166,12 @@ private fun ChatListContent(
                                             onTeam = { visit(TeamRoute) }, onChildren = { showDetails(DetailTab.Subagents) })
                                         HiveHeaderButton(model, chat, strings) { visit(RoomsRoute(it)) }
                                     },
-                                    onTrajectory = { showDetails(DetailTab.Trajectory) },
+                                    onTrajectory = { turn ->
+                                        if (model.selection === chat) {
+                                            showDetails(DetailTab.Trajectory)
+                                            selectedTurn = turn
+                                        }
+                                    },
                                     openFeatures = ::showFeatures, openTerminal = { navigate(TerminalRoutePage) },
                                     openExport = { navigate(ExportRoutePage) },
                                     previewFile = { cwd, path -> navigate(ChatFilePreview(chat, cwd, path)) },
@@ -1175,7 +1183,7 @@ private fun ChatListContent(
                         }
                         val initial = details
                         if (initial != null && chat != null && active()) {
-                            ConversationDetails(model, chat, selectedHost, strings, initial, presentation, panel,
+                            ConversationDetails(model, chat, selectedHost, strings, initial, presentation, panel, initialTurn = selectedTurn,
                                 current = { active() && details != null }, back = ::closePanels, more = ::showMore,
                                 terminal = { visit(TerminalRoutePage) }, plugins = { visit(PluginSettingsPage()) },
                                 renderMarkdown = { text ->
@@ -1416,7 +1424,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                        drawer: (() -> Unit)?, inbox: ShellInbox, previewFile: (String?, String) -> Unit,
                        images: ChatImageInput, timeline: ChatTimelineState, reducedMotion: Boolean,
                        openCall: () -> Unit, callOpen: Boolean, editor: ExtensionEditor, openPlugins: () -> Unit,
-                       openDetails: () -> Unit, headerActions: @Composable () -> Unit, onTrajectory: () -> Unit,
+                       openDetails: () -> Unit, headerActions: @Composable () -> Unit, onTrajectory: (Int?) -> Unit,
                        openFeatures: () -> Unit, openTerminal: () -> Unit, openExport: () -> Unit, create: (() -> Unit)?) {
     val frame by key(chat) { chat.session.state.collectAsStateWithLifecycle() }
     val actions = frame.actions
@@ -1591,6 +1599,10 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             onWorkspaceFile = { path -> previewFile(workspaceCwd, path) },
             voice = dictation,
             onOpenDetails = openDetails, headerActions = headerActions,
+            turnFootnotes = rememberChatTurnFootnotes(frame,
+                notes = { turn -> io.github.kouzakiumi.dsh_pocket.settings.LocalConversationExtensions.current
+                    ?.turnNotes(turn).orEmpty() },
+                onOpen = { turn -> onTrajectory(turn) }),
             onCall = if (voice.showCallButton && manualRequests.isEmpty() && actions != null) ({ voice.cancel(); voice.stopReading(); openCall() }) else null,
             modelPicker = {
                 ModelPickerButton(currentModel?.model ?: strings.activityModel, actions != null && !chat.busy) {
@@ -1599,7 +1611,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             },
             progressDock = {
                 if (actions != null) io.github.kouzakiumi.dsh_pocket.settings.SessionProgressDock(
-                    host, frame, strings, onOpenTrajectory = onTrajectory, reducedMotion = reducedMotion,
+                    host, frame, strings, onOpenTrajectory = { onTrajectory(null) }, reducedMotion = reducedMotion,
                     current = { chat === model.selection && model.owns(host) && chat.owns(actions) },
                     stopping = chat.stopping, pending = manualRequests, sameClock = model.managedLocal)
             },

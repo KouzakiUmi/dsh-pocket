@@ -134,7 +134,7 @@ internal fun TurnLabel(footer: ChatTurnFootnote, strings: L10n, end: Boolean = f
         .clearAndSetSemantics { contentDescription = spoken }
         .padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
         contentAlignment = if (end) Alignment.CenterEnd else Alignment.CenterStart) {
-        val room = Constraints(maxWidth = (constraints.maxWidth - 16.dp.roundToPx()).coerceAtLeast(0))
+        val room = Constraints(maxWidth = (constraints.maxWidth - with(androidx.compose.ui.platform.LocalDensity.current) { 16.dp.roundToPx() }).coerceAtLeast(0))
         val text = options.firstOrNull {
             !measure.measure(it, style = style, maxLines = 1, softWrap = false, constraints = room).hasVisualOverflow
         } ?: options.last()

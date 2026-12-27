@@ -72,7 +72,7 @@ internal fun detailTabs(initial: DetailTab, delegated: Boolean, jobs: Int, plugi
 @Composable
 internal fun ConversationDetails(
     model: ChatHostModel, chat: Conversation, carrier: DshCarrier, strings: L10n, initial: DetailTab,
-    presentation: DetailPresentation, width: Dp, current: () -> Boolean, back: () -> Unit, more: () -> Unit,
+    presentation: DetailPresentation, width: Dp, initialTurn: Int? = null, current: () -> Boolean, back: () -> Unit, more: () -> Unit,
     terminal: () -> Unit, plugins: () -> Unit, renderMarkdown: @Composable (String) -> Unit, jump: (Int) -> Unit,
 ) {
     // Keep the editor, request cards and the single session reader mounted behind the detail.
@@ -137,7 +137,7 @@ internal fun ConversationDetails(
                                 when (tab) {
                                     DetailTab.Trajectory -> TrajectoryTab(frame, strings, chat.loading,
                                         { if (active()) model.history(chat, frame, strings.stateChatHistoryFailed) },
-                                        { if (active()) jump(it) })
+                                        { if (active()) jump(it) }, initialTurn = initialTurn)
                                     DetailTab.Changes -> ChangesTab(frame, strings)
                                     DetailTab.Files -> WorkspaceBrowser(carrier, chat.id, strings, back, renderMarkdown,
                                         sessionFiles = { chatWorkspaceFiles(chat.session.state.value) })
