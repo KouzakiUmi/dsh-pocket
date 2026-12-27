@@ -25,7 +25,7 @@ class HiveSeatControlsTest {
         assertEquals(listOf(dsh), plan.toggle(here).starters)
         assertEquals(listOf(dsh), plan.toggle(here).startWith(dsh).starters)
         assertTrue(plan.copy(each = true).starters.isEmpty())
-        assertFalse(plan.copy(each = true).toggle(here).toggle(far).separate)
+        assertTrue(plan.copy(each = true).toggle(here).toggle(far).separate)
         val paths = plan.copy(folders = mapOf("desk" to "/work"))
         assertTrue(paths.validFor(host, emptySet(), false))
         assertTrue(paths.toggle(far).folders.isEmpty())
@@ -53,6 +53,32 @@ class HiveSeatControlsTest {
         assertEquals(listOf("default"), hiveModes("acp:perch", false))
         assertTrue(skipsHiveApproval("take_the_wheel"))
         assertTrue(skipsHiveApproval("full_access"))
+    }
+
+    @Test
+    fun rosterRemovalCannotRedirectRequestsOrKeepLocalPrivilegesAcrossDevices() {
+        val sibling = host.neighbours.single()
+        val duplicates = host.copy(neighbours = listOf(sibling, sibling, sibling.copy(id = host.id)))
+        assertEquals(setOf(dsh, here), duplicates.candidates(emptySet()).keys)
+        val plan = HiveRoomSetup(listOf(HiveSeatPick(far), HiveSeatPick(dsh, "danger-full-access", true)))
+        assertFalse(plan.validFor(host, emptySet(), true))
+        val safe = plan.available(host.candidates(emptySet()).keys, "phone", true)
+        assertEquals(HiveSeatPick(dsh), safe.seats.last())
+        assertTrue(safe.validFor(host, emptySet(), true))
+        val last = safe.copy(first = setOf(far), each = true).available(setOf(dsh), "phone", true)
+        assertEquals(listOf(HiveSeatPick(dsh)), last.seats)
+        assertTrue(last.separate)
+        assertTrue(last.starters.isEmpty())
+        assertEquals(listOf(dsh), last.copy(each = false).starters)
+    }
+
+    @Test
+    fun previousHostDefaultsNeverRestoreLocalDshFullAccessOrUnknownModes() {
+        assertEquals("read-only", savedHiveMode("codex", """{"mode":"read-only"}"""))
+        assertNull(savedHiveMode("dsh", """{"mode":"danger-full-access"}"""))
+        assertNull(savedHiveMode("codex", """{"mode":"plan"}"""))
+        assertNull(savedHiveMode("acp:agy", "corrupt"))
+        assertNull(savedHiveMode("acp:agy", """{"mode":7}"""))
     }
 
     @Test

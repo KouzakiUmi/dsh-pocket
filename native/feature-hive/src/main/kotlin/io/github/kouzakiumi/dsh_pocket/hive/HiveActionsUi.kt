@@ -259,6 +259,8 @@ internal fun HiveTaskBoardContent(
     onAssign: ((String, String) -> Unit)?,
     inactiveTasks: Set<String>,
     onAddTask: ((String) -> Unit)? = null,
+    state: HiveRoomScreenState = HiveRoomScreenState(),
+    onAction: (suspend (HiveTaskAction) -> Unit)? = null,
 ) {
     val tasks = roomView?.tasks?.values?.toList().orEmpty()
     val ordered = remember(tasks) {

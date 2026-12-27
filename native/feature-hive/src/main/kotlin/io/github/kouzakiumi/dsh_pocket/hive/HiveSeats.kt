@@ -47,7 +47,9 @@ internal data class HiveCandidate(val node: String, val agent: String) {
 
 internal fun HiveHostView.candidates(disabledLocally: Set<String>): Map<HiveCandidate, String> = buildMap {
     val owner = this@candidates
-    for (device in listOf(owner) + owner.neighbours) {
+    // Never let a neighbour shadow a direct agent or address an ambiguous device.
+    val nodes = owner.neighbours.groupingBy { it.id }.eachCount()
+    for (device in listOf(owner) + owner.neighbours.filter { it.id != owner.id && nodes[it.id] == 1 }) {
         if (device.id.isBlank() || '@' in device.id || device.id.length > 64) continue
         val disabled = if (device === owner) disabledLocally else emptySet()
         for (entry in device.roomCandidates(disabled)) {
@@ -80,12 +82,27 @@ internal data class HiveRoomSetup(
     val cwd: String = "",
     val folders: Map<String, String> = emptyMap(),
 ) {
-    val separate: Boolean get() = each && seats.size > 1
+    val separate: Boolean get() = each
 
     val starters: List<HiveCandidate> get() {
         if (separate) return emptyList()
         val ordered = seats.map { it.candidate }
         return ordered.filter { it in first }.ifEmpty { ordered.take(1) }
+    }
+
+    /** Reconcile the draft with the latest feed without silently selecting a different agent. */
+    fun available(roster: Set<HiveCandidate>, owner: String, isLocalHost: Boolean): HiveRoomSetup {
+        val kept = seats.filter { it.candidate in roster }
+        val localRoom = isLocalHost && kept.firstOrNull()?.candidate?.node == owner
+        return copy(
+            seats = kept.map {
+                if (it.mode == "danger-full-access" && (!localRoom || it.candidate.node != owner)) {
+                    HiveSeatPick(it.candidate)
+                } else it
+            },
+            first = first.intersect(roster),
+            folders = folders.filterKeys { node -> kept.any { it.candidate.node == node } },
+        )
     }
 
     fun toggle(candidate: HiveCandidate): HiveRoomSetup {
@@ -96,7 +113,6 @@ internal data class HiveRoomSetup(
         return copy(
             seats = rest,
             first = first - candidate,
-            each = each && rest.size > 1,
             folders = folders.filterKeys { node -> rest.any { it.candidate.node == node } },
         )
     }
@@ -120,7 +136,8 @@ internal data class HiveRoomSetup(
                 node != host.id && selected.any { it.node == node } && path.trim().length <= 4096
             } && seats.all { pick ->
                 val member = pick.candidate
-                member in offered && pick.mode in hiveModes(member.agent, isLocalHost && member.node == host.id) &&
+                val localRoom = isLocalHost && seats.first().candidate.node == host.id
+                member in offered && pick.mode in hiveModes(member.agent, localRoom && member.node == host.id) &&
                     (!skipsHiveApproval(pick.mode) || pick.riskAccepted)
             }
     }
@@ -143,6 +160,44 @@ internal fun HiveWorkTarget.accepts(host: HiveHostView, disabled: Set<String>, t
     if (task == null) return true
     val item = view.tasks[task] ?: return false
     return item.rev == revision && item.state != HiveRoomTaskState.Done && item.who != to && view.held(to) == null
+}
+
+/** Board actions bind to the exact host, task revision and recipient represented by a row. */
+class HiveTaskAction internal constructor(
+    internal val target: HiveWorkTarget,
+    internal val text: String = "",
+    internal val seat: String? = null,
+)
+
+internal suspend fun HiveWatchClient.applyTaskAction(
+    owner: HiveConnection,
+    disabled: Set<String>,
+    action: HiveTaskAction,
+) {
+    val host = current(owner)
+    val target = action.target
+    val room = checkNotNull(target.room)
+    val view = checkNotNull(host.rooms[room]).view()
+    check(host.id == target.hostId)
+    val task = target.task
+    if (task == null) {
+        check(action.seat == null && action.text.isNotBlank() && action.text.length <= 1_000)
+        addTask(room, action.text)
+    } else {
+        val item = checkNotNull(view.tasks[task])
+        val to = checkNotNull(action.seat)
+        check(item.rev == target.revision)
+        if (action.text.isEmpty()) {
+            check(item.state == HiveRoomTaskState.Open && target.accepts(host, disabled, to))
+            assign(room, task, to)
+        } else {
+            check(item.state == HiveRoomTaskState.Doing && item.who == to)
+            check(action.text.isNotBlank() && action.text.length <= 100_000)
+            check(host.canAddress(checkNotNull(view.seats[to]), disabled))
+            say(room, action.text, to)
+        }
+    }
+    current(owner)
 }
 
 internal data class HiveWorkRequest(val text: String, val setup: HiveRoomSetup? = null, val seat: String? = null)
