@@ -62,7 +62,9 @@ interface PluginWebViews {
     val pluginMedia: PluginMediaHost? get() = null
 }
 
-internal class PluginPage(val html: ByteArray, val opener: String, val island: IslandAssets? = null) {
+internal class PluginPage(
+    val html: ByteArray, val opener: String, val island: IslandAssets? = null, val module: WebBootModule? = null,
+) {
     // DSH embeds its boot state and the bridge's compatibility scripts in the authenticated
     // document. Hash just those scripts instead of allowing arbitrary inline code or eval.
     val bootHashes = Regex("(?is)<script(?:\\s[^>]*)?>(.*?)</script\\s*>")
@@ -246,6 +248,15 @@ class PluginWebHost(
             } else null
         }
 
+        fun module(path: String): ByteArray = read(path, true).use {
+            check(current() && it.code == 200)
+            check(it.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase() in
+                setOf("text/javascript", "application/javascript"))
+            val source = checkNotNull(it.body).source()
+            check(!source.request(1024L * 1024 + 1))
+            source.readByteArray().also { check(current()) }
+        }
+
         fun html() = read("", true).use {
             check(it.code == 200 && it.header("Content-Type")?.substringBefore(';') == "text/html")
             val source = checkNotNull(it.body).source()
@@ -329,7 +340,8 @@ class PluginWebHost(
                 IslandAssets(context, it)
             }
             val html = reader.html()
-            PluginPage(html, context.assets.open("web/dsh_web_open.js").bufferedReader().use { it.readText() }, assets)
+            val module = webBootModule(html.decodeToString(), reader::module)
+            PluginPage(html, context.assets.open("web/dsh_web_open.js").bufferedReader().use { it.readText() }, assets, module)
         }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -395,7 +407,16 @@ class PluginWebHost(
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val url = request.url.toString()
                 if (current() && sameHost(url)) {
-                    if (!request.isForMainFrame) return null
+                    if (!request.isForMainFrame) {
+                        val module = page.module
+                        if (module != null && request.method == "GET" && url == root + module.path) {
+                            return WebResourceResponse(
+                                "text/javascript", "UTF-8", 200, "OK",
+                                mapOf("Cache-Control" to "no-store"), module.bytes.inputStream(),
+                            )
+                        }
+                        return null
+                    }
                     if (matches(url) && request.method == "GET") return WebResourceResponse(
                         "text/html", "UTF-8", 200, "OK",
                         mapOf("Content-Security-Policy" to policy, "Referrer-Policy" to "no-referrer", "Cache-Control" to "no-store"),

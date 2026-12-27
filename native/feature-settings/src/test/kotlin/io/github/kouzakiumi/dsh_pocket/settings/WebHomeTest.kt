@@ -7,6 +7,35 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WebHomeTest {
+    @Test fun bootReaderUsesOnlyPinnedRelativeEntriesAndRejectsReplacements() {
+        val path = "assets/index-DhwETCdw.js"
+        fun html(src: String) = """<script type="module" crossorigin src="$src"></script>"""
+        for (src in listOf(
+            "https://elsewhere.invalid/$path", "/$path", "./$path?x", "./$path#x", "./../$path",
+            "./assets/index-unknown.js",
+        )) assertNull(webBootModule(html(src)) { error("Unrecognized entry requested a signed read") })
+        val opens = mutableListOf<String>()
+        assertTrue(runCatching {
+            webBootModule(html("./$path")) {
+                opens += it
+                "other bundle".encodeToByteArray()
+            }
+        }.isFailure)
+        assertEquals(listOf(path), opens)
+    }
+
+    @Test fun onlyTheExactSingleCordisEvaluatorIsDeferred() {
+        val eager = """new Function("ctx","expr",`
+  with (ctx) {
+    return eval(expr)
+  }
+`)"""
+        val body = """const Wl=$eager;function Po(e,t){return Wl(e,t.__jsExpr)}"""
+        assertEquals(body.replace(eager, "((ctx,expr)=>($eager)(ctx,expr))"), deferWebEvaluator(body))
+        assertTrue(runCatching { deferWebEvaluator(body + body) }.isFailure)
+        assertTrue(runCatching { deferWebEvaluator(body.replace("eval(expr)", "eval(other)")) }.isFailure)
+    }
+
     @Test fun onlyAReportedMainFrameOfTheLiveIsolatedLoginCanAffectSelection() {
         val origin = "http://127.0.0.1:9999"
         val root = "$origin/"
