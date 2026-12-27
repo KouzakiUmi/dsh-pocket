@@ -3,6 +3,7 @@ package io.github.kouzakiumi.dsh_pocket.shell
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
+import java.util.Base64
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -93,6 +94,43 @@ class LocalThemeLibraryTest {
             assertEquals("user-paper", library.installed().single().id)
             assertEquals(ThemePack.PAPER.palette, library.selected("user-paper")?.palette)
             assertEquals(ThemePack.PAPER, library.selected("paper"))
+            val saved = requireNotNull(library.selected("user-paper"))
+            val stale = root.resolve(".old-123-user-paper")
+            root.resolve("user-paper").copyRecursively(stale)
+            assertThrows(IllegalStateException::class.java) { library.remove(saved) { false } }
+            assertTrue(stale.isDirectory)
+            assertEquals(saved, library.selected("user-paper"))
+            library.remove(saved) { true }
+            assertTrue(library.installed().isEmpty())
+            assertNull(library.selected("user-paper"))
         } finally { files.deleteRecursively() }
+    }
+
+    @Test fun gifFrameExtentsAndWebpLayoutsAreCheckedBeforeDecoding() {
+        fun inspect(bytes: ByteArray) = inspectThemeArtwork(bytes.inputStream())
+        val gif = "GIF89a".encodeToByteArray() + byteArrayOf(
+            1, 0, 1, 0, 0, 0, 0, 0x21, -1, 2, 0, 1, 0, 0x2c, 3, 0, 4, 0, 8, 0, 7, 0, 0,
+        )
+        assertEquals(ThemeArtwork(".gif", 11, 11), inspect(gif))
+        assertTrue(runCatching { inspect(gif.copyOf(13)) }.isFailure)
+        assertTrue(runCatching { inspect(gif.clone().apply { this[21] = 16 }) }.isFailure)
+        fun webp(layout: String, bytes: ByteArray) =
+            "RIFF....WEBP".encodeToByteArray() + layout.encodeToByteArray() + bytes
+        assertEquals(ThemeArtwork(".webp", 1, 1), inspect(webp("VP8L", ByteArray(14))))
+        assertEquals(ThemeArtwork(".webp", 3, 2), inspect(webp("VP8 ", ByteArray(10) + byteArrayOf(3, 0, 2, 0))))
+        assertEquals(ThemeArtwork(".webp", 512, 1), inspect(webp("VP8X", ByteArray(8) + byteArrayOf(-1, 1, 0, 0, 0, 0))))
+        val big = webp("VP8X", ByteArray(8) + byteArrayOf(0, 8, 0, 0, 8, 0))
+        assertTrue(runCatching { inspect(big) }.isFailure)
+        assertTrue(runCatching { inspect(webp("VP88", ByteArray(14))) }.isFailure)
+    }
+
+    @Test fun pngFramingCrcAndTrailingDataAreCheckedBeyondTheZipChecksum() {
+        val png = Base64.getDecoder().decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+        assertEquals(ThemeArtwork(".png", 1, 1), inspectThemeArtwork(png.inputStream()))
+        val corrupt = png.clone().apply { this[42] = (this[42].toInt() xor 1).toByte() }
+        for (bad in listOf(corrupt, png.copyOf(40), png + 0.toByte())) {
+            assertTrue(runCatching { inspectThemeArtwork(bad.inputStream()) }.isFailure)
+        }
     }
 }
