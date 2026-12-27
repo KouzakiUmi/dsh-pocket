@@ -11,6 +11,20 @@ class BotFeedTest {
     private val row = obj("""{"kind":"bot","text":"new","time":123}""")
     private val empty = obj("""{"sessionId":"p","items":[]}""")
 
+    @Test fun conditionalTeamRefreshReplacesLiveWorkAndCannotReuseAnotherRevision() {
+        val saved = obj("""{"revision":7,"modelsKey":"m","bots":[{"id":"a"}],"activity":{"a":"thinking"},
+            "work":{"approvals":[{"id":"old"}]},"memoryReviews":2}""")
+        assertEquals(obj("""{"locale":"zh","avatars":"ref","since":7,"models":"m"}"""), botStateRequest("zh", saved))
+        assertEquals(obj("""{"locale":"en","avatars":"ref"}"""), botStateRequest("en", null))
+        val live = obj("""{"unchanged":true,"revision":7,"activity":{"a":"tool"}}""")
+        assertEquals(obj("""{"revision":7,"modelsKey":"m","bots":[{"id":"a"}],"activity":{"a":"tool"}}"""),
+            botTeamSnapshot(saved, live))
+        assertTrue(runCatching { botTeamSnapshot(null, live) }.isFailure)
+        assertTrue(runCatching { botTeamSnapshot(obj("""{"revision":9}"""), live) }.isFailure)
+        val full = obj("""{"revision":8,"bots":[]}""")
+        assertSame(full, botTeamSnapshot(saved, full))
+    }
+
     @Test fun roomRunComesFromTheChatPageAndACompletedRunCannotStopANewerOne(): Unit = runBlocking {
         val room = BotFeed(BotAddress("r", true, null, listOf("a")))
         val active = obj("""{"roomId":"r","items":[],"running":true}""")

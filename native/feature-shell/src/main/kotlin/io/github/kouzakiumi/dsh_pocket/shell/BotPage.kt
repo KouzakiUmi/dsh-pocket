@@ -298,8 +298,13 @@ private fun BotSession(
                         continue
                     }
                 }
-                val fresh = client.state(locale)
+                val base = team
+                val fresh = client.state(locale, base)
                 if (!handshake) continue
+                if (team !== base) {
+                    refresh()
+                    continue
+                }
                 val now = selected
                 updateTeam(fresh)
                 if (now != null) {
