@@ -14,13 +14,18 @@ internal val LocalHivePrivateLog = compositionLocalOf<HivePrivateLog?> { null }
  */
 class HivePrivateLog {
     private data class Destination(val host: String, val room: String, val seat: String, val key: String)
+    private data class Fresh(val host: String, val room: String, val seat: String, val agent: String, val existing: Set<String>)
     private data class Entry(val target: Destination, val line: HiveLine)
     private val rooms = mutableStateMapOf<Pair<String, String>, List<Entry>>()
     private val pending = linkedMapOf<String, String>()
     private var target: Destination? = null
+    private var fresh: Fresh? = null
+    val pendingAgent: String? get() = fresh?.agent
     private var waiting: String? = null
     private var accepting = false
-    private var visitId = 0L
+    var visitId: Long = 0L
+        private set
+    val activeKey: String? get() = target?.key?.takeIf { accepting }
 
     fun waitingFor(key: String): Boolean =
         target?.key == key && (pending.isNotEmpty() || waiting != null)
@@ -55,6 +60,24 @@ class HivePrivateLog {
         if (binding.agent != member.agent || binding.key != member.key || binding.node != host.id) return
         target = Destination(host.id, room, seat, member.key)
         accepting = true
+    }
+
+    /** No session exists yet. Only the login's explicit new-session path may bind the first key. */
+    internal fun enterFresh(host: HiveHostView, move: HiveTransfer) {
+        leave()
+        val room = move.room ?: return
+        val seat = move.seat ?: return
+        if (!move.canStart(host)) return
+        fresh = Fresh(host.id, room, seat, move.agent, host.sessions.mapTo(mutableSetOf()) { it.key })
+    }
+
+    fun bindFresh(key: String): Boolean {
+        val visit = fresh ?: return false
+        fresh = null
+        if (!key.startsWith(visit.agent + "/") || key.substringAfter('/').isBlank() || key in visit.existing) return false
+        target = Destination(visit.host, visit.room, visit.seat, key)
+        accepting = true
+        return true
     }
 
     /** Called by the local submit path. A receipt alone does not authorize displaying the text. */
@@ -116,6 +139,7 @@ class HivePrivateLog {
         visitId++
         accepting = false
         target = null
+        fresh = null
         pending.clear()
         waiting = null
     }

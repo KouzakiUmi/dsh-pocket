@@ -194,6 +194,48 @@ class HiveRoomScreenTest {
     }
 
     @Test
+    fun idlePeerNeedsItsOwnDirectRouteAndCanBeOpenedFromMembersOrTheTimeline() {
+        val primary = buildHost()
+        val log = primary.rooms.getValue("room-1")
+        log.know(HiveRoomRecord.fromJson(Json.parseToJsonElement("""
+            {"id":"r5","at":[5],"time":140,"seat":{"id":"s2","agent":"dsh","node":"desktop","name":"Peer"}}
+        """))!!)
+        log.know(HiveRoomRecord.fromJson(Json.parseToJsonElement("""
+            {"id":"r6","at":[6],"time":150,"by":"s2","say":"Review complete"}
+        """))!!)
+        val desktop = primary.copy(id = "desktop", sessions = emptyList(), agents = listOf(HiveHostAgent("dsh", "DSH")))
+        val host = primary.copy(neighbours = listOf(desktop))
+        val seat = log.view().seats.getValue("s2")
+        var profiles by mutableStateOf(emptyMap<String, String>())
+        val opened = mutableListOf<Pair<String, HiveRoomSeat>>()
+        val callbacks = HiveRoomCallbacks(
+            onOpenMemberChat = { error("Must not borrow a session") },
+            onPeerChat = { _, _ -> error("The peer has no live session") },
+            onManageMember = { _, _ -> error("A tap is not a member menu request") },
+            onNewSeatChat = { room, target -> opened.add(room to target) },
+        )
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalHiveProfiles provides profiles) {
+                    HiveRoomScreen(HiveRoomScreenState(host = host, selectedRoomId = "room-1"), en, callbacks)
+                }
+            }
+        }
+        rule.onNodeWithTag("hive-members-key").performClick()
+        rule.onNodeWithTag("hive-side-seat-s2").performScrollTo().assertIsNotEnabled()
+        rule.runOnIdle { profiles = mapOf("desktop" to "ssh.saved") }
+        rule.onNodeWithTag("hive-side-seat-s2").performScrollTo().performClick()
+        rule.onNodeWithTag(HiveRoomTags.Timeline).performScrollToNode(hasTestTag("hive-line-member-r6"))
+        rule.onNodeWithTag("hive-line-member-r6").performClick()
+        rule.runOnIdle {
+            assertEquals(listOf("room-1" to seat, "room-1" to seat), opened)
+            for (wrong in listOf(desktop.copy(rooms = emptyMap()), desktop.copy(agents = emptyList()))) {
+                assertEquals(null, host.copy(neighbours = listOf(wrong)).memberAction("room-1", seat, profiles, callbacks))
+            }
+        }
+    }
+
+    @Test
     fun remoteMemberOnlyOpensTheDirectProfilesOwnBoundSessionEvenWhenKeysMatch() {
         val primary = buildHost()
         val log = primary.rooms.getValue("room-1")
