@@ -20,14 +20,18 @@ class ChatConnectionTest {
         val manual = ChatConnection.local(3080, "dsh-auth-3080=spec", null)
         try {
             assertNull(manual.localExecCarrier())
+            assertNull(manual.pluginWeb())
+            assertNotNull(local.pluginWeb())
             assertSame(local.carrier, local.localExecCarrier())
             live = false
+            assertNull(local.pluginWeb())
             assertNull(local.localExecCarrier())
         } finally {
             local.close()
             manual.close()
         }
         live = true
+        assertNull(local.pluginWeb())
         assertNull(local.localExecCarrier())
     }
 
@@ -39,6 +43,7 @@ class ChatConnectionTest {
             val login = ChatConnection.forwarded(RemoteProfile("ssh", "box"), server.port, 3080,
                 "dsh-auth-3080=spec", lost, { true }, { releases++ })
             assertNull(login.run)
+            assertNotNull(login.pluginWeb())
             assertNull(login.localExecCarrier())
             assertNull(login.defaultCwd)
             assertFalse(login.toString().contains("spec"))
@@ -49,6 +54,7 @@ class ChatConnectionTest {
                 assertEquals("127.0.0.1:3080", upgrade.getHeader("Host"))
                 assertEquals("dsh-auth-3080=spec", upgrade.getHeader("Cookie"))
                 lost.value = true
+                assertNull(login.pluginWeb())
                 assertFalse(login.current())
                 assertThrows(IllegalArgumentException::class.java) { login.reader("s", 2) { true } }
             }
@@ -74,6 +80,7 @@ class ChatConnectionTest {
         assertSame(agent, login.carrier)
         assertSame(agent, login.agentCarrier)
         assertFalse(login.hasDsh)
+        assertNull(login.pluginWeb())
         assertThrows(IllegalArgumentException::class.java) { login.reader("s", 3) { true } }
         login.close()
         login.close()
@@ -94,6 +101,7 @@ class ChatConnectionTest {
                 closed++
             }, agents = { authority = it; agent })
         assertSame(login.carrier, authority)
+        assertNull(login.pluginWeb())
         assertSame(agent, login.agentCarrier)
         assertNotSame(agent, login.carrier)
         login.close()
@@ -107,6 +115,7 @@ class ChatConnectionTest {
         val login = ChatConnection.relay("device", carrier, lost, { true }) { closed++; carrier.close() }
         assertSame(carrier, login.carrier)
         assertEquals("relay", login.remote?.kind)
+        assertNull(login.pluginWeb())
         assertNull(login.run)
         val bindings = SessionBindings()
         assertEquals(login.binding(bindings), login.binding(bindings))

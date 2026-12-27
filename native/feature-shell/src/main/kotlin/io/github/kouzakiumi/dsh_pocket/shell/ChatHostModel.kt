@@ -95,6 +95,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
 
     private fun syncViewedNotificationTarget() {
         val target = selection?.let { ShellSessionTarget(it.hostKey, it.id) }
+            ?: host?.let { source -> source.home.visit?.session?.let { ShellSessionTarget(source.key, it) } }
         emitNotifications(notifications.onViewedSessionChanged(target))
     }
 
@@ -116,6 +117,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         val childDrafts = io.github.kouzakiumi.dsh_pocket.agent.ChildDrafts(
             read = { view.drafts.take(it)?.text }, write = { id, text -> view.drafts.save(id, text, null) })
         val drawer = ChatHomeShellState()
+        val home = WebHomeTransfer()
         var newChat by mutableStateOf(NewConversation(view.drafts.take(NEW_DRAFT)?.text.orEmpty()))
         var firstSend: Job? = null
         // Private to this login. Never serialize a member key as a route or an Intent.
@@ -397,13 +399,27 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         return true
     }
 
-    /**
-     * Updates the UI lifecycle. A connected native shell keeps its selected session subscribed
-     * while the activity is backgrounded so the foreground service can receive a completed turn
-     * or a host request. Directory and workspace feeds still stop when the UI is hidden.
-     */
-    fun foreground(started: Boolean, keepSession: Boolean = false) {
+    val webVisit get() = host?.home?.visit
+
+    fun webSession(source: DshCarrier, page: WebVisit, id: String?) {
+        val owner = directoryHost ?: return
+        if (owner.carrier !== source || safeMode || owner.connection.pluginWeb() == null) return
+        val ready = workspaceActions != null && status == ChatHomeStatus.Ready
+        if (owner.home.report(page, id, owner.view.state, sessions, workspace.takeIf { ready }) && ready) refresh()
+        syncViewedNotificationTarget()
+    }
+
+    /** Keep a selected native session subscribed while its Activity is backgrounded. Web mode
+     * owns its own main session, sharing only the host directory and workspace feeds. */
+    fun foreground(started: Boolean, keepSession: Boolean = false, web: Boolean = false) {
         if (started) schedules(false)
+        host?.let { source ->
+            if (!started) source.home.pause()
+            else source.home.start(web, selection?.id, retireNative = {
+                selection?.close()
+                selection = null
+            }, resumeNative = source.view.state::resumeFromWeb)
+        }
         if (visible == started) return
         visible = started
         watchExecHosts(host)
@@ -526,7 +542,10 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         if (source !== directoryHost || selection != null || requestedSession != null || inbox?.awaitingSelection == true ||
             status != ChatHomeStatus.Ready || workspaceActions == null
         ) return
-        source.view.state.takeRestore(sessions, workspace)?.let { select(it, restoring = true) }
+        if (source.home.web) {
+            source.home.resolve(source.view.state, sessions, workspace ?: return)
+            syncViewedNotificationTarget()
+        } else source.view.state.takeRestore(sessions, workspace)?.let { select(it, restoring = true) }
     }
 
     fun filterWorkspace(actions: WorkspaceActions, id: String?) {
@@ -930,6 +949,15 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     private fun select(id: String, draft: String? = null, restoring: Boolean = false) {
         val source = host ?: return
         if (!visible || id.isBlank() || !source.current()) return
+        if (source.home.web) {
+            val registry = workspace ?: return
+            if (draft == null && workspaceActions != null && canOpenSavedChat(id, sessions, registry)) {
+                source.home.navigate(id)
+                source.view.state.select(id)
+                syncViewedNotificationTarget()
+            }
+            return
+        }
         source.view.pendingFolder = null
         selection?.close()
         selection = null

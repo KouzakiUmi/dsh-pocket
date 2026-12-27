@@ -265,6 +265,11 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
             }
         }
         val managed = standalone && engine is ManagedEngineHost
+        var lastWeb by rememberSaveable { mutableStateOf(options.webHome) }
+        LaunchedEffect(options.webHome) {
+            if (managed && lastWeb != options.webHome) showChat()
+            lastWeb = options.webHome
+        }
         var editor by rememberSaveable { mutableStateOf<ShellPage?>(null) }
         fun openPage(page: ShellPage) {
             when {

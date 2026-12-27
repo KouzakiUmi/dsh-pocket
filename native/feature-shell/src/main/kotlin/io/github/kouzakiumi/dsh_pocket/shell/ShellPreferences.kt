@@ -58,6 +58,8 @@ internal data class ShellOptions(
     val simple: Boolean,
     val recentSearches: List<String>,
     val overrides: Set<SwitchKey>,
+    val webHome: Boolean = false,
+    val webPhoneLayout: Boolean = true,
 )
 
 internal data class ShellConfiguration(
@@ -99,6 +101,8 @@ internal class ShellPreferences(private val store: PrefsStore, private val devic
             simple = optional { "community" in store.stringList(SIMPLE).orEmpty() } == true,
             recentSearches = optional { searches() }.orEmpty(),
             overrides = overrides,
+            webHome = optional { store.string(INTERFACE) } == "web",
+            webPhoneLayout = optional { store.boolean(WEB_PHONE) } ?: true,
         )
     }
 
@@ -133,6 +137,11 @@ internal class ShellPreferences(private val store: PrefsStore, private val devic
     }
 
     fun performance(mode: PerformanceMode) = store.putString(MODE, mode.pref) && store.string(MODE) == mode.pref
+    fun interfaceMode(web: Boolean): Boolean {
+        val mode = if (web) "web" else "native"
+        return store.putString(INTERFACE, mode) && store.string(INTERFACE) == mode
+    }
+    fun phoneLayout(value: Boolean) = store.putBoolean(WEB_PHONE, value) && store.boolean(WEB_PHONE) == value
     fun refresh(mode: RefreshMode) = store.putString(REFRESH, mode.pref) && store.string(REFRESH) == mode.pref
 
     private inline fun <T> optional(block: () -> T?): T? = try { block() } catch (_: Exception) { null }
@@ -140,6 +149,8 @@ internal class ShellPreferences(private val store: PrefsStore, private val devic
     private companion object {
         const val SCALE = "chat_text_scale"
         const val MODE = "performance.mode"
+        const val INTERFACE = "ui.mode"
+        const val WEB_PHONE = "web_phone_layout"
         const val REFRESH = "performance.refresh_rate"
         const val SIMPLE = "slim_mode.hidden"
         const val RECENT = "settings_search.recent"

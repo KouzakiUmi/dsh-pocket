@@ -99,7 +99,9 @@ internal fun SettingsHome(
         ShellPage.Appearance -> listOfNotNull(config.pack?.displayName(strings.locale.tag), mode).joinToString(" · ")
         ShellPage.ChatTextSize -> chatSizeLabel(options.chat.textScale)
         ShellPage.Language -> config.appearance.language.displayName(strings)
-        ShellPage.Interface -> if (options.simple) strings.slimInterfaceValue(strings.stateUiNative) else strings.stateUiNative
+        ShellPage.Interface -> (if (options.webHome) strings.stateUiWeb else strings.stateUiNative).let {
+            if (options.simple) strings.slimInterfaceValue(it) else it
+        }
         ShellPage.Notifications -> when {
             !options.alerts.enabled -> strings.pluginsTurnedOff
             notifications == false -> strings.pluginsNotificationsBlocked
