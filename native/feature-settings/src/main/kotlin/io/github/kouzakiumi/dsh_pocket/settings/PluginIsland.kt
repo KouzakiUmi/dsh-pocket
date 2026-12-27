@@ -9,8 +9,7 @@ import java.net.URLEncoder
 import kotlinx.serialization.json.*
 
 private const val RIGHT_TAB = "sidebar.right.pane.tab"
-private const val CORDIS = "tool.view.cordis"
-private const val VIEW = "conversation.view"
+internal const val CORDIS = "tool.view.cordis"
 private const val MAIN_PANEL = "main"
 private const val CHAT = "dsh-go.chat"
 
@@ -24,11 +23,11 @@ internal fun CordisPlugin.matchesIsland(pkg: String, cell: String): Boolean =
     id.plugin == cell || id.plugin == pkg || packages.any { it.id == cell || it.id == pkg } ||
         pkg == "dyn/" + id.plugin && packages.any { cell == id.plugin + "." + it.id }
 
-internal fun CordisPlugin.island(inventory: JsonObject): PluginIsland? {
+internal fun CordisPlugin.island(inventory: JsonObject, seats: PluginSeats = PluginSeats()): PluginIsland? {
     val occupant = inventory.activePluginSlots()?.rows(CORDIS)?.firstOrNull {
         val owner = it.field("package") ?: return@firstOrNull false
         val cell = it.field("cell") ?: return@firstOrNull false
-        !it.flag("official") && !it.flag("masked") && matchesIsland(owner, cell)
+        !it.flag("official") && !it.flag("masked") && seats.embed(CORDIS, owner) && matchesIsland(owner, cell)
     } ?: return null
     return PluginIsland(CORDIS, checkNotNull(occupant.field("package")), checkNotNull(occupant.field("cell")), id.session)
 }
@@ -36,6 +35,7 @@ internal fun CordisPlugin.island(inventory: JsonObject): PluginIsland? {
 /** Navigation recipes have fixed destinations. No URL, JS or file name is accepted from a plugin. */
 internal data class PluginIsland(
     val slot: String, val pkg: String, val cell: String, val session: String?, val labels: List<String> = emptyList(),
+    val seats: PluginSeats = PluginSeats(), val packages: Set<String> = setOf(pkg),
 ) {
     val chat get() = slot == CHAT
     val timeout get() = when (slot) { VIEW -> 12_000L; CHAT -> 8_000L; else -> 15_000L }
@@ -48,7 +48,8 @@ internal data class PluginIsland(
 
     fun valid(inventory: JsonObject): Boolean {
         val slots = inventory.activePluginSlots() ?: return false
-        if (chat) return chatSlots.any { key -> slots.rows(key).any { !it.flag("official") && it.field("package") == pkg } }
+        if (chat) return seats.wholeChat(slots, packages) &&
+            chatSlots.any { key -> slots.rows(key).any { !it.flag("official") && it.field("package") == pkg } }
         return slots.rows(slot).any { row ->
             !row.flag("official") && !row.flag("masked") && row.field("package") == pkg && row.field("cell").orEmpty() == cell
         }

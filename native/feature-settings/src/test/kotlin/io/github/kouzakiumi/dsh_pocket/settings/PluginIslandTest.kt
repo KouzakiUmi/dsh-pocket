@@ -42,5 +42,9 @@ class PluginIslandTest {
         assertNull(plugin.island(json(inventory.replace("todo.version", "todo.outdated"))))
         val spec = checkNotNull(plugin.island(json(inventory)))
         assertEquals(json("""{"session":"mine"}"""), spec.target())
+        val regular = json(inventory.replace("dyn/todo", "todo"))
+        fun seat(mode: String) = PluginSeats(mapOf(CORDIS to mapOf("todo" to mode)))
+        assertEquals("todo", plugin.island(regular, seat("island"))?.pkg)
+        for (mode in listOf("hidden", "web", "native")) assertNull(plugin.island(regular, seat(mode)))
     }
 }

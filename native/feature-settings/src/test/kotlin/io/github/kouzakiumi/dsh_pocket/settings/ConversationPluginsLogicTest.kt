@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
+import io.github.kouzakiumi.dsh_pocket.chat.parseHostUiConfig
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -66,6 +67,55 @@ class ConversationPluginsLogicTest {
         assertEquals(0, conversationPluginsFrom(bundles, json(inventory.replace("\"currentRev\":\"a\"", "\"currentRev\":\"b\"")), null, "en").choices)
         assertEquals(setOf("tools"), hiddenConversationPanels("""{"ssh:1|tools":["panels"],"ssh:2|other":["panels"],
             "ssh:1|else":["composer.actions"]}""", "ssh:1"))
+    }
+
+    @Test fun appliesOnlyTheCurrentHostsSeatsAfterDeviceSwitchesAndBeforeChoosingGlobalFallback() {
+        val raw = conversationPluginsFrom(bundles, json(inventory), json(contributions), "zh")
+        val config = parseHostUiConfig("""{"version":1,"plugins":{"seats":{
+            "sidebar.right.pane.tab":{"tools":"hidden"},
+            "conversation.view":{"@acme/meter":"hidden"},
+            "main":{"tools":"web","disabled":"island","builtin":"island"}
+        }}}""", "ssh:one")
+        val other = raw.arrangeSeats(config.pluginSeats("ssh:two"), true).detail()
+        assertEquals(listOf("tab"), other.panels.map { it.id })
+        assertEquals(listOf("stats"), other.pages.map { it.cell })
+        val scope = config.pluginSeats("ssh:one")
+        val active = raw.arrangeSeats(scope, true)
+        assertEquals(raw.panels.map { it.id }, active.panels.map { it.id })
+        assertTrue(active.detail().panels.isEmpty())
+        val only = active.detail().pages.single()
+        assertEquals("all", only.cell)
+        assertTrue(only.global && only.webOnly)
+        assertEquals(0, raw.arrangeSeats(scope, false).detail().choices)
+        // With the native surface explicitly switched off, an eligible reported tab remains.
+        val off = raw.copy(panels = emptyList()).arrangeSeats(PluginSeats(), true)
+        assertEquals(listOf("run", "stats"), off.detail().pages.map { it.cell })
+        val island = raw.arrangeSeats(PluginSeats(mapOf(TAB to mapOf("tools" to "island"))), true)
+        assertTrue(island.detail().panels.isEmpty())
+        assertFalse(island.detail().pages.first().webOnly)
+    }
+
+    @Test fun combinedChatIslandCannotResurfaceOneHiddenOrWebOnlyPartOfTheSamePackage() {
+        val slots = """{"v":1,"slots":{
+            "conversation.input.dock":[{"package":"tools","order":5},{"package":"@acme/meter","order":1}],
+            "conversation.input.right":[{"package":"tools"}]
+        }}"""
+        val all = conversationPluginsFrom(bundles, json(slots), null, "en")
+        assertTrue(all.arrangeSeats(PluginSeats(), true).embedChat)
+        assertEquals(listOf("@acme/meter", "tools"), all.sources.map { it.name })
+        for (mode in listOf("hidden", "web")) {
+            val seats = PluginSeats(mapOf("conversation.input.right" to mapOf("tools" to mode)))
+            val panes = all.arrangeSeats(seats, true)
+            assertFalse(panes.embedChat)
+            assertEquals(all.sources, panes.sources)
+            val spec = PluginIsland("dsh-go.chat", "tools", "", "session", seats = seats,
+                packages = all.sources.map { it.name }.toSet())
+            assertFalse(spec.valid(json(slots)))
+            assertTrue(spec.valid(json(slots.replace("input.right", "input.left"))))
+            assertFalse(spec.valid(json(slots.replace("input.right", "input.left").replace("@acme/meter", "disabled"))))
+        }
+        val hidden = PluginSeats(mapOf("conversation.input.dock" to mapOf("@acme/meter" to "hidden")))
+        assertEquals("tools", all.arrangeSeats(hidden, true).sources.single().name)
     }
 
     @Test fun readsBoundDisplayValuesWithoutRunningEffectsOrLeakingOtherData() {

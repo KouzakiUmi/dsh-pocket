@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
+import io.github.kouzakiumi.dsh_pocket.chat.LocalHostUiConfig
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
@@ -223,11 +224,12 @@ private fun CordisIslandSeat(
 ) {
     val views = PluginWebHost.views ?: return
     val owner by rememberUpdatedState(current)
-    var seat by remember(host, plugin) { mutableStateOf<PluginIsland?>(null) }
-    LaunchedEffect(host, plugin) {
+    val seats = PluginSeats(LocalHostUiConfig.current.seats)
+    var seat by remember(host, plugin, seats) { mutableStateOf<PluginIsland?>(null) }
+    LaunchedEffect(host, plugin, seats) {
         try {
             val inventory = host.pluginInventory(local) { owner() }
-            if (inventory != null && owner()) seat = plugin.island(inventory)
+            if (inventory != null && owner()) seat = plugin.island(inventory, seats)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
