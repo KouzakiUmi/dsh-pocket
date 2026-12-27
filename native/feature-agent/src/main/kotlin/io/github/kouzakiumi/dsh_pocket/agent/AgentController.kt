@@ -93,6 +93,8 @@ data class AgentChat(
     val cwd: String = "",
     val channelName: String? = null,
     val initialDraft: String = "",
+    /** Captured before create/resume resolves, even when the reply beats the first composition. */
+    val draftOrigin: String = agentDraftKey(backendId, key, sessionId),
 ) {
     /** Claude and Codex can be told something mid-turn; an ACP agent runs one prompt at a time. */
     internal val steers: Boolean get() = !backendId.startsWith("acp:")

@@ -20,7 +20,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.input.clearText
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -41,7 +40,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -135,7 +136,10 @@ object AgentTags {
 
 /** The stateless pages of [AgentRoute]. */
 @Composable
-fun AgentScreen(state: AgentUiState, strings: L10n, actions: AgentScreenActions, modifier: Modifier = Modifier) {
+fun AgentScreen(
+    state: AgentUiState, strings: L10n, actions: AgentScreenActions, modifier: Modifier = Modifier,
+    drafts: AgentDrafts? = null,
+) {
     Column(
         modifier
             .fillMaxSize()
@@ -146,7 +150,9 @@ fun AgentScreen(state: AgentUiState, strings: L10n, actions: AgentScreenActions,
         val history = state.history
         val backendName: (String) -> String = { id -> state.backends.firstOrNull { it.id == id }?.label ?: id }
         if (chat != null) {
-            key(chat.draftKey) { ChatPage(chat, backendName(chat.backendId), state, strings, actions) }
+            key(drafts, chat.draftKey) {
+                ChatPage(chat, backendName(chat.backendId), state, strings, actions, drafts ?: remember { AgentDrafts() })
+            }
             return@Column
         }
         when {
@@ -353,18 +359,27 @@ private fun HistoryPage(history: AgentHistory, strings: L10n, actions: AgentScre
 private class AgentSendMenu(val turn: AgentWorkId, val text: String, val images: List<String>, val quote: String?)
 
 @Composable
-private fun ChatPage(chat: AgentChat, backend: String, page: AgentUiState, strings: L10n, actions: AgentScreenActions) {
+private fun ChatPage(
+    chat: AgentChat, backend: String, page: AgentUiState, strings: L10n, actions: AgentScreenActions, drafts: AgentDrafts,
+) {
     val notice = page.notice
-    val draft = rememberTextFieldState(initialText = chat.initialDraft)
+    val destination = chat.storageKey
+    val editor = remember(drafts, chat.draftKey, destination) {
+        drafts.editor(chat).also { drafts.move(it, destination) }
+    }
+    val draft = editor.field
+    var quote by editor.quote
+    DisposableEffect(editor) { onDispose { drafts.save(editor) } }
+    LaunchedEffect(editor) {
+        snapshotFlow { draft.text.toString() to quote }.collectLatest {
+            delay(350)
+            drafts.save(editor)
+        }
+    }
     val focus = remember { FocusRequester() }
     val timeline = rememberChatTimelineState()
-    var quote by remember { mutableStateOf<String?>(null) }
-    var submittedQuote by remember { mutableStateOf<String?>(null) }
     var attachFailed by remember { mutableStateOf(false) }
-    val images = rememberChatImageInput("agent:${chat.draftKey}") { attachFailed = true }
-    var submitted by remember { mutableStateOf<String?>(null) }
-    var submittedImages by remember { mutableStateOf(emptyList<String>()) }
-    var accepted by remember { mutableIntStateOf(chat.acceptedCount) }
+    val images = rememberChatImageInput("agent:${chat.draftKey}", drafts.media, destination) { attachFailed = true }
 
     var menu by remember { mutableStateOf<AgentSendMenu?>(null) }
     val turn = chat.sendModeOwner
@@ -381,9 +396,9 @@ private fun ChatPage(chat: AgentChat, backend: String, page: AgentUiState, strin
             }
             return
         }
-        submitted = text
-        submittedQuote = quote
-        submittedImages = images.attachments.map { it.id }
+        editor.submitted = text
+        editor.submittedQuote = quote
+        editor.submittedImages = images.attachments.map { it.id }
         val message = withChatQuote(quote, text)
         if (choice == null) actions.onSend(message, images.images)
         else actions.onSendMode?.invoke(choice.turn, steer, message, images.images)
@@ -412,17 +427,18 @@ private fun ChatPage(chat: AgentChat, backend: String, page: AgentUiState, strin
 
     // Only what the Host accepted leaves the editor; edits made meanwhile stay.
     LaunchedEffect(chat.acceptedCount) {
-        val previous = accepted
-        accepted = chat.acceptedCount
+        val previous = editor.accepted
+        editor.accepted = chat.acceptedCount
         if (previous == chat.acceptedCount) return@LaunchedEffect
-        if (shouldClearDraftAfterAccept(previous, chat.acceptedCount, draft.text.toString(), submitted)) {
+        if (shouldClearDraftAfterAccept(previous, chat.acceptedCount, draft.text.toString(), editor.submitted)) {
             draft.clearText()
         }
-        if (shouldClearQuoteAfterAccept(previous, chat.acceptedCount, quote, submittedQuote)) quote = null
-        submittedImages.forEach(images::remove)
-        submitted = null
-        submittedQuote = null
-        submittedImages = emptyList()
+        if (shouldClearQuoteAfterAccept(previous, chat.acceptedCount, quote, editor.submittedQuote)) quote = null
+        editor.submittedImages.forEach(images::remove)
+        editor.submitted = null
+        editor.submittedQuote = null
+        editor.submittedImages = emptyList()
+        drafts.save(editor)
         timeline.scrollToBottom()
     }
 

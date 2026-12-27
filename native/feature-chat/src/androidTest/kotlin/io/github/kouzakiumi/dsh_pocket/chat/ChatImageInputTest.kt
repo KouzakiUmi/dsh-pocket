@@ -222,6 +222,25 @@ class ChatImageInputTest {
         assertTrue(names(open("third", "session/three", ChatDraftMedia())).isEmpty())
     }
 
+    @Test fun savedAgentImagesMoveOnceAndAClosedLoginRejectsLateDraftSaves() {
+        val holder = ChatImageHolder()
+        val media = ChatDraftMedia()
+        fun open(input: String, id: String) = compose.runOnUiThread {
+            holder.forSession(input, media, id) { ChatImageInput(input, ChatImageLoader { loaded("attached") }) }
+        }
+        val initial = open("one", "agent/new")
+        ui { initial.receive(listOf(uri("attached"))) }
+        settle(initial)
+        open("two", "agent/other")
+        ui { media.move("agent/new", "agent/assigned") }
+        assertTrue(names(open("three", "agent/new")).isEmpty())
+        val restored = open("four", "agent/assigned")
+        assertEquals(listOf("attached"), names(restored))
+        ui { media.close() }
+        open("five", "agent/other")
+        assertTrue(names(open("six", "agent/assigned")).isEmpty())
+    }
+
     @Test fun anotherSessionNeverReceivesTheOldRead() {
         val started = CountDownLatch(1)
         val release = CountDownLatch(1)

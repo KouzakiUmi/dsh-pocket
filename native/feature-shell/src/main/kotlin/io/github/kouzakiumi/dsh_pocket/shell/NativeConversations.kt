@@ -458,9 +458,10 @@ private fun HostDestinations(
             val hidden = disabled
             if (hidden == null) LinearProgressIndicator() else {
                 val member = model.memberChat(carrier)
-                AgentRoute(agentHost, strings, back, hidden, initialSessionKey = member, onInitialSessionHandled = {
-                    if (model.memberChat(carrier) == member) model.setMemberChat(carrier, null)
-                })
+                AgentRoute(agentHost, strings, back, hidden, initialSessionKey = member, drafts = model.agentDrafts,
+                    onInitialSessionHandled = {
+                        if (model.memberChat(carrier) == member) model.setMemberChat(carrier, null)
+                    })
             }
         }
         composable<PluginSettingsPage> { entry ->

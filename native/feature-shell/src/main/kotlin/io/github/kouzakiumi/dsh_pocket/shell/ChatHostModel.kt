@@ -116,6 +116,8 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         var commandList: Pair<String, List<ComposerCommand>>? = null
         val childDrafts = io.github.kouzakiumi.dsh_pocket.agent.ChildDrafts(
             read = { view.drafts.take(it)?.text }, write = { id, text -> view.drafts.save(id, text, null) })
+        val agentDrafts = io.github.kouzakiumi.dsh_pocket.agent.AgentDrafts(
+            read = { view.drafts.take(it)?.text }, write = { id, text -> view.drafts.save(id, text, null) })
         val drawer = ChatHomeShellState()
         val home = WebHomeTransfer()
         val gist = io.github.kouzakiumi.dsh_pocket.settings.share.GistSession()
@@ -216,6 +218,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     val chatDirectory get() = host?.takeIf { it.connection.hasDsh }?.directory
     val chatView get() = host?.view
     val childDrafts get() = host?.childDrafts
+    val agentDrafts get() = host?.agentDrafts
     fun lastCommands(strings: L10n) = host?.commandList?.takeIf { it.first == strings.locale.tag }?.second ?: appCommands(strings)
     fun cacheCommands(chat: Conversation, strings: L10n, rows: List<ComposerCommand>) {
         if (current(chat)) host?.commandList = strings.locale.tag to rows.filterNot { it.skill }
@@ -474,6 +477,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         }
         shortcutStrings = null
         host?.childDrafts?.close()
+        host?.agentDrafts?.close()
         host?.gist?.clear()
         if (signOut) host?.view?.state?.signOut()
         sessionAlerts?.stop()
