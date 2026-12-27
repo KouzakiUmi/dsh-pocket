@@ -1,10 +1,21 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -30,14 +41,6 @@ import kotlinx.coroutines.delay
 import java.text.DateFormat
 import java.util.Date
 
-private fun Modifier.hiveSlide(open: Boolean, onChange: () -> Unit): Modifier = pointerInput(open) {
-    var travel = 0f
-    detectHorizontalDragGestures(
-        onDragStart = { travel = 0f },
-        onDragEnd = { if ((if (open) travel else -travel) >= 54.dp.toPx()) onChange() },
-    ) { _, delta -> travel += delta }
-}
-
 @Composable
 internal fun HiveRoomFrame(
     state: HiveRoomScreenState, view: HiveRoomView?, strings: L10n, callbacks: HiveRoomCallbacks, modifier: Modifier,
@@ -45,65 +48,83 @@ internal fun HiveRoomFrame(
 ) {
     val id = state.selectedRoomId
     val focus = LocalFocusManager.current
-    var open by remember(id) { mutableStateOf(false) }
-    BoxWithConstraints(modifier.fillMaxSize()) {
-        val wide = maxWidth >= 960.dp && view != null
-        val show = if (view != null && !wide) ({ focus.clearFocus(); open = true }) else null
-        val stage = if (show != null) Modifier.hiveSlide(false, show) else Modifier
-        Row(Modifier.fillMaxSize()) {
-            Column(stage.weight(1f).fillMaxHeight()) { content(show) }
-            if (wide && id != null && view != null) {
-                HiveRoomSide(id, view, state, callbacks, strings, Modifier.width(360.dp), null)
+    val scope = rememberCoroutineScope()
+    val dial = rememberHiveDial(state, view, strings, callbacks)
+    CompositionLocalProvider(LocalHiveDial provides dial) {
+        BoxWithConstraints(modifier.fillMaxSize().onGloballyPositioned { dial.origin = it.positionInRoot() }) {
+            val wide = maxWidth >= 960.dp && view != null
+            val width = (maxWidth * .86f).coerceIn(280.dp, 380.dp).coerceAtMost(maxWidth)
+            val pixels = with(LocalDensity.current) { width.toPx().coerceAtLeast(1f) }
+            var shown by remember(id, wide, view != null) { mutableFloatStateOf(0f) }
+            var motion by remember(id, wide, view != null) { mutableStateOf<Job?>(null) }
+            fun settle(open: Boolean, velocity: Float = 0f) {
+                motion?.cancel()
+                if (open) focus.clearFocus()
+                motion = scope.launch {
+                    animate(shown, if (open) 1f else 0f, initialVelocity = velocity,
+                        animationSpec = if (velocity == 0f) tween(if (open) 320 else 220)
+                        else spring(dampingRatio = .82f, stiffness = 430f)) { value, _ ->
+                        shown = value.coerceIn(0f, 1f)
+                    }
+                }
             }
-        }
-        if (!wide && open && id != null && view != null) {
-            BackHandler { open = false }
-            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha = .35f))
-                .clickable { open = false })
-            HiveRoomSide(id, view, state, callbacks, strings,
-                Modifier.align(Alignment.CenterEnd).width(minOf(maxWidth * .9f, 390.dp))
-                    .hiveSlide(true) { open = false }) { open = false }
+            val show = if (view != null && !wide) ({ settle(true) }) else null
+            val slide = if (show == null || dial.open) Modifier else Modifier.pointerInput(id, pixels) {
+                val tracker = VelocityTracker()
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        motion?.cancel()
+                        tracker.resetTracking()
+                        focus.clearFocus()
+                    },
+                    onDragEnd = {
+                        val speed = -tracker.calculateVelocity().x
+                        if (kotlin.math.abs(speed) < 50.dp.toPx()) settle(shown >= .5f)
+                        else settle(speed > 0, speed / pixels)
+                    },
+                    onDragCancel = { settle(shown >= .5f) },
+                ) { change, dx ->
+                    tracker.addPosition(change.uptimeMillis, change.position)
+                    shown = (shown - dx / pixels).coerceIn(0f, 1f)
+                }
+            }
+            Box(Modifier.fillMaxSize().then(slide)) {
+                Row(Modifier.fillMaxSize()) {
+                    Column(Modifier.weight(1f).fillMaxHeight()) { content(show) }
+                    if (wide && id != null && view != null) {
+                        Box(Modifier.width(360.dp).fillMaxHeight().systemBarsPadding()) {
+                            HiveTaskBoardContent(id, view, strings, callbacks.onAnswerTask, callbacks.onAssign,
+                                state.inactiveTasks, onAddTask = callbacks.onAddTask)
+                        }
+                    }
+                }
+                if (!wide && shown > 0f && id != null && view != null) {
+                    BackHandler { settle(false) }
+                    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha = .28f * shown))
+                        .clickable(interactionSource = null, indication = null) { settle(false) })
+                    HiveRoomSide(id, view, state, callbacks, strings,
+                        Modifier.align(Alignment.CenterEnd).width(width).offset { IntOffset((pixels * (1f - shown)).roundToInt(), 0) }
+                            .clip(RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp))) { settle(false) }
+                }
+            }
+            HiveDialLayer()
         }
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun HiveMembersKey(
     room: String, view: HiveRoomView, state: HiveRoomScreenState, s: L10n, callbacks: HiveRoomCallbacks,
 ) {
-    var menu by remember(room) { mutableStateOf(false) }
-    var recipient by remember(room) { mutableStateOf(false) }
-    val label = state.recipient?.let { view.seats[it]?.displayName } ?: s.hiveEverybody
-    Surface(shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        modifier = Modifier.testTag("hive-members-key")
-            .semantics { contentDescription = s.hiveRecipientKey(label) }
-            .combinedClickable(onClick = { menu = true },
-                onLongClick = if (callbacks.onSelectRecipient != null) ({ recipient = true }) else null)) {
-        Text(state.recipient?.let { "@$label" } ?: view.seats.size.toString(),
-            Modifier.widthIn(min = 40.dp, max = 88.dp).padding(horizontal = 13.dp, vertical = 10.dp),
-            maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
-    }
-    if (recipient || menu) {
-        fun close() { menu = false; recipient = false }
-        DshBottomSheet(onDismissRequest = ::close, title = if (recipient) s.hiveRecipientKey(label) else s.roomMembersTitle) {
+    val dial = LocalHiveDial.current
+    HiveRecipientKey(view, callbacks.onSelectRecipient != null, s)
+    if (dial.menu) {
+        fun close() { dial.menu = false }
+        DshBottomSheet(onDismissRequest = ::close, title = s.roomMembersTitle) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)
                 .testTag("hive-members-panel")) {
-                if (recipient) {
-                    TextButton({ callbacks.onClearRecipient?.invoke(room); close() },
-                        Modifier.fillMaxWidth().testTag("hive-to-all")) { Text(s.hiveEverybody) }
-                }
-                for (seat in view.seats.values) {
-                    if (recipient) {
-                        if (state.host.canAddress(seat, state.disabledLocally)) {
-                            TextButton({ callbacks.onSelectRecipient?.invoke(room, seat.id); close() },
-                                Modifier.fillMaxWidth().testTag("hive-to-" + seat.id)) { Text(seat.displayName) }
-                        }
-                    } else {
-                        HiveMemberRow(room, seat, view, state, callbacks, s, ::close)
-                    }
-                }
+                for (seat in view.seats.values) HiveMemberRow(room, seat, view, state, callbacks, s, ::close)
             }
         }
     }

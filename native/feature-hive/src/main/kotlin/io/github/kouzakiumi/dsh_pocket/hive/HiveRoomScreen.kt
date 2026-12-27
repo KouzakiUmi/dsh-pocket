@@ -29,7 +29,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
@@ -457,6 +459,14 @@ fun HiveRoomScreen(
                                 modifier = Modifier.testTag("hive-recipient-clear"),
                             ) { Text(strings.hiveRecipientKey(name) + " ×", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         }
+                        val draftFocus = remember { FocusRequester() }
+                        var priorRecipient by remember { mutableStateOf(state.recipient) }
+                        LaunchedEffect(state.recipient) {
+                            if (priorRecipient != state.recipient) {
+                                priorRecipient = state.recipient
+                                draftFocus.requestFocus()
+                            }
+                        }
                         OutlinedTextField(
                             value = state.messageDraft,
                             onValueChange = { text -> callbacks.onMessageDraftChange(effectiveRoomId, text) },
@@ -464,7 +474,7 @@ fun HiveRoomScreen(
                             placeholder = { Text(strings.hiveSayTo(state.recipient?.let {
                                 roomView?.seats?.get(it)?.displayName
                             } ?: strings.hiveEverybody), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            modifier = Modifier.fillMaxWidth().testTag(HiveRoomTags.ComposerInput),
+                            modifier = Modifier.fillMaxWidth().focusRequester(draftFocus).testTag(HiveRoomTags.ComposerInput),
                         )
                     }
                     Button(
@@ -551,7 +561,6 @@ private fun HiveRoomTopBar(
                 }
             }
 
-            members()
             if (home && onCreateRoom != null) {
                 IconButton(onClick = onCreateRoom, modifier = Modifier.testTag("hive-create-room")) {
                     Text("+", style = MaterialTheme.typography.headlineSmall,
@@ -585,6 +594,7 @@ private fun HiveRoomTopBar(
                     Text(text = strings.commonStop, color = colors.error)
                 }
             }
+            members()
         }
         HorizontalDivider(thickness = 1.dp, color = chrome.hairline)
     }

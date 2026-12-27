@@ -6,6 +6,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
@@ -62,6 +67,58 @@ class HiveRoomScreenTest {
             """.trimIndent(),
         ).jsonObject
         return HiveHostView.fromJson(here = here, rooms = mapOf("room-1" to log))
+    }
+
+    @Test
+    fun heldKeySlidesToMemberWithoutOpeningSideAndOutsideReleaseDoesNotRetarget() {
+        val picked = mutableListOf<String?>()
+        var state by mutableStateOf(HiveRoomScreenState(
+            host = buildHost(), selectedRoomId = "room-1", activeTab = HiveRoomTab.Timeline, showCanvas = false,
+        ))
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                HiveRoomScreen(state, en, HiveRoomCallbacks(
+                    onSelectRecipient = { _, id -> picked.add(id); state = state.copy(recipient = id) },
+                    onClearRecipient = { picked.add(null); state = state.copy(recipient = null) },
+                ))
+            }
+        }
+        val key = rule.onNodeWithTag("hive-members-key")
+        key.performTouchInput {
+            down(center)
+            advanceEventTime(250)
+            moveTo(center + Offset(0f, 78f * density))
+            up()
+        }
+        rule.onNodeWithTag("hive-side").assertDoesNotExist()
+        rule.onNodeWithTag("hive-dial").assertDoesNotExist()
+        rule.runOnIdle { assertEquals(listOf("s1"), picked) }
+        key.performTouchInput {
+            down(center)
+            advanceEventTime(250)
+            moveTo(center + Offset(-240f, 280f) * density)
+            up()
+        }
+        rule.onNodeWithTag("hive-side").assertDoesNotExist()
+        rule.onNodeWithTag("hive-dial").assertDoesNotExist()
+        rule.runOnIdle { assertEquals(listOf("s1"), picked) }
+        key.performTouchInput { longClick() }
+        rule.onNodeWithTag("hive-to-all").performClick()
+        rule.runOnIdle { assertEquals(listOf("s1", null), picked) }
+        rule.onNodeWithTag(HiveRoomTags.Timeline).performTouchInput { swipeLeft() }
+        rule.onNodeWithTag("hive-side").assertIsDisplayed().performTouchInput { swipeRight() }
+        rule.onNodeWithTag("hive-side").assertDoesNotExist()
+    }
+
+    @Test
+    fun dialOverflowKeepsSelectedMemberAndLeadsToFullRoster() {
+        val seats = (1..6).map { HiveRoomSeat("s" + it, "dsh", "host", "DSH", "Seat " + it) }
+        val choices = hiveDialChoices(seats, "s6", "All", "More")
+        assertEquals(listOf("All", "Seat 1", "Seat 2", "Seat 6", "More"), choices.map { it.label })
+        assertEquals(true, choices.last().more)
+        val ring = HiveDialRing(choices.size, 2f)
+        choices.indices.forEach { assertEquals(it, ring.hit(ring.offset(it))) }
+        assertEquals(null, ring.hit(Offset.Zero))
     }
 
     @Test
