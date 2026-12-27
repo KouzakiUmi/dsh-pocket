@@ -87,10 +87,10 @@ internal data class PictureCrop(val x: Float, val y: Float, val side: Float) {
 
     fun destination(width: Int, height: Int, size: Float, adaptive: Boolean): RectF {
         // An adaptive foreground extends a quarter of the visible crop beyond each edge (108 vs 72 dp).
-        val scale = size / (if (adaptive) 1.5f * side else side)
-        val left = size / 2f - x * scale
-        val top = size / 2f - y * scale
-        return RectF(left, top, left + width * scale, top + height * scale)
+        // Keep fractional pixel precision until the final canvas coordinates.
+        val scale = size.toDouble() / (if (adaptive) 1.5 * side else side.toDouble())
+        fun edge(relative: Float) = (size / 2.0 + relative * scale).toFloat()
+        return RectF(edge(-x), edge(-y), edge(width - x), edge(height - y))
     }
 
     fun draw(canvas: Canvas, picture: ShortcutPicture, size: Float, adaptive: Boolean) {
