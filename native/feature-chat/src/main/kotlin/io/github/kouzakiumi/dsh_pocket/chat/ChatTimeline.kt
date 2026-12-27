@@ -106,6 +106,7 @@ fun ChatTimeline(
     // Ignore changes to a streaming text chunk. Tool dispatch/results and durable turn
     // boundaries can change visibility even when the transcript keys stay the same.
     val tools = remember(items) { items.filterIsInstance<ToolChatItem>() }
+    val questions = remember(tools) { peerQuestions(tools) }
     val display = remember(source, tools, turns, layout?.running, layout?.foldCompletedTurns, expanded) {
         timelineRows(items, source, turns, layout?.running == true, layout?.foldCompletedTurns == true,
             expanded.toSet(), batch.value)
@@ -193,6 +194,7 @@ fun ChatTimeline(
                     }
                 } else ChatTimelineItem(
                     item = item,
+                    peerQuestions = questions,
                     itemKey = row.key,
                     hideReasoning = row.hideReasoning,
                     groupedEdit = row.groupedEdit,

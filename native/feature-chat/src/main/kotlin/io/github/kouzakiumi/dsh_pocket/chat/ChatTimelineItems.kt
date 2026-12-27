@@ -66,6 +66,7 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
 @Composable
 internal fun ChatTimelineItem(
     item: ChatItem,
+    peerQuestions: Map<String, String>,
     itemKey: String,
     timeline: ChatTimelineState,
     showActions: Boolean,
@@ -100,6 +101,9 @@ internal fun ChatTimelineItem(
         when (item) {
             is UserChatItem -> UserMessage(
                 item = item,
+                peerQuestions = peerQuestions,
+                onLink = onLink,
+                onImage = onImage,
                 timeline = timeline,
                 itemKey = itemKey,
                 labels = labels,
@@ -157,6 +161,9 @@ internal fun ChatTimelineItem(
 @Composable
 private fun UserMessage(
     item: UserChatItem,
+    peerQuestions: Map<String, String>,
+    onLink: (String) -> Unit,
+    onImage: (String) -> Unit,
     timeline: ChatTimelineState,
     itemKey: String,
     labels: ChatTimelineLabels,
@@ -166,6 +173,21 @@ private fun UserMessage(
     onFileAttachment: ((FileAttachment) -> Unit)?,
     loadImage: (suspend (ImageAttachment) -> ByteArray)?,
 ) {
+    val delivery = remember(item) { parsePeerDelivery(item.requestId, item.text) }
+    if (delivery != null) {
+        val strings = labels.visualStrings ?: labels.markdown.strings ?: L10n.forTag("en")
+        PeerDeliveryCard(delivery, peerQuestions, labels, strings, onLink, onImage) {
+            if (item.images.isNotEmpty() || item.files.isNotEmpty()) {
+                Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ImageAttachments(item.images, labels, loadImage, onImageAttachment)
+                    item.files.forEach { file ->
+                        FileAttachmentTile(file, labels.file, onFileAttachment?.let { callback -> { callback(file) } })
+                    }
+                }
+            }
+        }
+        return
+    }
     val style = DshThemeTokens.style
     val visible = remember(item.text) { withoutAppNotes(item.text) }
     val generation = remember(visible) { GenerateHeader.parse(visible) }

@@ -30,27 +30,35 @@ private fun String.withoutAgentFiles(): String {
 /** The 2.3.25 reader's newest-first budgets. One projection per window, fed exclusively by the
  * owning timeline. Cache by object identity so a repeated protocol id cannot supply old text. */
 internal class ChatReaderProjection(private val strings: L10n, private val agent: Boolean) {
-    private data class Anchor(val seq: Int, val assistantId: String?)
+    private data class Anchor(val seq: Int, val assistantId: String?, val part: Int = 0)
+    private class Part(val mine: Boolean, val author: String, val text: String)
     private var anchors = emptyMap<Anchor, Int>()
     private var nextAnchor = 0
-    private var cache = IdentityHashMap<ChatItem, String>()
+    private var cache = IdentityHashMap<ChatItem, List<Part>>()
     private var previous = emptyList<NativeChatRow>()
     private val you = chatMaskedText(strings.hiveYou).readerPrefix(96)
     private val assistant = if (agent) chatMaskedText(strings.nativeReaderAgent).readerPrefix(96) else "DSH"
 
-    private fun clean(item: ChatItem, raw: String): String {
+    private fun clean(item: ChatItem, raw: String): List<Part> {
         val text = if (item is UserChatItem) {
-            // A peer envelope is not a user message. Never expose its metadata or hidden context.
-            if (item.sourceKind != "user" || item.requestId?.startsWith("peer-") == true) return ""
+            val delivery = parsePeerDelivery(item.requestId, raw)
+            if (delivery != null) return delivery.entries.mapNotNull { entry ->
+                // Search only visible speech. Room history, labels from old tasks and notices stay out.
+                if (entry.kind == PeerKind.Notice || entry.emptyReply || entry.text.isBlank()) return@mapNotNull null
+                val name = entry.label.ifBlank { peerIdentity(entry.address, "", null, strings).name }
+                Part(false, chatMaskedText(name).readerPrefix(96), chatMaskedText(withoutAppNotes(entry.text).trimEnd()))
+            }
+            if (item.sourceKind != "user" || item.requestId?.startsWith("peer-") == true) return emptyList()
             val shown = withoutAppNotes(if (agent) raw.withoutAgentFiles() else raw)
             GenerateHeader.parse(shown)?.second ?: shown
         } else chatReplyPlainText(withoutAppNotes(raw), strings)
         // Always mask the whole value before clipping. A cut can destroy a credential's signature.
-        return chatMaskedText(withoutAppNotes(text).trimEnd())
+        val mine = item is UserChatItem
+        return listOf(Part(mine, if (mine) you else assistant, chatMaskedText(withoutAppNotes(text).trimEnd())))
     }
 
     fun project(items: List<ChatItem>): ReaderWindow {
-        val next = IdentityHashMap<ChatItem, String>()
+        val next = IdentityHashMap<ChatItem, List<Part>>()
         val keyed = mutableMapOf<Anchor, Int>()
         val reusable = previous.mapNotNull { row -> row.anchorId?.let { it to row } }.toMap()
         val rows = ArrayList<NativeChatRow>()
@@ -78,23 +86,29 @@ internal class ChatReaderProjection(private val strings: L10n, private val agent
                 limited = true
                 break
             }
-            val text = cache[item] ?: clean(item, raw)
-            if (text.isBlank()) continue
-            val body = text.readerPrefix(minOf(remaining, 16_000))
-            remaining -= body.length
-            if (body.length < text.length) limited = true
-            val key = when (item) {
-                is UserChatItem -> Anchor(item.seq, null)
-                is AssistantChatItem -> if (!item.streaming) item.seq?.let { Anchor(it, item.id) } else null
-                else -> null
+            val parts = cache[item] ?: clean(item, raw)
+            for (index in parts.indices.reversed()) {
+                val part = parts[index]
+                if (part.text.isBlank()) continue
+                if (rows.size == 500 || remaining <= 1) {
+                    limited = true
+                    break
+                }
+                val body = part.text.readerPrefix(minOf(remaining, 16_000))
+                remaining -= body.length
+                if (body.length < part.text.length) limited = true
+                val key = when (item) {
+                    is UserChatItem -> Anchor(item.seq, null, index)
+                    is AssistantChatItem -> if (!item.streaming) item.seq?.let { Anchor(it, item.id) } else null
+                    else -> null
+                }
+                val id = if (key == null || key in keyed) null else {
+                    next[item] = parts
+                    (anchors[key] ?: ++nextAnchor).also { keyed[key] = it }
+                }
+                val row = NativeChatRow(part.mine, part.author, body, id)
+                rows += id?.let { reusable[it] }?.takeIf { it == row } ?: row
             }
-            val id = if (key == null || key in keyed) null else {
-                next[item] = text
-                (anchors[key] ?: ++nextAnchor).also { keyed[key] = it }
-            }
-            val mine = item is UserChatItem
-            val row = NativeChatRow(mine, if (mine) you else assistant, body, id)
-            rows += id?.let { reusable[it] }?.takeIf { it == row } ?: row
         }
         rows.reverse()
         cache = next

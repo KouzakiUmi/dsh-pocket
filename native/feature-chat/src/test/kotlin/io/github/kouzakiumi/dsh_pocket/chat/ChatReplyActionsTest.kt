@@ -9,6 +9,15 @@ class ChatReplyActionsTest {
     private val reply = AssistantChatItem("a2", "answer", "", seq = 2)
     private val aside = AssistantChatItem("s3", "aside", "", seq = 3, screenLine = true)
 
+    @Test fun peerMessagesAreNeverReplayedAsHumanPrompts() {
+        val end = NoticeChatItem(4, "error", "raw", LlmFailure("raw", "TRANSPORT"))
+        for (id in listOf("peer-7", "disk")) {
+            val peer = UserChatItem(1, 0, "codex/1 answered a1:\n\nDone", emptyList(), emptyList(), requestId = id)
+            assertNull(regenerableReply(listOf(peer, reply), setOf(2), false, false))
+            assertNull(recoverableTurn(listOf(peer, end), false, false, null, 0, false))
+        }
+    }
+
     @Test fun recoveryUsesOnlyTheLastFailureAndNeverReplaysWorkOrAttachments() {
         fun failure(code: String) = NoticeChatItem(4, "error", "raw", LlmFailure("raw", code))
         val end = failure("TRANSPORT")

@@ -20,6 +20,77 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatTimelineModelTest {
+    private val peerView = "room/r1 \"Review\", in /work/dsh.go. You are claude \"Tea\". " +
+        "Also here: codex-2 \"Lime\", the person. The names in quotes are what the person calls each of you.\n"
+
+    @Test fun peerQuestionsNeedTheHostTrailerAfterResumeAndNotesCannotStealAHumanPrompt() {
+        val ask = "a3 from Codex (codex/01a2), another agent working for the same person:\n\nCheck the lock"
+        val note = "A note from Codex (codex/1):\nUpdated"
+        assertNull(parsePeerDelivery("uuid", note))
+        assertNull(parsePeerDelivery(null, ask))
+        assertNull(parsePeerDelivery("u", "Alice answered a3:\n\nHello"))
+        assertEquals("Check the lock", parsePeerDelivery("peer-1", ask)!!.entries.single().text)
+        for (punctuation in listOf(".", ";")) {
+            val text = ask + "\n\nWhat you say last in this turn goes back as the answer" + punctuation +
+                " begin with one line.\n\nSaid in room/r1 since you last looked:\n" +
+                "- agy: Updated [all of it: read room/r1]"
+            val message = parsePeerDelivery("disk", text.replace("\n", "\r\n"))!!
+            assertEquals(PeerKind.Ask, message.entries.single().kind)
+            assertEquals("Check the lock", message.entries.single().text)
+            assertEquals("a3", message.entries.single().ask)
+            assertEquals("Updated", message.rooms.getValue("r1").news.single().body)
+            assertNull(parsePeerDelivery("disk", text.replace("codex/01a2", "unknown/test")))
+        }
+        val fallback = parsePeerDelivery("peer-3", "New protocol\n\nDetails")!!.entries.single()
+        assertEquals(PeerKind.Notice, fallback.kind)
+        assertEquals("New protocol\n\nDetails", fallback.text)
+    }
+
+    @Test fun multiplePeerAnswersPreserveOrderSilenceAndLengthWithoutWaitGlue() {
+        val delivery = parsePeerDelivery("peer-9", "A note from DSH (dsh/s1):\nthe API changed\n\n" +
+            "You can answer it now:\n\nClaude Agent (claude/9) answered a3:\n\nTwo problems.\n\n" +
+            "… (cut; read(from: \"a3\") gives all 18000 characters)\n\n" +
+            "Codex (codex/1) ended its turn without answering a4.\n\ncodex/2 could not answer a5: out of credit\n\n" +
+            "dsh@host answered a7:\n\n(it finished without saying anything)\n\n" +
+            "Still open: a6 (Codex (codex/3)).\n\nSaid in room/r1 since you last looked:\n- claude: Done")!!
+        assertEquals(listOf("the API changed", "Two problems.", "", "out of credit", ""), delivery.entries.map { it.text })
+        assertEquals(listOf("", "a3", "a4", "a5", "a7"), delivery.entries.map { it.ask })
+        assertTrue(delivery.entries.last().emptyReply)
+        assertEquals(18_000L, delivery.entries[1].fullLength)
+        val send = ToolChatItem("t", "peers_send", """{"message":"Which branch?"}""", ToolStatus.SUCCEEDED,
+            resultParts = listOf(TextPart("a3 is with Claude (claude/9).")))
+        assertEquals("Which branch?", peerQuestions(listOf(send))["a3"])
+    }
+
+    @Test fun restoredRoomsSeparateTheTaskListAndUnreadUpdatesFromTheDirectedMessage() {
+        val context = peerView + "Tasks:\n- t1 \"Fix\": yours, 1 of 2 steps\n  Review the lock\n" +
+            "- t2 \"Test\": done by codex-2: clean\nNew:\n- codex-2 to claude: done (with test.png: private)\n" +
+            "- (3 before these are not shown: read room/r1)"
+        val text = "A note from codex/1:\nUpdated\n\nThe person says to you in room/r1:\n\nLook here\n\n" +
+            "Files that came with it:\n- crash.png (image/png, 14 bytes): /private/hidden.png\n" +
+            "Pictures are also attached as images, if you can see them.\n\n" +
+            "What you say last goes back to the person.\n\n$context"
+        val parsed = parsePeerDelivery("disk", text)!!
+        assertEquals(listOf("Updated", "Look here"), parsed.entries.map { it.text })
+        assertEquals("crash.png", parsed.entries.last().files.single().name)
+        val room = parsed.rooms.getValue("r1")
+        val s = L10n.forTag("en")
+        assertEquals("Lime", peerIdentity("room/r1/codex-2@pc", "", room, s).name)
+        assertEquals("Kiro CLI", peerIdentity("room/r1/kiro-2@pc", "", null, s).name)
+        assertEquals("Codex", peerIdentity("codex/session", "Codex Agent", null, s).name)
+        assertEquals("Antigravity", peerIdentity("agy", "", room, s).name)
+        assertEquals("Review the lock", room.tasks.first().detail)
+        assertEquals(listOf("test.png"), room.news.first().files)
+        assertEquals(3L, room.news.last().omitted)
+        fun wake(start: String) = parsePeerDelivery(null, "$start\n\n$context")!!.entries.single()
+        assertEquals("Review the lock", wake("The person asks everybody in room/r1 the same, each on their own.").text)
+        val reminder = wake("The person did not allow what you wanted to do. You still have t1 \"Fix\" in room/r1.")
+        assertTrue(reminder.refused)
+        assertEquals("Review the lock", reminder.text)
+        assertEquals("Why?", wake("You asked the person about t1 \"Fix\": Why?\nThe answer: Yes\n\nGo on with it.").quote)
+        assertEquals(PeerKind.Review, wake("Every task in room/r1 is done. Review it.").kind)
+    }
+
     @Test fun durableQuestionReceiptsRejectUnknownDuplicateOrIncompleteAnswers() {
         val arguments = """{"questions":[{"id":"a","question":"Which?","header":"Pick"},{"id":"b","question":"Why?"}]}"""
         fun receipt(json: String, status: ToolStatus = ToolStatus.SUCCEEDED) = questionReplies(

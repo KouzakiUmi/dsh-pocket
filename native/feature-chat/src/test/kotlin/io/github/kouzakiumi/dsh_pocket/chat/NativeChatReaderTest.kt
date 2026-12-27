@@ -12,6 +12,19 @@ import org.junit.Test
 class NativeChatReaderTest {
     private val strings = L10n.forTag("en")
 
+    @Test fun peerPartsGetSeparateAnchorsButRoomNewsAndTransportMetadataStayOutOfSearch() {
+        val projection = ChatReaderProjection(strings, true)
+        val input = UserChatItem(1, 1, "A note from Codex (codex/1):\nLook here\n\n" +
+            "dsh/2 answered a3:\n\nOK\n\nclaude/9 answered a4:\n\n(it finished without saying anything)\n\n" +
+            "Said in room/r1 since you last looked:\n- claude: private", emptyList(), emptyList(), requestId = "peer-9")
+        val rows = projection.project(listOf(input)).rows
+        assertEquals(listOf("Look here", "OK"), rows.map { it.text })
+        assertEquals(listOf("Codex", "DSH"), rows.map { it.author })
+        assertTrue(rows.none { it.mine })
+        assertEquals(2, rows.mapNotNull { it.anchorId }.distinct().size)
+        assertSame(rows, projection.project(listOf(input)).rows)
+    }
+
     @Test fun projectionKeepsOnlyDisplayedTextAndMasksBeforeClipping() {
         val secret = "sk-" + "1357924680".repeat(4)
         val rows = listOf(
