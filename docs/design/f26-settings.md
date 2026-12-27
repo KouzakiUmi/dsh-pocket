@@ -11,7 +11,7 @@
 | 外观与主题 | `ui/settings/appearance/appearance_page.dart`、`hue_slider.dart`、`state/appearance_state.dart` | 修复主题包生效时无法切普通配色。恢复六枚色板、色相条、六个建议色、系统取色及关闭后返回上次预设。复用 OKLCH 与原有偏好，保留已选旧系统壁纸色的用户。搜索可定位到颜色、字体和功能图标 | `AppearanceSettingsTest` 覆盖切出主题包、建议色、拖动、开关及重进。拖动时本地预览，松开后写盘。主题工作室所有编辑、导入导出和真实桌面图标未逐个实测 |
 | 壁纸与启动画面 | `ui/settings/appearance/wallpaper_section.dart`、`launch_screen_section.dart` | 已有选择、暂存、预览、取景、视频播放及启动音，`WallpaperBackdrop` 监听存储变化。修复保存完成的换图提示和启动媒体大小 | `WallpaperMediaTest` 增补大小格式。当前按独立页面显式保存，原版部分开关直接保存。动态壁纸遮罩与原版运动时只改文字颜色有差异，待对齐。未做真实媒体导入 |
 | 界面与性能 | `ui/settings/native_interface_page.dart` | 未查 | 待核对条件与保存效果 |
-| 语音 | `ui/settings/` 语音偏好 | 未查 | 待对照语音模型及系统能力 |
+| 语音输入与朗读 | `ui/settings/voice_settings_page.dart`、`ui/speech/speech_voice_settings_page.dart`、`speech/speech_voice.dart` | 已有自动、DeepSeek、系统、引擎、云端输入和通话选项。修复「预设」「自定义」只能显示未配置。MiMo、OpenAI、硅基流动、百炼用原有请求格式，支持按服务保存声音、风格及自定义 GET/POST、请求头、JSON 音频字段。试听、消息朗读及通话输出走相同服务和原有传输确认 | `feature-settings` 的 `VoiceSettingsTest` 与 `VoiceSpeechEditorTest` 使用固定离线样例，未联网、未使用真实语音。旧预设需确认保存，无法验证旧自定义头的所属端点时需重填。仅允许 HTTPS 或明确的本机服务，音频地址限同源及百炼对象存储。未接样本克隆，未验证真实厂商声音、模版兼容和设备播放 |
 | 隐私与诊断 | `ui/settings/native_privacy_page.dart`、`native_diagnostics_page.dart` | 未查 | 待对照本机条件、授权、记录和故障提示 |
 | 模型服务 | `ui/providers/native_providers_page.dart`、`native_provider_detail_page.dart` | 已有 `ProviderController` 增、改、测试、发现模型、删和重读。修复本机 DeepSeek 行只让填 Key 无法去账号页，保留单独 Key 操作和新聊天直达。远端目录只按模型列表展示 DeepSeek 状态，不带入手机登录。补空模型/拒绝配置提示，写后刷新本机目录 | `ProviderSettingsTest` 新增模拟主机切换、账号入口与放弃 Key，不接触真实凭据。已有增、删、确认、发现、默认模型等回归待 CI。远程目录为空、离线进入和订阅撤销细节需继续复核 |
 

@@ -77,6 +77,9 @@ fun VoiceSettings(
     var revision by remember { mutableIntStateOf(0) }
     var busy by remember { mutableStateOf(false) }
     var cloudEditor by remember(host, reading, visible) { mutableStateOf(false) }
+    var speechEditor by remember(host, reading, visible) { mutableStateOf<String?>(null) }
+    var preset by remember { mutableStateOf(SpeechPreset.mimo) }
+    var previewed by remember(host, reading, visible, revision) { mutableStateOf(false) }
     var catalog by remember(host) { mutableStateOf<VoiceCatalog?>(null) }
     var request by remember(host, visible) { mutableStateOf<VoiceProvider?>(null) }
     val player = rememberVoiceSession(strings, prefs, localCarrier, remoteCarrier, account, current, onDraft = {}, onError = { error = it })
@@ -106,6 +109,8 @@ fun VoiceSettings(
             mode = voiceSelection.resolve(saved.first, remoteCarrier)
             source = voiceSource(saved.second)
             deepVoice = deepSeekVoice(saved.second)
+            val selected = record(saved.second)["preset"]?.jsonPrimitive?.content
+            preset = SpeechPreset.entries.firstOrNull { it.name == selected } ?: SpeechPreset.mimo
             choices = saved.third
         } catch (cancel: CancellationException) {
             throw cancel
@@ -168,16 +173,30 @@ fun VoiceSettings(
             if (reading) {
                 item("source") {
                     DshSettingsSection(title = speechVoiceSource) {
-                        if (source == "preset" || source == "custom") DshSettingsRow(
-                            if (source == "preset") speechVoicePreset else speechVoiceCustom, subtitle = speechNotSetUp)
+                        VoiceChoice(speechVoiceDeepseek, speechVoiceDeepseekHint, source == "deepseek", enabled) {
+                            field(OUTPUT_KEY, "source", JsonPrimitive("deepseek"))
+                        }
                         VoiceChoice(speechVoiceSystem, speechVoiceSystemHint, source == "system", enabled) {
                             field(OUTPUT_KEY, "source", JsonPrimitive("system"))
                         }
+                        for ((id, title, detail) in listOf(
+                            Triple("preset", speechVoicePreset, speechVoicePresetHint),
+                            Triple("openai", speechVoiceOpenai, speechVoiceOpenaiHint),
+                            Triple("custom", speechVoiceCustom, speechVoiceCustomHint),
+                        )) {
+                            DshSettingsRow(title, Modifier.testTag("voice-source-$id"), subtitle = detail,
+                                trailing = { RadioButton(id == source, onClick = null, enabled = enabled) },
+                                enabled = enabled, onClick = {
+                                    player.stopReading()
+                                    if (id == "openai") cloudEditor = true else speechEditor = id
+                                })
+                        }
+                    }
+                    if (source == "system" || source == "deepseek") DshSettingsSection(
+                        title = speechVoiceVoice, footer = speechVoiceDeepseekFooter.takeIf { source == "deepseek" },
+                    ) {
                         if (source == "system") DshSettingsRow(speechVoiceVoice, subtitle = commonSettings,
                             onClick = { systemSettings(Intent("com.android.settings.TTS_SETTINGS")) })
-                        VoiceChoice(speechVoiceDeepseek, speechVoiceDeepseekFooter, source == "deepseek", enabled) {
-                            field(OUTPUT_KEY, "source", JsonPrimitive("deepseek"))
-                        }
                         if (source == "deepseek") {
                             VoiceChoice(speechVoiceStella, null, deepVoice == "stella", enabled) {
                                 field(OUTPUT_KEY, "deepseekVoice", JsonPrimitive("stella"))
@@ -186,22 +205,35 @@ fun VoiceSettings(
                                 field(OUTPUT_KEY, "deepseekVoice", JsonPrimitive("tide"))
                             }
                         }
-                        DshSettingsRow(speechVoiceOpenai, subtitle = speechVoicePrivacy,
-                            value = if (source == "openai") commonDefault else null, enabled = enabled,
-                            onClick = { player.stopReading(); cloudEditor = true })
+                    }
+                    DshSettingsSection(footer = speechVoicePrivacy.takeUnless { source == "system" }) {
                         DshSettingsRow(if (player.reading) speechReadAloudStop else speechVoicePreview,
-                            Modifier.testTag("voice-preview"), enabled = enabled && source in listOf("system", "openai", "deepseek"),
+                            Modifier.testTag("voice-preview"), enabled = enabled && source != null,
+                            subtitle = when {
+                                player.reading -> speechVoicePreviewing
+                                previewed -> speechVoicePreviewOk
+                                source == "preset" -> preset.label
+                                else -> null
+                            },
                             onClick = {
                                 error = null
-                                if (player.reading) player.stopReading() else player.read(speechVoiceHello)
+                                previewed = false
+                                if (player.reading) player.stopReading() else player.preview(speechVoiceHello) { previewed = true }
                             })
                     }
                 }
             } else {
                 item("reading") {
-                    DshSettingsSection(title = speechReadSection) {
+                    DshSettingsSection(title = speechReadSection, footer = speechReadFooter) {
                         DshSettingsRow(speechVoiceTitle, Modifier.testTag("voice-reading-link"),
-                            subtitle = if (source == "system") speechVoiceSystem else null, onClick = { reading = true })
+                            subtitle = when (source) {
+                                "system" -> speechVoiceSystem
+                                "deepseek" -> if (deepVoice == "stella") speechVoiceStellaShort else speechVoiceTideShort
+                                "preset" -> preset.label
+                                "custom" -> speechVoiceCustom
+                                "openai" -> speechVoiceOpenai
+                                else -> null
+                            }, onClick = { reading = true })
                     }
                 }
                 item("mode") {
@@ -231,7 +263,7 @@ fun VoiceSettings(
                                 }
                             }
                         }
-                        DshSettingsRow(voiceModeCloud, subtitle = voiceCloudFooter,
+                        DshSettingsRow(voiceModeCloud, subtitle = voiceModeCloudHint,
                             value = if (mode == "cloud") commonDefault else null, enabled = enabled,
                             onClick = { cloudEditor = true })
                         val allowed = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -310,6 +342,10 @@ fun VoiceSettings(
         }
         VoiceCallSettings(strings, player, choices, {}, inCall = false) { showBackdrop = false; revision++ }
     }
+    speechEditor?.let { id ->
+        VoiceSpeechEditor(strings, profiles.speech, preset.takeIf { id == "preset" }, current = { owns() && visible },
+            dismiss = { speechEditor = null }, saved = { speechEditor = null; revision++; error = null })
+    }
     if (cloudEditor) VoiceProfileDialog(strings, profiles, input = !reading, onClose = { cloudEditor = false }) { profile, key ->
         cloudEditor = false
         save {
@@ -374,9 +410,13 @@ private fun VoiceProfileDialog(
                         singleLine = true, isError = unsafe, label = { Text(speechVoiceBase) },
                         supportingText = { Text(if (unsafe) speechInsecure else if (input) voiceCloudBaseHelper else speechVoiceBaseHelper) })
                     OutlinedTextField(draft.model, { draft = draft.copy(model = it.take(256)) },
-                        singleLine = true, label = { Text(speechVoiceModel) })
+                        singleLine = true, label = { Text(speechVoiceModel) },
+                        supportingText = { if (input) Text(voiceCloudModelHelper) })
                     if (!input) OutlinedTextField(draft.voice, { draft = draft.copy(voice = it.take(256)) },
-                        singleLine = true, label = { Text(speechVoiceVoice) })
+                        singleLine = true, label = { Text(speechVoiceVoice) },
+                        supportingText = { Text(speechVoiceVoiceHelper) })
+                    if (!input) OutlinedTextField(draft.instructions, { draft = draft.copy(instructions = it.take(2048)) },
+                        label = { Text(speechVoiceStyle) }, supportingText = { Text(speechVoiceStyleHelper) })
                     OutlinedTextField(replacement, { replacement = it.take(4096) },
                         singleLine = true, enabled = !clear, label = { Text(mediaSettingsApiKey) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),

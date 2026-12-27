@@ -20,9 +20,11 @@ import okhttp3.RequestBody.Companion.toRequestBody
 
 internal data class VoiceProfile(
     val input: Boolean, val base: String, val model: String, val voice: String = "",
-    val legacyPreset: String? = null,
+    val legacyPreset: String? = null, val instructions: String = "", val route: VoiceSpeechRoute? = null,
 ) {
+    override fun toString() = "VoiceProfile(input=$input)"
     fun endpoint(): HttpUrl {
+        route?.let { check(!input); return it.destination() }
         val raw = base.trim().trimEnd('/')
         require(raw.length in 1..1024 && '\\' !in raw && '%' !in raw)
         val uri = URI(raw)
@@ -37,7 +39,8 @@ internal data class VoiceProfile(
 
     fun valid() = runCatching { endpoint() }.isSuccess &&
         model.isNotBlank() && model.length <= 256 && model.none { it.isISOControl() } &&
-        (input || voice.isNotBlank() && voice.length <= 256 && voice.none { it.isISOControl() })
+        (input || voice.isNotBlank() && voice.length <= 256 && voice.none { it.isISOControl() }) &&
+        instructions.length <= 2048
 
     fun sameService(other: VoiceProfile): Boolean = input == other.input &&
         runCatching { endpoint() == other.endpoint() }.getOrDefault(false)
@@ -48,6 +51,7 @@ private fun JsonObject.text(key: String) = (get(key) as? JsonPrimitive)?.content
 /** Keep the endpoint and its key in a single encrypted record, separate for input and output.
  * The legacy split records are only imported from the editor, never implicitly used for a request. */
 internal class VoiceProfiles(private val prefs: FlutterSharedPrefsStore, private val secrets: SecretStore) {
+    val speech = SpeechRoutes(prefs, secrets)
     constructor(context: Context) : this(FlutterSharedPrefsStore(context), FlutterSecureSecretStore(context))
 
     private fun id(input: Boolean) = if (input) "speech_android_asr_v1" else "speech_android_tts_v1"
@@ -57,7 +61,8 @@ internal class VoiceProfiles(private val prefs: FlutterSharedPrefsStore, private
 
     private fun saved(input: Boolean, raw: String?): VoiceProfile? {
         val json = raw?.let { Json.parseToJsonElement(it).jsonObject } ?: return null
-        return VoiceProfile(input, json.text("base"), json.text("model"), json.text("voice"))
+        return VoiceProfile(input, json.text("base"), json.text("model"), json.text("voice"),
+            instructions = json.text("instructions"))
     }
 
     suspend fun editor(input: Boolean): Pair<VoiceProfile, Boolean> = withContext(Dispatchers.IO) {
@@ -83,13 +88,14 @@ internal class VoiceProfiles(private val prefs: FlutterSharedPrefsStore, private
         }
         val profile = if (input) VoiceProfile(true, data.text("base"), data.text("model"))
         else VoiceProfile(false, data.text("openaiBase").ifBlank { "https://api.openai.com/v1" },
-            data.text("openaiModel").ifBlank { "gpt-4o-mini-tts" }, data.text("openaiVoice").ifBlank { "alloy" })
+            data.text("openaiModel").ifBlank { "gpt-4o-mini-tts" }, data.text("openaiVoice").ifBlank { "alloy" },
+            instructions = data.text("openaiInstructions"))
         val recorded = data.text(if (input) "base" else "openaiBase").isNotBlank()
         profile to (recorded && profile.valid() && secrets.contains(legacy(input)))
     }
 
     suspend fun save(profile: VoiceProfile, newKey: String?) {
-        require(profile.valid())
+        require(profile.route == null && profile.valid())
         val input = profile.input
         val key = if (newKey != null) newKey.trim() else {
             val (before, hasKey) = editor(input)
@@ -107,6 +113,7 @@ internal class VoiceProfiles(private val prefs: FlutterSharedPrefsStore, private
             put("base", profile.base.trim())
             put("model", profile.model.trim())
             put("voice", profile.voice.trim())
+            if (!input) put("instructions", profile.instructions.trim())
             put("key", key)
         }.toString())
     }
@@ -120,7 +127,15 @@ internal class VoiceProfiles(private val prefs: FlutterSharedPrefsStore, private
         return saved(input, secrets.read(id(input)))?.takeIf { it.valid() } ?: throw VoiceNotConfigured()
     }
 
-    suspend fun token(profile: VoiceProfile): String = keyFor(profile, checkNotNull(secrets.read(id(profile.input))))
+    suspend fun output(raw: String?) = when (voiceSource(raw)) {
+        "deepseek" -> null
+        "openai" -> service(input = false)
+        "preset", "custom" -> speech.selected(raw)
+        else -> throw VoiceNotConfigured()
+    }
+
+    suspend fun token(profile: VoiceProfile): String = profile.route?.let { speech.token(it) }
+        ?: keyFor(profile, checkNotNull(secrets.read(id(profile.input))))
     suspend fun deepSeekKey() = secrets.read("deepseek_api_key")?.trim()?.takeIf { it.isNotEmpty() }
 }
 
@@ -153,7 +168,7 @@ private val speechHttp by lazy {
         }.build()
 }
 
-private suspend fun Request.Builder.exchange(limit: Int, pcm: Boolean = false): ByteArray =
+internal suspend fun Request.Builder.exchange(limit: Int, pcm: Boolean = false): ByteArray =
     suspendCancellableCoroutine { result ->
         val call = speechHttp.newCall(tag(AtomicBoolean::class.java, AtomicBoolean()).build())
         result.invokeOnCancellation { call.cancel() }
@@ -243,11 +258,13 @@ internal class VoiceService private constructor(
 
     suspend fun read(text: String): ByteArray {
         if (account != null) return account.read(text, deepSeekVoice)
+        profile?.route?.let { return it.read(text, token) }
         val body = buildJsonObject {
             if (profile != null) {
                 put("model", profile.model)
                 put("input", text)
                 put("voice", profile.voice)
+                if (profile.instructions.isNotBlank()) put("instructions", profile.instructions)
                 put("response_format", "wav")
             } else {
                 put("text", text)
