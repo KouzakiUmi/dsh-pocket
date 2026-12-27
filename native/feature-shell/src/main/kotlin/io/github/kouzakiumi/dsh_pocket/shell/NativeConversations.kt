@@ -1233,7 +1233,7 @@ private fun ChatListContent(
                                         labels = ChatMarkdownLabels.fromL10n(strings))
                                 },
                                 jump = { seq ->
-                                    closePanels()
+                                    if (presentation != DetailPresentation.Panel) closePanels()
                                     scope.launch {
                                         if (!active()) return@launch
                                         val index = chat.session.state.value.items.indexOfFirst { it is UserChatItem && it.seq == seq }
