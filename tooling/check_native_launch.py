@@ -66,8 +66,15 @@ def wait_for(name, *labels):
 
 
 def launch():
-    result = shell("am", "start", "-W", "-a", "android.intent.action.MAIN",
-                   "-c", "android.intent.category.LAUNCHER", "-p", PACKAGE)
+    # Home queries MAIN/LAUNCHER (without MATCH_DEFAULT_ONLY), then launches
+    # the returned component explicitly. An implicit "am start -p" requires
+    # CATEGORY_DEFAULT and fails for a launcher-only activity-alias.
+    intent = ("-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER")
+    matches = shell("cmd", "package", "query-activities", "--components", *intent, "-p", PACKAGE)
+    alias = f"{PACKAGE}/io.github.kouzakiumi.dsh_pocket.LauncherMist"
+    if matches.splitlines() != [alias]:
+        raise RuntimeError(f"Expected the one fresh launcher alias, got {matches!r}")
+    result = shell("am", "start", "-W", *intent, "-n", alias)
     if "Status: ok" not in result:
         raise RuntimeError(result)
 
@@ -79,6 +86,21 @@ def main(apk, aapt):
     shell("wm", "dismiss-keyguard")
     shell("cmd", "connectivity", "airplane-mode", "enable")
     adb("install", apk)
+    try:
+        check_first_run()
+    except Exception:
+        # Restrict diagnostics to this synthetic CI device after guard() succeeded.
+        try:
+            crash = shell("logcat", "-d", "-b", "crash", "-t", "80")
+            for line in crash.splitlines():
+                if any(marker in line for marker in ("FATAL EXCEPTION", "Caused by:", "at io.github.kouzakiumi")):
+                    print(line[:400], file=sys.stderr)
+        except subprocess.SubprocessError:
+            pass
+        raise
+
+
+def check_first_run():
     launch()
     point = wait_for("welcome", "Start", "开始")
     shell("input", "tap", *point)

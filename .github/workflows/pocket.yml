@@ -435,6 +435,42 @@ jobs:
             -Dorg.gradle.jvmargs='-Xmx3584m -Dfile.encoding=UTF-8' -Pkotlin.compiler.execution.strategy=in-process \
             :app:testArm64DebugUnitTest --tests '*LauncherManifestTest' --tests '*DiagnosticsTailTest' --tests '*OpenCopiesTest' \
             --tests '*LiveActivityPolicyTest.nullTransition*'
+
+  android-tests:
+    if: startsWith(github.ref, 'refs/heads/ci/pocket-') && github.ref != 'refs/heads/ci/pocket-native-verify'
+    env:
+      DSH_MAVEN_MIRRORS: '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
+        with:
+          java-version: '17'
+          distribution: temurin
+      - name: Check Android settings and runtime integration
+        run: |
+          install -Dm644 "$GITHUB_WORKSPACE/tooling/pocket-ci-central.gradle" "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/pocket-ci-central.gradle"
+          bash tooling/prepare-android-sdk.sh
+          sed -i 's|mirrors.cloud.tencent.com/gradle/|services.gradle.org/distributions/|' native/gradle/wrapper/gradle-wrapper.properties
+          python3 -I guardian/build.py --ndk "$ANDROID_HOME/ndk/28.2.13676358" --output app/assets/guardian/dsh-pocket-guardian.zip
+          gradle=(./native/gradlew -p app/android --no-parallel --max-workers=1
+            -Pkotlin.compiler.execution.strategy=in-process)
+          "${gradle[@]}" help || (sleep 15 && "${gradle[@]}" --refresh-dependencies help)
+          # Compile device tests without installing an APK. Run the host tests on the runner.
+          "${gradle[@]}" \
+            :app:compileArm64DebugAndroidTestKotlin :app:testArm64DebugUnitTest \
+            --tests '*GuestSetupTest' --tests '*GuestAgentsModeTest' --tests '*GuestFilesTest' \
+            --tests '*LaunchStartTest' --tests '*InitialProbeGateTest' --tests '*SafePolicyTest' \
+            --tests '*RuntimeServiceRecoveryTest' --tests '*RuntimeLaunchRouteTest' \
+            --tests '*LegacyDownloadsTest' --tests '*WebFilePolicyTest' --tests '*SelectedFileBudgetTest' \
+            --tests '*AutoRestartPolicyTest' --tests '*RuntimeNetworkRestartTest' \
+            --tests '*DemandWakeLockTest' --tests '*RemoteWakeLockPolicyTest' --tests '*NetworkAccessTest' --tests '*VoiceCallServiceStateTest' --tests '*SpeechCaptionReaderTest' \
+            --tests '*ChatNotifierPolicyTest' --tests '*LiveActivityPolicyTest' --tests '*NotificationActionsTest' \
+            --tests '*PersonalRootPlanTest' --tests '*RootRestartHandoffTest' --tests '*PocketGithubBridgeTest'
+
       - name: Cold-start Pocket and check upgrade routing on a disposable Android 11 device
         if: github.ref == 'refs/heads/ci/pocket-flutter25'
         run: |
@@ -476,41 +512,6 @@ jobs:
           path: ${{ runner.temp }}/launch/*.png
           if-no-files-found: warn
           retention-days: 1
-
-  android-tests:
-    if: startsWith(github.ref, 'refs/heads/ci/pocket-') && github.ref != 'refs/heads/ci/pocket-native-verify'
-    env:
-      DSH_MAVEN_MIRRORS: '0'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
-        with:
-          java-version: '17'
-          distribution: temurin
-      - name: Check Android settings and runtime integration
-        run: |
-          install -Dm644 "$GITHUB_WORKSPACE/tooling/pocket-ci-central.gradle" "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/pocket-ci-central.gradle"
-          bash tooling/prepare-android-sdk.sh
-          sed -i 's|mirrors.cloud.tencent.com/gradle/|services.gradle.org/distributions/|' native/gradle/wrapper/gradle-wrapper.properties
-          python3 -I guardian/build.py --ndk "$ANDROID_HOME/ndk/28.2.13676358" --output app/assets/guardian/dsh-pocket-guardian.zip
-          gradle=(./native/gradlew -p app/android --no-parallel --max-workers=1
-            -Pkotlin.compiler.execution.strategy=in-process)
-          "${gradle[@]}" help || (sleep 15 && "${gradle[@]}" --refresh-dependencies help)
-          # Compile device tests without installing an APK. Run the host tests on the runner.
-          "${gradle[@]}" \
-            :app:compileArm64DebugAndroidTestKotlin :app:testArm64DebugUnitTest \
-            --tests '*GuestSetupTest' --tests '*GuestAgentsModeTest' --tests '*GuestFilesTest' \
-            --tests '*LaunchStartTest' --tests '*InitialProbeGateTest' --tests '*SafePolicyTest' \
-            --tests '*RuntimeServiceRecoveryTest' --tests '*RuntimeLaunchRouteTest' \
-            --tests '*LegacyDownloadsTest' --tests '*WebFilePolicyTest' --tests '*SelectedFileBudgetTest' \
-            --tests '*AutoRestartPolicyTest' --tests '*RuntimeNetworkRestartTest' \
-            --tests '*DemandWakeLockTest' --tests '*RemoteWakeLockPolicyTest' --tests '*NetworkAccessTest' --tests '*VoiceCallServiceStateTest' --tests '*SpeechCaptionReaderTest' \
-            --tests '*ChatNotifierPolicyTest' --tests '*LiveActivityPolicyTest' --tests '*NotificationActionsTest' \
-            --tests '*PersonalRootPlanTest' --tests '*RootRestartHandoffTest' --tests '*PocketGithubBridgeTest'
 
   build:
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
