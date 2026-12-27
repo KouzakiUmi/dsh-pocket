@@ -6,6 +6,9 @@ import kotlinx.serialization.json.*
 
 val LocalHostUiConfig = compositionLocalOf { HostUiConfig() }
 
+/** Keep a locally enabled web overlay off until this host's cached restrictions are restored. */
+val LocalHostUiReady = compositionLocalOf { false }
+
 /** Pure data. A send action fills a draft, and opening an https URL still requires user confirmation. */
 data class HostUiAction(
     val type: String, val text: String? = null, val page: String? = null, val name: String? = null,
