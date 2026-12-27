@@ -141,7 +141,7 @@ private fun HiveMemberRow(
     callbacks: HiveRoomCallbacks, s: L10n, close: (() -> Unit)?,
 ) {
     val host = state.host
-    val bound = host.seatTarget(room, seat.id)?.let { host.directSession(it) }
+    val open = host.memberAction(room, seat, LocalHiveProfiles.current, callbacks)
     val place = host.place(seat.node)
     val observed = host.observedSession(room, seat)
     val mode = observed?.mode ?: seat.mode
@@ -158,11 +158,9 @@ private fun HiveMemberRow(
             ChatAgentMark(seat.agent, seat.label, 24)
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f).testTag("hive-side-seat-" + seat.id)
-                .clickable(enabled = place != null && seat.id != HIVE_ROOM_YOU &&
-                    (callbacks.onManageMember != null || bound != null && callbacks.onOpenMemberChat != null)) {
+                .clickable(enabled = open != null) {
                     close?.invoke()
-                    if (bound != null && callbacks.onOpenMemberChat != null) callbacks.onOpenMemberChat.invoke(bound)
-                    else callbacks.onManageMember?.invoke(room, seat.id)
+                    open?.invoke()
                 }.padding(vertical = 8.dp)) {
                 Text(seat.displayName, style = MaterialTheme.typography.titleSmall)
                 Text(detail, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)

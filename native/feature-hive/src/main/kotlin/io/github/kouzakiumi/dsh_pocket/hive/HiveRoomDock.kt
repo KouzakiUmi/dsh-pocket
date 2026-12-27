@@ -268,16 +268,14 @@ private fun LiveWorker(
     view: HiveRoomView, s: L10n, now: Long, callbacks: HiveRoomCallbacks,
 ) {
     val direct = host.seatTarget(room, seat.id)?.let { host.directSession(it) }
+    val open = host.memberAction(room, seat, LocalHiveProfiles.current, callbacks)
     val task = view.held(seat.id)
     val alive = !session.waiting && session.still == null
     Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         HiveLiveMark(seat.agent, seat.label, alive)
         Column(Modifier.weight(1f).testTag(HiveRoomTags.member(session.key))
-            .clickable(enabled = callbacks.onManageMember != null || direct != null && callbacks.onOpenMemberChat != null) {
-                if (direct != null && callbacks.onOpenMemberChat != null) callbacks.onOpenMemberChat.invoke(direct)
-                else callbacks.onManageMember?.invoke(room, seat.id)
-            }.padding(vertical = 4.dp)) {
+            .clickable(enabled = open != null) { open?.invoke() }.padding(vertical = 4.dp)) {
             val since = trace?.since ?: now
             Text(seat.displayName + if (now - since >= 60_000) "  " + s.roomSpan(since, now) else "",
                 style = MaterialTheme.typography.titleSmall)
@@ -317,21 +315,25 @@ private fun LiveWorker(
 internal fun HiveWaitingRoom(
     roomId: String,
     view: HiveRoomView,
-    sessions: List<HiveHostSession>,
     state: HiveRoomScreenState,
     callbacks: HiveRoomCallbacks,
     strings: L10n,
 ) {
-    for (session in sessions) {
-        if (session.waiting && session.asks.isEmpty()) {
-            val name = view.seats[session.seat]?.displayName ?: session.label
+    val profiles = LocalHiveProfiles.current
+    for (seat in view.seats.values) {
+        val session = state.host.observedSession(roomId, seat) ?: continue
+        val peer = seat.node != state.host.id
+        if (session.waiting && session.asks.isEmpty() || peer && session.asks.isNotEmpty()) {
+            val name = seat.displayName
+            val open = state.host.memberAction(roomId, seat, profiles, callbacks)
             Row(Modifier.fillMaxWidth().testTag("hive-held-" + session.key)
-                .clickable(enabled = callbacks.onOpenMemberChat != null) { callbacks.onOpenMemberChat?.invoke(session) }
+                .clickable(enabled = open != null) { open?.invoke() }
                 .padding(horizontal = 16.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 ChatAgentMark(session.agent, session.label, 22)
                 Text(strings.roomHeldUp(name), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                Text(strings.roomSee, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+                if (open != null) Text(strings.roomSee, color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelLarge)
             }
         }
     }

@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -190,6 +191,49 @@ class HiveRoomScreenTest {
         rule.onNodeWithTag("hive-copy-made").performClick()
         rule.onNodeWithTag("hive-file-close").performClick()
         rule.runOnIdle { assertEquals(2, calls) }
+    }
+
+    @Test
+    fun remoteMemberOnlyOpensTheDirectProfilesOwnBoundSessionEvenWhenKeysMatch() {
+        val primary = buildHost()
+        val log = primary.rooms.getValue("room-1")
+        log.know(HiveRoomRecord.fromJson(Json.parseToJsonElement("""
+            {"id":"r5","at":[5],"time":140,"seat":{"id":"s2","agent":"dsh","node":"desktop","name":"Peer"}}
+        """))!!)
+        log.know(HiveRoomRecord.fromJson(Json.parseToJsonElement("""
+            {"id":"r6","at":[6],"time":150,"by":"s2","say":"Review complete"}
+        """))!!)
+        val session = primary.sessions.single().copy(seat = "s2", label = "Peer", asks = emptyList(), waiting = false)
+        val desktop = primary.copy(id = "desktop", sessions = listOf(session))
+        val host = primary.copy(neighbours = listOf(desktop))
+        val seat = log.view().seats.getValue("s2")
+        var profiles by mutableStateOf(emptyMap<String, String>())
+        val opened = mutableListOf<Pair<String, HiveHostSession>>()
+        val callbacks = HiveRoomCallbacks(
+            onOpenMemberChat = { error("Must not borrow the primary session with the same key") },
+            onPeerChat = { node, target -> opened.add(node to target) },
+        )
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalHiveProfiles provides profiles) {
+                    HiveRoomScreen(HiveRoomScreenState(host = host, selectedRoomId = "room-1"), en, callbacks)
+                }
+            }
+        }
+        rule.onNodeWithTag("hive-members-key").performClick()
+        rule.onNodeWithTag("hive-side-seat-s2").performScrollTo().assertIsNotEnabled()
+        rule.runOnIdle { profiles = mapOf("desktop" to "ssh.saved") }
+        rule.onNodeWithTag("hive-side-seat-s2").performScrollTo().performClick()
+        rule.onNodeWithTag(HiveRoomTags.Timeline).performScrollToNode(hasTestTag("hive-line-member-r6"))
+        rule.onNodeWithTag("hive-line-member-r6").performClick()
+        rule.runOnIdle {
+            assertEquals(listOf("desktop" to session, "desktop" to session), opened)
+            for (wrong in listOf(desktop.copy(rooms = emptyMap()),
+                desktop.copy(sessions = listOf(session.copy(room = "another"))),
+                desktop.copy(sessions = listOf(session, session)))) {
+                assertEquals(null, host.copy(neighbours = listOf(wrong)).memberAction("room-1", seat, profiles, callbacks))
+            }
+        }
     }
 
     @Test

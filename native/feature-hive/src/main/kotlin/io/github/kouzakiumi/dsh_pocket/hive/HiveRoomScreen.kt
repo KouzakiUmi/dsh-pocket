@@ -138,6 +138,27 @@ data class HiveRoomCallbacks(
     val onPeerChat: ((nodeId: String, session: HiveHostSession) -> Unit)? = null,
 )
 
+/**
+ * A mesh snapshot can describe a member without granting a direct route to its chat. Resolve the
+ * seat on its own Host and never substitute a same-named session on the currently displayed Host.
+ */
+internal fun HiveHostView.memberAction(
+    room: String, seat: HiveRoomSeat, profiles: Map<String, String>, callbacks: HiveRoomCallbacks,
+): (() -> Unit)? {
+    if (seat.id == HIVE_ROOM_YOU) return null
+    val source = place(seat.node) ?: return null
+    val session = source.seatTarget(room, seat.id)?.takeIf {
+        it.node == seat.node && it.agent == seat.agent && it.host == seat.node
+    }?.let(source::directSession)
+    if (session != null) {
+        if (seat.node == id && callbacks.onOpenMemberChat != null) return { callbacks.onOpenMemberChat.invoke(session) }
+        if (!profiles[seat.node].isNullOrBlank() && callbacks.onPeerChat != null) {
+            return { callbacks.onPeerChat.invoke(seat.node, session) }
+        }
+    }
+    return callbacks.onManageMember?.let { manage -> { manage(room, seat.id) } }
+}
+
 /** Flutter HiveModel.of names each-mode jobs by seat before passing the room to any widget. */
 internal fun HiveRoomView.forDisplay(strings: L10n): HiveRoomView =
     if (!each) this else copy(tasks = tasks.mapValues { (_, task) -> task.copy(title = taskLabel(task, strings)) })
@@ -306,12 +327,7 @@ fun HiveRoomScreen(
                             Box(Modifier.weight(1f).fillMaxWidth()) {
                                 HiveRoomTimelineContent(
                                     roomId = effectiveRoomId, host = state.host, roomView = roomView, strings = strings,
-                                    onManage = if (callbacks.onOpenMemberChat == null) callbacks.onManageMember else ({ id, seat ->
-                                        val session = roomSessions.singleOrNull { it.room == id && it.seat == seat }
-                                        if (session != null) callbacks.onOpenMemberChat.invoke(session)
-                                        else callbacks.onManageMember?.invoke(id, seat)
-                                        Unit
-                                    }),
+                                    callbacks = callbacks,
                                 )
                             }
                             if (roomView != null) HiveRoomDock(effectiveRoomId, roomView, state, strings, callbacks,
@@ -323,7 +339,7 @@ fun HiveRoomScreen(
                     val approvals = if (state.activeTab == HiveRoomTab.Board) minOf(maxDetail, (height * .24f).dp) else maxDetail
                     Column(Modifier.fillMaxWidth().heightIn(max = approvals).verticalScroll(rememberScrollState())) {
                         HivePendingAsks(pendingAsks, state, strings, callbacks)
-                        if (roomView != null) HiveWaitingRoom(effectiveRoomId, roomView, roomSessions, state, callbacks, strings)
+                        if (roomView != null) HiveWaitingRoom(effectiveRoomId, roomView, state, callbacks, strings)
                     }
 
                     if (callbacks.onSendMessage != null) HiveRoomComposer(effectiveRoomId, roomView, state, callbacks, strings)
