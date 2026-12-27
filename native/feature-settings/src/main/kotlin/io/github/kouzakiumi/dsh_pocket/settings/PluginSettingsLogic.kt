@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.HttpWsCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshProtocolException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
@@ -9,6 +10,8 @@ import kotlin.time.Duration
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -316,6 +319,7 @@ data class PluginConfigEntryDetail(
     val value: JsonObject = JsonObject(emptyMap()),
     val secrets: List<PluginConfigSecretFact> = emptyList(),
     val writable: Boolean = true,
+    val base: JsonObject? = null,
 ) {
     /** Sensitive field paths as dot-joined keys so draft edits/logging can never touch them. */
     val secretPaths: Set<List<String>> = secrets.mapTo(HashSet()) { it.path }
@@ -342,6 +346,7 @@ data class PluginConfigEntryDetail(
                 revision = revision,
                 schema = schema,
                 value = redactObject(rawValue, emptyList(), secretSet),
+                base = map.obj("base")?.let { redactObject(it, emptyList(), secretSet) },
                 secrets = secrets,
                 writable = map.bool("writable") == true,
             )
@@ -528,9 +533,7 @@ internal class CarrierPluginSettingsGateway(
         canListPlugins = carrier.allowsEndpoint(EP_LIST_PLUGINS),
         canToggleBundles = carrier.allowsEndpoint(EP_SET_BUNDLE_ENABLED),
         canTogglePlugins = carrier.allowsEndpoint(EP_SET_PLUGIN_ENABLED),
-        canConfigure = carrier.allowsEndpoint(EP_CONFIG_LIST) &&
-            carrier.allowsEndpoint(EP_CONFIG_READ) &&
-            carrier.allowsEndpoint(EP_CONFIG_WRITE),
+        canConfigure = carrier is HttpWsCarrier,
     )
 
     override suspend fun listBundles(): List<PluginBundle> {
@@ -570,46 +573,36 @@ internal class CarrierPluginSettingsGateway(
         return PluginOperationResult.fromJson(result)
     }
 
-    override suspend fun listPluginConfig(): List<PluginConfigEntrySummary>? {
-        if (!capabilities().canConfigure) return null
-        val result = try {
-            call(EP_CONFIG_LIST, JsonObject(emptyMap()))
-        } catch (error: DshRemoteException) {
-            if (isUnsupportedCode(error.code)) return null
-            throw error
-        }
-        val list = when (result) {
-            is JsonArray -> result
-            is JsonObject -> result.arr("entries")
-            else -> throw DshProtocolException("$EP_CONFIG_LIST returned no entry list")
-        } ?: throw DshProtocolException("$EP_CONFIG_LIST returned no entry list")
-        return list.mapNotNull(PluginConfigEntrySummary::fromJson)
+    private suspend fun config(id: String? = null, update: JsonObject? = null): JsonElement? {
+        currentCoroutineContext().ensureActive()
+        check(current() && carrier is HttpWsCarrier)
+        val result = carrier.pluginConfig(id, update)
+        currentCoroutineContext().ensureActive()
+        check(current())
+        return result
     }
 
-    override suspend fun readPluginConfig(entryId: String): PluginConfigEntryDetail {
-        val result = call(
-            EP_CONFIG_READ,
-            buildJsonObject { put("entryId", entryId) },
-        )
-        return PluginConfigEntryDetail.fromJson(result)
-            ?: throw DshProtocolException("$EP_CONFIG_READ returned an invalid entry")
+    override suspend fun listPluginConfig(): List<PluginConfigEntrySummary>? {
+        if (!capabilities().canConfigure) return null
+        val rows = config() as? JsonArray ?: return null
+        return rows.mapNotNull(PluginConfigEntrySummary::fromJson)
     }
+
+    override suspend fun readPluginConfig(entryId: String): PluginConfigEntryDetail =
+        PluginConfigEntryDetail.fromJson(config(entryId))
+            ?: throw DshProtocolException("Invalid plugin configuration")
 
     override suspend fun writePluginConfig(
         entryId: String,
         revision: String,
         ops: List<PluginConfigOp>,
     ): PluginConfigEntryDetail {
-        val result = call(
-            EP_CONFIG_WRITE,
-            buildJsonObject {
-                put("entryId", entryId)
-                put("revision", revision)
-                putJsonArray("ops") { ops.forEach { add(it.toJson()) } }
-            },
-        )
-        return PluginConfigEntryDetail.fromJson(result)
-            ?: throw DshProtocolException("$EP_CONFIG_WRITE returned an invalid entry")
+        val update = buildJsonObject {
+            put("revision", revision)
+            putJsonArray("ops") { ops.forEach { add(it.toJson()) } }
+        }
+        return PluginConfigEntryDetail.fromJson(config(entryId, update))
+            ?: throw DshProtocolException("Invalid plugin configuration response")
     }
 
     fun canInstall() = current() && carrier.allowsEndpoint(EP_LIST_BUNDLES) &&
@@ -632,14 +625,6 @@ internal class CarrierPluginSettingsGateway(
         const val EP_LIST_PLUGINS = "pluginManager/listPlugins"
         const val EP_SET_BUNDLE_ENABLED = "pluginManager/setBundleEnabled"
         const val EP_SET_PLUGIN_ENABLED = "pluginManager/setPluginEnabled"
-        const val EP_CONFIG_LIST = "pluginConfig/list"
-        const val EP_CONFIG_READ = "pluginConfig/read"
-        const val EP_CONFIG_WRITE = "pluginConfig/write"
-
-        private fun isUnsupportedCode(code: String): Boolean =
-            code == "METHOD_NOT_ALLOWED" ||
-                code == "gateway/invocation-unavailable" ||
-                code == "plugin-config/http-404"
     }
 }
 

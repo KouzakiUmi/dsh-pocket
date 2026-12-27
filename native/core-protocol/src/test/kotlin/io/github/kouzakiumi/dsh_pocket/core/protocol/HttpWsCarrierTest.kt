@@ -30,6 +30,49 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class HttpWsCarrierTest {
+    @Test(timeout = 10_000) fun pluginConfigUsesTheAuthenticatedBridgeAndNeverReplaysAnUpdate(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            fun json(body: String) = MockResponse().addHeader("Content-Type", "application/json; charset=utf-8").setBody(body)
+            val id = "mcp-server/docs?a#b"
+            val detail = """{"v":1,"entryId":"$id","revision":"r1","schema":{},"value":{"toolLoading":"eager"}}"""
+            val update = Json.parseToJsonElement(
+                """{"revision":"r1","ops":[{"op":"set","path":["toolLoading"],"value":"on-demand"}]}"""
+            ).jsonObject
+            server.enqueue(MockResponse().setResponseCode(404))
+            server.enqueue(json("""{"v":1,"entries":[{"entryId":"$id"}]}"""))
+            server.enqueue(json(detail))
+            server.enqueue(json(detail.replace(id, "other")))
+            server.enqueue(json("""{"error":{"code":"conflict","message":"PRIVATE"}}""").setResponseCode(409))
+            server.enqueue(MockResponse().setResponseCode(503).addHeader("Retry-After", "0"))
+            server.enqueue(json(detail.replace("eager", "on-demand")))
+            val carrier = HttpWsCarrier(server.url("/mount/").toString(), "dsh-auth-demo=fixture", "localhost:3210")
+            try {
+                for (bad in listOf(".", "..", " ", "x\ny", "x".repeat(513))) {
+                    assertTrue(runCatching { carrier.pluginConfig(bad) }.exceptionOrNull() is IllegalArgumentException)
+                }
+                assertNull(carrier.pluginConfig())
+                assertEquals(Json.parseToJsonElement("""[{"entryId":"$id"}]"""), carrier.pluginConfig())
+                assertEquals(Json.parseToJsonElement(detail), carrier.pluginConfig(id))
+                assertTrue(runCatching { carrier.pluginConfig(id) }.exceptionOrNull() is DshProtocolException)
+                val conflict = runCatching { carrier.pluginConfig(id, update) }.exceptionOrNull()
+                assertEquals("plugin-config/conflict", (conflict as DshRemoteException).code)
+                assertTrue("PRIVATE" !in conflict.message)
+                assertTrue(runCatching { carrier.pluginConfig(id, update) }.exceptionOrNull() is DshHttpException)
+                assertEquals(6, server.requestCount)
+                assertEquals(Json.parseToJsonElement(detail.replace("eager", "on-demand")), carrier.pluginConfig(id, update))
+                repeat(7) { index ->
+                    val request = server.takeRequest()
+                    assertEquals(if (index < 4) "GET" else "POST", request.method)
+                    assertEquals("localhost:3210", request.getHeader("Host"))
+                    assertEquals("dsh-auth-demo=fixture", request.getHeader("Cookie"))
+                    assertNull(request.getHeader("Origin"))
+                    assertEquals("/mount/dsh-go/v1/plugin-config" + if (index < 2) "" else "/mcp-server%2Fdocs%3Fa%23b", request.path)
+                    if (index >= 4) assertEquals(update.toString(), request.body.readUtf8())
+                }
+            } finally { carrier.close() }
+        }
+    }
+
     @Test(timeout = 10_000) fun executionSocketRejectsForwardsOtherPortsAndUnsignedLogins(): Unit = runBlocking {
         MockWebServer().use { server ->
             server.start()
