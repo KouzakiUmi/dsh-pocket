@@ -562,9 +562,13 @@ private fun HostDestinations(
         composable<TeamRoute> { entry ->
             val selected = remember(entry) { model.selection }
             if (selected === model.selection && model.owns(carrier)) {
+                fun active() = model.selection === selected && model.owns(carrier) && nav.currentBackStackEntry === entry
                 io.github.kouzakiumi.dsh_pocket.agent.AgentTeamPage(carrier, selected?.id.orEmpty(), strings, back,
-                    current = { model.selection === selected && model.owns(carrier) && nav.currentBackStackEntry === entry },
-                    workOnly = model.workOnly, drafts = model.childDrafts)
+                    current = ::active, workOnly = model.workOnly, drafts = model.childDrafts,
+                    unavailable = { failed, refresh ->
+                        io.github.kouzakiumi.dsh_pocket.settings.TeamPlugin(
+                            carrier, strings, model.managedLocal, model.safeMode, failed, ::active, refresh)
+                    })
             } else LaunchedEffect(entry) { if (nav.currentBackStackEntry === entry) back() }
         }
         composable<ArtifactsRoute> { entry ->

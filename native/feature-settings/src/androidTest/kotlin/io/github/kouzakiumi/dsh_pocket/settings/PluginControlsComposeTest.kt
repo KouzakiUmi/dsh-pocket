@@ -6,6 +6,9 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import androidx.compose.runtime.mutableStateOf
+import kotlin.time.Duration
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Rule
@@ -14,6 +17,41 @@ import org.junit.Test
 class PluginControlsComposeTest {
     @get:Rule val compose = createComposeRule()
     private val strings = L10n.forTag("en")
+
+    @Test fun disabledTeamCanOnlyBeEnabledByTapOutsideSafeMode() {
+        var writes = 0
+        var refreshes = 0
+        val safe = mutableStateOf(true)
+        val host = object : DshCarrier {
+            override val kind = "test"
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("unexpected")
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                return DshRpcResult.Ok(when (endpoint) {
+                    "pluginManager/listBundles" -> buildJsonArray {
+                        addJsonObject { put("name", TEAM_PROFILE); put("enabled", writes > 0) }
+                    }
+                    "pluginManager/setBundleEnabled" -> {
+                        assertEquals(buildJsonObject { put("name", TEAM_PROFILE); put("enabled", true) }, args)
+                        writes++
+                        buildJsonObject { put("changed", true); put("application", "applied"); put("enabled", true) }
+                    }
+                    else -> error("unexpected endpoint")
+                })
+            }
+        }
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                TeamPlugin(host, strings, true, safe.value, false, { true }) { refreshes++ }
+            }
+        }
+        compose.onNodeWithText(strings.botsTeamNotEnabled).assertExists()
+        compose.onNodeWithTag("team-plugin-enable").assertDoesNotExist()
+        compose.runOnIdle { safe.value = false }
+        compose.onNodeWithTag("team-plugin-enable").assertHasClickAction()
+        compose.runOnIdle { assertEquals(0, writes) }
+        compose.onNodeWithTag("team-plugin-enable").performClick()
+        compose.runOnIdle { assertEquals(1, writes); assertEquals(1, refreshes) }
+    }
 
     @Test fun listeningNamesThePluginAndDenialDoesNotImplyAGrant() {
         val answers = mutableListOf<Boolean?>()

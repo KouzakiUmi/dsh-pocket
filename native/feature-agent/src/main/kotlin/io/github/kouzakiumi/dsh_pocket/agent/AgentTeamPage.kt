@@ -72,9 +72,10 @@ fun AgentTeamPage(
     current: () -> Boolean,
     workOnly: Boolean = true,
     drafts: ChildDrafts? = null,
+    unavailable: (@Composable (failed: Boolean, refresh: () -> Unit) -> Unit)? = null,
 ) {
     key(TeamConnection(carrier), sessionId, workOnly) {
-        AgentTeamPageBody(carrier, sessionId, strings, onBack, current, workOnly, drafts)
+        AgentTeamPageBody(carrier, sessionId, strings, onBack, current, workOnly, drafts, unavailable)
     }
 }
 
@@ -87,6 +88,7 @@ private fun AgentTeamPageBody(
     current: () -> Boolean,
     workOnly: Boolean,
     drafts: ChildDrafts?,
+    unavailable: (@Composable (failed: Boolean, refresh: () -> Unit) -> Unit)?,
 ) {
     val scope = rememberCoroutineScope()
     val isCurrent by rememberUpdatedState(current)
@@ -174,6 +176,7 @@ private fun AgentTeamPageBody(
         when {
             sessionId.isBlank() -> Text(strings.botsOpenChatFirst, Modifier.padding(16.dp))
             loading -> Unit
+            shown == null && unavailable != null -> unavailable(failed, ::refresh)
             failed -> AgentReadError(strings.botsTeamReadFailed, strings, ::refresh)
             shown == null -> Text(strings.botsNoTeamOnHost, Modifier.padding(16.dp))
             shown.enabled == false -> {

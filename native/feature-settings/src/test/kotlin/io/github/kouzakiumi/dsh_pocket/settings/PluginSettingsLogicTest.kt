@@ -27,6 +27,32 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PluginSettingsLogicTest {
+    @Test fun oldTeamBundleRequiresCurrentWritableInventoryAndVerifiedReadback(): Unit = runBlocking {
+        val disabled = PluginBundle(TEAM_PROFILE, installed = true, version = "1")
+        val host = FakeGateway(bundles = listOf(disabled))
+        val writes = mutableListOf<String>()
+        host.onToggleBundle = { name, enabled ->
+            writes += name
+            host.bundles = listOf(disabled.copy(enabled = enabled))
+            PluginOperationResult(changed = true, application = PluginApplication.Applied, target = name, enabled = enabled)
+        }
+        assertEquals(disabled, host.teamProfile())
+        assertFalse(host.canEnableTeam(disabled, true))
+        assertFalse(host.canEnableTeam(disabled.copy(readOnlyReason = "locked"), false))
+        assertFalse(host.canEnableTeam(disabled.copy(name = "some-other-bundle"), false))
+        host.caps = host.caps.copy(canToggleBundles = false)
+        assertTrue(runCatching { host.enableTeam(disabled, false) { true } }.isFailure)
+        host.caps = host.caps.copy(canToggleBundles = true)
+        assertTrue(runCatching { host.enableTeam(disabled, false) { false } }.isFailure)
+        host.bundles = listOf(disabled.copy(version = "2"))
+        assertTrue(runCatching { host.enableTeam(disabled, false) { true } }.isFailure)
+        assertTrue(writes.isEmpty())
+        host.bundles = listOf(disabled)
+        assertTrue(host.enableTeam(disabled, false) { true }.succeeded)
+        assertTrue(runCatching { host.enableTeam(disabled, false) { true } }.isFailure)
+        assertEquals(listOf(TEAM_PROFILE), writes)
+    }
+
     @org.junit.Test fun sessionNavigationPermitsOnlyTheOriginalWebOpenerHopAndQuotesTheSessionId() {
         val root = "http://127.0.0.1:8291/"
         val hop = root + "?dsh-go-hop=1876207441000"
