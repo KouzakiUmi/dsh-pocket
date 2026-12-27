@@ -165,6 +165,10 @@ internal fun HiveHome(state: HiveRoomScreenState, s: L10n, actions: HiveRoomCall
                             actions.onSelectCell(member.id)
                         }
                     }
+                    LocalHiveAcross.current?.let { mesh ->
+                        // With discovery disabled the local device remains the route to turn it on again.
+                        if (devices > 1 || !mesh.enabled || mesh.failed) HiveAcrossRow(mesh, s)
+                    }
                 }
             }
         }
