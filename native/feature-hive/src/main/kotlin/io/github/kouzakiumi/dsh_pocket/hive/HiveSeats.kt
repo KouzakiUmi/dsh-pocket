@@ -162,6 +162,44 @@ internal fun HiveWorkTarget.accepts(host: HiveHostView, disabled: Set<String>, t
     return item.rev == revision && item.state != HiveRoomTaskState.Done && item.who != to && view.held(to) == null
 }
 
+/** Board actions bind to the exact host, task revision and recipient represented by a row. */
+class HiveTaskAction internal constructor(
+    internal val target: HiveWorkTarget,
+    internal val text: String = "",
+    internal val seat: String? = null,
+)
+
+internal suspend fun HiveWatchClient.applyTaskAction(
+    owner: HiveConnection,
+    disabled: Set<String>,
+    action: HiveTaskAction,
+) {
+    val host = current(owner)
+    val target = action.target
+    val room = checkNotNull(target.room)
+    val view = checkNotNull(host.rooms[room]).view()
+    check(host.id == target.hostId)
+    val task = target.task
+    if (task == null) {
+        check(action.seat == null && action.text.isNotBlank() && action.text.length <= 1_000)
+        addTask(room, action.text)
+    } else {
+        val item = checkNotNull(view.tasks[task])
+        val to = checkNotNull(action.seat)
+        check(item.rev == target.revision)
+        if (action.text.isEmpty()) {
+            check(item.state == HiveRoomTaskState.Open && target.accepts(host, disabled, to))
+            assign(room, task, to)
+        } else {
+            check(item.state == HiveRoomTaskState.Doing && item.who == to)
+            check(action.text.isNotBlank() && action.text.length <= 100_000)
+            check(host.canAddress(checkNotNull(view.seats[to]), disabled))
+            say(room, action.text, to)
+        }
+    }
+    current(owner)
+}
+
 internal data class HiveWorkRequest(val text: String, val setup: HiveRoomSetup? = null, val seat: String? = null)
 
 /** A room seat can exist before its first turn. An indirect device never supplies a local RPC key. */
