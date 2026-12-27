@@ -135,6 +135,7 @@ data class HiveRoomCallbacks(
     val onSelectRecipient: ((roomId: String, seatId: String) -> Unit)? = null,
     val onTaskAction: (suspend (HiveTaskAction) -> Unit)? = null,
     val onManageSeat: ((String, String, HiveSeatPanel) -> Unit)? = null,
+    val onPeerChat: ((nodeId: String, session: HiveHostSession) -> Unit)? = null,
 )
 
 /** Flutter HiveModel.of names each-mode jobs by seat before passing the room to any widget. */
