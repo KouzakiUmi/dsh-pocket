@@ -7,7 +7,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -290,35 +292,44 @@ internal fun HiveWaitingRoom(
     if (task != null && callbacks.onAnswerTask != null && state.activeTab == HiveRoomTab.Timeline) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp).testTag("hive-room-question"),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(task.question ?: task.title, style = MaterialTheme.typography.titleSmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
+                view.seats[task.who]?.let { ChatAgentMark(it.agent, it.label, 22) }
+                Text(task.question ?: task.title, style = MaterialTheme.typography.titleSmall)
+            }
             HiveTaskAnswer(task, roomId, callbacks.onAnswerTask, true, strings)
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun HiveTaskAnswer(
     task: HiveRoomTask, roomId: String, answer: (String, String, String) -> Unit, enabled: Boolean, strings: L10n,
 ) {
     var other by remember(roomId, task.id, task.rev) { mutableStateOf(task.options.isEmpty()) }
     var response by remember(roomId, task.id, task.rev) { mutableStateOf("") }
-    if (task.options.isNotEmpty()) {
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    if (!other) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             task.options.forEachIndexed { index, option ->
                 OutlinedButton({ answer(roomId, task.id, option) }, Modifier.testTag(HiveRoomTags.taskOption(task.id, index)),
                     enabled = enabled && option.isNotBlank()) { Text(option, maxLines = 1) }
             }
-            if (!other) TextButton({ other = true }, enabled = enabled) { Text(strings.roomOther) }
+            TextButton({ other = true }, Modifier.testTag("hive-task-other-" + task.id), enabled = enabled) {
+                Text(strings.roomOther)
+            }
         }
     }
     if (other) {
+        fun send() { if (enabled && response.isNotBlank()) answer(roomId, task.id, response.trim()) }
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 response, { if (it.length <= 100_000) response = it },
                 Modifier.weight(1f).testTag("hive-task-answer-" + task.id), enabled = enabled,
-                placeholder = { Text(strings.roomOther) }, maxLines = 3,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { send() }),
+                placeholder = { Text(strings.roomOther) }, maxLines = 5,
             )
-            TextButton({ answer(roomId, task.id, response.trim()) }, Modifier.testTag("hive-task-send-" + task.id),
+            TextButton(::send, Modifier.testTag("hive-task-send-" + task.id),
                 enabled = response.isNotBlank() && enabled) { Text(strings.commonSend) }
         }
     }

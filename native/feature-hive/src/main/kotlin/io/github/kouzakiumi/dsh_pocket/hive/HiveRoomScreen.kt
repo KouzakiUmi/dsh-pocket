@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.WindowInsets
@@ -19,6 +18,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.heightIn
@@ -27,13 +33,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.material3.Button
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -58,6 +63,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonBack
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRetry
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveRecipientKey
@@ -309,54 +315,66 @@ fun HiveRoomScreen(
                 if (roomView != null) HiveWaitingRoom(effectiveRoomId, roomView, roomSessions, state, callbacks, strings)
             }
 
-            if (callbacks.onSendMessage != null) {
-                HorizontalDivider(thickness = 1.dp, color = DshThemeTokens.surfaces.chrome.hairline)
-                HiveFileTray(strings, enabled = !state.sending)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(DshThemeTokens.surfaces.chrome.fallbackFill)
-                        .navigationBarsPadding()
-                        .padding(horizontal = DshSpace.gutter, vertical = DshSpace.sm)
-                        .testTag(HiveRoomTags.Composer),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(DshSpace.sm),
-                ) {
-                    HiveAttachKey(strings, enabled = !state.sending)
-                    Column(Modifier.weight(1f)) {
-                        state.recipient?.let { id ->
-                            val name = roomView?.seats?.get(id)?.displayName ?: id
-                            TextButton(
-                                onClick = { callbacks.onClearRecipient?.invoke(effectiveRoomId) },
-                                modifier = Modifier.testTag("hive-recipient-clear"),
-                            ) { Text(strings.hiveRecipientKey(name) + " ×", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            if (callbacks.onSendMessage != null) HiveRoomComposer(effectiveRoomId, roomView, state, callbacks, strings)
+        }
+    }
+}
+
+@Composable
+private fun HiveRoomComposer(
+    room: String, view: HiveRoomView?, state: HiveRoomScreenState, callbacks: HiveRoomCallbacks, s: L10n,
+) {
+    val ready = !state.sending && (state.messageDraft.isNotBlank() || !LocalHiveFiles.current?.files.isNullOrEmpty())
+    fun send() { if (ready) callbacks.onSendMessage?.invoke(room, state.messageDraft) }
+    val draftFocus = remember { FocusRequester() }
+    var priorRecipient by remember { mutableStateOf(state.recipient) }
+    LaunchedEffect(state.recipient) {
+        if (priorRecipient != state.recipient) {
+            priorRecipient = state.recipient
+            draftFocus.requestFocus()
+        }
+    }
+    val name = state.recipient?.let { view?.seats?.get(it)?.displayName ?: it }
+    val label = name ?: s.hiveEverybody
+    val spaced = if (s.locale == L10nLocale.Zh && label.all { it in ' '..'~' }) " $label " else label
+    val colors = MaterialTheme.colorScheme
+    Surface(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp)
+        .testTag(HiveRoomTags.Composer), shape = MaterialTheme.shapes.extraLarge,
+        color = colors.surfaceContainerHigh) {
+        Column {
+            HiveFileTray(s, enabled = !state.sending)
+            Row(Modifier.fillMaxWidth().padding(7.dp), verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                HiveAttachKey(s, enabled = !state.sending)
+                if (name != null) TextButton({ callbacks.onClearRecipient?.invoke(room) },
+                    Modifier.widthIn(max = 92.dp).heightIn(min = 40.dp).testTag("hive-recipient-clear")
+                        .semantics { contentDescription = s.hiveRecipientKey(name) },
+                    contentPadding = PaddingValues(horizontal = 4.dp)) {
+                    Text("@$name ×", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                BasicTextField(
+                    value = state.messageDraft,
+                    onValueChange = { text -> callbacks.onMessageDraftChange(room, text) },
+                    minLines = 1, maxLines = 5,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(onSend = { send() }),
+                    cursorBrush = SolidColor(colors.primary),
+                    modifier = Modifier.weight(1f).focusRequester(draftFocus).testTag(HiveRoomTags.ComposerInput),
+                    decorationBox = { content ->
+                        Box(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = 4.dp, vertical = 9.dp),
+                            contentAlignment = Alignment.CenterStart) {
+                            if (state.messageDraft.isEmpty()) Text(s.hiveSayTo(spaced),
+                                style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            content()
                         }
-                        val draftFocus = remember { FocusRequester() }
-                        var priorRecipient by remember { mutableStateOf(state.recipient) }
-                        LaunchedEffect(state.recipient) {
-                            if (priorRecipient != state.recipient) {
-                                priorRecipient = state.recipient
-                                draftFocus.requestFocus()
-                            }
-                        }
-                        OutlinedTextField(
-                            value = state.messageDraft,
-                            onValueChange = { text -> callbacks.onMessageDraftChange(effectiveRoomId, text) },
-                            maxLines = if (keyboard) 3 else 5,
-                            placeholder = { Text(strings.hiveSayTo(state.recipient?.let {
-                                roomView?.seats?.get(it)?.displayName
-                            } ?: strings.hiveEverybody), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            modifier = Modifier.fillMaxWidth().focusRequester(draftFocus).testTag(HiveRoomTags.ComposerInput),
-                        )
-                    }
-                    Button(
-                        onClick = { callbacks.onSendMessage?.invoke(effectiveRoomId, state.messageDraft) },
-                        enabled = !state.sending && (state.messageDraft.isNotBlank() ||
-                            !LocalHiveFiles.current?.files.isNullOrEmpty()),
-                        modifier = Modifier.testTag(HiveRoomTags.ComposerSend),
-                    ) {
-                        Text(strings.hiveSend)
-                    }
+                    },
+                )
+                FilledIconButton(::send, enabled = ready,
+                    modifier = Modifier.size(40.dp).testTag(HiveRoomTags.ComposerSend)
+                        .semantics { contentDescription = s.hiveSend }) {
+                    Text("↑", style = MaterialTheme.typography.titleLarge)
                 }
             }
         }
