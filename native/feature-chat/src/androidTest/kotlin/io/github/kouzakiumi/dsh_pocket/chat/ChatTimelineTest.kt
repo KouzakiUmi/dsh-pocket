@@ -45,6 +45,8 @@ import kotlinx.coroutines.launch
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatBackgroundTaskMessage
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatBackgroundTaskNotice
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSaveToPhotos
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatQuote
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveLookAskFocus
@@ -56,6 +58,7 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.FileAttachment
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ImagePart
+import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeBackgroundTask
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NoticeChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionCommandAction
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionCommandNotice
@@ -74,6 +77,33 @@ import org.junit.Test
 class ChatTimelineTest {
     @get:Rule
     val rule = createComposeRule()
+
+    @Test fun backgroundJobInboxIsCollapsedMaskedAndPlainAndAReplacementNeverInheritsExpansion() {
+        val strings = L10n.forTag("en")
+        val secret = "sk-abcdef12345678901234567890"
+        val raw = "[job](https://example.test) $secret"
+        var task by mutableStateOf(NativeBackgroundTask("job", "req", "notice", raw))
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatTimeline(emptyList(), buildChatTimelineLabels(strings), backgroundTasks = listOf(task),
+                    onLink = { error("No links in job output") }, onVisualDraft = { error("No reply to jobs") })
+            }
+        }
+        rule.onNodeWithText(strings.chatBackgroundTaskNotice).assertExists()
+        rule.onNodeWithText("[job]", substring = true).assertDoesNotExist()
+        rule.onNodeWithTag("chat-background-task").performClick()
+        rule.onNodeWithText("[job](https://example.test) sk-abcde••••••••").assertIsDisplayed()
+        rule.onNodeWithText(secret, substring = true).assertDoesNotExist()
+        rule.runOnIdle { task = task.copy(text = "replacement") }
+        rule.onNodeWithText("replacement").assertDoesNotExist()
+        rule.onNodeWithTag("chat-background-task").performClick()
+        rule.onNodeWithText("replacement").assertIsDisplayed()
+        rule.runOnIdle { task = task.copy(requestId = "other") }
+        rule.onNodeWithText("replacement").assertDoesNotExist()
+        rule.runOnIdle { task = task.copy(form = "message", text = "") }
+        rule.onNodeWithText(strings.chatBackgroundTaskMessage).assertExists()
+        rule.onNodeWithTag("chat-background-task").assertIsNotEnabled()
+    }
 
     @Test fun restoredSubmissionLocksOnlyItsFormAndDoesNotEnableAnotherSend() {
         val s = L10n.forTag("en")

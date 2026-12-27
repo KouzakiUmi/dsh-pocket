@@ -75,6 +75,14 @@ class HostWork internal constructor(
             snapshot.any { it.sessionId != selected && it.running && it.sessionId !in updates })
 }
 
+/** Host tool-jobs output is display-only. Never expose it as an actionable queue entry. */
+data class NativeBackgroundTask(
+    val inboxId: String,
+    val requestId: String?,
+    val form: String?,
+    val text: String,
+)
+
 /** A typed render snapshot, never encoded for a method channel. Drafts share the durable list. */
 class NativeChatFrame internal constructor(
     val session: String,
@@ -102,6 +110,7 @@ class NativeChatFrame internal constructor(
     val directoryRevision: Long = 0,
     val scheduleRevision: Long = 0,
     val commands: List<SessionCommandNotice> = emptyList(),
+    val backgroundTasks: List<NativeBackgroundTask> = emptyList(),
 ) {
     enum class Phase { LOADING, READY, RECONNECTING, SIGN_IN_REQUIRED, REFUSED, CHILD, PAUSED, CLOSED }
 

@@ -635,12 +635,19 @@ class SessionOwner(
         if (holder.running != log.running || turns == null) holder.activation = null
         holder.running = log.running
         val turnEnd = turns?.advance(log)
-        val inbox = if (phase == NativeChatFrame.Phase.READY) log.inbox.filter {
-            it.id.isNotBlank() && it.message.role == MessageRole.USER && it.message.source.isHuman
+        val pending = if (phase == NativeChatFrame.Phase.READY) log.inbox.filter {
+            it.id.isNotBlank() && it.message.role == MessageRole.USER
         } else emptyList()
+        val inbox = pending.filter { it.message.source.isHuman }
+        val tasks = pending.mapNotNull { row ->
+            val source = row.message.source
+            if (source.kind != "tool-jobs") null
+            else NativeBackgroundTask(row.id, row.requestId, jStr(source.raw, "form"), row.text)
+        }
         emit(NativeChatFrame(session, log.title, log.items, log.running, log.oldestSeq,
             log.hasMoreHistory, actions, phase, turnEnd, turns?.transportRetry, inbox,
             cwd = log.header?.cwd, presentedFiles = log.presentedFiles,
+            backgroundTasks = tasks,
             artifactLog = if (phase == NativeChatFrame.Phase.READY) log.artifactLog else null,
             commands = if (phase == NativeChatFrame.Phase.READY) log.commands else emptyList(),
             progress = if (turns != null) log.progress else NativeChatProgress(),
