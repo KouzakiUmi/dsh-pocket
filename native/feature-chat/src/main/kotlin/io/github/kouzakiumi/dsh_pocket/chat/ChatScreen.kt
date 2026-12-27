@@ -93,6 +93,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatAnswerMode
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatMessageMode
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserQuestionRequestedEvent
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClose
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonNewChat
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRetry
@@ -267,6 +268,23 @@ fun ChatScreen(
             }
         }
         val timelineState = timeline ?: rememberChatTimelineState()
+        val density = LocalDensity.current.density
+        val cursor = state.history.oldestSeq
+        // One automatic request per log cursor. A metadata-only page can advance the
+        // cursor without changing any messages. A stalled fetch needs a manual retry.
+        LaunchedEffect(timelineState, cursor) {
+            if (cursor == null) return@LaunchedEffect
+            androidx.compose.runtime.withFrameNanos { } // Let the committed page reach the viewport.
+            androidx.compose.runtime.snapshotFlow {
+                val screen = currentState
+                val history = screen.history
+                screen.connection == ChatConnectionState.Connected && screen.sessionReady &&
+                    history.oldestSeq == cursor && history.hasMore && !history.loading && history.error == null &&
+                    currentCallbacks.onLoadHistory != null &&
+                    timelineState.nearHistoryStart(screen.items.firstOrNull()?.key, density)
+            }.first { it }
+            if (attached.get()) currentCallbacks.onLoadHistory?.invoke()
+        }
         val commandDraft by remember(draftState) {
             derivedStateOf { draftState.text.firstOrNull { !it.isWhitespace() } == '/' }
         }

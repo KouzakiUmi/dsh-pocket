@@ -52,14 +52,30 @@ class ChatTimelineState internal constructor(
     private var visibleKeys: List<String> = emptyList()
     private var visibleSources = IntArray(0)
     private var sourceKeys: List<String> = emptyList()
+    private var firstSource by mutableStateOf<String?>(null)
+
+    /** Approximate unmeasured rows with the visible mean. The leading header and the
+     * offset within a tall first message are known, even when that row fills the screen. */
+    internal fun nearHistoryStart(firstKey: String?, density: Float): Boolean {
+        val info = listState.layoutInfo
+        if (firstSource != firstKey || info.totalItemsCount < visibleKeys.size ||
+            info.viewportSize.height <= 0 || info.visibleItemsInfo.isEmpty()) return false
+        // The initial layout starts at the top before the first bottom seek.
+        if (pinned && listState.canScrollForward) return false
+        val first = listState.firstVisibleItemIndex
+        val offset = listState.firstVisibleItemScrollOffset
+        if (first == 0) return offset <= 800f * density
+        val average = info.visibleItemsInfo.sumOf { it.size }.toFloat() / info.visibleItemsInfo.size
+        return 56f * density + (first - 1) * average + offset <= 800f * density
+    }
 
     /** External jumps identify an item in the unmodified session frame. */
     suspend fun scrollToSourceItem(index: Int) {
         listState.scrollToItem(sourceToRow.getOrNull(index) ?: index)
     }
 
-    /** When a just-finished turn folds away the current reading row, anchor its new header.
-     * Unchanged keys, including a prepend, are handled by LazyColumn itself. */
+    /** LazyColumn only indexes keys near the viewport. A prepended page may put
+     * the reading row far outside that range, even if its own key survives. */
     internal fun updateRows(keys: List<String>, next: TimelineRows, fresh: Int, tail: ChatItem?) {
         if (!pinned && !hasNewContent && tailAdvanced(lastTail, tail)) hasNewContent = true
         lastTail = tail
@@ -73,17 +89,22 @@ class ChatTimelineState internal constructor(
         if (!pinned && !touching && !listState.isScrollInProgress && visibleKeys != next.keys) {
             val first = listState.firstVisibleItemIndex
             val old = visibleKeys.getOrNull(first)
-            if (old != null && (visibleSources.getOrNull(first) == -1 || old !in next.keys)) {
+            val message = if (visibleSources.getOrNull(first) == -1) first + 1 else first
+            if (old != null && (old != next.keys.getOrNull(first) ||
+                visibleKeys.getOrNull(message) != next.keys.getOrNull(message))) {
                 // A history button is not the reading anchor. Neither is a tool that just
                 // folded away. Keep the nearest surviving message at its measured Y,
                 // including a positive top inset. Never issue a second post-layout jump.
                 val survivor = listState.layoutInfo.visibleItemsInfo.firstOrNull { row ->
-                    visibleSources.getOrNull(row.index) != -1 && visibleKeys.getOrNull(row.index) == row.key &&
+                    row.index >= first && visibleSources.getOrNull(row.index) != -1 &&
+                        visibleKeys.getOrNull(row.index) == row.key &&
                         row.key.toString() in next.keys
                 }
                 if (survivor != null) {
                     val target = next.keys.indexOf(survivor.key.toString())
-                    if (survivor.index != target) listState.requestScrollToItem(target, -survivor.offset)
+                    if (survivor.index != target || first != survivor.index) {
+                        listState.requestScrollToItem(target, -survivor.offset)
+                    }
                 } else {
                     val source = visibleSources.getOrNull(first)?.let { sourceKeys.getOrNull(it) }
                     val index = source?.let { keys.indexOf(it) } ?: -1
@@ -94,6 +115,7 @@ class ChatTimelineState internal constructor(
         }
         sourceToRow = next.sourceToRow
         sourceKeys = keys
+        firstSource = keys.firstOrNull()
         if (visibleKeys != next.keys || visibleSources.size != next.rows.size || next.rows.indices.any {
             visibleSources[it] != next.rows[it].source
         }) {

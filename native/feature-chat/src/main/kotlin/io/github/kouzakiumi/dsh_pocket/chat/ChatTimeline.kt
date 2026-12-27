@@ -66,6 +66,31 @@ data class ChatTimelineLabels(
     val turnAction: ((NoticeChatItem) -> TurnAction?)? = null,
 )
 
+/** A prepend must use the same frame for row indices, turn boundaries and artifacts.
+ * requestScrollToItem cancels an active gesture. Hold only an incoming history page
+ * until the finger and its fling have settled, then anchor the latest measured row.
+ * Ordinary stream deltas do not enter this path. */
+private class TimelinePage(
+    val items: List<ChatItem>,
+    val layout: ChatTurnLayout?,
+    val artifacts: TurnArtifactCards?,
+    val footnotes: ChatTurnFootnotes?,
+    val header: (@Composable () -> Unit)?,
+)
+
+@Composable
+private fun ChatTimelineState.presentPage(incoming: TimelinePage): TimelinePage {
+    val last = remember(this) { object { var shown = incoming } }
+    val first = last.shown.items.firstOrNull()?.key
+    val changed = first != incoming.items.firstOrNull()?.key || (last.shown.header == null) != (incoming.header == null)
+    if (first != null && changed && incoming.items.any { it.key == first } &&
+        (touching || listState.isScrollInProgress)) {
+        return last.shown
+    }
+    SideEffect { last.shown = incoming }
+    return incoming
+}
+
 /**
  * Native chat transcript backed by one LazyColumn.
  *
@@ -105,14 +130,19 @@ fun ChatTimeline(
 ) {
     var previousKeys by remember(state) { mutableStateOf(emptyList<String>()) }
     var previousSource by remember(state) { mutableStateOf(emptyList<String>()) }
-    val source = remember(items) { chatTimelineKeys(items, previousSource) }
-    val layout = LocalChatTurnLayout.current?.takeIf { it.items === items }
+    val turnsForItems = LocalChatTurnLayout.current?.takeIf { it.items === items }
+    val cardsForItems = LocalTurnArtifactCards.current
+    val page = state.presentPage(remember(items, turnsForItems, cardsForItems, turnFootnotes, historyHeader) {
+        TimelinePage(items, turnsForItems, cardsForItems, turnFootnotes, historyHeader)
+    })
+    val source = remember(state, page.items) { chatTimelineKeys(page.items, previousSource) }
+    val layout = page.layout
     var expanded by rememberSaveable(state) { mutableStateOf(arrayListOf<String>()) }
     val batch = remember(state) { mutableStateOf<ToolBatch?>(null) }
     val turns = layout?.turns.orEmpty()
     // Ignore changes to a streaming text chunk. Tool dispatch/results and durable turn
     // boundaries can change visibility even when the transcript keys stay the same.
-    val tools = remember(items) { items.filterIsInstance<ToolChatItem>() }
+    val tools = remember(page.items) { page.items.filterIsInstance<ToolChatItem>() }
     val resolveCard = LocalChatPluginToolCard.current
     val cache = remember(resolveCard) { java.util.WeakHashMap<ToolChatItem, ChatPluginToolCard?>() }
     val cards = remember(tools, resolveCard) {
@@ -126,11 +156,11 @@ fun ChatTimeline(
     }
     val questions = remember(tools) { peerQuestions(tools) }
     val running = layout?.running ?: reader?.running ?: false
-    val history = remember(items, running) { VisualReplyHistory(items, running) }
+    val history = remember(page.items, running) { VisualReplyHistory(page.items, running) }
     val partitions = remember(state) { java.util.WeakHashMap<AssistantChatItem, List<ReplySlice>>() }
-    val slices = remember(items, source) {
+    val slices = remember(page.items, source) {
         buildMap<Int, List<ReplySlice>> {
-            items.forEachIndexed { index, item ->
+            page.items.forEachIndexed { index, item ->
                 if (item is AssistantChatItem && item.text.length >= 96) {
                     val key = source[index]
                     val cached = partitions[item]
@@ -141,22 +171,22 @@ fun ChatTimeline(
             }
         }
     }
-    val artifacts = LocalTurnArtifactCards.current
+    val artifacts = page.artifacts
     val ends = artifacts?.ends.orEmpty()
-    val display = remember(source, tools, turns, running, layout?.foldCompletedTurns, expanded, ends, cards, historyHeader != null, slices) {
-        timelineRows(items, source, turns, running, layout?.foldCompletedTurns == true,
-            expanded.toSet(), batch.value, ends, cards, withHistory = historyHeader != null, slices = slices)
+    val display = remember(source, tools, turns, running, layout?.foldCompletedTurns, expanded, ends, cards, page.header != null, slices) {
+        timelineRows(page.items, source, turns, running, layout?.foldCompletedTurns == true,
+            expanded.toSet(), batch.value, ends, cards, withHistory = page.header != null, slices = slices)
     }
     val keys = display.keys
     val arrivals = remember(state, source, display) {
         TimelineArrivals(newTimelineRows(previousSource, previousKeys, source, display))
     }
-    val footers = remember(display, turnFootnotes) { display.hiddenFooters(items, turnFootnotes) }
+    val footers = remember(display, page.footnotes) { display.hiddenFooters(page.items, page.footnotes) }
     SideEffect {
         previousSource = source
         previousKeys = keys
         batch.value = display.liveBatch
-        state.updateRows(source, display, arrivals.order.size, items.lastOrNull())
+        state.updateRows(source, display, arrivals.order.size, page.items.lastOrNull())
     }
 
     val density = LocalDensity.current.density
@@ -174,7 +204,7 @@ fun ChatTimeline(
         }
     }
 
-    val openReader = rememberOpenChatReader(reader, items, labels.visualStrings, onQuote)
+    val openReader = rememberOpenChatReader(reader, page.items, labels.visualStrings, onQuote)
     TimelinePictureScope(state, loadImage, labels.visualStrings, openReader) {
         LazyColumn(
             modifier = modifier
@@ -206,13 +236,13 @@ fun ChatTimeline(
                     row.peerTalk != null -> "peer-talk"
                     row.artifactEnd != null -> "artifacts"
                     row.changes != null -> "files"
-                    else -> items[row.source].contentType()
+                    else -> page.items[row.source].contentType()
                 } },
             ) { position, row ->
                 val index = row.source
-                val item = items.getOrNull(index)
+                val item = page.items.getOrNull(index)
                 val summary = row.disclosure
-                if (item == null) historyHeader?.invoke()
+                if (item == null) page.header?.invoke()
                 else TimelineEntry(arrivals, row.key, item is UserChatItem, state) {
                     if (row.cardOnly != null) {
                         row.cardOnly.content()
@@ -245,7 +275,7 @@ fun ChatTimeline(
                             cardOutside = row.cardOutside,
                             slice = row.slice,
                             timeline = state,
-                            showActions = item is AssistantChatItem && items.endsReply(index),
+                            showActions = item is AssistantChatItem && page.items.endsReply(index),
                             labels = labels,
                             onFork = onFork,
                             onEdit = onEdit,
@@ -262,7 +292,7 @@ fun ChatTimeline(
                             loadImage = loadImage,
                             replyActions = replyActions,
                             replyMenu = replyMenu,
-                            footnote = if (row.slice?.end == null) turnFootnotes?.forItem(item) else null,
+                            footnote = if (row.slice?.end == null) page.footnotes?.forItem(item) else null,
                             onVisualDraft = if (item === visualOwner) onVisualDraft else null,
                         )
                     }
