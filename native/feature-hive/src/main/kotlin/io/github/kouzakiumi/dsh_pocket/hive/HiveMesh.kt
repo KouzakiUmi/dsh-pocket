@@ -20,7 +20,54 @@ internal class HiveMesh {
     private val cards = mutableMapOf<String, JsonArray>()
     private val streams = mutableMapOf<Pair<Port, Int>, Stream>()
     private val incoming = mutableMapOf<Pair<Port, Int>, Stream>()
-    private class Stream(val reader: Port, val channel: Int, val source: Port, val upstream: Int)
+    /** The downstream read survives the loss of its upstream. A forwarded message may
+     * have arrived at the next hop without being acknowledged by the final recipient. */
+    private class Stream(val reader: Port, val channel: Int, val feed: String, from: JsonObject) {
+        val owner = feed.substringBefore('/')
+        var source: Port? = null
+        var upstream = 0
+        private var initial: JsonObject? = from
+        private var epoch = (from["epoch"] as? JsonPrimitive)?.contentOrNull
+        private var mark = (from["mark"] as? JsonPrimitive)?.contentOrNull
+        private var after = (from["after"] as? JsonPrimitive)?.longOrNull ?: 0L
+        private var done = (from["done"] as? JsonPrimitive)?.longOrNull ?: after
+
+        fun open() = buildJsonArray {
+            add("open"); add(upstream); add(feed)
+            val original = initial
+            initial = null
+            if (original != null) add(original) else addJsonObject {
+                epoch?.let {
+                    put("epoch", it)
+                    put("after", after)
+                    mark?.let { tag -> put("mark", tag) }
+                    put("done", done)
+                }
+            }
+        }
+
+        fun advance(frame: JsonArray) {
+            val entries = frame.getOrNull(2) as? JsonArray ?: return
+            val meta = frame.getOrNull(3) as? JsonObject
+            (meta?.get("epoch") as? JsonPrimitive)?.contentOrNull?.let {
+                epoch = it
+                after = (meta?.get("floor") as? JsonPrimitive)?.longOrNull ?: 0L
+                done = 0
+                mark = null
+            }
+            val last = entries.lastOrNull() as? JsonArray ?: return
+            after = (last.getOrNull(0) as? JsonPrimitive)?.longOrNull ?: return
+            val notes = last.getOrNull(2) as? JsonObject
+            mark = (notes?.get("b") as? JsonPrimitive)?.contentOrNull
+        }
+
+        fun acknowledge(key: String?, position: Long) {
+            if (epoch != key || key == null || position <= done || position > after) return
+            done = position
+            source?.send(buildJsonArray { add("ack"); add(upstream); add(key); add(done) })
+        }
+    }
+
     private class Port(val link: AgentFeedLink, val next: () -> Int) {
         val queue = Channel<JsonArray>(Channel.UNLIMITED)
         fun send(frame: JsonArray) { queue.trySend(frame) }
@@ -44,13 +91,16 @@ internal class HiveMesh {
                 fail()
             }
         }
-        for ((host, card) in cards) if (host != link.host) port.send(card)
+        // A returning node learns even its previous card so a restart can advance its sequence.
+        for (card in cards.values) port.send(card)
         announce()
+        reroute()
     }
 
     private fun announce() {
+        sequence = maxOf(System.currentTimeMillis(), sequence + 1)
         val card = buildJsonArray {
-            add("node"); add(id); add(++sequence)
+            add("node"); add(id); add(sequence)
             addJsonArray { ports.keys.forEach { add(it) } }
             add(boot)
         }
@@ -62,26 +112,42 @@ internal class HiveMesh {
         val port = ports[link.host]?.takeIf { it.link === link } ?: return
         ports.remove(link.host)
         port.queue.cancel()
-        for (stream in streams.values.toList()) {
-            if (stream.source === port) {
-                stream.reader.send(gone(stream.channel))
-                forget(stream)
-            } else if (stream.reader === port) {
-                stream.source.send(buildJsonArray { add("close"); add(stream.upstream) })
-                forget(stream)
-            }
-        }
+        for (stream in streams.values.toList()) if (stream.reader === port) forget(stream)
         if (ports.isEmpty()) cards.clear() else announce()
+        reroute()
     }
 
-    private fun forget(stream: Stream) {
+    private fun unlink(stream: Stream, close: Boolean = true) {
+        val old = stream.source ?: return
+        incoming.remove(old to stream.upstream)
+        if (close && ports[old.link.host] === old) {
+            old.send(buildJsonArray { add("close"); add(stream.upstream) })
+        }
+        stream.source = null
+    }
+
+    private fun forget(stream: Stream, close: Boolean = true) {
         streams.remove(stream.reader to stream.channel)
-        incoming.remove(stream.source to stream.upstream)
+        unlink(stream, close)
     }
 
-    private fun route(owner: String): Port? {
+    // Losing a path is transient. Only a real "data, null" from the publisher ends the read.
+    private fun reroute() = streams.values.forEach(::route)
+
+    private fun route(stream: Stream) {
+        val next = nextHop(stream.owner, stream.reader)
+        if (next === stream.source) return
+        unlink(stream)
+        if (next == null) return
+        stream.source = next
+        stream.upstream = next.next()
+        incoming[next to stream.upstream] = stream
+        next.send(stream.open())
+    }
+
+    private fun nextHop(owner: String, reader: Port): Port? {
         ports[owner]?.let { return it }
-        val seen = mutableSetOf(id, owner)
+        val seen = mutableSetOf(id, owner, reader.link.host)
         val queue = ArrayDeque(listOf(owner))
         while (queue.isNotEmpty()) {
             val at = queue.removeFirst()
@@ -108,7 +174,8 @@ internal class HiveMesh {
             if (host == id || host.isBlank() || '/' in host || frame.getOrNull(3) !is JsonArray) return true
             if (seq > (cards[host]?.field(2)?.toLongOrNull() ?: -1L)) {
                 cards[host] = frame
-                for (peer in ports.values) if (peer !== port && peer.link.host != host) peer.send(frame)
+                for (peer in ports.values) if (peer !== port) peer.send(frame)
+                reroute()
             }
             return false
         }
@@ -116,29 +183,27 @@ internal class HiveMesh {
         when (type) {
             "open" -> {
                 val name = frame.field(2).orEmpty()
-                val upstream = if (allowed.matches(name)) route(name.substringBefore('/')) else null
-                streams[port to ch]?.let {
-                    it.source.send(buildJsonArray { add("close"); add(it.upstream) })
-                    forget(it)
-                }
-                if (upstream == null || upstream === port || frame.getOrNull(3) !is JsonObject) {
+                val owner = name.substringBefore('/')
+                val from = frame.getOrNull(3) as? JsonObject
+                streams[port to ch]?.let { forget(it) }
+                if (!allowed.matches(name) || owner == id || owner == link.host || from == null) {
                     port.send(gone(ch))
                 } else {
-                    val stream = Stream(port, ch, upstream, upstream.next())
+                    val stream = Stream(port, ch, name, from)
                     streams[port to ch] = stream
-                    incoming[upstream to stream.upstream] = stream
-                    upstream.send(frame.channel(stream.upstream))
+                    route(stream)
                 }
             }
             "data" -> {
                 val stream = incoming[port to ch] ?: return false
+                stream.advance(frame)
                 stream.reader.send(frame.channel(stream.channel))
-                if (frame.getOrNull(2) == JsonNull) forget(stream)
+                if (frame.getOrNull(2) == JsonNull) forget(stream, close = false)
             }
-            "close", "ack" -> {
-                val stream = streams[port to ch] ?: return true
-                stream.source.send(frame.channel(stream.upstream))
-                if (type == "close") forget(stream)
+            "close" -> streams[port to ch]?.let { forget(it) }
+            "ack" -> {
+                val position = frame.field(3)?.toLongOrNull() ?: return true
+                streams[port to ch]?.acknowledge(frame.field(2), position)
             }
             else -> return false
         }
