@@ -1,3 +1,9 @@
+# 2.3.26 · Android 原生候选版
+
+以 `147aa2cb0` 的 2.3.25 Flutter 源码为界面与行为依据。在 Android 主线直接接入 Kotlin 和 Compose，所有本轮协作成果已合入本地 `main`。完整的提交对应、入口、测试和版本边界见[迁移记录](docs/design/android-flutter-parity.md)及[升级说明](RELEASE_NOTES.md)。下方按时间保留 2.3.25 的撤回和恢复记录。请以[正式渠道](https://github.com/KouzakiUmi/dsh-pocket/releases/latest)核对实际发布的版本和构建号。
+
+手机只做轻量检查，重型验证交给 CI。安卓模拟器使用测试包和合成偏好。用户手机上的正式签名覆盖安装、个人运行环境、外部账号、麦克风和锁屏后台行为还需实机核验。
+
 # 2026-12-27 · 稳定版恢复，原生移植在本地继续
 
 正式渠道为 [2.3.25+12270605](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.25%2B12270605)。`origin/main` 位于 `147aa2cb0`。2.3.24+12270453 的 APK、metadata、delta 均已转为草稿，保留标签，不向客户端推荐。已装 2.3.24 的用户先复制未发草稿，待任务结束后覆盖安装 2.3.25，不要清除数据。

@@ -10,7 +10,7 @@ DSH Pocket 是 KouzakiUmi 维护的独立 Android 项目，面向日常工作，
 
 Android 开发入口位于 [app/android](app/android)，由 Kotlin 和 Compose 实现。[native/](native/) 提供主聊天、Agent、蜂巢、设置、远程连接及协议模块。应用 APK 直接打包 Android 服务和运行时，构建不依赖 Flutter SDK。桌面、iOS、OHOS 的共享 Dart 代码及历史协议回放另行验证。
 
-2.3.24 的原生预览已撤回。当前正式版 [2.3.25](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.25%2B12270605) 恢复 2.3.23 的 Flutter 界面，并修复引擎重启后的网络状态。原生移植仍在[逐项对照](docs/design/android-flutter-parity.md)，尚未再次发布。若已装 2.3.24，请先复制未发送的文字。由 2.3.x 升级时请使用同签名的正式 APK 直接覆盖安装，保留原应用数据。CI 专用验证包使用单独的应用标识，不访问正式包的数据。
+2.3.24 的原生预览已撤回。[2.3.25](https://github.com/KouzakiUmi/dsh-pocket/releases/tag/v2.3.25%2B12270605) 是本次移植使用的 Flutter 参照。2.3.26 沿用引擎重启后的网络恢复逻辑，具体改动与限制见[发布说明](RELEASE_NOTES.md)和[迁移核对记录](docs/design/android-flutter-parity.md)。从 2.3.x 升级时，请复制未发送的文字，等当前任务结束后用同签名的正式 APK 直接覆盖安装，保留原应用数据。CI 专用验证包使用单独的应用标识，不访问正式包的数据。
 
 [原架构参考分支](https://github.com/KouzakiUmi/dsh-pocket/tree/reference/flutter) 仅保留作历史行为对照，不再同步上游变更。切换前的版本保留在 [2.2.1 固定基线](https://github.com/KouzakiUmi/dsh-pocket/tree/reference/flutter-2.2.1)。只有 `main` 发布正式更新。
 

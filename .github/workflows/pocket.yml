@@ -669,6 +669,10 @@ jobs:
           apk="$RUNNER_TEMP/signed/$file"
           notes="$RUNNER_TEMP/notes/RELEASE_NOTES.md"
           test -s "$notes" && [[ "$(head -n 1 "$notes")" == "# DSH Pocket $VERSION "* ]] || exit 1
+          if head -n 1 "$notes" | grep -Eq '开发中|未发布'; then
+            echo "::error::Replace the development notes before publishing."
+            exit 1
+          fi
           sha=$(sha256sum "$apk" | cut -d' ' -f1)
           gh release create "$tag" "$apk" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "DSH Pocket $VERSION+$NUMBER" --latest \

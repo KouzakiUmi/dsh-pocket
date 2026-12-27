@@ -114,8 +114,12 @@
 | 宿主重启后选择恢复 | `3a03365af` → `f1f6047f9`。抽屉复用工作区现有连接，决策绑定当前报告。SessionAutoResumeTest、AutoResumeBannerTest。|
 | 余额和用量 | `d67d4ae33`、`b74025c1c` → `c8decbc8f`。按个人版规则显示余额提醒与上下文用量，Root 构建不查询 OAuth 订阅额度。AccountSettingsLogicTest、AccountSettingsTest、SessionDetailScreenTest。|
 | 自动诊断 | `15ec3a71d` → `8d819d77b`。沿用已授权的本机前台条件、报告会话、故障指纹和持久化检查点，二次校验禁工具预设。AutomaticDiagnosticsTest、DiagnosticSessionSenderTest、AutomaticDiagnosticRowsTest。|
+| 诊断和语音记录 | `ed18f8b22`、`aee231537` → `7761dbb12`。恢复中退出或持久化失败时不恢复自动发送。只记录通话和朗读阶段，不记录音频或正文。AutomaticDiagnosticsTest、VoiceCallLogicTest。|
+| 操作卡和语音转写 | `322236f61` 按 decision 事件重读会话投影，模型文本仅预览。NativeChatProgressTest、ChatMarkdownParserTest。`76e90438e` → `2745272c0`、`deed08853`，`614968d33` → `d411fe47a`。插件清单中恢复语音转写设置、返回和重试。VoiceScribeSettingsLogicTest、VoiceScribeSettingsTest、HttpWsCarrierTest。|
+| 返回和草稿 | `e13e69153`、`c174aab2b`、`4f1ad0c81`。系统返回先收起提及、命令和参数提示，首帧前停止时保留已分配会话的首条草稿。沿用 Flutter 的 400 毫秒延迟，明确绑定本机且关闭远程自动连接时允许迁移本机文字。SetupPagesTest、ManagedEngineTest、ChatHostModelTest、ChatViewPrefsTest。|
+| 更新与关于 | `4ad307942` → `46c04e6f1` 恢复无旧欢迎标记时的自动检查和网络故障后的备用查找。PocketReleaseTest。`632a60729` → `5a90df637` 恢复作者、上游、连续点击、纪念船票、徽章和原偏好。AboutKeepsakesTest、AboutPageTest。|
 
-[52057180685](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/52057180685) 在 `0d2d4147d` 暴露阅读器的系统栏崩溃。后续 [52059305692](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/52059305692) 在 `6745d378f` 的聊天、设置、平台、综合设备测试和 Android 宿主、独立包验证均已通过。以上运行没有覆盖 `34b35f322` 之后的补充入口。
+[52057180685](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/52057180685) 在 `0d2d4147d` 暴露阅读器的系统栏崩溃。后续 [52059305692](https://github.com/KouzakiUmi/dsh-pocket/actions/runs/52059305692) 在 `6745d378f` 的聊天、设置、平台、综合设备测试和 Android 宿主、独立包、Flutter 验证均已通过。以上运行没有覆盖 `34b35f322` 之后的补充入口。
 
 复核样图时使用 2.3.25 的实际代码和个人版资源。旧样图中有蓝色鲸尾和默认显示的通话键。个人版的 `whale_tail.dart` 从 `assets/pocket/activity.json` 取图，静态时使用第 1 组第 0 帧，`speech_settings.dart` 则只在用户启用 `showInChatHeader` 后显示通话键。不同设备的字体、状态栏高度、主题、问候时间和会话数据均会影响截图，按实际条件校验。
 

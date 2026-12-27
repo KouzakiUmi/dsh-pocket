@@ -6,7 +6,7 @@ DSH Pocket is an independent Android project maintained by KouzakiUmi. It began 
 
 ## Development
 
-Starting with 2.3.0, `main` ships Kotlin components in [native/](native/) alongside Flutter. Android renders engine controls, logs, long output and live conversation text. Flutter handles navigation, connections, sending and approvals. The package ID, signing certificate and update channel remain unchanged.
+Android 2.3.26 uses Kotlin and Compose for the app shell, conversations, settings and connections. The Android app builds directly from [app/android](app/android) and [native/](native/). The [migration record](docs/design/android-flutter-parity.md) tracks behavior against the [2.3.25 Flutter release](https://github.com/KouzakiUmi/dsh-pocket/tree/147aa2cb0432c69e678ed608d8173fd7db259c33). The package ID, signing certificate and update channel remain unchanged. Back up any unsent drafts, wait for running tasks to finish and install the signed arm64 APK over the existing app without clearing its data.
 
 The [Flutter reference branch](https://github.com/KouzakiUmi/dsh-pocket/tree/reference/flutter) is kept only for historical behavior comparison and no longer tracks upstream changes. The [2.2.1 baseline](https://github.com/KouzakiUmi/dsh-pocket/tree/reference/flutter-2.2.1) records the state before the switch.
 
@@ -44,7 +44,7 @@ Sign out in the same screen to stop new requests for credentials. This does not 
 
 ## Development and releases
 
-For Linux x86_64, use Flutter 3.47.7, JDK 17, Python 3.11 or later, Node.js, npm, curl, Android SDK 36, Build Tools 36.0.0 and NDK 28.2.13676358. Set `ANDROID_HOME` and accept the SDK licenses.
+For Linux x86_64, use JDK 17, Python 3.11 or later, Node.js, npm, curl, Android SDK 36, Build Tools 36.0.0 and NDK 28.2.13676358. Set `ANDROID_HOME` and accept the SDK licenses.
 
 ```sh
 python3 -I tooling/test_pocket_release.py
@@ -52,7 +52,7 @@ python3 -I tooling/test_pocket_github_cli.py
 bash tooling/build-pocket.sh
 ```
 
-The build downloads the [pinned APK](tooling/pocket-bootstrap.json) from this repository or reads the same file from `POCKET_BOOTSTRAP_APK`. It verifies SHA-256 before extracting the r26 runtime layers and four JNI libraries. The r29 engine layer replaces the donor Core and bridge using the locked dependencies and checked-out sources. The local build uses a temporary signing key unless `DSH_ROOT_KEY_PROPERTIES` points to your own configuration outside the repository. Output goes to `app/build/app/outputs/flutter-apk/app-arm64-release.apk`.
+The build downloads the [pinned APK](tooling/pocket-bootstrap.json) from this repository or reads the same file from `POCKET_BOOTSTRAP_APK`. It verifies SHA-256 before extracting the r26 runtime layers and four JNI libraries. The r29 engine layer replaces the donor Core and bridge using the locked dependencies and checked-out sources. The local build uses a temporary signing key unless `DSH_ROOT_KEY_PROPERTIES` points to your own configuration outside the repository. Output goes to `app/build/app/outputs/apk/arm64/release/app-arm64-release.apk`.
 
 Local builds use the [baseline plugin lock](tooling/pocket-plugins/package-lock.json). CI checks the three upstream npm `latest` tags once per build and selects newer stable releases compatible with the bundled DSH and Node.js. A prerelease, deprecated or incompatible candidate keeps the compatible baseline. Source, integrity, dependency or license violations fail the build. The selected versions appear in the job summary and the exact snapshot is archived as `plugin-lock-<run_id>` without writing to the branch. Set `POCKET_PLUGIN_SNAPSHOT` to a new output directory to opt in locally.
 
