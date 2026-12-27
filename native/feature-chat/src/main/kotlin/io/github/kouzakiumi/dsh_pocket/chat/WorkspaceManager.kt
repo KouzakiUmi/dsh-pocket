@@ -50,7 +50,7 @@ private class GroupChoice(val row: Workspace, val previous: String?)
 /** Like Flutter TextField.maxLength, count user-perceived characters, including combined emoji. */
 fun workspaceNameFits(title: String): Boolean = fitsLimit(title, NAME_LIMIT)
 
-private fun fitsLimit(title: String, limit: Int): Boolean {
+internal fun fitsLimit(title: String, limit: Int): Boolean {
     if (title.length <= limit) return true
     val characters = BreakIterator.getCharacterInstance(Locale.ROOT)
     characters.setText(title)
