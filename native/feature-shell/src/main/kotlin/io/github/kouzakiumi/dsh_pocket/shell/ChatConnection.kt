@@ -40,7 +40,7 @@ internal class ChatConnection private constructor(
 
     fun pluginWeb(): PluginWebHost? {
         if (!current() || (run == null && remote?.kind != "ssh")) return null
-        return http?.let { PluginWebHost(it.port, it.cookie, it.remotePort) }
+        return http?.let { PluginWebHost(it.port, it.cookie, it.remotePort, it.webLogin) }
     }
     fun binding(registry: SessionBindings) = registry.of(this, http?.cookie)
 
@@ -72,7 +72,9 @@ internal class ChatConnection private constructor(
     }
 
     // No data-class logging of a cookie or forwarded endpoint.
-    private class HttpLogin(val port: Int, val cookie: String, val remotePort: Int? = null) {
+    private class HttpLogin(
+        val port: Int, val cookie: String, val remotePort: Int? = null, val webLogin: (suspend () -> String)? = null,
+    ) {
         init {
             require(port in 1..65535 && (remotePort == null || remotePort in 1..65535))
             require(cookie.isNotBlank() && cookie.all { it in ' '..'~' })
@@ -93,6 +95,7 @@ internal class ChatConnection private constructor(
             profile: RemoteProfile, localPort: Int, remotePort: Int, cookie: String,
             lost: StateFlow<Boolean>, current: () -> Boolean, close: suspend () -> Unit,
             hasDsh: Boolean = true, agents: ((DshCarrier?) -> DshCarrier)? = null,
+            webLogin: (suspend () -> String)? = null,
         ): ChatConnection {
             require(profile.kind == "ssh" || profile.kind == "computer")
             if (!hasDsh) {
@@ -102,7 +105,8 @@ internal class ChatConnection private constructor(
                 val agent = agents(null)
                 return ChatConnection(agent, null, null, profile, lost, current, close, agent, false)
             }
-            val login = HttpLogin(localPort, cookie, remotePort)
+            require(webLogin == null || profile.kind == "ssh")
+            val login = HttpLogin(localPort, cookie, remotePort, webLogin)
             val host = login.connect()
             return ChatConnection(host, login, null, profile, lost, current, close, agents?.invoke(host) ?: host)
         }

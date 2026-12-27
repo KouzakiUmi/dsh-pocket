@@ -2,11 +2,62 @@ package io.github.kouzakiumi.dsh_pocket.settings
 
 import io.github.kouzakiumi.dsh_pocket.core.platform.entry.IncomingShareFile
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.*
 import org.junit.Test
 
 class WebHomeTest {
+    @Test fun forwardedBrowserUsesItsOwnAuthorityAndNeverReusesTheNativeCookie(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            var count = 0
+            val host = PluginWebHost(server.port, "dsh-auth-native=remote", 4100) {
+                "dsh-auth-web=visit-${++count}"
+            }
+            repeat(2) { index ->
+                server.enqueue(MockResponse().setHeader("Content-Type", "text/html").setBody("<html/>"))
+                val page = host.prepareBrowser(false, { true }) { "opener" to null }
+                assertEquals("dsh-auth-web=visit-${index + 1}", page.browserCookie)
+                val request = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+                assertEquals("127.0.0.1:${server.port}", request.getHeader("Host"))
+                assertEquals(page.browserCookie, request.getHeader("Cookie"))
+                assertEquals("/", request.path)
+            }
+            assertTrue(runCatching { host.prepareBrowser(true, { true }) { "" to null } }.isFailure)
+            assertTrue(runCatching { host.prepareBrowser(false, { false }) { "" to null } }.isFailure)
+            assertEquals(2, count)
+            var live = true
+            val stale = PluginWebHost(server.port, "dsh-auth-native=remote", 4100) {
+                live = false
+                "dsh-auth-web=expired"
+            }
+            assertTrue(runCatching { stale.prepareBrowser(false, { live }) { "" to null } }.isFailure)
+            val missing = PluginWebHost(server.port, "dsh-auth-native=remote", 4100)
+            assertTrue(runCatching { missing.prepareBrowser(false, { true }) { "" to null } }.isFailure)
+            assertEquals(2, server.requestCount)
+        }
+    }
+
+    @Test fun localBrowserStillRequiresBothGuardChecksBeforeReadingTheDocument(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            val cookie = "dsh-auth-native=local"
+            val host = PluginWebHost(server.port, cookie) { error("unexpected SSH exchange") }
+            server.enqueue(MockResponse().setResponseCode(401))
+            server.enqueue(MockResponse().setBody("""{"routeGuard":true}"""))
+            server.enqueue(MockResponse().setHeader("Content-Type", "text/html").setBody("<html/>"))
+            val page = host.prepareBrowser(true, { true }) { "opener" to null }
+            assertEquals(cookie, page.browserCookie)
+            val requests = List(3) { checkNotNull(server.takeRequest(5, TimeUnit.SECONDS)) }
+            assertEquals(listOf("/dsh-go/v1/inventory", "/dsh-go/v1/inventory", "/"), requests.map { it.path })
+            assertEquals(listOf(null, cookie, cookie), requests.map { it.getHeader("Cookie") })
+        }
+    }
+
     @Test fun bootReaderUsesOnlyPinnedRelativeEntriesAndRejectsReplacements() {
         val path = "assets/index-DhwETCdw.js"
         fun html(src: String) = """<script type="module" crossorigin src="$src"></script>"""

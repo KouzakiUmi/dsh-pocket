@@ -32,7 +32,7 @@ class WebHomePageTest {
             document.title=blocked ? "booted" : "unsafe";
         """)
         val tag = """<script type="module">$module</script>"""
-        val hashes = PluginPage(tag.encodeToByteArray(), "").bootHashes
+        val hashes = PluginPage(tag.encodeToByteArray(), "", "dsh-auth-test=unused").bootHashes
         val html = """<!doctype html><meta http-equiv="Content-Security-Policy"
             content="default-src 'none'; script-src 'self' $hashes">$tag"""
         val result = java.util.concurrent.atomic.AtomicReference<String>()
