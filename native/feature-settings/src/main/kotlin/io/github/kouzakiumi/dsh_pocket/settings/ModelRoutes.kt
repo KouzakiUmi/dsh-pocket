@@ -22,6 +22,7 @@ internal data class ChannelSummary(
     val authHeader: String = "auto",
     val hasPrivateOptions: Boolean = false,
     val linkedToDsh: Boolean = false,
+    val mapping: ChannelMapping = ChannelMapping(),
 )
 
 internal data class ChannelGateway(val running: Boolean, val host: String, val port: Int)
@@ -46,7 +47,7 @@ internal data class ChannelDirectory(
 
 internal data class ChannelChange(val directory: ChannelDirectory, val hot: Boolean, val restartRequired: Boolean)
 
-private val advancedFields = setOf("piProvider", "modelSlots", "headers", "extraEnv", "fallbackIds")
+private val advancedFields = setOf("headers", "extraEnv")
 private val authHeaders = setOf("auto", "bearer", "x-api-key", "x-goog-api-key")
 
 private fun JsonObject.textField(key: String) =
@@ -84,8 +85,19 @@ internal class ModelRoutes(private val channel: AgentChannel) {
             note = row.textField("note").orEmpty(),
             transport = row.textField("transport") ?: "direct",
             authHeader = row.textField("authHeader") ?: "auto",
-            hasPrivateOptions = "headers" in row || "extraEnv" in row,
+            hasPrivateOptions = advancedFields.any { field ->
+                val value = row[field]
+                value != null && value !is JsonNull && (value !is JsonObject || value.isNotEmpty())
+            },
             linkedToDsh = !row.textField("dsh").isNullOrBlank(),
+            mapping = ChannelMapping(
+                slots = (row["modelSlots"] as? JsonObject).orEmpty().mapValues { (_, value) ->
+                    (value as? JsonPrimitive)?.takeIf { it.isString }?.content ?: invalid()
+                },
+                reasoning = row.names("piReasoningModels"),
+                fallbacks = row.names("fallbackIds"),
+                piProvider = row.textField("piProvider")?.takeIf { it.isNotBlank() },
+            ),
         )
     }
 
@@ -200,12 +212,14 @@ internal class ModelRoutes(private val channel: AgentChannel) {
         old: ChannelSummary?, name: String, endpoints: Map<String, String>, models: List<String>, key: String,
         note: String = old?.note.orEmpty(), transport: String = old?.transport ?: "direct",
         authHeader: String = old?.authHeader ?: "auto",
+        mapping: ChannelMapping = old?.mapping ?: ChannelMapping(),
     ): ChannelDirectory {
         val ids = models.map { it.trim() }.distinct()
-        require(name.isNotBlank() && ids.isNotEmpty() && ids.none { it.isBlank() })
+        require(name.isNotBlank() && (ids.isNotEmpty() || channelPreset(endpoints) != null) && ids.none { it.isBlank() })
         require(note.trim().length <= 500 && transport in setOf("direct", "gateway"))
         checkSource(old, endpoints, key, authHeader)
         require(old == null || !old.hasPrivateOptions || old.endpoints == endpoints)
+        val mapped = mapping.forSave(old, endpoints, ids)
         // The Host replaces the whole record. Preserve advanced fields only in this request.
         val retained = old?.let { currentRow(it).filterKeys { field -> field in advancedFields } }.orEmpty()
         val data = channel.request("channel-save", buildJsonObject {
@@ -217,6 +231,16 @@ internal class ModelRoutes(private val channel: AgentChannel) {
             if (note.isNotBlank() || old?.note?.isNotEmpty() == true) put("note", note.trim())
             put("transport", transport)
             put("authHeader", authHeader)
+            mapped.piProvider?.let { put("piProvider", it) }
+            if (mapped.slots.isNotEmpty() || old?.mapping?.slots?.isNotEmpty() == true) {
+                putJsonObject("modelSlots") { mapped.slots.forEach { (slot, model) -> put(slot, model) } }
+            }
+            if (mapped.reasoning.isNotEmpty() || old?.mapping?.reasoning?.isNotEmpty() == true) {
+                putJsonArray("piReasoningModels") { mapped.reasoning.forEach { add(it) } }
+            }
+            if (mapped.fallbacks.isNotEmpty() || old?.mapping?.fallbacks?.isNotEmpty() == true) {
+                putJsonArray("fallbackIds") { mapped.fallbacks.forEach { add(it) } }
+            }
             retained.forEach { (field, value) -> put(field, value) }
         }, 2.minutes) as? JsonObject ?: invalid()
         val id = (data["channel"] as? JsonObject)?.textField("id") ?: invalid()
@@ -225,7 +249,7 @@ internal class ModelRoutes(private val channel: AgentChannel) {
         val stored = result.rows.singleOrNull { it.id == id } ?: invalid()
         // The Host removes a trailing slash from each endpoint.
         val normalized = endpoints.mapValues { it.value.removeSuffix("/") }
-        if (stored.name != name.trim() || stored.models != ids ||
+        if (stored.name != name.trim() || stored.models != ids || stored.mapping != mapped ||
             (stored.endpoints != endpoints && stored.endpoints != normalized) ||
             stored.note != note.trim() || stored.transport != transport || stored.authHeader != authHeader) invalid()
         return result

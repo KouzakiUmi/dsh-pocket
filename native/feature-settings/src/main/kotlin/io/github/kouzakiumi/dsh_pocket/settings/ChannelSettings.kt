@@ -224,12 +224,13 @@ internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, initial: String?
         key(old?.id) {
             ChannelSettingsForm(
                 old = old,
+                others = data?.rows.orEmpty().filter { it.id != old?.id },
                 routes = routes,
                 strings = strings,
                 busy = busy,
                 error = error,
                 onDismiss = { if (!busy) editor = false },
-                onSave = { name, endpoints, models, key, note, transport, authHeader ->
+                onSave = { name, endpoints, models, key, note, transport, authHeader, mapping ->
                     execute(strings.commonSaveFailed, closeEditor = true) {
                         routes.save(
                             old = old,
@@ -240,6 +241,7 @@ internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, initial: String?
                             note = note,
                             transport = transport,
                             authHeader = authHeader,
+                            mapping = mapping,
                         )
                     }
                 },

@@ -155,6 +155,56 @@ class ModelRoutesTest {
         assertEquals(1, calls.count { it.first == "channel-save" })
     }
 
+    @Test fun slotAndReasoningChangesRequireReadbackAndPreserveUnknownSlots(): Unit = runBlocking {
+        directory = """{"channels":[{"id":"a","name":"Test","endpoints":{"openai":"https://example.org"},
+            "models":["one","two"],"modelSlots":{"fast":"two","future":"extra"},"piReasoningModels":["two"],
+            "hasKey":true,"piProvider":"host-preset","fallbackIds":["b"]}],"targets":[]}"""
+        val old = routes.load().rows.single()
+        assertEquals(listOf("two"), old.mapping.reasoning)
+        val desired = ChannelMapping(
+            slots = mapOf("fast" to "  ", "opus" to " other ", "future" to "forged"),
+            reasoning = listOf("unknown", "one"), fallbacks = listOf("c", "b"),
+        )
+        // This fake ignores the write. Do not tell the user it succeeded.
+        assertTrue(runCatching {
+            routes.save(old, old.name, old.endpoints, old.models, "", mapping = desired)
+        }.exceptionOrNull() is DshProtocolException)
+        val saved = calls.single { it.first == "channel-save" }.second
+        assertEquals(JsonPrimitive("host-preset"), saved["piProvider"])
+        assertEquals(Json.parseToJsonElement("""{"future":"extra","opus":"other"}"""), saved["modelSlots"])
+        assertEquals(Json.parseToJsonElement("""["one"]"""), saved["piReasoningModels"])
+        assertEquals(Json.parseToJsonElement("""["c","b"]"""), saved["fallbackIds"])
+        directory = directory.replace("\"fast\":\"two\"", "\"fast\":\"one\"")
+        assertTrue(runCatching {
+            routes.save(old, old.name, old.endpoints, old.models, "", mapping = desired)
+        }.exceptionOrNull() is DshProtocolException)
+        assertEquals(1, calls.count { it.first == "channel-save" })
+    }
+
+    @Test fun channelPresetUsesAllAddressesAndCustomModelsAreRequired(): Unit = runBlocking {
+        assertEquals(8, channelPresets.size)
+        channelPresets.forEach { preset -> assertEquals(preset, channelPreset(preset.endpoints)) }
+        val preset = channelPresets.first()
+        val custom = preset.endpoints - "anthropic"
+        assertNull(channelPreset(custom))
+        assertTrue(runCatching { routes.save(null, "Test", custom, emptyList(), "fixture") }.isFailure)
+        assertTrue(calls.isEmpty())
+        assertTrue(runCatching {
+            routes.save(null, "Test", preset.endpoints, emptyList(), "fixture")
+        }.exceptionOrNull() is DshProtocolException)
+        assertEquals(JsonPrimitive("deepseek"), calls.single { it.first == "channel-save" }.second["piProvider"])
+    }
+
+    @Test fun invalidFallbacksAreNotSent(): Unit = runBlocking {
+        val old = routes.load().rows.single()
+        for (ids in listOf(listOf("a"), listOf("b", "b"), listOf("b", "c", "d"))) {
+            assertTrue(runCatching {
+                routes.save(old, old.name, old.endpoints, old.models, "", mapping = ChannelMapping(fallbacks = ids))
+            }.isFailure)
+        }
+        assertEquals(listOf("channels"), calls.map { it.first })
+    }
+
     @Test fun ignoredSettingsAreNotReportedAsSaved(): Unit = runBlocking {
         val old = routes.load().rows.single()
         for ((note, transport, auth) in listOf(Triple("note", "direct", "auto"),

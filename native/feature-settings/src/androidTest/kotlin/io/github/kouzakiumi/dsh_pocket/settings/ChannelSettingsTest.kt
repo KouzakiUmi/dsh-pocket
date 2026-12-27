@@ -102,6 +102,8 @@ class ChannelSettingsTest {
         })
         compose.setContent { DshTheme(darkTheme = false) { ModelRouteList(routes, L10n.forTag("en")) {} } }
         compose.onNodeWithTag("channel-add").performClick()
+        saveButton().assertIsNotEnabled()
+        tapEditor("channel-preset-custom")
         compose.onNodeWithTag("channel-secret").performScrollTo().performTextInput("fixture")
         compose.onNodeWithText("Save").assertIsNotEnabled()
         compose.onNodeWithText("Cancel").performClick()
@@ -141,6 +143,7 @@ class ChannelSettingsTest {
         show(channel)
 
         tap("channel-add")
+        tapEditor("channel-preset-custom")
         enter("channel-name", "Work")
         enter("channel-endpoint-openai", "https://example.test/v1")
         enter("channel-models", "m1, m2")
@@ -227,11 +230,12 @@ class ChannelSettingsTest {
         }
     }
 
-    @Test fun fetchModelsUsesTheDraftKeyAndFillsTheModelField() {
+    @Test fun fetchModelsUsesTheDraftKeyAndFillsTheModelFieldOnlyAfterSelection() {
         val channel = FakeAgentChannel(hasChannel = false)
         show(channel)
 
         tap("channel-add")
+        tapEditor("channel-preset-custom")
         enter("channel-name", "Work")
         enter("channel-endpoint-openai", "https://example.test/v1")
         enter("channel-secret", "secret")
@@ -243,6 +247,9 @@ class ChannelSettingsTest {
         assertEquals("secret", fetch.text("key"))
         assertTrue("channelId" !in fetch)
 
+        choosePicker("channel-picker-option-0")
+        choosePicker("channel-picker-option-1")
+        choosePicker("channel-picker-confirm")
         compose.waitUntil(5_000) {
             runCatching {
                 compose.onNodeWithTag("channel-models").assertTextContains("fetched-a", substring = true)
@@ -282,6 +289,9 @@ class ChannelSettingsTest {
         assertEquals("new-secret", fetch.text("key"))
         assertEquals("bearer", fetch.text("authHeader"))
 
+        choosePicker("channel-picker-option-1")
+        choosePicker("channel-picker-dismiss")
+        scrollToItem("channel-models").assertTextContains("m1", substring = true)
         compose.waitUntil(5_000) { runCatching { saveButton().assertIsEnabled() }.isSuccess }
         saveButton().performClick()
         awaitRequest(channel, "channel-save")
@@ -289,6 +299,7 @@ class ChannelSettingsTest {
         assertEquals("c1", save.text("channelId"))
         assertEquals("https://new.example/v1", save.jsonObject("endpoints").text("openai"))
         assertEquals("new-secret", save.text("key"))
+        assertEquals(listOf("m1"), save.stringList("models"))
     }
 
     @Test fun lateFetchDoesNotOverwriteManualModelEdits() {
@@ -301,6 +312,7 @@ class ChannelSettingsTest {
         show(channel)
 
         tap("channel-add")
+        tapEditor("channel-preset-custom")
         enter("channel-name", "Work")
         enter("channel-endpoint-openai", "https://example.test/v1")
         enter("channel-secret", "secret")
@@ -334,6 +346,40 @@ class ChannelSettingsTest {
             listOf("manual-model"),
             channel.requests.first { it.op == "channel-save" }.args.stringList("models"),
         )
+    }
+
+    @Test fun presetDefaultSelectionSlotsAndReasoningSurviveSavingAndReopening() {
+        val channel = FakeAgentChannel(hasChannel = false)
+        show(channel)
+        tap("channel-add")
+        scrollToItem("channel-preset-deepseek").assertIsSelected()
+        tapEditor("channel-preset-kimi")
+        scrollToItem("channel-name").assertTextContains("Kimi")
+        enter("channel-secret", "fixture")
+        tapEditor("channel-fetch")
+        choosePicker("channel-picker-option-2")
+        choosePicker("channel-picker-confirm")
+        tapEditor("channel-default-1")
+        tapEditor("channel-advanced")
+        enter("channel-slot-fast", "fast-test")
+        enter("channel-slot-subagent", "different-test")
+        tapEditor("channel-reasoning")
+        choosePicker("channel-picker-option-0")
+        choosePicker("channel-picker-confirm")
+        saveButton().performClick()
+        awaitRequest(channel, "channel-save")
+        val save = channel.requests.single { it.op == "channel-save" }.args
+        assertEquals(listOf("fetched-b", "kimi-k3[1m]"), save.stringList("models"))
+        assertEquals(listOf("fetched-b"), save.stringList("piReasoningModels"))
+        assertEquals("moonshotai-cn", save.text("piProvider"))
+        assertEquals("fast-test", save.jsonObject("modelSlots").text("fast"))
+        assertEquals("different-test", save.jsonObject("modelSlots").text("subagent"))
+        tap("channel-edit-c1")
+        scrollToItem("channel-preset-kimi").assertIsSelected()
+        scrollToItem("channel-default-0").assertTextContains("fetched-b").assertIsSelected()
+        scrollToItem("channel-slot-fast").assertTextContains("fast-test")
+        scrollToItem("channel-slot-subagent").assertTextContains("different-test")
+        scrollToItem("channel-secret").assert(hasText("fixture").not())
     }
 
     @Test fun dshLinkedChannelCannotBeDeleted() {
@@ -397,6 +443,11 @@ class ChannelSettingsTest {
         scrollToItem(tag).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
     }
 
+    private fun choosePicker(tag: String) {
+        compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(tag).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+    }
+
     private fun enter(tag: String, text: String) {
         scrollToItem(tag).performTextInput(text)
     }
@@ -441,6 +492,8 @@ class ChannelSettingsTest {
                         authHeader = args.text("authHeader") ?: old?.text("authHeader").orEmpty()
                             .ifBlank { "auto" },
                     )
+                    val mapping = args.filterKeys { it in setOf("modelSlots", "piProvider", "piReasoningModels", "fallbackIds") }
+                    row = JsonObject(checkNotNull(row) + mapping)
                     val saved = checkNotNull(row)
                     buildJsonObject {
                         putJsonObject("channel") {
