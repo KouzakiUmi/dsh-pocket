@@ -59,6 +59,7 @@ class HttpWsCarrier(
     private val directLoopback = host.directLoopback
     private val closed = AtomicBoolean()
     private val links = ConcurrentHashMap.newKeySet<OkHttpMuxLink>()
+    private val execution = ConcurrentHashMap.newKeySet<ExecHostSocket>()
 
     private val client = OkHttpClient.Builder()
         .apply { if (host.loopback) proxy(java.net.Proxy.NO_PROXY) }
@@ -244,6 +245,27 @@ class HttpWsCarrier(
             }.build().newCall(request)
     }
 
+    /** This route is never forwarded. The caller also owns and rechecks the actual managed run. */
+    suspend fun withExecHostChannel(
+        port: Int, current: () -> Boolean, run: suspend (ExecHostChannel) -> Unit,
+    ) {
+        checkOpen()
+        val upgrade = request(EXEC_HOST_CHANNEL).build()
+        require(directLoopback && credential != null &&
+            upgrade.url.toString() == "http://127.0.0.1:$port/$EXEC_HOST_CHANNEL")
+        val link = ExecHostSocket { !closed.get() && current() }
+        synchronized(closed) { checkOpen(); execution.add(link) }
+        try {
+            val liveClient = client.newBuilder().callTimeout(0, TimeUnit.MILLISECONDS)
+                .pingInterval(15, TimeUnit.SECONDS).build()
+            link.open(liveClient, upgrade)
+            run(link)
+        } finally {
+            execution.remove(link)
+            link.stop()
+        }
+    }
+
     override suspend fun openLink(options: DshMuxOptions): DshMuxLink {
         checkOpen()
         val opened = CompletableDeferred<Unit>()
@@ -294,6 +316,8 @@ class HttpWsCarrier(
             }
         }
         links.clear()
+        execution.forEach { it.stop() }
+        execution.clear()
         try {
             // onOpen resumes the caller while OkHttp still accounts for the upgrade as a
             // running GET. Cancelling it would tear down the socket before its close frame.
