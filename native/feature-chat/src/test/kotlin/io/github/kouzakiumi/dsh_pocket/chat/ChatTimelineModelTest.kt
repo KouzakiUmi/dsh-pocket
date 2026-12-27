@@ -371,7 +371,14 @@ class ChatTimelineModelTest {
             media.put("status", status)
             assertTrue(chatWorkspaceFiles(listOf(item), "/work", emptyList()).isEmpty())
         }
-        media.put("status", "done")
+        media.put("status", "done").put("prompt", "sunset").put("revisedPrompt", "sunset on a lake")
+            .put("request", JSONObject("""{"model":"v1","provider":"a","seconds":4.8,"aspect":"16:9","res":"720p"}"""))
+        val card = requireNotNull(chatMediaResult(item, "/work"))
+        assertEquals("sunset", card.prompt)
+        assertEquals("sunset on a lake", card.revised)
+        assertEquals("pictures/still.webp", card.firstImage)
+        assertEquals("movie.mp4", card.firstVideo)
+        assertEquals(ChatMediaRequest("v1", null, "a", "16:9", 5, "720p"), card.request)
         assertEquals(listOf("movie.mp4", "pictures/still.webp"),
             chatWorkspaceFiles(listOf(item), "/work", listOf("movie.mp4")))
         assertEquals(listOf("pictures/still.webp"), chatMediaResult(item, null)?.files)

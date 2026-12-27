@@ -7,6 +7,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.chat.ChatMediaResult
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsValueRow
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -21,6 +22,12 @@ class MediaGeneration internal constructor(
     val header: String, private val references: Int, private val video: Boolean, private val lastFrame: Boolean,
     private val name: String, private val ratio: String?, private val amount: Int?, private val detail: String?,
 ) {
+    fun hint(s: L10n, withImages: Boolean) = when {
+        video -> s.mediaHintVideo
+        withImages -> s.mediaHintEdit
+        else -> s.mediaHintImage
+    }
+
     fun summary(s: L10n) = listOfNotNull(
         if (video) s.mediaKindVideo else s.mediaKindImage, name, ratio,
         amount?.let { if (video) s.mediaSeconds(it.toLong()) else s.mediaCount(it.toLong()) }, detail,
@@ -50,8 +57,10 @@ private fun JsonObject.options(key: String, filter: Regex) = (get(key) as? JsonA
 
 internal class GenerationModel(
     val service: String, val id: String, val name: String, val video: Boolean, val data: JsonObject, val limit: Int,
-    val ns: String,
+    val ns: String, val provider: String? = null,
 ) {
+    val supportsInput get() = (data.integer("maxRefs") ?: 0) > 0 || (!video && data.engineBool("edit") == true)
+
     fun selection(ratio: String?, amount: Int?, detail: String?): MediaGeneration {
         // These words, separators and units are part of the plugin wire format in every locale.
         val tokens = listOfNotNull(
@@ -60,7 +69,7 @@ internal class GenerationModel(
             detail?.let { if (video) it else "质量=$it" }, "$name〈$service/$id〉",
         )
         return MediaGeneration(tokens.joinToString(" · ", "〔", "〕"),
-            (data.integer("maxRefs") ?: 0).coerceIn(0, 99), video,
+            (data.integer("maxRefs") ?: if (supportsInput) 1 else 0).coerceIn(0, 99), video,
             (data["frames"] as? JsonObject)?.engineBool("last") == true, name, ratio, amount, detail)
     }
 }
@@ -87,12 +96,37 @@ internal fun generationModels(plugins: List<MediaPlugin>): List<GenerationModel>
                     label.any { it.isISOControl() || it in "〔〕·〈〉" } ||
                     reservedLabel.matches(label) || label.startsWith("质量=")) continue
                 val max = minOf(data.integer("maxN") ?: 1, hostLimit, plugin.maxImages ?: 4).coerceIn(1, 4)
-                choices.add(GenerationModel(service, id, label, kind == "video", data, max, plugin.ns))
+                choices.add(GenerationModel(service, id, label, kind == "video", data, max, plugin.ns, row.provider))
             }
         }
     }
     // The wire header has no namespace. Never guess which host plugin a duplicate pair means.
     return choices.groupBy { it.service to it.id }.values.mapNotNull { it.singleOrNull() }
+}
+
+/** Re-pin card values to a single live catalogue entry, never a stale marker supplied by a tool. */
+internal fun List<GenerationModel>.fitMedia(source: ChatMediaResult): MediaGeneration? {
+    val spec = source.request
+    val candidates = filter { it.video == source.video }
+    val match = when {
+        spec.model != null -> candidates.singleOrNull { it.id == spec.model &&
+            (spec.provider == null || spec.provider == it.provider) }
+        spec.label != null -> candidates.singleOrNull { it.name == spec.label }
+        else -> candidates.singleOrNull()
+    } ?: return null
+    val ratios = match.data.options("ratios", aspect)
+    fun choose(value: String?, allowed: List<String>, preferred: String) =
+        value?.takeIf { it in allowed } ?: preferred.takeIf { it in allowed } ?: allowed.firstOrNull()
+    val ratio = choose(spec.ratio, ratios, if (source.video) "16:9" else "1:1")
+    val amount = if (source.video) {
+        val allowed = (match.data["durations"] as? JsonArray).orEmpty().mapNotNull {
+            (it as? JsonPrimitive)?.takeUnless { n -> n.isString }?.intOrNull?.takeIf { n -> n in 1..60 }
+        }
+        allowed.minByOrNull { kotlin.math.abs(it - (spec.amount ?: 0)) }
+    } else (spec.amount ?: source.files.size).coerceIn(1, match.limit)
+    val detail = if (source.video) choose(spec.detail, match.data.options("resolutions", resolution), "720p")
+        else spec.detail?.takeIf { it in match.data.options("qualities", quality) }
+    return match.selection(ratio, amount, detail)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

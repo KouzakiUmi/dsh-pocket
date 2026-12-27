@@ -153,12 +153,27 @@ private fun Any?.field(key: String): Any? = when (this) {
     else -> null
 }
 
-internal data class ChatMediaResult(
+data class ChatMediaRequest(
+    val model: String? = null, val label: String? = null, val provider: String? = null,
+    val ratio: String? = null, val amount: Int? = null, val detail: String? = null,
+)
+
+data class ChatMediaResult(
     val video: Boolean,
     val status: ToolStatus,
     val files: List<String>,
     val error: String? = null,
-)
+    val prompt: String? = null,
+    val revised: String? = null,
+    val request: ChatMediaRequest = ChatMediaRequest(),
+) {
+    val firstImage: String? get() = files.firstOrNull { it.mediaKind() == "image" }
+    val firstVideo: String? get() = files.firstOrNull { it.mediaKind() == "video" }
+}
+
+val LocalMediaCard = androidx.compose.runtime.compositionLocalOf<
+    (@androidx.compose.runtime.Composable (ChatMediaResult) -> Unit)?
+> { null }
 
 /** A successful tool call may only have queued a job. Never follow a URL, poster or prompt. */
 internal fun chatMediaResult(tool: ToolChatItem, cwd: String?): ChatMediaResult? {
@@ -166,6 +181,17 @@ internal fun chatMediaResult(tool: ToolChatItem, cwd: String?): ChatMediaResult?
     val version = media.field("v")
     if (version != null && (version as? Number)?.toDouble() != 1.0) return null
     val kind = media.field("kind")
+    fun string(value: Any?, max: Int = 160) = (value as? String)?.takeIf { it.isNotBlank() && it.length <= max }
+    fun result(video: Boolean, files: List<String>, status: ToolStatus, code: String? = null): ChatMediaResult {
+        val request = media.field("request")
+        val amount = (request.field(if (video) "seconds" else "n") as? Number)?.toDouble()
+            ?.takeIf { it.isFinite() && it in 1.0..10000.0 }?.let { kotlin.math.floor(it + 0.5).toInt() }
+        return ChatMediaResult(video, status, files, code,
+            string(media.field("prompt"), 32768), string(media.field("revisedPrompt"), 32768),
+            ChatMediaRequest(string(request.field("model")), string(request.field("label")),
+                string(request.field("provider")), string(request.field("aspect")), amount,
+                string(if (video) request.field("resolution") ?: request.field("res") else request.field("quality"))))
+    }
     val status = when (media.field("status")) {
         "running" -> ToolStatus.RUNNING
         "failed" -> ToolStatus.FAILED
@@ -177,7 +203,7 @@ internal fun chatMediaResult(tool: ToolChatItem, cwd: String?): ChatMediaResult?
         if (kind != "image" && kind != "video") return null
         val error = media.field("error")
         val code = error.field("code") as? String
-        return ChatMediaResult(kind == "video", status, emptyList(),
+        return result(kind == "video", emptyList(), status,
             if (code == "policy" && error.field("text") == "output") "policy-output" else code)
     }
     val items = when (val raw = media.field("items")) {
@@ -191,7 +217,7 @@ internal fun chatMediaResult(tool: ToolChatItem, cwd: String?): ChatMediaResult?
         relativeWorkspaceFile(path, root)?.takeIf { it.mediaKind() != null }
     }.distinct()
     val first = files.firstOrNull() ?: return null
-    return ChatMediaResult(first.mediaKind() == "video", status, files)
+    return result(first.mediaKind() == "video", files, status)
 }
 
 private fun String.mediaKind() = when (substringAfterLast('.', "").lowercase()) {

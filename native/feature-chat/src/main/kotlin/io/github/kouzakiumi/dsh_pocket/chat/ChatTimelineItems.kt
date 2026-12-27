@@ -374,6 +374,11 @@ private fun ToolMessage(
     val changes = remember(item.callId, item.name, item.arguments, item.status, item.meta) { chatFileChanges(item) }
     var expanded by rememberSaveable(key = itemKey) { mutableStateOf(false) }
     val media = remember(item, workspaceCwd) { chatMediaResult(item, workspaceCwd) }
+    val render = LocalMediaCard.current
+    if (media != null && render != null) {
+        render(media)
+        return
+    }
     val status = media?.status ?: item.status
     val statusColor = when (status) {
         ToolStatus.FAILED, ToolStatus.DENIED -> DshThemeTokens.colors.danger
@@ -487,7 +492,7 @@ private fun ToolMessage(
     }
 }
 
-private fun ChatMediaResult.description(strings: L10n): String = with(strings) {
+fun ChatMediaResult.description(strings: L10n): String = with(strings) {
     val kind = if (video) mediaKindVideo else mediaKindImage
     val state = when (status) {
         ToolStatus.RUNNING -> mediaGenerating

@@ -10,7 +10,6 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.WorkspaceFileClient
 import java.io.File
-import java.nio.file.Files
 import kotlinx.coroutines.*
 
 internal enum class ArtifactTarget { Open, OpenWith, Share }
@@ -57,17 +56,7 @@ internal fun artifactActions(
             try {
                 note = strings.chatDownloading
                 val uri = withContext(Dispatchers.IO) {
-                    val folder = File(context.cacheDir, "artifacts/session-files")
-                    check(folder.mkdirs() || folder.isDirectory)
-                    val expired = System.currentTimeMillis() - 86_400_000L
-                    folder.listFiles()?.forEach { old ->
-                        if (old.isDirectory && old.lastModified() < expired && old.canonicalFile.parentFile == folder.canonicalFile) {
-                            old.listFiles()?.singleOrNull()?.takeIf { it.isFile }?.delete()
-                            old.delete()
-                        }
-                    }
-                    val directory = Files.createTempDirectory(folder.toPath(), "output-").toFile()
-                    val output = File(directory, file.name)
+                    val output = newArtifactOutput(context, file.name)
                     staged = output
                     output.outputStream().use { stream ->
                         fun progress(done: Long, total: Long?) {

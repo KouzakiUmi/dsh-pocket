@@ -163,6 +163,7 @@ data class ChatScreenCallbacks(
     val onWorkspaceFile: ((String) -> Unit)? = null,
     val showRequests: Boolean = true,
     val onEditor: ((TextFieldState?) -> Unit)? = null,
+    val placeholder: String? = null,
     val onPreviewKey: ((androidx.compose.ui.input.key.KeyEvent) -> Boolean)? = null,
     val onExpand: ((Boolean) -> Unit)? = null,
     val onPickMention: (() -> Boolean)? = null,
@@ -534,7 +535,7 @@ fun ChatScreen(
                         onSlashQuery = callbacks.onSlashQuery, onPreviewKey = callbacks.onPreviewKey,
                         onExpand = callbacks.onExpand,
                         onReceiveImages = callbacks.onReceiveImages,
-                        waitHint = waitHint, modeLabel = modeLabel,
+                        waitHint = waitHint, modeLabel = modeLabel, placeholder = callbacks.placeholder,
                         footer = callbacks.modelPicker.takeIf { viewport.composerOpens },
                     )
                 }

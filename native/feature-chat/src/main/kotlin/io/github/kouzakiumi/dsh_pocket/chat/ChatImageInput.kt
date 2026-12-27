@@ -224,6 +224,28 @@ class ChatImageInput internal constructor(
 
     fun receiveFiles(uris: List<Uri>) = enqueue(uris, files = true)
 
+    /** A generated workspace picture has no content URI. Use the same image and tray budgets. */
+    suspend fun receiveGenerated(name: String, load: suspend () -> ByteArray, current: () -> Boolean): Boolean {
+        if (closed || busy || entries.size >= MaxChatImages || cameraFile != null || !current()) return false
+        val owner = generation
+        val before = entries
+        val remaining = MaxChatImagesTotalBytes - entries.sumOf { it.loaded.byteCount }
+        val limit = minOf(MaxChatImageBytes, remaining)
+        if (limit <= 0) return false
+        pending++
+        try {
+            val data = load()
+            if (data.size !in 1..limit || owner != generation || !current()) return false
+            val loaded = withContext(io) { prepareChatImage(data, name) } ?: return false
+            if (closed || entries !== before || generation != owner || loaded.byteCount !in 1..limit || !current()) return false
+            val chip = ChatComposerAttachment(UUID.randomUUID().toString(), loaded.image.name ?: "image", loaded.preview)
+            entries = entries + ChatInputEntry(chip, loaded)
+            return true
+        } finally {
+            if (generation == owner) pending--
+        }
+    }
+
     /** Only a constructed, confirmed replay draft uses this path. Never turn an arbitrary
      * incoming URI into an internal attachment or bypass the external provider checks. */
     fun receiveReplay(file: IncomingShareFile): Boolean {
