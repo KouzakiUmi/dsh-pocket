@@ -367,9 +367,6 @@ internal class NativeChatReader(
                     layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                 }
                 setDecorFitsSystemWindows(false)
-                val flags = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
-                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-                insetsController?.setSystemBarsAppearance(if (light) flags else 0, flags)
                 root.setOnApplyWindowInsetsListener { view, insets ->
                     val bars = insets.getInsets(WindowInsets.Type.systemBars() or
                         WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
@@ -483,6 +480,10 @@ internal class NativeChatReader(
         setContentView(root)
         window?.setLayout(MATCH_PARENT, MATCH_PARENT)
         if (Build.VERSION.SDK_INT >= 30) {
+            // API 30 PhoneWindow.getInsetsController dereferences its decor. setContentView creates it.
+            val flags = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            window?.insetsController?.setSystemBarsAppearance(if (light) flags else 0, flags)
             root.requestApplyInsets()
         }
         root.requestFocus()
