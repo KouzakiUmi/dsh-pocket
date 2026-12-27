@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -141,6 +142,42 @@ class HiveRouteTest {
         assertEquals(2, live.members.count { it.waiting })
         assertEquals(2, live.canvas.cells.count { it.busy })
         assertEquals(0, host.overview(emptySet(), 100L).members.count { it.busy || it.waiting })
+    }
+
+    @Test
+    fun entryDiffersBetweenAgentListAndHostSheetAndPrioritizesQuestions() {
+        val empty = HiveHostView.empty.copy(id = "local")
+        val idle = empty.copy(agents = listOf(HiveHostAgent("codex", "Codex")))
+        val active = HiveHostView.fromJson(Json.parseToJsonElement("""
+            {"id":"local","agents":[{"id":"codex"}],"sessions":[{"key":"codex/a","busy":true}]}
+        """).jsonObject)
+        assertEquals(en.hiveSubtitle, empty.entryStatus(en))
+        assertEquals(en.hiveCountsQuiet(1, 1), idle.entryStatus(en))
+        assertEquals(en.hiveCounts(1, 1, 1), active.entryStatus(en))
+        val question = HiveRoomLog()
+        for (json in listOf(
+            """{"id":"a","at":[1],"time":10,"add":{"id":"t","title":"Review"}}""",
+            """{"id":"b","at":[2],"time":20,"task":"t","on":"a","change":{"state":"need","question":"Ready?"}}""",
+        )) question.know(checkNotNull(HiveRoomRecord.fromJson(Json.parseToJsonElement(json))))
+        val newer = HiveRoomLog().apply {
+            know(checkNotNull(HiveRoomRecord.fromJson(Json.parseToJsonElement(
+                """{"id":"c","at":[3],"time":30,"by":"you","say":"Latest"}""",
+            ))))
+        }
+        val waiting = idle.copy(rooms = mapOf("new" to newer, "question" to question))
+        assertEquals(en.hiveWaitsOn("Review"), waiting.entryStatus(en))
+        var current by mutableStateOf(empty)
+        var opens = 0
+        rule.setContent {
+            DshTheme(darkTheme = false) { HiveEntryCard(current, en) { opens++ } }
+        }
+        rule.onNodeWithTag("hive-entry-card").assertDoesNotExist()
+        rule.runOnIdle { current = idle }
+        rule.onNodeWithText(en.hiveSubtitle, useUnmergedTree = true).assertIsDisplayed()
+        rule.runOnIdle { current = waiting }
+        rule.onNodeWithText(en.hiveWaitsOn("Review"), useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithTag("hive-entry-card").performClick()
+        rule.runOnIdle { assertEquals(1, opens) }
     }
 
     @Test
