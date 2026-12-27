@@ -9,6 +9,7 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
 import java.time.ZoneId
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -48,6 +49,33 @@ class VisualReplyTest {
             assertEquals(ReplyKind.Form, parsePostedAnswer(card.answer(s.viewUiReplyForm("a=1")))!!.kind)
             assertEquals(VisualInteraction.Expired, mode.copy(reply = mode.reply.copy(value = "X", typed = null)).forCard(card))
         }
+    }
+
+    @Test fun fineStepsRetainEveryDigitAndDoNotSnapOffGridValues() {
+        assertEquals("0.00000000101", liveNumber(1.01e-9))
+        assertEquals("100.25", liveNumber(100.25))
+        assertEquals("1,001.1", liveNumber(1001.1))
+        assertEquals("0.3", liveNumber(0.1 + 0.2))
+        val block = MarkdownBlock.CodeBlock("dsh-ui", """{"type":"stepper","label":"x","min":0,"max":100,
+            "step":10,"value":6,"unit":"kg"}""")
+        val card = parseVisualReply(block)!!
+        val input = card.body as ReplyInput
+        val next = input.node.liveValue(JsonPrimitive(input.value.panelNumber() + input.node.step))
+        assertEquals(16.0, next.panelNumber(), 0.0)
+        assertEquals("6 kg", input.shown(card.live!!.data, L10n.forTag("en")))
+    }
+
+    @Test fun quizGradingKeepsOriginalIndicesAndFullTextEvenWhenDisplayOptionsAreClipped() {
+        fun quiz(data: String) = parseVisualReply(MarkdownBlock.CodeBlock("dsh-ui", data))?.body as? ReplyPart.Options
+        val long = "x".repeat(250)
+        val raw = """{"type":"quiz","text":"Q","options":["A","","B","$long"],"answers":[2,"$long"]}"""
+        val parsed = quiz(raw)!!
+        assertTrue(parsed.multi)
+        assertEquals(setOf(1, 2), parsed.answer)
+        assertEquals("B", parsed.choices[1].label)
+        assertEquals("x".repeat(200), parsed.choices[2].label)
+        assertNull(quiz("""{"type":"quiz","question":"Q","options":["A","B","C","D","E","F","G","H","I"],"answer":[0,8]}"""))
+        assertNull(quiz("""{"type":"quiz","question":"Q","options":["A",{"label":"B","action":"send"}],"answer":1}"""))
     }
 
     @Test fun localFormReplyUsesVisibleLabelsAndFormattedValuesAndSkipsReadOnlyFields() {

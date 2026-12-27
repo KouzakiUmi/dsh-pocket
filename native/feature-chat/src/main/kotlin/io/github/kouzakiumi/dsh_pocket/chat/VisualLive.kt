@@ -8,6 +8,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import java.math.BigDecimal
+import java.math.MathContext
+import java.math.RoundingMode
+import java.text.NumberFormat
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.round
 import kotlinx.serialization.json.*
@@ -121,6 +126,30 @@ internal fun replyInput(type: String, raw: JsonObject, data: JsonObject): ReplyI
 }
 
 private val wordUnit = Regex("^[A-Za-z\\u4e00-\\u9fff]")
+private val controlPrecision = MathContext(15, RoundingMode.HALF_UP)
+
+/** Mirrors dshUiLiveNumber. Fifteen significant digits retain fine steps and remove the
+ * accumulated noise from a sequence such as 0.1 + 0.2 without snapping to the step grid. */
+internal fun liveNumber(n: Double): String {
+    val clean = BigDecimal.valueOf(n).round(controlPrecision).stripTrailingZeros()
+    return NumberFormat.getNumberInstance(Locale.US).apply {
+        maximumFractionDigits = clean.scale().coerceIn(0, 15)
+        roundingMode = RoundingMode.HALF_UP
+    }.format(clean)
+}
+
+internal fun VisualControl.liveValue(value: JsonElement): JsonElement = when {
+    value is JsonPrimitive && value.isString -> JsonPrimitive(value.content.controlCut(maxLength))
+    type == "stepper" || type == "slider" -> {
+        fun clean(raw: JsonElement): JsonPrimitive {
+            val n = BigDecimal.valueOf(raw.panelNumber()).round(controlPrecision).toDouble()
+            return JsonPrimitive(n.coerceIn(min, max))
+        }
+        if (range && value is JsonArray) JsonArray(value.map(::clean)) else clean(value)
+    }
+    else -> value
+}
+
 private fun VisualControl.numberLabel(number: String): String {
     val unit = raw["unit"].panelText(12).orEmpty()
     val prefix = raw["prefix"].panelText(12).orEmpty()
@@ -131,18 +160,13 @@ internal fun ReplyInput.shown(data: JsonObject, s: L10n): String {
     val options = node.options(data)
     fun option(value: JsonElement): String = options.firstOrNull { it.second == value.panelText() }?.first ?: "—"
     if (value is JsonArray) return if (node.range) {
-        node.numberLabel(value.joinToString(" – ") { plotNumber(it.panelNumber()) })
+        node.numberLabel(value.joinToString(" – ") { liveNumber(it.panelNumber()) })
     } else value.joinToString("、", transform = ::option).ifBlank { "—" }
     val text = value.panelText()?.takeIf { it.isNotBlank() } ?: return "—"
     return when (node.type) {
         "toggle" -> if (value == JsonPrimitive(true)) s.viewUiYes else s.viewUiNo
         "rating" -> value.panelNumber().toInt().toString() + "/" + node.max.toInt()
-        "slider", "stepper" -> {
-            val n = value.panelNumber().coerceIn(node.min, node.max)
-            val clean = java.math.BigDecimal.valueOf(n).setScale(10, java.math.RoundingMode.HALF_UP)
-                .stripTrailingZeros()
-            node.numberLabel(if (clean.scale() <= 0) visualNumber(n) else clean.toPlainString())
-        }
+        "slider", "stepper" -> node.numberLabel(liveNumber(value.panelNumber().coerceIn(node.min, node.max)))
         "number" -> node.numberLabel(text)
         "select", "segmented", "chips" -> option(value)
         else -> text
@@ -196,8 +220,7 @@ internal fun LiveInput(field: ReplyInput, s: L10n) {
     VisualInput(node, s, field.label, field.value, state.data, state.errors[node.path],
         locked = locked, shown = field.shown(state.data, s)) { value ->
         if (!locked && !node.readOnly) {
-            val bounded = if (value is JsonPrimitive && value.isString) JsonPrimitive(value.content.controlCut(node.maxLength)) else value
-            state.change(node.path, bounded)
+            state.change(node.path, node.liveValue(value))
         }
     }
 }
