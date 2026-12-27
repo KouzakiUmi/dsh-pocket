@@ -3,9 +3,11 @@ package io.github.kouzakiumi.dsh_pocket.shell
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import io.github.kouzakiumi.dsh_pocket.computer.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.hive.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
 
 internal val LocalHostHiveAcross = compositionLocalOf<HiveAcrossState?> { null }
 
@@ -23,7 +25,7 @@ internal fun WithHostHive(model: ChatHostModel, carrier: DshCarrier, content: @C
     network.Maintain(keep)
     fun owns() = model.owns(carrier) && model.agentCarrier === primary
     val engine = model.engine
-    if (remote != null && engine != null && across && (network.watching || keep)) {
+    if (remote != null && engine != null && setting.loaded && !model.safeMode && (network.watching || keep)) {
         LaunchedEffect(network, engine) {
             while (isActive && owns()) {
                 try {
@@ -47,10 +49,20 @@ internal fun WithHostHive(model: ChatHostModel, carrier: DshCarrier, content: @C
     }
     if (across && network.showing) {
         val devices by produceState(emptyList<String>(), network) {
-            value = runCatching { computerBookmarks(app).map { it.id }.distinct() }.getOrDefault(emptyList())
+            FlutterSharedPrefsStore(app).changes(setOf("paired_computers")).map { Unit }.onStart { emit(Unit) }
+                .catch { value = emptyList() }
+                .collectLatest {
+                    try {
+                        value = computerBookmarks(app).map { it.id }.distinct()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        value = emptyList()
+                    }
+                }
         }
-        for (id in devices) {
-            if (remote?.kind == "computer" && remote.id == id) continue
+        for (id in devices) key(id) {
+            if (remote?.kind == "computer" && remote.id == id) return@key
             LaunchedEffect(network, id) {
                 while (isActive && owns()) {
                     var peer: ComputerForward? = null
