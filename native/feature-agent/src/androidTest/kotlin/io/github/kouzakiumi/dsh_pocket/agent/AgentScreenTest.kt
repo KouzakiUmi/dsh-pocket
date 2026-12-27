@@ -28,6 +28,8 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSubmit
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentAuthSubmit
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentPlanReviewSendNote
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonWaitingApproval
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.riskAllowForChatBody
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.riskFullAccessAction
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOption
@@ -72,6 +74,7 @@ class AgentScreenTest {
                         onInterrupt = { _, text, _, _ -> events += "interrupt:$text" },
                         onSendAttachments = { _, _, _, _, _ -> events += "files" },
                         onRespond = { id, decision, _ -> events += "respond:$id:${decision.wire}" },
+                        onAllowForSession = { _, request, confirmed -> events += "session:" + request.requestId + ":" + confirmed },
                         onAnswer = { id, answers -> events += "answer:$id:${answers?.map { it.selected }}" },
                     ),
                     drafts = drafts,
@@ -143,6 +146,45 @@ class AgentScreenTest {
         compose.onNodeWithText("A").performScrollTo().performClick()
         compose.onNodeWithText(strings.chatSubmit).performScrollTo().assertIsEnabled().performClick()
         assertEquals(listOf("respond:r:allow-once", "answer:q:[[A]]"), recorded())
+    }
+
+    @Test fun sessionPermissionIsSeparateFromTheBackendRuleAndConfirmationBelongsToOneCard() {
+        val prompt = AgentPermissionRequest("r", "shell", "npm test", listOf(
+            AgentPermissionChoice("once", "allow-once", "Once"),
+            AgentPermissionChoice("always", "allow-always", "Always allow: npm test"),
+        ))
+        fun showing(request: AgentPermissionRequest) = AgentUiState(
+            chat = chat(AgentTimelineSnapshot(permissions = listOf(request))))
+        show(showing(prompt))
+        compose.onNodeWithTag("approval-allow-always").performScrollTo().performClick()
+        compose.onNodeWithTag("approval-allow-session").performScrollTo().performClick()
+        compose.onNodeWithText(strings.riskAllowForChatBody).assertExists()
+        compose.onNodeWithText(strings.commonCancel).performClick()
+        assertEquals(listOf("respond:r:allow-always"), recorded())
+        compose.onNodeWithTag("approval-allow-session").performScrollTo().performClick()
+        compose.runOnIdle { state = showing(prompt.copy(ticket = AgentWorkId())) }
+        compose.onNodeWithTag("risk-confirm").assertDoesNotExist()
+        compose.onNodeWithTag("approval-allow-session").performScrollTo().performClick()
+        compose.onNodeWithTag("risk-confirm").performClick()
+        assertEquals(listOf("respond:r:allow-always", "session:r:true"), recorded())
+        compose.runOnIdle {
+            state = showing(prompt.copy(choices = listOf(AgentPermissionChoice("no", "reject", "No"))))
+        }
+        compose.onNodeWithTag("approval-allow-session").assertDoesNotExist()
+        compose.onNodeWithTag("approval-allow-always").assertDoesNotExist()
+    }
+
+    @Test fun theModeCapsuleCanTurnOffSyntheticSessionGrantsEvenOnOlderHosts() {
+        val live = chat()
+        val normal = AgentSessionCapabilities(mode = "default")
+        show(AgentUiState(chat = live.copy(capabilities = normal)))
+        compose.onNodeWithTag("agent-mode-quick-reset").assertDoesNotExist()
+        compose.runOnIdle {
+            state = AgentUiState(chat = live.copy(capabilities = normal.copy(
+                mode = "bypassPermissions", syntheticBypass = true)))
+        }
+        compose.onNodeWithTag("agent-mode-quick-reset").performClick()
+        assertEquals(listOf("mode:default:false"), recorded())
     }
 
     @Test fun planReviewOnlySendsTheRequestedRevisionAfterConfirmation() {

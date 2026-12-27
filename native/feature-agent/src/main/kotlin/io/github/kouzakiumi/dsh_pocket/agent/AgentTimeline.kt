@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionCost
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPermissionDecision
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
@@ -26,7 +27,23 @@ data class AgentPermissionRequest(
     val detail: String?,
     val choices: List<AgentPermissionChoice>,
     val ticket: AgentWorkId = AgentWorkId(),
+    /** Older Hosts omit options. An unreadable list must not acquire those default grants. */
+    val defaultChoices: Boolean = choices.isEmpty(),
 )
+
+/** Only unambiguous backend choices are actionable. Refusal remains possible on malformed requests. */
+internal fun permissionChoices(request: AgentPermissionRequest): List<Pair<AgentPermissionDecision, String?>> {
+    if (request.choices.isEmpty() && request.defaultChoices) {
+        return listOf(AgentPermissionDecision.ALLOW_ONCE to null, AgentPermissionDecision.REJECT to null)
+    }
+    val ids = request.choices.groupingBy { it.id }.eachCount()
+    val offered = request.choices.mapNotNull { choice ->
+        if (choice.id.isBlank() || ids[choice.id] != 1) return@mapNotNull null
+        AgentPermissionDecision.entries.firstOrNull { it.wire == choice.kind }?.let { it to choice.id }
+    }
+    return if (offered.any { it.first == AgentPermissionDecision.REJECT }) offered
+    else offered + (AgentPermissionDecision.REJECT to null)
+}
 
 data class AgentQuestionOption(val label: String, val description: String?)
 data class AgentPlanReview(val approve: String?, val alternatives: List<String>, val decline: String?)
@@ -350,6 +367,7 @@ class AgentTimeline(private val lane: Boolean = false) {
                 val optionId = option.text("id") ?: return@mapNotNull null
                 AgentPermissionChoice(optionId, option.text("kind").orEmpty(), option.text("label"))
             },
+            defaultChoices = "options" !in request || (request["options"] as? JsonArray)?.isEmpty() == true,
         )
         val callId = request.text("callId") ?: return
         permissionCalls[id] = callId

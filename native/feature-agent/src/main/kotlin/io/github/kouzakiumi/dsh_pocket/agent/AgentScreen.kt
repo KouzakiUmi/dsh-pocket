@@ -24,6 +24,8 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -80,6 +82,9 @@ import io.github.kouzakiumi.dsh_pocket.chat.shouldClearDraftAfterAccept
 import io.github.kouzakiumi.dsh_pocket.chat.shouldClearQuoteAfterAccept
 import io.github.kouzakiumi.dsh_pocket.chat.slashQuery
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
+import io.github.kouzakiumi.dsh_pocket.core.design.AskGuideLink
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.GuideTopic
 import io.github.kouzakiumi.dsh_pocket.chat.withChatQuote
 import io.github.kouzakiumi.dsh_pocket.chat.ChatFileDraft
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -145,6 +150,7 @@ data class AgentScreenActions(
     val keyPage: (@Composable (String, () -> Boolean, () -> Unit) -> Unit)? = null,
     val onInterrupt: ((AgentWorkId, String, List<PromptImage>, List<ChatFileDraft>) -> Unit)? = null,
     val busySteer: Boolean = false,
+    val onAllowForSession: ((AgentChat, AgentPermissionRequest, Boolean) -> Unit)? = null,
 )
 
 object AgentTags {
@@ -538,7 +544,12 @@ private fun ChatPage(
         }
     }
     // The composer footer may fold away as the sheet takes focus. The dialog belongs to the visit.
-    var controls by remember(chat.connection) { mutableStateOf(false) }
+    var controls by remember(chat.connection, chat.activity.attachment) { mutableStateOf(false) }
+    fun resetMode() {
+        if (actions.ownsComposer(chat) && isBypassMode(chat.capabilities.mode)) {
+            actions.controls.onMode(chat.safeDefaultMode, false)
+        }
+    }
     fun openControls() {
         details = false
         controls = true
@@ -618,7 +629,7 @@ private fun ChatPage(
                 welcome -> AgentWelcome(chat, backend, strings, onSuggestion = {
                     draft.setTextAndPlaceCursorAtEnd(it)
                     focus.requestFocus()
-                }, onControls = ::openControls)
+                }, onControls = ::openControls, onResetMode = ::resetMode)
                 log.items.isEmpty() && log.running && pending == 0 -> Text(strings.chatReplying)
                 else -> ChatTimeline(
                     log.items, remember(strings) { buildChatTimelineLabels(strings) }, Modifier.fillMaxSize().chatScrollEdges(timeline),
@@ -663,7 +674,8 @@ private fun ChatPage(
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (!typingLandscape && !welcome && chat.showsMode) {
                 Box(Modifier.widthIn(max = 160.dp)) {
-                    AgentControlChip(chat, strings, mode = true, channelAvailable = routes, onOpen = ::openControls)
+                    AgentControlChip(chat, strings, mode = true, channelAvailable = routes,
+                        onReset = ::resetMode, onOpen = ::openControls)
                 }
             }
             if (!details && (!typingLandscape || chat.activity.panel != null)) {
@@ -778,7 +790,7 @@ private fun Requests(chat: AgentChat, strings: L10n, actions: AgentScreenActions
     ) {
         for (request in permissions) {
             key(request.ticket) {
-                PermissionCard(request, strings, connected && request.requestId !in chat.answering, actions)
+                PermissionCard(chat, request, strings, connected && !chat.configuring && request.requestId !in chat.answering, actions)
             }
         }
         for (request in questions) {
@@ -808,22 +820,9 @@ internal fun formatAllowAlwaysLabel(strings: L10n, raw: String?): String {
     return if (scope.isEmpty()) strings.chatAllowSimilar else strings.chatAllowSimilarRule(scope)
 }
 
-/** The offered choices that this client understands; refusing is always possible. */
-internal fun permissionChoices(request: AgentPermissionRequest): List<Pair<AgentPermissionDecision, String?>> {
-    val offered = request.choices.mapNotNull { choice ->
-        AgentPermissionDecision.entries.firstOrNull { it.wire == choice.kind }?.let { it to choice.id }
-    }
-    return when {
-        request.choices.isEmpty() ->
-            listOf(AgentPermissionDecision.ALLOW_ONCE to null, AgentPermissionDecision.REJECT to null)
-        offered.none { it.first == AgentPermissionDecision.REJECT } ->
-            offered + (AgentPermissionDecision.REJECT to null)
-        else -> offered
-    }
-}
-
 @Composable
 private fun PermissionCard(
+    chat: AgentChat,
     request: AgentPermissionRequest,
     strings: L10n,
     enabled: Boolean,
@@ -834,26 +833,71 @@ private fun PermissionCard(
             Text(request.title, style = MaterialTheme.typography.titleSmall)
             request.detail?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             val choices = permissionChoices(request)
-            val order = listOf(AgentPermissionDecision.REJECT, AgentPermissionDecision.ALLOW_ONCE,
-                AgentPermissionDecision.ALLOW_ALWAYS)
-            for ((decision, optionId) in choices.sortedBy { order.indexOf(it.first) }) {
-                val generic = when (decision) {
-                    AgentPermissionDecision.ALLOW_ONCE -> strings.chatAllowOnce
-                    AgentPermissionDecision.ALLOW_ALWAYS ->
-                        formatAllowAlwaysLabel(strings, request.choices.firstOrNull { it.id == optionId }?.label)
-                    AgentPermissionDecision.REJECT -> strings.chatDecline
+            fun respond(choice: Pair<AgentPermissionDecision, String?>) {
+                if (enabled && actions.ownsRequest(request.ticket)) {
+                    actions.onRespond(request.requestId, choice.first, choice.second)
                 }
-                // Several grants of one kind differ only in the backend's own words.
-                val label = if (decision != AgentPermissionDecision.ALLOW_ALWAYS && choices.count { it.first == decision } > 1) {
-                    request.choices.firstOrNull { it.id == optionId }?.label ?: generic
-                } else {
-                    generic
+            }
+            fun option(choice: Pair<AgentPermissionDecision, String?>) =
+                request.choices.firstOrNull { it.id == choice.second }?.label
+            val reject = choices.filter { it.first == AgentPermissionDecision.REJECT }
+            val once = choices.filter { it.first == AgentPermissionDecision.ALLOW_ONCE }
+            if (reject.size == 1 && once.size == 1) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton({ respond(reject.single()) }, Modifier.weight(1f), enabled = enabled) {
+                        Text(strings.chatDecline)
+                    }
+                    Button({ respond(once.single()) }, Modifier.weight(1f), enabled = enabled) {
+                        Text(strings.chatAllowOnce)
+                    }
                 }
-                OutlinedButton(
-                    { if (actions.ownsRequest(request.ticket)) actions.onRespond(request.requestId, decision, optionId) },
-                    Modifier.fillMaxWidth(),
-                    enabled = enabled,
-                ) { Text(label) }
+            } else {
+                // A backend can offer multiple choices of one kind, each with its own scope.
+                for (choice in reject) OutlinedButton({ respond(choice) }, Modifier.fillMaxWidth(), enabled = enabled) {
+                    Text(if (reject.size > 1) option(choice) ?: strings.chatDecline else strings.chatDecline)
+                }
+                for (choice in once) Button({ respond(choice) }, Modifier.fillMaxWidth(), enabled = enabled) {
+                    Text(if (once.size > 1) option(choice) ?: strings.chatAllowOnce else strings.chatAllowOnce)
+                }
+            }
+            for (choice in choices.filter { it.first == AgentPermissionDecision.ALLOW_ALWAYS }) {
+                FilledTonalButton({ respond(choice) }, Modifier.fillMaxWidth().testTag("approval-allow-always"),
+                    enabled = enabled) {
+                    Text(formatAllowAlwaysLabel(strings, option(choice)))
+                }
+            }
+            val allow = actions.onAllowForSession
+            val grant = chat.sessionGrant(request)
+            if (allow != null && grant != null) {
+                val ready = enabled && !chat.sending && !chat.stopping && chat.answering.isEmpty()
+                var confirm by remember(ready, chat.activity.attachment, chat.capabilities.mode, grant) {
+                    mutableStateOf(false)
+                }
+                TextButton({ confirm = true }, Modifier.align(Alignment.CenterHorizontally)
+                    .testTag("approval-allow-session"), enabled = ready) {
+                    Text(strings.chatAllowSessionBypass, color = if (ready) DshThemeTokens.colors.warning else Color.Unspecified)
+                }
+                if (confirm) AlertDialog(
+                    onDismissRequest = { confirm = false },
+                    title = { Text(strings.riskAllowForChatTitle) },
+                    text = {
+                        Column {
+                            Text(strings.riskAllowForChatBody)
+                            AskGuideLink(GuideTopic.AllowForChat, strings.riskAskAi) { confirm = false }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton({
+                            if (ready && confirm && actions.ownsRequest(request.ticket)) {
+                                confirm = false
+                                allow(chat, request, true)
+                            }
+                        }, Modifier.testTag("risk-confirm")) { Text(strings.riskAllowForChatAction) }
+                    },
+                    dismissButton = {
+                        TextButton({ confirm = false }) { Text(strings.commonCancel) }
+                    },
+                )
             }
         }
     }

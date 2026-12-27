@@ -147,6 +147,33 @@ fun isBypassMode(mode: String?): Boolean = mode in setOf(
     "full_access",
 )
 
+/** Same safe selection as AgentModeCapsule, including old Hosts without a modes list. */
+internal val AgentChat.safeDefaultMode: String
+    get() {
+        val preferred = if (backendId == "codex") "auto" else "default"
+        val modes = capabilities.modes
+        return modes.firstOrNull { it.id == preferred }?.id
+            ?: modes.firstOrNull { it.id.isNotBlank() && !isBypassMode(it.id) }?.id
+            ?: preferred
+    }
+
+internal data class AgentSessionGrant(val mode: String, val onceId: String?)
+
+/** Use protocol ids, never labels, to distinguish the mode from the backend's persistent rules. */
+internal fun AgentChat.sessionGrant(request: AgentPermissionRequest): AgentSessionGrant? {
+    if (key.isNullOrBlank() || request.requestId.isBlank() || timeline.permissions.none { it === request }) return null
+    val once = permissionChoices(request).singleOrNull { it.first == AgentPermissionDecision.ALLOW_ONCE } ?: return null
+    val modes = capabilities.modes
+    val mode = modes.firstOrNull { isBypassMode(it.id) }?.id ?: when {
+        // Only use the 2.3.25 built-in defaults on Hosts with no advertised mode inventory.
+        modes.isNotEmpty() -> return null
+        backendId == "codex" -> "full-access"
+        backendId in setOf("claude", "dsh", "acp:dsh", "acp:agy") -> "bypassPermissions"
+        else -> return null
+    }
+    return AgentSessionGrant(mode, once.second)
+}
+
 /** Reads of a lost session are retried; writes never are. */
 private val ReattachDelays = longArrayOf(1_000, 2_000, 4_000)
 
@@ -569,14 +596,54 @@ class AgentController(
     }
 
     fun respond(requestId: String, decision: AgentPermissionDecision, optionId: String? = null) {
-        val request = mutable.value.chat?.timeline?.permissions?.singleOrNull { it.requestId == requestId } ?: return
+        val chat = mutable.value.chat ?: return
+        if (chat.configuring) return
+        val request = chat.timeline.permissions.singleOrNull { it.requestId == requestId } ?: return
         if ((decision to optionId) !in permissionChoices(request)) return
-        answer(requestId, { chat -> chat.timeline.permissions.any { it === request } }) { key, owner ->
+        respondTo(request, decision, optionId)
+    }
+
+    private fun respondTo(
+        request: AgentPermissionRequest,
+        decision: AgentPermissionDecision,
+        optionId: String?,
+        current: (AgentChat) -> Boolean = { true },
+    ) {
+        val requestId = request.requestId
+        answer(requestId, { chat -> chat.timeline.permissions.any { it === request } }, current) { key, owner ->
             val already = operations.respondPermission(key, requestId, decision, optionId)
             if (already != null && owner == generation) {
                 notice(AgentNotice.AlreadyAnswered(already.startsWith("allow")))
             }
         }
+    }
+
+    /** Only a confirmed card may switch this attachment. New Hosts settle it as part of mode. */
+    internal fun allowForSession(
+        shown: AgentChat,
+        request: AgentPermissionRequest,
+        riskAccepted: Boolean = false,
+        current: () -> Boolean = { true },
+    ) {
+        if (!riskAccepted) return
+        val grant = shown.sessionGrant(request) ?: return
+        fun pending(chat: AgentChat) = current() && activity.ownsRequest(request.ticket) &&
+            chat.key == shown.key && chat.backendId == shown.backendId &&
+            chat.activity.attachment === shown.activity.attachment && chat.sessionGrant(request) == grant &&
+            chat.answering.isEmpty() && !chat.stopping && mutable.value.history == null
+        fun canStart(chat: AgentChat) = pending(chat) && chat.capabilities.mode == shown.capabilities.mode
+        if (!canStart(mutable.value.chat ?: return)) return
+        configure(AgentSetting.MODE, beforeRequest = ::canStart, onApplied = { live ->
+            if (live.capabilities.mode != grant.mode) {
+                notice(AgentNotice.ConfigUnconfirmed(live.backendId, AgentSetting.MODE))
+            } else if (pending(live)) {
+                // Older Hosts acknowledge the mode but leave the original card waiting.
+                respondTo(request, AgentPermissionDecision.ALLOW_ONCE, grant.onceId) {
+                    current() && activity.ownsRequest(request.ticket) && it.capabilities.mode == grant.mode &&
+                        it.activity.attachment === shown.activity.attachment && mutable.value.history == null
+                }
+            }
+        }) { key, chat -> changeMode(key, chat.backendId, grant.mode) }
     }
 
     /** One answer per question, in order; null declines. */
@@ -628,7 +695,13 @@ class AgentController(
         }
     }
 
-    fun controlActions() = AgentControlActions(::refreshCapabilities, ::setModel, ::setEffort, ::setMode)
+    fun controlActions(current: () -> Boolean = { true }): AgentControlActions {
+        val shown = mutable.value.chat
+        return AgentControlActions(::refreshCapabilities, ::setModel, ::setEffort) { mode, accepted ->
+            if (shown != null && current() && activity.ownsComposer(shown) &&
+                shown.capabilities == mutable.value.chat?.capabilities) setMode(mode, accepted)
+        }
+    }
 
     /** Reads what the session is set to now. */
     fun refreshCapabilities() = configure(AgentSetting.MODEL) { key, _ ->
@@ -674,14 +747,17 @@ class AgentController(
     /** A mode that skips permission prompts needs [riskAccepted] from an explicit confirmation. */
     fun setMode(mode: String, riskAccepted: Boolean = false) {
         val chat = mutable.value.chat ?: return
-        if (mode == chat.capabilities.mode || chat.capabilities.modes.none { it.id == mode }) return
+        val reset = isBypassMode(chat.capabilities.mode) && mode == chat.safeDefaultMode
+        if (mode == chat.capabilities.mode || (!reset && chat.capabilities.modes.none { it.id == mode })) return
         if (isBypassMode(mode) && !riskAccepted) return
-        configure(AgentSetting.MODE) { key, _ ->
-            val result = operations.setMode(key, mode)
-            ({ old: AgentSessionCapabilities ->
-                old.copy(mode = result.mode, syntheticBypass = result.synthetic)
-            }) to null
-        }
+        configure(AgentSetting.MODE) { key, target -> changeMode(key, target.backendId, mode) }
+    }
+
+    private suspend fun changeMode(key: String, backendId: String, mode: String): ConfigReply {
+        val result = operations.setMode(key, mode)
+        return ({ old: AgentSessionCapabilities ->
+            old.copy(mode = result.mode, syntheticBypass = result.synthetic)
+        }) to if (result.mode != mode) AgentNotice.ConfigUnconfirmed(backendId, AgentSetting.MODE) else null
     }
 
     /**
@@ -690,6 +766,8 @@ class AgentController(
      */
     private fun configure(
         setting: AgentSetting?,
+        beforeRequest: (AgentChat) -> Boolean = { true },
+        onApplied: ((AgentChat) -> Unit)? = null,
         request: suspend (key: String, chat: AgentChat) -> ConfigReply,
     ) {
         val chat = mutable.value.chat ?: return
@@ -703,12 +781,15 @@ class AgentController(
         mutable.update { it.copy(notice = null) }
         scope.launch {
             try {
+                val live = mutable.value.chat ?: return@launch
+                if (token !== configRequest || owner != generation ||
+                    live.activity.attachment !== chat.activity.attachment || !beforeRequest(live)) return@launch
+                val (change, problem) = request(key, chat)
                 if (token !== configRequest || owner != generation ||
                     mutable.value.chat?.activity?.attachment !== chat.activity.attachment) return@launch
-                val (change, problem) = request(key, chat)
-                if (token !== configRequest || owner != generation) return@launch
                 updateChat(owner) { it.copy(capabilities = pushedConfig(change(it.capabilities))) }
                 if (problem != null) notice(problem)
+                else if (onApplied != null) mutable.value.chat?.let(onApplied)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: DshRemoteException) {
@@ -729,6 +810,7 @@ class AgentController(
     private fun answer(
         requestId: String,
         pending: (AgentChat) -> Boolean,
+        current: (AgentChat) -> Boolean = { true },
         deliver: suspend (key: String, owner: Int) -> Unit,
     ) {
         val chat = mutable.value.chat ?: return
@@ -741,7 +823,7 @@ class AgentController(
             if (owner != generation || live.activity.attachment !== chat.activity.attachment ||
                 live.key != key || live.connection != AgentConnection.Connected || !pending(live)) return@launch
             // The card goes when the Host settles it. A failure only re-enables it.
-            if (!write(owner) { deliver(key, owner) }) {
+            if (!current(live) || !write(owner) { deliver(key, owner) }) {
                 updateChat(owner) { if (pending(it)) it.copy(answering = it.answering - requestId) else it }
             }
         }
