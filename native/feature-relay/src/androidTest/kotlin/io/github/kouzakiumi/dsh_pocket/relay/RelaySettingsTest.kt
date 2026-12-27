@@ -29,6 +29,30 @@ class RelaySettingsTest {
     private val prefs = FlutterSharedPrefsStore(context, file)
     private val calls = CopyOnWriteArrayList<String>()
 
+    @Test fun directButtonsUseTheServerListWithGitHubFirstAndGenericFallback() {
+        val providers = listOf("zhihu", "github", "google").map { OAuthProvider(it, it, "/unused") }
+        val picked = mutableListOf<String?>()
+        val list = androidx.compose.runtime.mutableStateOf(providers)
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                androidx.compose.foundation.layout.Column {
+                    ProviderButtons(strings, list.value, true) { picked.add(it?.id) }
+                }
+            }
+        }
+        val github = compose.onNodeWithTag("remote-auth-github")
+        val zhihu = compose.onNodeWithTag("remote-auth-zhihu")
+        val google = compose.onNodeWithTag("remote-auth-google")
+        assertTrue(github.fetchSemanticsNode().boundsInRoot.top < zhihu.fetchSemanticsNode().boundsInRoot.top)
+        assertTrue(zhihu.fetchSemanticsNode().boundsInRoot.top < google.fetchSemanticsNode().boundsInRoot.top)
+        google.performClick()
+        compose.runOnIdle { list.value = emptyList() }
+        github.assertDoesNotExist()
+        compose.onNodeWithTag("remote-auth-browser").performClick()
+        compose.runOnIdle { assertEquals(listOf("google", null), picked) }
+        assertTrue(calls.isEmpty())
+    }
+
     @After fun cleanup() { context.deleteSharedPreferences(file) }
 
     private val local = object : DshCarrier {

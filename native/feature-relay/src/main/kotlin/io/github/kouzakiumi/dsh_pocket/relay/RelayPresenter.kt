@@ -91,7 +91,7 @@ internal class RelayPresenter(
 
     fun restore() = restoreHost(null)
 
-    fun restoreHost(id: String?) = perform(Operation.Load) {
+    fun restoreHost(id: String?, directory: Boolean = false) = perform(Operation.Load) {
         val saved = withContext(Dispatchers.IO) {
             val value = preferences.string(SERVER_PREF)?.takeIf { it.isNotEmpty() } ?: DEFAULT_SERVER
             serverOrigin(value) to (preferences.boolean(COMPACT_PREF) ?: false)
@@ -99,6 +99,13 @@ internal class RelayPresenter(
         compact = saved.second
         select(saved.first, persist = false)
         refresh()
+        if (directory && user == null) {
+            // The legacy server can omit discovery. Keep the generic browser
+            // action in that case and retry discovery on an explicit tap.
+            providers = try { active().api.providers() }
+                catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { emptyList() }
+        }
         if (id != null && hosts.singleOrNull { it.id == id } != null) {
             val account = active()
             val peer = withContext(Dispatchers.IO) { account.inspect(id) }
@@ -138,6 +145,9 @@ internal class RelayPresenter(
     fun selectServer(value: String) = perform(Operation.Load) {
         select(value, persist = true)
         refresh()
+        if (user == null) providers = try { active().api.providers() }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { emptyList() }
     }
 
     fun toggleCompact(value: Boolean) = perform(Operation.Save) {
@@ -161,11 +171,13 @@ internal class RelayPresenter(
         if (providers.isEmpty()) throw RelayFailure("OAUTH_PROVIDER_UNAVAILABLE")
     }
 
-    fun browser(provider: OAuthProvider) = perform(Operation.Browser) {
-        if (provider !in providers) throw RelayFailure("LOGIN_CANCELLED")
+    fun browser(provider: OAuthProvider?) = perform(Operation.Browser) {
+        if (provider != null && provider !in providers) throw RelayFailure("LOGIN_CANCELLED")
         val account = active()
+        val choice = account.api.providers().firstOrNull { provider == null || it.id == provider.id }
+            ?: throw RelayFailure("OAUTH_PROVIDER_UNAVAILABLE")
         withContext(Dispatchers.IO) {
-            account.signIn(provider) { url -> withContext(Dispatchers.Main.immediate) { openBrowser(url) } }
+            account.signIn(choice) { url -> withContext(Dispatchers.Main.immediate) { openBrowser(url) } }
         }
         refresh()
     }

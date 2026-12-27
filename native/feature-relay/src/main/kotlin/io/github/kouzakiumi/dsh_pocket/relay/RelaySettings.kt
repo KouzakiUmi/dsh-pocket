@@ -38,6 +38,14 @@ fun RelaySettings(
     initialHost: String? = null,
     onConnected: (RelaySession) -> Boolean,
 ) {
+    val presenter = rememberRelayPresenter(strings, localCarrier, localOrigin, onConnected)
+    key(presenter) { RelayScreen(strings, presenter, initialHost, onBack) }
+}
+
+@Composable
+internal fun rememberRelayPresenter(
+    strings: L10n, localCarrier: DshCarrier?, localOrigin: String?, onConnected: (RelaySession) -> Boolean,
+): RelayPresenter {
     val context = LocalContext.current
     val connected by rememberUpdatedState(onConnected)
     val scope = rememberCoroutineScope()
@@ -64,10 +72,10 @@ fun RelaySettings(
             connected = { connected(it) },
         )
     }
-    key(presenter) { RelayScreen(strings, presenter, initialHost, onBack) }
+    return presenter
 }
 
-private fun String.display() = filterNot {
+internal fun String.display() = filterNot {
     it.isISOControl() || it in '\u202a'..'\u202e' || it in '\u2066'..'\u2069' || it == '\u200f'
 }.take(128)
 
@@ -199,7 +207,7 @@ internal fun RelayScreen(s: L10n, page: RelayPresenter, initialHost: String? = n
 }
 
 @Composable
-private fun RelayDialogs(s: L10n, page: RelayPresenter) {
+internal fun RelayDialogs(s: L10n, page: RelayPresenter) {
     val dismiss = { page.prompt = null }
     when (val dialog = page.prompt) {
         null -> Unit
