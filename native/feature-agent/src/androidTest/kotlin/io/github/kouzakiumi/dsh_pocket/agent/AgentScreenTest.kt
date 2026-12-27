@@ -43,7 +43,7 @@ class AgentScreenTest {
     private val events = mutableListOf<String>()
     private var state by mutableStateOf(AgentUiState())
 
-    private fun show(initial: AgentUiState) {
+    private fun show(initial: AgentUiState, drafts: AgentDrafts? = null) {
         state = initial
         compose.setContent {
             DshTheme(darkTheme = false) {
@@ -64,6 +64,7 @@ class AgentScreenTest {
                         onRespond = { id, decision, _ -> events += "respond:$id:${decision.wire}" },
                         onAnswer = { id, answers -> events += "answer:$id:${answers?.map { it.selected }}" },
                     ),
+                    drafts = drafts,
                 )
             }
         }
@@ -200,6 +201,38 @@ class AgentScreenTest {
         compose.onNodeWithTag(ChatComposerTags.Quote).assertExists()
         compose.runOnIdle { state = state.copy(chat = chat(log)) }
         compose.onNodeWithTag(ChatComposerTags.Quote).assertDoesNotExist()
+    }
+
+    @Test fun aHostKeepsAgentTextAndQuotesSeparateAndMovesTheEditorWhenTheLiveKeyArrives() {
+        val log = AgentTimelineSnapshot(items = listOf(AssistantChatItem("a1", "quote", "", seq = 1)))
+        val first = AgentChat("claude", initialDraft = "handoff", connection = AgentConnection.Connected, timeline = log)
+        val live = first.copy(key = "claude/s1")
+        val other = AgentChat("claude", key = "claude/s2", connection = AgentConnection.Connected)
+        val stored = mutableMapOf(first.storageKey to "draft")
+        val drafts = AgentDrafts(read = stored::get, write = { key, text -> stored[key] = text })
+        show(AgentUiState(chat = first), drafts)
+        val field = compose.onNodeWithTag(ChatComposerTags.Field)
+        field.assertTextContains("draft\n\nhandoff")
+        compose.onNodeWithTag("chat_item-a1-more").performClick()
+        compose.onNodeWithTag("chat_item-a1-quote").performClick()
+        compose.runOnIdle { state = state.copy(chat = live) }
+        compose.onNodeWithTag(ChatComposerTags.Quote).assertExists()
+        compose.runOnIdle { assertEquals("", stored[first.storageKey]); state = state.copy(chat = other) }
+        compose.onNodeWithTag(ChatComposerTags.Quote).assertDoesNotExist()
+        field.performTextInput("second")
+        compose.runOnIdle { state = state.copy(chat = chat(log)) }
+        field.assertTextContains("draft\n\nhandoff")
+        compose.onNodeWithTag(ChatComposerTags.Quote).assertExists()
+        compose.runOnIdle {
+            assertEquals("second", stored[other.storageKey])
+            drafts.close()
+            state = state.copy(chat = other.copy(draftKey = "retired"))
+        }
+        compose.onNodeWithTag(ChatComposerTags.Quote).assertDoesNotExist()
+        field.performTextInput("late")
+        compose.runOnIdle { state = state.copy(chat = null) }
+        compose.runOnIdle { assertEquals("second", stored[other.storageKey]) }
+        assertEquals(emptyList<String>(), recorded())
     }
 
     @Test fun readingOlderAgentMessagesOffersTheSharedJumpAndDoesNotFollowAnAppend() {

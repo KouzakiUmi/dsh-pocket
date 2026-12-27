@@ -378,13 +378,14 @@ class ChatImageInput internal constructor(
 /** Keeps the pending images across activity recreation. */
 /** Login-private, memory-only attachment drafts. Never cache a URI grant, camera
  * request, in-flight read, submission receipt or remote upload reference. */
-class ChatDraftMedia {
+class ChatDraftMedia : AutoCloseable {
     private val saved = linkedMapOf<String, QueuedChatAttachments>()
     private val forgotten = mutableSetOf<String>()
+    private var closed = false
 
     internal fun save(key: String, draft: QueuedChatAttachments?) {
         saved.remove(key)
-        if (draft == null || key in forgotten) return
+        if (closed || draft == null || key in forgotten) return
         saved[key] = draft
         while (saved.size > 30 || saved.values.sumOf { row ->
                 row.entries.sumOf { it.loaded.byteCount.toLong() }
@@ -394,6 +395,16 @@ class ChatDraftMedia {
     }
 
     internal fun take(key: String) = saved.remove(key)
+
+    fun move(from: String, to: String) {
+        if (from != to) saved.remove(from)?.let { save(to, it) }
+    }
+
+    override fun close() {
+        closed = true
+        saved.clear()
+        forgotten.clear()
+    }
 
     fun forget(key: String) {
         saved.remove(key)
@@ -428,6 +439,8 @@ internal class ChatImageHolder : ViewModel() {
     }
 
     override fun onCleared() {
+        // A navigation entry may close before the Host editor does.
+        input?.let { media?.save(key, it.completedDraft()) }
         input?.close()
         input = null
         media = null

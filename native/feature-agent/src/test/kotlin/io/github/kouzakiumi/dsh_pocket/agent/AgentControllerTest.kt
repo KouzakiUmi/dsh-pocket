@@ -27,6 +27,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AgentControllerTest {
+    @Test fun agentDraftKeysTrackSavedAndLiveConversationsWithoutReusingAnotherBackendOrMainChat() {
+        val pending = AgentChat("claude")
+        val saved = AgentChat("claude", sessionId = "s1")
+        val attached = AgentChat("claude", key = "claude/s1")
+        assertEquals(saved.storageKey, attached.storageKey)
+        assertEquals(saved.draftOrigin, saved.copy(key = "alternate").draftOrigin)
+        assertEquals(pending.draftOrigin, pending.copy(key = "claude/s1").draftOrigin)
+        assertTrue(pending.storageKey != attached.storageKey)
+        assertTrue(pending.storageKey != AgentChat("claude", key = "new").storageKey)
+        assertTrue(attached.storageKey != AgentChat("other", key = "claude/s1").storageKey)
+        assertTrue(AgentChat("a:b", key = "c").storageKey != AgentChat("a", key = "b:c").storageKey)
+        assertTrue(attached.storageKey != attached.key)
+    }
+
     private val sent = mutableListOf<Pair<String, JsonObject>>()
     private val replies = mutableMapOf<String, suspend () -> String>()
     private val pushes = MutableSharedFlow<AgentPush>(extraBufferCapacity = 64)
