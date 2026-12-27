@@ -48,6 +48,10 @@ internal data class UpdateReceipt(val status: String = "none", val error: String
     val unresolved get() = status == "pending" || status == "unknown"
     val verified get() = status == "installed" || status == "superseded"
 
+    // Losing a journal during a read cannot turn an uncertain dispatch into a retryable one.
+    fun refreshed(next: UpdateReceipt, acknowledged: Boolean): UpdateReceipt =
+        if (unresolved && next.status == "none" && !(acknowledged && canEnd)) this else next
+
     companion object {
         fun read(result: Map<String, Any?>, current: InstalledPocket): UpdateReceipt {
             val status = result["state"] as? String ?: return UpdateReceipt("unknown")
@@ -81,6 +85,8 @@ internal data class PocketUpdateStatus(
     val isSkipped get() = offer != null && skipped == offer.tag.drop(1)
     val percent get() = total?.takeIf { it > 0 }?.let { (received * 100 / it).coerceIn(0, 100) }
     val mayPrompt get() = auto && !checkFailed && offer != null && !isSkipped && !busy && !checking
+
+    fun cancelled() = copy(task = UpdateTask.Idle, ready = null, received = 0, total = null, issue = null)
 
     fun checked(next: PocketRelease?, date: String?): PocketUpdateStatus {
         val same = next != null && offer?.tag == next.tag && offer.apk == next.apk
@@ -128,6 +134,9 @@ internal fun updateDue(now: Long, checked: Long?, attempted: Long?): Boolean {
     fun elapsed(since: Long?, hours: Int) = since == null || now < since || now - since >= hours * 3600000L
     return elapsed(checked, 24) && elapsed(attempted, 4)
 }
+
+/** A full package on disk needs only the staging copy. Leave the same 64 MiB margin as Flutter. */
+internal fun updateSpace(size: Long, cached: Boolean) = size * (if (cached) 1 else 2) + 64L * 1024 * 1024
 
 internal fun PocketRelease.cacheRecord(published: String?): String {
     val asset = JSONObject().put("name", apk.name).put("url", "$RELEASES/download/$tag/${apk.name}")

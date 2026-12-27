@@ -126,6 +126,13 @@ private fun UpdateDialog(updates: PocketUpdates, s: L10n, onPair: (() -> Unit)?,
     val context = LocalContext.current
     val activity = context.findComponentActivity()
     val offer = state.offer
+    val feedback = LocalDshFeedback.current
+    var previousTask by remember { mutableStateOf(state.task) }
+    LaunchedEffect(state.task) {
+        if (state.task == UpdateTask.Ready &&
+            (previousTask == UpdateTask.Downloading || previousTask == UpdateTask.Verifying)) feedback.emit(DshBeat.Success)
+        previousTask = state.task
+    }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {

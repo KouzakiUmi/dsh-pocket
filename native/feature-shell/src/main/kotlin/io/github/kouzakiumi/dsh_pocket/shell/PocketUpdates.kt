@@ -1,20 +1,20 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import android.app.Activity
 import android.app.Application
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.content.ActivityNotFoundException
-import android.app.Activity
 import androidx.core.content.FileProvider
-import java.lang.ref.WeakReference
-import kotlinx.coroutines.flow.update
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.PrefsStore
 import io.github.kouzakiumi.dsh_pocket.update.ApkInstaller
 import java.io.File
 import java.io.IOException
+import java.lang.ref.WeakReference
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -221,13 +221,17 @@ internal class PocketUpdates(
     }
 
     private suspend fun tryPatch(release: PocketRelease, out: File): Boolean {
+        val version = release.tag.drop(1)
+        if (runCatching { prefs.string("update_patch_failed") }.getOrNull() == version) return false
         val tag = "delta-${release.tag}"
         val patch = File(cache, "download.dshdelta")
+        var matched = false
         return try {
             val entries = release.patches(metadata("$RELEASES/download/$tag/pocket-delta.json"))
             val base = File(app.applicationInfo.sourceDir)
             val hash = base.updateDigest()
             val asset = entries[hash] ?: return false
+            matched = true
             download(tag, asset, patch)
             require(patch.updateDigest() == asset.digest)
             rebuildApk(base, hash, patch, out, release.apk)
@@ -236,6 +240,7 @@ internal class PocketUpdates(
             throw cancelled
         } catch (_: Exception) {
             currentCoroutineContext().ensureActive()
+            if (matched) runCatching { prefs.putString("update_patch_failed", version) }
             false
         } finally {
             patch.delete()
@@ -256,6 +261,15 @@ internal class PocketUpdates(
         }
     }
 
+    private suspend fun verifyCached(apk: File, release: PocketRelease, hashed: Boolean = false) {
+        try {
+            verify(apk, release, hashed)
+        } catch (e: UpdateFailure) {
+            if (e.issue.discard && apk == File(cache, release.apk.name)) apk.delete()
+            throw e
+        }
+    }
+
     fun prepare(release: PocketRelease) {
         if (!canUpdate || state.value.offer !== release || state.value.busy || job?.isActive == true) return
         state.update { it.copy(task = UpdateTask.Downloading, received = 0, total = release.apk.size, ready = null,
@@ -265,12 +279,13 @@ internal class PocketUpdates(
                 val file = withContext(Dispatchers.IO) {
                     if (!cache.isDirectory && !cache.mkdirs()) throw UpdateFailure(UpdateIssue.Storage)
                     val output = File(cache, release.apk.name)
-                    if (output.isFile && output.length() == release.apk.size && output.updateDigest() == release.apk.digest) {
+                    val cached = output.isFile && output.length() == release.apk.size && output.updateDigest() == release.apk.digest
+                    if (cache.usableSpace < updateSpace(release.apk.size, cached)) throw UpdateFailure(UpdateIssue.Space)
+                    if (cached) {
                         currentCoroutineContext().ensureActive()
                         state.update { it.copy(task = UpdateTask.Verifying) }
-                        verify(output, release, hashed = true)
+                        verifyCached(output, release, hashed = true)
                     } else {
-                        if (cache.usableSpace <= release.apk.size) throw UpdateFailure(UpdateIssue.Space)
                         val part = File(cache, "pocket.part.apk")
                         try {
                             val patched = tryPatch(release, part)
@@ -296,7 +311,7 @@ internal class PocketUpdates(
                 }
                 state.update { it.failed(issue) }
             } finally {
-                if (!isActive) state.update { it.copy(task = UpdateTask.Idle, ready = null, received = 0, total = null) }
+                if (!isActive) state.update { it.cancelled() }
             }
         }
     }
@@ -387,7 +402,8 @@ internal class PocketUpdates(
                     else access.reconcile()
                 }.getOrNull()
             }
-            publishReceipt(receipt(result, before.receipt))
+            val (next, current) = receipt(result, before.receipt)
+            publishReceipt(before.receipt.refreshed(next, acknowledged = acknowledge != null && focused) to current)
         }
     }
 
@@ -427,7 +443,7 @@ internal class PocketUpdates(
             val started = currentCoroutineContext()
             fun owns() = owner == attempt && started.isActive && state.value.offer === release && state.value.ready == file
             try {
-                withContext(Dispatchers.IO) { verify(file, release) }
+                withContext(Dispatchers.IO) { verifyCached(file, release) }
                 if (!owns()) return@launch
                 if (activity.isFinishing || activity.isDestroyed) throw UpdateFailure(UpdateIssue.Cancelled)
                 if (route == UpdateRoute.System) {
@@ -508,12 +524,15 @@ internal class PocketUpdates(
         state.update { it.copy(exporting = true) }
         return try {
             withContext(Dispatchers.IO) {
-                verify(file, release)
+                verifyCached(file, release)
                 val path = app.publishDownload(file, APK_MIME) { state.value.offer === release && state.value.ready == file }
                 if (path.endsWith(".apk")) path else path.removePrefix("Download/") + "/" + file.name
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (failure: UpdateFailure) {
+            state.update { it.failed(failure.issue) }
+            null
         } catch (_: Exception) {
             null
         } finally {
