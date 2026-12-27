@@ -918,8 +918,9 @@ fun ChatJumpToBottom(state: ChatTimelineState, strings: L10n, pendingCount: Int,
                     verticalAlignment = Alignment.CenterVertically) {
                     ChatGlyph(0xe082, size = 18, color = DshThemeTokens.colors.warning)
                     Spacer(Modifier.width(8.dp))
-                    Text(strings.chatWaitingCount(pendingCount.toLong()), Modifier.weight(1f, fill = false),
-                        style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    JumpCount(strings.chatWaitingCount(pendingCount.toLong()),
+                        MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                        Modifier.weight(1f, fill = false))
                     Spacer(Modifier.width(4.dp))
                     ChatGlyph(0xe00e, size = 18, color = colors.onSurfaceVariant)
                 }
@@ -939,11 +940,7 @@ fun ChatJumpToBottom(state: ChatTimelineState, strings: L10n, pendingCount: Int,
                         val label = if (count > 99) "99+" else count.toString()
                         val style = MaterialTheme.typography.labelSmall.copy(fontSize = fontSize, lineHeight = fontSize,
                             fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum", color = colors.onPrimary)
-                        if (currentChatMotion().fluid) {
-                            AnimatedContent(label, transitionSpec = {
-                                (slideInVertically { it } + fadeIn()) togetherWith (slideOutVertically { -it } + fadeOut())
-                            }, label = "chat unread count") { Text(it, style = style) }
-                        } else Text(label, style = style)
+                        JumpCount(label, style)
                     }
                 }
             } else {
@@ -952,4 +949,16 @@ fun ChatJumpToBottom(state: ChatTimelineState, strings: L10n, pendingCount: Int,
             }
         }
     }
+}
+
+@Composable
+private fun JumpCount(label: String, style: androidx.compose.ui.text.TextStyle, modifier: Modifier = Modifier) {
+    if (currentChatMotion().fluid) {
+        AnimatedContent(label, modifier, transitionSpec = {
+            val before = initialState.filter(Char::isDigit).toIntOrNull()
+            val after = targetState.filter(Char::isDigit).toIntOrNull()
+            val sign = if (before != null && after != null && after < before) -1 else 1
+            (slideInVertically { sign * it } + fadeIn()) togetherWith (slideOutVertically { -sign * it } + fadeOut())
+        }, label = "chat jump count") { Text(it, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+    } else Text(label, modifier, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
