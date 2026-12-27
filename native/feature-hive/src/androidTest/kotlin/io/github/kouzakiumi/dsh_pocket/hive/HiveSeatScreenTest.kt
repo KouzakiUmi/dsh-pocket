@@ -10,6 +10,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.sessionModelDormant
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.roomAbout
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentFeedLink
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentPush
 import kotlin.time.Duration
@@ -32,6 +33,7 @@ class HiveSeatScreenTest {
 
     private class Host : HiveTransport {
         val calls = mutableListOf<Pair<String, JsonObject>>()
+        var boardScenario = false
         var noRoomMode = false
         var model = "first"
         var effort = "low"
@@ -69,7 +71,12 @@ class HiveSeatScreenTest {
                         """
                         else -> ""
                     }
-                    onFrame(Json.parseToJsonElement("""["data",$channel,[$entries]]"""))
+                    val extra = if (boardScenario && frame[2].jsonPrimitive.content == "node/t/r") """
+                        ,[7,{"id":"next","at":[7],"add":{"id":"free","title":"Plan","details":"Compare approaches","steps":["Check","Write"]}}],
+                        [8,{"id":"other","at":[8],"add":{"id":"run","title":"Inspect"}}],
+                        [9,{"id":"running","at":[9],"on":"other","change":{"state":"doing","who":"s"}}]
+                    """ else ""
+                    onFrame(Json.parseToJsonElement("""["data",$channel,[$entries$extra]]"""))
                 }
             }, {})
 
@@ -98,7 +105,7 @@ class HiveSeatScreenTest {
                 "cancel" -> Json.parseToJsonElement("""{"outcome":"confirmed"}""")
                 "room-open" -> Json.parseToJsonElement("""{"room":"new-room"}""")
                 "room-file" -> Json.parseToJsonElement("""{"name":"note.txt","size":2,"mediaType":"text/plain","data":"SGk="}""")
-                "mode", "room-say", "room-seat-mode", "room-stop", "room-add", "room-answer", "ask-answer" -> buildJsonObject {}
+                "room-assign", "mode", "room-say", "room-seat-mode", "room-stop", "room-add", "room-answer", "ask-answer" -> buildJsonObject {}
                 else -> error(op)
             }
         }
@@ -396,6 +403,36 @@ class HiveSeatScreenTest {
             assertEquals(Json.parseToJsonElement("""{"key":"codex/one","target":{"instanceId":"instance","turnToken":7}}"""),
                 host.calls.single { it.first == "cancel" }.second)
             assertEquals(Json.parseToJsonElement("""{"room":"r"}"""), host.calls.last().second)
+        }
+    }
+
+    @Test
+    fun boardExpandsOneTaskAssignsOnlyIdleMembersAndKeepsInlineMessagesSeparateFromRoomDraft() {
+        host.boardScenario = true
+        show()
+        node(HiveRoomTags.TabBoard).performClick()
+        fun board(tag: String) {
+            node(HiveRoomTags.Board).performScrollToNode(hasTestTag(tag))
+            click(tag)
+        }
+        board(HiveRoomTags.task("free"))
+        rule.onNodeWithText("Compare approaches").assertExists()
+        node("hive-assign-free-s").assertDoesNotExist()
+        click("hive-assign-free-d")
+        board(HiveRoomTags.task("run"))
+        node("hive-task-detail-free").assertDoesNotExist()
+        node("hive-task-note-run").performScrollTo().performTextInput("details")
+        click("hive-task-note-run-send")
+        board("hive-board-add")
+        node("hive-board-new").performTextInput(" follow up ")
+        click("hive-board-new-send")
+        rule.runOnIdle {
+            assertEquals(listOf("room-assign", "room-say", "room-add"), host.calls.map { it.first })
+            assertEquals(Json.parseToJsonElement("""{"room":"r","task":"free","to":"d"}"""),
+                host.calls.first().second)
+            assertEquals(JsonPrimitive("s"), host.calls[1].second["to"])
+            assertEquals(JsonPrimitive(strings.roomAbout("Inspect", "details")), host.calls[1].second["text"])
+            assertEquals(Json.parseToJsonElement("""{"room":"r","title":"follow up"}"""), host.calls.last().second)
         }
     }
 
