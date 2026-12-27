@@ -80,6 +80,7 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreInterceptKeyBeforeSoftKeyboard
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
@@ -193,7 +194,7 @@ private const val AlwaysWraps = 200
  * The caller applies window insets (`imePadding()`), shows the slash palette and pickers,
  * and plays send/stop feedback.
  */
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun ChatComposer(
     draft: TextFieldState,
@@ -355,6 +356,12 @@ fun ChatComposer(
         .onFocusChanged {
             focused = it.isFocused
             if (!it.isFocused) keys.reset()
+        }
+        // A hardware key in the dialog can reach the soft keyboard before preview.
+        // Let the IME finish any active composition, otherwise own editor shortcuts
+        // in both paths (physical keyboard and forwarded/Compose key events).
+        .onPreInterceptKeyBeforeSoftKeyboard { event ->
+            fullscreen && draft.composition?.collapsed != false && handleKey(event)
         }
         .onPreviewKeyEvent(::handleKey)
         .focusRequester(requester)

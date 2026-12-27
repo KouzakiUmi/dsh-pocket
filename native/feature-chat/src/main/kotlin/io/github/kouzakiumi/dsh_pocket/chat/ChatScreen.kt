@@ -466,7 +466,9 @@ fun ChatScreen(
                     }
                 }
 
-                currentCallbacks.queuedPrompts?.invoke()
+                androidx.compose.runtime.CompositionLocalProvider(LocalChatQuote provides localQuote) {
+                    currentCallbacks.queuedPrompts?.invoke()
+                }
                 currentCallbacks.progressDock?.invoke()
                 Box(
                     modifier = Modifier

@@ -837,8 +837,8 @@ private fun ChatListContent(
             ) model.showNewChat(chat)
         }
         var editing by remember(workspaceActions) { mutableStateOf<SessionSummary?>(null) }
-        var managing by remember(workspaceActions) { mutableStateOf(false) }
-        var browseFirst by remember(workspaceActions) { mutableStateOf(false) }
+        var managing by remember(model.loginIdentity) { mutableStateOf(false) }
+        var browseFirst by remember(model.loginIdentity) { mutableStateOf(false) }
         var chooseWorkspace by remember(workspaceActions) { mutableStateOf(false) }
         val timeline = key(chat) { rememberChatTimelineState() }
         val scope = rememberCoroutineScope()
@@ -1194,9 +1194,25 @@ private fun ChatListContent(
                 }
             }
         }
+        val importHost = model.carrier ?: return@Surface
+        val importWorkspace = WorkspaceImportHost(
+            importHost, strings, managing, workspace?.workspaces,
+            current = { model.owns(importHost) },
+            onAuthRequired = { model.workspaceActions?.authenticationFailed() },
+            onImported = { model.refresh() },
+            canOpen = { id -> model.sessions.any { it.sessionId == id } },
+            onOpen = { row, id ->
+                model.workspaceActions?.let { actions ->
+                    model.filterWorkspace(actions, row.workspaceId)
+                    model.open(id)
+                    managing = false
+                    browseFirst = false
+                }
+            },
+        )
         if (managing && workspace != null && workspaceActions != null) {
             key(workspaceActions) {
-                WorkspaceDialogs(model, workspaceActions, workspace, strings, browseFirst) {
+                WorkspaceDialogs(model, workspaceActions, workspace, strings, browseFirst, importWorkspace) {
                     managing = false
                     browseFirst = false
                 }
@@ -1217,6 +1233,7 @@ private fun WorkspaceDialogs(
     snapshot: WorkspaceSnapshot,
     strings: L10n,
     browseFirst: Boolean,
+    onImport: ((Workspace) -> Unit)?,
     dismiss: () -> Unit,
 ) {
     val carrier = model.carrier ?: return
@@ -1236,6 +1253,7 @@ private fun WorkspaceDialogs(
             snapshot.workspaces, strings, enabled = true,
             onDismiss = dismiss, onBrowse = { browsing = true }, onEdit = ::submit,
             prefs = prefs,
+            onImport = onImport,
             onPinWorkspace = { row, pinned -> model.pinWorkspace(actions, row, pinned) },
             onGroupWorkspace = { row, group -> model.groupWorkspace(actions, row, group) },
         )
@@ -1453,6 +1471,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     }
     val state = ChatScreenState(
         sessionKey = chat.key,
+        quote = chat.restoredQuote,
         draftRevision = chat.draftVersion,
         title = frame.title ?: row?.title.orEmpty(),
         subtitle = when {
@@ -1523,7 +1542,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             if (actions != null && chat.owns(actions) && !images.busy && images.attachments == draft.attachments) {
                 voice.cancel()
                 voice.stopReading()
-                model.send(chat, actions, draft, images.images, images.files, strings, mode, generation) {
+                model.send(chat, actions, draft, images.images, images.files, strings, mode, generation, tray = images) {
                     chat.generation = null
                     draft.attachments.forEach { images.remove(it.id) }
                 }
@@ -1545,115 +1564,117 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         }
     }
     val workspaceCwd = frame.cwd
-    ChatScreen(state, strings, ChatScreenCallbacks(
-        showRequests = !callOpen, onEditor = { editor.field = it },
-        onPreviewKey = candidates::key, onExpand = { candidates.expanded = it }, onPickMention = candidates::pick,
-        loadImage = imageLoader,
-        workspaceCwd = workspaceCwd,
-        onWorkspaceFile = { path -> previewFile(workspaceCwd, path) },
-        voice = dictation,
-        onOpenDetails = openDetails, headerActions = headerActions,
-        onCall = if (voice.showCallButton && manualRequests.isEmpty() && actions != null) ({ voice.cancel(); voice.stopReading(); openCall() }) else null,
-        modelPicker = {
-            ModelPickerButton(currentModel?.model ?: strings.activityModel, actions != null && !chat.busy) {
-                chooseModel = true
-            }
-        },
-        progressDock = {
-            if (actions != null) io.github.kouzakiumi.dsh_pocket.settings.SessionProgressDock(
-                host, frame, strings, onOpenTrajectory = onTrajectory, reducedMotion = reducedMotion,
-                current = { chat === model.selection && model.owns(host) && chat.owns(actions) },
-                stopping = chat.stopping, pending = manualRequests)
-        },
-        queuedPrompts = {
-            if (actions != null && !frame.running) ComposerExtensions(chat, strings, openPlugins)
-            ComposerCandidates(candidates, model, chat, editor.field, strings, query, catalog,
-                actions != null && generation == null && !chat.busy && manualRequests.isEmpty() && !callOpen) { name ->
-                execute("/$name", ChatDraftSubmission(chat.draft))
-            }
-            if (actions != null && chat.grant != null) {
-                TextButton(onClick = { chat.grant = null }, modifier = Modifier.testTag("chat-revoke-approval")) {
-                    Text(strings.chatAllowSessionBypass + " · " + strings.commonClose)
+    WithReplyVersions(model, chat, frame, strings, timeline, images, imageLoader) {
+        ChatScreen(state, strings, ChatScreenCallbacks(
+            showRequests = !callOpen, onEditor = { editor.field = it },
+            onPreviewKey = candidates::key, onExpand = { candidates.expanded = it }, onPickMention = candidates::pick,
+            loadImage = imageLoader,
+            workspaceCwd = workspaceCwd,
+            onWorkspaceFile = { path -> previewFile(workspaceCwd, path) },
+            voice = dictation,
+            onOpenDetails = openDetails, headerActions = headerActions,
+            onCall = if (voice.showCallButton && manualRequests.isEmpty() && actions != null) ({ voice.cancel(); voice.stopReading(); openCall() }) else null,
+            modelPicker = {
+                ModelPickerButton(currentModel?.model ?: strings.activityModel, actions != null && !chat.busy) {
+                    chooseModel = true
                 }
-            }
-            generation?.let { selected ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { chooseMedia = true }, enabled = !chat.busy, modifier = Modifier.weight(1f)) {
-                        Text(selected.summary(strings), maxLines = 2)
+            },
+            progressDock = {
+                if (actions != null) io.github.kouzakiumi.dsh_pocket.settings.SessionProgressDock(
+                    host, frame, strings, onOpenTrajectory = onTrajectory, reducedMotion = reducedMotion,
+                    current = { chat === model.selection && model.owns(host) && chat.owns(actions) },
+                    stopping = chat.stopping, pending = manualRequests)
+            },
+            queuedPrompts = {
+                if (actions != null && !frame.running) ComposerExtensions(chat, strings, openPlugins)
+                ComposerCandidates(candidates, model, chat, editor.field, strings, query, catalog,
+                    actions != null && generation == null && !chat.busy && manualRequests.isEmpty() && !callOpen) { name ->
+                    execute("/$name", ChatDraftSubmission(chat.draft))
+                }
+                if (actions != null && chat.grant != null) {
+                    TextButton(onClick = { chat.grant = null }, modifier = Modifier.testTag("chat-revoke-approval")) {
+                        Text(strings.chatAllowSessionBypass + " · " + strings.commonClose)
                     }
-                    TextButton(onClick = { chat.generation = null }, enabled = !chat.busy) { Text(strings.mediaModeExit) }
                 }
-            }
-            if (actions != null && frame.inbox.isNotEmpty()) key(chat, actions) {
-                ChatQueue(model, chat, frame, actions, strings)
-            }
-        },
-        replyActions = { reply ->
-            val active = voice.reading && reading == reply.id
-            ChatReplyVoiceButton(active, strings) {
-                if (active) voice.stopReading() else {
-                    reading = reply.id
-                    voice.read(reply.text)
+                generation?.let { selected ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { chooseMedia = true }, enabled = !chat.busy, modifier = Modifier.weight(1f)) {
+                            Text(selected.summary(strings), maxLines = 2)
+                        }
+                        TextButton(onClick = { chat.generation = null }, enabled = !chat.busy) { Text(strings.mediaModeExit) }
+                    }
                 }
-            }
-        },
-        onSlashQuery = { slash = if (chat.importedText == chat.draft) null else it },
-        onSendOptions = sendPrompt,
-        onSend = { draft ->
-            val line = draft.text.trim()
-            if (generation == null && draft.attachments.isEmpty() && draft.quote == null && line.startsWith("/") &&
-                draft.text != chat.importedText
-            ) {
-                val command = resolveCommand(catalog, line.drop(1))
-                when {
-                    line == "/" -> Unit
-                    command?.skill == true -> sendPrompt(draft, null)
-                    command != null -> execute("/" + command.name + line.dropWhile { !it.isWhitespace() }, draft)
-                    actions != null && !images.busy && images.attachments.isEmpty() ->
-                        model.command(chat, actions, draft, strings.chatCommandFailed)
+                if (actions != null && frame.inbox.isNotEmpty()) key(chat, actions) {
+                    ChatQueue(model, chat, frame, actions, strings, images = images, canRestore = {
+                        !images.busy && images.attachments.isEmpty() && !callOpen && generation == null &&
+                            voice.phase == io.github.kouzakiumi.dsh_pocket.settings.VoicePhase.Idle
+                    })
                 }
-            } else sendPrompt(draft, null)
-        },
-        onDraftChanged = {
-            if (it != chat.importedText) chat.importedText = null
-            chat.draft = it
-        },
-        onStop = { model.stop(chat, frame, strings.stateChatStopFailed) },
-        onQuestionEdit = { ticket ->
-            if (actions != null) editScope.launch {
-                model.holdQuestion(chat, actions, ticket)
-            }
-        },
-        onHoldQuestion = actions?.let { current ->
-            { ticket -> model.holdQuestion(chat, current, ticket) }
-        },
-        onWatchQuestionTimeout = actions?.let { current ->
-            { ticket, listener -> model.watchQuestionTimeout(chat, current, ticket, listener) }
-        },
-        onClaimQuestionWait = actions?.let { current ->
-            { ticket, listener -> model.claimQuestionWait(chat, current, ticket, listener) }
-        },
-        onAnswerContinued = { question, answers ->
-            if (actions != null) model.replyContinued(chat, actions, question, answers, strings.stateChatAnswerFailed)
-        },
-        onRespond = { ticket, outcome ->
-            if (actions != null) model.reply(chat, actions, ticket, outcome,
-                if (ticket.event is ApprovalRequestedEvent) strings.stateChatApprovalFailed else strings.stateChatAnswerFailed)
-        },
-        onRetry = { model.retry(chat) }, onSignInAgain = { model.signInAgain(chat) },
-        onDismissError = { model.error = null },
-        onLoadHistory = { model.history(chat, frame, strings.stateChatHistoryFailed) },
-        onOpenDrawer = drawer,
-        onAddAttachment = { if (model.selection === chat && !chat.busy) picking = true },
-        onRemoveAttachment = images::remove, onReceiveImages = images::receive,
-        onFork = actions?.let { available -> { item ->
-            item.seq?.let { model.fork(chat, available, it, null, strings.stateChatForkUnavailable) }
-        } },
-        onEdit = actions?.let { available -> { item ->
-            if (item.files.isEmpty() && item.images.isEmpty()) {
-                model.fork(chat, available, item.seq, withoutAppNotes(item.text), strings.stateChatForkUnavailable)
-            } else model.error = strings.stateChatAttachmentInvalid
-        } },
-        onLink = chatLinkHandler(model, chat, inbox, strings),
-    ), Modifier.imePadding(), timeline = timeline)
+            },
+            replyActions = { reply ->
+                val active = voice.reading && reading == reply.id
+                ChatReplyVoiceButton(active, strings) {
+                    if (active) voice.stopReading() else {
+                        reading = reply.id
+                        voice.read(reply.text)
+                    }
+                }
+            },
+            onSlashQuery = { slash = if (chat.importedText == chat.draft) null else it },
+            onSendOptions = sendPrompt,
+            onSend = { draft ->
+                val line = draft.text.trim()
+                if (generation == null && draft.attachments.isEmpty() && draft.quote == null && line.startsWith("/") &&
+                    draft.text != chat.importedText
+                ) {
+                    val command = resolveCommand(catalog, line.drop(1))
+                    when {
+                        line == "/" -> Unit
+                        command?.skill == true -> sendPrompt(draft, null)
+                        command != null -> execute("/" + command.name + line.dropWhile { !it.isWhitespace() }, draft)
+                        actions != null && !images.busy && images.attachments.isEmpty() ->
+                            model.command(chat, actions, draft, strings.chatCommandFailed)
+                    }
+                } else sendPrompt(draft, null)
+            },
+            onDraftChanged = {
+                if (it != chat.importedText) chat.importedText = null
+                chat.draft = it
+            },
+            onStop = { model.stop(chat, frame, strings.stateChatStopFailed) },
+            onQuestionEdit = { ticket ->
+                if (actions != null) editScope.launch {
+                    model.holdQuestion(chat, actions, ticket)
+                }
+            },
+            onHoldQuestion = actions?.let { current ->
+                { ticket -> model.holdQuestion(chat, current, ticket) }
+            },
+            onWatchQuestionTimeout = actions?.let { current ->
+                { ticket, listener -> model.watchQuestionTimeout(chat, current, ticket, listener) }
+            },
+            onClaimQuestionWait = actions?.let { current ->
+                { ticket, listener -> model.claimQuestionWait(chat, current, ticket, listener) }
+            },
+            onAnswerContinued = { question, answers ->
+                if (actions != null) model.replyContinued(chat, actions, question, answers, strings.stateChatAnswerFailed)
+            },
+            onRespond = { ticket, outcome ->
+                if (actions != null) model.reply(chat, actions, ticket, outcome,
+                    if (ticket.event is ApprovalRequestedEvent) strings.stateChatApprovalFailed else strings.stateChatAnswerFailed)
+            },
+            onRetry = { model.retry(chat) }, onSignInAgain = { model.signInAgain(chat) },
+            onDismissError = { model.error = null },
+            onLoadHistory = { model.history(chat, frame, strings.stateChatHistoryFailed) },
+            onOpenDrawer = drawer,
+            onAddAttachment = { if (model.selection === chat && !chat.busy) picking = true },
+            onRemoveAttachment = images::remove, onReceiveImages = images::receive,
+            onFork = actions?.let { available -> { item ->
+                item.seq?.let { model.fork(chat, available, it, null, strings.stateChatForkUnavailable) }
+            } },
+            onRemoveQuote = { chat.restoredQuote = null },
+            onEdit = actions?.let { available -> { item -> model.editPrompt(chat, available, item, strings) } },
+            onLink = chatLinkHandler(model, chat, inbox, strings),
+        ), Modifier.imePadding(), timeline = timeline)
+    }
 }
