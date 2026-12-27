@@ -35,6 +35,8 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
@@ -675,15 +677,30 @@ internal fun FileChangeCard(
         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(text = labels.changedFiles, style = MaterialTheme.typography.labelLarge)
+            val s = labels.visualStrings
             val select = LocalDiffSelection.current
-            changes.forEachIndexed { index, change ->
+            val canOpen = onFileChange != null || select != null
+            fun open(index: Int) {
+                if (select != null) select(ChatDiffSelection(changes, index)) else onFileChange?.invoke(changes[index])
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(text = s?.chatChangedFiles(changes.size.toLong()) ?: labels.changedFiles,
+                    modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                if (changes.size > 1 && changes.all { it.added != null && it.removed != null &&
+                    it.hunks.isNotEmpty() && it.hunks.none { hunk -> hunk.limited } }) {
+                    Text("+" + changes.sumOf { it.added!!.toLong() }, color = colors.success,
+                        style = MaterialTheme.typography.labelMedium)
+                    Text(" -" + changes.sumOf { it.removed!!.toLong() }, color = colors.danger,
+                        style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            // The footer opens the complete pager at file zero, including rows not shown here.
+            val shown = if (select == null) changes else changes.take(3)
+            shown.forEachIndexed { index, change ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(enabled = onFileChange != null || select != null) {
-                            if (select != null) select(ChatDiffSelection(changes, index)) else onFileChange?.invoke(change)
-                        }
+                        .clickable(enabled = canOpen) { open(index) }
                         .testTag("$TIMELINE_ITEM_TAG-$itemKey-file-$index-${change.path.hashCode()}"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -720,6 +737,15 @@ internal fun FileChangeCard(
                             color = if ((change.removed ?: 0) > 0) colors.warning else colors.success,
                         )
                     }
+                }
+            }
+            if (s != null && canOpen && changes.isNotEmpty()) {
+                val more = (changes.size - shown.size).toLong()
+                TextButton(onClick = { open(0) }, modifier = Modifier.fillMaxWidth()
+                    .testTag("$TIMELINE_ITEM_TAG-$itemKey-view-changes")
+                    .semantics { contentDescription = if (more > 0) s.chatViewMoreChanges(more) else s.chatViewChanges }) {
+                    Text(s.chatViewChanges)
+                    if (more > 0) Text(s.chatMoreFiles(more), Modifier.padding(start = 8.dp))
                 }
             }
         }

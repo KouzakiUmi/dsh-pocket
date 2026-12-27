@@ -49,6 +49,24 @@ class SessionArtifactsTest {
         compose.waitUntil(5_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
     }
 
+    @Test fun deliveredCardExpandsAfterFourAndLongPressReusesTheScopedActionsWithoutReading() {
+        val host = Host()
+        val group = ArtifactTurn(2, 19, true, (1..5).map { SessionArtifact("out/art-$it.txt") })
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                SessionArtifactsContentBody(WorkspaceFileOwner(host, "s"), "/work", listOf(group),
+                    strings, { true }, {}, null, "local:", null, group)
+            }
+        }
+        compose.onNodeWithText(strings.chatDeliveredFiles(5)).assertExists()
+        compose.onNodeWithTag("artifact-19-4").assertDoesNotExist()
+        compose.onNodeWithTag("chat-artifacts-expand-19").performClick()
+        compose.onNodeWithTag("artifact-19-4").assertExists()
+        compose.onNodeWithTag("artifact-19-0").performTouchInput { longClick() }
+        waitFor(hasText(strings.chatCopyPath))
+        compose.runOnIdle { assertTrue(host.calls.isEmpty()) }
+    }
+
     @Test fun cancellingAnImagePreviewRetiresTheDownloadAndOffersRetry() {
         val host = Host()
         val images = listOf(ArtifactTurn(3, 17, true, listOf(SessionArtifact("out/photo.png"))))

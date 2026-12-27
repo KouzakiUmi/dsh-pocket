@@ -164,7 +164,7 @@ internal fun artifactSnapshotHost(host: String?) = when (host) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SessionArtifactsContentBody(
+internal fun SessionArtifactsContentBody(
     owner: WorkspaceFileOwner,
     cwd: String?,
     groups: List<ArtifactTurn>?,

@@ -698,6 +698,26 @@ class ChatTimelineTest {
         }
     }
 
+    @Test fun changeCardKeepsEveryFileInThePagerAndUsesTheTappedStartIndex() {
+        val rows = (1..5).map { ChatFileChange("edit-$it.kt", 1, 2, false, false) }
+        var selected: ChatDiffSelection? = null
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalDiffSelection provides { selected = it }) {
+                    FileChangeCard("list", rows, buildChatTimelineLabels(L10n.forTag("en")), null)
+                }
+            }
+        }
+        rule.onNodeWithText("edit-4.kt").assertDoesNotExist()
+        rule.onNodeWithText("edit-3.kt").performClick()
+        rule.runOnIdle {
+            assertEquals(rows, selected?.files)
+            assertEquals(2, selected?.index)
+        }
+        rule.onNodeWithTag("$TIMELINE_ITEM_TAG-list-view-changes").performClick()
+        rule.runOnIdle { assertEquals(0, selected?.index) }
+    }
+
     @Test fun rendersFileChangeCardAndInvokesCallback() {
         var opened: ChatFileChange? = null
         val change = chatFileChanges(
