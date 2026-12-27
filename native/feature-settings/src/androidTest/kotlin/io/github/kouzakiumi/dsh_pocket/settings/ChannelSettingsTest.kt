@@ -382,6 +382,43 @@ class ChannelSettingsTest {
         scrollToItem("channel-secret").assert(hasText("fixture").not())
     }
 
+    @Test fun editingProtectedOptionsChecksTheRouteAndOnlyDisplaysNamesAfterReopen() {
+        val channel = FakeAgentChannel()
+        show(channel)
+        tap("channel-edit-c1")
+        tapEditor("channel-advanced")
+        tapEditor("channel-header-add")
+        enter("channel-header-name-0", "X-Project")
+        enter("channel-header-value-0", "test-private")
+        tapEditor("channel-env-add")
+        enter("channel-env-name-0", "TEST_NAME")
+        enter("channel-env-value-0", "test-env")
+        tapEditor("channel-probe")
+        awaitRequest(channel, "channel-test")
+        val probe = channel.requests.single { it.op == "channel-test" }.args
+        assertEquals("test-private", probe.jsonObject("headers").text("X-Project"))
+        assertTrue("extraEnv" !in probe && "key" !in probe)
+        scrollToItem("channel-probe-result").assertTextContains("42 ms", substring = true)
+        compose.onNodeWithText("private response", substring = true).assertDoesNotExist()
+        saveButton().performClick()
+        awaitRequest(channel, "channel-save")
+        val save = channel.requests.single { it.op == "channel-save" }.args
+        assertEquals("test-env", save.jsonObject("extraEnv").text("TEST_NAME"))
+        compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("channel-secret")).fetchSemanticsNodes().isEmpty() }
+        tap("channel-edit-c1")
+        scrollToItem("channel-header-name-0").assertTextContains("X-Project")
+        scrollToItem("channel-env-name-0").assertTextContains("TEST_NAME")
+        scrollToItem("channel-header-value-0").assert(hasText("test-private").not())
+        scrollToItem("channel-env-value-0").assert(hasText("test-env").not())
+        scrollToItem("channel-endpoint-openai").assertIsNotEnabled()
+        tapEditor("channel-header-remove-0")
+        tapEditor("channel-env-remove-0")
+        saveButton().performClick()
+        compose.waitUntil(5_000) { channel.requests.count { it.op == "channel-save" } == 2 }
+        val removed = channel.requests.last { it.op == "channel-save" }.args
+        assertTrue(removed.jsonObject("headers").isEmpty() && removed.jsonObject("extraEnv").isEmpty())
+    }
+
     @Test fun dshLinkedChannelCannotBeDeleted() {
         val channel = FakeAgentChannel(dsh = "dsh-work")
         show(channel)
@@ -492,7 +529,9 @@ class ChannelSettingsTest {
                         authHeader = args.text("authHeader") ?: old?.text("authHeader").orEmpty()
                             .ifBlank { "auto" },
                     )
-                    val mapping = args.filterKeys { it in setOf("modelSlots", "piProvider", "piReasoningModels", "fallbackIds") }
+                    val mapping = args.filterKeys {
+                        it in setOf("modelSlots", "piProvider", "piReasoningModels", "fallbackIds", "headers", "extraEnv")
+                    }
                     row = JsonObject(checkNotNull(row) + mapping)
                     val saved = checkNotNull(row)
                     buildJsonObject {
@@ -524,6 +563,12 @@ class ChannelSettingsTest {
                 "channel-remove" -> {
                     row = null
                     buildJsonObject { }
+                }
+                "channel-test" -> buildJsonObject {
+                    put("ok", true)
+                    put("latencyMs", 42)
+                    put("method", "chat")
+                    put("hint", "private response")
                 }
                 "channel-models" -> {
                     beforeModels?.invoke()

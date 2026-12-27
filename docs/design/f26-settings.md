@@ -14,8 +14,7 @@
 | 语音输入与朗读 | `ui/settings/voice_settings_page.dart`、`ui/speech/speech_voice_settings_page.dart`、`speech/speech_voice.dart` | 已有自动、DeepSeek、系统、引擎、云端输入和通话选项。修复「预设」「自定义」只能显示未配置。MiMo、OpenAI、硅基流动、百炼用原有请求格式，支持按服务保存声音、风格及自定义 GET/POST、请求头、JSON 音频字段。试听、消息朗读及通话输出走相同服务和原有传输确认 | `feature-settings` 的 `VoiceSettingsTest` 与 `VoiceSpeechEditorTest` 使用固定离线样例，未联网、未使用真实语音。旧预设需确认保存，无法验证旧自定义头的所属端点时需重填。仅允许 HTTPS 或明确的本机服务，音频地址限同源及百炼对象存储。未接样本克隆，未验证真实厂商声音、模版兼容和设备播放 |
 | 隐私与诊断 | `ui/settings/native_privacy_page.dart`、`native_diagnostics_page.dart` | 未查 | 待对照本机条件、授权、记录和故障提示 |
 | 模型服务 | `ui/providers/native_providers_page.dart`、`native_provider_detail_page.dart` | 已有 `ProviderController` 增、改、测试、发现模型、删和重读。修复本机 DeepSeek 行只让填 Key 无法去账号页，保留单独 Key 操作和新聊天直达。远端目录只按模型列表展示 DeepSeek 状态，不带入手机登录。补空模型/拒绝配置提示，写后刷新本机目录 | `ProviderSettingsTest` 新增模拟主机切换、账号入口与放弃 Key，不接触真实凭据。已有增、删、确认、发现、默认模型等回归待 CI。远程目录为空、离线进入和订阅撤销细节需继续复核 |
-
-| 模型通道 | `ui/remote/native_model_channel_page.dart`、`state/model_channel_presets.dart`、`ui/remote/channels/channel_draft.dart` | 已有列表、增改删、鉴权、后端分配与校验。修复新建默认值与八个服务预设、拉取后搜索多选和取消、保留手填项及默认模型顺序、六个模型槽位、最多两个网关备用通道、Pi 推理模型勾选。新 Host 额外槽位随整行保存保留，主机重读不一致提示失败 | `ModelRoutesTest` 和 `ChannelSettingsTest` 新增保存、重读、改址、过期回执和选择器回归，待 CI。连通性探测、请求头、额外环境变量及 DSH 绑定待复核 |
+| 模型通道 | `ui/remote/native_model_channel_page.dart`、`state/model_channel_presets.dart`、`ui/remote/channels/channel_draft.dart` | 已有列表、增改删、鉴权、后端分配与校验。修复新建默认值与八个服务预设、拉取后搜索多选和取消、保留手填项及默认模型顺序、六个模型槽位、最多两个网关备用通道、Pi 推理模型勾选。支持按需连通性测试，新增、替换、删除请求头和额外环境变量，重进只展示名称。整行保存保留新宿主的额外槽位，重读不一致提示失败 | `ModelRoutesTest` 和 `ChannelSettingsTest` 新增保存、重读、改址、过期回执、选择器和模拟测试请求回归，待 CI。DSH 绑定待复核 |
 
 ## 回归和验收
 

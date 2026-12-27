@@ -41,7 +41,9 @@ internal data class ChannelMapping(
 ) {
     fun forSave(old: ChannelSummary?, endpoints: Map<String, String>, models: List<String>): ChannelMapping {
         val prior = old?.mapping
-        require(fallbacks.size <= CHANNEL_FALLBACK_LIMIT && fallbacks.all { it.isNotBlank() && it != old?.id })
+        // Hosts can have more than the two editor choices. Allow retaining or reducing an existing list.
+        require(fallbacks.size <= CHANNEL_FALLBACK_LIMIT || fallbacks.all { it in prior?.fallbacks.orEmpty() })
+        require(fallbacks.all { it.isNotBlank() && it != old?.id })
         require(fallbacks.distinct().size == fallbacks.size)
         // The Host replaces the whole row. Keep any slots a newer Host knows and this editor does not.
         val preserved = prior?.slots.orEmpty().filterKeys { it !in channelSlots }
