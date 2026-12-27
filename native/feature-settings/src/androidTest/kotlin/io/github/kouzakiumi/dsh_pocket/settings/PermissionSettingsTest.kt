@@ -33,6 +33,26 @@ internal class PresetPageCarrier : DshCarrier {
 class PermissionSettingsTest {
     @get:Rule val rule = createComposeRule()
 
+    @Test fun sessionSheetUsesTheSameHoldAndForgetsItOnConversationReplacement() {
+        val carrier = PresetPageCarrier()
+        var session by mutableStateOf("first")
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                key(session) {
+                    val host = rememberPaneHost(carrier) { true }
+                    SessionPermissionSheet(host, session, null, L10n.forTag("en"), {}, {})
+                }
+            }
+        }
+        rule.waitUntil(5_000) { rule.onAllNodesWithTag("permission-current-auto").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("permission-current-read-only").assertIsSelected()
+        rule.onNodeWithTag("permission-current-auto").performScrollTo().performClick()
+        rule.onNodeWithTag("permission-hold").performTouchInput { click() }
+        rule.runOnIdle { session = "second" }
+        rule.onNodeWithTag("permission-hold").assertDoesNotExist()
+        assertTrue(carrier.writes.isEmpty())
+    }
+
     @Test fun riskRequiresAHoldAndConsentDoesNotFollowAnotherSession() {
         val host = PresetPageCarrier()
         var session by mutableStateOf("one")

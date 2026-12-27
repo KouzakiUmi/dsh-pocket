@@ -9,6 +9,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NativeChatProgressTest {
+    @Test fun sessionModeFoldIgnoresOlderAndEmptyPermissionEventsAndKeepsTheAgentPreset() {
+        val progress = NativeProgressFold(SessionProjections(12, JSONObject(
+            """{"permissions":{"currentValue":"read-only"},"agentPreset":"minimal","plan":{"active":true}}""")))
+        progress.append(event(11, "permission/preset", """{"preset":"auto"}"""))
+        progress.append(event(12, "plan/mode", """{"active":false}"""))
+        assertEquals("read-only", progress.value.permissionPreset)
+        assertTrue(progress.value.planActive)
+        progress.append(event(13, "permission/preset", """{"preset":"workspace-write"}"""))
+        progress.append(event(14, "permission/preset", """{"preset":""}"""))
+        progress.append(event(15, "plan/mode", """{"active":false}"""))
+        assertEquals("workspace-write", progress.value.permissionPreset)
+        assertEquals("minimal", progress.value.agentPreset)
+        assertFalse(progress.value.planActive)
+    }
+
     @Test fun usageAcceptsANewerSeedOnlyForKeysThatHaveNotAdvancedAndRetiresLaterCuts() {
         val usage = UsageTracker()
         fun block(seq: Int, values: String) = SessionProjections(seq, JSONObject(values))

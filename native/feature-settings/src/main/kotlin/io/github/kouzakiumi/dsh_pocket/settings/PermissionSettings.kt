@@ -246,34 +246,40 @@ fun PermissionSettings(
 
     val request = confirmation
     if (request != null && host.live()) key(request) {
-        val action = request.action
-        val target = when (action) {
-            is PermissionAction.Session -> action.choice
-            is PermissionAction.Default -> action.choice
-            else -> null
-        }
-        val (title, body, label) = when {
-            action is PermissionAction.PhoneFiles -> Triple(
-                s.hubSettingsStorageTitle, s.accessFilesRiskBody + "\n" + s.hubSettingsRestartRequired, s.hubSettingsStorageAllow)
-            action == PermissionAction.Repair || action == PermissionAction.Reset -> Triple(
-                s.featuresPermissionResetDefault, s.featuresPermissionResetHint +
-                    if (action == PermissionAction.Repair) "\n" + s.hubSettingsRestartRequired else "", s.commonConfirm)
-            target?.id == "auto" -> Triple(
-                s.featuresPermissionAutoTitle, s.featuresPermissionAutoWarning, s.riskAutoReviewAction)
-            target?.id == "danger-full-access" -> Triple(
-                s.hubSettingsFullAccessTitle, s.hubSettingsFullAccessBody, s.riskFullAccessAction)
-            else -> Triple(target?.label(s) ?: s.featuresPermissions,
-                target?.description(s) ?: s.featuresPermissionsSubtitle, s.commonConfirm)
-        }
-        val scopeLabel = if (action is PermissionAction.Session) s.featuresCurrentChat
-            else if (action is PermissionAction.Default) s.featuresNewChatDefault else null
-        DshHoldToConfirmDialog(
-            title, listOfNotNull(scopeLabel, body, s.phoneUnlockHoldHint).joinToString("\n\n"),
-            label, label, s.commonCancel, onConfirm = { accept(request) }, onDismiss = { confirmation = null },
-            holdDurationMs = 1500L, enabled = enabled, confirmButtonTag = "permission-hold",
-        )
+        PermissionConfirmation(s, request.action, enabled, { accept(request) }, { confirmation = null })
     }
     Unit
+}
+
+@Composable
+internal fun PermissionConfirmation(
+    s: L10n, action: PermissionAction, enabled: Boolean, accept: () -> Unit, dismiss: () -> Unit,
+) {
+    val target = when (action) {
+        is PermissionAction.Session -> action.choice
+        is PermissionAction.Default -> action.choice
+        else -> null
+    }
+    val (title, body, label) = when {
+        action is PermissionAction.PhoneFiles -> Triple(
+            s.hubSettingsStorageTitle, s.accessFilesRiskBody + "\n" + s.hubSettingsRestartRequired, s.hubSettingsStorageAllow)
+        action == PermissionAction.Repair || action == PermissionAction.Reset -> Triple(
+            s.featuresPermissionResetDefault, s.featuresPermissionResetHint +
+                if (action == PermissionAction.Repair) "\n" + s.hubSettingsRestartRequired else "", s.commonConfirm)
+        target?.id == "auto" -> Triple(
+            s.featuresPermissionAutoTitle, s.featuresPermissionAutoWarning, s.riskAutoReviewAction)
+        target?.id == "danger-full-access" -> Triple(
+            s.hubSettingsFullAccessTitle, s.hubSettingsFullAccessBody, s.riskFullAccessAction)
+        else -> Triple(target?.label(s) ?: s.featuresPermissions,
+            target?.description(s) ?: s.featuresPermissionsSubtitle, s.commonConfirm)
+    }
+    val scopeLabel = if (action is PermissionAction.Session) s.featuresCurrentChat
+        else if (action is PermissionAction.Default) s.featuresNewChatDefault else null
+    DshHoldToConfirmDialog(
+        title, listOfNotNull(scopeLabel, body, s.phoneUnlockHoldHint).joinToString("\n\n"),
+        label, label, s.commonCancel, onConfirm = accept, onDismiss = dismiss,
+        holdDurationMs = 1500L, enabled = enabled, confirmButtonTag = "permission-hold",
+    )
 }
 
 @Composable
