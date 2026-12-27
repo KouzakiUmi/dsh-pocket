@@ -52,13 +52,14 @@ import kotlinx.coroutines.delay
 import java.text.DateFormat
 import java.util.Date
 
-private enum class MessageAction { Edit, Quote, More }
+internal enum class MessageAction { Edit, Quote, More }
 
 /** Supplied only by the owning transcript. Nested previews must not share another room's reply. */
 class ChatReplyMenu(
     val onShare: (AssistantChatItem) -> Unit,
     val onRead: (AssistantChatItem, String) -> Unit,
     val reading: String? = null,
+    val onReadSelection: ((String) -> Unit)? = null,
 )
 
 /** Keep inline selection available. The sheet is also reachable via the selection toolbar. */

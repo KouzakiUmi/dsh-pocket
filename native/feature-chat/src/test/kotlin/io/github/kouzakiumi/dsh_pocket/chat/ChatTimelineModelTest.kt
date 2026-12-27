@@ -20,6 +20,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatTimelineModelTest {
+    @Test fun selectedSpeechOmitsCredentialsEvenIfTheHandlesCutThemInHalf() {
+        val key = "sk-" + "1234567890".repeat(3)
+        val full = "before $key after"
+        assertEquals("before  after", speakableSelection(full, full))
+        assertEquals("before ", speakableSelection("before " + key.take(7), full))
+        assertEquals(" after", speakableSelection(key.takeLast(4) + " after", full))
+        assertEquals("", speakableSelection(" 4567890 ", full))
+        assertEquals("before", speakableSelection("before", full))
+        assertEquals("a", speakableSelection("a", full))
+    }
+
     @Test fun peerToolRunsShareEarlierAsksButNeverHideApprovalOrMixTurns() {
         fun call(id: String, name: String, args: String = "{}", result: String = "",
                  status: ToolStatus = ToolStatus.SUCCEEDED) =

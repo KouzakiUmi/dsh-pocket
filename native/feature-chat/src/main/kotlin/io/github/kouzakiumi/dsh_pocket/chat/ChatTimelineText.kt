@@ -39,6 +39,46 @@ private val quoteMark = Regex("""(?m)^ {0,3}(?:#{1,6}|>+|[-*+]|\d+[.)])\s+""")
 private val quoteEmphasis = Regex("""\*\*|__|\x60+|~~""")
 private val quoteWhitespace = Regex("""\s+""")
 
+/** As in message_selection.dart the handles may cut a credential in half.
+ * Match against the full message, even if the selection looks harmless. */
+internal fun speakableSelection(selected: String, message: String): String {
+    val words = selected.trim()
+    if (words.isEmpty()) return ""
+    var cut: BooleanArray? = null
+    fun omit(start: Int, end: Int) {
+        val mask = cut ?: BooleanArray(selected.length).also { cut = it }
+        mask.fill(true, start, end)
+    }
+    val credentials = chatCredential.findAll(message).map { it.value } +
+        chatAddress.findAll(message).map { it.value.substring(it.groupValues[1].length + 4).dropLast(1) } +
+        chatKeyBlock.findAll(message).map { it.value }
+    for (secret in credentials) {
+        if (words.length >= 4 && secret.contains(words)) return ""
+        var from = 0
+        while (true) {
+            val at = selected.indexOf(secret, from)
+            if (at < 0) break
+            omit(at, at + secret.length)
+            from = at + 1
+        }
+        val size = minOf(secret.length, selected.length)
+        for (n in size downTo 4) {
+            if (selected.regionMatches(0, secret, secret.length - n, n)) {
+                omit(0, n)
+                break
+            }
+        }
+        for (n in size downTo 4) {
+            if (selected.regionMatches(selected.length - n, secret, 0, n)) {
+                omit(selected.length - n, selected.length)
+                break
+            }
+        }
+    }
+    val mask = cut ?: return selected
+    return selected.filterIndexed { index, _ -> !mask[index] }
+}
+
 /** Avoid measuring an entire multi-megabyte reply to display a one- or two-line preview. */
 internal fun chatQuotePreview(text: String): String {
     val prefix = if (text.length > 4096) text.substring(0, if (text[4095].isHighSurrogate()) 4095 else 4096) else text

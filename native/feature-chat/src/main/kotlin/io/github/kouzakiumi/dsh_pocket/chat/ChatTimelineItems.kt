@@ -102,6 +102,7 @@ internal fun ChatTimelineItem(
             is UserChatItem -> UserMessage(
                 item = item,
                 peerQuestions = peerQuestions,
+                readSelection = replyMenu?.onReadSelection,
                 onLink = onLink,
                 onImage = onImage,
                 timeline = timeline,
@@ -162,6 +163,7 @@ internal fun ChatTimelineItem(
 private fun UserMessage(
     item: UserChatItem,
     peerQuestions: Map<String, String>,
+    readSelection: ((String) -> Unit)?,
     onLink: (String) -> Unit,
     onImage: (String) -> Unit,
     timeline: ChatTimelineState,
@@ -231,7 +233,7 @@ private fun UserMessage(
                         if (body.body.isNotEmpty()) {
                             val masked = remember(body.body) { chatMaskedText(body.body) }
                             var shown by remember(body.body) { mutableStateOf(false) }
-                            SelectionContainer {
+                            MessageSelection(passageActions(body.body, item.messageId, labels, onQuote, readSelection)) {
                                 Text(
                                     chatMentionDisplay(if (shown) body.body else masked),
                                     Modifier.padding(top = if (body.quote == null) 0.dp else 6.dp),
@@ -319,20 +321,23 @@ private fun AssistantMessage(
                 Column {
                     BoundedMessage(item.text, labels) {
                         val workspace = LocalChatWorkspacePictures.current
-                        ChatMarkdown(
-                            labels = labels.markdown,
-                            text = item.text,
-                            modifier = Modifier.fillMaxWidth(),
-                            onLink = onLink,
-                            onImage = onImage,
-                            useReadingFont = true,
-                            workspaceImage = remember(workspace, item) {
-                                workspace?.let { source -> { url: String -> source.resolve(item, url) } }
-                            },
-                            visualStrings = if (item.settledReply && LocalChatPreferences.current.visualReplies)
-                                labels.visualStrings else null,
-                            onVisualDraft = onVisualDraft,
-                        )
+                        val passages = passageActions(item.text, item.messageId, labels, onQuote, replyMenu?.onReadSelection)
+                        androidx.compose.runtime.CompositionLocalProvider(LocalPassageActions provides passages) {
+                            ChatMarkdown(
+                                labels = labels.markdown,
+                                text = item.text,
+                                modifier = Modifier.fillMaxWidth(),
+                                onLink = onLink,
+                                onImage = onImage,
+                                useReadingFont = true,
+                                workspaceImage = remember(workspace, item) {
+                                    workspace?.let { source -> { url: String -> source.resolve(item, url) } }
+                                },
+                                visualStrings = if (item.settledReply && LocalChatPreferences.current.visualReplies)
+                                    labels.visualStrings else null,
+                                onVisualDraft = onVisualDraft,
+                            )
+                        }
                     }
                 }
             }

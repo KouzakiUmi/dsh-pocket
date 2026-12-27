@@ -1,6 +1,14 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.text.contextmenu.data.TextContextMenuItem
+import androidx.compose.foundation.text.contextmenu.data.TextContextMenuSession
+import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
+import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuDataProvider
+import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProvider
+import androidx.compose.ui.platform.Clipboard
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -447,6 +455,43 @@ class ChatTimelineTest {
         assertEquals(1, notices)
         assertEquals(1, images)
         assertEquals(1, files)
+    }
+
+    @Test fun longPressQuotesTheSelectedWordWithoutWritingTheSystemClipboard() {
+        val text = "one selected two"
+        val strings = L10n.forTag("en")
+        var quote = ""
+        var writes = 0
+        val toolbar = object : TextContextMenuProvider {
+            override suspend fun showTextContextMenu(dataProvider: TextContextMenuDataProvider) {
+                val commands = dataProvider.data().components.filterIsInstance<TextContextMenuItem>()
+                assertTrue(commands.any { it.key == "chat.read" })
+                assertTrue(commands.any { it.key == "chat.share" })
+                commands.single { it.key == "chat.quote" }.onClick(object : TextContextMenuSession {
+                    override fun close() {}
+                })
+            }
+        }
+        rule.setContent {
+            val original = LocalClipboard.current
+            val clipboard = object : Clipboard by original {
+                override suspend fun setClipEntry(clipEntry: ClipEntry?) { writes++ }
+            }
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalTextContextMenuToolbarProvider provides toolbar,
+                    LocalClipboard provides clipboard) {
+                    ChatTimeline(listOf(UserChatItem(1, 1, text, emptyList(), emptyList())),
+                        buildChatTimelineLabels(strings), onQuote = { quote = it },
+                        replyMenu = ChatReplyMenu(onShare = {}, onRead = { _, _ -> }, onReadSelection = {}))
+                }
+            }
+        }
+        rule.onNodeWithText(text, useUnmergedTree = true).performTouchInput { longClick(center) }
+        rule.waitUntil(5_000) { quote.isNotEmpty() }
+        rule.runOnIdle {
+            assertEquals("selected", quote)
+            assertEquals(0, writes)
+        }
     }
 
     @Test fun moreMenuUsesTheSameReplyForShareAndSpeechAndKeepsSourceOnlyForPlugins() {

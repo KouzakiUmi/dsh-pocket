@@ -1783,6 +1783,15 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         chat.session.state.value.items.any { it === reply }
     val replyMenu = ChatReplyMenu(
         reading = reading.takeIf { voice.reading },
+        onReadSelection = { text ->
+            if (stillCurrent()) {
+                val key = "selection:$text"
+                if (voice.reading && reading == key) voice.stopReading() else {
+                    reading = key
+                    voice.read(text)
+                }
+            }
+        },
         onShare = { reply ->
             if (ownsReply(reply) && reply.settledReply) {
                 inbox.offer(ShellEntry.Share(conversation = chat, replyKey = reply.key))

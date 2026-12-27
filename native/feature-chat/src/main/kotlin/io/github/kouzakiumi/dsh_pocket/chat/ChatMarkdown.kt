@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -223,7 +222,7 @@ fun ChatMarkdown(
     }
 
     androidx.compose.runtime.CompositionLocalProvider(LocalMarkdownPictures provides pictures.files) {
-        if (selectable) SelectionContainer(content = content) else content()
+        if (selectable) MessageSelection(content = content) else content()
     }
 }
 
