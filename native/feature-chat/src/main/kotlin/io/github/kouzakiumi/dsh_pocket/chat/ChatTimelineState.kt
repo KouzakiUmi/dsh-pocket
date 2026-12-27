@@ -68,7 +68,7 @@ class ChatTimelineState internal constructor(
         val offset = listState.firstVisibleItemScrollOffset
         if (first == 0) return offset <= 800f * density
         val average = info.visibleItemsInfo.sumOf { it.size }.toFloat() / info.visibleItemsInfo.size
-        return 56f * density + (first - 1) * average + offset <= 800f * density
+        return 48f * density + (first - 1) * average + offset <= 800f * density
     }
 
     /** External jumps identify an item in the unmodified session frame. */
