@@ -14,13 +14,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
@@ -28,7 +26,6 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
 import io.github.kouzakiumi.dsh_pocket.chat.*
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
@@ -254,17 +251,7 @@ private fun StudioPreview(
         Box(Modifier.requiredSize(390.dp, 500.dp).graphicsLayer { scaleX = scale; scaleY = scale }) {
             DshTheme(darkTheme = dark, themePack = preview, blurEnabled = blur) {
                 Box(Modifier.fillMaxSize().dshBackdrop()) {
-                    val surface = preview.surfaces
-                    surface.backdropImage?.let { name ->
-                        AsyncImage(File(folder, name), null,
-                            modifier = Modifier.fillMaxSize().blur(surface.backdropBlur.dp),
-                            alpha = surface.backdropOpacity.toFloat(), contentScale = ContentScale.Crop,
-                            alignment = when (surface.backdropAlign) {
-                                ThemeBackdropAlign.top -> Alignment.TopCenter
-                                ThemeBackdropAlign.bottom -> Alignment.BottomCenter
-                                else -> Alignment.Center
-                            })
-                    }
+                    ThemePackBackdrop()
                     Column(Modifier.fillMaxSize()) {
                         Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 16.dp),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
