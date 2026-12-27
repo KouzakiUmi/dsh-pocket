@@ -235,6 +235,10 @@ class NativeChatDeviceTest {
                     }
                     val rpc = JSONObject(request.body.readUtf8())
                     val value = when (val path = request.path) {
+                        "/api/models/catalog" -> JSONObject("""{
+                            "default":{"provider":"fixture","model":"p","reasoningEffort":"high"},
+                            "groups":[{"id":"fixture","models":[{"id":"p","name":"DeepSeek-V4-Pro"}]}]
+                        }""")
                         "/api/deviceHub/list" -> {
                             if (restore == null || request.method != "POST") return MockResponse().setResponseCode(404)
                             restore.identities.add(rpc)
@@ -815,6 +819,10 @@ class NativeChatDeviceTest {
         node("composer-field").performTextInput("keep old text")
         node("chat-new-chat").performSemanticsAction(SemanticsActions.OnClick)
         node("chat-welcome").assertExists()
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasTestTag("chat-model-picker") and hasContentDescription("V4 Pro", substring = true))
+                .fetchSemanticsNodes().isNotEmpty()
+        }
         node("composer-field").assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
         compose.waitUntil(10_000) {
             previous.first in closedSockets || (previous.second in cancels && events.second in cancels)

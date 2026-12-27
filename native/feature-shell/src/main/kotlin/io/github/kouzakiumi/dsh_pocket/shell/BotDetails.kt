@@ -267,8 +267,7 @@ private fun BotUsage(value: JsonObject?, failed: Boolean, enabled: Boolean, s: L
                 DshSettingsRow(label, leading = { ChatGlyph(code) }, value = "${botCount(amount, s)} tokens")
             }
             value.rows("models").forEach { model ->
-                val name = model.textValue("name").orEmpty().replaceFirst(Regex("(?i)^deepseek[-_ ]?"), "")
-                    .split(Regex("[-_ ]+")).joinToString(" ") { it.replaceFirstChar(Char::uppercase) }
+                val name = io.github.kouzakiumi.dsh_pocket.chat.shortModelName(model.textValue("name").orEmpty())
                 DshSettingsRow(name, leading = { ChatGlyph(0xe077) }, subtitle = s.botsMonthCalls(model.intField("calls")?.toLong() ?: 0L),
                     value = "${botCount(model.totals(), s)} tokens")
             }

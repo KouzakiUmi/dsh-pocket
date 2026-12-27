@@ -154,6 +154,16 @@ internal fun defaultEffortForModel(
     return model.efforts.first().id
 }
 
+/** Flutter model_sheet.dart shortModelName keeps distinct vendor paths unambiguous. */
+fun shortModelName(raw: String): String {
+    val slash = raw.indexOf('/')
+    val name = if (slash > 0 && raw.substring(slash + 1).startsWith(raw.substring(0, slash), ignoreCase = true))
+        raw.substring(slash + 1) else raw
+    return name.replaceFirst(Regex("(?i)^deepseek[-_ ]?"), "")
+        .split(Regex("[-_ ]+")).filter(String::isNotEmpty)
+        .joinToString(" ") { it.replaceFirstChar(Char::uppercase) }.ifEmpty { raw }
+}
+
 fun resolveEffortLabel(effort: ReasoningEffort, strings: L10n): String = when (effort.id.lowercase()) {
     "off", "none" -> strings.viewModelThinkingOff
     "minimal" -> strings.viewModelThinkingMinimal

@@ -118,7 +118,7 @@ fun ChatPictureGallery(
                             result == null -> CircularProgressIndicator(color = Color.White)
                             shown == null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(strings?.viewArtifactImageFailed ?: item.name, color = Color.White)
-                                if (strings != null) FilledButton(onClick = { attempt++ }) { Text(strings.commonRetry) }
+                                if (strings != null) Button(onClick = { attempt++ }) { Text(strings.commonRetry) }
                             }
                             else -> key(index == page) {
                                 ZoomableMediaImage(

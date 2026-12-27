@@ -158,6 +158,7 @@ data class ChatComposerVoice(
     val onStop: () -> Unit,
     val onCancel: () -> Unit,
     val partial: String = "",
+    val holdToTalk: Boolean = true,
 )
 
 object ChatComposerTags {
@@ -752,10 +753,10 @@ private fun PrimaryKey(
         },
         onHold = when (mode) {
             ComposerKeyMode.Send -> onSendOptions
-            ComposerKeyMode.Mic -> ({ onVoiceStart(true) })
+            ComposerKeyMode.Mic -> if (voice?.holdToTalk == true) ({ onVoiceStart(true) }) else null
             else -> null
         },
-        onHoldEnd = if (mode == ComposerKeyMode.Mic) voice?.onRelease else null,
+        onHoldEnd = if (mode == ComposerKeyMode.Mic && voice?.holdToTalk == true) voice.onRelease else null,
         shape = composerKeyShape(),
         fill = fill,
         outline = if (outlined) colors.primary else null,

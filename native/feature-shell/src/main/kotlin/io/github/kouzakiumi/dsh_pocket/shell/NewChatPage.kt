@@ -29,15 +29,6 @@ import io.github.kouzakiumi.dsh_pocket.settings.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 
-@Composable
-internal fun ModelPickerButton(label: String, enabled: Boolean, onClick: () -> Unit) {
-    TextButton(onClick, enabled = enabled, modifier = Modifier.testTag("chat-model-picker").widthIn(max = 180.dp),
-        contentPadding = PaddingValues(horizontal = 6.dp)) {
-        Text(label, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        ChatGlyph(0xe007, size = 14, color = LocalContentColor.current)
-    }
-}
-
 private enum class Picker { Attachments, Model, Preset, Permission, Media }
 
 @Composable
@@ -97,7 +88,7 @@ internal fun NewChatPage(
     }
     val commands = model.lastCommands(strings)
     val chooseModel: @Composable () -> Unit = {
-        ModelPickerButton(draft.model?.model ?: strings.activityModel, enabled) { picker = Picker.Model }
+        ModelPickerButton(draft.model, strings, enabled) { picker = Picker.Model }
     }
     Column(Modifier.fillMaxSize().chatBackdrop().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         val viewport = currentChatViewport()
@@ -217,7 +208,8 @@ internal fun NewChatPage(
             attachments = images.attachments, onRemoveAttachment = images::remove,
             onPlus = { if (current() && !draft.busy) picker = Picker.Attachments }, onReceiveImages = images::receive,
             voice = ChatComposerVoice(ComposerVoiceState.valueOf(voice.phase.name),
-                voice::start, voice::release, voice::stop, voice::cancel, partial = voice.partial),
+                voice::start, voice::release, voice::stop, voice::cancel, partial = voice.partial, holdToTalk = false),
+            placeholder = draft.generation?.hint(strings, images.images.isNotEmpty()),
             onPreviewKey = candidates::key, onExpand = { candidates.expanded = it },
             focusRequester = focus, onSlashQuery = { slash = it }, footer = chooseModel.takeIf { viewport.composerOpens })
     }

@@ -420,7 +420,10 @@ private fun HostDestinations(
                 if (packBackground) Box(Modifier.fillMaxSize().dshBackdrop()) {
                     ThemePackBackdrop(reducedMotion = !options.animations, lightweight = options.lightweight)
                 }
-                CompositionLocalProvider(LocalChatPreferences provides options.chat.copy(wallpaper = wallpaper || packBackground, visualReplies = options.visualReplies, animations = options.animations)) {
+                val catalog = rememberHeaderCatalog(model)
+                CompositionLocalProvider(LocalHeaderCatalog provides catalog, LocalChatPreferences provides options.chat.copy(
+                    wallpaper = wallpaper || packBackground, visualReplies = options.visualReplies, animations = options.animations,
+                )) {
                     ChatListContent(
                         botAlerts = botAlerts,
                         model = model, strings = strings, inbox = inbox, quick = quick, simple = options.simple,
@@ -1806,7 +1809,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                 onOpen = { turn -> onTrajectory(turn) }),
             onCall = if (voice.showCallButton && manualRequests.isEmpty() && actions != null) ({ voice.cancel(); voice.stopReading(); openCall() }) else null,
             modelPicker = {
-                ModelPickerButton(currentModel?.model ?: strings.activityModel, actions != null && !chat.busy) {
+                ModelPickerButton(currentModel, strings, actions != null && !chat.busy) {
                     chooseModel = true
                 }
             },

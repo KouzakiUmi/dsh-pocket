@@ -28,6 +28,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatModelSheetLogicTest {
+    @Test fun headerDropsOnlyTheRepeatedVendorAndDeepSeekPrefix() {
+        assertEquals("V4 Pro", shortModelName("DeepSeek-V4-Pro"))
+        assertEquals("V4.1 Flash", shortModelName("deepseek/deepseek-v4.1-flash"))
+        assertEquals("A/shared", shortModelName("a/shared"))
+        assertEquals("B/shared", shortModelName("b/shared"))
+        assertEquals("DeepSeek", shortModelName("DeepSeek"))
+    }
+
     private val flash = ModelInfo(
         provider = "deepseek-official",
         id = "deepseek-flash",

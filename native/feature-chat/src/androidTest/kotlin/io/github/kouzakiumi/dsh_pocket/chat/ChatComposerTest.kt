@@ -437,6 +437,13 @@ class ChatComposerTest {
         assertTrue(userEvents().isEmpty())
     }
 
+    @Test fun newChatKeepsTapDictationWithoutHoldToSend() {
+        compose.setContent { Composer(voice = voice(ComposerVoiceState.Idle).copy(holdToTalk = false)) }
+        assertTrue(!primary().fetchSemanticsNode().config.contains(SemanticsActions.OnLongClick))
+        primary().performClick()
+        assertEquals(listOf("voice:false"), userEvents())
+    }
+
     @Test fun micTapAndHold() {
         compose.setContent { Composer(voice = voice(ComposerVoiceState.Idle)) }
         primary().assertContentDescriptionEquals(labels.voiceInput).performClick()
