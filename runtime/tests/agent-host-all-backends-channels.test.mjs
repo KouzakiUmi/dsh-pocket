@@ -147,7 +147,7 @@ function fixture(t, { realAcp = false, gatewayOpts } = {}) {
   if (process.platform === 'win32') writeFileSync(join(bin, 'pi.cmd'), '@exit /b 95\r\n');
   else symlinkSync(join(pkg, 'dist', 'bundle', 'cli.js'), join(bin, 'pi'));
 
-  const envNames = ['PATH', 'HOME', 'USERPROFILE', 'DSH_HOME', 'CODEX_HOME', 'PI_CODING_AGENT_DIR', 'XDG_DATA_HOME',
+  const envNames = ['PATH', 'HOME', 'USERPROFILE', 'DSH_HOME', 'CODEX_HOME', 'PI_CODING_AGENT_DIR', 'PI_ACP_PI_COMMAND', 'XDG_DATA_HOME',
     'CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_GENAI_USE_VERTEXAI',
     'GOOGLE_GEMINI_BASE_URL', 'LOCALAPPDATA'];
   const saved = Object.fromEntries(envNames.map(name => [name, process.env[name]]));
@@ -330,9 +330,10 @@ test('oauth-detect probes local OAuth independently and is never masked by activ
 
 test('acp:pi passes the resolved pi executable to the ACP child environment', { timeout: 20_000 }, async t => {
   const f = fixture(t, { realAcp: true });
+  delete process.env.PI_ACP_PI_COMMAND;
   const key = await f.hub.start({ backendId: 'acp:pi', target: { kind: 'create', cwd: f.root } });
   const call = f.calls().filter(c => c.tag === 'pi' && c.method === 'session/new').at(-1);
-  assert.equal(call.env.PI_ACP_PI_COMMAND, join(f.root, 'bin', 'pi'));
+  assert.equal(call.env.PI_ACP_PI_COMMAND, join(f.root, 'bin', process.platform === 'win32' ? 'pi.cmd' : 'pi'));
   await f.hub.close(key);
 });
 

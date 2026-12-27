@@ -1213,6 +1213,9 @@ private fun Conversation.insertSkill(name: String): Boolean {
     return true
 }
 
+internal fun ShellEntry.agentOnlyRoute(): Any? =
+    if (this is ShellEntry.Page && (page == ShellPage.Agents || page == ShellPage.Channels)) hostRoute() else null
+
 /** A desktop can supply Agent Host without a running DSH. Nothing here starts a DSH feed. */
 @Composable
 private fun AgentOnlyHome(
@@ -1220,10 +1223,11 @@ private fun AgentOnlyHome(
     onSettings: () -> Unit, openDestination: (Any) -> Unit,
 ) {
     if (request != null && !request.entry.opensRemote() && (request.entry as? ShellEntry.Page)?.page?.availableBeforeLogin != true) {
-        if ((request.entry as? ShellEntry.Page)?.page == ShellPage.Channels) {
+        val destination = request.entry.agentOnlyRoute()
+        if (destination != null) {
             LaunchedEffect(request) {
                 if (model.carrier === carrier) {
-                    openDestination(ChannelSettingsPage)
+                    openDestination(destination)
                     model.finishEntry(request)
                 }
             }
