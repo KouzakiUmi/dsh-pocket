@@ -250,6 +250,7 @@ private fun Header(
                 title,
                 modifier = Modifier.semantics { heading() },
                 style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -374,7 +375,7 @@ private fun BackendCard(backend: AgentBackendInfo, strings: L10n, actions: Agent
                 Text(backend.label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                 actions.onBackendSettings?.let { open ->
                     IconButton({ open(backend) }, Modifier.testTag("agent-settings-" + backend.id)) {
-                        ChatGlyph(0xe8b8, strings.agentSettingsTitle)
+                        ChatGlyph(0xe03c, strings.agentSettingsTitle)
                     }
                 }
             }

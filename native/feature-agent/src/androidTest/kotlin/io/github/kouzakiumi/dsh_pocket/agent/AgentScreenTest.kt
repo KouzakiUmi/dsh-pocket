@@ -15,6 +15,7 @@ import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -37,6 +38,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentAuthSubmit
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentPlanReviewSendNote
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonWaitingApproval
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonBack
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveLookAskFocus
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.riskAllowForChatBody
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.riskFullAccessAction
@@ -172,6 +174,41 @@ class AgentScreenTest {
         compose.runOnIdle { current = false }
         compose.onNodeWithTag("sign-in-channels").performClick()
         assertEquals(listOf("all", "providers", "all", "claude"), recorded())
+    }
+
+    @Test fun returningFromLoginKeepsEqualBackendRowsClickableAndRejectsTheOldSettingsButton() {
+        var detections = 0
+        val carrier = object : DshCarrier {
+            override val kind = "fake"
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("No live session")
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                val reply = when (args.getValue("request").jsonObject.getValue("op").jsonPrimitive.content) {
+                    "list" -> """{"backends":[{"id":"claude","installed":true,"auth":"missing"}]}"""
+                    "auth" -> """{"backend":"claude","auth":"missing"}"""
+                    else -> error("Unexpected operation")
+                }
+                return DshRpcResult.Ok(Json.parseToJsonElement("""{"ok":true,"result":$reply}"""))
+            }
+        }
+        compose.setContent {
+            DshTheme(darkTheme = true) {
+                AgentRoute(carrier, strings, onBack = {}, onDetected = { detections++ },
+                    onBackendSettings = { events += it }, onBackendChannels = {})
+            }
+        }
+        compose.waitUntil(5_000) { detections == 1 }
+        val settings = compose.onNodeWithTag("agent-settings-claude")
+        val old = checkNotNull(settings.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+        val login = compose.onNodeWithTag("agent-sign-in-claude")
+        login.performScrollTo().performClick()
+        compose.onNodeWithContentDescription(strings.commonBack).performClick()
+        compose.waitUntil(5_000) { detections == 2 }
+        compose.runOnIdle { old() }
+        assertEquals(emptyList<String>(), recorded())
+        settings.performScrollTo().performClick()
+        assertEquals(listOf("claude"), recorded())
+        login.performScrollTo().performClick()
+        compose.onNodeWithTag("agent-login-page").assertIsDisplayed()
     }
 
     @Test fun backendsOfferWhatTheyCanDo() {

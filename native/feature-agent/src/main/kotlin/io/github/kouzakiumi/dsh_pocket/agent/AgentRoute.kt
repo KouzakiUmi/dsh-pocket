@@ -275,7 +275,9 @@ fun AgentRoute(
             }
         }
         // Hide disabled backends from new chat choices without ending live sessions.
-        val visible = remember(state.backends, disabled) { state.backends.filterNot { it.id in disabled } }
+        // An identical reply still belongs to a new detection. Do not keep the previous row instances.
+        val detection = state.detection
+        val visible = remember(detection, state.backends, disabled) { state.backends.filterNot { it.id in disabled } }
         val chat = state.chat
         val images = remember(chat?.activity?.attachment) { chat?.let(model::images) }
         val login = visible.singleOrNull { it.id == model.signIn }
@@ -305,6 +307,11 @@ fun AgentRoute(
             fun rosterCurrent() = active() && !custom && model.signIn == null && rosterChannel != null &&
                 model.channel(controller) === rosterChannel
             fun listCurrent() = rosterCurrent() && controller.state.value.let { it.chat == null && it.history == null }
+            fun ownsRow(backend: AgentBackendInfo): Boolean {
+                val latest = controller.state.value
+                return listCurrent() && latest.detection == detection && !latest.loading && !latest.listFailed &&
+                    backend.id !in hidden && latest.backends.singleOrNull { it.id == backend.id } === backend
+            }
             AgentScreen(state.copy(backends = visible), strings, controller.actions(images, { it !in hidden }, current, onBack)
                 .copy(onLeaveChat = if (overHive) onBack else controller::leaveChat, hive = hive, hiveEntry = hiveEntry,
                     palette = palette, checklist = checklist, channelPicker = channelPicker, busySteer = busySteer,
@@ -317,9 +324,7 @@ fun AgentRoute(
                         }),
                     onProviders = if (onProviders == null) null else ({ if (listCurrent()) providers?.invoke() }),
                     onBackendSettings = if (onBackendSettings == null) null else ({ backend ->
-                        val latest = controller.state.value
-                        if (current() && !latest.loading && !latest.listFailed && backend.id !in hidden &&
-                            latest.backends.singleOrNull { it.id == backend.id } === backend) onBackendSettings(backend.id)
+                        if (ownsRow(backend)) onBackendSettings(backend.id)
                     }),
                     keyPage = { id, valid, back ->
                         val channel = model.channel(controller)
@@ -328,10 +333,8 @@ fun AgentRoute(
                                 controller.state.value.chat?.backendId == id && valid()
                         }, back = { back(); controller.loadList(null, refresh = true) })
                     }, onSignIn = { backend ->
-                    if (current() && backend.id !in hidden && controller.state.value.backends.any { it === backend }) {
-                        model.signIn = backend.id
-                    }
-                }), drafts = drafts)
+                        if (ownsRow(backend)) model.signIn = backend.id
+                    }), drafts = drafts)
         }
     }
 }
