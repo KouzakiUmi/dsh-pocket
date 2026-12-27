@@ -14,6 +14,7 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performTextInput
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
@@ -166,6 +167,39 @@ class HiveRoomScreenTest {
         assertEquals(listOf(listOf("claim", "step", "done"), listOf("later"), listOf("hello", "again")),
             groups.map { group -> group.map { it.id } })
         assertEquals(listOf("done"), groups.first().listed().map { it.id })
+    }
+
+    @Test
+    fun keyboardSendsTheCurrentDraftAndOtherReplacesTheQuestionChoices() {
+        val sent = mutableListOf<Pair<String, String>>()
+        val answers = mutableListOf<String>()
+        var state by mutableStateOf(HiveRoomScreenState(host = buildHost().copy(sessions = emptyList()),
+            selectedRoomId = "room-1", recipient = "s1"))
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                HiveRoomScreen(state, en, HiveRoomCallbacks(
+                    onMessageDraftChange = { _, text -> state = state.copy(messageDraft = text) },
+                    onSendMessage = { room, text ->
+                        sent.add(room to text)
+                        state = state.copy(messageDraft = "")
+                    },
+                    onAnswerTask = { _, _, answer -> answers.add(answer) },
+                ))
+            }
+        }
+        rule.onNodeWithTag("hive-live-toggle").assertDoesNotExist()
+        rule.onNodeWithTag("hive-task-other-t1").performScrollTo().performClick()
+        rule.onNodeWithTag(HiveRoomTags.taskOption("t1", 0)).assertDoesNotExist()
+        rule.onNodeWithTag("hive-task-answer-t1").performScrollTo().performTextInput("  check again  ")
+        rule.onNodeWithTag("hive-task-answer-t1").performImeAction()
+        rule.onNodeWithTag(HiveRoomTags.ComposerInput).performTextInput("Next")
+        rule.onNodeWithTag(HiveRoomTags.ComposerInput).performImeAction()
+        rule.onNodeWithTag(HiveRoomTags.ComposerInput).performImeAction()
+        rule.onNodeWithTag("hive-recipient-clear").assertExists()
+        rule.runOnIdle {
+            assertEquals(listOf("check again"), answers)
+            assertEquals(listOf("room-1" to "Next"), sent)
+        }
     }
 
     @Test
