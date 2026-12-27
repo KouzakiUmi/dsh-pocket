@@ -14,6 +14,10 @@ class NativeResultsTest(TestCase):
         compose = results.suite_modules("device", "compose")
         self.assertEqual(set(smoke), {"smoke"})
         self.assertIn("feature-chat", compose)
+        groups = [results.suite_modules("device", name) for name in ("chat", "settings", "platform")]
+        self.assertEqual(sum(map(len, groups)), len(compose))
+        self.assertEqual(groups[0] | groups[1] | groups[2], compose)
+        self.assertTrue(all(groups))
         self.assertTrue(smoke.keys().isdisjoint(compose))
         self.assertEqual(smoke | compose, results.SUITES["device"][1])
         self.assertEqual(set(results.suite_modules("device", "conversations")),

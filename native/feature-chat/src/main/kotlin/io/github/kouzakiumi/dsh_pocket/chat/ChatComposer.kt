@@ -215,6 +215,7 @@ fun ChatComposer(
     onReceiveImages: ((List<Uri>) -> Unit)? = null,
     /** Hardware keys go here first (slash or mention picker); return true to consume. */
     onPreviewKey: ((KeyEvent) -> Boolean)? = null,
+    onExpand: ((Boolean) -> Unit)? = null,
     focusRequester: FocusRequester? = null,
     placeholder: String? = null,
     runningHint: String? = null,
@@ -285,7 +286,9 @@ fun ChatComposer(
         keys.reset()
         refocus = draft.selection
         fullscreen = open
+        onExpand?.invoke(open)
     }
+    LaunchedEffect(voiceActive) { if (voiceActive) onExpand?.invoke(false) }
     val contentResolver = LocalContext.current.contentResolver
     val receiveImages by rememberUpdatedState(onReceiveImages)
     val slashListener by rememberUpdatedState(onSlashQuery)
@@ -374,6 +377,8 @@ fun ChatComposer(
             state = draft,
             modifier = if (fullscreen) fieldModifier.fillMaxSize() else fieldModifier,
             readOnly = controls.readOnly,
+            inputTransformation = if (onPreviewKey != null) referenceInput else null,
+            outputTransformation = if (onPreviewKey != null) referenceOutput else null,
             textStyle = textStyle,
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
             lineLimits = if (fullscreen) TextFieldLineLimits.MultiLine()

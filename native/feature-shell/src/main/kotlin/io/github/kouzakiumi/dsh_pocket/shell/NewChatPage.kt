@@ -29,29 +29,19 @@ internal fun ModelPickerButton(label: String, enabled: Boolean, onClick: () -> U
     }
 }
 
-@Composable
-internal fun SlashChoices(query: String?, catalog: List<String>, enabled: Boolean, complete: (String) -> Unit) {
-    if (query == null || query.any(Char::isWhitespace)) return
-    val matches = (listOf("model", "new", "features", "terminal", "export") + catalog).distinct().filter { it.startsWith(query, ignoreCase = true) }
-    if (matches.isNotEmpty()) LazyRow(Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 12.dp)) {
-        items(matches, key = { it }) { command ->
-            TextButton(onClick = { complete(command) }, enabled = enabled) { Text("/$command", maxLines = 1) }
-        }
-    }
-}
-
 private enum class Picker { Attachments, Model, Preset, Permission, Media }
 
 @Composable
 internal fun NewChatPage(
     model: ChatHostModel, draft: NewConversation, strings: L10n, ready: Boolean, images: ChatImageInput,
     drawer: (() -> Unit)?, onFeatures: () -> Unit, hive: @Composable () -> Unit, onAgents: () -> Unit,
-    openCall: () -> Unit, workspaceTitle: String, onWorkspace: () -> Unit, onMediaSettings: () -> Unit,
+    openCall: () -> Unit, openTerminal: () -> Unit, workspaceTitle: String, onWorkspace: () -> Unit, onMediaSettings: () -> Unit,
 ) {
     val host = model.carrier ?: return
     val directory = model.chatDirectory ?: return
     val focus = remember(draft) { FocusRequester() }
     var picker by remember(draft) { mutableStateOf<Picker?>(null) }
+    val candidates = remember(draft) { ComposerPicker() }
     var slash by remember(draft) { mutableStateOf<String?>(null) }
     fun current() = model.newChat === draft && model.selection == null && model.owns(host)
     fun insert(text: String) {
@@ -85,6 +75,18 @@ internal fun NewChatPage(
         } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { /* Host default */ }
     }
     val enabled = ready && !draft.busy
+    fun runApp(name: String) {
+        if (!current() || !enabled) return
+        voice.cancel()
+        insert("")
+        when (name) {
+            "model" -> picker = Picker.Model
+            "features" -> onFeatures()
+            "terminal" -> openTerminal()
+            "export" -> model.error = strings.chatOpenChatFirst
+        }
+    }
+    val commands = model.lastCommands(strings)
     val chooseModel: @Composable () -> Unit = {
         ModelPickerButton(draft.model?.model ?: strings.activityModel, enabled) { picker = Picker.Model }
     }
@@ -121,7 +123,13 @@ internal fun NewChatPage(
             }
         }
         if (draft.generation == null) {
-            SlashChoices(slash, emptyList(), enabled) { insert(slashCompletion(draft.field.text.toString(), it).text) }
+            ComposerCandidates(candidates, model, null, draft.field, strings, slash, commands, enabled) { name ->
+                if (commands.any { it.app && it.name == name }) runApp(name)
+                else if (current() && images.attachments.isEmpty()) {
+                    insert("/$name")
+                    model.submitFirst(draft, images, strings)
+                }
+            }
         } else {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TextButton({ picker = Picker.Media }, enabled = enabled, modifier = Modifier.weight(1f)) {
@@ -131,16 +139,17 @@ internal fun NewChatPage(
             }
         }
         ChatComposer(draft.field, ChatComposerLabels.from(strings), onSend = {
-            if (current() && enabled) {
+            if (current() && enabled && !candidates.pick()) {
                 voice.cancel()
                 val line = draft.field.text.toString().trim().takeIf { images.attachments.isEmpty() && draft.generation == null }
-                when (line) {
-                    "/" -> Unit
-                    "/model" -> { draft.field.setTextAndPlaceCursorAtEnd(""); picker = Picker.Model }
-                    "/new" -> draft.field.setTextAndPlaceCursorAtEnd("")
-                    "/features" -> { draft.field.setTextAndPlaceCursorAtEnd(""); onFeatures() }
-                    "/terminal", "/export" -> model.error = strings.chatOpenChatFirst
-                    else -> model.submitFirst(draft, images, strings)
+                val command = line?.takeIf { it.startsWith("/") }?.let { resolveCommand(commands, it.drop(1)) }
+                when {
+                    line == "/" -> Unit
+                    command?.app == true -> runApp(command.name)
+                    else -> {
+                        if (command != null) insert("/" + command.name + line.dropWhile { !it.isWhitespace() })
+                        model.submitFirst(draft, images, strings)
+                    }
                 }
             }
         }, onStop = {}, status = ChatComposerStatus(sessionReady = ready, sendAllowed = !images.busy, busy = draft.busy),
@@ -148,6 +157,7 @@ internal fun NewChatPage(
             onPlus = { if (current() && !draft.busy) picker = Picker.Attachments }, onReceiveImages = images::receive,
             voice = ChatComposerVoice(ComposerVoiceState.valueOf(voice.phase.name),
                 voice::start, voice::release, voice::stop, voice::cancel, partial = voice.partial),
+            onPreviewKey = candidates::key, onExpand = { candidates.expanded = it },
             focusRequester = focus, onSlashQuery = { slash = it }, footer = chooseModel)
     }
     when (picker) {

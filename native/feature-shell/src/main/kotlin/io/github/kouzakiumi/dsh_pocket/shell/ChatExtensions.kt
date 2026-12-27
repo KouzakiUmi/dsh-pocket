@@ -19,7 +19,7 @@ import kotlinx.coroutines.flow.first
 
 /** Never retain a field or a host across a change of conversation. */
 internal class ExtensionEditor {
-    var field: TextFieldState? = null
+    var field by mutableStateOf<TextFieldState?>(null)
 
     fun insert(chat: Conversation, text: String) {
         val editor = field

@@ -549,6 +549,8 @@ private fun HostDestinations(
                 val cwd = remember(entry) { frame.cwd }
                 io.github.kouzakiumi.dsh_pocket.settings.SessionArtifactsPage(
                     carrier, selected.id, strings, frame,
+                    artifactHost = profile ?: model.loginIdentity,
+                    local = remember(entry, model.managedLocal) { if (model.managedLocal) application?.localPermissions else null },
                     current = { model.selection === selected && model.owns(carrier) &&
                         selected.session.state.value.cwd == cwd && nav.currentBackStackEntry === entry },
                     onBack = { if (nav.currentBackStackEntry === entry) back() },
@@ -971,7 +973,7 @@ private fun ChatListContent(
         }
         val botDrawer = botAlerts.drawer(model.sessions, workspace, shell.workspaceId, strings) { navigate(BotsRoute) }
         ChatHomeShell(
-            leading = botDrawer.leading,
+            leading = botDrawer.leading, collapseVersions = view.versions.index::collapse,
             hostLabel = hostLabel, hostKind = model.hostKind,
             hostStatus = if (drawerStatus == ChatHomeStatus.Ready) strings.remoteConnected else null,
             onSwitchHost = { navigate(RemoteHostsPage) }, onOpenLibrary = { navigate(LibraryRoute) },
@@ -1135,7 +1137,7 @@ private fun ChatListContent(
                                     }
                                 }
                                 NewChatPage(model, draft, strings, drawerStatus == ChatHomeStatus.Ready, images,
-                                    openCall = { call = true },
+                                    openCall = { call = true }, openTerminal = { navigate(TerminalRoutePage) },
                                     drawer = if (shell.sidebarPersistent) null else drawer,
                                     onFeatures = ::showFeatures,
                                     hive = { HiveHeaderButton(model, null, strings) { visit(RoomsRoute(it)) } },
@@ -1484,15 +1486,14 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         draftClearToken = chat.clearToken,
     )
     var slash by remember(chat) { mutableStateOf<String?>(null) }
-    var catalog by remember(actions) { mutableStateOf(emptyList<String>()) }
-    LaunchedEffect(actions, slash != null) {
+    val candidates = remember(chat) { ComposerPicker() }
+    var catalog by remember(chat, actions, strings) { mutableStateOf(model.lastCommands(strings)) }
+    LaunchedEffect(actions, slash != null, strings) {
         if (actions != null && slash != null) {
-            catalog = try {
-                actions.commands.commandNames()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                emptyList()
+            val next = host.commandCatalog(chat.id, strings)
+            if (model.selection === chat && model.owns(host) && chat.owns(actions)) {
+                model.cacheCommands(chat, strings, next)
+                catalog = next
             }
         }
     }
@@ -1529,9 +1530,24 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             }
         }
     }
+    fun execute(command: String, draft: ChatDraftSubmission) {
+        if (actions == null || !chat.owns(actions) || chat.busy || images.busy || model.selection !== chat) return
+        voice.cancel()
+        voice.stopReading()
+        when (command.substringBefore(' ').substringBefore('\n').substringBefore('\t')) {
+            "/" -> Unit
+            "/model" -> { chat.accept(draft.text); chooseModel = true }
+            "/export" -> { chat.accept(draft.text); openExport() }
+            "/terminal" -> { chat.accept(draft.text); openTerminal() }
+            "/features" -> { chat.accept(draft.text); openFeatures() }
+            "/new" -> if (create != null) { chat.accept(draft.text); create() } else model.error = strings.chatCommandFailed
+            else -> model.command(chat, actions, draft, strings.chatCommandFailed, resolved = command)
+        }
+    }
     val workspaceCwd = frame.cwd
     ChatScreen(state, strings, ChatScreenCallbacks(
         showRequests = !callOpen, onEditor = { editor.field = it },
+        onPreviewKey = candidates::key, onExpand = { candidates.expanded = it }, onPickMention = candidates::pick,
         loadImage = imageLoader,
         workspaceCwd = workspaceCwd,
         onWorkspaceFile = { path -> previewFile(workspaceCwd, path) },
@@ -1551,9 +1567,9 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         },
         queuedPrompts = {
             if (actions != null && !frame.running) ComposerExtensions(chat, strings, openPlugins)
-            SlashChoices(query, catalog, !chat.busy) { command ->
-                chat.draft = slashCompletion(chat.draft, command).text
-                chat.draftVersion++
+            ComposerCandidates(candidates, model, chat, editor.field, strings, query, catalog,
+                actions != null && generation == null && !chat.busy && manualRequests.isEmpty() && !callOpen) { name ->
+                execute("/$name", ChatDraftSubmission(chat.draft))
             }
             if (actions != null && chat.grant != null) {
                 TextButton(onClick = { chat.grant = null }, modifier = Modifier.testTag("chat-revoke-approval")) {
@@ -1588,18 +1604,13 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
             if (generation == null && draft.attachments.isEmpty() && draft.quote == null && line.startsWith("/") &&
                 draft.text != chat.importedText
             ) {
-                if (actions != null && !images.busy && images.attachments.isEmpty()) {
-                    voice.cancel()
-                    voice.stopReading()
-                    when (line) {
-                        "/" -> Unit
-                        "/model" -> { chat.accept(draft.text); chooseModel = true }
-                        "/export" -> { chat.accept(draft.text); openExport() }
-                        "/terminal" -> { chat.accept(draft.text); openTerminal() }
-                        "/features" -> { chat.accept(draft.text); openFeatures() }
-                        "/new" -> if (create != null) { chat.accept(draft.text); create() } else model.error = strings.chatCommandFailed
-                        else -> model.command(chat, actions, draft, strings.chatCommandFailed)
-                    }
+                val command = resolveCommand(catalog, line.drop(1))
+                when {
+                    line == "/" -> Unit
+                    command?.skill == true -> sendPrompt(draft, null)
+                    command != null -> execute("/" + command.name + line.dropWhile { !it.isWhitespace() }, draft)
+                    actions != null && !images.busy && images.attachments.isEmpty() ->
+                        model.command(chat, actions, draft, strings.chatCommandFailed)
                 }
             } else sendPrompt(draft, null)
         },

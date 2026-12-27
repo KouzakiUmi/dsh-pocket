@@ -102,6 +102,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         val key = UUID.randomUUID().toString()
         val binding: Int = connection.binding(bindings)
         val approvalAttempts = ApprovalAttempts()
+        var commandList: Pair<String, List<ComposerCommand>>? = null
         val childDrafts = io.github.kouzakiumi.dsh_pocket.agent.ChildDrafts(
             read = { view.drafts.take(it)?.text }, write = { id, text -> view.drafts.save(id, text, null) })
         val drawer = ChatHomeShellState()
@@ -170,6 +171,10 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     val chatDirectory get() = host?.takeIf { it.connection.hasDsh }?.directory
     val chatView get() = host?.view
     val childDrafts get() = host?.childDrafts
+    fun lastCommands(strings: L10n) = host?.commandList?.takeIf { it.first == strings.locale.tag }?.second ?: appCommands(strings)
+    fun cacheCommands(chat: Conversation, strings: L10n, rows: List<ComposerCommand>) {
+        if (current(chat)) host?.commandList = strings.locale.tag to rows.filterNot { it.skill }
+    }
     fun setMemberChat(source: DshCarrier, key: String?): Boolean {
         val owner = host?.takeIf { it.carrier === source } ?: return false
         if (key != null && key.isBlank()) return false
@@ -936,15 +941,17 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun command(chat: Conversation, actions: SessionActions, draft: ChatDraftSubmission, failure: String) {
+    fun command(chat: Conversation, actions: SessionActions, draft: ChatDraftSubmission, failure: String,
+                resolved: String? = null) {
         if (chat.busy || !current(chat, actions)) return
         chat.busy = true
         chat.runOperation(actions, failure, { chat.busy = false }) {
-            val line = draft.text.trim()
+            val line = resolved ?: draft.text.trim()
             val token = line.drop(1).takeWhile { !it.isWhitespace() }
             val catalog = actions.commands.commandNames()
             checkCurrent(chat, actions)
             if (token !in catalog) {
+                check(resolved == null)
                 // Paths and skills are ordinary prompts. Preserve the original send guard.
                 val attempt = chat.retry.forSubmission(line, emptyList())
                 chat.retry = attempt

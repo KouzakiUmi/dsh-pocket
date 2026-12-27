@@ -313,7 +313,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [compose, smoke]
+        suite: ${{ github.ref == 'refs/heads/ci/pocket-native-verify' && fromJSON('["compose","smoke"]') || fromJSON('["chat","settings","platform","smoke"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -366,12 +366,12 @@ jobs:
             python3 -I ../tooling/check_native_results.py device conversations
             exit 0
           fi
-          ./gradlew --continue --max-workers=2 :core-design:connectedDebugAndroidTest \
-            :core-platform:connectedDebugAndroidTest :feature-chat:connectedDebugAndroidTest \
-            :feature-ssh:connectedDebugAndroidTest :feature-computer:connectedDebugAndroidTest :feature-relay:connectedDebugAndroidTest \
-            :feature-hive:connectedDebugAndroidTest :feature-settings:connectedDebugAndroidTest :feature-phone:connectedDebugAndroidTest \
-            :feature-terminal:connectedDebugAndroidTest :feature-agent:connectedDebugAndroidTest :feature-shell:connectedDebugAndroidTest
-          python3 -I ../tooling/check_native_results.py device compose
+          # Each runner exercises one disjoint set. The report checker owns the module list.
+          group="${{ matrix.suite }}"
+          modules=$(python3 -I ../tooling/check_native_results.py tasks "$group")
+          read -r -a targets <<< "$modules"
+          ./gradlew --continue --max-workers=2 "${targets[@]}"
+          python3 -I ../tooling/check_native_results.py device "$group"
 
       - name: Preserve emulator test results for failed interaction checks
         if: failure() && startsWith(github.ref, 'refs/heads/ci/pocket-')
@@ -384,7 +384,7 @@ jobs:
 
   native-package:
     # This isolated unsigned package never enters the signing or upload jobs.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/ci/pocket-native-verify'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/ci/pocket-native-verify' || github.ref == 'refs/heads/ci/pocket-flutter25')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
