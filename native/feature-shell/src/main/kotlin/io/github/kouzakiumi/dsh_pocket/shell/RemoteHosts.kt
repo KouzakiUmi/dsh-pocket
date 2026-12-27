@@ -251,7 +251,11 @@ private fun RemoteDirectoryPage(
                         else -> s.remotePairComputer
                     }
                 DshSettingsSection {
-                    DshSettingsRow(s.remoteActiveHost(label), Modifier.testTag("remote-local"),
+                    if (active?.kind == "relay" && carrier != null) {
+                        RelayConnectionRow(carrier, s, label, enabled,
+                            current = { model.owns(carrier) && model.remoteProfile?.id == active.id },
+                            leading = { ChatGlyph(0xe079) }, switchToPhone = { choose(Destination.LOCAL, null, false) })
+                    } else DshSettingsRow(s.remoteActiveHost(label), Modifier.testTag("remote-local"),
                         subtitle = ssh?.let { s.remoteConnectedSsh(it.address) } ?: s.remoteConnected,
                         leading = { ChatGlyph(if (ssh == null) 0xe079 else 0xe04d) },
                         value = s.remoteSwitchToPhone, enabled = enabled, onClick = { choose(Destination.LOCAL, null, false) })

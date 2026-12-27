@@ -29,6 +29,31 @@ class RelaySettingsTest {
     private val prefs = FlutterSharedPrefsStore(context, file)
     private val calls = CopyOnWriteArrayList<String>()
 
+    @Test fun networkSheetRefreshesOnlyTheLiveSessionAndShowsFailureWithoutRawData() {
+        var reads = 0
+        val online = androidx.compose.runtime.mutableStateOf(true)
+        val network = RelayNetwork(false, 182L, null, null) {
+            if (++reads == 1) RelayIce("turn", 43L, "IPv4", "IPv6", "UDP") else error("sensitive input")
+        }
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                RelayNetworkSheet(strings, "Desk", network, online.value, { online.value }) {}
+            }
+        }
+        val refresh = compose.onNodeWithTag("remote-network-refresh")
+        refresh.performScrollTo().performClick()
+        compose.onNodeWithText(strings.remoteNetworkMilliseconds(43L)).assertExists()
+        compose.onNodeWithText("IPv6").assertExists()
+        compose.onNodeWithText("UDP").assertExists()
+        refresh.performScrollTo().performClick()
+        compose.onNodeWithText(strings.remoteNetworkMeasureFailed).assertExists()
+        compose.onNodeWithText("sensitive input", substring = true).assertDoesNotExist()
+        compose.runOnIdle { online.value = false }
+        refresh.assertIsNotEnabled()
+        compose.onNodeWithText(strings.remoteNetworkDisconnected).assertExists()
+        compose.runOnIdle { assertEquals(2, reads) }
+    }
+
     @Test fun directButtonsUseTheServerListWithGitHubFirstAndGenericFallback() {
         val providers = listOf("zhihu", "github", "google").map { OAuthProvider(it, it, "/unused") }
         val picked = mutableListOf<String?>()

@@ -39,6 +39,7 @@ internal class RelayCarrier(
     private val version: String?,
     private val valid: () -> Boolean = { true },
     backupPeer: BackupPeer? = null,
+    internal val network: RelayNetwork? = null,
 ) : WorkspaceFileUploadCarrier {
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val transfers = RelayTransfers(rpc, negotiated)

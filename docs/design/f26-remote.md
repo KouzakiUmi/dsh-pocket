@@ -49,6 +49,10 @@ Android 基线为 `147aa2cb0` 的 `app/lib/ui/remote/`、`app/lib/ui/terminal/` 
 | --- | --- | --- |
 | `remote_screen.dart` 从「更多」打开对话备份，顶部返回 | 修复，待验证 | 模拟器复现返回后回到登录区。原生切换子页会销毁整个目录，现为目录单独保存列表位置。在对话备份、设备和控制台期间保留原目录数据，隐藏登录弹窗和返回处理。`RemoteHostsTest` 从滚动列表进入真实 `WorkspaceBackupPage`，点左上角返回，不再滚动即可看到备份行。 |
 
+| `network_details_sheet.dart` 连接路径、耗时、延迟、IP 版本和协议 | 修复，待验证 | DSH Remote 已连接卡片可点入详情，切回手机单独保留。按 `packages/dsh_remote/lib/src/transport/peer_connection.dart` 只取当前 ICE 候选对，剔除歧义、失效、异常读数，仅保留路径类别、IP 版本、协议、时间与回退类型。刷新只读取当前 WebRTC 连接的本机统计，不发探测包。纯中继和未返回 RTT 的连接按原版显示未测量。 |
+
+网络详情回归位于 `RelayCarrierTest` 和 `RelaySettingsTest`。仍需在真实局域网、直连、TURN 和中继链路中核对数据及断线恢复。
+
 ## 其他页面
 
 | 路径 | 状态 |

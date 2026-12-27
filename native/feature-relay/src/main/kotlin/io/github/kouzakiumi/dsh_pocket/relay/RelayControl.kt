@@ -19,6 +19,8 @@ internal class RtcUnavailable : Exception("WEBRTC_UNAVAILABLE")
 internal interface DataPeer : AutoCloseable {
     val live: Boolean
     val opened: Boolean
+    val observation: RelayIce? get() = null
+    suspend fun inspect(): RelayIce? = null
     suspend fun negotiate(
         servers: List<IceServer>, turn: Boolean,
         signals: Channel<RelayFrame>, signal: (String, JsonObject) -> Unit,
@@ -46,8 +48,10 @@ internal class RelayControl private constructor(
             current: () -> Boolean,
         ): RelayControl {
             var choices = preferred
+            var fallback: RelayFallback? = null
             while (true) {
                 val control = RelayControl(account, gateway, phone, host, choices, current)
+                control.fallback = fallback
                 try {
                     control.open(token)
                     val paths = control.paths
@@ -55,6 +59,7 @@ internal class RelayControl private constructor(
                     if (direct || "turn" in paths) {
                         val opened = control.tryRtc(token, !direct, peer)
                         if (opened) return control
+                        fallback = control.fallback
                         control.ensureLive()
                         if (direct && "turn" in paths) {
                             control.close()
@@ -97,6 +102,7 @@ internal class RelayControl private constructor(
     @Volatile private var lease: RelayLease? = null
     @Volatile private var heartbeat = 25_000L
     @Volatile private var selected = ""
+    private var fallback: RelayFallback? = null
     private var accepted = EMPTY
     private var negotiated = emptySet<String>()
     private var paths = emptyList<String>()
@@ -107,6 +113,10 @@ internal class RelayControl private constructor(
 
     override val connectionId get() = accepted.str("connectionId")
     override val mode get() = selected
+
+    fun diagnostics(setupMs: Long) = RelayNetwork(selected == "relay", setupMs, fallback, rtc?.observation) {
+        rtc?.takeIf { current() && it.live }?.inspect()
+    }
 
     private fun ensureLive() {
         stopped.get()?.let { throw it }
@@ -283,7 +293,10 @@ internal class RelayControl private constructor(
             emptyList()
         }
         ensureLive()
-        if (turn && servers.none { it.urls.any { url -> url.startsWith("turn:") || url.startsWith("turns:") } }) return false
+        if (turn && servers.none { it.urls.any { url -> url.startsWith("turn:") || url.startsWith("turns:") } }) {
+            fallback = RelayFallback.TurnUnavailable
+            return false
+        }
         var peer: DataPeer? = null
         try {
             val created = create({ packet ->
@@ -297,11 +310,20 @@ internal class RelayControl private constructor(
             peer = created
             val path = withTimeoutOrNull(rtcTimeoutMs) {
                 created.negotiate(servers, turn, signals, ::signal) ?: if (turn) "turn" else "p2p"
-            } ?: return false
+            } ?: run {
+                fallback = if (turn) RelayFallback.TurnTimeout else RelayFallback.DirectTimeout
+                return false
+            }
             ensureLive()
-            if ((path == "turn") != turn || !created.live) return false
+            if ((path == "turn") != turn || !created.live) {
+                fallback = if (turn) RelayFallback.TurnFailed else RelayFallback.DirectFailed
+                return false
+            }
             val wire = if (path == "lan" && "lan" !in paths) "p2p" else path
-            if (wire !in paths || wire == "relay") return false
+            if (wire !in paths || wire == "relay") {
+                fallback = RelayFallback.UnknownPath
+                return false
+            }
             selected = wire
             rtc = created
             signal("transport.selected", buildJsonObject { put("transport", wire) })
@@ -309,8 +331,10 @@ internal class RelayControl private constructor(
             peer = null
             return true
         } catch (_: RtcUnavailable) {
+            fallback = if (turn) RelayFallback.TurnFailed else RelayFallback.DirectFailed
             return false
         } catch (_: LinkageError) {
+            fallback = RelayFallback.NoWebRtc
             return false
         } finally {
             didOpen = peer?.opened == true

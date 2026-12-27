@@ -18,37 +18,10 @@ internal fun directSdp(sdp: String) = sdp.split('\n').filterNot {
     it.trimStart().startsWith("a=candidate:") && relayCandidate.containsMatchIn(it)
 }.joinToString("\n")
 
-private fun isLan(candidate: RTCStats): Boolean {
-    val address = (candidate.members["address"] ?: candidate.members["ip"]) as? String ?: return true
-    if (address.endsWith(".local")) return true
-    if (address.startsWith("fd7a:115c:a1e0:", ignoreCase = true)) return false
-    if (':' in address) return address == "::1" || address.startsWith("fc", true) ||
-        address.startsWith("fd", true) || Regex("^fe[89ab]", RegexOption.IGNORE_CASE).containsMatchIn(address)
-    val ip = address.split(".").map { it.toIntOrNull() ?: return false }
-    if (ip.size != 4) return false
-    return ip[0] == 10 || ip[0] == 127 || ip[0] == 192 && ip[1] == 168 ||
-        ip[0] == 169 && ip[1] == 254 || ip[0] == 172 && ip[1] in 16..31
-}
+private fun selectedIce(stats: Map<String, RTCStats>) =
+    selectedNetwork(stats.mapValues { (_, row) -> IceRow(row.type, row.members) })
 
-/** Keep only the path label. No SDP, candidate addresses or credentials enter logs. */
-internal fun selectedPath(stats: Map<String, RTCStats>): String? {
-    val selectedIds = stats.values.filter { it.type == "transport" }
-        .mapNotNull { it.members["selectedCandidatePairId"] as? String }.distinct()
-    val candidates = stats.values.filter { it.type == "candidate-pair" && it.members["state"] != "failed" }
-    val pair = when {
-        selectedIds.isNotEmpty() -> candidates.singleOrNull { it.id == selectedIds.singleOrNull() }
-        candidates.any { it.members["selected"] == true } -> candidates.singleOrNull { it.members["selected"] == true }
-        else -> candidates.singleOrNull { it.members["nominated"] == true && it.members["state"] == "succeeded" }
-    } ?: return null
-    val peers = listOf("localCandidateId", "remoteCandidateId").mapNotNull {
-        (pair.members[it] as? String)?.let(stats::get)
-    }
-    if (peers.isEmpty()) return null
-    if (peers.any { it.members["candidateType"] == "relay" }) return "turn"
-    return if (peers.size == 2 && peers.all { (it.members["candidateType"] as? String) in setOf("host", "prflx") && isLan(it) }) {
-        "lan"
-    } else "p2p"
-}
+internal fun selectedPath(stats: Map<String, RTCStats>): String? = selectedIce(stats)?.path
 
 /** Data only. Offer generation, sends and disposal run serially off the main thread.
  * Never dispose a native peer inline in a WebRTC callback. */
@@ -79,6 +52,8 @@ internal class AndroidDataPeer(
     private var peer: PeerConnection? = null
     @Volatile private var channel: DataChannel? = null
     @Volatile override var opened = false
+        private set
+    @Volatile override var observation: RelayIce? = null
         private set
     override val live get() = opened && !closed.get() && !broken.get()
 
@@ -219,9 +194,9 @@ internal class AndroidDataPeer(
             var path: String? = null
             for (attempt in 0 until 6) {
                 if (attempt > 0) delay(50)
-                val report = CompletableDeferred<String?>()
-                pc.getStats { report.complete(selectedPath(it.statsMap)) }
-                path = withTimeoutOrNull(250L) { report.await() } ?: path
+                val measured = stats(pc)
+                if (measured != null) observation = measured
+                path = measured?.path ?: path
                 if (path != null && path != "p2p") break
             }
             path
@@ -232,6 +207,21 @@ internal class AndroidDataPeer(
         } catch (_: Exception) {
             throw RtcUnavailable()
         }
+    }
+
+    private suspend fun stats(pc: PeerConnection): RelayIce? {
+        val report = CompletableDeferred<RelayIce?>()
+        pc.getStats { result -> report.complete(runCatching { selectedIce(result.statsMap) }.getOrNull()) }
+        return withTimeoutOrNull(250L) { report.await() }
+    }
+
+    override suspend fun inspect(): RelayIce? = withContext(native) {
+        val pc = peer ?: return@withContext null
+        if (!live) return@withContext null
+        val measured = stats(pc)
+        if (!live || peer !== pc) return@withContext null
+        observation = measured
+        measured
     }
 
     override suspend fun send(ciphertext: ByteArray) = withContext(native) {

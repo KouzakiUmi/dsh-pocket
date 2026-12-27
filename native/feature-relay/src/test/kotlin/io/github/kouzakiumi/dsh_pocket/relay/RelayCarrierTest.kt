@@ -39,6 +39,51 @@ internal class FakeRpc(
 }
 
 class RelayCarrierTest {
+    @Test fun onlyCurrentIcePairProvidesRouteLatencyAndAddressFamilies() {
+        val transport = IceRow("transport", mapOf("selectedCandidatePairId" to "current"))
+        val pair = IceRow("candidate-pair", mapOf("state" to "succeeded", "currentRoundTripTime" to 0.0126,
+            "localCandidateId" to "local", "remoteCandidateId" to "remote"))
+        fun host(ip: String, protocol: String) = IceRow("remote-candidate",
+            mapOf("candidateType" to "host", "address" to ip, "protocol" to protocol))
+        val rows = mapOf("transport" to transport, "current" to pair,
+            "old" to IceRow("candidate-pair", mapOf("state" to "succeeded", "nominated" to true,
+                "currentRoundTripTime" to 0.999)),
+            "local" to IceRow("local-candidate", mapOf("candidateType" to "host", "address" to "192.168.1.2",
+                "protocol" to "udp")),
+            "remote" to host("fd00::2", "UDP"))
+        val measured = checkNotNull(selectedNetwork(rows))
+        assertEquals("lan", measured.path)
+        assertEquals(12L, measured.latencyMs)
+        assertEquals("IPv4", measured.localIp)
+        assertEquals("IPv6", measured.remoteIp)
+        assertEquals("UDP", measured.protocol)
+        val hidden = checkNotNull(selectedNetwork(rows + ("remote" to host("hidden.local", "TCP"))))
+        assertNull(hidden.remoteIp)
+        assertNull(hidden.protocol)
+        assertNull(selectedNetwork(rows - "current"))
+        assertNull(selectedNetwork(rows + ("other" to IceRow("transport", mapOf("selectedCandidatePairId" to "old")))))
+        assertNull(selectedNetwork(rows + ("current" to IceRow("candidate-pair", mapOf("state" to "failed")))))
+        for (invalid in listOf(Double.NaN, Double.POSITIVE_INFINITY, -1.0, 3601.0)) {
+            val bad = IceRow("candidate-pair", pair.fields + ("currentRoundTripTime" to invalid))
+            assertNull(selectedNetwork(rows + ("current" to bad))?.latencyMs)
+        }
+    }
+
+    @Test fun diagnosticsRejectLateSamplesAndNeverProbeTheRelay(): Unit = runBlocking {
+        var active = true
+        val pending = CompletableDeferred<RelayIce>()
+        val selected = RelayNetwork(false, 24L, null, RelayIce("p2p", 18L, null, null, "UDP")) { pending.await() }
+        val read = async(start = CoroutineStart.UNDISPATCHED) { selected.refresh { active } }
+        active = false
+        pending.complete(RelayIce("lan", 2L, null, null, "UDP"))
+        assertFalse(read.await())
+        assertEquals("p2p", selected.state.value.path)
+        val relay = RelayNetwork(true, 31L, RelayFallback.DirectTimeout, null) { error("never probe") }
+        assertFalse(relay.refresh { true })
+        assertEquals("relay", relay.state.value.path)
+        assertNull(relay.state.value.ice)
+    }
+
     @Test fun largeAttachmentsUseWorkspaceUntilTheCurrentTunnelHasIssuedAReceipt(): Unit = runBlocking {
         val rpc = FakeRpc { _, _ -> RpcReply(buildJsonObject {
             put("ok", true)
