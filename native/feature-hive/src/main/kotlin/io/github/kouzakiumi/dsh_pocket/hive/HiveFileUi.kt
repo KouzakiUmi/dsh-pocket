@@ -18,7 +18,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -61,6 +64,9 @@ internal fun HiveFileTray(s: L10n, enabled: Boolean) {
             InputChip(selected = false, enabled = enabled, modifier = Modifier.testTag("hive-remove-$index")
                 .semantics { contentDescription = s.hiveFilesRemove(file.name) },
                 onClick = { if (binding.valid()) binding.change(binding.files - file) },
+                leadingIcon = if (file.thumbnail == null) null else ({
+                    AsyncImage(file.thumbnail, file.name, Modifier.size(44.dp).testTag("hive-upload-image-$index"))
+                }),
                 label = {
                     Text(file.name + " · " + hiveSize(file.size) + "  ×", Modifier.widthIn(max = 200.dp),
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -83,7 +89,7 @@ internal fun HiveAttachKey(s: L10n, enabled: Boolean) {
     fun selected(uris: List<android.net.Uri>) {
         val origin = picking ?: return
         if (uris.isEmpty() || !origin.valid()) { picking = null; return }
-        val remaining = limits.maxFiles - origin.files.size
+        val remaining = (limits.maxFiles - origin.files.size).coerceAtLeast(0)
         scope.launch {
             try {
                 val batch = origin.files.toMutableList()
@@ -91,6 +97,10 @@ internal fun HiveAttachKey(s: L10n, enabled: Boolean) {
                 for (uri in uris.take(remaining)) {
                     if (!origin.valid()) break
                     val budget = minOf(limits.maxFileBytes, limits.maxMessageBytes - batch.sumOf { it.size })
+                    if (budget <= 0) {
+                        error = s.hiveFilesTooBig(hiveSize(limits.maxFileBytes))
+                        break
+                    }
                     val file = NativeShareIntake.readFile(context, uri, budget.toInt())
                     if (file == null || file.bytes.isEmpty()) {
                         error = s.hiveFilesTooBig(hiveSize(limits.maxFileBytes))
@@ -142,6 +152,24 @@ internal fun HiveAttachKey(s: L10n, enabled: Boolean) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@Composable
+internal fun HiveMadeChips(task: HiveRoomTask, s: L10n, most: Int = task.made.size) {
+    var showAll by remember(task.rev) { mutableStateOf(false) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        task.made.take(most).forEach { HiveDocumentChip(HiveDocument.Made(task.id, task.rev, it), s) }
+        if (task.made.size > most) AssistChip(
+            onClick = { showAll = true }, modifier = Modifier.testTag("hive-made-more-" + task.id),
+            label = { Text("+" + (task.made.size - most)) },
+        )
+    }
+    if (showAll) DshBottomSheet(onDismissRequest = { showAll = false }, title = task.title) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp)) {
+            task.made.forEach { HiveDocumentChip(HiveDocument.Made(task.id, task.rev, it), s) }
+        }
+    }
+}
+
 @Composable
 internal fun HiveDocumentChip(document: HiveDocument, s: L10n) {
     val binding = LocalHiveFiles.current
@@ -167,26 +195,39 @@ internal fun HiveDocumentChip(document: HiveDocument, s: L10n) {
     }
     val loaded = file
     val name = document.name.substringAfterLast('/').substringAfterLast('\\')
-    if (picture && loaded != null && loaded.mime.startsWith("image/")) {
-        AsyncImage(loaded.bytes, name,
-            Modifier.heightIn(max = 180.dp).widthIn(max = 240.dp).clickable { preview = true })
+    if (picture && available && loaded != null && loaded.mime.startsWith("image/")) {
+        val ratio = (document as HiveDocument.Said).file.let { f ->
+            val w = f.width ?: 0
+            val h = f.height ?: 0
+            if (w > 0 && h > 0) (w.toFloat() / h).coerceIn(.5f, 3f) else 1.33f
+        }
+        AsyncImage(loaded.bytes, name, Modifier.width(minOf(240.dp, 180.dp * ratio)).aspectRatio(ratio)
+            .testTag("hive-document-$name").clickable { preview = true })
     } else {
         AssistChip(
-            onClick = { preview = true }, enabled = available,
-            modifier = Modifier.testTag("hive-document-$name"),
-            label = { Text(name + " · " + if (available) hiveSize(document.size) else s.hiveFilesElsewhere,
-                overflow = TextOverflow.Ellipsis, maxLines = 1) },
+            onClick = { preview = true }, enabled = available || document is HiveDocument.Made,
+            modifier = Modifier.widthIn(max = 220.dp).testTag("hive-document-$name"),
+            label = { Text(when {
+                !available -> name + " · " + s.hiveFilesElsewhere
+                document is HiveDocument.Made -> name
+                else -> name + " · " + hiveSize(document.size)
+            }, overflow = TextOverflow.Ellipsis, maxLines = 1) },
         )
     }
-    if (available && preview) HiveFilePreview(document, loaded, failed, s, { retry++ }, { preview = false })
+    if (preview) HiveFilePreview(document, loaded.takeIf { available }, available, failed, s, { retry++ }, { preview = false })
 }
 
+@Suppress("DEPRECATION")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HiveFilePreview(
-    document: HiveDocument, file: HiveDownload?, failed: Boolean, s: L10n, retry: () -> Unit, dismiss: () -> Unit,
+    document: HiveDocument, file: HiveDownload?, available: Boolean, failed: Boolean, s: L10n,
+    retry: () -> Unit, dismiss: () -> Unit,
 ) {
-    if (file != null && file.mime in setOf("image/png", "image/jpeg", "image/gif", "image/webp")) {
+    val clipboard = LocalClipboardManager.current
+    val kind = remember(file, document) { file?.preview(document) }
+    val copy = { clipboard.setText(AnnotatedString(document.name)) }
+    if (file != null && kind == HivePreview.Image) {
         Dialog(dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             var zoom by remember { mutableFloatStateOf(1f) }
             var offset by remember { mutableStateOf(Offset.Zero) }
@@ -197,24 +238,33 @@ private fun HiveFilePreview(
             Box(Modifier.fillMaxSize().clickable(onClick = dismiss)) {
                 AsyncImage(file.bytes, file.name, Modifier.fillMaxSize().transformable(gestures)
                     .graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = offset.x; translationY = offset.y })
-                TextButton(dismiss, Modifier.align(Alignment.TopEnd).statusBarsPadding()) { Text(s.commonClose) }
+                if (document is HiveDocument.Made) TextButton(copy,
+                    Modifier.align(Alignment.TopStart).statusBarsPadding().testTag("hive-copy-made")) { Text(s.commonCopy) }
+                TextButton(dismiss, Modifier.align(Alignment.TopEnd).statusBarsPadding().testTag("hive-file-close")) {
+                    Text(s.commonClose)
+                }
             }
         }
     } else {
-        DshBottomSheet(onDismissRequest = dismiss, title = document.name.substringAfterLast('/')) {
+        DshBottomSheet(onDismissRequest = dismiss, title = document.name.substringAfterLast('/').substringAfterLast('\\')) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp).testTag("hive-file-view"),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(document.name + " · " + hiveSize(document.size), style = MaterialTheme.typography.labelMedium)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(document.name + " · " + hiveSize(document.size), Modifier.weight(1f),
+                        style = MaterialTheme.typography.labelMedium)
+                    if (document is HiveDocument.Made) TextButton(copy, Modifier.testTag("hive-copy-made")) { Text(s.commonCopy) }
+                }
                 when {
+                    !available -> Text(s.hiveFilesElsewhere)
                     failed -> {
                         Text(if (document is HiveDocument.Made) s.roomMadeGone else s.hiveFilesFailed)
                         TextButton(retry) { Text(s.commonRetry) }
                     }
                     file == null -> CircularProgressIndicator()
-                    file.mime.startsWith("text/") || file.mime == "application/json" -> {
+                    kind == HivePreview.Text || kind == HivePreview.Markdown -> {
                         val text = remember(file) { file.bytes.decodeToString() }
-                        if (file.mime == "text/markdown") ChatMarkdown(text, labels = ChatMarkdownLabels.fromL10n(s))
-                        else SelectionContainer { Text(text) }
+                        if (kind == HivePreview.Markdown) ChatMarkdown(text, labels = ChatMarkdownLabels.fromL10n(s))
+                        else SelectionContainer { Text(text, fontFamily = FontFamily.Monospace) }
                     }
                     else -> Text(s.roomMadeNoPreview)
                 }

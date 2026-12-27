@@ -122,6 +122,36 @@ class HiveRoomScreenTest {
     }
 
     @Test
+    fun madePreviewsUseTheProductExtensionAndNeverRenderBinaryAsSourceCode() {
+        fun kind(name: String, body: String) = HiveDownload(name, "application/octet-stream", body.encodeToByteArray())
+            .preview(HiveDocument.Made("t1", "v1", HiveRoomMade("out/" + name, body.length.toLong(), true)))
+        assertEquals(HivePreview.Markdown, kind("readme.MD", "# Notes"))
+        assertEquals(HivePreview.Text, kind("config.toml", "open = true"))
+        assertEquals(HivePreview.Binary, kind("data.bin", "a\u0000b"))
+        assertEquals(HivePreview.Image, kind("logo.webp", "image"))
+    }
+
+    @Test
+    fun roomTimelineResolvesBothEndpointsAcrossDevicesAndKeepsPrivateTalkOutOfTheChronicle() {
+        val host = buildHost()
+        val room = host.rooms.getValue("room-1")
+        room.know(HiveRoomRecord.fromJson(Json.parseToJsonElement("""
+            {"id":"r5","at":[5],"time":140,"seat":{"id":"s2","agent":"codex","node":"desk","label":"Codex"}}
+        """))!!)
+        val peer = HiveHostView.fromJson(Json.parseToJsonElement("""
+            {"id":"desk","sessions":[{"key":"codex/remote","room":"room-1","seat":"s2"}]}
+        """).jsonObject, talk = listOf(HiveHostTalk(170, "codex/remote", "dsh/1@host-a", "answer", "Yes", "q@host-a")))
+        val ask = HiveHostTalk(150, "dsh/1", "codex/remote@desk", "ask", "Review?", "q@host-a")
+        val latest = host.copy(neighbours = listOf(peer), talk = listOf(ask, ask, ask.copy(to = "codex/remote@other")))
+        val events = room.view().lines(latest, "room-1").filter { it.memberChat }
+        assertEquals(listOf("Review?", "Yes"), events.map { it.text })
+        assertEquals("s1", events.last().quoteSender)
+        assertEquals("Review?", events.last().quote)
+        assertEquals(false, room.view().roomHistory().any { it.memberChat || it.privateChat })
+        assertEquals(false, room.view().lines(latest.copy(neighbours = listOf(peer, peer)), "room-1").any { it.memberChat })
+    }
+
+    @Test
     fun roomTabsCallbacksAsksTasksAndStopsWorkEndToEnd() {
         val host = buildHost()
         val openedMembers = mutableListOf<String>()

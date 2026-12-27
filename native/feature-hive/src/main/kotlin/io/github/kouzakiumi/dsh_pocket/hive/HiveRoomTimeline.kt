@@ -1,6 +1,10 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -12,12 +16,21 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.kouzakiumi.dsh_pocket.chat.ChatAgentMark
 import io.github.kouzakiumi.dsh_pocket.chat.ChatMarkdown
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.delay
+import kotlinx.serialization.json.intOrNull
 import io.github.kouzakiumi.dsh_pocket.chat.ChatMarkdownLabels
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlinx.serialization.json.JsonPrimitive
@@ -36,16 +49,17 @@ internal data class HiveLine(
     val to: List<String> = emptyList(),
     val event: String? = null,
     val quote: String? = null,
+    val quoteSender: String? = null,
     val task: HiveRoomTask? = null,
     val files: List<HiveRoomFile> = emptyList(),
     val memberChat: Boolean = false,
     val privateChat: Boolean = false,
 )
 
-/** A private exchange is display-only. Never infer its participants by backend or display name. */
-internal fun HiveRoomView.lines(host: HiveHostView, room: String): List<HiveLine> {
+/** The side chronicle includes progress and claims. Direct messages never enter this projection. */
+internal fun HiveRoomView.roomHistory(): List<HiveLine> {
     val lines = mutableListOf<HiveLine>()
-    val questions = mutableMapOf<String, String>()
+    val questions = mutableMapOf<String, HiveLine>()
     val branches = mutableMapOf<String, String>()
     for (record in records) {
         val state = record.change
@@ -57,19 +71,26 @@ internal fun HiveRoomView.lines(host: HiveHostView, room: String): List<HiveLine
         when {
             !message.isNullOrEmpty() || record.files.isNotEmpty() -> {
                 val quote = if (record.kind == "ask") null else questions[record.ask]
-                if (record.kind == "ask" && record.ask != null) questions[checkNotNull(record.ask)] = message.orEmpty()
-                lines.add(HiveLine(record.id, record.time, record.by, message.orEmpty(), record.to,
-                    quote = quote, files = record.files))
+                val line = HiveLine(record.id, record.time, record.by, message.orEmpty(), record.to,
+                    quote = quote?.text, quoteSender = quote?.sender, files = record.files)
+                if (record.kind == "ask") record.ask?.let { questions[it] = line }
+                lines.add(line)
             }
             trouble != null -> lines.add(HiveLine(record.id, record.time, record.by, trouble, event = "trouble"))
             record.afresh -> lines.add(HiveLine(record.id, record.time, record.by, "", event = "afresh"))
             state != null && task != null -> {
-                val kind = (state["state"] as? JsonPrimitive)?.contentOrNull ?: continue
+                val kind = (state["state"] as? JsonPrimitive)?.contentOrNull
                 val who = (state["who"] as? JsonPrimitive)?.contentOrNull
+                val step = (state["step"] as? JsonPrimitive)?.intOrNull
+                if (kind == null && step != null) {
+                    lines.add(HiveLine(record.id, record.time, record.by, task.steps.getOrNull(step) ?: task.title,
+                        event = "step", task = task))
+                    continue
+                }
                 if (kind == "doing" && (each || who == null)) continue
                 if (kind == "done" && each) {
-                    lines.add(HiveLine(record.id, record.time, record.by, task.result.orEmpty(), listOf(HIVE_ROOM_YOU),
-                        task = task))
+                    val result = (state["result"] as? JsonPrimitive)?.contentOrNull ?: task.result.orEmpty()
+                    lines.add(HiveLine(record.id, record.time, record.by, result, listOf(HIVE_ROOM_YOU)))
                 } else if (kind in setOf("doing", "done", "need", "open")) {
                     val text = (state["question"] as? JsonPrimitive)?.contentOrNull ?: task.title
                     lines.add(HiveLine(record.id, record.time, if (kind == "doing") who ?: record.by else record.by,
@@ -78,23 +99,80 @@ internal fun HiveRoomView.lines(host: HiveHostView, room: String): List<HiveLine
             }
         }
     }
+    return lines.sortedBy { it.time }
+}
+
+internal fun List<HiveLine>.listed(): List<HiveLine> {
+    val done = filter { it.event == "done" }.mapTo(hashSetOf()) { it.sender to it.task?.id }
+    return filterNot { it.event == "step" || it.event == "doing" && (it.sender to it.task?.id) in done }
+}
+
+/** A private exchange is display-only. Resolve both local and key@host addresses to exact room seats. */
+internal fun HiveRoomView.lines(host: HiveHostView, room: String): List<HiveLine> {
     val created = records.firstOrNull()?.time ?: return emptyList()
-    for (source in listOf(host) + host.neighbours) {
-        val seatsByKey = source.sessions.mapNotNull { session ->
+    val lines = roomHistory().listed().toMutableList()
+    val sources = (listOf(host) + host.neighbours).groupBy { it.id }.mapNotNull { (id, peers) ->
+        peers.singleOrNull()?.let { id to it }
+    }.toMap()
+    val seatsByKey = sources.mapValues { (node, source) ->
+        source.sessions.groupBy { it.key }.mapNotNull { (key, sessions) ->
+            val session = sessions.singleOrNull() ?: return@mapNotNull null
             val seat = seats[session.seat] ?: return@mapNotNull null
-            if (session.room != room || seat.node != source.id || seat.agent != session.agent) return@mapNotNull null
-            session.key to seat.id
+            if (session.room != room || seat.node != node || seat.agent != session.agent ||
+                !key.startsWith(seat.agent + "/") || key.substringAfter('/').isBlank()) return@mapNotNull null
+            key to seat.id
         }.toMap()
-        for ((index, talk) in source.talk.distinct().withIndex()) {
-            if (talk.time < created || talk.text.isBlank()) continue
-            val from = seatsByKey[talk.from] ?: continue
-            val to = seatsByKey[talk.to] ?: continue
-            lines.add(HiveLine("member:" + source.id + ":" + index, talk.time, from, talk.text, listOf(to),
-                memberChat = true))
-        }
     }
-    val done = lines.filter { it.event == "done" }.mapTo(hashSetOf()) { it.sender to it.task?.id }
-    return lines.filterNot { it.event == "doing" && (it.sender to it.task?.id) in done }.sortedBy { it.time }
+    fun member(node: String, address: String): String? =
+        seatsByKey[address.substringAfter('@', node)]?.get(address.substringBefore('@'))
+
+    val questions = mutableMapOf<String, HiveLine>()
+    val talks = sources.values.flatMap { source -> source.talk.distinct().map { source.id to it } }
+    val seen = mutableSetOf<List<Any?>>()
+    val occurrences = mutableMapOf<String, Int>()
+    for ((node, talk) in talks.sortedBy { it.second.time }) {
+        if (talk.time < created || talk.text.isBlank()) continue
+        val from = member(node, talk.from) ?: continue
+        val to = member(node, talk.to) ?: continue
+        val about = talk.ask?.let { if ('@' in it) it else "$node:$it" }
+        if (!seen.add(listOf(talk.time, from, to, talk.kind, about, talk.text))) continue
+        val quote = if (talk.kind == "ask") null else questions[about]
+        val key = "member:" + talk.time + ":" + from + ":" + to
+        val n = occurrences.getOrDefault(key, 0)
+        occurrences[key] = n + 1
+        val line = HiveLine("$key:$n", talk.time, from, talk.text, listOf(to),
+            quote = quote?.text, quoteSender = quote?.sender, memberChat = true)
+        if (about != null && talk.kind == "ask") questions[about] = line
+        lines.add(line)
+    }
+    return lines.sortedBy { it.time }
+}
+
+internal fun HiveLine.eventLabel(s: L10n): String = when (event) {
+    "trouble" -> s.hiveTrouble(hiveHeadline(text))
+    "afresh" -> s.hiveAfresh
+    "need" -> s.hiveAsksYou(hiveHeadline(text))
+    "done" -> s.hiveFinished(text)
+    "doing" -> s.hiveClaimed(text)
+    "open" -> s.hiveGaveBack(text)
+    else -> hiveHeadline(text)
+}
+
+internal fun L10n.roomSpan(from: Long, to: Long): String {
+    val minutes = ((to - from) / 60_000).coerceAtLeast(0)
+    return if (minutes < 60) roomSpanMinutes(minutes) else roomSpanHours(minutes / 60, minutes % 60)
+}
+
+internal fun hiveClock(time: Long, now: Long? = null): String {
+    val at = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault())
+    val day = now?.let { Instant.ofEpochMilli(it).atZone(at.zone).toLocalDate() }
+    return at.format(DateTimeFormatter.ofPattern(if (day == null || day == at.toLocalDate()) "HH:mm" else "M/d HH:mm"))
+}
+
+private val HiveLine.identity get() = when {
+    privateChat -> "local:" + id
+    memberChat -> "direct:" + id
+    else -> "event:" + id
 }
 
 @Composable
@@ -108,65 +186,82 @@ internal fun HiveRoomTimelineContent(
         merged.asReversed()
     }
     val scroll = rememberLazyListState()
+    val arrived = remember(roomId) { rows.mapTo(hashSetOf()) { it.identity } }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { delay(10_000); now = System.currentTimeMillis() } }
     var follow by remember { mutableStateOf(true) }
     LaunchedEffect(scroll) {
         snapshotFlow { scroll.isScrollInProgress to (scroll.firstVisibleItemIndex == 0 && scroll.firstVisibleItemScrollOffset == 0) }
             .collect { (scrolling, bottom) -> if (scrolling || bottom) follow = bottom }
     }
-    LaunchedEffect(rows.firstOrNull()?.id) {
+    LaunchedEffect(rows.firstOrNull()?.identity) {
         if (follow && rows.isNotEmpty() && !scroll.isScrollInProgress) scroll.scrollToItem(0)
     }
     LazyColumn(Modifier.fillMaxSize().testTag(HiveRoomTags.Timeline),
         state = scroll, reverseLayout = true, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
         if (rows.isEmpty()) item { Text(strings.chatTimelineEmpty) }
-        itemsIndexed(rows, key = { _, line -> when {
-            line.privateChat -> "local:" + line.id
-            line.memberChat -> "direct:" + line.id
-            else -> "event:" + line.id
-        } }) { index, line ->
+        itemsIndexed(rows, key = { _, line -> line.identity }) { index, line ->
+            val arrival = remember { Animatable(if (arrived.add(line.identity)) 0f else 1f) }
+            LaunchedEffect(arrival) { if (arrival.value < 1f) arrival.animateTo(1f, tween(320)) }
             val before = rows.getOrNull(index + 1)
             val continues = before != null && before.sender == line.sender && before.event == null &&
                 line.event == null && !line.memberChat && !before.memberChat && !line.privateChat &&
                 !before.privateChat && line.time - before.time < 180_000L
             val seats = roomView?.seats.orEmpty()
-            val name = if (line.sender == HIVE_ROOM_YOU) strings.hiveYou else seats[line.sender]?.displayName ?: line.sender
-            val to = line.to.filterNot { it == HIVE_ROOM_YOU }.joinToString(", ") { seats[it]?.displayName ?: it }
-            val open = if (line.sender in seats && onManage != null) ({ onManage(roomId, line.sender) }) else null
+            fun name(id: String) = if (id == HIVE_ROOM_YOU) strings.hiveYou else seats[id]?.displayName ?: id
+            val special = line.privateChat || line.memberChat
+            val own = line.sender == HIVE_ROOM_YOU
+            val peer = seats[if (own) line.to.firstOrNull() else line.sender]
             Column(Modifier.fillMaxWidth().padding(top = if (continues) 4.dp else 11.dp)
+                .graphicsLayer { alpha = arrival.value; translationY = 12.dp.toPx() * (1f - arrival.value) }
                 .testTag(HiveRoomTags.record(line.id)),
                 horizontalAlignment = when {
                     line.event != null -> Alignment.CenterHorizontally
-                    line.sender == HIVE_ROOM_YOU -> Alignment.End
+                    own -> Alignment.End
                     else -> Alignment.Start
                 }) {
                 if (line.event == null) {
-                    if (!continues && (line.sender != HIVE_ROOM_YOU || line.privateChat)) {
-                        val heading = when {
-                            line.privateChat -> strings.roomPrivateChat + " · " + name
-                            line.memberChat -> strings.roomMemberChat + " · " + name
-                            else -> name
+                    if (!continues && (!own || special)) {
+                        val heading = if (special) {
+                            val tag = if (line.privateChat) strings.roomPrivateChat else strings.roomMemberChat
+                            val pair = (listOf(name(line.sender)) + line.to.map(::name)).joinToString(" → ")
+                            "$tag  $pair  " + hiveClock(line.time)
+                        } else {
+                            listOfNotNull(name(line.sender), peer?.let { host.place(it.node)?.name }?.takeIf { it.isNotBlank() },
+                                strings.ago(line.time, now)).joinToString(" · ")
                         }
-                        Text(heading,
-                            Modifier.clickable(enabled = open != null) { open?.invoke() }.padding(bottom = 4.dp),
-                            color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+                        val action = if (peer == null || onManage == null) Modifier else Modifier
+                            .testTag("hive-line-member-" + line.id)
+                            .semantics { contentDescription = strings.hiveOpenChatOf(peer.displayName) }
+                            .clickable { onManage(roomId, peer.id) }
+                        Row(action.padding(bottom = 5.dp), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (peer != null) ChatAgentMark(peer.agent, peer.label, if (special) 18 else 22)
+                            Text(heading, color = MaterialTheme.colorScheme.primary, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+                        }
                     }
-                    HiveWords(line, to, strings)
-                    line.files.forEach { HiveDocumentChip(HiveDocument.Said(line.id, it), strings) }
+                    Column(Modifier.padding(start = if (own) 40.dp else 0.dp, end = if (own) 0.dp else 16.dp),
+                        horizontalAlignment = if (own) Alignment.End else Alignment.Start) {
+                        val to = if (special) null else seats[line.to.firstOrNull()]
+                        if (line.text.isNotEmpty()) HiveWords(line, to, line.quoteSender?.let(::name), strings)
+                        line.files.forEach { HiveDocumentChip(HiveDocument.Said(line.id, it), strings) }
+                    }
                 } else {
-                    val label = when (line.event) {
-                        "trouble" -> strings.hiveTrouble(line.text)
-                        "afresh" -> strings.hiveAfresh
-                        "need" -> strings.hiveAsksYou(line.text)
-                        "done" -> strings.hiveFinished(line.text)
-                        "doing" -> strings.hiveClaimed(line.text)
-                        else -> strings.hiveGaveBack(line.text)
+                    val task = line.task?.takeIf { line.event == "done" }
+                    val duration = task?.since?.takeIf { line.time - it >= 60_000 }?.let { strings.roomSpan(it, line.time) }
+                    val progress = roomView?.tasks?.values?.takeIf { task != null && it.size > 1 }?.let { tasks ->
+                        val n = tasks.count { it.state == HiveRoomTaskState.Done && it.time <= line.time }
+                        if (n > 0) (n - 1).toString() + "→" + n + "/" + tasks.size else null
                     }
-                    Text("$name · $label", style = MaterialTheme.typography.bodySmall,
-                        color = if (line.event == "trouble") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                val task = line.task
-                if (task != null && (line.event == "done" || line.event == null)) task.made.forEach {
-                    HiveDocumentChip(HiveDocument.Made(task.id, task.rev, it), strings)
+                    Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                        seats[line.sender]?.let { ChatAgentMark(it.agent, it.label, 18) }
+                        Text(listOfNotNull(name(line.sender) + " " + line.eventLabel(strings), duration, progress)
+                            .joinToString(" · "), style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, color = if (line.event == "trouble") MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (task != null && task.made.isNotEmpty()) HiveMadeChips(task, strings, most = 3)
                 }
             }
         }
@@ -176,23 +271,32 @@ internal fun HiveRoomTimelineContent(
 @Suppress("DEPRECATION")
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun HiveWords(line: HiveLine, to: String, strings: L10n) {
+private fun HiveWords(line: HiveLine, to: HiveRoomSeat?, quoted: String?, strings: L10n) {
     val clipboard = LocalClipboardManager.current
     val headline = remember(line.text) { hiveHeadline(line.text) }
     val long = line.text.trim().length > headline.length + 80
     var expanded by rememberSaveable(line.id) { mutableStateOf(false) }
     val own = line.sender == HIVE_ROOM_YOU
     val colors = MaterialTheme.colorScheme
-    Surface(Modifier.widthIn(max = 480.dp).combinedClickable(
+    Surface(Modifier.animateContentSize().combinedClickable(
         onLongClick = { clipboard.setText(AnnotatedString(line.text)) }, onLongClickLabel = strings.commonCopy,
         onClick = { if (long) expanded = !expanded }),
         color = if (own) colors.primaryContainer else colors.surfaceContainer,
-        shape = MaterialTheme.shapes.large) {
+        shape = RoundedCornerShape(topStart = if (own) 16.dp else 4.dp, topEnd = if (own) 4.dp else 16.dp,
+            bottomStart = 16.dp, bottomEnd = 16.dp)) {
         Column(Modifier.padding(horizontal = 13.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (to.isNotEmpty()) Text("→ $to", color = colors.primary, style = MaterialTheme.typography.labelMedium)
-            line.quote?.let { Text(hiveHeadline(it), style = MaterialTheme.typography.labelMedium, maxLines = 2,
-                overflow = TextOverflow.Ellipsis) }
-            if (long && !expanded) Text(headline, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            line.quote?.let { Text(listOfNotNull(quoted, hiveHeadline(it)).joinToString("："),
+                style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            val inline = to != null && !long && line.text.trim().none { it in "\n`*_#[|>" }
+            if (to != null && !inline) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("@", color = colors.primary)
+                    ChatAgentMark(to.agent, to.label, 17)
+                    Text(to.displayName, color = colors.primary, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            if (long && !expanded) Text(headline, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            else if (inline && to != null) Text("@" + to.displayName + "  " + line.text.trim())
             else ChatMarkdown(line.text, labels = ChatMarkdownLabels.fromL10n(strings), selectable = false)
             if (long) TextButton({ expanded = !expanded }, Modifier.testTag("hive-expand-" + line.id)) {
                 Text(if (expanded) strings.roomLess else strings.roomWhole(line.text.length.toLong()))
