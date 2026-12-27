@@ -113,6 +113,7 @@ open class NativeMainActivity : ComponentActivity() {
 @Serializable internal object Conversations
 @Serializable internal object EnginePage
 @Serializable internal object SharePreview
+@Serializable internal data class ConnectedPreferences(val destination: ShellPage)
 @Serializable internal data class PreferencesPage(val destination: ShellPage, val focus: String? = null)
 
 private fun Mode.label(strings: L10n) = when (this) {
@@ -323,6 +324,13 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                         current?.toRoute<PreferencesPage>()?.destination != page
                     ) nav.navigate(PreferencesPage(page))
                 }
+                // A settings row is a child of the current menu. Sending it to the
+                // deep-link inbox would pop all the way to Conversations first.
+                page.menuRoute() != null &&
+                    nav.currentDestination?.hasRoute<Conversations>() != true &&
+                    runCatching { nav.getBackStackEntry<Conversations>() }.isSuccess -> {
+                    nav.navigate(ConnectedPreferences(page))
+                }
                 else -> {
                     model.inbox.offer(ShellEntry.Page(page))
                     showChat()
@@ -521,6 +529,37 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                         }),
                         onDiagnostics = if (model.device != null) ({ openPage(ShellPage.Diagnostics) }) else null,
                     ) { nav.popBackStack() }
+                }
+                composable<ConnectedPreferences> { entry ->
+                    val owner = remember(entry) { runCatching { nav.getBackStackEntry<Conversations>() }.getOrNull() }
+                    fun leave() {
+                        if (nav.currentBackStackEntry === entry) nav.popBackStack()
+                    }
+                    if (owner == null || !standalone) {
+                        LaunchedEffect(entry) { leave() }
+                        return@composable
+                    }
+                    val chat = viewModel<ChatHostModel>(viewModelStoreOwner = owner)
+                    val source = remember(entry) { chat.carrier }
+                    val page = entry.toRoute<ConnectedPreferences>().destination
+                    if (source !== chat.carrier) {
+                        // An accepted host switch must retire the old editor, including any nested routes.
+                        LaunchedEffect(entry) { if (nav.currentBackStackEntry === entry) showChat() }
+                        return@composable
+                    }
+                    CompositionLocalProvider(LocalChatPreferences provides options.chat) {
+                        NativeConversations(
+                            strings, checkNotNull(model.sessionPublisher), model.inbox,
+                            options = options, shell = model, config = config,
+                            onVisualReplies = { value -> model.change { set(SwitchKey.VisualReplies, value) } },
+                            onSimple = { value -> model.change { simple(value) } },
+                            onSetupPage = ::openPage, quickPanel = model.quickPanel,
+                            onSettingsSearch = { openPage(ShellPage.Search) },
+                            onEngine = { openPage(ShellPage.Engine) },
+                            onSettings = { openPage(ShellPage.Settings) },
+                            model = chat, menu = SettingsVisit(page, ::leave, ::showChat),
+                        )
+                    }
                 }
                 composable<Conversations> {
                     if (standalone) CompositionLocalProvider(LocalChatPreferences provides options.chat) {

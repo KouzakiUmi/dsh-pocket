@@ -793,6 +793,33 @@ class NativeChatDeviceTest {
         node("chat-more").performClick()
     }
 
+    @Test fun settingsChildrenReturnToTheSearchAndTheHubBeforeTheChat() = withMainChat(1) {
+        node("composer-field").performTextInput("keep the route")
+        node("chat-nav-drawer").performSemanticsAction(SemanticsActions.OnClick)
+        node("home-features").performClick()
+        node("feature-list").performScrollToNode(hasTestTag("all-settings"))
+        node("all-settings").performScrollTo().performClick()
+        node("settings-query").performTextInput("Remote host")
+        node("result-Remote").performScrollTo().performClick()
+        node("remote-hosts").assertExists()
+        compose.onNodeWithContentDescription("Back").performClick()
+        node("settings-query").assert(hasText("Remote host"))
+        node("result-Remote").performScrollTo().performClick()
+        node("remote-hosts").assertExists()
+        fun systemBack() = compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        systemBack()
+        node("settings-query").assert(hasText("Remote host"))
+        systemBack()
+        node("settings-search").assertExists()
+        systemBack()
+        node("all-settings").assertIsDisplayed()
+        node("all-features").assertExists()
+        UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
+        compose.waitUntil(10_000) { gone("all-features") }
+        node("composer-field").assert(hasText("keep the route"))
+        assertTrue(prompts.isEmpty())
+    }
+
     @Test fun topLineOpensVisitCalendarAndReturnsToTheSameDrawerWithoutPrompting() = withMainChat(1) {
         node("chat-nav-drawer").performSemanticsAction(SemanticsActions.OnClick)
         node("home-calendar").performClick()

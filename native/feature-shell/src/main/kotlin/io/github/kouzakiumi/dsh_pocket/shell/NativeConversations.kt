@@ -142,6 +142,16 @@ internal tailrec fun Context.findComponentActivity(): ComponentActivity? = when 
 internal fun shouldKeepSessionOnStop(activityStarted: Boolean, routeLeaving: Boolean): Boolean =
     !activityStarted && !routeLeaving
 
+internal class SettingsVisit(val page: ShellPage, val back: () -> Unit, val chat: () -> Unit)
+
+// Host-bound settings share the active connection but must have their own route stack.
+internal fun ShellPage.menuRoute(): Any? = when {
+    this == ShellPage.Remote -> RemoteHostsPage
+    availableBeforeLogin -> HostSettingsPage(this)
+    this == ShellPage.Workspaces -> this
+    else -> ShellEntry.Page(this).hostRoute()
+}
+
 @Composable
 internal fun NativeConversations(
     strings: L10n,
@@ -156,6 +166,7 @@ internal fun NativeConversations(
     quickPanel: QuickPanelPreferences,
     onSettingsSearch: () -> Unit = onSettings,
     model: ChatHostModel = viewModel(),
+    menu: SettingsVisit? = null,
 ) {
     SideEffect {
         model.bindInbox(inbox)
@@ -176,6 +187,21 @@ internal fun NativeConversations(
     val activityLifecycle = remember(localContext) {
         localContext.findComponentActivity()?.lifecycle
     } ?: LocalLifecycleOwner.current.lifecycle
+    if (menu != null && carrier == null) {
+        val page = menu.page
+        when {
+            page == ShellPage.Remote -> RemoteHostPicker(strings, model, null, null, onBack = menu.back)
+            page.voiceLink != null -> VoiceSettings(strings, page.voiceLink, onBack = menu.back)
+            page.phone != null -> {
+                val service = remember(menu.page) { (context as? StandaloneChatHost)?.phoneSettings() }
+                if (service == null) EntryProblem(strings.stateLinkOpenFailed, strings, menu.back)
+                else PhoneSettings(strings, service, initialPage = page.phone.link,
+                    onOpenEngine = onEngine, onBack = menu.back)
+            }
+            else -> EntryProblem(strings.stateLinkOpenFailed, strings, menu.back)
+        }
+        return
+    }
     if (carrier == null) {
         LifecycleStartEffect(model) {
             model.foreground(true)
@@ -341,7 +367,7 @@ internal fun NativeConversations(
                     model.managedLocal && !model.safeMode && !model.agentOnly
             }) {
                 HostDestinations(strings, model, carrier, activityLifecycle, publisher, inbox, options, onVisualReplies,
-                    onEngine, onSettings, onSettingsSearch, quick, onSetupPage, shell)
+                    onEngine, onSettings, onSettingsSearch, quick, onSetupPage, shell, menu)
             }
             if (voiceModel != null) VoiceModelNotices(strings, voiceModel)
         }
@@ -354,7 +380,7 @@ private fun HostDestinations(
     publisher: ShellNotificationPublisher,
     inbox: ShellInbox, options: ShellOptions, onVisualReplies: (Boolean) -> Unit,
     onEngine: () -> Unit, onSettings: () -> Unit, onSettingsSearch: () -> Unit, quick: QuickPanelState,
-    onSetupPage: (ShellPage) -> Unit, shell: ShellModel,
+    onSetupPage: (ShellPage) -> Unit, shell: ShellModel, menu: SettingsVisit?,
 ) {
     val context = LocalContext.current.applicationContext
     val application = context as? StandaloneChatHost
@@ -369,7 +395,32 @@ private fun HostDestinations(
         nav.navigate(BotsRoute) { launchSingleTop = true }
     }
     var preview by remember(carrier) { mutableStateOf<ChatFilePreview?>(null) }
-    val back: () -> Unit = { nav.popBackStack() }
+    val back: () -> Unit = {
+        if (menu != null && nav.previousBackStackEntry == null) menu.back() else nav.popBackStack()
+    }
+    fun returnToChat() {
+        if (menu != null) menu.chat() else nav.popBackStack<ChatListRoute>(inclusive = false)
+    }
+    if (menu?.page == ShellPage.Workspaces) {
+        val actions = model.workspaceActions
+        val snapshot = model.workspace
+        if (actions == null || snapshot == null) EntryProblem(strings.stateLinkOpenFailed, strings, menu.back)
+        else {
+            val importer = WorkspaceImportHost(carrier, strings, true, snapshot.workspaces,
+                current = { model.owns(carrier) && model.workspaceActions === actions },
+                onAuthRequired = actions::authenticationFailed, onImported = { model.refresh() },
+                canOpen = { id -> model.sessions.any { it.sessionId == id } },
+                onOpen = { row, id ->
+                    if (model.workspaceActions === actions) {
+                        model.filterWorkspace(actions, row.workspaceId)
+                        model.open(id)
+                        menu.chat()
+                    }
+                })
+            WorkspaceDialogs(model, actions, snapshot, strings, false, importer, null, menu.back)
+        }
+        return
+    }
     val active by nav.currentBackStackEntryAsState()
     LaunchedEffect(carrier, active) { model.refreshKnownAgents(carrier) }
     val delivery = inbox.current?.takeIf { it.routed }
@@ -380,13 +431,14 @@ private fun HostDestinations(
             title = { Text(strings.shellChatList) },
             confirmButton = { TextButton(onClick = {
                 if (inbox.current === delivery && model.carrier === carrier) {
-                    nav.popBackStack<ChatListRoute>(inclusive = false)
+                    returnToChat()
                 }
             }) { Text(strings.commonOpen) } },
             dismissButton = { TextButton(onClick = { model.finishEntry(delivery) }) { Text(strings.commonCancel) } },
         )
     }
-    NavHost(nav, startDestination = ChatListRoute,
+    val firstPage = remember(menu?.page) { menu?.page?.menuRoute() ?: ChatListRoute }
+    NavHost(nav, startDestination = firstPage,
         enterTransition = { EnterTransition.None }, exitTransition = { ExitTransition.None }) {
         composable<ChatListRoute> {
             var routeLeaving by remember { mutableStateOf(false) }
@@ -602,7 +654,7 @@ private fun HostDestinations(
             fun openSession(id: String) {
                 if (current() && nav.currentBackStackEntry === entry) {
                     model.requestSession(carrier, id)
-                    nav.popBackStack<ChatListRoute>(inclusive = false)
+                    returnToChat()
                 }
             }
             when (destination) {
@@ -656,7 +708,7 @@ private fun HostDestinations(
                         onOpenEngine = onEngine,
                         onUsePhoneSkill = if (!local || selected == null) null else { name ->
                             if (current() && nav.currentBackStackEntry === entry && model.managedLocal && selected.insertSkill(name)) {
-                                nav.popBackStack<ChatListRoute>(inclusive = false)
+                                returnToChat()
                             }
                         },
                         onOpenPhoneSession = if (local) ::openSession else null,
