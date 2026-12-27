@@ -42,7 +42,7 @@ dependencies {
     implementation(project(":core-protocol"))
     implementation(project(":feature-chat"))
     implementation(project(":feature-hive"))
-    implementation(project(":feature-settings"))
+    api(project(":feature-settings")) // StandaloneChatHost exposes LegacyDownloadHost.
     implementation(project(":feature-terminal"))
     implementation(project(":feature-agent"))
     implementation(project(":feature-ssh"))

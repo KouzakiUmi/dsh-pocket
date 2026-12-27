@@ -47,6 +47,7 @@ internal data class PluginChange(
             check(imported.current())
         } else if (before != active) throw InventoryChanged()
         if (active?.installed == true) {
+            check(gateway.canInstall())
             val removed = PluginOperationResult.fromJson(gateway.call(
                 CarrierPluginSettingsGateway.EP_REMOVE,
                 buildJsonObject { put("name", name) }, 10.minutes,
@@ -170,7 +171,59 @@ internal fun PluginChangeDialog(
             if (plugin.summary.isNotBlank()) add(plugin.summary)
         }.joinToString("\n\n")
     }
-    PluginPrompt(
+    var undoWindow by remember(change, gateway) { mutableStateOf(false) }
+    fun submit() {
+        if (!busy && writable && outcome == null) {
+            busy = true
+            scope.launch {
+                val approved = builds
+                builds = emptyList()
+                try {
+                    // A blocked update has already removed its old copy. Never remove again on approval.
+                    val action = if (approving && change.updating) change.copy(before = null) else change
+                    if (!approving) beforeChange?.invoke()
+                    val result = action.apply(gateway, approved, UUID.randomUUID().toString(), installing = { running = it })
+                    outcome = when {
+                        result.succeeded -> {
+                            val done = if (change.removing) pluginsUninstalledNamed(change.name) else pluginsInstalledNamed(change.name)
+                            if (result.needsRestart || change.updating) "$done\n$pluginsRestartRequired" else done
+                        }
+                        result.application == PluginApplication.Cancelled -> pluginsInstallCancelled
+                        change.removing -> pluginsUninstallFailed
+                        !approving && result.pendingBuilds.isNotEmpty() &&
+                            result.pendingBuilds.all(::validPluginName) -> {
+                            builds = result.pendingBuilds
+                            null
+                        }
+                        else -> pluginsInstallFailed
+                    }
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (e: VerificationFailed) {
+                    outcome = if (e.mismatch) marketMismatchMessage(plugin?.version.orEmpty()) else marketVerificationUnavailableBody
+                } catch (_: AlreadyInstalled) {
+                    outcome = "$statePluginAlreadyInstalled\n$statePluginUninstallFirst"
+                } catch (_: InventoryChanged) {
+                    outcome = pluginsReloadChanged
+                } catch (_: Exception) {
+                    outcome = if (change.removing) pluginsUninstallFailed else pluginsInstallFailed
+                } finally {
+                    running = null
+                    busy = false
+                    reload()
+                }
+            }
+        }
+    }
+    if (undoWindow) {
+        PluginRemoval(
+            strings = strings, title = change.before?.title(strings.locale.tag) ?: change.name,
+            owner = gateway, current = { writable && gateway.canInstall() },
+            onUndo = onDismiss,
+            onExpired = { undoWindow = false; submit() },
+            onInvalidated = { undoWindow = false; outcome = pluginsReloadChanged },
+        )
+    } else PluginPrompt(
         title = when {
             approving -> pluginsAllowBuildScripts
             archive != null -> pluginsImportLocal
@@ -209,47 +262,8 @@ internal fun PluginChangeDialog(
             }
         },
         onConfirm = {
-            if (!busy && writable && outcome == null) {
-                busy = true
-                scope.launch {
-                    val approved = builds
-                    builds = emptyList()
-                    try {
-                        // A blocked update has already removed its old copy. Never remove again on approval.
-                        val action = if (approving && change.updating) change.copy(before = null) else change
-                        if (!approving) beforeChange?.invoke()
-                        val result = action.apply(gateway, approved, UUID.randomUUID().toString(), installing = { running = it })
-                        outcome = when {
-                            result.succeeded -> {
-                                val done = if (change.removing) pluginsUninstalledNamed(change.name) else pluginsInstalledNamed(change.name)
-                                if (result.needsRestart || change.updating) "$done\n$pluginsRestartRequired" else done
-                            }
-                            result.application == PluginApplication.Cancelled -> pluginsInstallCancelled
-                            change.removing -> pluginsUninstallFailed
-                            !approving && result.pendingBuilds.isNotEmpty() &&
-                                result.pendingBuilds.all(::validPluginName) -> {
-                                builds = result.pendingBuilds
-                                null
-                            }
-                            else -> pluginsInstallFailed
-                        }
-                    } catch (cancel: CancellationException) {
-                        throw cancel
-                    } catch (e: VerificationFailed) {
-                        outcome = if (e.mismatch) marketMismatchMessage(plugin?.version.orEmpty()) else marketVerificationUnavailableBody
-                    } catch (_: AlreadyInstalled) {
-                        outcome = "$statePluginAlreadyInstalled\n$statePluginUninstallFirst"
-                    } catch (_: InventoryChanged) {
-                        outcome = pluginsReloadChanged
-                    } catch (_: Exception) {
-                        outcome = if (change.removing) pluginsUninstallFailed else pluginsInstallFailed
-                    } finally {
-                        running = null
-                        busy = false
-                        reload()
-                    }
-                }
-            }
+            if (change.removing && writable && !busy && outcome == null) undoWindow = true
+            else if (!change.removing) submit()
         },
         onDismiss = onDismiss,
     )

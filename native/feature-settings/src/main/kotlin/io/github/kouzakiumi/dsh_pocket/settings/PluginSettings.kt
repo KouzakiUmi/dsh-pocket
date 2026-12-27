@@ -179,13 +179,13 @@ fun PluginSettings(
     val page = island
     val selected = seam
     val place = webPlace
-    change?.let { selection ->
+    change?.let { selection -> key(selection) {
         selection.imported?.let { ReleasePluginImport(it) }
         PluginChangeDialog(selection, strings, local, blocked, gateway, controller::load) {
             if (selection.removing && state.bundles.none { it.name == selection.name }) controller.navigateBack()
             change = null
         }
-    }
+    } }
     if (web != null && views != null && place != null && !safeMode) {
         AuthenticatedWeb(web, views, null, sessionId.takeIf { place.scoped }, local, strings, current,
             onClose = { webPlace = null }, sidebar = place == PluginWebPlace.Sidebar, place = place)
@@ -198,7 +198,7 @@ fun PluginSettings(
             onWeb = { if (it == PluginWebPlace.Plugins) island = selected.spec.pkg else webPlace = it })
     } else if (market || linked != null) {
         PluginMarket(strings, state, onBack = onBack, onInstalled = { market = false },
-            reload = controller::load, linked = linked) { change = it }
+            reload = controller::load, linked = linked) { if (change == null) change = it }
     } else {
         val closeDetail = initialBundle != null && state.page is PluginScreenPage.Detail
         BackHandler(enabled = state.page != PluginScreenPage.List) {
@@ -213,7 +213,7 @@ fun PluginSettings(
             onConnectors = onConnectors?.takeIf {
                 carrier.allowsEndpoint("connectorAccounts/watch") || carrier.allowsEndpoint("mcpManager/watch")
             },
-            onChange = if (blocked == null) { next -> change = next } else null,
+            onChange = if (blocked == null && change == null) { next -> change = next } else null,
             onWeb = if (web != null && views != null && !safeMode) { name -> island = name } else null,
             pluginDetails = { bundle ->
                 ConnectorSection(accounts, accounts.rows.values.filter { it.pkg == bundle.name }, strings, hint = true)
