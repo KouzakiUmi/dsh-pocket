@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -33,6 +34,47 @@ class ThemeStudioSheetTest {
     @After fun cleanup() {
         work.close()
         temp.deleteRecursively()
+    }
+
+    @Test fun allSevenPackPatternsPaintTilesAtTheReferenceSpacing() {
+        val periods = mapOf(
+            ThemeBackdropPattern.grid to 48, ThemeBackdropPattern.dots to 48,
+            ThemeBackdropPattern.lines to 56, ThemeBackdropPattern.diagonal to 32,
+            ThemeBackdropPattern.grain to 1, ThemeBackdropPattern.cross to 48, ThemeBackdropPattern.waves to 64,
+        )
+        assertEquals(ThemeBackdropPattern.entries.toSet() - ThemeBackdropPattern.none, periods.keys)
+        for ((kind, period) in periods) {
+            assertEquals(period, themePatternPeriod(kind, 1.0, 2f))
+            assertEquals(period * 2, themePatternPeriod(kind, 2.0, 2f))
+            val tile = patternTile(kind, period, 2f).asAndroidBitmap()
+            val pixels = IntArray(tile.width * tile.height)
+            tile.getPixels(pixels, 0, tile.width, 0, 0, tile.width, tile.height)
+            assertTrue(kind.name, pixels.any { it ushr 24 != 0 })
+            assertTrue(kind.name, pixels.any { it ushr 24 != 255 })
+            if (kind == ThemeBackdropPattern.grain) {
+                assertTrue(tile.sameAs(patternTile(kind, period, 2f).asAndroidBitmap()))
+            }
+        }
+    }
+
+    @Test fun transparentAndUnresolvedAssetsDoNotSuppressThePageBackground() {
+        val choices = arrayOfNulls<Boolean>(6)
+        compose.setContent {
+            val dotted = ThemeSurfaceSpec(pattern = ThemeBackdropPattern.dots)
+            val image = ThemeSurfaceSpec(backdropImage = "paper.png")
+            for ((index, pair) in listOf(
+                dotted to null, dotted.copy(patternOpacity = 0.0) to null,
+                image to null, image to work.dir.path, image.copy(backdropOpacity = 0.0) to work.dir.path,
+                image.copy(backdropImage = "../paper.png") to work.dir.path,
+            ).withIndex()) {
+                val (surface, folder) = pair
+                DshTheme(false, themePack = ThemePack.PAPER.copy(surfaces = surface, folderPath = folder)) {
+                    val present = hasThemeBackdrop()
+                    androidx.compose.runtime.SideEffect { choices[index] = present }
+                }
+            }
+        }
+        compose.runOnIdle { assertEquals(listOf(true, false, false, true, false, false), choices.toList()) }
     }
 
     @Test fun randomAndTemplateChangesAreReversibleBeforeSave() {
