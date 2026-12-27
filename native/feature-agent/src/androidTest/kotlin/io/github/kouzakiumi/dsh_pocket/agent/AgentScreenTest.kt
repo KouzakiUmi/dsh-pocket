@@ -30,6 +30,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentAuthSubmit
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentPlanReviewSendNote
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonWaitingApproval
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveLookAskFocus
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.riskAllowForChatBody
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.riskFullAccessAction
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
@@ -70,6 +71,7 @@ class AgentScreenTest {
                         onHistory = { events += "history:$it" },
                         onGoal = { _, action, objective -> events += "goal:$action:$objective" },
                         onSend = { text, _ -> events += "send:$text" },
+                        onReview = { _, _, ask -> events += "review:$ask" },
                         busySteer = busySteer,
                         onSendMode = { _, steer, text, _ -> events += "mode:$steer:$text" },
                         onInterrupt = { _, text, _, _ -> events += "interrupt:$text" },
@@ -308,6 +310,27 @@ class AgentScreenTest {
         show(AgentUiState(history = AgentHistory("claude", loading = false, failed = true)))
         compose.onNodeWithTag(AgentActivityTags.Retry).performClick()
         assertEquals(listOf("history:claude"), recorded())
+    }
+
+    @Test fun secondLookRequiresConfirmationOfLatestIdleAnswerAndKeepsDraft() {
+        val log = AgentTimelineSnapshot(items = listOf(AssistantChatItem("a1", "answer", "", seq = 1)))
+        show(AgentUiState(chat = chat(log)))
+        compose.onNodeWithTag(ChatComposerTags.Field).performTextInput("draft")
+        fun open() {
+            compose.onNodeWithTag("chat_item-a1-more").performClick()
+            compose.onNodeWithTag("chat_item-a1-menu-second-look").performScrollTo().performClick()
+        }
+        open()
+        compose.onNodeWithTag("second-look-dsh").assertExists()
+        compose.runOnIdle { state = state.copy(chat = state.chat!!.copy(timeline = log.copy(running = true))) }
+        compose.onNodeWithTag("second-look-sheet").assertDoesNotExist()
+        assertEquals(emptyList<String>(), recorded())
+        compose.runOnIdle { state = state.copy(chat = state.chat!!.copy(timeline = log)) }
+        open()
+        compose.onNodeWithTag("second-look-focus").performTextInput("check")
+        compose.onNodeWithTag("second-look-confirm").performScrollTo().performClick()
+        assertEquals(listOf("review:" + strings.hiveLookAskFocus("DSH", "check")), recorded())
+        compose.onNodeWithTag(ChatComposerTags.Field).assertTextContains("draft")
     }
 
     @Test fun aQuoteTravelsWithOneSendAndOnlyClearsOnAcceptance() {

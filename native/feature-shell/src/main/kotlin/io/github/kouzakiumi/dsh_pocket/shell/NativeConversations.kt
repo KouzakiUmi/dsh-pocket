@@ -814,6 +814,7 @@ private fun HostDestinations(
         composable<AgentSettingsPage> { entry ->
             fun current() = model.owns(carrier) && model.agentCarrier === agentHost && nav.currentBackStackEntry === entry
             AgentSettings(agentHost, strings, back, availability = availability,
+                onDetected = { if (current()) model.rememberAgents(carrier, agentHost, it) },
                 customPage = { channel, visible, leave ->
                     io.github.kouzakiumi.dsh_pocket.agent.AgentCustomPage(channel, strings,
                         current = { current() && visible() }, back = { if (current() && visible()) leave() })

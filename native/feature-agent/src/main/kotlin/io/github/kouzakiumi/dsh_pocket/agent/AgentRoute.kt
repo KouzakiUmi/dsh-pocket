@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.agent
 
 import androidx.activity.compose.BackHandler
+import io.github.kouzakiumi.dsh_pocket.chat.secondLookAgents
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -218,6 +219,13 @@ internal fun AgentController.actions(
     onLeaveChat = this::leaveChat,
     onReconnect = this::reconnect,
     onSend = this::send,
+    onReview = { shown, peers, ask ->
+        val latest = state.value
+        if (current() && latest.chat === shown && activity.ownsComposer(shown) && !shown.timeline.running &&
+            secondLookAgents(shown.backendId, latest.backends.filter { enabled(it.id) }) == peers) {
+            send(ask)
+        }
+    },
     onSendMode = this::sendWithMode,
     onSendAttachments = this::sendAttachments,
     onInterrupt = { turn, message, images, files ->
