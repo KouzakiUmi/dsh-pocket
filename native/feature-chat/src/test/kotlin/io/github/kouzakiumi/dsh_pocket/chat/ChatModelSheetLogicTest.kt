@@ -97,16 +97,30 @@ class ChatModelSheetLogicTest {
     }
 
     @Test
-    fun filterModelGroupsMatchesAcrossProviderAndModelTokens() {
-        assertEquals(2, filterModelGroups(sampleCatalog.groups, "").size)
-        val deepSeekOnly = filterModelGroups(sampleCatalog.groups, "deepseek coding")
-        assertEquals(listOf("deepseek-official"), deepSeekOnly.map { it.id })
-        assertEquals(listOf("deepseek-flash"), deepSeekOnly.single().models.map { it.id })
+    fun onlyVisibleFieldsAreSearchedAndDuplicateLabelsRemainDistinct() {
+        val group = sampleCatalog.groups.first()
+        val duplicate = flash.copy(id = "alternate", description = "Long context")
+        val shown = pickerGroups(listOf(group.copy(models = listOf(
+            flash, flash.copy(name = "hidden duplicate ID"), duplicate, pro, flash.copy(id = " "),
+        )), group.copy(id = "missing")))
+        val index = PickerModelIndex(shown.single())
+        assertEquals(listOf(flash, duplicate), index.visible(" flASH ").map { it.model })
+        val match = index.visible("long context").single()
+        assertEquals(duplicate, match.model)
+        assertEquals("Long context · alternate", index.subtitle(match))
+        assertTrue(index.visible("deepseek").isEmpty())
+        assertTrue(index.visible("openai").isEmpty())
+        assertTrue(index.visible("flash long").isEmpty())
+        assertEquals(flash, index.visible("coding").single().model)
+    }
 
-        val mini = filterModelGroups(sampleCatalog.groups, "openai mini")
-        assertEquals(listOf("gpt-5-mini"), mini.single().models.map { it.id })
-
-        assertTrue(filterModelGroups(sampleCatalog.groups, "deepseek mini").isEmpty())
+    @Test
+    fun keepSupportedEffortAcrossProvidersAndPreferAThinkingLevelWhenDefaultIsAbsent() {
+        val other = ModelSelection("other", "host", "high")
+        assertEquals("high", defaultEffortForModel(flash, other))
+        val noDefault = flash.copy(defaultEffort = null, efforts = flash.efforts.filter { it.id != "medium" })
+        assertEquals("high", defaultEffortForModel(noDefault, null))
+        assertEquals("off", defaultEffortForModel(noDefault.copy(efforts = noDefault.efforts.take(1)), null))
     }
 
     @Test
@@ -122,7 +136,7 @@ class ChatModelSheetLogicTest {
             defaultEffortForModel(flash, ModelSelection("deepseek-official", "deepseek-flash", "legacy")),
         )
         assertEquals(
-            "off",
+            "medium",
             defaultEffortForModel(flash.copy(defaultEffort = null), null),
         )
 

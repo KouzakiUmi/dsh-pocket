@@ -13,7 +13,6 @@ import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
-import kotlinx.coroutines.CancellationException
 
 /** The surrounding route supplies its existing login and key screens. No credentials pass through settings. */
 class AgentAuthentication internal constructor(
@@ -87,20 +86,9 @@ internal fun AgentBackendSettings(
             back = { if (auth == page && active()) { auth = null; refresh() } }))
         return
     }
-    var routes by remember(controller, id, state.detection) { mutableStateOf<ChannelDirectory?>(null) }
-    var checkingRoutes by remember(controller, id, state.detection) { mutableStateOf(verified && onChannels != null) }
-    LaunchedEffect(controller, id, state.detection, idle) {
-        if (checkingRoutes && idle && owns()) {
-            routes = try {
-                ModelRoutes(controller.channel).load()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                null
-            }
-            checkingRoutes = false
-        }
-    }
+    val channels = if (verified && onChannels != null) {
+        rememberAgentChannels(controller.channel, state.detection)
+    } else AgentChannels.Unsupported
     var remove by remember(controller, id, state.detection) { mutableStateOf(false) }
     var manual by remember(controller, id, state.detection) { mutableStateOf(false) }
     val command = manualAgentInstall(id)
@@ -198,14 +186,13 @@ internal fun AgentBackendSettings(
             DshSettingsRow(s.agentSettingsSignIn, Modifier.testTag("agent-settings-sign-in"),
                 subtitle = agentSignIn(s, backend) ?: s.agentSignInUnknown,
                 enabled = idle, onClick = { if (owns()) auth = AuthPage.Login })
-            val directory = routes
-            val target = directory?.targets?.get(id)
-            if (directory != null && target != null && onChannels != null) {
+            val directory = (channels as? AgentChannels.Ready)?.data
+            if (onChannels != null && (directory?.targets?.containsKey(id) == true || channels == AgentChannels.Failed)) {
                 DshSettingsDivider()
                 DshSettingsRow(s.agentSettingsChannels, Modifier.testTag("agent-settings-channels"),
-                    subtitle = directory.rows.filter { target.uses(id, it) }.joinToString("、") { it.name }.ifBlank { null },
+                    subtitle = directory?.agentRouteLabel(id, s) ?: s.modelChannelsLoadFailed,
                     enabled = idle, onClick = { if (owns()) onChannels(id) })
-            } else if (!checkingRoutes && id in updateableAgents) {
+            } else if (channels != AgentChannels.Loading && id in updateableAgents) {
                 DshSettingsDivider()
                 DshSettingsRow(if (id == "acp:pi") s.agentProvidersCustom else s.agentSettingsApi,
                     Modifier.testTag("agent-settings-keys"), enabled = idle, onClick = { if (owns()) auth = AuthPage.Keys })

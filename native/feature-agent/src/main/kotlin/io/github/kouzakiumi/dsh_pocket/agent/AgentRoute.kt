@@ -18,6 +18,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.kouzakiumi.dsh_pocket.chat.chatImageLoader
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionSummary
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentBackendInfo
@@ -187,6 +188,8 @@ fun AgentRoute(
     overHive: Boolean = false,
     hive: (@Composable (String?) -> Unit)? = null,
     hiveEntry: (@Composable () -> Unit)? = null,
+    channelEntry: (@Composable (AgentChannel, () -> Unit) -> Unit)? = null,
+    onProviders: (() -> Unit)? = null,
 ) {
     val model: AgentRouteModel = viewModel { AgentRouteModel(initialSessionKey) }
     // bind compares carrier identity. Equal-valued replacements still own different sockets.
@@ -297,10 +300,19 @@ fun AgentRoute(
                     }
                 })
         } else {
+            fun listCurrent() = active() && !custom && model.signIn == null && rosterChannel != null &&
+                model.channel(controller) === rosterChannel && controller.state.value.let {
+                    it.chat == null && it.history == null
+                }
             AgentScreen(state.copy(backends = visible), strings, controller.actions(images, { it !in hidden }, current, onBack)
                 .copy(onLeaveChat = if (overHive) onBack else controller::leaveChat, hive = hive, hiveEntry = hiveEntry,
                     palette = palette, checklist = checklist, channelPicker = channelPicker, busySteer = busySteer,
-                    onCustom = { if (current() && model.channel(controller) != null) custom = true },
+                    onCustom = { if (listCurrent()) custom = true },
+                    onChannels = if (onChannels == null) null else ({ if (listCurrent()) onChannels() }),
+                    channelEntry = if (channelEntry == null || rosterChannel == null) null else ({ open ->
+                        key(state.detection) { channelEntry(rosterChannel, open) }
+                    }),
+                    onProviders = if (onProviders == null) null else ({ if (listCurrent()) onProviders() }),
                     onBackendSettings = if (onBackendSettings == null) null else ({ backend ->
                         val latest = controller.state.value
                         if (current() && !latest.loading && !latest.listFailed && backend.id !in hidden &&

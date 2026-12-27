@@ -42,6 +42,10 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSwitchRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsValueRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentBackendDsh
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentBackendDshSubtitle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentBackendMore
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentsNote
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentBackendDetectFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentBackendDetecting
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentBackendInstallComponent
@@ -180,6 +184,9 @@ fun AgentSettings(
     onChannels: ((String) -> Unit)? = null,
     onUse: ((String) -> Unit)? = null,
     onLive: ((AgentLiveSession) -> Unit)? = null,
+    onAllChannels: (() -> Unit)? = null,
+    onProviders: (() -> Unit)? = null,
+    hiveEntry: (@Composable () -> Unit)? = null,
 ) {
     val model: AgentSettingsModel = viewModel { AgentSettingsModel() }
     val lang = if (strings.locale.tag.startsWith("zh")) "zh" else "en"
@@ -218,11 +225,18 @@ fun AgentSettings(
             } })
         return
     }
+    fun listCurrent() = active() && !custom && controller.state.value.detail == null &&
+        controller.state.value.phase == AgentSettingsPhase.Ready
     AgentSettingsScreen(
         state,
         strings,
         AgentSettingsActions(
             onBack = leave,
+            hiveEntry = hiveEntry,
+            channels = if (onAllChannels == null) null else ({
+                AgentChannelEntry(controller.channel, strings, { if (listCurrent()) onAllChannels() }, state.detection)
+            }),
+            onProviders = if (onProviders == null) null else ({ if (listCurrent()) onProviders() }),
             onReload = { controller.load(refresh = false) },
             onRefresh = { controller.load(refresh = true) },
             onEnabled = controller::setEnabled,
@@ -262,6 +276,9 @@ internal class AgentSettingsActions(
     val onCustom: (() -> Unit)? = null,
     val onDetails: ((AgentBackendInfo) -> Unit)? = null,
     val onLive: ((AgentLiveSession) -> Unit)? = null,
+    val channels: (@Composable () -> Unit)? = null,
+    val hiveEntry: (@Composable () -> Unit)? = null,
+    val onProviders: (() -> Unit)? = null,
 )
 
 private enum class AgentPicker { Idle, MaxLive }
@@ -276,7 +293,8 @@ internal fun AgentSettingsScreen(
 ) {
     var picker by remember { mutableStateOf<AgentPicker?>(null) }
     // Featured engines and anything present come first; other ACP agents follow.
-    val (main, more) = state.backends.partition {
+    val visible = if (actions.onProviders == null) state.backends else state.backends.filterNot { it.id == "acp:dsh" }
+    val (main, more) = visible.partition {
         !it.acp || it.installed || it.unchecked || it.detectionTimedOut || it.installVersion != null
     }
 
@@ -340,24 +358,7 @@ internal fun AgentSettingsScreen(
                         }
                     }
                 }
-                for ((key, group) in listOf("backends" to main, "more" to more)) {
-                    if (group.isEmpty()) continue
-                    item(key = key) {
-                        DshSettingsSection {
-                            group.forEachIndexed { index, backend ->
-                                if (index > 0) DshSettingsDivider()
-                                BackendRow(state, backend, strings, actions)
-                            }
-                        }
-                    }
-                }
-                if (actions.onCustom != null) item(key = "custom") {
-                    DshSettingsSection {
-                        DshSettingsRow(strings.agentCustomTitle, Modifier.testTag("agent-settings-custom"),
-                            subtitle = strings.agentCustomEntryHint, enabled = state.loadError == null && !state.refreshing,
-                            onClick = actions.onCustom)
-                    }
-                }
+                actions.hiveEntry?.let { entry -> item(key = "hive") { entry() } }
                 if (state.live.isNotEmpty()) {
                     item(key = "live") {
                         DshSettingsSection(title = strings.agentLiveTitle, footer = strings.agentLiveNote) {
@@ -375,6 +376,33 @@ internal fun AgentSettingsScreen(
                                     modifier = Modifier.testTag(AgentSettingsTags.EndAll),
                                 )
                             }
+                        }
+                    }
+                }
+                actions.channels?.let { entry -> item(key = "channels") { entry() } }
+                if (main.isNotEmpty() || actions.onProviders != null) item(key = "backends") {
+                    DshSettingsSection {
+                        actions.onProviders?.let { providers ->
+                            DshSettingsRow(strings.agentBackendDsh, Modifier.testTag("agents-dsh"),
+                                subtitle = strings.agentBackendDshSubtitle, onClick = providers)
+                        }
+                        main.forEachIndexed { index, backend ->
+                            if (index > 0 || actions.onProviders != null) DshSettingsDivider()
+                            BackendRow(state, backend, strings, actions)
+                        }
+                    }
+                }
+                if (more.isNotEmpty() || actions.onCustom != null) item(key = "more") {
+                    DshSettingsSection(title = strings.agentBackendMore, footer = strings.agentsNote) {
+                        more.forEachIndexed { index, backend ->
+                            if (index > 0) DshSettingsDivider()
+                            BackendRow(state, backend, strings, actions)
+                        }
+                        actions.onCustom?.let { custom ->
+                            if (more.isNotEmpty()) DshSettingsDivider()
+                            DshSettingsRow(strings.agentCustomTitle, Modifier.testTag("agent-settings-custom"),
+                                subtitle = strings.agentCustomEntryHint, enabled = state.loadError == null && !state.refreshing,
+                                onClick = custom)
                         }
                     }
                 }

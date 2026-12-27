@@ -269,9 +269,8 @@ internal fun NewChatPage(
             current = { current() && !draft.busy && picker == Picker.Media }, onClose = { picker = null },
             onSettings = { picker = null; if (current()) onMediaSettings() },
             onChoose = { if (current() && !draft.busy) draft.generation = it })
-        Picker.Model -> NewChatModelSheet(directory, draft.model, strings, { picker = null }) {
+        Picker.Model -> NewChatModelSheet(directory, draft.model, strings, { picker = null }, autoDismiss = true) {
             if (current() && !draft.busy) draft.model = it
-            picker = null
         }
         Picker.Preset, Picker.Permission -> {
             val preset = picker == Picker.Preset

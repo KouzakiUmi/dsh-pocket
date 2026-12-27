@@ -584,7 +584,14 @@ private fun HostDestinations(
                         })
                     })
                 }
+                val extras = remember(selected, carrier, model.modelRevision, model.managedLocal, model.safeMode) {
+                    if (model.agentOnly) null else HostModelExtras(carrier, model.managedLocal && !model.safeMode,
+                        active = { !routeLeaving && model.owns(carrier) && model.selection === selected &&
+                            nav.currentDestination?.hasRoute<ChatListRoute>() == true },
+                        root = { id -> selected?.id == id && model.sessions.any { it.sessionId == id && !it.isSubagent } })
+                }
                 CompositionLocalProvider(LocalHeaderCatalog provides catalog, LocalChatModelSetup provides setup,
+                    io.github.kouzakiumi.dsh_pocket.chat.LocalChatModelExtras provides extras,
                     LocalChatPreferences provides options.chat.copy(
                     wallpaper = wallpaper || packBackground, visualReplies = options.visualReplies, animations = options.animations,
                 )) {
@@ -697,6 +704,13 @@ private fun HostDestinations(
                     current = ::current,
                     local = model.managedLocal,
                     onLoginTerminal = { command, valid -> terminal.open("", valid, command) },
+                    onChannels = { if (current()) nav.navigate(ChannelSettingsPage) },
+                    channelEntry = { channel, open ->
+                        io.github.kouzakiumi.dsh_pocket.settings.AgentChannelEntry(channel, strings, open)
+                    },
+                    onProviders = if (model.agentOnly || model.safeMode) null else ({
+                        if (current()) nav.navigate(ProviderSettingsPage)
+                    }),
                     onBackendChannels = { if (current()) nav.navigate(AgentChannelsPage(it)) },
                     channelPicker = { route ->
                         io.github.kouzakiumi.dsh_pocket.settings.AgentChannelSheet(agentHost, strings, route.backend,
@@ -1037,6 +1051,19 @@ private fun HostDestinations(
             if (terminal.showing) terminal.Screen(strings) else AgentSettings(agentHost, strings, back,
                 availability = availability, current = ::current, initialBackend = visit?.backend,
                 onUse = { open(it) }, onLive = { open(it.backendId, it) }, onChannels = ::channels,
+                onAllChannels = { if (current() && !terminal.showing) nav.navigate(ChannelSettingsPage) },
+                onProviders = if (model.agentOnly || model.safeMode) null else ({
+                    if (current() && !terminal.showing) nav.navigate(ProviderSettingsPage)
+                }),
+                hiveEntry = {
+                    val watch = io.github.kouzakiumi.dsh_pocket.hive.LocalHiveNetwork.current?.watch(full = true)
+                    if (watch != null) {
+                        val snapshot by watch.view.collectAsStateWithLifecycle()
+                        io.github.kouzakiumi.dsh_pocket.hive.HiveEntryCard(snapshot, strings) {
+                            if (current() && !terminal.showing) nav.navigate(RoomsRoute())
+                        }
+                    }
+                },
                 authentication = { request ->
                     if (request.keys) {
                         io.github.kouzakiumi.dsh_pocket.agent.AgentKeyPage(request.channel, request.backend.id,
@@ -2159,7 +2186,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     }
     if (actions != null) {
         if (chooseModel) ChatModelSheet(actions, strings, onDismiss = { chooseModel = false },
-            onSelected = { selected -> model.confirmedModel(chat, selected, strings); chooseModel = false })
+            onSelected = { selected -> model.confirmedModel(chat, selected, strings) })
     }
     val status = when {
         frame.phase == Phase.SIGN_IN_REQUIRED -> strings.remoteSignInAgain

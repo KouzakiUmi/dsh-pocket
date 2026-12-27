@@ -245,7 +245,6 @@ internal fun ConversationQuickPanel(
                             if (pick && registration != null && !readOnly) ChatModelSheet(registration, s,
                                 onDismiss = { pick = false }, onSelected = {
                                     if (mounted() && chat.owns(registration)) model.confirmedModel(chat, it, s)
-                                    pick = false
                                 })
                             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
                                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
