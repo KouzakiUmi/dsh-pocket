@@ -116,7 +116,7 @@ internal data class TeamMailbox(val id: String, val mode: String, val running: B
 internal fun TeamBoard.mailboxes() = members.map { TeamMailbox(it.id, it.mode, it.running, it.updatedAt) }
 
 /** The Host validates root ownership. A refused switch never changes the local projection. */
-internal suspend fun setTeamMode(carrier: DshCarrier, lead: String, enabled: Boolean): Boolean {
+suspend fun setTeamMode(carrier: DshCarrier, lead: String, enabled: Boolean): Boolean {
     val endpoint = "agentTeams/setEnabled"
     if (!carrier.allowsEndpoint(endpoint)) return false
     try {

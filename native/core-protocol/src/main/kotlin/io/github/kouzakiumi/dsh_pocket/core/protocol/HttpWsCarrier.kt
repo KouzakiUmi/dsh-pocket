@@ -116,6 +116,17 @@ class HttpWsCarrier(
         return version?.takeUnless { closed.get() }
     }
 
+    /** The bundled router speaks a raw connection request instead of a Typert args object. */
+    suspend fun modelWindowRequest(method: String, payload: JsonObject): JsonObject {
+        checkOpen()
+        return unary.modelWindowRequest(method, payload) { call, callback ->
+            synchronized(closed) {
+                checkOpen()
+                call.enqueue(callback)
+            }
+        }
+    }
+
     /** Timeline edits only exist on direct HTTP. Do not probe by writing or retry failed edits. */
     suspend fun timelineEdit(payload: JsonObject): JsonObject? {
         checkOpen()
@@ -586,6 +597,35 @@ internal class HttpUnary(
             }
         }
         return ((result as? DshRpcResult.Ok)?.value as? JsonPrimitive)?.content
+    }
+
+    suspend fun modelWindowRequest(
+        method: String,
+        payload: JsonObject,
+        enqueue: (Call, Callback) -> Unit,
+    ): JsonObject {
+        require(method in setOf("model.list", "model.params", "model.setParams", "plan.snapshot",
+            "plan.setModelParams", "workbuddy.models", "workbuddy.setModelParams", "managed.models",
+            "managed.setModelParams", "apikey.snapshot", "apikey.setModelParams"))
+        val rpcId = newRpcId()
+        val endpoint = "unified-router"
+        val bytes = DshWire.connectionRequest(rpcId, endpoint, buildJsonObject {
+            put("method", method)
+            put("payload", payload)
+        }).toString().encodeToByteArray()
+        val request = host.request("api/$endpoint", credential).post(oneShot(bytes, DshWire.JSON)).build()
+        val result = exchange(request, endpoint, 8.seconds, enqueue) { response ->
+            response.use {
+                if (it.code != 200) throw DshHttpException(it.code, "Router unavailable")
+                val body = it.body ?: throw DshProtocolException("No router response")
+                if (body.source().request(2L * 1024 * 1024 + 1)) throw DshProtocolException("Oversize router response")
+                DshWire.decodeRpcResponse(body.source().readUtf8(), rpcId, endpoint)
+            }
+        }
+        return when (result) {
+            is DshRpcResult.Error -> throw result.error
+            is DshRpcResult.Ok -> result.value as? JsonObject ?: throw DshProtocolException("No router result")
+        }
     }
 
     suspend fun timelineEdit(payload: JsonObject, enqueue: (Call, Callback) -> Unit): JsonObject? {
