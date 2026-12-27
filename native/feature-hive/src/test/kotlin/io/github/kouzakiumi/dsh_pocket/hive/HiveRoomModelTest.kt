@@ -276,8 +276,21 @@ class HiveRoomModelTest {
         val tail = checkNotNull(log.dismiss(key))
         assertNull(log.activeKey)
         assertFalse(tail.take(items, false, false))
-        assertEquals(listOf("prompt", "answer"), log.lines(host, "r", room.view()).map { it.text })
+        val expected = listOf("prompt", "answer")
+        assertEquals(expected, log.lines(host, "r", room.view()).map { it.text })
         assertTrue(log.lines(host, "other", room.view()).isEmpty())
+        val awake = host.copy(sessions = listOf(live))
+        assertEquals(expected, log.lines(awake, "r", room.view()).map { it.text })
+        val holder = host.copy(id = "other", neighbours = listOf(awake))
+        assertTrue(log.lines(holder, "r", room.view()).isEmpty())
+        assertEquals(expected, log.lines(holder, "r", room.view(), setOf("h")).map { it.text })
+        val unrelated = HiveRoomLog().apply {
+            know(record("""{"id":"not-ours","at":[1],"time":10,"open":{"title":"Work"}}"""))
+            know(record("""{"id":"s","at":[2],"time":11,"seat":{"id":"seat","node":"h","agent":"codex"}}"""))
+        }
+        assertTrue(log.lines(holder, "r", unrelated.view(), setOf("h")).isEmpty())
+        assertTrue(log.lines(holder.copy(neighbours = listOf(awake.copy(rooms = emptyMap()))),
+            "r", room.view(), setOf("h")).isEmpty())
     }
 
     @Test

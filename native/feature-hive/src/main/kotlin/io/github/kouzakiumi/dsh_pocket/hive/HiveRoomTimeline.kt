@@ -184,7 +184,9 @@ internal fun HiveRoomTimelineContent(
     roomId: String, host: HiveHostView, roomView: HiveRoomView?, strings: L10n, callbacks: HiveRoomCallbacks,
 ) {
     val profiles = LocalHiveProfiles.current
-    val local = if (roomView == null) null else LocalHivePrivateLog.current?.lines(host, roomId, roomView)
+    val local = if (roomView == null) null else LocalHivePrivateLog.current?.lines(
+        host, roomId, roomView, LocalHiveAskOwners.current.keys,
+    )
     val history = remember(roomView) { roomView?.roomHistory()?.listed().orEmpty() }
     val timeline = remember(host, roomId, roomView) {
         if (host.talk.isEmpty() && host.neighbours.none { it.talk.isNotEmpty() }) history
