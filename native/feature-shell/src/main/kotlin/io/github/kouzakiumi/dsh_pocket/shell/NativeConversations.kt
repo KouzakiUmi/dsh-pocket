@@ -553,7 +553,11 @@ private fun HostDestinations(
                 current = { model.owns(carrier) }, local = model.managedLocal,
             )
         }
-        composable<McpSettingsPage> { McpSettings(carrier, strings, back) }
+        composable<McpSettingsPage> { entry ->
+            McpSettings(carrier, strings, back, current = {
+                model.owns(carrier) && nav.currentBackStackEntry === entry
+            })
+        }
         composable<HostSettingsPage> { entry ->
             val destination = entry.toRoute<HostSettingsPage>().destination
             val selected = model.selection

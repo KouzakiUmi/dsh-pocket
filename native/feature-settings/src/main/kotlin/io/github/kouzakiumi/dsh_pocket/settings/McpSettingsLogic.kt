@@ -1,12 +1,20 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshClosedException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshProtocolException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -304,11 +312,13 @@ data class CustomMcpServerList(
 ) {
     companion object {
         fun fromJson(json: JsonElement?): CustomMcpServerList {
-            val map = json as? JsonObject ?: return CustomMcpServerList(available = false)
+            fun invalid(): Nothing = throw DshProtocolException("Invalid MCP server snapshot")
+            val map = json as? JsonObject ?: invalid()
             if (map.bool("available") == false) return CustomMcpServerList(available = false)
-            val revision = map.str("revision")
-                ?: throw DshProtocolException("connectors/watchServers: missing revision")
-            val servers = map.arr("servers")?.mapNotNull(CustomMcpServer::fromJson) ?: emptyList()
+            if (map.bool("available") != true) invalid()
+            val revision = map.str("revision")?.takeIf { it.isNotBlank() } ?: invalid()
+            val servers = map.arr("servers")?.map { CustomMcpServer.fromJson(it) ?: invalid() } ?: invalid()
+            if (servers.any { it.name.isBlank() || it.id.isBlank() } || servers.distinctBy { it.id }.size != servers.size) invalid()
             return CustomMcpServerList(available = true, revision = revision, servers = servers)
         }
     }
@@ -331,6 +341,9 @@ data class McpHostCapabilities(
 internal interface McpSettingsGateway {
     fun capabilities(): McpHostCapabilities
     suspend fun listCustomServers(): CustomMcpServerList?
+    fun customServers(): Flow<CustomMcpServerList?> = flow { emit(listCustomServers()) }
+    suspend fun canEnable() = false
+    suspend fun enable(): CustomMcpServerList? = null
     suspend fun saveServer(draft: McpServerDraft, revision: String, id: String?)
     suspend fun removeServer(id: String, revision: String)
     suspend fun setServerEnabled(id: String, enabled: Boolean, revision: String)
@@ -338,7 +351,9 @@ internal interface McpSettingsGateway {
 
 internal class CarrierMcpSettingsGateway(
     private val carrier: DshCarrier,
+    private val current: () -> Boolean = { true },
 ) : McpSettingsGateway {
+    private val plugins = CarrierPluginSettingsGateway(carrier, current)
     override fun capabilities(): McpHostCapabilities = McpHostCapabilities(
         canListCustom = carrier.allowsEndpoint(EP_WATCH_SERVERS),
         canSave = carrier.allowsEndpoint(EP_SAVE_SERVER),
@@ -347,17 +362,27 @@ internal class CarrierMcpSettingsGateway(
         canRestartManaged = carrier.allowsEndpoint(EP_RESTART_MANAGED),
     )
 
-    override suspend fun listCustomServers(): CustomMcpServerList? {
-        if (!capabilities().canListCustom) return null
-        val result = try {
-            call(EP_WATCH_SERVERS, JsonObject(emptyMap()))
-        } catch (error: DshRemoteException) {
-            if (error.code == "METHOD_NOT_ALLOWED" || error.code == "gateway/invocation-unavailable") {
-                return null
-            }
-            throw error
-        } ?: return null
-        return CustomMcpServerList.fromJson(result)
+    override fun customServers() = carrier.mcpSnapshots(EP_WATCH_SERVERS, current).map { item ->
+        item?.let(CustomMcpServerList::fromJson)
+    }
+
+    override suspend fun listCustomServers() = customServers().first()
+
+    override suspend fun canEnable(): Boolean {
+        val caps = plugins.capabilities()
+        return caps.canListBundles && caps.canToggleBundles && capabilities().canListCustom &&
+            plugins.listBundles().any { it.name == CONNECTORS && it.availability != "missing" }
+    }
+
+    override suspend fun enable(): CustomMcpServerList? {
+        listCustomServers()?.let { return it }
+        if (!canEnable() || !current()) return null
+        if (plugins.setBundleEnabled(CONNECTORS, true).application != PluginApplication.Applied) return null
+        repeat(20) {
+            delay(300)
+            listCustomServers()?.let { return it }
+        }
+        return null
     }
 
     override suspend fun saveServer(draft: McpServerDraft, revision: String, id: String?) {
@@ -392,13 +417,17 @@ internal class CarrierMcpSettingsGateway(
         )
     }
 
-    private suspend fun call(endpoint: String, args: JsonObject): JsonElement? =
-        when (val res = carrier.call(endpoint, args)) {
+    private suspend fun call(endpoint: String, args: JsonObject): JsonElement? {
+        currentCoroutineContext().ensureActive()
+        if (!current() || !carrier.allowsEndpoint(endpoint)) throw DshClosedException()
+        return when (val res = carrier.call(endpoint, args)) {
             is DshRpcResult.Ok -> res.value
             is DshRpcResult.Error -> throw res.error
         }
+    }
 
     companion object {
+        private const val CONNECTORS = "@deepseek-ai/dsh-client-ui-connectors"
         const val EP_WATCH_SERVERS = "connectors/watchServers"
         const val EP_SAVE_SERVER = "connectors/saveServer"
         const val EP_REMOVE_SERVER = "connectors/removeServer"
@@ -426,6 +455,7 @@ data class McpSettingsState(
     val error: String? = null,
     val conflict: Boolean = false,
     val savedNotice: Boolean = false,
+    val canEnable: Boolean = false,
 ) {
     override fun toString(): String =
         "McpSettingsState(page=$page, available=$available, servers=${servers.size}, problems=${problems.size})"
@@ -449,28 +479,33 @@ internal class McpSettingsController(
 
     fun load() {
         val caps = gateway.capabilities()
-        if (cancelled) return
-        if (!caps.canListCustom) {
-            _state.update { it.copy(capabilities = caps, available = false, loading = false) }
+        val state = _state.value
+        if (cancelled || state.saving || state.busyIds.isNotEmpty()) return
+        if (state.page is McpPageMode.Edit) {
+            // Keep the unsaved draft until the user returns. Never rebase on a replacement row.
+            if (state.conflict) dismissBanner()
             return
         }
         loadJob?.cancel()
         val gen = ++generation
-        _state.update { it.copy(capabilities = caps, loading = true, error = null) }
+        if (!caps.canListCustom) {
+            _state.value = McpSettingsState(capabilities = caps, available = false)
+            return
+        }
+        _state.update { it.copy(capabilities = caps, loading = true, error = null, savedNotice = false) }
         loadJob = scope.launch {
             try {
-                val list = gateway.listCustomServers()
-                if (cancelled || gen != generation) return@launch
-                if (list == null || !list.available) {
-                    _state.update {
-                        it.copy(available = false, revision = null, servers = emptyList(), loading = false)
-                    }
-                } else {
-                    _state.update {
-                        it.copy(
-                            available = true,
-                            revision = list.revision,
-                            servers = list.servers,
+                gateway.customServers().collect { list ->
+                    if (cancelled || gen != generation) return@collect
+                    val canEnable = list == null && gateway.canEnable()
+                    if (cancelled || gen != generation) return@collect
+                    _state.update { before ->
+                        if (before.page !is McpPageMode.List || before.saving || before.busyIds.isNotEmpty()) before
+                        else before.copy(
+                            available = list?.available == true || canEnable,
+                            canEnable = canEnable,
+                            revision = list?.revision,
+                            servers = list?.servers.orEmpty(),
                             loading = false,
                             conflict = false,
                         )
@@ -478,17 +513,40 @@ internal class McpSettingsController(
                 }
             } catch (c: CancellationException) {
                 throw c
-            } catch (error: Throwable) {
+            } catch (_: Exception) {
                 if (cancelled || gen != generation) return@launch
-                _state.update {
-                    it.copy(loading = false, error = error.message?.takeIf { m -> m.isNotBlank() } ?: "")
-                }
+                _state.update { it.copy(loading = false, error = "", canEnable = false) }
             }
         }
     }
 
     fun startAdd() {
-        if (cancelled || !_state.value.capabilities.canSave) return
+        val state = _state.value
+        if (cancelled || !state.capabilities.canSave || !state.available || state.loading ||
+            state.page != McpPageMode.List || state.busyIds.isNotEmpty()) return
+        if (state.revision != null) {
+            openForm()
+            return
+        }
+        if (!state.canEnable) return
+        val gen = generation
+        _state.update { it.copy(loading = true, error = null) }
+        scope.launch {
+            try {
+                val list = gateway.enable()
+                if (cancelled || gen != generation) return@launch
+                check(list != null && list.available && list.revision != null)
+                _state.update { it.copy(loading = false, canEnable = false, revision = list.revision, servers = list.servers) }
+                openForm()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                if (!cancelled && gen == generation) _state.update { it.copy(loading = false, error = "") }
+            }
+        }
+    }
+
+    private fun openForm() {
         _state.update {
             it.copy(
                 page = McpPageMode.Edit(),
@@ -502,7 +560,9 @@ internal class McpSettingsController(
     }
 
     fun startEdit(server: CustomMcpServer) {
-        if (cancelled || !_state.value.capabilities.canSave) return
+        val state = _state.value
+        if (cancelled || !state.capabilities.canSave || state.page != McpPageMode.List || state.loading ||
+            state.revision == null || state.busyIds.isNotEmpty() || state.servers.none { it === server }) return
         val draft = server.editableDraft ?: return
         _state.update {
             it.copy(
@@ -517,7 +577,7 @@ internal class McpSettingsController(
     }
 
     fun updateDraft(transform: (McpServerDraft) -> McpServerDraft) {
-        if (cancelled) return
+        if (cancelled || _state.value.saving || _state.value.page !is McpPageMode.Edit) return
         _state.update {
             it.copy(
                 draft = transform(it.draft),
@@ -529,9 +589,11 @@ internal class McpSettingsController(
 
     fun navigateBack(): Boolean {
         if (_state.value.page is McpPageMode.Edit) {
+            if (_state.value.saving) return true
             _state.update {
-                it.copy(page = McpPageMode.List, problems = emptyList(), error = null)
+                it.copy(page = McpPageMode.List, draft = McpServerDraft(""), problems = emptyList(), error = null)
             }
+            load()
             return true
         }
         return false
@@ -549,135 +611,78 @@ internal class McpSettingsController(
         return problems.isEmpty()
     }
 
-    /** Saves validated draft using latest revision and refreshes the list afterwards. Never auto-retries. */
-    fun saveDraft() {
-        val current = _state.value
-        val edit = current.page as? McpPageMode.Edit ?: return
-        val revision = current.revision ?: return
-        if (cancelled || current.saving || !validateCurrent()) return
+    /** Freeze row identity across the fresh preflight and never replay a mutation after any outcome. */
+    private fun change(
+        server: CustomMcpServer?,
+        editing: Boolean = false,
+        write: suspend (String) -> Unit,
+        confirmed: (List<CustomMcpServer>) -> Boolean,
+    ) {
+        val state = _state.value
+        if (cancelled || state.loading || state.saving || state.busyIds.isNotEmpty() || state.revision == null ||
+            editing != (state.page is McpPageMode.Edit) ||
+            (server != null && state.servers.none { it === server })) return
         val gen = generation
-        _state.update { it.copy(saving = true, error = null, conflict = false) }
+        _state.update {
+            it.copy(saving = editing, busyIds = if (editing) emptySet() else setOf(checkNotNull(server).id),
+                error = null, savedNotice = false, conflict = false)
+        }
         scope.launch {
             try {
-                gateway.saveServer(current.draft, revision = revision, id = edit.editingId)
+                val list = gateway.listCustomServers()
                 if (cancelled || gen != generation) return@launch
-                val refreshed = gateway.listCustomServers()
+                check(list?.available == true && list.revision != null)
+                if (server != null && list.servers.singleOrNull { it.id == server.id } != server) {
+                    throw DshRemoteException("connectors/conflict", "Server changed")
+                }
+                if (editing && server == null && list.servers.any {
+                        normalizeMcpKey(it.name) == normalizeMcpKey(state.draft.name)
+                    }) throw DshRemoteException("connectors/conflict", "Name taken")
+                write(list.revision)
                 if (cancelled || gen != generation) return@launch
+                val result = gateway.listCustomServers()
+                if (cancelled || gen != generation) return@launch
+                check(result?.available == true && result.revision != null && confirmed(result.servers))
                 _state.update {
-                    it.copy(
-                        saving = false,
-                        page = McpPageMode.List,
-                        draft = McpServerDraft(name = ""),
-                        revision = refreshed?.revision ?: it.revision,
-                        servers = refreshed?.servers ?: it.servers,
-                        savedNotice = true,
-                    )
+                    it.copy(saving = false, busyIds = emptySet(), page = McpPageMode.List,
+                        draft = McpServerDraft(name = ""), revision = result.revision, servers = result.servers,
+                        savedNotice = editing, error = null)
                 }
             } catch (c: CancellationException) {
                 throw c
-            } catch (error: DshRemoteException) {
+            } catch (failure: Exception) {
                 if (cancelled || gen != generation) return@launch
-                val isConflict = error.code.contains("conflict", ignoreCase = true)
+                val conflict = failure is DshRemoteException && failure.code == "connectors/conflict"
                 _state.update {
-                    it.copy(
-                        saving = false,
-                        conflict = isConflict,
-                        error = if (isConflict) null else error.message.takeIf { m -> m.isNotBlank() },
-                    )
-                }
-            } catch (error: Throwable) {
-                if (cancelled || gen != generation) return@launch
-                _state.update {
-                    it.copy(saving = false, error = error.message?.takeIf { m -> m.isNotBlank() } ?: "")
+                    it.copy(saving = false, busyIds = emptySet(), conflict = conflict,
+                        error = if (conflict) null else "")
                 }
             }
         }
+    }
+
+    fun saveDraft() {
+        val state = _state.value
+        val edit = state.page as? McpPageMode.Edit ?: return
+        if (!state.capabilities.canSave || !validateCurrent()) return
+        val server = edit.editingId?.let { id -> state.servers.singleOrNull { it.id == id } ?: return }
+        change(server, editing = true, write = { revision ->
+            gateway.saveServer(state.draft, revision, edit.editingId)
+        }, confirmed = { rows ->
+            rows.any { it.name == state.draft.name.trim() && (server == null || it.id == server.id) }
+        })
     }
 
     fun toggleServer(server: CustomMcpServer, enabled: Boolean) {
-        val revision = _state.value.revision ?: return
-        if (cancelled || !_state.value.capabilities.canToggle || server.id in _state.value.busyIds) return
-        val gen = generation
-        _state.update { it.copy(busyIds = it.busyIds + server.id, error = null, conflict = false) }
-        scope.launch {
-            try {
-                gateway.setServerEnabled(server.id, enabled, revision)
-                if (cancelled || gen != generation) return@launch
-                val refreshed = gateway.listCustomServers()
-                if (cancelled || gen != generation) return@launch
-                _state.update {
-                    it.copy(
-                        busyIds = it.busyIds - server.id,
-                        revision = refreshed?.revision ?: it.revision,
-                        servers = refreshed?.servers ?: it.servers,
-                    )
-                }
-            } catch (c: CancellationException) {
-                throw c
-            } catch (error: DshRemoteException) {
-                if (cancelled || gen != generation) return@launch
-                val isConflict = error.code.contains("conflict", ignoreCase = true)
-                _state.update {
-                    it.copy(
-                        busyIds = it.busyIds - server.id,
-                        conflict = isConflict,
-                        error = if (isConflict) null else error.message.takeIf { m -> m.isNotBlank() },
-                    )
-                }
-            } catch (error: Throwable) {
-                if (cancelled || gen != generation) return@launch
-                _state.update {
-                    it.copy(
-                        busyIds = it.busyIds - server.id,
-                        error = error.message?.takeIf { m -> m.isNotBlank() } ?: "",
-                    )
-                }
-            }
-        }
+        if (!_state.value.capabilities.canToggle || enabled == server.enabled) return
+        change(server, write = { gateway.setServerEnabled(server.id, enabled, it) },
+            confirmed = { rows -> rows.singleOrNull { it.id == server.id }?.enabled == enabled })
     }
 
-    /** Removes a non-inherited server using the current revision. Inherited rows are rejected. */
     fun removeServer(server: CustomMcpServer) {
-        val revision = _state.value.revision ?: return
-        if (cancelled || server.inherited || !_state.value.capabilities.canRemove) return
-        if (server.id in _state.value.busyIds) return
-        val gen = generation
-        _state.update { it.copy(busyIds = it.busyIds + server.id, error = null, conflict = false) }
-        scope.launch {
-            try {
-                gateway.removeServer(server.id, revision)
-                if (cancelled || gen != generation) return@launch
-                val refreshed = gateway.listCustomServers()
-                if (cancelled || gen != generation) return@launch
-                _state.update {
-                    it.copy(
-                        busyIds = it.busyIds - server.id,
-                        revision = refreshed?.revision ?: it.revision,
-                        servers = refreshed?.servers ?: it.servers,
-                    )
-                }
-            } catch (c: CancellationException) {
-                throw c
-            } catch (error: DshRemoteException) {
-                if (cancelled || gen != generation) return@launch
-                val isConflict = error.code.contains("conflict", ignoreCase = true)
-                _state.update {
-                    it.copy(
-                        busyIds = it.busyIds - server.id,
-                        conflict = isConflict,
-                        error = if (isConflict) null else error.message.takeIf { m -> m.isNotBlank() },
-                    )
-                }
-            } catch (error: Throwable) {
-                if (cancelled || gen != generation) return@launch
-                _state.update {
-                    it.copy(
-                        busyIds = it.busyIds - server.id,
-                        error = error.message?.takeIf { m -> m.isNotBlank() } ?: "",
-                    )
-                }
-            }
-        }
+        if (server.inherited || !_state.value.capabilities.canRemove) return
+        change(server, write = { gateway.removeServer(server.id, it) },
+            confirmed = { rows -> rows.none { it.id == server.id } })
     }
 
     fun dismissBanner() {
