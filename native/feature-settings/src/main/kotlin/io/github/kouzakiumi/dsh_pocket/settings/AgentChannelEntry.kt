@@ -43,28 +43,45 @@ internal sealed interface AgentChannels {
     data class Ready(val data: ChannelDirectory) : AgentChannels
 }
 
+internal suspend fun readAgentChannels(channel: AgentChannel): AgentChannels = try {
+    AgentChannels.Ready(ModelRoutes(channel).load())
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (failure: DshRemoteException) {
+    if (failure.code in setOf("agent-backends/unknown-op", "agent-backends/unsupported"))
+        AgentChannels.Unsupported else AgentChannels.Failed
+} catch (_: Exception) {
+    AgentChannels.Failed
+}
+
 /** Re-read when navigating back from edits. A transport failure does not mean the host lacks channels. */
 @Composable
-internal fun rememberAgentChannels(channel: AgentChannel, detection: Int): AgentChannels {
+private fun rememberAgentChannels(channel: AgentChannel, detection: Int): AgentChannels {
     val owner = LocalLifecycleOwner.current
     var value by remember(channel, detection) { mutableStateOf<AgentChannels>(AgentChannels.Loading) }
     LaunchedEffect(channel, detection, owner) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            val result = try {
-                AgentChannels.Ready(ModelRoutes(channel).load())
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: DshRemoteException) {
-                if (failure.code in setOf("agent-backends/unknown-op", "agent-backends/unsupported"))
-                    AgentChannels.Unsupported else AgentChannels.Failed
-            } catch (_: Exception) {
-                AgentChannels.Failed
-            }
+            value = AgentChannels.Loading
+            val result = readAgentChannels(channel)
             ensureActive()
             value = result
         }
     }
     return value
+}
+
+/** The login and backend screens use the host's targets. Only an absent target offers legacy keys. */
+@Composable
+fun rememberAgentChannelLabel(channel: AgentChannel, backend: String, s: L10n, detection: Int = 0): String? {
+    if (backend in setOf("dsh", "acp:dsh", "acp:gemini")) return null
+    return when (val snapshot = rememberAgentChannels(channel, detection)) {
+        AgentChannels.Loading -> s.modelChannelsSubtitle
+        AgentChannels.Failed -> s.modelChannelsLoadFailed
+        AgentChannels.Unsupported -> null
+        is AgentChannels.Ready -> if (backend in snapshot.data.targets) {
+            snapshot.data.agentRouteLabel(backend, s) ?: s.modelChannelsLoadFailed
+        } else null
+    }
 }
 
 internal fun ChannelDirectory.agentRouteLabel(backend: String, s: L10n): String? {

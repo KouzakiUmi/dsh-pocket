@@ -189,6 +189,7 @@ fun AgentRoute(
     hive: (@Composable (String?) -> Unit)? = null,
     hiveEntry: (@Composable () -> Unit)? = null,
     channelEntry: (@Composable (AgentChannel, () -> Unit) -> Unit)? = null,
+    channelLabel: (@Composable (AgentChannel, String) -> String?)? = null,
     onProviders: (() -> Unit)? = null,
 ) {
     val model: AgentRouteModel = viewModel { AgentRouteModel(initialSessionKey) }
@@ -199,6 +200,7 @@ fun AgentRoute(
         val state by controller.state.collectAsStateWithLifecycle()
         val hidden by rememberUpdatedState(disabled)
         val active by rememberUpdatedState(current)
+        val providers by rememberUpdatedState(onProviders)
         // Only a handoff to this exact live member can start a local projection.
         // Never follow a subsequently opened backend from the same list page.
         val created by rememberUpdatedState(onLocalCreated)
@@ -289,7 +291,7 @@ fun AgentRoute(
                 }
             }
         } else if (login != null) key(login.id) {
-            AgentSignInPage(carrier, login, strings, local,
+            AgentSignInPage(carrier, login, strings, local, channelLabel = channelLabel,
                 current = { model.signIn == login.id && current() && login.id !in hidden },
                 onTerminal = onLoginTerminal, onChannels = if (onBackendChannels == null) onChannels else ({
                     if (model.signIn == login.id && current() && login.id !in hidden) onBackendChannels(login.id)
@@ -300,19 +302,20 @@ fun AgentRoute(
                     }
                 })
         } else {
-            fun listCurrent() = active() && !custom && model.signIn == null && rosterChannel != null &&
-                model.channel(controller) === rosterChannel && controller.state.value.let {
-                    it.chat == null && it.history == null
-                }
+            fun rosterCurrent() = active() && !custom && model.signIn == null && rosterChannel != null &&
+                model.channel(controller) === rosterChannel
+            fun listCurrent() = rosterCurrent() && controller.state.value.let { it.chat == null && it.history == null }
             AgentScreen(state.copy(backends = visible), strings, controller.actions(images, { it !in hidden }, current, onBack)
                 .copy(onLeaveChat = if (overHive) onBack else controller::leaveChat, hive = hive, hiveEntry = hiveEntry,
                     palette = palette, checklist = checklist, channelPicker = channelPicker, busySteer = busySteer,
-                    onCustom = { if (listCurrent()) custom = true },
+                    // Custom agent management also opens from the active chat's inventory.
+                    onCustom = { if (rosterCurrent()) custom = true },
                     onChannels = if (onChannels == null) null else ({ if (listCurrent()) onChannels() }),
-                    channelEntry = if (channelEntry == null || rosterChannel == null) null else ({ open ->
-                        key(state.detection) { channelEntry(rosterChannel, open) }
-                    }),
-                    onProviders = if (onProviders == null) null else ({ if (listCurrent()) onProviders() }),
+                    channelEntry = if (channelEntry == null || rosterChannel == null ||
+                        (state.detection == 0 && !state.listFailed)) null else ({ open ->
+                            key(state.detection) { channelEntry(rosterChannel, open) }
+                        }),
+                    onProviders = if (onProviders == null) null else ({ if (listCurrent()) providers?.invoke() }),
                     onBackendSettings = if (onBackendSettings == null) null else ({ backend ->
                         val latest = controller.state.value
                         if (current() && !latest.loading && !latest.listFailed && backend.id !in hidden &&

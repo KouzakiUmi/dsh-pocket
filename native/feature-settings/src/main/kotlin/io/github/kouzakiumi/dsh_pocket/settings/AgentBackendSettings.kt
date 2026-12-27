@@ -33,8 +33,6 @@ internal fun manualAgentInstall(id: String): String? = when (id) {
     else -> null
 }
 
-private enum class AuthPage { Login, Keys }
-
 @Composable
 internal fun AgentBackendSettings(
     controller: AgentSettingsController,
@@ -73,28 +71,30 @@ internal fun AgentBackendSettings(
     val disabled = state.disabled?.contains(id) == true
     val idle = !state.refreshing && state.loadError == null && state.maintenance == null &&
         state.saving == null && state.toggling == null
-    var auth by remember(controller, id, state.detection) { mutableStateOf<AuthPage?>(null) }
     val active by rememberUpdatedState(current)
     fun owns() = active() && controller.state.value.let {
         it.owns(backend, state.detection) && it.detail == id && it.maintenance == null &&
             it.saving == null && it.toggling == null && it.disabled == state.disabled
     }
-    val page = auth
+    val page = state.authentication
     if (page != null && authentication != null && verified) {
-        authentication(AgentAuthentication(controller.channel, backend, page == AuthPage.Keys,
-            current = { auth == page && owns() },
-            back = { if (auth == page && active()) { auth = null; refresh() } }))
+        authentication(AgentAuthentication(controller.channel, backend, page == AgentAuthPage.Keys,
+            current = { controller.state.value.authentication == page && owns() },
+            back = { if (controller.state.value.authentication == page && active()) {
+                controller.authentication(null)
+                refresh()
+            } }))
         return
     }
-    val channels = if (verified && onChannels != null) {
-        rememberAgentChannels(controller.channel, state.detection)
-    } else AgentChannels.Unsupported
+    val channelLabel = if (verified && onChannels != null) {
+        rememberAgentChannelLabel(controller.channel, id, s, state.detection)
+    } else null
     var remove by remember(controller, id, state.detection) { mutableStateOf(false) }
     var manual by remember(controller, id, state.detection) { mutableStateOf(false) }
     val command = manualAgentInstall(id)
     fun maintain(action: AgentMaintenance, confirmed: Boolean = false) {
-        if (owns() && auth == null) controller.maintain(backend, state.detection, action, confirmed) {
-            active() && auth == null
+        if (owns() && controller.state.value.authentication == null) controller.maintain(backend, state.detection, action, confirmed) {
+            active() && controller.state.value.authentication == null
         }
     }
     if (remove && idle && backend.canUninstall) {
@@ -140,7 +140,7 @@ internal fun AgentBackendSettings(
                     enabled = idle && !disabled && (!backend.signInMissing || authentication != null),
                     onClick = {
                         if (owns() && !disabled) {
-                            if (backend.signInMissing) auth = AuthPage.Login else onUse(id)
+                            if (backend.signInMissing) controller.authentication(AgentAuthPage.Login) else onUse(id)
                         }
                     })
             }
@@ -182,20 +182,19 @@ internal fun AgentBackendSettings(
                 }
             }
         }
-        if (verified && authentication != null) item { DshSettingsSection(title = s.agentSettingsSignInGroup) {
-            DshSettingsRow(s.agentSettingsSignIn, Modifier.testTag("agent-settings-sign-in"),
+        if (verified && (authentication != null || channelLabel != null)) item { DshSettingsSection(title = s.agentSettingsSignInGroup) {
+            if (authentication != null) DshSettingsRow(s.agentSettingsSignIn, Modifier.testTag("agent-settings-sign-in"),
                 subtitle = agentSignIn(s, backend) ?: s.agentSignInUnknown,
-                enabled = idle, onClick = { if (owns()) auth = AuthPage.Login })
-            val directory = (channels as? AgentChannels.Ready)?.data
-            if (onChannels != null && (directory?.targets?.containsKey(id) == true || channels == AgentChannels.Failed)) {
-                DshSettingsDivider()
+                enabled = idle, onClick = { if (owns()) controller.authentication(AgentAuthPage.Login) })
+            if (onChannels != null && channelLabel != null) {
+                if (authentication != null) DshSettingsDivider()
                 DshSettingsRow(s.agentSettingsChannels, Modifier.testTag("agent-settings-channels"),
-                    subtitle = directory?.agentRouteLabel(id, s) ?: s.modelChannelsLoadFailed,
-                    enabled = idle, onClick = { if (owns()) onChannels(id) })
-            } else if (channels != AgentChannels.Loading && id in updateableAgents) {
+                    subtitle = channelLabel,
+                    enabled = idle, onClick = { if (owns() && controller.state.value.authentication == null) onChannels(id) })
+            } else if (authentication != null && id in updateableAgents) {
                 DshSettingsDivider()
                 DshSettingsRow(if (id == "acp:pi") s.agentProvidersCustom else s.agentSettingsApi,
-                    Modifier.testTag("agent-settings-keys"), enabled = idle, onClick = { if (owns()) auth = AuthPage.Keys })
+                    Modifier.testTag("agent-settings-keys"), enabled = idle, onClick = { if (owns()) controller.authentication(AgentAuthPage.Keys) })
             }
         } }
         if (verified && id == "codex") state.limits?.codexExtendedContext?.let { extended ->

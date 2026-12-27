@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -161,6 +162,8 @@ internal class AgentSettingsModel : ViewModel() {
         binding = null
     }
 
+    fun owns(controller: AgentSettingsController) = binding?.controller === controller
+
     override fun onCleared() = release()
 }
 
@@ -191,11 +194,12 @@ fun AgentSettings(
     val model: AgentSettingsModel = viewModel { AgentSettingsModel() }
     val lang = if (strings.locale.tag.startsWith("zh")) "zh" else "en"
     val controller = model.bind(carrier, lang, availability)
-    val state by controller.state.collectAsState()
+    val state by key(controller) { controller.state.collectAsState() }
     val active by rememberUpdatedState(current)
+    val providers by rememberUpdatedState(onProviders)
     LaunchedEffect(controller) {
         if (controller.state.value.phase == AgentSettingsPhase.Loading) controller.select(initialBackend)
-        controller.load()
+        if (controller.state.value.authentication == null) controller.load()
     }
     LaunchedEffect(controller, state.detection) {
         val latest = controller.state.value
@@ -217,7 +221,7 @@ fun AgentSettings(
     }
     if (state.detail != null) {
         AgentBackendSettings(controller, state, strings,
-            current = { active() && !custom && controller.state.value.detail == state.detail },
+            current = { active() && model.owns(controller) && !custom && controller.state.value.detail == state.detail },
             authentication = authentication, onChannels = onChannels, onUse = onUse,
             onCustom = if (customPage == null) null else ({ custom = true }),
             back = { if (active() && !custom) {
@@ -225,7 +229,7 @@ fun AgentSettings(
             } })
         return
     }
-    fun listCurrent() = active() && !custom && controller.state.value.detail == null &&
+    fun listCurrent() = active() && model.owns(controller) && !custom && controller.state.value.detail == null &&
         controller.state.value.phase == AgentSettingsPhase.Ready
     AgentSettingsScreen(
         state,
@@ -236,7 +240,7 @@ fun AgentSettings(
             channels = if (onAllChannels == null) null else ({
                 AgentChannelEntry(controller.channel, strings, { if (listCurrent()) onAllChannels() }, state.detection)
             }),
-            onProviders = if (onProviders == null) null else ({ if (listCurrent()) onProviders() }),
+            onProviders = if (onProviders == null) null else ({ if (listCurrent()) providers?.invoke() }),
             onReload = { controller.load(refresh = false) },
             onRefresh = { controller.load(refresh = true) },
             onEnabled = controller::setEnabled,
