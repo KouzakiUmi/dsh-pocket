@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.SecretStore
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -14,6 +15,29 @@ class PullRequestTest {
     private val sha = "12".repeat(20)
     private val repo = checkNotNull(PullRepo.fromPath("octo/app"))
     private val git = WorkspaceGit("feat/x", repo, listOf(repo), sha, null)
+
+    @Test fun hidesEmptyBranchesAndKeepsOnlyTransientFailuresOnTheSameBranch() {
+        val strings = L10n.forTag("zh")
+        val status = PullStatus(repo, 3, "title", "https://github.com/octo/app/pull/3", PullState.Open, "feat/x", "main",
+            checks = listOf(PullCheck("build", PullOutcome.Passed, null), PullCheck("lint", PullOutcome.Skipped, null)),
+            review = PullReview.Approved, merge = PullMerge.Conflicts)
+        val lookup = PullLookup(git, status)
+        assertNull(PullLookup(git).value(strings, true))
+        assertEquals("#3 · CI 1/1 · 有冲突", lookup.value(strings, true))
+        assertEquals("#3", lookup.copy(pull = status.copy(state = PullState.Merged)).value(strings, true))
+        val stale = lookup.failed(git.copy(sha = null), PullError(), null)
+        assertSame(status, stale.pull)
+        assertNull(lookup.failed(git.copy(branch = "other"), PullError(), null).pull)
+        assertNull(lookup.failed(git, PullError(PullFailure.Unauthorized), null).pull)
+        val missing = lookup.failed(git, PullError(PullFailure.NotFound), null)
+        assertNull(missing.pull)
+        assertEquals(strings.pullRequestSignInValue, missing.value(strings, false))
+        assertEquals(strings.pullRequestNoAccessValue, missing.value(strings, true))
+        assertEquals(60_000L, lookup.interval(true, 10, null, 5000))
+        assertEquals(300_000L, lookup.interval(false, 10, null, 5000))
+        assertEquals(300_000L, lookup.copy(pull = status.copy(state = PullState.Closed)).interval(true, 10, null, 5000))
+        assertEquals(600_000L, lookup.interval(true, 9, 600_000, 5000))
+    }
 
     private fun reply(code: Int = 200, text: String? = null, vararg headers: Pair<String, String>) =
         PullReply(code, Headers.Builder().apply { for ((k, v) in headers) add(k, v) }.build(),
