@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.nativemedia
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
@@ -13,8 +14,10 @@ import io.github.kouzakiumi.dsh_pocket.settings.PluginMediaHost
 import java.io.File
 
 /** NativeMediaPlugin's on-device policy, with one identity-bound handle replacing the Flutter channels. */
-class PocketPluginMedia : PluginMediaHost {
+class PocketPluginMedia(context: Context? = null) : PluginMediaHost {
+    override val microphone = context?.packageManager?.hasSystemFeature(PackageManager.FEATURE_MICROPHONE) == true
     private var active: Device? = null
+    @Volatile
     override var available = true
         private set
 
@@ -89,7 +92,7 @@ class PocketPluginMedia : PluginMediaHost {
         }
 
         override fun startVoice(): String? {
-            if (!onScreen() || activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
+            if (!microphone || !onScreen() || activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) !=
                 PackageManager.PERMISSION_GRANTED) return "permission"
             if (capture?.active == true) return null
             if (!MicArbiter.acquire(mic)) return "busy"

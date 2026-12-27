@@ -22,6 +22,7 @@ internal data class ConversationPanelEntry(
     val features: Boolean,
     val sheet: Boolean = false,
     val live: Boolean = false,
+    val micro: String? = null,
 ) {
     val key = "native|$pkg|$id"
 
@@ -46,6 +47,8 @@ internal data class ConversationPlugins(
     val pluginPanels: List<ConversationPanelEntry> = emptyList(),
     val webSlots: JsonObject? = null,
     val filePlugins: Set<String> = emptySet(),
+    val media: Map<String, PluginCapabilities> = emptyMap(),
+    val revision: Long = pluginSurfaceRevision.longValue,
 ) {
     val web get() = sources.isNotEmpty() || pages.isNotEmpty()
     val choices get() = panels.size + if (web) 1 else 0
@@ -56,7 +59,8 @@ internal data class ConversationPlugins(
         val tabs = panels.any { it.sessionTab } || pages.any { it.slot == TAB }
         val detail = if (tabs) panels.filter { it.sessionTab }
             else panels.filter { it.features }.map { it.copy(sessionScoped = false) }
-        return ConversationPlugins(detail, pages = pages.filter { !tabs || !it.global }, filePlugins = filePlugins)
+        return ConversationPlugins(detail, pages = pages.filter { !tabs || !it.global }, filePlugins = filePlugins,
+            media = media, revision = revision)
     }
 }
 
@@ -78,7 +82,8 @@ internal fun panelQuery(locale: String, session: String? = null, version: String
     // Without "plugin" the bridge moves settings-only panels to session.tab for legacy clients.
     put("surfaces", "panels,plugin")
     put("components", pluginComponents)
-    if (PluginWebHost.views?.pluginFileBudget != null) put("features", "files")
+    val features = pluginFeatures()
+    if (features.isNotEmpty()) put("features", features.sorted().joinToString(","))
     if (session != null) {
         require(session.isNotBlank() && session.none(Char::isISOControl))
         put("sessionId", session)
@@ -101,12 +106,15 @@ internal fun conversationPluginsFrom(
     native: JsonObject?,
     locale: String,
     supportsFiles: Boolean = PluginWebHost.views?.pluginFileBudget != null,
+    mediaFeatures: Set<String> = pluginFeatures() - "files",
 ): ConversationPlugins {
     val enabled = bundles.filter { it.canOpenInPane() }.associateBy { it.name }
     val panels = linkedMapOf<String, ConversationPanelEntry>()
     val pluginPanels = linkedMapOf<String, ConversationPanelEntry>()
     val actions = mutableListOf<PluginActionSpec>()
     val files = mutableSetOf<String>()
+    val media = mutableMapOf<String, PluginCapabilities>()
+    val available = if (supportsFiles) mediaFeatures + "files" else mediaFeatures - "files"
     if (native != null) {
         check(native["v"].presetNumber() == 1L && native["plugins"] is JsonArray)
         for (plugin in native.rows("plugins").distinctBy { it.field("pkg") }) {
@@ -114,12 +122,13 @@ internal fun conversationPluginsFrom(
             val bundle = enabled[pkg] ?: continue
             if ((plugin.field("state") ?: "ok") != "ok" || plugin["native"].presetFlag() == false) continue
             val source = (plugin.field("title") ?: bundle.title(locale)).caption(24)
-            val canPick = supportsFiles && JsonPrimitive("files") in (plugin["capabilities"] as? JsonArray).orEmpty()
-            if (!plugin.supportsPluginRequirements(canPick)) continue
-            if (canPick) files.add(pkg)
-            actions.addAll(pluginActions(pkg, source, plugin, canPick))
+            val caps = plugin.pluginCapabilities(source, available)
+            if (!plugin.supportsPluginRequirements(caps.features)) continue
+            if ("files" in caps.features) files.add(pkg)
+            if (caps.features.any { it != "files" }) media[pkg] = caps
+            actions.addAll(pluginActions(pkg, source, plugin, caps.features))
             for (panel in plugin.nested("contributes").rows("panels").filter {
-                it["ready"].presetFlag() != false && it.supportsPluginRequirements(canPick)
+                it["ready"].presetFlag() != false && it.supportsPluginRequirements(caps.features)
             }.take(4)) {
                 val id = panel.field("id")?.takeIf { panelId.matches(it) } ?: continue
                 val placements = when (val raw = panel["placement"]) {
@@ -131,14 +140,14 @@ internal fun conversationPluginsFrom(
                 if (!scoped && "features" !in placements && "plugin" !in placements) continue
                 val entry = ConversationPanelEntry(pkg, id, (panel.field("title") ?: id).caption(16), source, scoped,
                     "session.tab" in placements, "features" in placements, panel.field("presentation") == "sheet",
-                    panel.flag("live"))
+                    panel.flag("live"), panel.field("micro")?.takeIf { it in caps.channels })
                 if (scoped || entry.features) panels.putIfAbsent(entry.key, entry)
                 if ("plugin" in placements) pluginPanels.putIfAbsent(entry.key, entry.copy(sessionScoped = false))
             }
         }
     }
     val declared = ConversationPlugins(panels.values.toList(), actions = actions,
-        pluginPanels = pluginPanels.values.toList(), filePlugins = files)
+        pluginPanels = pluginPanels.values.toList(), filePlugins = files, media = media)
     if (inventory == null || inventory.nested("occupancy").flag("stale") ||
         inventory.field("currentRev")?.let { it != inventory.field("bootRev") } == true
     ) return declared

@@ -132,7 +132,8 @@ internal class PluginRuntime(
                 val picks = result["effects"].pluginEffects().mapNotNull { it.pluginPick() }.distinctBy { it.request }
                 val job = currentCoroutineContext().job
                 fun owner() = job.isActive && connected() && current() && catalog != null &&
-                    panes.value === catalog && call.pkg in catalog.filePlugins &&
+                    panes.value === catalog && catalog.revision == pluginSurfaceRevision.longValue &&
+                    call.pkg in catalog.filePlugins &&
                     (panel == null || (catalog.panels + catalog.pluginPanels).any { it.key == panel.key })
                 for ((index, pick) in picks.withIndex()) {
                     val answer = files.run(pick, ::owner, {

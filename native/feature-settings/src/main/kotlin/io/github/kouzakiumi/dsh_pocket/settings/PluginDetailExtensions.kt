@@ -86,7 +86,7 @@ internal fun PluginDetailExtensions(
         var failed by remember { mutableStateOf(false) }
         var catalog by remember { mutableStateOf<ConversationPlugins?>(null) }
         var hidden by remember { mutableStateOf<String?>(null) }
-        LaunchedEffect(retry) {
+        LaunchedEffect(retry, pluginSurfaceRevision.longValue) {
             failed = false
             try {
                 host.verify()

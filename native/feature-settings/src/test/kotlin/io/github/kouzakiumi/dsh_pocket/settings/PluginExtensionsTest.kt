@@ -8,6 +8,39 @@ import org.junit.Test
 class PluginExtensionsTest {
     private fun json(raw: String) = Json.parseToJsonElement(raw).jsonObject
 
+    @Test fun clipCaptionAndSpeechNeedBothADeclaredResourceAndNegotiatedFeature() {
+        val guest = PluginBundle("tools", enabled = true, installed = true)
+        val native = json("""{"v":1,"plugins":[{"pkg":"tools","capabilities":["audio","micro","overlay","voice"],
+            "contributes":{"media":[{"id":"clip"},{"id":"other"},{"id":"excess"}],
+            "micro":[{"id":"line"}],"overlays":[{"id":"caption","channel":"line"}],
+            "panels":[{"id":"shown","micro":"line"},{"id":"unknown","micro":"undeclared"}],
+            "composer.actions":[{"id":"read","label":"Play","requires":["audio"]},
+            {"id":"listen","label":"Listen","requires":["voice"]}]}}]}""")
+        val features = setOf("audio", "micro", "overlay")
+        val catalog = conversationPluginsFrom(listOf(guest), null, native, "en", false, features)
+        val caps = catalog.media.getValue("tools")
+        assertEquals(caps, catalog.detail().media["tools"])
+        assertEquals("read", catalog.actions.single().id)
+        assertEquals(listOf("line", null), catalog.panels.map { it.micro })
+        assertEquals("line", caps.overlays.getValue("caption").channel)
+        val raw = """{"type":"audio","op":"play","lease":"lease1","instance":"i","src":"media:clip","key":"v1"}"""
+        val clip = checkNotNull(json(raw).pluginMediaEffect())
+        assertTrue(caps.permits(clip, features))
+        assertFalse(caps.permits(clip, features - "audio"))
+        assertFalse(caps.permits(clip.copy(resource = "excess"), features))
+        assertNull(json(raw.replace("media:clip", "file:///clip")).pluginMediaEffect())
+        assertNull(json(raw.replace("v1", "../path")).pluginMediaEffect())
+        assertNull(json(raw.replace("play", "pause")).pluginMediaEffect())
+        assertNull(json(raw.replace("lease1", "")).pluginMediaEffect())
+        assertNull(json(raw).asPluginEffect(gesture = true, static = true))
+        assertNull(json(raw).fileCallbackEffect())
+        assertNull(pluginCapabilityEvent(features, "lease", 1, "voice.speechStart", null))
+        assertNull(pluginCapabilityEvent(features, "lease", 1, "audio.data", "data"))
+        val event = checkNotNull(pluginCapabilityEvent(features, "lease", 1, "audio.ended", "x".repeat(200)))
+        assertEquals("cap.event", event.field("t"))
+        assertEquals(120, event.field("reason")?.length)
+    }
+
     @Test fun fileRequirementsNeedThePlatformAndTheSameEnabledPackageDeclaration() {
         val bundles = listOf(PluginBundle("tools", enabled = true, installed = true))
         val raw = """{"v":1,"plugins":[{"pkg":"tools","capabilities":["files"],"contributes":{

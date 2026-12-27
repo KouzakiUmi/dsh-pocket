@@ -6,6 +6,7 @@ import java.io.File
 /** The application owns a single player, listening indicator and floating caption. Main thread only. */
 interface PluginMediaHost {
     val available: Boolean
+    val microphone: Boolean
     fun activate(
         activity: Activity, owner: String, pluginTitle: String, topDp: Float,
         event: (kind: String, reason: String?, localStopped: Boolean) -> Unit,
