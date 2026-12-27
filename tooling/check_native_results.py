@@ -29,7 +29,7 @@ SUITES = {
         "feature-computer": ("GatewayFixtureTest", "ComputerStoreTest", "ComputerConnectionTest", "ComputerAgentCarrierTest"),
         "feature-phone": ("PhoneStatusTest", "PhoneSkillModelsTest", "PhoneOperatorModelsTest"),
         "feature-relay": ("RelayAccountTest", "RelayProtocolTest", "RelayTransportTest", "RelayCarrierTest"),
-        "feature-chat": ("ChatMarkdownParserTest", "VisualReplyTest", "ChatComposerModelTest", "ChatRequestStateTest", "SessionDetailTest", "ChatTimelineModelTest", "ChatScreenStateTest", "ChatHomeShellModelTest", "ChatModelSheetLogicTest", "ChatImageRulesTest"),
+        "feature-chat": ("ChatMarkdownParserTest", "VisualReplyTest", "ChatComposerModelTest", "ChatRequestStateTest", "SessionDetailTest", "SessionOutputTextTest", "ChatTimelineModelTest", "ChatScreenStateTest", "ChatHomeShellModelTest", "ChatModelSheetLogicTest", "ChatImageRulesTest"),
         "feature-hive": ("HiveCanvasLayoutTest", "HiveRoomModelTest", "HiveWatchClientTest", "HiveSeatControlsTest", "HiveSeatClientTest"),
         "feature-shell": (
             "BotInteractionsTest", "BotFeedTest", "BotDetailsTest", "BotAlertsTest", "BotFilesTest", "ChatHostModelTest", "ChatViewStateTest", "WorkspaceActionsTest", "EngineReportTest", "NativeOnboardingTest", "NativeShellBackgroundTest",
@@ -49,14 +49,14 @@ SUITES = {
         "feature-phone": ("PhoneSettingsTest",),
         "feature-chat": (
             "ChatMarkdownTest", "ChatComposerTest", "ChatRequestCardTest", "SessionDetailScreenTest", "ChatTimelineTest", "ChatScreenTest",
-            "ChatHomeShellTest", "ChatModelSheetTest", "ChatImageInputTest", "WorkspaceManagerTest", "WorkspaceFolderPickerTest",
+            "NativeComposerPaletteTest", "ChatHomeShellTest", "ChatModelSheetTest", "ChatImageInputTest", "WorkspaceManagerTest", "WorkspaceFolderPickerTest",
         ),
         "core-platform": (
             "FlutterSharedPrefsStoreInstrumentedTest", "FlutterSecureSecretStoreInstrumentedTest",
             "SecretStoreRecoveryTest", "ChatViewPrefsInstrumentedTest", "NativeShareIntakeInstrumentedTest",
         ),
         "feature-hive": ("HiveCanvasTest", "HiveRoomScreenTest", "HiveRouteTest", "HiveSeatScreenTest"),
-        "feature-settings": ("SessionTimelineTest", "PluginControlsComposeTest", "VoiceCallPageTest", "ConversationPluginsTest", "SessionProgressDockTest", "SessionArtifactsTest", "CordisScreenTest", "SessionProgressPageTest", "JobsPageTest", "SessionLibraryTest", "PluginSettingsTest", "McpSettingsTest", "ScheduleSettingsTest", "SkillSettingsTest", "AgentSettingsTest", "ChannelSettingsTest", "WorkspaceBrowserTest", "ProviderSettingsTest", "EngineSettingsTest", "ForumSettingsTest", "AccountSettingsTest", "PermissionSettingsTest", "PresetSettingsTest"),
+        "feature-settings": ("SessionTimelineTest", "PluginControlsComposeTest", "MarketEngagementComposeTest", "VoiceCallPageTest", "ConversationPluginsTest", "SessionProgressDockTest", "SessionArtifactsTest", "CordisScreenTest", "SessionProgressPageTest", "JobsPageTest", "SessionLibraryTest", "PluginSettingsTest", "McpSettingsTest", "ScheduleSettingsTest", "SkillSettingsTest", "AgentSettingsTest", "ChannelSettingsTest", "WorkspaceBrowserTest", "ProviderSettingsTest", "EngineSettingsTest", "ForumSettingsTest", "AccountSettingsTest", "PermissionSettingsTest", "PresetSettingsTest"),
         "feature-shell": ("BotCardsTest", "BotDetailsPageTest", "SetupPagesTest",),
         "feature-agent": ("ChildPromptScreenTest", "AgentScreenTest", "AgentActivityScreenTest"),
         "feature-terminal": ("TerminalScreenTest", "TerminalInteractionTest"),

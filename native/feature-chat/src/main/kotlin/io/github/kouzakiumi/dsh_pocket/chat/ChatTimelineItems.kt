@@ -538,6 +538,8 @@ private fun NoticeMessage(
     }
 }
 
+internal val LocalDiffSelection = androidx.compose.runtime.compositionLocalOf<((ChatDiffSelection) -> Unit)?> { null }
+
 @Composable
 private fun FileChangeCard(
     itemKey: String,
@@ -554,11 +556,14 @@ private fun FileChangeCard(
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(text = labels.changedFiles, style = MaterialTheme.typography.labelLarge)
+            val select = LocalDiffSelection.current
             changes.forEachIndexed { index, change ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(enabled = onFileChange != null) { onFileChange?.invoke(change) }
+                        .clickable(enabled = onFileChange != null || select != null) {
+                            if (select != null) select(ChatDiffSelection(changes, index)) else onFileChange?.invoke(change)
+                        }
                         .testTag("$TIMELINE_ITEM_TAG-$itemKey-file-$index-${change.path.hashCode()}"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),

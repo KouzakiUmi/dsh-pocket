@@ -212,7 +212,7 @@ fun ChatScreen(
             }
         }
         val signedOut = state.connection == ChatConnectionState.SignInRequired
-        var selectedChange by remember(signedOut) { mutableStateOf<ChatFileChange?>(null) }
+        var selectedChange by remember(signedOut) { mutableStateOf<ChatDiffSelection?>(null) }
         // The conversation owns rotation recovery. Keep large drafts and shared content out of Bundles.
         val draftState = remember { TextFieldState(initialText = state.initialDraft) }
         androidx.compose.runtime.DisposableEffect(draftState) {
@@ -309,6 +309,13 @@ fun ChatScreen(
                 .background(if (LocalChatPreferences.current.wallpaper) Color.Transparent else colors.background)
                 .testTag(ChatScreenTags.Root),
             change = selectedChange,
+            openChange = if (signedOut || callbacks.onFileChange != null) null else { change ->
+                if (state.sessionKey == currentState.sessionKey && currentState.connection != ChatConnectionState.SignInRequired) {
+                    focus.clearFocus(force = true)
+                    keyboard?.hide()
+                    selectedChange = change
+                }
+            },
             strings = strings,
             onClose = { selectedChange = null },
         ) {
@@ -378,15 +385,7 @@ fun ChatScreen(
                         workspaceCwd = callbacks.workspaceCwd,
                         onWorkspaceFile = if (signedOut) null else callbacks.onWorkspaceFile,
                         onNotice = callbacks.onNotice,
-                        onFileChange = callbacks.onFileChange ?: if (signedOut) null else { change: ChatFileChange ->
-                            if (state.sessionKey == currentState.sessionKey &&
-                                currentState.connection != ChatConnectionState.SignInRequired
-                            ) {
-                                focus.clearFocus(force = true)
-                                keyboard?.hide()
-                                selectedChange = change
-                            }
-                        },
+                        onFileChange = callbacks.onFileChange,
                         onImageAttachment = callbacks.onImageAttachment,
                         onFileAttachment = callbacks.onFileAttachment,
                         loadImage = callbacks.loadImage,
@@ -511,7 +510,8 @@ fun ChatScreen(
 @Composable
 private fun ChatScreenContent(
     modifier: Modifier,
-    change: ChatFileChange?,
+    change: ChatDiffSelection?,
+    openChange: ((ChatDiffSelection) -> Unit)?,
     strings: L10n,
     onClose: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
@@ -520,8 +520,10 @@ private fun ChatScreenContent(
         val covered = if (change == null) Modifier else {
             Modifier.clearAndSetSemantics { }.focusProperties { canFocus = false }
         }
-        Column(Modifier.fillMaxSize().then(covered), content = content)
-        if (change != null) ChatFileDiff(change, strings, onClose)
+        androidx.compose.runtime.CompositionLocalProvider(LocalDiffSelection provides openChange) {
+            Column(Modifier.fillMaxSize().then(covered), content = content)
+        }
+        if (change != null) ChatFileDiff(change.files, change.index, strings, onClose = onClose)
     }
 }
 
