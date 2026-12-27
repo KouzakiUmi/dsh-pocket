@@ -60,6 +60,7 @@ class ChatReplyMenu(
     val onRead: (AssistantChatItem, String) -> Unit,
     val reading: String? = null,
     val onReadSelection: ((String) -> Unit)? = null,
+    val hostCard: (@Composable (AssistantChatItem) -> Unit)? = null,
 )
 
 /** Keep inline selection available. The sheet is also reachable via the selection toolbar. */

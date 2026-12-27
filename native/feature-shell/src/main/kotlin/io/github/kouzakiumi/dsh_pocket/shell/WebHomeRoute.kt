@@ -30,7 +30,7 @@ internal fun ShellEntry.Page.hostRoute(): Any? = when (page) {
     ShellPage.Permissions, ShellPage.Presets, ShellPage.Account,
     ShellPage.Personalization, ShellPage.ReplyPrefs -> HostSettingsPage(page)
     ShellPage.EngineSettings, ShellPage.WebSearch, ShellPage.Subagent,
-    ShellPage.AgentLoop, ShellPage.Shell -> EngineSettingsPage(page.engineNamespace)
+    ShellPage.PluginInventory, ShellPage.AgentLoop, ShellPage.Shell -> EngineSettingsPage(page.engineNamespace)
     else -> null
 }
 

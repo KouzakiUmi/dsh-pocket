@@ -76,6 +76,7 @@ internal fun ShellPage.title(s: L10n): String = when (this) {
     ShellPage.Voice -> s.voiceSettingsTitle
     ShellPage.VoiceReading -> s.speechVoiceTitle
     ShellPage.WebSearch -> s.engineSearchTitle
+    ShellPage.PluginInventory -> s.engineSettingsPluginInventory
     ShellPage.AgentLoop -> s.engineAgentLoopTitle
     ShellPage.Subagent -> s.engineSubagentTitle
     ShellPage.Shell -> s.engineShellTitle
@@ -117,6 +118,7 @@ internal fun ShellPage.keywords(s: L10n): String = when (this) {
     ShellPage.Engine -> "${s.searchKwEngine},${s.phoneEngineTitle}"
     ShellPage.EngineSettings -> s.searchKwEngineParams
     ShellPage.Subagent -> s.searchKwSubagent
+    ShellPage.PluginInventory -> s.searchKwPluginInventory
     ShellPage.AgentLoop -> s.searchKwAgentLoop
     ShellPage.Shell -> s.searchKwShell
     ShellPage.Performance -> "${s.searchKwPerformance},${s.performanceRefresh},${s.performanceBlur},${s.phoneEngineAutoStart}"

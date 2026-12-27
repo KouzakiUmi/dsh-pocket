@@ -358,6 +358,9 @@ private fun AssistantMessage(
         if (!item.streaming && timeline.stamp == itemKey) item.time?.takeIf { it > 0 }?.let { time ->
             MessageStamp(time, item.model)
         }
+        if (!item.streaming && !item.interrupted && item.seq != null && item.text.contains("action-card")) {
+            replyMenu?.hostCard?.invoke(item)
+        }
         if (showActions) ReplyActions(itemKey, item.text, labels, fork, onMenu = { menu = true },
             regenerate = regenerate, footnote = footnote) {
             replyActions?.invoke(item)

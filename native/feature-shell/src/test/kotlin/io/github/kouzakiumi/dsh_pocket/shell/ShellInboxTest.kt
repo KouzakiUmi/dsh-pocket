@@ -65,6 +65,8 @@ class ShellInboxTest {
     }
 
     @Test fun linksOnlySelectKnownPages() {
+        assertEquals(ShellPage.PluginInventory, ShellPage.parse("dshgo://open/plugin-inventory"))
+        assertEquals(ShellPage.Plugins, ShellPage.parse("dshgo://open/plugins"))
         assertEquals(ShellPage.Settings, ShellPage.parse("dshgo://open/settings"))
         assertEquals(ShellPage.Interface, ShellPage.parse("dshgo://open/chat-text-size"))
         assertEquals(ShellPage.Permissions, ShellPage.parse("dshgo://open/phone-files"))

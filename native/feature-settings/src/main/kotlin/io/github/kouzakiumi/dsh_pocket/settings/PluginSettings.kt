@@ -143,9 +143,10 @@ fun PluginSettings(
     preferenceHost: String? = if (local) "local:local" else null,
     sessionId: String? = null,
     initialBundle: String? = null,
+    initialConfig: String? = null,
     localDirect: Boolean? = null,
     onConnectors: (() -> Unit)? = null,
-) = key(PresetOwnerKey(carrier), safeMode, linked, preferenceHost, sessionId, initialBundle, localDirect) {
+) = key(PresetOwnerKey(carrier), safeMode, linked, preferenceHost, sessionId, initialBundle, initialConfig, localDirect) {
     val scope = rememberCoroutineScope()
     val gateway = remember { CarrierPluginSettingsGateway(carrier, current) }
     val controller = remember { PluginSettingsController(gateway, scope) }
@@ -160,6 +161,7 @@ fun PluginSettings(
     LaunchedEffect(controller) {
         controller.load()
         initialBundle?.let(controller::openDetail)
+        initialConfig?.let(controller::openConfig)
     }
     DisposableEffect(controller) {
         onDispose { controller.cancel() }
@@ -200,7 +202,8 @@ fun PluginSettings(
         PluginMarket(strings, state, onBack = onBack, onInstalled = { market = false },
             reload = controller::load, linked = linked) { if (change == null) change = it }
     } else {
-        val closeDetail = initialBundle != null && state.page is PluginScreenPage.Detail
+        val closeDetail = (initialBundle != null && state.page is PluginScreenPage.Detail) ||
+            (initialConfig != null && state.page is PluginScreenPage.Config && !state.configSaving)
         BackHandler(enabled = state.page != PluginScreenPage.List) {
             if (closeDetail) onBack() else controller.navigateBack()
         }

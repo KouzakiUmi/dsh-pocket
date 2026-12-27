@@ -1897,7 +1897,14 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     val timer = rememberChatTimer(chat, model.chatView?.hostId, strings)
     fun ownsReply(reply: AssistantChatItem) = stillCurrent() && !reply.streaming &&
         chat.session.state.value.items.any { it === reply }
+    val cards = remember(chat, actions) {
+        if (actions == null || !host.allowsEndpoint("session/projections")) null
+        else HostActionCards(host, chat.id, model.relayHost) { stillCurrent() && chat.owns(actions) }
+    }
     val replyMenu = ChatReplyMenu(
+        hostCard = if (cards == null || !front) null else { reply ->
+            HostActionCard(strings, cards, reply) { ownsReply(reply) }
+        },
         reading = reading.takeIf { voice.reading },
         onReadSelection = { text ->
             if (stillCurrent()) {

@@ -130,6 +130,19 @@ class EngineSettingsTest {
         assertTrue(first.writes.isEmpty() && second.writes.isEmpty())
     }
 
+    @Test fun inventoryHasItsOwnReadOnlyPageAndPresetDetails() {
+        show()
+        tap("engine.inventory")
+        visible("plugin-inventory")
+        visible("inventory-tab-1")
+        rule.onNodeWithTag("inventory-tab-1").performClick()
+        visible("inventory-row-example")
+        rule.onNodeWithTag("inventory-row-example").performClick()
+        rule.onNodeWithText("FEATURE_FLAG").assertExists()
+        assertTrue(routes.isEmpty())
+        assertTrue(first.writes.isEmpty())
+    }
+
     @Test fun retryAndDedicatedOwnersStayReachableWithoutWritingSettings() {
         first.offline = true
         show()
@@ -188,6 +201,10 @@ private class EngineHost : DshCarrier {
     override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
         if (offline) throw DshTransportException("offline")
         val value = when (endpoint) {
+            "pluginInventory/list" -> Json.parseToJsonElement(
+                """{"entries":[],"agentPresets":[{"id":"standard","rows":[{"entryId":"example","moduleName":"example","enabled":"conditional","condition":"FEATURE_FLAG"}]}]}""",
+            )
+            "pluginManager/listBundles" -> JsonArray(emptyList())
             "settings/describe" -> describe()
             "credentials/describe" -> Json.parseToJsonElement(
                 """{"DEEPSEEK_API_KEY":{"configured":true,"writable":true,"source":"file"}}""",
