@@ -165,6 +165,24 @@ class NativeChatProgressTest {
         assertEquals(2.1, rate(), .001)
     }
 
+    @Test fun retryFlavorAccumulatesOnlyTheCurrentStepAndDoesNotNeedTheRawFailure() {
+        val log = ChatTranscript()
+        seed(log, "{}", event(3, "step/start"), event(4, "llm/retry",
+            """{"retry":1,"failure":{"message":"Rate Limit hit","diagnostics":"private"}}"""))
+        assertTrue(log.progress.rateLimited)
+        assertEquals("Rate Limit hit", log.events.last().traceInput()?.retryFailure)
+        log.apply(event(5, "llm/retry"))
+        assertEquals(2, log.progress.retry)
+        assertTrue(log.progress.rateLimited)
+        log.apply(event(6, "step/start"))
+        assertNull(log.progress.retry)
+        assertFalse(log.progress.rateLimited)
+        log.apply(event(7, "llm/retry", """{"failure":{"message":"限流"}}"""))
+        assertTrue(log.progress.rateLimited)
+        log.apply(event(8, "turn/end"))
+        assertFalse(log.progress.rateLimited)
+    }
+
     @Test fun compactionCanSpanASnapshotOrRunOutsideATurnAndMustNotSurviveTurnEnd() {
         val log = ChatTranscript()
         seed(log, "{}", event(4, "compaction/start"))

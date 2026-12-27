@@ -18,6 +18,8 @@ data class NativeProgressGoal(
 
 data class NativeProgressTodo(val content: String, val status: String)
 
+private val retryLimit = Regex("429|rate.?limit|限流", RegexOption.IGNORE_CASE)
+
 data class NativeChatProgress(
     val goal: NativeProgressGoal? = null,
     val todos: List<NativeProgressTodo> = emptyList(),
@@ -30,6 +32,7 @@ data class NativeChatProgress(
     val compactingSince: Long? = null,
     val clockSkewMs: Long = 0,
     val rate: NativeTokenRate? = null,
+    val rateLimited: Boolean = false,
 )
 
 /** Null means no control cut yet. A missing resident session asks for a fresh seed, while
@@ -93,15 +96,19 @@ internal class NativeProgressFold(private val base: SessionProjections) {
             "todo/write" -> if (event.seq > afterTodos) value = value.copy(todos = todos(jArr(data, "todos")))
             "turn/start" -> value = value.copy(
                 todos = if (event.seq > afterTodos) emptyList() else value.todos,
-                turnStartedAt = time, stepStartedAt = null, retry = null,
+                turnStartedAt = time, stepStartedAt = null, retry = null, rateLimited = false,
             )
-            "turn/end" -> value = value.copy(turnStartedAt = null, stepStartedAt = null, retry = null, compactingSince = null)
+            "turn/end" -> value = value.copy(turnStartedAt = null, stepStartedAt = null, retry = null,
+                rateLimited = false, compactingSince = null)
             "compaction/start" -> value = value.copy(compactingSince = time)
             "compaction/end" -> value = value.copy(compactingSince = null)
-            "step/start" -> value = value.copy(stepStartedAt = time, retry = null)
-            "step/end" -> value = value.copy(stepStartedAt = null, retry = null)
-            "llm/retry" -> value = value.copy(retry = jInt(data, "retry"))
-            "assistant/message" -> if (value.retry != null) value = value.copy(retry = null)
+            "step/start" -> value = value.copy(stepStartedAt = time, retry = null, rateLimited = false)
+            "step/end" -> value = value.copy(stepStartedAt = null, retry = null, rateLimited = false)
+            "llm/retry" -> if (event is LlmRetryEvent) value = value.copy(
+                retry = event.retry.takeIf { it > 0 } ?: ((value.retry ?: 0) + 1),
+                rateLimited = value.rateLimited || retryLimit.containsMatchIn(event.failure?.message.orEmpty()),
+            )
+            "assistant/message" -> if (value.retry != null) value = value.copy(retry = null, rateLimited = false)
             "goal/change" -> if (event.seq > afterGoal) {
                 val changed = if (jStr(data, "operation") == "clear") null else goal(data) ?: return
                 value = value.copy(goal = changed)

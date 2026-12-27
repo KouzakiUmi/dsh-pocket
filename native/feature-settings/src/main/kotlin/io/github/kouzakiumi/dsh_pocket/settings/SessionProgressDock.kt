@@ -58,10 +58,11 @@ fun SessionProgressDock(
         DisposableEffect(host) { onDispose { host.retire() } }
         val client = remember { SessionProgressClient(host, frame.session) }
         val progress = rememberTimelineProgress(frame).dockClock(sameClock, frame.running)
-        val activity = if (progress.compactingSince != null) DockActivity(strings.activityCompacting)
+        val activity = if (progress.compactingSince != null) DockActivity(strings.activityCompacting,
+            copy = activityCopy(emptyList(), ActivityPhase.Compaction))
         else if (frame.running) dockActivity(
             strings, stopping, pending.filter { it.sessionId == frame.session }.map { it.event },
-            frame.items, frame.progress.retry,
+            frame.items, progress.retry, progress.rateLimited,
         ) else null
         TimelineEditing(host, actions, frame.running) {
             SessionProgressDockContent(

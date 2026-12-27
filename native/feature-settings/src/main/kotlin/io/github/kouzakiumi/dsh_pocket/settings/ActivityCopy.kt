@@ -6,7 +6,7 @@ import java.util.Calendar
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 
-internal enum class ActivityPhase { Waiting, Thinking, Writing }
+internal enum class ActivityPhase { Waiting, Thinking, Writing, Retry, RateLimit, Compaction }
 internal data class ActivityCopy(
     val phase: ActivityPhase,
     val narration: String?,
@@ -126,13 +126,23 @@ private fun ActivityPhrases.afterTool(copy: ActivityCopy): List<String>? {
 
 internal const val ActivityWindow = 4000L
 
-internal fun ActivityPhrases.line(copy: ActivityCopy, turn: Long?, step: Long?, now: Long): String {
+internal fun ActivityPhrases.line(copy: ActivityCopy, turn: Long?, step: Long?, now: Long, skew: Long = 0): String {
     copy.narration?.let { return it }
     val start = step ?: turn
     val elapsed = start?.let { (now - it).coerceAtLeast(0) } ?: 0L
     val slot = elapsed / ActivityWindow
-    val seed = (start ?: 0L) xor (turn ?: 0L)
-    val rare = copy.first && turn != null && mixActivitySlot(turn, 0x5EED) % 150 == 0L
+    // Elapsed and calendar dates use the device clock. The deterministic seed uses host epochs.
+    val hostTurn = turn?.minus(skew)
+    val seed = (start?.minus(skew) ?: 0L) xor (hostTurn ?: 0L)
+    val fixed = when (copy.phase) {
+        ActivityPhase.Retry -> listOf(s.activityRetryWait, s.activityRetryBackoff, s.activityRetryKnock)
+        ActivityPhase.RateLimit -> listOf(s.activityRateLimited, s.activityRate429, s.activityRateQueue)
+        ActivityPhase.Compaction -> listOf(s.activityCompactContext, s.activityCompactBag, s.activityCompactSpace,
+            s.activityCompactMemory, s.activityCompactChats)
+        else -> null
+    }
+    if (fixed != null) return rotateActivity(seed, slot) { fixed }
+    val rare = copy.first && hostTurn != null && mixActivitySlot(hostTurn, 0x5EED) % 150 == 0L
     fun local(k: Long) = Calendar.getInstance().apply { timeInMillis = now - elapsed + k * ActivityWindow }
     fun opening(): List<String>? {
         afterTool(copy)?.let { return it }

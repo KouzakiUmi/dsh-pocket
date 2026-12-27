@@ -36,6 +36,24 @@ class SessionProgressDockLogicTest {
         assertEquals(1, speed.update(0.0, 4900))
     }
 
+    @Test fun retriesAndCompactionUseDedicatedPoolsAndHostTimestampSeeds() {
+        val phrases = ActivityPhrases(s)
+        val limited = dockActivity(s, false, emptyList(), emptyList(), 2, rateLimited = true)
+        assertEquals(s.activityRetryAttempt(2), limited.detail)
+        val phase = checkNotNull(limited.copy)
+        val label = phrases.line(phase, 20L, 100L, 4200L)
+        assertTrue(label in listOf(s.activityRateLimited, s.activityRate429, s.activityRateQueue))
+        assertEquals(label, phrases.line(phase, 9020L, 9100L, 13200L, skew = 9000L))
+        val retry = checkNotNull(dockActivity(s, false, emptyList(), emptyList(), 1).copy)
+        assertTrue(phrases.line(retry, 20L, 100L, 4200L) in
+            listOf(s.activityRetryWait, s.activityRetryBackoff, s.activityRetryKnock))
+        val compact = activityCopy(emptyList(), ActivityPhase.Compaction)
+        val first = phrases.line(compact, 10L, 10L, 3000L)
+        assertTrue(first in listOf(s.activityCompactContext, s.activityCompactBag, s.activityCompactSpace,
+            s.activityCompactMemory, s.activityCompactChats))
+        assertNotEquals(first, phrases.line(compact, 10L, 10L, 5000L))
+    }
+
     @Test fun phraseSlotsMatchTheOriginalUnsignedArithmeticAndDoNotRepeatAdjacentLines() {
         assertEquals(4150167992L, mixActivitySlot(1737558400123L, 37L))
         val lines = (0L..100L).map { i ->

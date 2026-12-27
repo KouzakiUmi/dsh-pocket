@@ -45,6 +45,7 @@ internal fun NativeChatProgress.dockClock(sameClock: Boolean, running: Boolean):
     val skew = if (sameClock) 0L else clockSkewMs
     val turn = turnStartedAt.takeIf { running } ?: compactingSince
     return copy(
+        clockSkewMs = skew,
         turnStartedAt = turn?.plus(skew),
         stepStartedAt = (compactingSince ?: stepStartedAt)?.plus(skew),
         rate = rate.takeIf { running },
@@ -74,6 +75,7 @@ internal class DockSpeedGauge {
 
 internal fun dockActivity(
     s: L10n, stopping: Boolean, requests: List<HostEvent>, items: List<ChatItem>, retry: Int?,
+    rateLimited: Boolean = false,
 ): DockActivity {
     if (stopping) return DockActivity(s.commonStopping)
     requests.firstNotNullOfOrNull { (it as? UserQuestionRequestedEvent)?.request }?.let {
@@ -123,7 +125,8 @@ internal fun dockActivity(
         }
         return DockActivity(verb, if (running > 1) tool.name + "  " + s.activityRunningItems(running) else tool.name)
     }
-    if (retry != null && retry > 0) return DockActivity(s.activityRetrying, s.activityRetryAttempt(retry.toLong()))
+    if (retry != null && retry > 0) return DockActivity(s.activityRetrying, s.activityRetryAttempt(retry.toLong()),
+        copy = activityCopy(emptyList(), if (rateLimited) ActivityPhase.RateLimit else ActivityPhase.Retry))
     return DockActivity(s.activityThinkingNow, copy = activityCopy(items, ActivityPhase.Waiting))
 }
 

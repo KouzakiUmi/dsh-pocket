@@ -52,6 +52,7 @@ class SessionTraceEvent(
     val firstToken: Long? = null, val callId: String? = null, val callSeq: Int? = null,
     val name: String? = null, val approvalId: String? = null, val outcome: ApprovalOutcome? = null,
     val failed: Boolean = false, val hasText: Boolean = false, val toolCalls: Int = 0,
+    val retryFailure: String? = null,
 ) {
     enum class Kind { Start, End, Step, Boundary, Attempt, Retry, Reply, Call, Result, Ask, Answer }
 }
@@ -82,7 +83,8 @@ fun SessionLogEvent.traceInput(): SessionTraceEvent? = when (this) {
     is UserMessageEvent, is StepEndedEvent -> SessionTraceEvent(SessionTraceEvent.Kind.Boundary, seq, time)
     is AssistantAttemptEvent -> SessionTraceEvent(SessionTraceEvent.Kind.Attempt, seq, time, turn, step,
         firstToken = firstTokenTime())
-    is LlmRetryEvent -> SessionTraceEvent(SessionTraceEvent.Kind.Retry, seq, time, turn, step)
+    is LlmRetryEvent -> SessionTraceEvent(SessionTraceEvent.Kind.Retry, seq, time, turn, step,
+        retryFailure = failure?.message?.takeIf { it.isNotBlank() })
     is AssistantMessageEvent -> SessionTraceEvent(SessionTraceEvent.Kind.Reply, seq, time, turn, step,
         model = message.source.model, usage = usage, firstToken = firstTokenTime(), failed = interrupted,
         hasText = message.parts.any { it is TextPart && it.text.isNotBlank() }, toolCalls = message.toolCalls.size)
