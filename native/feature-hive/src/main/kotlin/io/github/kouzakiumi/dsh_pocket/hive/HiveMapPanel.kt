@@ -63,7 +63,7 @@ internal fun BoxScope.HiveMapPanel(
             else -> s.hiveConnected
         }
         val threshold = with(density) { 200.dp.toPx() }
-        val chat = if (live) member?.chatAction(state, actions, map) else null
+        val chat = if (live) member?.chatAction(state, actions, map, LocalHiveProfiles.current) else null
         val open: @Composable (Modifier) -> Unit = { modifier ->
             if (chat != null) {
                 val fresh = member?.session == null

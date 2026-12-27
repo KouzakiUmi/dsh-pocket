@@ -28,12 +28,35 @@ internal class HiveMapActions(
     val newChat: ((HiveOverviewMember) -> Unit)?,
     val local: Boolean = false,
     val changeMode: (suspend (HiveOverviewMember, String, Boolean) -> Unit)? = null,
+    val newPeerChat: ((HiveOverviewMember) -> Unit)? = null,
 )
 
 internal fun HiveOverviewMember.chatAction(
-    state: HiveRoomScreenState, actions: HiveRoomCallbacks, map: HiveMapActions?,
+    state: HiveRoomScreenState, actions: HiveRoomCallbacks, map: HiveMapActions?, profiles: Map<String, String>,
 ): (() -> Unit)? {
-    if (device != 0 || node != state.host.id) return null
+    if (device != 0) {
+        // Mesh advertisements alone never authorize a private conversation. Even when two
+        // computers use an identical session key, bind it to the directly observed node.
+        if (node == state.host.id || profiles[node].isNullOrBlank()) return null
+        val peer = state.host.place(node) ?: return null
+        if (session == null) {
+            val create = map?.newPeerChat ?: return null
+            if (peer.roomCandidates(emptySet()).none { it.id == agent }) return null
+            return { create(this) }
+        }
+        val open = actions.onPeerChat ?: return null
+        val current = if (session.room != null) {
+            val target = peer.seatTarget(room ?: return null, seat ?: return null) ?: return null
+            if (target.node != node || target.agent != agent) return null
+            peer.directSession(target)
+        } else {
+            peer.sessions.singleOrNull { it.key == session.key }
+        } ?: return null
+        if (current.key != session.key || current.agent != agent || current.seat != session.seat ||
+            current.room != session.room || !current.key.startsWith("$agent/") || current.key.substringAfter('/').isBlank()) return null
+        return { open(node, current) }
+    }
+    if (node != state.host.id) return null
     if (session != null) {
         val open = actions.onOpenMemberChat ?: return null
         return { open(session) }

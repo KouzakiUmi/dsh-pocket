@@ -172,6 +172,50 @@ class HiveCanvasTest {
     }
 
     @Test
+    fun peerChatRequiresItsOwnDirectProfileAndNeverUsesLocalKey() {
+        val log = HiveRoomLog()
+        for (json in listOf(
+            """{"id":"o","at":[1],"time":1,"open":{"title":"Peer"}}""",
+            """{"id":"s","at":[2],"time":2,"seat":{"id":"seat","agent":"codex","node":"peer"}}""",
+        )) log.know(checkNotNull(HiveRoomRecord.fromJson(Json.parseToJsonElement(json))))
+        val peer = HiveHostView.fromJson(Json.parseToJsonElement("""
+            {"id":"peer","agents":[{"id":"codex"},{"id":"dsh"}],
+             "sessions":[{"key":"codex/same","room":"r","seat":"seat","busy":true}]}
+        """).jsonObject, rooms = mapOf("r" to log))
+        val host = HiveHostView.fromJson(Json.parseToJsonElement("""
+            {"id":"local","agents":[{"id":"codex"}],"sessions":[{"key":"codex/same","busy":true}]}
+        """).jsonObject, neighbours = listOf(peer)).withNeighbourRooms()
+        val commands = mutableListOf<String>()
+        val actions = HiveMapActions({ false }, { _, _ -> }, { error("Unexpected local new chat") },
+            newPeerChat = { commands.add(it.node + "/" + it.agent) })
+        val strings = L10n.of(L10nLocale.En)
+        var selected by mutableStateOf<String?>(null)
+        var profiles by mutableStateOf(mapOf("local" to "local"))
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalHiveMapActions provides actions, LocalHiveProfiles provides profiles) {
+                    HiveHome(HiveRoomScreenState(host = host, selectedCellId = selected), strings,
+                        HiveRoomCallbacks(onSelectCell = { selected = it },
+                            onOpenMemberChat = { error("Unexpected local session") },
+                            onPeerChat = { node, session -> commands.add(node + "/" + session.key) },
+                        ), rememberScrollState())
+                }
+            }
+        }
+        val remote = rule.onNodeWithTag(HiveCanvasTags.cell("1/codex"))
+        remote.performScrollTo().performClick()
+        rule.onNodeWithTag("hive-map-chat").assertDoesNotExist()
+        rule.runOnIdle { profiles = profiles + ("peer" to "computer:paired") }
+        rule.onNodeWithTag("hive-map-chat").performScrollTo().performClick()
+        remote.performClick()
+        rule.onNodeWithTag(HiveCanvasTags.cell("1/dsh")).performClick()
+        rule.onNodeWithTag("hive-map-new-chat").performScrollTo().performClick()
+        rule.runOnIdle { profiles = emptyMap() }
+        rule.onNodeWithTag("hive-map-new-chat").assertDoesNotExist()
+        rule.runOnIdle { assertEquals(listOf("peer/codex/same", "peer/codex/same", "peer/dsh"), commands) }
+    }
+
+    @Test
     fun hourHistogramExcludesFutureAndExpiredEventsAndReplayCannotSend() {
         val now = System.currentTimeMillis()
         val bins = hiveHourBins(listOf(now, now + 1, now - 3_599_999, now - 3_600_000), now)
