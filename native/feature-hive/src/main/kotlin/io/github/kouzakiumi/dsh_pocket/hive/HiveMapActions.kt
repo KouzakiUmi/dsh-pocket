@@ -1,6 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
 import androidx.compose.foundation.layout.*
+import io.github.kouzakiumi.dsh_pocket.chat.chatToolLabel
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -56,7 +57,10 @@ internal suspend fun HiveWatchClient.setMapMode(
     }
 }
 
-internal fun HiveOverviewMember.doing(s: L10n, now: Long): String? {
+internal fun HiveOverviewMember.doing(s: L10n, now: Long): String? = s.hiveNowText(session, now)
+
+internal fun L10n.hiveNowText(session: HiveHostSession?, now: Long = System.currentTimeMillis()): String? {
+    val s = this
     session?.still?.let { return s.hiveStill(maxOf(1L, (now - it) / 60_000)) }
     val call = session?.doing ?: return null
     fun arg(key: String) = (call.args[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
@@ -67,8 +71,30 @@ internal fun HiveOverviewMember.doing(s: L10n, now: Long): String? {
     }
     val path = arg("path") ?: arg("file_path")
     val detail = path?.substringAfterLast('/')?.substringAfterLast('\\') ?: arg("command")
-        ?: arg("pattern") ?: arg("query") ?: arg("description")
-    val verb = call.title?.takeIf { it.isNotBlank() } ?: call.name
+        ?: arg("cmd") ?: arg("pattern") ?: arg("query") ?: arg("url") ?: arg("description")
+    val verb = when (call.name.lowercase()) {
+        "peers_work" -> when {
+            "title" in call.args -> peersWorkOpen
+            "done" in call.args -> peersWorkDone
+            "ask" in call.args -> peersWorkAsk
+            "drop" in call.args -> peersWorkDrop
+            "take" in call.args -> peersWorkTake
+            "add" in call.args -> peersWorkAdd
+            "step" in call.args -> peersWorkStep
+            else -> peersWorkLook
+        }
+        "peers_send" -> when {
+            arg("cancel") != null -> peersWithdraw
+            arg("reply_to") != null -> peersReply
+            arg("expect_reply") == "false" -> arg("to")?.let { peersTell(it) } ?: peersToolSend
+            else -> arg("to")?.let { peersAsk(it) } ?: peersToolSend
+        }
+        "exec_command", "shell" -> activityVerbRun
+        "" -> call.title ?: activityToolCall
+        else -> chatToolLabel(call.name.lowercase(), s, call.args.toString()).let { label ->
+            if (label.equals(call.name, ignoreCase = true)) call.title ?: call.name else label
+        }
+    }
     return listOfNotNull(verb, detail?.let(::hiveHeadline)?.takeUnless { it in verb }).joinToString(" ")
 }
 
