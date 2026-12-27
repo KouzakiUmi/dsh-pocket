@@ -419,9 +419,10 @@ internal fun HiveConnected(
             watch.answerDisplayedAsk(destination, shown, ask, response,
                 if (node == host.id) latestLocal else direct?.profile == "local.local",
                 if (node == host.id) latestDisabled else emptySet())
-            if (response != null && watch.connection.value === destination && direct?.current?.invoke() != false) {
-                answered[token] = destination
-            }
+            // A feed update can withdraw the prompt before its RPC acknowledgement arrives.
+            if (response != null && watch.connection.value === destination && direct?.current?.invoke() != false &&
+                watch.source.value.sessions.singleOrNull { it.key == sessionKey }?.asks?.singleOrNull { it.id == askId } == ask
+            ) answered[token] = destination
         }
     }
 

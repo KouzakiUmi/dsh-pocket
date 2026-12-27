@@ -237,6 +237,60 @@ class HiveRoomScreenTest {
     }
 
     @Test
+    fun indirectQuestionsStayPrivateAndReconnectingRetiresTheOldPermissionDialog() {
+        val host = buildHost()
+        val room = host.rooms.getValue("room-1")
+        room.know(HiveRoomRecord.fromJson(Json.parseToJsonElement("""
+            {"id":"r5","at":[5],"time":140,"seat":{"id":"s2","agent":"codex","node":"desk","name":"Dev"}}
+        """))!!)
+        val peer = HiveHostView.fromJson(Json.parseToJsonElement("""
+            {"id":"desk","name":"Desktop","sessions":[{"key":"codex/1","room":"room-1","seat":"s2",
+              "waiting":true,"asks":[{"id":"peer","kind":"permission","title":"Private command","options":[
+                {"id":"once","kind":"allow-once"},{"id":"reject","kind":"reject"}]}]}]}
+        """).jsonObject, rooms = mapOf("room-1" to room))
+        val peerAsk = peer.sessions.single().asks.single()
+        val state = HiveRoomScreenState(host.copy(neighbours = listOf(peer)), selectedRoomId = "room-1")
+        val opened = mutableListOf<String>()
+        val grants = mutableListOf<HiveAskKey>()
+        val answers = mutableListOf<HiveRoomAskAnswer>()
+        var owners by mutableStateOf(emptyMap<String, HiveConnection>())
+        rule.setContent {
+            CompositionLocalProvider(LocalHiveAskOwners provides owners) {
+                DshTheme(darkTheme = false) {
+                    HiveRoomScreen(state, en, HiveRoomCallbacks(
+                        onAnswerAsk = { answers.add(it) },
+                        onOpenMemberChat = { error("Peer opened on the local host") },
+                        onPeerChat = { node, session -> opened.add("$node/" + session.key) },
+                        onAllowInRoom = { node, key, ask -> grants.add(HiveAskKey(node, key, ask)) },
+                    ))
+                }
+            }
+        }
+        val held = rule.onNodeWithTag("hive-held-codex/1")
+        held.assertExists()
+        rule.onNodeWithText("Private command").assertDoesNotExist()
+        rule.runOnIdle { owners = mapOf("desk" to HiveConnection("desk")) }
+        held.assertDoesNotExist()
+        rule.onNodeWithText("Private command").assertExists()
+        fun click(tag: String) { rule.onNodeWithTag(tag).performScrollTo().performClick() }
+        click("hive-ask-open-peer")
+        click("hive-allow-room-peer")
+        rule.onNodeWithTag("hive-risk-confirm").assertExists()
+        rule.runOnIdle { owners = mapOf("desk" to HiveConnection("desk")) }
+        rule.onNodeWithTag("hive-risk-confirm").assertDoesNotExist()
+        click("hive-allow-room-peer")
+        rule.onNodeWithTag("hive-risk-confirm").performClick()
+        click("hive-reject-reason-peer")
+        rule.onNodeWithTag(HiveRoomTags.askFreeText("peer")).performScrollTo().performTextInput("  Unsafe  ")
+        click(HiveRoomTags.askSubmit("peer"))
+        rule.runOnIdle {
+            assertEquals(listOf("desk/codex/1"), opened)
+            assertEquals(listOf(HiveAskKey("desk", "codex/1", peerAsk)), grants)
+            assertEquals(listOf(HiveRoomAskAnswer("desk", "codex/1", "peer", "reject", "Unsafe", true)), answers)
+        }
+    }
+
+    @Test
     fun roomTimelineResolvesBothEndpointsAcrossDevicesAndKeepsPrivateTalkOutOfTheChronicle() {
         val host = buildHost()
         val room = host.rooms.getValue("room-1")
