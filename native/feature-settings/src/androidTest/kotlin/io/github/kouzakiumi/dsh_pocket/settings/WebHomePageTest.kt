@@ -206,39 +206,48 @@ class WebHomePageTest {
     }
 
     @Test fun compactKeyboardRaisesTheRootAndSettingsThenRestoresTheirBounds() {
+        // Like the real bridge, inject from Android after the CSP-protected document
+        // has finished loading. Measure each independent layout on its own frame.
         assertIsolatedScript("""
-            requestAnimationFrame(function() {
-            const root = document.getElementById("root");
-            const layer = document.createElement("div");
-            layer.setAttribute("role","presentation");
-            layer.style.position="fixed";
-            layer.innerHTML='<div role="dialog" aria-modal="true"></div>';
-            document.body.appendChild(layer);
-            ${WebChrome.Seat.layout()}
-            const bounds = () => [root.getBoundingClientRect().bottom, layer.getBoundingClientRect().top,
-                layer.getBoundingClientRect().bottom, document.documentElement.hasAttribute("data-dsh-app-compact")];
-            const seat=bounds();
-            ${WebChrome.Compact.layout(96)}
-            const compact=bounds();
-            ${WebChrome.Drawer.layout()}
-            const drawer=bounds();
-            // Rectangles use fractional CSS pixels at the emulator's non-integer density.
-            const at = (value,expected) => Math.abs(value-expected)<1;
-            const bottom=seat[0];
-            const ok=bottom>120 && at(seat[1],45) && at(seat[2],bottom) && !seat[3]
-                && at(compact[0],bottom-96) && at(compact[1],0) && at(compact[2],bottom-96) && compact[3]
-                && at(drawer[0],bottom) && at(drawer[1],56) && at(drawer[2],bottom) && !drawer[3];
-            document.title=ok ? "booted" : "unsafe " + JSON.stringify([seat,compact,drawer,innerHeight,devicePixelRatio]);
-            });
-        """)
+            (async function() {
+                const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+                const root = document.getElementById("root");
+                const layer = document.createElement("div");
+                layer.setAttribute("role","presentation");
+                layer.style.position="fixed";
+                layer.innerHTML='<div role="dialog" aria-modal="true"></div>';
+                document.body.appendChild(layer);
+                ${WebChrome.Seat.layout()}
+                const bounds = () => [root.getBoundingClientRect().bottom, layer.getBoundingClientRect().top,
+                    layer.getBoundingClientRect().bottom, document.documentElement.hasAttribute("data-dsh-app-compact")];
+                await frame();
+                const seat=bounds();
+                ${WebChrome.Compact.layout(96)}
+                await frame();
+                const compact=bounds();
+                ${WebChrome.Drawer.layout()}
+                await frame();
+                const drawer=bounds();
+                // Rectangles use fractional CSS pixels at the emulator's non-integer density.
+                const at = (value,expected) => Math.abs(value-expected)<1;
+                const bottom=seat[0];
+                const ok=bottom>120 && at(seat[1],45) && at(seat[2],bottom) && !seat[3]
+                    && at(compact[0],bottom-96) && at(compact[1],0) && at(compact[2],bottom-96) && compact[3]
+                    && at(drawer[0],bottom) && at(drawer[1],56) && at(drawer[2],bottom) && !drawer[3];
+                const style=document.getElementById("dsh-app-insets");
+                document.title=ok ? "booted" : "unsafe " + JSON.stringify([seat,compact,drawer,innerHeight,devicePixelRatio,
+                    getComputedStyle(root).position,getComputedStyle(layer).position,style?.sheet?.cssRules?.length,
+                    style?.textContent?.slice(0,60),document.compatMode]);
+            })().catch(e=>document.title="unsafe "+e.name);
+        """, afterLoad = true)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun assertIsolatedScript(module: String) {
-        val tag = """<script type="module">$module</script>"""
+    private fun assertIsolatedScript(module: String, afterLoad: Boolean = false) {
+        val tag = if (afterLoad) "" else """<script type="module">$module</script>"""
         val hashes = PluginPage(tag.encodeToByteArray(), "", "dsh-auth-test=unused").bootHashes
         val html = """<!doctype html><meta http-equiv="Content-Security-Policy"
-            content="default-src 'none'; script-src 'self' $hashes; style-src 'unsafe-inline'">
+            content="default-src 'none'; script-src 'self' $hashes; style-src 'self' 'unsafe-inline'">
             <meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div>$tag"""
         val result = java.util.concurrent.atomic.AtomicReference<String>()
         compose.setContent {
@@ -252,6 +261,11 @@ class WebHomePageTest {
                     webChromeClient = object : WebChromeClient() {
                         override fun onReceivedTitle(view: WebView, title: String?) {
                             if (title == "booted" || title?.startsWith("unsafe") == true) result.set(title)
+                        }
+                    }
+                    if (afterLoad) webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView, url: String) {
+                            view.evaluateJavascript(module, null)
                         }
                     }
                     doOnLayout { loadDataWithBaseURL("https://web.invalid/", html, "text/html", "UTF-8", null) }
