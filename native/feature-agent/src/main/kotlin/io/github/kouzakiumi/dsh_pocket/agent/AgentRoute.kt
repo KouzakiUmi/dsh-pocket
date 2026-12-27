@@ -105,6 +105,7 @@ fun AgentRoute(
     initialSessionKey: String? = null,
     onInitialSessionHandled: () -> Unit = {},
     drafts: AgentDrafts? = null,
+    palette: AgentPalette? = null,
 ) {
     val model: AgentRouteModel = viewModel { AgentRouteModel() }
     // bind compares carrier identity. Equal-valued replacements still own different sockets.
@@ -120,8 +121,8 @@ fun AgentRoute(
         }
         BackHandler {
             when {
-                state.chat != null -> controller.leaveChat()
                 state.history != null -> controller.closeHistory()
+                state.chat != null -> controller.leaveChat()
                 else -> onBack()
             }
         }
@@ -130,8 +131,8 @@ fun AgentRoute(
         val chat = state.chat
         val images = remember(chat?.activity?.attachment) { chat?.let(model::images) }
         val hidden by rememberUpdatedState(disabled)
-        AgentScreen(state.copy(backends = visible), strings, controller.actions(images, { it !in hidden }, onBack),
-            drafts = drafts)
+        AgentScreen(state.copy(backends = visible), strings,
+            controller.actions(images, { it !in hidden }, onBack).copy(palette = palette), drafts = drafts)
     }
 }
 
@@ -146,6 +147,7 @@ internal fun AgentController.actions(
     onBack = onBack,
     onRefresh = this::refresh,
     onNew = this::startNew,
+    onInit = this::initialize,
     onHistory = this::openHistory,
     onCloseHistory = this::closeHistory,
     onResume = this::resume,

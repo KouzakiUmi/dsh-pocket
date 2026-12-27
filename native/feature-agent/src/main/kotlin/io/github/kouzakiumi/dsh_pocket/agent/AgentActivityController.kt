@@ -139,6 +139,19 @@ class AgentActivityController internal constructor(
         return chat.timeline.permissions.any { it.ticket === ticket } || chat.timeline.questions.any { it.ticket === ticket }
     }
 
+    internal fun canRunCommand(shown: AgentChat): Boolean {
+        val chat = current(shown) ?: return false
+        return chat.capabilities == shown.capabilities && chat.activity.panel == null &&
+            !chat.sending && !chat.configuring && !chat.stopping && state.value.history == null
+    }
+
+    internal fun askCompact(shown: AgentChat) {
+        if (!canRunCommand(shown)) return
+        open(shown, AgentPanel.Usage)
+        val chat = state.value.chat ?: return
+        ask(chat, AgentAction.Compact(shown.timeline.usage.revision, shown.capabilities.model))
+    }
+
     private fun update(change: (AgentActivityState) -> AgentActivityState) {
         state.update changeState@{ old ->
             val chat = old.chat ?: return@changeState old

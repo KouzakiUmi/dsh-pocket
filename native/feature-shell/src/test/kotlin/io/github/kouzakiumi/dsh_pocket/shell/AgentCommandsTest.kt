@@ -1,0 +1,47 @@
+package io.github.kouzakiumi.dsh_pocket.shell
+
+import io.github.kouzakiumi.dsh_pocket.agent.AgentChat
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class AgentCommandsTest {
+    private val strings = L10n.forTag("zh")
+    private val caps = AgentSessionCapabilities(
+        modes = listOf(AgentOption("plan", "Plan")),
+        commands = listOf(AgentCommand("new"), AgentCommand("model"), AgentCommand("mode"),
+            AgentCommand("cost", "Session costs", "unused"), AgentCommand("review", "comment", "<PR>"),
+            AgentCommand("status"), AgentCommand("review"), AgentCommand("bad name"), AgentCommand("/inject")),
+        compact = true, init = true, login = true,
+    )
+
+    @Test fun acpVendorRowsWinExceptModelAndMode() {
+        val chat = AgentChat("acp:test", key = "acp:test/1", capabilities = caps)
+        val backend = AgentBackendInfo("acp:test", "Test", true, true, oauth = "ok")
+        val rows = agentCommands(strings, chat, backend)
+        assertEquals(rows.size, rows.distinctBy { it.name }.size)
+        assertEquals(listOf("model", "mode", "context", "compact", "init"), rows.take(5).map { it.name })
+        assertTrue(rows.single { it.name == "channel" }.app)
+        assertTrue(rows.filter { it.name in setOf("model", "mode") }.all { it.app && it.group == strings.agentSlashGroupApp })
+        assertEquals(listOf("new", "cost", "review", "status"), rows.filterNot { it.app }.map { it.name })
+        assertTrue(rows.filterNot { it.app }.all { it.group == "Test" })
+        assertEquals("<PR>", rows.single { it.name == "review" }.hint)
+        assertEquals(strings.agentCmdReviewHint, rows.single { it.name == "review" }.description)
+        assertEquals("unused", rows.single { it.name == "cost" }.hint)
+    }
+
+    @Test fun onlyNativeAgentsOpenVendorCostAsUsageAndUseTheirPermissionNames() {
+        val rows = agentCommands(strings, AgentChat("claude", capabilities = caps), null)
+        assertTrue(rows.single { it.name == "new" }.app)
+        assertTrue(rows.single { it.name == "permissions" }.app)
+        val cost = rows.single { it.name == "cost" }
+        assertTrue(cost.app)
+        assertNull(cost.hint)
+        assertFalse(rows.any { it.name == "channel" })
+        val codex = agentCommands(strings, AgentChat("codex", capabilities = caps), null)
+        assertTrue(codex.single { it.name == "approvals" }.app)
+        val plain = agentCommands(strings, AgentChat("other"), null)
+        assertFalse(plain.any { it.name in setOf("mode", "model", "compact", "init", "context") })
+    }
+}

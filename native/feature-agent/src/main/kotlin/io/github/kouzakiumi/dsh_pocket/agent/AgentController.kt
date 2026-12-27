@@ -167,6 +167,7 @@ class AgentController(
 
     /** Bumped whenever the open conversation changes. */
     private var generation = 0
+    private var commandRead = 0L
 
     /** Pushes that arrive while an attachment is on its way; the key may not be known yet. */
     private var buffered: MutableList<AgentPush>? = null
@@ -489,6 +490,14 @@ class AgentController(
 
     fun dismissNotice() = mutable.update { it.copy(notice = null) }
 
+    internal fun initialize(shown: AgentChat) {
+        if (!shown.capabilities.init || !activity.canRunCommand(shown)) return
+        configure(null) { key, _ ->
+            operations.init(key)
+            unchanged to null
+        }
+    }
+
     fun controlActions() = AgentControlActions(::refreshCapabilities, ::setModel, ::setEffort, ::setMode)
 
     /** Reads what the session is set to now. */
@@ -550,7 +559,7 @@ class AgentController(
      * queued as a surprise write, and a reply for another attachment is dropped.
      */
     private fun configure(
-        setting: AgentSetting,
+        setting: AgentSetting?,
         request: suspend (key: String, chat: AgentChat) -> ConfigReply,
     ) {
         val chat = mutable.value.chat ?: return
@@ -564,6 +573,8 @@ class AgentController(
         mutable.update { it.copy(notice = null) }
         scope.launch {
             try {
+                if (token !== configRequest || owner != generation ||
+                    mutable.value.chat?.activity?.attachment !== chat.activity.attachment) return@launch
                 val (change, problem) = request(key, chat)
                 if (token !== configRequest || owner != generation) return@launch
                 updateChat(owner) { it.copy(capabilities = pushedConfig(change(it.capabilities))) }
@@ -574,7 +585,7 @@ class AgentController(
                 if (token === configRequest && owner == generation) notice(AgentNotice.Failed(error.message))
             } catch (_: Exception) {
                 if (token === configRequest && owner == generation) {
-                    notice(AgentNotice.ConfigUnconfirmed(chat.backendId, setting))
+                    notice(if (setting == null) AgentNotice.SubmitUnsure else AgentNotice.ConfigUnconfirmed(chat.backendId, setting))
                 }
             } finally {
                 if (token === configRequest) {
@@ -798,6 +809,9 @@ class AgentController(
                 }
                 // A full log replays old switches; only live ones describe the present.
                 if (!push.reset) push.events.forEach { configEvent(owner, it) }
+                if (!push.reset && push.events.any { it.text("parentCallId") == null && it.text("type") == "commands.changed" }) {
+                    refreshCommands(owner, chat)
+                }
                 val snapshot = timeline.snapshot()
                 val open = if (chat.answering.isEmpty()) emptySet() else buildSet {
                     for (p in snapshot.permissions) if (chat.timeline.permissions.any { it === p }) add(p.requestId)
@@ -834,6 +848,25 @@ class AgentController(
         }
     }
 
+    /** A backend can publish the command inventory after attaching, or change it mid-chat. */
+    private fun refreshCommands(owner: Int, chat: AgentChat) {
+        val key = chat.key ?: return
+        val read = ++commandRead
+        fun current() = owner == generation && read == commandRead &&
+            mutable.value.chat?.activity?.attachment === chat.activity.attachment
+        scope.launch {
+            if (!current()) return@launch
+            val rows = try {
+                operations.commands(key)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return@launch // Keep the last inventory from this attachment.
+            }
+            if (current()) changeCapabilities(owner) { it.copy(commands = rows) }
+        }
+    }
+
     /** Another client, or the agent itself, changed a setting. */
     private fun configEvent(owner: Int, event: JsonObject) {
         if (event.text("parentCallId") != null) return
@@ -855,8 +888,14 @@ class AgentController(
             }
             else -> return
         }
-        val before = pushedConfig
-        pushedConfig = { change(before(it)) }
+        changeCapabilities(owner, change)
+    }
+
+    private fun changeCapabilities(owner: Int, change: (AgentSessionCapabilities) -> AgentSessionCapabilities) {
+        if (configRequest != null) {
+            val before = pushedConfig
+            pushedConfig = { change(before(it)) }
+        }
         updateChat(owner) { it.copy(capabilities = change(it.capabilities)) }
     }
 
