@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
@@ -12,12 +13,15 @@ import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -38,6 +42,7 @@ interface SetupAccessHost {
 }
 
 internal enum class AccessFeature { files, phone, background, voice }
+internal const val voiceSetupMb = (239233841L + 315894L + 1807522L + 500000L) / 1000000L
 internal enum class AccessItem(val vendorKey: String? = null) {
     mic, storage, notifications, battery, vendorBackground("background"),
     autostart("autostart"), accessibility, popup("popup")
@@ -121,6 +126,38 @@ internal fun Context.accessDestinations(item: AccessItem, host: SetupAccessHost?
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SetupPhoneMode(s: L10n, dismiss: () -> Unit, choose: (Confirmation) -> Unit) {
+    var choice by remember { mutableStateOf<Confirmation?>(null) }
+    val auto = choice == Confirmation.Always
+    DshBottomSheet(onDismissRequest = dismiss, title = s.phoneModeTitle, subtitle = s.phoneModeMessage,
+        closeContentDescription = s.commonClose, showDragHandle = false) {
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = DshSheetGutter)) {
+            DshSettingsSection(Modifier.testTag("phone-mode-choices")) {
+                for (mode in listOf(Confirmation.Ask, Confirmation.Always)) {
+                    val ask = mode == Confirmation.Ask
+                    DshSettingsRow(if (ask) s.phoneModeAsk else s.phoneModeAuto,
+                        Modifier.testTag(if (ask) "phone-mode-ask" else "phone-mode-auto"),
+                        subtitle = if (ask) s.phoneModeAskHint else s.phoneModeAutoHint, showChevron = false,
+                        trailing = { RadioButton(mode == choice, null) }, onClick = { choice = mode })
+                }
+            }
+            if (auto) DshSettingsSection(Modifier.testTag("phone-mode-auto-note")) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(s.phoneModeAutoNoteTitle, style = MaterialTheme.typography.titleSmall)
+                    Text(s.phoneModeAutoNote + "\n" + s.phoneModeAutoUnlockNote, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+        Column(Modifier.padding(horizontal = DshSheetGutter, vertical = 12.dp)) {
+            SetupButton(if (auto) s.phoneModeConfirmAuto else s.commonContinue, "phone-mode-confirm", choice != null) {
+                choice?.let(choose)
+            }
+        }
+    }
+}
+
 @Composable
 internal fun SetupAccess(s: L10n, enabled: Boolean, next: () -> Unit) {
     val activity = LocalContext.current
@@ -138,8 +175,10 @@ internal fun SetupAccess(s: L10n, enabled: Boolean, next: () -> Unit) {
     var walk by remember { mutableStateOf<AccessWalk?>(null) }
     var confirmed by remember { mutableStateOf(emptySet<AccessItem>()) }
     var disclose by remember { mutableStateOf<AccessFeature?>(null) }
-    var confirmation by remember { mutableStateOf(Confirmation.Ask) }
-    var always by remember { mutableStateOf(false) }
+    var disclosed by remember { mutableStateOf(false) }
+    var confirmation by remember { mutableStateOf<Confirmation?>(null) }
+    var choosingMode by remember { mutableStateOf(false) }
+    var openFailed by remember { mutableStateOf(false) }
     var opened by rememberSaveable { mutableStateOf<AccessItem?>(null) }
     var revision by remember { mutableIntStateOf(0) }
     val canAct = enabled && !busy
@@ -152,10 +191,12 @@ internal fun SetupAccess(s: L10n, enabled: Boolean, next: () -> Unit) {
         loadFailed = false
         try {
             val stored = withContext(Dispatchers.IO) {
-                AccessWalk.parse(store.string(AccessWalk.key)) to store.stringList("system_access_visited").orEmpty()
+                Triple(AccessWalk.parse(store.string(AccessWalk.key)), store.stringList("system_access_visited").orEmpty(),
+                    store.boolean("phone_disclosure_v1") == true)
             }
             walk = stored.first
             confirmed = AccessItem.entries.filter { it.vendorKey != null && it.name in stored.second }.toSet()
+            disclosed = stored.third
             loaded = true
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { loadFailed = true }
@@ -191,29 +232,39 @@ internal fun SetupAccess(s: L10n, enabled: Boolean, next: () -> Unit) {
         return
     }
     if (error) Text(s.accessFinishFailed, color = MaterialTheme.colorScheme.error)
+    if (openFailed) Text(s.accessOpenFailed, color = MaterialTheme.colorScheme.error)
     val selected = walk
     if (selected == null) {
+        val metered = remember(revision) {
+            runCatching { context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered }.getOrNull() == true
+        }
         SetupHeader(0xe085, s.accessPickTitle, s.accessPickMessage)
         DshSettingsSection {
             for (feature in AccessFeature.entries) {
                 val (title, why) = feature.labels(s)
-                DshSettingsRow(title, subtitle = why, showChevron = false,
-                    enabled = canAct, modifier = Modifier.testTag("access-" + feature.name),
-                    trailing = { Checkbox(feature in picked, null) }, onClick = {
+                Row(Modifier.fillMaxWidth().testTag("access-" + feature.name)
+                    .toggleable(feature in picked, enabled = canAct, role = Role.Checkbox) {
                         when {
-                            feature in picked -> picked -= feature
+                            feature in picked -> {
+                                picked -= feature
+                                if (feature == AccessFeature.phone) confirmation = null
+                            }
+                            feature == AccessFeature.phone && disclosed -> choosingMode = true
                             feature == AccessFeature.files || feature == AccessFeature.phone -> disclose = feature
                             else -> picked += feature
                         }
-                    })
-            }
-        }
-        if (AccessFeature.phone in picked) DshSettingsSection(title = s.phoneConfirmTitle) {
-            for ((mode, label) in listOf(Confirmation.Ask to s.phoneConfirmAsk, Confirmation.Task to s.phoneConfirmTask,
-                Confirmation.Always to s.phoneConfirmAlways)) {
-                DshSettingsRow(label, showChevron = false, enabled = canAct,
-                    trailing = { RadioButton(confirmation == mode, null) },
-                    onClick = { if (mode == Confirmation.Always) always = true else confirmation = mode })
+                    }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(title, style = MaterialTheme.typography.bodyLarge)
+                        Text(why, style = MaterialTheme.typography.bodySmall, color = DshThemeTokens.colors.textTertiary)
+                        if (feature == AccessFeature.voice) {
+                            Text(s.accessVoiceModel(voiceSetupMb), style = MaterialTheme.typography.bodySmall)
+                            if (metered) Text(s.accessVoiceMetered, color = DshThemeTokens.colors.warning,
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    Checkbox(feature in picked, null, enabled = canAct)
+                }
             }
         }
         Spacer(Modifier.height(22.dp))
@@ -221,7 +272,9 @@ internal fun SetupAccess(s: L10n, enabled: Boolean, next: () -> Unit) {
             val start = AccessWalk(picked)
             update {
                 withContext(Dispatchers.IO) {
-                    if (AccessFeature.phone in start.features) check(store.putString("phone_confirm_pending", confirmation.wire))
+                    if (AccessFeature.phone in start.features) {
+                        check(store.putString("phone_confirm_pending", checkNotNull(confirmation).wire))
+                    }
                     check(store.putBoolean("onboarding_wants_voice", AccessFeature.voice in start.features))
                     check(store.putString(AccessWalk.key, start.record()))
                 }
@@ -234,7 +287,7 @@ internal fun SetupAccess(s: L10n, enabled: Boolean, next: () -> Unit) {
         disclose?.let { feature ->
             val phone = feature == AccessFeature.phone
             AlertDialog(onDismissRequest = { disclose = null }, title = {
-                Text(if (phone) s.phoneDisclosureTitle else s.accessFeatureFiles)
+                Text(if (phone) s.phoneDisclosureTitle else s.hubSettingsStorageTitle)
             }, text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     if (!phone) Text(s.accessFilesRiskBody) else {
@@ -249,25 +302,54 @@ internal fun SetupAccess(s: L10n, enabled: Boolean, next: () -> Unit) {
                         }
                     }
                 }
-            }, confirmButton = { TextButton(onClick = { picked += feature; disclose = null }) {
-                Text(if (phone) s.phoneDisclosureAgreeEnable else s.commonContinue)
+            }, confirmButton = { TextButton(onClick = {
+                disclose = null
+                if (!phone) picked += feature else update {
+                    withContext(Dispatchers.IO) { check(store.putBoolean("phone_disclosure_v1", true)) }
+                    disclosed = true
+                    choosingMode = true
+                }
+            }) {
+                Text(if (phone) s.phoneDisclosureAgreeEnable else s.hubSettingsStorageAllow)
             } }, dismissButton = { TextButton(onClick = { disclose = null }) { Text(s.commonCancel) } })
         }
-        if (always) DshConfirmDialog(s.phoneConfirmAlwaysTitle, s.phoneConfirmAlwaysBody, s.commonContinue,
-            s.commonCancel, destructive = true, onDismiss = { always = false },
-            onConfirm = { confirmation = Confirmation.Always; always = false })
+        if (choosingMode) SetupPhoneMode(s, dismiss = { choosingMode = false }) {
+            confirmation = it
+            picked += AccessFeature.phone
+            choosingMode = false
+        }
         return
     }
     val items = selected.items(host?.vendor)
     val done = remember(revision, items, confirmed) {
         items.filter { it in confirmed || context.accessGranted(it, host) }
     }
+    fun open(target: AccessItem, summary: Boolean = false) {
+        val first = opened != target && !summary
+        val result = runCatching {
+            when {
+                target == AccessItem.mic && first -> ask.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+                target == AccessItem.storage && first && host?.storageFallback() == null ->
+                    ask.launch(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE))
+                else -> check(context.accessDestinations(target, host).any { runCatching { activity.startActivity(it) }.isSuccess })
+            }
+        }
+        openFailed = result.isFailure
+        if (!openFailed) opened = target
+    }
     val item = items.firstOrNull { it !in done && it !in selected.skipped }
     if (item == null) {
         val left = items.size - done.size
         SetupHeader(0xe085, if (left == 0) s.accessSummaryAllSet else s.accessSummaryLeft(left.toLong()), s.accessSummaryMessage)
-        DshSettingsSection {
-            for (row in items) DshSettingsValueRow(row.labels(s).first, if (row in done) s.accessStateOn else s.accessStateOff)
+        DshSettingsSection(Modifier.testTag("access-summary-card"),
+            footer = s.accessVoiceDownload(voiceSetupMb).takeIf { AccessFeature.voice in selected.features }) {
+            for (row in items) DshSettingsRow(row.labels(s).first, Modifier.testTag("access-summary-" + row.name),
+                value = when {
+                    row in confirmed -> s.accessStateVisited
+                    row in done -> s.accessStateOn
+                    row.vendorKey != null -> s.accessStateUnknown
+                    else -> s.accessStateOff
+                }, enabled = canAct, onClick = { open(row, summary = true) })
         }
         Spacer(Modifier.height(24.dp))
         SetupButton(s.commonContinue, "access-finish", canAct) { finish(selected) }
@@ -289,18 +371,15 @@ internal fun SetupAccess(s: L10n, enabled: Boolean, next: () -> Unit) {
             }
         }
     }
-    SetupButton(if (opened == item) s.accessOpenAgain else s.accessTurnOn, "access-open-" + item.name, canAct) {
-        val first = opened != item
-        opened = item
-        error = runCatching {
-            when {
-                item == AccessItem.mic && first -> ask.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
-                item == AccessItem.storage && first && host?.storageFallback() == null ->
-                    ask.launch(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE))
-                else -> check(context.accessDestinations(item, host).any { runCatching { activity.startActivity(it) }.isSuccess })
-            }
-        }.isFailure
-    }
+    if (opened == item && item.vendorKey != null) {
+        TextButton(onClick = { open(item) }, enabled = canAct, modifier = Modifier.testTag("access-open-" + item.name)) {
+            Text(s.accessOpenAgain)
+        }
+    } else SetupButton(when {
+        item.vendorKey != null -> s.accessOpenSettings
+        opened == item -> s.commonRetry
+        else -> s.accessTurnOn
+    }, "access-open-" + item.name, canAct) { open(item) }
     TextButton(enabled = canAct, onClick = {
         update {
             val after = selected.copy(skipped = selected.skipped + item)

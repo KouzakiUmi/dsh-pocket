@@ -65,6 +65,10 @@ class NativeOnboardingTest {
     }
 
     @Test fun originalAccessOrderAndSkippedChoicesSurvivePermissionIntents() {
+        assertEquals(241L, voiceSetupMb)
+        val voice = AccessWalk.parse("""{"features":["voice"],"skipped":["mic"]}""")
+        assertEquals(AccessWalk(setOf(AccessFeature.voice), setOf(AccessItem.mic)), voice)
+        assertEquals(listOf(AccessItem.mic), voice?.items("vivo"))
         val all = AccessWalk(AccessFeature.entries.toSet(), setOf(AccessItem.battery))
         assertEquals(AccessItem.entries, all.items("vivo"))
         assertEquals(all, AccessWalk.parse(all.record()))
