@@ -173,6 +173,7 @@ class SessionOwner(
     private var paused = false
     private var cordisRevision = 0L
     private var directoryRevision = 0L
+    private var refreshOnReconnect = false
     private var epoch = 0L
     private var connectionEpoch = -1L
     private var connections = 0
@@ -561,8 +562,12 @@ class SessionOwner(
                     if (event == null) onInterrupted?.invoke()
                     if (event is HostReadyEvent) sessions.values.forEach { it.activation = null }
                     val name = (event as? UnknownHostEvent)?.event
-                    val directoryChange = event is HostReadyEvent || event is SessionStatusEvent ||
-                        name == "api-session/added" || name == "api-session/removed"
+                    // Login and explicit foreground resume already own a list request.
+                    // A new mux ready only needs another list after a transport outage.
+                    val directoryChange = (event is HostReadyEvent && refreshOnReconnect) ||
+                        event is SessionStatusEvent || name == "api-session/added" || name == "api-session/removed"
+                    if (event == null) refreshOnReconnect = true
+                    if (event is HostReadyEvent) refreshOnReconnect = false
                     val cordisChange = event is HostReadyEvent || when (name) {
                         "cordis/dynamic-package", "cordis/dynamic-retract", "cordis/request-run",
                         "cordis/request-run-resolved" -> true

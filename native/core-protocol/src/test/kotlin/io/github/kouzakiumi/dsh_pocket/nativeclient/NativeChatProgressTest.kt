@@ -259,6 +259,7 @@ class NativeChatProgressTest {
                     "projections":{"asOfSeq":4,"values":{"goal":$goal}}}"""))
                 val ready = withTimeout(5000) { chat.state.first { it.phase == NativeChatFrame.Phase.READY } }
                 assertEquals("Fix login", ready.progress.goal?.objective)
+                assertEquals(0L, ready.directoryRevision)
                 fun edge(id: String) = JSONObject("""{"type":"emit","event":"goal/activation-changed",
                     "args":[{"sessionId":"$id","goal":{"id":"g","revision":2,"activation":"disarmed"}}]}""")
                 peer.item(host, edge("another"))
