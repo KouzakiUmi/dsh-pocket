@@ -492,6 +492,7 @@ private class DurableFold(private val showSyntheticUserMessages: Boolean) {
                         files = message.parts.filterIsInstance<FilePart>().map { it.attachment },
                         requestId = event.requestId,
                         sourceKind = message.source.kind,
+                        messageId = message.id.takeIf(String::isNotBlank),
                     ),
                 )
             }
@@ -514,6 +515,7 @@ private class DurableFold(private val showSyntheticUserMessages: Boolean) {
                             screenLine = event.screenLine,
                             usage = event.usage,
                             model = message.source.model,
+                            messageId = message.id.takeIf(String::isNotBlank),
                         ),
                     )
                 }

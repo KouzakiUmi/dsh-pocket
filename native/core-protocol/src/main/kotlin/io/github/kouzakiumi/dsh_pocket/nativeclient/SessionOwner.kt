@@ -171,6 +171,7 @@ class SessionOwner(
     private var foreground = true
     private var paused = false
     private var cordisRevision = 0L
+    private var directoryRevision = 0L
     private var epoch = 0L
     private var connectionEpoch = -1L
     private var connections = 0
@@ -557,12 +558,20 @@ class SessionOwner(
                     control.host(event, unary, opener) { it in sessions }
                     if (event == null) onInterrupted?.invoke()
                     if (event is HostReadyEvent) sessions.values.forEach { it.activation = null }
-                    if (onFrame != null && (event is HostReadyEvent || event is UnknownHostEvent &&
-                        event.event in setOf("cordis/dynamic-package", "cordis/dynamic-retract",
-                            "cordis/request-run", "cordis/request-run-resolved"))) {
-                        cordisRevision++
+                    val name = (event as? UnknownHostEvent)?.event
+                    val directoryChange = event is HostReadyEvent || event is SessionStatusEvent ||
+                        name == "api-session/added" || name == "api-session/removed"
+                    val cordisChange = event is HostReadyEvent || when (name) {
+                        "cordis/dynamic-package", "cordis/dynamic-retract", "cordis/request-run",
+                        "cordis/request-run-resolved" -> true
+                        else -> false
+                    }
+                    if (onFrame != null && (directoryChange || cordisChange)) {
+                        if (directoryChange) directoryRevision++
+                        if (cordisChange) cordisRevision++
                         sessions.forEach { (id, holder) ->
-                            if (!holder.watch.awaitingSnapshot && !holder.watch.terminal) publishFrame(id, holder.watch)
+                            if ((event !is SessionStatusEvent || id != event.sessionId) &&
+                                !holder.watch.awaitingSnapshot && !holder.watch.terminal) publishFrame(id, holder.watch)
                         }
                     }
                     if (event is UnknownHostEvent && onFrame != null) {
@@ -624,7 +633,7 @@ class SessionOwner(
             cwd = log.header?.cwd, presentedFiles = log.presentedFiles,
             artifactLog = if (phase == NativeChatFrame.Phase.READY) log.artifactLog else null,
             progress = if (turns != null) log.progress else NativeChatProgress(),
-            goalActivation = holder.activation, cordisRevision = cordisRevision))
+            goalActivation = holder.activation, cordisRevision = cordisRevision, directoryRevision = directoryRevision))
     }
 
     @Synchronized

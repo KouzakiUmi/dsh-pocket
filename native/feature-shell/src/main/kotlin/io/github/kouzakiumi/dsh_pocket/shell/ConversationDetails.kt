@@ -150,7 +150,7 @@ internal fun ConversationDetails(
                                     DetailTab.Context -> ContextTab(frame, strings)
                                     DetailTab.Subagents -> {
                                         val registration = frame.actions
-                                        SubagentsTab(carrier, lineage, frame, calls, strings, current = {
+                                        SubagentsTab(carrier, lineage, frame, calls, strings, drafts = model.childDrafts, current = {
                                             active() && registration != null &&
                                                 chat.session.state.value.actions === registration
                                         })

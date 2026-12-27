@@ -75,6 +75,16 @@ class NativeChatProgressTest {
             events.toList(), false, projections, null))
     }
 
+    @Test fun pluginMessageIdsComeFromTheLogAndNeverFromRowKeys() {
+        val log = ChatTranscript()
+        seed(log, "{}", event(1, "user/message",
+            """{"role":"user","id":"prompt-id","source":{"kind":"user"},"content":[{"type":"text","text":"hello"}]}"""),
+            event(2, "assistant/message",
+            """{"turn":1,"step":1,"message":{"role":"assistant","source":{"kind":"model"},"id":"reply-id","content":[{"type":"text","text":"answer"}]}}"""))
+        assertEquals("prompt-id", log.items.filterIsInstance<UserChatItem>().single().messageId)
+        assertEquals("reply-id", log.items.filterIsInstance<AssistantChatItem>().single().messageId)
+    }
+
     @Test fun foldHonoursEachSeedAndKeepsFinishedTodosUntilTheNextTurn() {
         val log = ChatTranscript()
         seed(log, """{"goal":$goal,"plan":{"pending":true}}""",
@@ -157,6 +167,12 @@ class NativeChatProgressTest {
                     peer.item(host, JSONObject("""{"type":"emit","event":"cordis/$name","args":[]}"""))
                     val updated = withTimeout(5000) { chat.state.first { it.cordisRevision == ready.cordisRevision + i + 1 } }
                     assertSame(paused.actions, updated.actions)
+                    assertEquals(ready.directoryRevision, updated.directoryRevision)
+                }
+                for ((i, name) in listOf("added", "status", "removed").withIndex()) {
+                    peer.item(host, JSONObject("""{"type":"emit","event":"api-session/$name","args":["child",true]}"""))
+                    val updated = withTimeout(5000) { chat.state.first { it.directoryRevision == ready.directoryRevision + i + 1 } }
+                    assertEquals(ready.cordisRevision + 4L, updated.cordisRevision)
                 }
                 assertEquals(2L, paused.goalActivation?.revision)
                 assertEquals(1, peer.receivedFrames.count { it.optString("endpoint") == "session/follow" })

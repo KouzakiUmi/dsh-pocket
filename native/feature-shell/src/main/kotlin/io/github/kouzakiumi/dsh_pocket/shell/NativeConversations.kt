@@ -387,6 +387,7 @@ private fun HostDestinations(
             WallpaperBackdrop(!options.animations, options.lightweight) { wallpaper ->
                 CompositionLocalProvider(LocalChatPreferences provides options.chat.copy(wallpaper = wallpaper, visualReplies = options.visualReplies)) {
                     ChatListContent(
+                        botAlerts = botAlerts,
                         model = model, strings = strings, inbox = inbox, quick = quick, simple = options.simple,
                         reducedMotion = !options.animations || options.lightweight,
                         onSetupPage = onSetupPage,
@@ -538,7 +539,7 @@ private fun HostDestinations(
             if (selected === model.selection && model.owns(carrier)) {
                 io.github.kouzakiumi.dsh_pocket.agent.AgentTeamPage(carrier, selected?.id.orEmpty(), strings, back,
                     current = { model.selection === selected && model.owns(carrier) && nav.currentBackStackEntry === entry },
-                    workOnly = model.workOnly)
+                    workOnly = model.workOnly, drafts = model.childDrafts)
             } else LaunchedEffect(entry) { if (nav.currentBackStackEntry === entry) back() }
         }
         composable<ArtifactsRoute> { entry ->
@@ -789,6 +790,7 @@ private fun BackgroundNoticeRow(
 
 @Composable
 private fun ChatListContent(
+    botAlerts: BotAlerts?,
     model: ChatHostModel, strings: L10n, inbox: ShellInbox, onSettings: () -> Unit, navigate: (Any) -> Unit,
     onEngine: () -> Unit, onSettingsSearch: () -> Unit, quick: QuickPanelState,
     simple: Boolean, reducedMotion: Boolean, onSetupPage: (ShellPage) -> Unit,
@@ -867,6 +869,44 @@ private fun ChatListContent(
         val manage: (() -> Unit)? = workspaceActions?.let { actions ->
             { if (model.workspaceActions === actions) managing = true }
         }
+        fun openFeature(id: String) {
+            if (model.drawer !== shell || model.selection !== chat) return
+            closePanels()
+            when (id) {
+                "session-detail" -> showDetails(DetailTab.Trajectory)
+                "files" -> navigate(WorkspaceBrowserPage)
+                "terminal" -> navigate(TerminalRoutePage)
+                "export" -> navigate(ExportRoutePage)
+                "jobs" -> navigate(JobsRoute)
+                "artifacts" -> navigate(ArtifactsRoute)
+                "plan-goal" -> showDetails(DetailTab.Progress)
+                "ds-bot" -> navigate(BotsRoute)
+                "cordis" -> navigate(CordisRoute)
+                "subagents" -> showDetails(DetailTab.Subagents)
+                "agent-team" -> navigate(TeamRoute)
+                "skills" -> navigate(SkillSettingsPage)
+                "reference", "voice-input" -> Unit // Return to the editor as in feature_catalog.dart.
+                "schedules" -> navigate(ScheduleSettingsPage)
+                "plugins" -> navigate(PluginSettingsPage())
+                "hive" -> navigate(RoomsRoute())
+                "cot-translation" -> navigate(PluginSettingsPage("@deepseek-ai/dsh-experimental-cot-translation-bundle"))
+                "forum" -> onSetupPage(ShellPage.Forum)
+                "community" -> onSetupPage(ShellPage.Community)
+                "share-profile" -> inbox.offer(ShellEntry.Share())
+                "search" -> navigate(LibraryRoute)
+                "workspaces" -> manage?.invoke()
+                "web" -> navigate(SessionWebRoute)
+                "models" -> navigate(ProviderSettingsPage)
+                "permission" -> navigate(HostSettingsPage(ShellPage.Permissions))
+                "phone" -> onSetupPage(ShellPage.Phone)
+                "remote" -> navigate(RemoteHostsPage)
+                "settings-search" -> onSettingsSearch()
+                "settings" -> onSettings()
+                "new-chat" -> createChat(shell.workspaceId)
+                else -> ShellPage.parse("dshgo://open/$id")?.let { inbox.offer(ShellEntry.Page(it)) }
+                    ?: run { model.error = strings.remoteUnavailable }
+            }
+        }
         val labels = remember(strings) { ChatHomeLabels.from(strings) }
         val delivery = inbox.current?.takeIf {
             it.routed && !it.entry.opensRemote() && (it.entry as? ShellEntry.Page)?.page?.availableBeforeLogin != true
@@ -929,7 +969,9 @@ private fun ChatListContent(
                 onAdd = addWorkspace, onManage = manage, sessions = model.sessions,
                 archivedIds = workspace.archivedIds, local = model.managedLocal)
         }
+        val botDrawer = botAlerts.drawer(model.sessions, workspace, shell.workspaceId, strings) { navigate(BotsRoute) }
         ChatHomeShell(
+            leading = botDrawer.leading,
             hostLabel = hostLabel, hostKind = model.hostKind,
             hostStatus = if (drawerStatus == ChatHomeStatus.Ready) strings.remoteConnected else null,
             onSwitchHost = { navigate(RemoteHostsPage) }, onOpenLibrary = { navigate(LibraryRoute) },
@@ -937,7 +979,7 @@ private fun ChatListContent(
             onHostDetails = if (model.managedLocal) onEngine else null,
             onOpenFeatures = ::showFeatures, onAddWorkspace = addWorkspace, detailOpen = details != null,
             pendingIds = if (pending && chat != null) setOf(chat.id) else emptySet(),
-            sessions = if (workspaceActions == null) emptyList() else model.sessions,
+            sessions = if (workspaceActions == null) emptyList() else botDrawer.sessions,
             labels = labels,
             state = shell,
             onOpenSession = { id ->
@@ -972,37 +1014,7 @@ private fun ChatListContent(
                     simple, back = { features = false }, more = ::showMore) { id ->
                     if (model.drawer !== shell || model.selection !== chat) return@AllFeaturesPage
                     features = false
-                    when (id) {
-                        "session-detail" -> showDetails(DetailTab.Trajectory)
-                        "files" -> navigate(WorkspaceBrowserPage)
-                        "terminal" -> navigate(TerminalRoutePage)
-                        "export" -> navigate(ExportRoutePage)
-                        "jobs" -> navigate(JobsRoute)
-                        "artifacts" -> navigate(ArtifactsRoute)
-                        "plan-goal" -> showDetails(DetailTab.Progress)
-                        "ds-bot" -> navigate(BotsRoute)
-                        "cordis" -> navigate(CordisRoute)
-                        "subagents" -> showDetails(DetailTab.Subagents)
-                        "agent-team" -> navigate(TeamRoute)
-                        "skills" -> navigate(SkillSettingsPage)
-                        "reference", "voice-input" -> Unit // Return to the editor as in feature_catalog.dart.
-                        "schedules" -> navigate(ScheduleSettingsPage)
-                        "plugins" -> navigate(PluginSettingsPage())
-                        "hive" -> navigate(RoomsRoute())
-                        "cot-translation" -> navigate(PluginSettingsPage("@deepseek-ai/dsh-experimental-cot-translation-bundle"))
-                        "forum" -> onSetupPage(ShellPage.Forum)
-                        "community" -> onSetupPage(ShellPage.Community)
-                        "share-profile" -> inbox.offer(ShellEntry.Share())
-                        "search" -> navigate(LibraryRoute)
-                        "workspaces" -> manage?.invoke()
-                        "web" -> navigate(SessionWebRoute)
-                        "models" -> navigate(ProviderSettingsPage)
-                        "permission" -> navigate(HostSettingsPage(ShellPage.Permissions))
-                        "phone" -> onSetupPage(ShellPage.Phone)
-                        "remote" -> navigate(RemoteHostsPage)
-                        "settings-search" -> onSettingsSearch()
-                        else -> model.error = strings.remoteUnavailable
-                    }
+                    openFeature(id)
                 }
             }
             if (expanded) ChatSidePanel(chat, strings, onClose = { expanded = false }) {
@@ -1077,102 +1089,105 @@ private fun ChatListContent(
             fun visit(page: Any) {
                 if (active()) { closePanels(); navigate(page) }
             }
-            if (shortcuts && quick.canOpen(chat != null)) {
-                ConversationQuickPanel(chat, model, selectedHost, strings, hostLabel, quick.items,
-                    current = { active() && shortcuts }, close = ::closePanels,
-                    open = ::quickAction, details = ::showDetails, terminal = { visit(TerminalRoutePage) },
-                    rename = model.sessions.firstOrNull { it.sessionId == chat?.id }?.let { row ->
-                        { closePanels(); editing = row }
-                    })
-            }
-            val swipe = if (quick.canOpen(chat != null) && details == null) Modifier.openChatPanel {
-                if (active()) { closePanels(); shortcuts = true }
-            } else Modifier
-            BoxWithConstraints(Modifier.fillMaxSize()) {
-                val presentation = detailPresentation(maxWidth.value, maxHeight.value)
-                val beside = details != null && presentation == DetailPresentation.Panel
-                val panel = if (shell.sidebarPersistent) minOf(panelWidth(maxWidth.value + 321f).dp,
-                    (maxWidth - 600.dp).coerceAtLeast(320.dp)) else panelWidth(maxWidth.value).dp
-                Row(Modifier.fillMaxSize()) {
-                    Column(Modifier.weight(1f).fillMaxHeight().then(swipe)
-                        .testTag(if (model.status == ChatHomeStatus.Ready) "directory-ready" else "directory-waiting")) {
-                        if (model.status == ChatHomeStatus.Failed) {
-                            TextButton(onClick = { if (model.drawer === shell) model.refresh() },
-                                modifier = Modifier.testTag("directory-retry")) {
-                                Text(strings.shellChatsLoadFailed + " · " + strings.commonRetry)
-                            }
-                        } else if (model.workspaceFailed) {
-                            TextButton(onClick = {
-                                if (model.drawer === shell && model.workspaceFailed) model.followWorkspace()
-                            }, modifier = Modifier.testTag("workspace-retry")) {
-                                Text(strings.remoteWorkspaceErrLoad + " · " + strings.commonRetry)
-                            }
-                        }
-                        if (view.failed) {
-                            BackgroundNoticeRow(
-                                strings.commonSaveFailed, "view-save-failed", strings.commonClose, "view-save-dismiss",
-                                error = true, onClick = view::dismissFailure,
-                            )
-                        }
-                        ChatBackgroundNotice(model, strings, inbox)
-                        if (chat == null) {
-                            model.error?.let { message ->
-                                BackgroundNoticeRow(message, "entry-failed", strings.commonClose, "entry-dismiss", true) {
-                                    model.error = null
+            WithChatExtensions(model, chat, strings, ::openFeature, ::closePanels) { extensionEditor ->
+                if (shortcuts && quick.canOpen(chat != null)) {
+                    ConversationQuickPanel(chat, model, selectedHost, strings, hostLabel, quick.items,
+                        current = { active() && shortcuts }, close = ::closePanels,
+                        open = ::quickAction, details = ::showDetails, terminal = { visit(TerminalRoutePage) },
+                        rename = model.sessions.firstOrNull { it.sessionId == chat?.id }?.let { row ->
+                            { closePanels(); editing = row }
+                        })
+                }
+                val swipe = if (quick.canOpen(chat != null) && details == null) Modifier.openChatPanel {
+                    if (active()) { closePanels(); shortcuts = true }
+                } else Modifier
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val presentation = detailPresentation(maxWidth.value, maxHeight.value)
+                    val beside = details != null && presentation == DetailPresentation.Panel
+                    val panel = if (shell.sidebarPersistent) minOf(panelWidth(maxWidth.value + 321f).dp,
+                        (maxWidth - 600.dp).coerceAtLeast(320.dp)) else panelWidth(maxWidth.value).dp
+                    Row(Modifier.fillMaxSize()) {
+                        Column(Modifier.weight(1f).fillMaxHeight().then(swipe)
+                            .testTag(if (model.status == ChatHomeStatus.Ready) "directory-ready" else "directory-waiting")) {
+                            if (model.status == ChatHomeStatus.Failed) {
+                                TextButton(onClick = { if (model.drawer === shell) model.refresh() },
+                                    modifier = Modifier.testTag("directory-retry")) {
+                                    Text(strings.shellChatsLoadFailed + " · " + strings.commonRetry)
+                                }
+                            } else if (model.workspaceFailed) {
+                                TextButton(onClick = {
+                                    if (model.drawer === shell && model.workspaceFailed) model.followWorkspace()
+                                }, modifier = Modifier.testTag("workspace-retry")) {
+                                    Text(strings.remoteWorkspaceErrLoad + " · " + strings.commonRetry)
                                 }
                             }
-                            NewChatPage(model, draft, strings, drawerStatus == ChatHomeStatus.Ready, images,
-                                openCall = { call = true },
-                                drawer = if (shell.sidebarPersistent) null else drawer,
-                                onFeatures = ::showFeatures,
-                                hive = { HiveHeaderButton(model, null, strings) { visit(RoomsRoute(it)) } },
-                                onAgents = { navigate(AgentRoutePage) },
-                                workspaceTitle = workspace?.workspaces?.firstOrNull { it.workspaceId == shell.workspaceId }
-                                    ?.drawerTitle(strings.stateDefaultWorkspace) ?: strings.stateDefaultWorkspace,
-                                onWorkspace = { if (workspaceActions != null) chooseWorkspace = true },
-                                onMediaSettings = { navigate(MediaSettingsPage) },
-                            )
-                        } else {
-                            ActiveChat(model, chat, strings, if (shell.sidebarPersistent) null else drawer, inbox,
-                                images = images, timeline = timeline, reducedMotion = reducedMotion,
-                                openCall = { call = true }, callOpen = call,
-                                openDetails = { if (beside) closePanels() else showDetails(DetailTab.Trajectory) },
-                                headerActions = {
-                                    SessionHeaderAgents(model, chat, strings,
-                                        onTeam = { visit(TeamRoute) }, onChildren = { showDetails(DetailTab.Subagents) })
-                                    HiveHeaderButton(model, chat, strings) { visit(RoomsRoute(it)) }
+                            if (view.failed) {
+                                BackgroundNoticeRow(
+                                    strings.commonSaveFailed, "view-save-failed", strings.commonClose, "view-save-dismiss",
+                                    error = true, onClick = view::dismissFailure,
+                                )
+                            }
+                            ChatBackgroundNotice(model, strings, inbox)
+                            if (chat == null) {
+                                model.error?.let { message ->
+                                    BackgroundNoticeRow(message, "entry-failed", strings.commonClose, "entry-dismiss", true) {
+                                        model.error = null
+                                    }
+                                }
+                                NewChatPage(model, draft, strings, drawerStatus == ChatHomeStatus.Ready, images,
+                                    openCall = { call = true },
+                                    drawer = if (shell.sidebarPersistent) null else drawer,
+                                    onFeatures = ::showFeatures,
+                                    hive = { HiveHeaderButton(model, null, strings) { visit(RoomsRoute(it)) } },
+                                    onAgents = { navigate(AgentRoutePage) },
+                                    workspaceTitle = workspace?.workspaces?.firstOrNull { it.workspaceId == shell.workspaceId }
+                                        ?.drawerTitle(strings.stateDefaultWorkspace) ?: strings.stateDefaultWorkspace,
+                                    onWorkspace = { if (workspaceActions != null) chooseWorkspace = true },
+                                    onMediaSettings = { navigate(MediaSettingsPage) },
+                                )
+                            } else {
+                                ActiveChat(model, chat, strings, if (shell.sidebarPersistent) null else drawer, inbox,
+                                    images = images, timeline = timeline, reducedMotion = reducedMotion,
+                                    openCall = { call = true }, callOpen = call, editor = extensionEditor,
+                                    openPlugins = { showDetails(DetailTab.Plugins) },
+                                    openDetails = { if (beside) closePanels() else showDetails(DetailTab.Trajectory) },
+                                    headerActions = {
+                                        SessionHeaderAgents(model, chat, strings,
+                                            onTeam = { visit(TeamRoute) }, onChildren = { showDetails(DetailTab.Subagents) })
+                                        HiveHeaderButton(model, chat, strings) { visit(RoomsRoute(it)) }
+                                    },
+                                    onTrajectory = { showDetails(DetailTab.Trajectory) },
+                                    openFeatures = ::showFeatures, openTerminal = { navigate(TerminalRoutePage) },
+                                    openExport = { navigate(ExportRoutePage) },
+                                    previewFile = { cwd, path -> navigate(ChatFilePreview(chat, cwd, path)) },
+                                    create = if (drawerStatus == ChatHomeStatus.Ready) {
+                                        { if (model.selection === chat) createChat(shell.workspaceId) }
+                                    } else null,
+                                )
+                            }
+                        }
+                        val initial = details
+                        if (initial != null && chat != null && active()) {
+                            ConversationDetails(model, chat, selectedHost, strings, initial, presentation, panel,
+                                current = { active() && details != null }, back = ::closePanels, more = ::showMore,
+                                terminal = { visit(TerminalRoutePage) }, plugins = { visit(PluginSettingsPage()) },
+                                renderMarkdown = { text ->
+                                    ChatMarkdown(text, onLink = chatLinkHandler(model, chat, inbox, strings),
+                                        labels = ChatMarkdownLabels.fromL10n(strings))
                                 },
-                                onTrajectory = { showDetails(DetailTab.Trajectory) },
-                                openFeatures = ::showFeatures, openTerminal = { navigate(TerminalRoutePage) },
-                                openExport = { navigate(ExportRoutePage) },
-                                previewFile = { cwd, path -> navigate(ChatFilePreview(chat, cwd, path)) },
-                                create = if (drawerStatus == ChatHomeStatus.Ready) {
-                                    { if (model.selection === chat) createChat(shell.workspaceId) }
-                                } else null,
-                            )
+                                jump = { seq ->
+                                    closePanels()
+                                    scope.launch {
+                                        if (!active()) return@launch
+                                        val index = chat.session.state.value.items.indexOfFirst { it is UserChatItem && it.seq == seq }
+                                        if (index >= 0) {
+                                            timeline.onUserScroll()
+                                            timeline.listState.scrollToItem(index)
+                                            timeline.refreshPinned()
+                                        } else model.error = strings.activityStepMissing
+                                    }
+                                })
                         }
-                    }
-                    val initial = details
-                    if (initial != null && chat != null && active()) {
-                        ConversationDetails(model, chat, selectedHost, strings, initial, presentation, panel,
-                            current = { active() && details != null }, back = ::closePanels, more = ::showMore,
-                            terminal = { visit(TerminalRoutePage) }, plugins = { visit(PluginSettingsPage()) },
-                            renderMarkdown = { text ->
-                                ChatMarkdown(text, onLink = chatLinkHandler(model, chat, inbox, strings),
-                                    labels = ChatMarkdownLabels.fromL10n(strings))
-                            },
-                            jump = { seq ->
-                                closePanels()
-                                scope.launch {
-                                    if (!active()) return@launch
-                                    val index = chat.session.state.value.items.indexOfFirst { it is UserChatItem && it.seq == seq }
-                                    if (index >= 0) {
-                                        timeline.onUserScroll()
-                                        timeline.listState.scrollToItem(index)
-                                        timeline.refreshPinned()
-                                    } else model.error = strings.activityStepMissing
-                                }
-                            })
                     }
                 }
             }
@@ -1187,7 +1202,7 @@ private fun ChatListContent(
         }
         editing?.let { row ->
             key(workspaceActions, row) {
-                SessionEditor(model, row, workspaceActions, strings) { if (editing === row) editing = null }
+                SessionEditor(model, row, workspaceActions, strings, scope, ::openFeature) { if (editing === row) editing = null }
             }
         }
     }
@@ -1230,7 +1245,7 @@ private fun SessionEditor(
     model: ChatHostModel,
     row: SessionSummary,
     actions: WorkspaceActions?,
-    strings: L10n,
+    strings: L10n, parent: kotlinx.coroutines.CoroutineScope, openPage: (String) -> Unit,
     dismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -1282,6 +1297,7 @@ private fun SessionEditor(
                     },
                     enabled = current?.running == false,
                 ) { Text(strings.shellArchive) }
+                SessionExtensionRows(model, id, strings, { editable() != null }, openPage, dismiss, parent)
                 if (saving) LinearProgressIndicator()
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
@@ -1362,11 +1378,17 @@ private fun chatLinkHandler(
 private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                        drawer: (() -> Unit)?, inbox: ShellInbox, previewFile: (String?, String) -> Unit,
                        images: ChatImageInput, timeline: ChatTimelineState, reducedMotion: Boolean,
-                       openCall: () -> Unit, callOpen: Boolean,
+                       openCall: () -> Unit, callOpen: Boolean, editor: ExtensionEditor, openPlugins: () -> Unit,
                        openDetails: () -> Unit, headerActions: @Composable () -> Unit, onTrajectory: () -> Unit,
                        openFeatures: () -> Unit, openTerminal: () -> Unit, openExport: () -> Unit, create: (() -> Unit)?) {
     val frame by key(chat) { chat.session.state.collectAsStateWithLifecycle() }
     val actions = frame.actions
+    LaunchedEffect(chat, actions, frame.directoryRevision) {
+        if (actions != null && frame.directoryRevision > 0) {
+            kotlinx.coroutines.delay(400)
+            model.refreshSessionRows(chat, actions)
+        }
+    }
     val requests = if (actions == null) emptyList() else key(actions) {
         actions.pending.collectAsStateWithLifecycle().value
     }
@@ -1396,6 +1418,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     val generation = chat.generation
     if (picking) ChatAttachmentSheet(strings, images, includeFiles = true, onDismiss = { picking = false },
         onGenerate = if (actions != null && host.allowsEndpoint("settings/describe")) ({ chooseMedia = true }) else null,
+        tools = { ComposerTools(chat, { picking && model.selection === chat && !chat.busy }) { picking = false } },
         current = { picking && model.selection === chat && !chat.busy })
     if (chooseMedia && actions != null) {
         fun active() = chooseMedia && model.selection === chat && chat.owns(actions) && !chat.busy
@@ -1508,7 +1531,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     }
     val workspaceCwd = frame.cwd
     ChatScreen(state, strings, ChatScreenCallbacks(
-        showRequests = !callOpen,
+        showRequests = !callOpen, onEditor = { editor.field = it },
         loadImage = imageLoader,
         workspaceCwd = workspaceCwd,
         onWorkspaceFile = { path -> previewFile(workspaceCwd, path) },
@@ -1527,6 +1550,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                 stopping = chat.stopping, pending = manualRequests)
         },
         queuedPrompts = {
+            if (actions != null && !frame.running) ComposerExtensions(chat, strings, openPlugins)
             SlashChoices(query, catalog, !chat.busy) { command ->
                 chat.draft = slashCompletion(chat.draft, command).text
                 chat.draftVersion++
@@ -1616,7 +1640,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         } },
         onEdit = actions?.let { available -> { item ->
             if (item.files.isEmpty() && item.images.isEmpty()) {
-                model.fork(chat, available, item.seq, item.text, strings.stateChatForkUnavailable)
+                model.fork(chat, available, item.seq, withoutAppNotes(item.text), strings.stateChatForkUnavailable)
             } else model.error = strings.stateChatAttachmentInvalid
         } },
         onLink = chatLinkHandler(model, chat, inbox, strings),

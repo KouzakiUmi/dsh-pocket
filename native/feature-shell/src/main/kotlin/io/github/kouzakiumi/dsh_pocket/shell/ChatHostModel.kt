@@ -102,6 +102,8 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         val key = UUID.randomUUID().toString()
         val binding: Int = connection.binding(bindings)
         val approvalAttempts = ApprovalAttempts()
+        val childDrafts = io.github.kouzakiumi.dsh_pocket.agent.ChildDrafts(
+            read = { view.drafts.take(it)?.text }, write = { id, text -> view.drafts.save(id, text, null) })
         val drawer = ChatHomeShellState()
         var newChat by mutableStateOf(NewConversation(view.drafts.take(NEW_DRAFT)?.text.orEmpty()))
         var firstSend: Job? = null
@@ -167,6 +169,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     }
     val chatDirectory get() = host?.takeIf { it.connection.hasDsh }?.directory
     val chatView get() = host?.view
+    val childDrafts get() = host?.childDrafts
     fun setMemberChat(source: DshCarrier, key: String?): Boolean {
         val owner = host?.takeIf { it.carrier === source } ?: return false
         if (key != null && key.isBlank()) return false
@@ -403,6 +406,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             }
         }
         shortcutStrings = null
+        host?.childDrafts?.close()
         if (signOut) host?.view?.state?.signOut()
         sessionAlerts?.stop()
         schedules(false)
@@ -718,6 +722,21 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
 
     fun refresh() = directory { null }
 
+    /** Coalesce the host feed without putting the open editor back into its loading state. */
+    suspend fun refreshSessionRows(chat: Conversation, registration: SessionActions) {
+        val source = directoryHost ?: return
+        val before = directoryTask
+        if (!current(chat, registration) || before?.isActive == true) return
+        val rows = try { source.directory.listSessions() }
+        catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { return }
+        currentCoroutineContext().ensureActive()
+        if (directoryHost === source && directoryTask === before && current(chat, registration)) {
+            hostSessions = rows
+            sessions = rows.filterNot { it.isSubagent }
+        }
+    }
+
     fun openRecent(delivery: ShellDelivery, missing: String) {
         val source = directoryHost ?: return
         val registry = workspace ?: return
@@ -898,6 +917,22 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         } finally {
             reader.close()
             if (reader === scheduledOwner) scheduledOwner = null
+        }
+    }
+
+    // A plugin's explicit slash command must never fall back to sending an ordinary prompt,
+    // or consume a matching unsent draft in the keyboard.
+    fun extensionCommand(chat: Conversation, line: String, failure: String) {
+        val actions = chat.session.state.value.actions
+        if (actions == null || chat.busy || !current(chat, actions)) {
+            if (current(chat)) error = failure
+            return
+        }
+        chat.busy = true
+        chat.runOperation(actions, failure, { chat.busy = false }) {
+            val output = actions.commands.executeCommand(line)
+            checkCurrent(chat, actions)
+            chat.commandResult = output?.takeIf { it.isNotBlank() }
         }
     }
 

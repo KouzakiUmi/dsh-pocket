@@ -16,6 +16,7 @@ class UserChatItem(
     val files: List<FileAttachment>,
     val requestId: String? = null,
     val sourceKind: String = "user",
+    val messageId: String? = null,
 ) : ChatItem {
     override val key: String = "u$seq"
 }
@@ -36,6 +37,7 @@ class AssistantChatItem(
     val model: String? = null,
     val rowKey: String? = null,
     val images: List<ImageAttachment> = emptyList(),
+    val messageId: String? = null,
 ) : ChatItem {
     /// `a<seq>` for durable messages, `d<attemptId>` for live drafts.
     override val key: String get() = rowKey ?: id

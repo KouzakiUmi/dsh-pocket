@@ -151,13 +151,15 @@ private fun UserMessage(
     loadImage: (suspend (ImageAttachment) -> ByteArray)?,
 ) {
     val style = DshThemeTokens.style
-    val body = remember(item.text) { chatBubbleText(item.text) }
-    var menu by remember(item.text) { mutableStateOf(false) }
+    val visible = remember(item.text) { withoutAppNotes(item.text) }
+    val presentation = labels.visualStrings?.let { visualReplyChip(visible, it) } ?: visible
+    val body = remember(presentation) { chatBubbleText(presentation) }
+    var menu by remember(visible) { mutableStateOf(false) }
     val edit = onEdit?.let { edit -> { edit(item) } }
     val tag = "$TIMELINE_ITEM_TAG-$itemKey"
     if (menu) MessageMenu(
-        itemKey, item.text, labels, onQuote, wholeQuote = body.body,
-        onEdit = edit, onClose = { menu = false },
+        itemKey, visible, labels, onQuote, wholeQuote = body.body,
+        onEdit = edit, messageId = item.messageId, onClose = { menu = false },
     )
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
         Column(
@@ -169,13 +171,13 @@ private fun UserMessage(
             item.files.forEach { file ->
                 FileAttachmentTile(file, labels.file, onFileAttachment?.let { callback -> { callback(file) } })
             }
-            if (item.text.isNotBlank() || (item.files.isEmpty() && item.images.isEmpty())) {
+            if (visible.isNotBlank() || (item.files.isEmpty() && item.images.isEmpty())) {
                 UserBubbleSurface(
                     Modifier.testTag("$tag-bubble").messageGestures(
                         labels, onTap = { timeline.toggleStamp(itemKey) }, onMenu = { menu = true }, onEdit = edit,
                     ),
                 ) {
-                    BoundedMessage(item.text, labels, maskPreview = true) {
+                    BoundedMessage(visible, labels, maskPreview = true) {
                         body.quote?.let { quote ->
                             val line = remember(quote) { chatQuotePreview(quote) }
                             val ink = LocalContentColor.current
@@ -233,7 +235,7 @@ private fun AssistantMessage(
     val fork = onFork?.takeIf { item.settledReply && showActions }?.let { fork -> { fork(item) } }
     val hasText = item.text.isNotBlank()
     if (menu && hasText && !item.streaming) {
-        MessageMenu(itemKey, item.text, labels, onQuote, onFork = fork, onClose = { menu = false })
+        MessageMenu(itemKey, item.text, labels, onQuote, onFork = fork, messageId = item.messageId, onClose = { menu = false })
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (item.reasoning.isNotBlank()) {

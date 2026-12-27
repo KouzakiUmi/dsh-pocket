@@ -505,6 +505,7 @@ fun ChatAttachmentSheet(
     includeFiles: Boolean,
     onDismiss: () -> Unit,
     onGenerate: (() -> Unit)? = null,
+    tools: (@Composable () -> Unit)? = null,
     current: () -> Boolean,
 ) {
     fun pick(action: () -> Unit) {
@@ -525,6 +526,7 @@ fun ChatAttachmentSheet(
         if (onGenerate != null) TextButton(onClick = { pick(onGenerate) }, modifier = Modifier.fillMaxWidth()) {
             Text(strings.mediaInstallTitle)
         }
+        tools?.invoke()
         TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().testTag("chat-picker-close")) {
             Text(strings.commonCancel)
         }

@@ -14,6 +14,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatTimelineModelTest {
+    @Test fun onlyCompleteVoiceInstructionsAreExcludedFromTheDisplayedMessage() {
+        assertEquals("question\nsecond", withoutAppNotes("<dsh-note>call</dsh-note>\nquestion\n<dsh-note>cut</dsh-note>second"))
+        assertEquals("literal <dsh-note>", withoutAppNotes("literal <dsh-note>"))
+    }
     @Test fun upwardMovementRequiresTheSameRowsAndViewport() {
         val position = TimelinePosition(first = 5, offset = 60, count = 40, viewport = IntSize(320, 580))
         assertFalse(position.movedUpFrom(null))

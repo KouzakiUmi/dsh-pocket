@@ -131,6 +131,28 @@ class ChatTimelineTest {
         assertEquals(1, files)
     }
 
+    @Test fun pluginActsOnTheHostMessageIdAndOnlyTheSelectedPassage() {
+        val events = mutableListOf<Pair<String, String>>()
+        val action = ChatMessageAction("Translate", "Example", "translate", false) { id, body -> events.add(id to body) }
+        val user = UserChatItem(1, 1, "first", emptyList(), emptyList(), messageId = "host-user")
+        val reply = AssistantChatItem("a2", "answer", "", seq = 2, messageId = "host-answer")
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalChatMessageActions provides listOf(action)) {
+                    ChatTimeline(listOf(user, reply), buildChatTimelineLabels(L10n.of(L10nLocale.En)))
+                }
+            }
+        }
+        rule.onNodeWithTag("chat_item-u1-bubble").performSemanticsAction(SemanticsActions.OnLongClick)
+        rule.onNodeWithTag("message-action-translate").performScrollTo().performClick()
+        rule.onNodeWithTag("chat_item-a2-more").performClick()
+        rule.onNodeWithTag("chat_item-a2-select").performClick()
+        rule.onNodeWithTag("message-action-translate").assertDoesNotExist()
+        rule.onNodeWithTag("chat_item-a2-selection").performSemanticsAction(SemanticsActions.SetSelection) { it(1, 4, false) }
+        rule.onNodeWithTag("message-action-translate").performClick()
+        rule.runOnIdle { assertEquals(listOf("host-user" to "first", "host-answer" to "nsw"), events) }
+    }
+
     @Test fun quotedPromptUsesItsOwnBodyAndTappingMessagesSwitchesTheTimestamp() {
         val question = UserChatItem(1, 1_700_000_000_000L, "> prior\n\nask again", emptyList(), emptyList())
         val reply = AssistantChatItem("a2", "answer", "", seq = 2, time = 1_700_000_060_000L, model = "test-model")

@@ -137,6 +137,28 @@ private fun ReplyButton(image: ImageVector, label: String, tag: String, onClick:
     }
 }
 
+/** A durable message has a host id independent of the timeline row and turn. */
+data class ChatMessageAction(
+    val label: String, val source: String, val key: String, val busy: Boolean,
+    val run: (id: String, text: String) -> Unit,
+)
+
+val LocalChatMessageActions = androidx.compose.runtime.compositionLocalOf<List<ChatMessageAction>> { emptyList() }
+
+@Composable
+private fun MessageExtensions(id: String?, passage: String, close: () -> Unit) {
+    if (id.isNullOrBlank() || passage.isBlank()) return
+    val actions = LocalChatMessageActions.current
+    actions.groupBy { it.source }.forEach { (source, group) ->
+        DshSheetGroup {
+            group.forEach { action ->
+                DshSettingsRow(action.label, Modifier.testTag("message-action-" + action.key), subtitle = source,
+                    showChevron = false, enabled = !action.busy, onClick = { close(); action.run(id, passage) })
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MessageMenu(
@@ -147,6 +169,7 @@ internal fun MessageMenu(
     wholeQuote: String = text,
     onEdit: (() -> Unit)? = null,
     onFork: (() -> Unit)? = null,
+    messageId: String? = null,
     onClose: () -> Unit,
 ) {
     val strings = labels.visualStrings
@@ -185,6 +208,8 @@ internal fun MessageMenu(
                         }
                     },
             )
+            if (!selection.collapsed) MessageExtensions(messageId,
+                text.substring(selection.min, selection.max), onClose)
         } else {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(remember(text) { chatQuotePreview(text) }, Modifier.padding(horizontal = 20.dp),
@@ -199,6 +224,7 @@ internal fun MessageMenu(
                     if (onQuote != null && wholeQuote.isNotBlank()) DshSettingsRow(labels.quote,
                         Modifier.testTag("$tag-quote"), showChevron = false, onClick = { onClose(); onQuote(wholeQuote) })
                 }
+                MessageExtensions(messageId, text, onClose)
                 if (onEdit != null || onFork != null) DshSheetGroup {
                     if (onFork != null) DshSettingsRow(labels.fork, Modifier.testTag("$tag-menu-fork"),
                         subtitle = strings?.chatBranchHint, showChevron = false, onClick = { onClose(); onFork() })

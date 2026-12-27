@@ -31,13 +31,14 @@ class NativeChatFrame internal constructor(
     val progress: NativeChatProgress = NativeChatProgress(),
     val goalActivation: NativeGoalActivation? = null,
     val cordisRevision: Long = 0,
+    val directoryRevision: Long = 0,
 ) {
     enum class Phase { LOADING, READY, RECONNECTING, SIGN_IN_REQUIRED, REFUSED, CHILD, PAUSED, CLOSED }
 
     internal fun unavailable(next: Phase) =
         NativeChatFrame(session, title, items, false, oldestSeq, hasMore, null, next, turnEnd, transportRetry,
             cwd = cwd, presentedFiles = presentedFiles,
-            cordisRevision = cordisRevision,
+            cordisRevision = cordisRevision, directoryRevision = directoryRevision,
             artifactLog = artifactLog.takeIf { next == Phase.PAUSED && (phase == Phase.READY || phase == Phase.PAUSED) })
 }
 

@@ -152,6 +152,7 @@ data class ChatScreenCallbacks(
     val workspaceCwd: String? = null,
     val onWorkspaceFile: ((String) -> Unit)? = null,
     val showRequests: Boolean = true,
+    val onEditor: ((TextFieldState?) -> Unit)? = null,
 )
 
 /** Stable test tags for Compose UI regressions. */
@@ -214,6 +215,10 @@ fun ChatScreen(
         var selectedChange by remember(signedOut) { mutableStateOf<ChatFileChange?>(null) }
         // The conversation owns rotation recovery. Keep large drafts and shared content out of Bundles.
         val draftState = remember { TextFieldState(initialText = state.initialDraft) }
+        androidx.compose.runtime.DisposableEffect(draftState) {
+            currentCallbacks.onEditor?.invoke(draftState)
+            onDispose { currentCallbacks.onEditor?.invoke(null) }
+        }
         // Dictation and slash completion replace only the field. The timeline, quote,
         // IME focus and in-flight request cards keep their session identity.
         var appliedRevision by remember { mutableIntStateOf(state.draftRevision) }

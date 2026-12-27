@@ -5,8 +5,10 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.*
 private val appNotes = Regex("""<dsh-note>[\s\S]*?</dsh-note>\n?""")
 private val spaces = Regex("""\s+""")
 
+fun withoutAppNotes(text: String): String = if ("<dsh-note>" in text) appNotes.replace(text, "") else text
+
 internal fun sessionPrompt(text: String): String {
-    val shown = if ("<dsh-note>" in text) appNotes.replace(text, "") else text
+    val shown = withoutAppNotes(text)
     val preview = if (shown.length <= 1024) shown else MessageChunks(shown)[0]
     return chatMaskedText(spaces.replace(preview.trim(), " "))
 }
