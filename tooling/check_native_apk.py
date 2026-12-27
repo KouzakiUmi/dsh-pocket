@@ -76,6 +76,10 @@ def verify_assets(apk):
         "assets/licenses/jsch/LICENSE.txt", "assets/licenses/jsch/LICENSE.jBCrypt.txt", "assets/licenses/jsch/LICENSE.JZlib.txt",
         "assets/licenses/webrtc-150.7871.04.md", f"lib/{ABI}/libjingle_peerconnection_so.so",
         "assets/pocket-github/gh", "assets/dsh-pocket-plugins.zip", "assets/guardian/dsh-pocket-guardian.zip",
+        *(f"assets/sounds/{name}.wav" for name in (
+            "approval", "done", "error", "mic_off", "mic_on", "mode_work", "press",
+            "question", "send", "settle", "stopped", "switch_off", "switch_on", "thud",
+        )),
         "assets/community.json", "assets/pocket/umi.png", "assets/pocket/activity.json",
         *(f"assets/pocket/activity_{index}.png" for index in range(1, 5)),
         *("assets/agents/" + path.name for path in (ROOT / "app/assets/agents").glob("*.png")),

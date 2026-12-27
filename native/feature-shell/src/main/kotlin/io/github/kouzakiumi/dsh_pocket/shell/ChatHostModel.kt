@@ -1050,7 +1050,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                     timeZone = java.util.TimeZone.getDefault().id)
                 checkCurrent(chat, actions)
                 chat.retry = null
-                chat.accept(draft.text)
+                chat.accept(draft.text, prompt = true)
                 return@runOperation
             }
             val output = actions.commands.executeCommand(line)
@@ -1131,7 +1131,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
             checkCurrent(chat, actions)
             chat.retry = null
             if (chat.restoredQuote == submission.quote) chat.restoredQuote = null
-            chat.accept(submission.text)
+            chat.accept(submission.text, prompt = true)
             accepted()
         }
     }
@@ -1196,7 +1196,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         chat.runOperation(actions, failure, { chat.replying.remove(ticket); chat.busy = false }) {
             val answer = QuestionAnswer(question.id, custom = draft.text.trim())
             actions.respond(ticket, HostOutcome.Answers.of(request, listOf(answer)))
-            if (current(chat, actions)) chat.accept(draft.text)
+            if (current(chat, actions)) chat.accept(draft.text, prompt = true)
         }
     }
 
@@ -1608,6 +1608,7 @@ internal class Conversation private constructor(
     var revealReply by mutableStateOf<ReplyReveal?>(null)
     var draftVersion by mutableIntStateOf(0)
     var clearToken by mutableIntStateOf(0)
+    val acceptedPrompts = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     var busy by mutableStateOf(false)
     var stopping by mutableStateOf(false)
     var loading by mutableStateOf(false)
@@ -1616,7 +1617,8 @@ internal class Conversation private constructor(
 
     fun retryDraft() = RetryDraft(this)
 
-    fun accept(submitted: String) {
+    fun accept(submitted: String, prompt: Boolean = false) {
+        if (prompt) acceptedPrompts.tryEmit(Unit)
         if (draft == submitted) {
             draft = ""
             // A first send crosses from the new-chat editor into the selected chat.

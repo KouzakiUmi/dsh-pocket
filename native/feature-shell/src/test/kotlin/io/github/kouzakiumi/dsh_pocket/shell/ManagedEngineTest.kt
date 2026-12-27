@@ -72,6 +72,19 @@ class ManagedEngineTest {
         assertEquals(shipped, offline.cached())
     }
 
+    @Test fun feedbackMigratesOldPreferencesIndependentlyWithoutForgettingStreamChoice() {
+        val store = FlutterSharedPrefsStore(app)
+        val prefs = ShellPreferences(store, null)
+        assertEquals(FeedbackPreferences(), prefs.read().feedback)
+        assertTrue(store.putBoolean("feel.haptics", false))
+        assertTrue(store.putBoolean("feel.sounds", false))
+        assertEquals(FeedbackPreferences(false, true, false), prefs.read().feedback)
+        assertTrue(prefs.set(SwitchKey.StreamHaptics, false))
+        assertTrue(prefs.set(SwitchKey.Haptics, true))
+        assertEquals(FeedbackPreferences(true, false, false), prefs.read().feedback)
+        assertEquals(false, store.boolean("feel.stream_haptics"))
+    }
+
     @Test fun interfacePersistsTheFlutterHomeAndIndependentWebLayoutBeforeRendering() {
         val store = FlutterSharedPrefsStore(app)
         val prefs = ShellPreferences(store, null)

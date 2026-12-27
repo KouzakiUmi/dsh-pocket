@@ -241,6 +241,7 @@ fun DshSettingsRow(
     val scheme = MaterialTheme.colorScheme
     val colors = DshThemeTokens.colors
     val endsInGlyph = showChevron || trailing != null
+    val feedback = LocalDshFeedback.current
     val minHeight = if (subtitle.isNullOrBlank()) {
         DshSettingsMetrics.rowHeight
     } else {
@@ -248,7 +249,10 @@ fun DshSettingsRow(
     }
     // Modifier.clickable(enabled = false) publishes Disabled semantics and suppresses clicks.
     val clickModifier = when {
-        onClick != null -> Modifier.clickable(enabled = enabled, role = role, onClick = onClick)
+        onClick != null -> Modifier.clickable(enabled = enabled, role = role) {
+            if (role != Role.Switch) feedback.emit(DshBeat.Tap)
+            onClick()
+        }
         !enabled -> Modifier.semantics { disabled() }
         else -> Modifier
     }
@@ -331,6 +335,7 @@ fun DshSettingsSwitchRow(
     leading: (@Composable () -> Unit)? = null,
     enabled: Boolean = true,
 ) {
+    val feedback = LocalDshFeedback.current
     DshSettingsRow(
         title = title,
         subtitle = subtitle,
@@ -338,7 +343,10 @@ fun DshSettingsSwitchRow(
         enabled = enabled,
         showChevron = false,
         role = Role.Switch,
-        onClick = { onCheckedChange(!checked) },
+        onClick = {
+            feedback.emit(if (checked) DshBeat.Off else DshBeat.On)
+            onCheckedChange(!checked)
+        },
         modifier = modifier.clip(DshShapeTokens.radiusXs),
         trailing = {
             Switch(

@@ -36,6 +36,9 @@ internal enum class SwitchKey(val pref: String) {
     Question("notify_question"),
     HardwareEnter("hardware_enter_sends"),
     Suggestions("chat_suggestions"),
+    Haptics("feel.haptics"),
+    StreamHaptics("feel.stream_haptics"),
+    Sounds("feel.sounds"),
     VisualReplies("visual_replies"),
     AutoStart("auto_start_local"),
     Blur("performance.blur"),
@@ -44,6 +47,12 @@ internal enum class SwitchKey(val pref: String) {
 
 internal enum class PerformanceMode(val pref: String) { Auto("auto"), Full("full"), Light("light") }
 internal enum class RefreshMode(val pref: String) { Auto("auto"), Max("max"), System("system") }
+
+internal data class FeedbackPreferences(
+    val haptics: Boolean = true,
+    val stream: Boolean = true,
+    val sounds: Boolean = true,
+)
 
 internal data class ShellOptions(
     val alerts: ShellNotificationPrefs,
@@ -60,6 +69,7 @@ internal data class ShellOptions(
     val overrides: Set<SwitchKey>,
     val webHome: Boolean = false,
     val webPhoneLayout: Boolean = true,
+    val feedback: FeedbackPreferences = FeedbackPreferences(),
 )
 
 internal data class ShellConfiguration(
@@ -101,6 +111,7 @@ internal class ShellPreferences(private val store: PrefsStore, private val devic
             simple = optional { "community" in store.stringList(SIMPLE).orEmpty() } == true,
             recentSearches = optional { searches() }.orEmpty(),
             overrides = overrides,
+            feedback = FeedbackPreferences(flag(SwitchKey.Haptics), flag(SwitchKey.StreamHaptics), flag(SwitchKey.Sounds)),
             webHome = optional { store.string(INTERFACE) } == "web",
             webPhoneLayout = optional { store.boolean(WEB_PHONE) } ?: true,
         )

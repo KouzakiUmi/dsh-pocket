@@ -240,6 +240,14 @@ internal fun DeviceSettingsPage(
                     Toggle(strings.hubChatSuggestions, SwitchKey.Suggestions, options.chat.suggestions, model,
                         strings.hubChatSuggestionsHint)
                 }
+                DshSettingsSection(title = strings.feelSection) {
+                    val fine = io.github.kouzakiumi.dsh_pocket.core.design.LocalDshFeedback.current.fineMotor
+                    val prefs = options.feedback
+                    Toggle(strings.feelHaptics, SwitchKey.Haptics, prefs.haptics, model, strings.feelHapticsHint)
+                    Toggle(strings.feelStreamHaptics, SwitchKey.StreamHaptics, prefs.stream && prefs.haptics && fine, model,
+                        if (fine) strings.feelStreamHapticsHint else strings.feelStreamHapticsCoarse, enabled = prefs.haptics && fine)
+                    Toggle(strings.feelSounds, SwitchKey.Sounds, prefs.sounds, model, strings.feelSoundsHint)
+                }
                 QuickPanelSettings(model.quickPanel, strings)
                 HostUiStatus(model.hostUi, strings)
             }

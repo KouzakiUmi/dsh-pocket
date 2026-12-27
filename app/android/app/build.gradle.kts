@@ -166,7 +166,7 @@ val tawcrootOut = rootProject.file("../../runtime/out-tawcroot")
 val guestAssets = layout.buildDirectory.dir("generated/guest/assets").get().asFile
 val prepareGuestAssets by tasks.registering(Sync::class) {
     from("../../assets") {
-        include("engine/auth/**", "guardian/dsh-pocket-guardian.zip", "skills/**", "licenses/**", "islands/**")
+        include("sounds/*.wav", "engine/auth/**", "guardian/dsh-pocket-guardian.zip", "skills/**", "licenses/**", "islands/**")
         include("web/dsh_web_open.js", "web/dsh_web_state.js", "web/dsh_web_back.js", "web/dsh_web_sidebar.js",
             "web/dsh_web_phone.js", "web/dsh_web_phone.css")
     }

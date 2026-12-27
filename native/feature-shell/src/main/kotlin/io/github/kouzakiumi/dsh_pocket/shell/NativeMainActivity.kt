@@ -93,7 +93,10 @@ open class NativeMainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null && source != null) shell.receive(source)
         enableEdgeToEdge()
-        setContent { NativeShell(engine = engineSettings, model = shell) }
+        volumeControlStream = android.media.AudioManager.STREAM_MUSIC
+        setContent {
+            ShellFeedback(shell) { NativeShell(engine = engineSettings, model = shell) }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

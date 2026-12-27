@@ -1,6 +1,10 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import io.github.kouzakiumi.dsh_pocket.core.design.dshBackdrop
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -40,4 +44,21 @@ internal fun ChatTextScale(content: @Composable () -> Unit) {
 fun Modifier.chatBackdrop(): Modifier {
     if (LocalChatPreferences.current.wallpaper) return this
     return dshBackdrop()
+}
+
+/** ChatChrome.typingOf uses the unresized window, even during IME animation. */
+@Immutable
+data class ChatViewport(val hideHeader: Boolean, val composerOpens: Boolean)
+
+internal fun chatViewport(narrow: Boolean, heightDp: Int, keyboard: Boolean): ChatViewport =
+    ChatViewport(hideHeader = keyboard && heightDp < 480, composerOpens = narrow && heightDp >= 480)
+
+@Composable
+fun currentChatViewport(narrow: Boolean = LocalConfiguration.current.screenWidthDp < 600): ChatViewport {
+    val height = LocalConfiguration.current.screenHeightDp
+    val density = LocalDensity.current
+    val ime = WindowInsets.ime
+    return remember(narrow, height, ime, density) {
+        derivedStateOf { chatViewport(narrow, height, ime.getBottom(density) > 0) }
+    }.value
 }

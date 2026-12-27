@@ -91,7 +91,9 @@ internal fun NewChatPage(
         ModelPickerButton(draft.model?.model ?: strings.activityModel, enabled) { picker = Picker.Model }
     }
     Column(Modifier.fillMaxSize().chatBackdrop().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-        ChatTopBar(
+        val viewport = currentChatViewport()
+        if (viewport.hideHeader) Spacer(Modifier.statusBarsPadding().padding(top = 8.dp))
+        else ChatTopBar(
             ChatScreenState(title = strings.commonNewChat, sessionReady = ready,
                 subtitle = if (ready) hostLabel else strings.viewEmptyConnecting),
             strings, onOpenDrawer = drawer, menuTag = "open-session-list",
@@ -186,7 +188,7 @@ internal fun NewChatPage(
             voice = ChatComposerVoice(ComposerVoiceState.valueOf(voice.phase.name),
                 voice::start, voice::release, voice::stop, voice::cancel, partial = voice.partial),
             onPreviewKey = candidates::key, onExpand = { candidates.expanded = it },
-            focusRequester = focus, onSlashQuery = { slash = it }, footer = chooseModel)
+            focusRequester = focus, onSlashQuery = { slash = it }, footer = chooseModel.takeIf { viewport.composerOpens })
     }
     when (picker) {
         Picker.Attachments -> ChatAttachmentSheet(strings, images, includeFiles = true, onDismiss = { picker = null },

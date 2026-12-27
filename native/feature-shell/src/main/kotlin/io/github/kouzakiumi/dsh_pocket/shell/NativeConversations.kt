@@ -881,14 +881,22 @@ private fun ChatListContent(
         val scope = rememberCoroutineScope()
         var selectedTurn by remember(chat) { mutableStateOf<Int?>(null) }
         var details by remember(chat) { mutableStateOf<DetailTab?>(null) }
+        var resumeDetails by remember(chat) { mutableStateOf(false) }
         var expanded by remember(chat) { mutableStateOf(false) }
         var shortcuts by remember(chat) { mutableStateOf(false) }
         var features by remember(chat) { mutableStateOf(false) }
-        fun closePanels() { features = false; expanded = false; shortcuts = false; details = null; selectedTurn = null }
+        fun closePanels() {
+            features = false; expanded = false; shortcuts = false
+            details = null; selectedTurn = null; resumeDetails = false
+        }
         fun showFeatures() { closePanels(); features = true }
         fun showMore() { closePanels(); expanded = true }
         fun showDetails(tab: DetailTab) {
             if (chat != null && model.selection === chat) { closePanels(); details = tab }
+        }
+        fun resumePanel() {
+            showDetails(DetailTab.Trajectory)
+            resumeDetails = details != null
         }
         fun quickAction(item: QuickPanelDestination) {
             if (model.drawer !== shell || model.selection !== chat) return
@@ -922,7 +930,7 @@ private fun ChatListContent(
             if (model.drawer !== shell || model.selection !== chat) return
             closePanels()
             when (id) {
-                "session-detail" -> showDetails(DetailTab.Trajectory)
+                "session-detail" -> resumePanel()
                 "files" -> navigate(WorkspaceBrowserPage)
                 "terminal" -> navigate(TerminalRoutePage)
                 "export" -> navigate(ExportRoutePage)
@@ -1207,11 +1215,12 @@ private fun ChatListContent(
                             } else {
                                 ActiveChat(model, chat, strings, if (shell.sidebarPersistent) null else drawer, inbox,
                                     images = images, timeline = timeline, reducedMotion = reducedMotion,
+                                    front = !shortcuts && !expanded && !features && (details == null || beside),
                                     liveJobs = jobs?.liveCount ?: 0, hostLabel = hostLabel, narrow = narrowChat,
                                     openCall = { call = true }, callOpen = call, editor = extensionEditor,
                                     openPlugins = { showDetails(DetailTab.Plugins) },
                                     manageSchedule = { visit(ScheduleSettingsPage(it)) },
-                                    openDetails = { if (beside) closePanels() else showDetails(DetailTab.Trajectory) },
+                                    openDetails = { if (beside) closePanels() else resumePanel() },
                                     headerActions = {
                                         SessionHeaderAgents(model, chat, strings,
                                             onTeam = { visit(TeamRoute) }, onChildren = { showDetails(DetailTab.Subagents) })
@@ -1234,7 +1243,7 @@ private fun ChatListContent(
                         }
                         val initial = details
                         if (initial != null && chat != null && active()) {
-                            ConversationDetails(model, chat, selectedHost, strings, initial, presentation, panel, initialTurn = selectedTurn, sharedJobs = jobs,
+                            ConversationDetails(model, chat, selectedHost, strings, initial, presentation, panel, initialTurn = selectedTurn, sharedJobs = jobs, resume = resumeDetails,
                                 current = { active() && details != null }, back = ::closePanels, more = ::showMore,
                                 terminal = { visit(TerminalRoutePage) }, plugins = { visit(PluginSettingsPage()) },
                                 renderMarkdown = { text ->
@@ -1487,7 +1496,7 @@ private fun chatLinkHandler(
 private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                        drawer: (() -> Unit)?, inbox: ShellInbox, previewFile: (String?, String) -> Unit,
                        images: ChatImageInput, timeline: ChatTimelineState, reducedMotion: Boolean,
-                       liveJobs: Int, hostLabel: String, narrow: Boolean,
+                       liveJobs: Int, hostLabel: String, narrow: Boolean, front: Boolean,
                        openCall: () -> Unit, callOpen: Boolean, editor: ExtensionEditor, openPlugins: () -> Unit,
                        manageSchedule: (String) -> Unit,
                        openDetails: () -> Unit, headerActions: @Composable () -> Unit, onTrajectory: (Int?) -> Unit,
@@ -1564,6 +1573,16 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         if (manualRequests.isNotEmpty()) {
             voice.cancel()
             voice.stopReading()
+        }
+    }
+    ChatReplyFeedback(frame, manualRequests, local = model.managedLocal,
+        visible = front && !chooseMedia && !chooseModel && !picking)
+    val feedback = io.github.kouzakiumi.dsh_pocket.core.design.LocalDshFeedback.current
+    LaunchedEffect(chat, feedback) {
+        chat.acceptedPrompts.collect {
+            if (chat === model.selection && model.owns(host)) {
+                feedback.emit(io.github.kouzakiumi.dsh_pocket.core.design.DshBeat.Send, haptic = false)
+            }
         }
     }
     LaunchedEffect(chat, actions, requests, chat.grant) {

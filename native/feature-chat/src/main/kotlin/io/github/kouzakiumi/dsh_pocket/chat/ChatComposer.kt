@@ -123,6 +123,8 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.DshBeat
+import io.github.kouzakiumi.dsh_pocket.core.design.LocalDshFeedback
 import io.github.kouzakiumi.dsh_pocket.core.design.dshShadows
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeSendButtonShape
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemeSendButtonStyle
@@ -233,6 +235,23 @@ fun ChatComposer(
     val density = LocalDensity.current
     val focusManager = LocalFocusManager.current
     val voiceState = voice?.state ?: ComposerVoiceState.Unavailable
+    val feedback = LocalDshFeedback.current
+    val listening = voiceState == ComposerVoiceState.Listening
+    var wasListening by remember(draft) { mutableStateOf(listening) }
+    LaunchedEffect(draft, listening) {
+        if (listening != wasListening) {
+            feedback.emit(if (listening) DshBeat.MicOn else DshBeat.MicOff)
+            wasListening = listening
+        }
+    }
+    fun submit() {
+        feedback.emit(DshBeat.Send, sound = false)
+        onSend()
+    }
+    fun stopReply() {
+        feedback.emit(DshBeat.Stopped)
+        onStop()
+    }
     val draftEmpty by remember(draft) { derivedStateOf { draft.text.isEmpty() } }
     val draftBlank by remember(draft) { derivedStateOf { draft.text.isBlank() } }
     val controls = composerControls(status, draftBlank, attachments.isNotEmpty(), voiceState)
@@ -346,8 +365,8 @@ fun ChatComposer(
         when (action) {
             ComposerKeyAction.Pass -> return false
             ComposerKeyAction.Consume -> Unit
-            ComposerKeyAction.Send -> onSend()
-            ComposerKeyAction.Stop -> onStop()
+            ComposerKeyAction.Send -> submit()
+            ComposerKeyAction.Stop -> stopReply()
         }
         return true
     }
@@ -461,8 +480,8 @@ fun ChatComposer(
                 PrimaryKey(
                     controls = controls,
                     labels = labels,
-                    onSend = onSend,
-                    onStop = onStop,
+                    onSend = ::submit,
+                    onStop = ::stopReply,
                     onSendOptions = onSendOptions,
                     voice = voice,
                     onVoiceStart = { hold ->

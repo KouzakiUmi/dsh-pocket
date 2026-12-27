@@ -26,6 +26,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatScreenStateTest {
+    @Test fun compactChromeOnlyFoldsDuringTypingAndOnlyNarrowTallPanesOfferTheFooter() {
+        assertEquals(ChatViewport(true, false), chatViewport(false, 479, true))
+        assertEquals(ChatViewport(false, false), chatViewport(true, 479, false))
+        assertEquals(ChatViewport(false, true), chatViewport(true, 480, true))
+        assertEquals(ChatViewport(false, false), chatViewport(false, 480, false))
+    }
+
     private val en = L10n.of(L10nLocale.En)
 
     private fun pending(sessionId: String, eventId: String, event: HostEvent): PendingHostRequest {

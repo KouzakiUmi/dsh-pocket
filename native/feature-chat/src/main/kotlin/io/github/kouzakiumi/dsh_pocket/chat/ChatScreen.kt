@@ -349,8 +349,10 @@ fun ChatScreen(
             },
             strings = strings,
             onClose = { selectedChange = null },
-        ) {
-            ChatTopBar(
+        ) { narrow ->
+            val viewport = currentChatViewport(narrow)
+            if (viewport.hideHeader) Spacer(Modifier.statusBarsPadding().padding(top = 8.dp))
+            else ChatTopBar(
                 onTitle = callbacks.onOpenDetails, onHive = callbacks.onHive, onCall = callbacks.onCall,
                 modelPicker = callbacks.modelPicker, headerActions = callbacks.headerActions, schedule = callbacks.schedule,
                 compactModel = callbacks.compactHeaderModel,
@@ -498,7 +500,7 @@ fun ChatScreen(
                 androidx.compose.runtime.CompositionLocalProvider(LocalChatQuote provides localQuote) {
                     currentCallbacks.queuedPrompts?.invoke()
                 }
-                currentCallbacks.progressDock?.invoke()
+                if (!viewport.hideHeader) currentCallbacks.progressDock?.invoke()
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -533,7 +535,7 @@ fun ChatScreen(
                         onExpand = callbacks.onExpand,
                         onReceiveImages = callbacks.onReceiveImages,
                         waitHint = waitHint, modeLabel = modeLabel,
-                        footer = callbacks.modelPicker,
+                        footer = callbacks.modelPicker.takeIf { viewport.composerOpens },
                     )
                 }
             }
@@ -549,14 +551,15 @@ private fun ChatScreenContent(
     openChange: ((ChatDiffSelection) -> Unit)?,
     strings: L10n,
     onClose: () -> Unit,
-    content: @Composable ColumnScope.() -> Unit,
+    content: @Composable ColumnScope.(narrow: Boolean) -> Unit,
 ) {
-    Box(modifier) {
+    BoxWithConstraints(modifier) {
+        val narrow = maxWidth < 600.dp
         val covered = if (change == null) Modifier else {
             Modifier.clearAndSetSemantics { }.focusProperties { canFocus = false }
         }
         androidx.compose.runtime.CompositionLocalProvider(LocalDiffSelection provides openChange) {
-            Column(Modifier.fillMaxSize().then(covered), content = content)
+            Column(Modifier.fillMaxSize().then(covered)) { content(narrow) }
         }
         if (change != null) ChatFileDiff(change.files, change.index, strings, onClose = onClose)
     }
