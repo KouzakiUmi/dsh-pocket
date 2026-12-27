@@ -76,6 +76,22 @@ jobs:
           # Unqualified Gradle tasks cover the root and all feature/core subprojects.
           python3 -I ../tooling/check_native_results.py unit
           test -s build/draft-bridge.classpath
+      - name: Use Ubuntu SQLite for the Linux Dart and Flutter tests
+        run: |
+          # Only this job's checkout is changed. No native release binary is built here.
+          # The default pub hook downloads a GitHub asset separately for each test root.
+          if ! python3 -I -c 'import ctypes; ctypes.CDLL("libsqlite3.so")'; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends libsqlite3-dev
+          fi
+          for root in packages/dsh_client packages/dsh_remote app; do
+            file="$root/pubspec.yaml"
+            if grep -q '^hooks:' "$file"; then
+              echo "::error::Review existing native asset hooks in $file before overriding SQLite."
+              exit 1
+            fi
+            printf '\nhooks:\n  user_defines:\n    sqlite3:\n      source: system\n' >> "$file"
+          done
       - name: Verify release notes and session logic
         run: |
           test -s RELEASE_NOTES.md
