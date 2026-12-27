@@ -1,103 +1,44 @@
 package io.github.kouzakiumi.dsh_pocket.chat
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import android.animation.ValueAnimator
+import android.os.SystemClock
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionDirectory
-import kotlinx.coroutines.CancellationException
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
-import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
-import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
-import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGutter
-import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
-import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.botsCurrent
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClear
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClose
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonDefault
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonNoResults
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRetry
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.engineModelDefaultSaveFailed
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.engineProviderSearchModels
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatModelSwitchFailed
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateLoading
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewModelEffort
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewModelLoadFailed
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewModelNone
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewModelSelect
-import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelInfo
+import io.github.kouzakiumi.dsh_pocket.core.design.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ModelProviderFailure
-import io.github.kouzakiumi.dsh_pocket.core.protocol.ProviderGroup
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ProviderEntry
 import io.github.kouzakiumi.dsh_pocket.core.protocol.ProviderSetup
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewModelEnterKey
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewModelKeyRequired
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewModelProvidersHint
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewModelKeyHint
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewModelAddProvider
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewModelManageProviders
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionActions
+import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionDirectory
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ModelSelection
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Stable test tags for [ChatModelSheet] Compose UI regressions. */
 object ChatModelSheetTags {
     const val Sheet = "chat-model-sheet"
     const val Search = "chat-model-search"
     const val SearchClear = "chat-model-search-clear"
+    const val Channel = "model-channel-control"
+    const val ChannelMenu = "model-channel-menu"
+    const val EffortBar = "chat-model-effort-bar"
+    fun channelItem(provider: String) = "chat-model-channel:$provider"
     const val Loading = "chat-model-loading"
     const val LoadError = "chat-model-load-error"
     const val Retry = "chat-model-retry"
@@ -111,6 +52,43 @@ object ChatModelSheetTags {
     fun effortChip(provider: String, modelId: String, effortId: String): String =
         "chat-model-effort:$provider/$modelId:$effortId"
 }
+
+// The 2.3.25 Android sheet closes immediately for a card, but lets the effort
+// thumb land first. A new gesture supersedes only the close, never the write.
+private class PickerDismissal(private val scope: CoroutineScope, val dismiss: () -> Unit) {
+    private var pending: Any? = null
+
+    fun interrupt() { pending = null }
+
+    fun close() {
+        interrupt()
+        dismiss()
+    }
+
+    fun afterEffort(): () -> Unit {
+        val ticket = Any()
+        pending = ticket
+        val deadline = SystemClock.uptimeMillis() + if (ValueAnimator.areAnimatorsEnabled()) 360 else 0
+        return {
+            scope.launch {
+                delay(deadline - SystemClock.uptimeMillis())
+                if (pending === ticket) close()
+            }
+        }
+    }
+}
+
+@Composable
+private fun rememberPickerDismissal(owner: Any, onDismiss: () -> Unit): PickerDismissal {
+    val latest by rememberUpdatedState(onDismiss)
+    val scope = rememberCoroutineScope()
+    val dismissal = remember(owner, scope) { PickerDismissal(scope) { latest() } }
+    DisposableEffect(dismissal) { onDispose { dismissal.interrupt() } }
+    return dismissal
+}
+
+private val ChatModelSheetState.picking: Boolean
+    get() = (phase as? ChatModelPhase.Ready)?.catalog?.groups?.any { it.models.isNotEmpty() } == true
 
 /**
  * Pure Compose model-selection bottom sheet wired to a single [SessionActions] generation.
@@ -137,7 +115,7 @@ fun ChatModelSheet(
     }
     val state by controller.state.collectAsState()
     val currentOnSelected by rememberUpdatedState(onSelected)
-    val currentOnDismiss by rememberUpdatedState(onDismiss)
+    val dismissal = rememberPickerDismissal(controller, onDismiss)
 
     LaunchedEffect(controller) {
         controller.load()
@@ -151,10 +129,10 @@ fun ChatModelSheet(
     DshBottomSheet(
         onDismissRequest = {
             controller.cancel()
-            currentOnDismiss()
+            dismissal.close()
         },
         modifier = modifier.testTag(ChatModelSheetTags.Sheet),
-        title = strings.viewModelSelect,
+        title = strings.viewModelSelect.takeUnless { state.picking },
         closeContentDescription = strings.commonClose,
     ) {
         ChatModelSheetContent(
@@ -162,11 +140,27 @@ fun ChatModelSheet(
             strings = strings,
             onQueryChange = controller::updateQuery,
             onRetryLoad = controller::load,
+            sessionId = actions.sessionId,
+            onReselect = dismissal::close,
+            interruptClose = dismissal::interrupt,
             onSelect = { selection ->
-                controller.select(selection) { confirmed -> currentOnSelected(confirmed) }
+                controller.select(selection) { confirmed ->
+                    currentOnSelected(confirmed)
+                    dismissal.close()
+                }
+            },
+            onEffort = { selection ->
+                val finish = dismissal.afterEffort()
+                controller.select(selection) { confirmed ->
+                    currentOnSelected(confirmed)
+                    finish()
+                }
             },
             onRetrySelect = {
-                controller.retrySelection { confirmed -> currentOnSelected(confirmed) }
+                controller.retrySelection { confirmed ->
+                    currentOnSelected(confirmed)
+                    dismissal.close()
+                }
             },
             onDismissActionError = controller::dismissActionError,
         )
@@ -181,8 +175,11 @@ fun NewChatModelSheet(
     selected: ModelSelection?,
     strings: L10n,
     onDismiss: () -> Unit,
+    // Bot editors own their asynchronous save and close only after it succeeds.
+    autoDismiss: Boolean = false,
     onSelected: (ModelSelection) -> Unit,
 ) {
+    val dismissal = rememberPickerDismissal(directory, onDismiss)
     var state by remember(directory) { mutableStateOf(ChatModelSheetState()) }
     var attempt by remember(directory) { mutableStateOf(0) }
     LaunchedEffect(directory, attempt) {
@@ -198,10 +195,26 @@ fun NewChatModelSheet(
     }
     DshBottomSheet(
         onDismissRequest = onDismiss, modifier = Modifier.testTag(ChatModelSheetTags.Sheet),
-        title = strings.viewModelSelect, closeContentDescription = strings.commonClose,
+        title = strings.viewModelSelect.takeUnless { state.picking }, closeContentDescription = strings.commonClose,
     ) {
         ChatModelSheetContent(
-            state, strings, { state = state.copy(query = it) }, { attempt++ }, onSelected, {}, {},
+            state, strings, { state = state.copy(query = it) }, { attempt++ },
+            onSelect = {
+                onSelected(it)
+                if (autoDismiss) dismissal.close()
+            },
+            onRetrySelect = {},
+            onDismissActionError = {},
+            onReselect = dismissal::close,
+            interruptClose = dismissal::interrupt,
+            onEffort = { next ->
+                val ready = state.phase as? ChatModelPhase.Ready
+                if (ready != null) {
+                    if (autoDismiss) state = state.copy(phase = ready.copy(currentSelection = next))
+                    onSelected(next)
+                    if (autoDismiss) dismissal.afterEffort().invoke()
+                }
+            },
         )
     }
 }
@@ -222,7 +235,7 @@ private fun EmptyModelPicker(setup: ChatModelSetup, strings: L10n, failures: Lis
         }
     }
     Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(DshSheetGutter)
+        Modifier.fillMaxWidth().padding(DshSheetGutter)
             .testTag(ChatModelSheetTags.Empty),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(DshSpace.sm),
@@ -258,15 +271,26 @@ internal fun ChatModelSheetContent(
     onRetrySelect: () -> Unit,
     onDismissActionError: () -> Unit,
     modifier: Modifier = Modifier,
+    sessionId: String? = null,
+    onReselect: () -> Unit = {},
+    onEffort: (ModelSelection) -> Unit = onSelect,
+    interruptClose: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val dshColors = DshThemeTokens.colors
     val busy = state.selecting != null
+    val interrupt by rememberUpdatedState(interruptClose)
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(max = 540.dp),
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    interrupt()
+                }
+            }
+            .verticalScroll(rememberScrollState()),
     ) {
         if (state.defaultSaveFailed) {
             ModelBanner(
@@ -303,24 +327,11 @@ internal fun ChatModelSheetContent(
             ChatModelPhase.Loading -> Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = DshSpace.xxxl)
+                    .height(120.dp)
                     .testTag(ChatModelSheetTags.Loading),
                 contentAlignment = Alignment.Center,
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(DshSpace.sm),
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                    )
-                    Text(
-                        text = strings.stateLoading,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.onSurfaceVariant,
-                    )
-                }
+                CircularProgressIndicator(Modifier.size(20.dp), color = dshColors.textTertiary, strokeWidth = 2.dp)
             }
 
             is ChatModelPhase.Error -> Column(
@@ -351,322 +362,32 @@ internal fun ChatModelSheetContent(
             }
 
             is ChatModelPhase.Ready -> {
+                val groups = remember(phase.catalog.groups) { pickerGroups(phase.catalog.groups) }
                 val setup = LocalChatModelSetup.current
-                if (phase.catalog.models.isEmpty() && setup != null) {
-                    EmptyModelPicker(setup, strings, phase.catalog.failures)
+                if (groups.isEmpty()) {
+                    if (setup != null) EmptyModelPicker(setup, strings, phase.catalog.failures)
+                    else Column(Modifier.fillMaxWidth().padding(DshSheetGutter).testTag(ChatModelSheetTags.Empty),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(strings.viewModelNone)
+                        phase.catalog.failures.forEach { ProviderFailureRow(it) }
+                    }
                     return@Column
                 }
-                val filteredGroups = remember(phase.catalog.groups, state.query) {
-                    filterModelGroups(phase.catalog.groups, state.query)
-                }
-
-                OutlinedTextField(
-                    value = state.query,
-                    onValueChange = onQueryChange,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = DshSheetGutter, vertical = DshSpace.sm)
-                        .testTag(ChatModelSheetTags.Search),
-                    singleLine = true,
-                    placeholder = {
-                        Text(
-                            text = strings.engineProviderSearchModels,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                    trailingIcon = if (state.query.isNotEmpty()) {
-                        {
-                            IconButton(
-                                onClick = { onQueryChange("") },
-                                modifier = Modifier.testTag(ChatModelSheetTags.SearchClear),
-                            ) {
-                                Icon(
-                                    imageVector = DshIcons.Close,
-                                    contentDescription = strings.commonClear,
-                                )
-                            }
-                        }
-                    } else {
-                        null
-                    },
-                    shape = DshShapeTokens.radiusMd,
+                ModelPickerBody(
+                    groups = groups,
+                    current = phase.currentSelection ?: phase.catalog.defaultSelection,
+                    selecting = state.selecting,
+                    query = state.query,
+                    strings = strings,
+                    sessionId = sessionId,
+                    onQueryChange = onQueryChange,
+                    onSelect = onSelect,
+                    onEffort = onEffort,
+                    onReselect = onReselect,
+                    interruptClose = interruptClose,
                 )
-
-                if (filteredGroups.isEmpty() && phase.catalog.failures.isEmpty()) {
-                    val emptyMessage = if (phase.catalog.models.isEmpty()) {
-                        strings.viewModelNone
-                    } else {
-                        strings.commonNoResults
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = DshSheetGutter, vertical = DshSpace.xxxl)
-                            .testTag(ChatModelSheetTags.Empty),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = emptyMessage,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.onSurfaceVariant,
-                        )
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f, fill = false)
-                            .testTag(ChatModelSheetTags.List),
-                        contentPadding = PaddingValues(
-                            start = DshSheetGutter,
-                            end = DshSheetGutter,
-                            top = DshSpace.xs,
-                            bottom = DshSpace.md,
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(DshSpace.sm),
-                    ) {
-                        if (filteredGroups.isEmpty()) {
-                            item(key = "empty-results") {
-                                Text(
-                                    text = if (phase.catalog.models.isEmpty()) {
-                                        strings.viewModelNone
-                                    } else {
-                                        strings.commonNoResults
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = colors.onSurfaceVariant,
-                                    modifier = Modifier
-                                        .padding(vertical = DshSpace.lg)
-                                        .testTag(ChatModelSheetTags.Empty),
-                                )
-                            }
-                        }
-
-                        for (group in filteredGroups) {
-                            item(key = "group:${group.id}") {
-                                ProviderGroupHeader(group = group)
-                            }
-                            items(
-                                items = group.models,
-                                key = { model -> "model:${model.provider}/${model.id}" },
-                            ) { model ->
-                                val isCurrent = isSameModel(phase.currentSelection, model)
-                                val isDefault = isSameModel(phase.catalog.defaultSelection, model)
-                                val isSelectingThis = isSameModel(state.selecting, model)
-                                ModelRowCard(
-                                    model = model,
-                                    currentSelection = phase.currentSelection,
-                                    selectingSelection = state.selecting,
-                                    isCurrent = isCurrent,
-                                    isDefault = isDefault,
-                                    isSelecting = isSelectingThis,
-                                    enabled = !busy,
-                                    strings = strings,
-                                    onSelect = onSelect,
-                                )
-                            }
-                        }
-
-                        if (phase.catalog.failures.isNotEmpty()) {
-                            items(
-                                items = phase.catalog.failures,
-                                key = { failure -> "failure:${failure.provider}:${failure.message}" },
-                            ) { failure ->
-                                ProviderFailureRow(failure = failure)
-                            }
-                        }
-                    }
-                }
             }
         }
-    }
-}
-
-@Composable
-private fun ProviderGroupHeader(group: ProviderGroup) {
-    Text(
-        text = group.name.ifBlank { group.id },
-        style = MaterialTheme.typography.labelLarge,
-        color = DshThemeTokens.colors.textTertiary,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.padding(top = DshSpace.sm, start = DshSpace.xs, bottom = DshSpace.xxs),
-    )
-}
-
-@Composable
-private fun ModelRowCard(
-    model: ModelInfo,
-    currentSelection: ModelSelection?,
-    selectingSelection: ModelSelection?,
-    isCurrent: Boolean,
-    isDefault: Boolean,
-    isSelecting: Boolean,
-    enabled: Boolean,
-    strings: L10n,
-    onSelect: (ModelSelection) -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val style = DshThemeTokens.style
-    val surfaces = DshThemeTokens.surfaces
-    val borderColor = if (isCurrent) colors.primary else surfaces.card.hairline
-    val borderWidth = if (isCurrent) 1.5.dp else style.borderWidth
-    val targetEffort = defaultEffortForModel(model, currentSelection)
-
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag(ChatModelSheetTags.modelRow(model.provider, model.id)),
-        shape = style.cardShape(),
-        color = if (isCurrent) colors.primaryContainer.copy(alpha = 0.25f) else surfaces.card.effectiveFill(surfaces.blurEnabled),
-        border = BorderStroke(borderWidth, borderColor),
-        tonalElevation = 0.dp,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(enabled = enabled) {
-                    onSelect(
-                        ModelSelection(
-                            provider = model.provider,
-                            model = model.id,
-                            reasoningEffort = targetEffort,
-                        ),
-                    )
-                }
-                .padding(horizontal = DshSpace.md, vertical = DshSpace.md),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(DshSpace.sm),
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(DshSpace.xs),
-                    ) {
-                        Text(
-                            text = model.name.ifBlank { model.id },
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
-                            color = colors.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        if (isCurrent) {
-                            ModelBadge(
-                                text = strings.botsCurrent,
-                                containerColor = colors.primaryContainer,
-                                contentColor = colors.onPrimaryContainer,
-                            )
-                        }
-                        if (isDefault) {
-                            ModelBadge(
-                                text = strings.commonDefault,
-                                containerColor = colors.secondaryContainer,
-                                contentColor = colors.onSecondaryContainer,
-                            )
-                        }
-                    }
-                    val description = model.description
-                    if (!description.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.height(DshSpace.xxs))
-                        Text(
-                            text = description,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-
-                when {
-                    isSelecting -> CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                    )
-                    isCurrent -> Box(
-                        modifier = Modifier
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .background(colors.primary),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = ChatModelSheetIcons.Check,
-                            contentDescription = null,
-                            tint = colors.onPrimary,
-                            modifier = Modifier.size(14.dp),
-                        )
-                    }
-                }
-            }
-
-            if (model.efforts.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(DshSpace.sm))
-                Text(
-                    text = strings.viewModelEffort,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = DshThemeTokens.colors.textTertiary,
-                )
-                Spacer(modifier = Modifier.height(DshSpace.xs))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(DshSpace.xs),
-                ) {
-                    for (effort in model.efforts) {
-                        val candidate = ModelSelection(
-                            provider = model.provider,
-                            model = model.id,
-                            reasoningEffort = effort.id,
-                        )
-                        val selected = isSameSelection(currentSelection, candidate) ||
-                            (isCurrent && currentSelection?.reasoningEffort == null && effort.id == targetEffort)
-                        val selectingChip = isSameSelection(selectingSelection, candidate)
-                        FilterChip(
-                            selected = selected || selectingChip,
-                            onClick = { onSelect(candidate) },
-                            enabled = enabled,
-                            label = {
-                                Text(
-                                    text = resolveEffortLabel(effort, strings),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            },
-                            modifier = Modifier.testTag(
-                                ChatModelSheetTags.effortChip(model.provider, model.id, effort.id),
-                            ),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ModelBadge(
-    text: String,
-    containerColor: Color,
-    contentColor: Color,
-) {
-    Surface(
-        shape = DshShapeTokens.radiusXs,
-        color = containerColor,
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            color = contentColor,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = DshSpace.xs, vertical = DshSpace.xxs),
-        )
     }
 }
 
@@ -752,29 +473,5 @@ private fun ModelBanner(
                 }
             }
         }
-    }
-}
-
-private object ChatModelSheetIcons {
-    val Check: ImageVector by lazy {
-        ImageVector.Builder(
-            name = "ChatModelCheck",
-            defaultWidth = 24.dp,
-            defaultHeight = 24.dp,
-            viewportWidth = 24f,
-            viewportHeight = 24f,
-        ).apply {
-            path(
-                fill = null,
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 2.4f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round,
-            ) {
-                moveTo(5f, 12.5f)
-                lineTo(10f, 17.5f)
-                lineTo(19f, 7f)
-            }
-        }.build()
     }
 }

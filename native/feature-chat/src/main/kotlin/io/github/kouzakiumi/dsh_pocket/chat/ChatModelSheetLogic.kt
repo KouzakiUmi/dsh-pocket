@@ -115,43 +115,48 @@ internal fun verifyModelReadback(
     }
 }
 
-/** Multi-token case-insensitive AND filter across provider and model fields. */
-internal fun filterModelGroups(groups: List<ProviderGroup>, query: String): List<ProviderGroup> {
-    val tokens = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
-    if (tokens.isEmpty()) return groups.filter { it.models.isNotEmpty() }
-    return groups.mapNotNull { group ->
-        val matches = group.models.filter { model ->
-            val haystack = buildString {
-                append(group.id).append(' ')
-                append(group.name).append(' ')
-                append(model.provider).append(' ')
-                append(model.id).append(' ')
-                append(model.name).append(' ')
-                if (model.description != null) append(model.description)
-            }.lowercase()
-            tokens.all { token -> haystack.contains(token) }
-        }
-        if (matches.isEmpty()) null else group.copy(models = matches)
+/** Preserve channel order and the first routable row for each ID, as in the Android picker. */
+internal fun pickerGroups(groups: List<ProviderGroup>): List<ProviderGroup> =
+    groups.mapNotNull { group ->
+        val models = group.models.filter { it.provider == group.id && it.id.isNotBlank() }.distinctBy { it.id }
+        if (models.isEmpty()) null else group.copy(models = models)
+    }.distinctBy { it.id }
+
+/** Match the two visible fields, never another channel, hidden provider keys or raw IDs. */
+internal class PickerModelIndex(group: ProviderGroup) {
+    class Entry(val model: ModelInfo) {
+        val label = shortModelName(model.name).trim().ifBlank { model.id }
+        val description = model.description?.trim()?.takeIf { it.isNotEmpty() }
+        private val nameKey = label.lowercase()
+        private val detailKey = description?.lowercase()
+
+        fun matches(text: String) = text in nameKey || detailKey?.contains(text) == true
+    }
+
+    private val entries = group.models.map(::Entry)
+    private val duplicates = entries.groupingBy { it.label }.eachCount().filterValues { it > 1 }.keys
+
+    // Duplicate names need their full ID even when the other match is hidden by search.
+    fun subtitle(entry: Entry): String? = if (entry.label !in duplicates) entry.description
+        else listOfNotNull(entry.description, entry.model.id).joinToString(" · ")
+
+    fun visible(query: String): List<Entry> {
+        val text = query.trim().lowercase()
+        return if (text.isEmpty()) entries else entries.filter { it.matches(text) }
     }
 }
 
-/** Picks the effort to send when selecting [model] directly from its row. */
+/** Selecting a new model carries over the old effort if the target supports it. */
 internal fun defaultEffortForModel(
     model: ModelInfo,
     currentSelection: ModelSelection?,
 ): String? {
-    if (model.efforts.isEmpty()) return null
-    if (isSameModel(currentSelection, model)) {
-        val existing = currentSelection?.reasoningEffort
-        if (existing != null && model.efforts.any { it.id == existing }) {
-            return existing
-        }
-    }
-    val preferred = model.defaultEffort
-    if (preferred != null && model.efforts.any { it.id == preferred }) {
-        return preferred
-    }
-    return model.efforts.first().id
+    val levels = model.efforts.map { it.id }
+    return currentSelection?.reasoningEffort?.takeIf { it in levels }
+        ?: model.defaultEffort?.takeIf { it in levels }
+        ?: "medium".takeIf { it in levels }
+        ?: levels.firstOrNull { it != "off" && it != "none" }
+        ?: levels.firstOrNull()
 }
 
 /** Flutter model_sheet.dart shortModelName keeps distinct vendor paths unambiguous. */
