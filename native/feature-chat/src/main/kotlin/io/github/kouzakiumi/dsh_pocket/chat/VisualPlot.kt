@@ -2,9 +2,11 @@ package io.github.kouzakiumi.dsh_pocket.chat
 
 import android.graphics.Paint
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -66,9 +68,30 @@ internal fun PlotFigure(plot: ReplyPlot, s: L10n, fullHeight: Dp? = null, captur
         selected = null
     }
     val tap = if (capture) Modifier else Modifier.pointerInput(plot, full) {
-        detectTapGestures(onDoubleTap = if (!full) null else { _ -> reset() }) {
-            val hit = plot.hit(x, y, it.x / size.width, it.y / size.height)
-            selected = if (selected?.x == hit.x && selected?.near === hit.near) null else hit
+        // Publish the first readout on pointer-up. Waiting out a potential double tap makes
+        // a single selection appear inert, especially while reading successive points.
+        var previous: Offset? = null
+        var released = 0L
+        awaitEachGesture {
+            val down = awaitFirstDown()
+            down.consume()
+            val last = previous
+            previous = null
+            val up = waitForUpOrCancellation() ?: return@awaitEachGesture
+            up.consume()
+            if (size.width <= 0 || size.height <= 0) return@awaitEachGesture
+            val elapsed = down.uptimeMillis - released
+            if (full && last != null &&
+                elapsed in viewConfiguration.doubleTapMinTimeMillis..viewConfiguration.doubleTapTimeoutMillis &&
+                (down.position - last).getDistance() <= viewConfiguration.touchSlop * 2
+            ) {
+                reset()
+            } else {
+                val hit = plot.hit(x, y, up.position.x / size.width, up.position.y / size.height)
+                selected = if (selected?.x == hit.x && selected?.near === hit.near) null else hit
+                previous = up.position
+                released = up.uptimeMillis
+            }
         }
     }
     val move = when {
