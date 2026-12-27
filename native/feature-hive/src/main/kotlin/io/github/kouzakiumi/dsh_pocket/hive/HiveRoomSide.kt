@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -135,6 +136,7 @@ internal fun HiveMembersKey(
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun HiveMemberRow(
     room: String, seat: HiveRoomSeat, view: HiveRoomView, state: HiveRoomScreenState,
@@ -158,10 +160,20 @@ private fun HiveMemberRow(
             ChatAgentMark(seat.agent, seat.label, 24)
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f).testTag("hive-side-seat-" + seat.id)
-                .clickable(enabled = open != null) {
-                    close?.invoke()
-                    open?.invoke()
-                }.padding(vertical = 8.dp)) {
+                .combinedClickable(
+                    enabled = open != null,
+                    onClick = {
+                        close?.invoke()
+                        open?.invoke()
+                    },
+                    onLongClickLabel = s.commonMore,
+                    onLongClick = callbacks.onManageMember?.let { manage ->
+                        {
+                            close?.invoke()
+                            manage(room, seat.id)
+                        }
+                    },
+                ).padding(vertical = 8.dp)) {
                 Text(seat.displayName, style = MaterialTheme.typography.titleSmall)
                 Text(detail, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                 val done = view.tasks.values.count { it.who == seat.id && it.state == HiveRoomTaskState.Done }

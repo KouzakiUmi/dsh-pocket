@@ -142,7 +142,14 @@ data class HiveRoomCallbacks(
     val onTaskAction: (suspend (HiveTaskAction) -> Unit)? = null,
     val onManageSeat: ((String, String, HiveSeatPanel) -> Unit)? = null,
     val onPeerChat: ((nodeId: String, session: HiveHostSession) -> Unit)? = null,
+    val onNewSeatChat: ((roomId: String, seat: HiveRoomSeat) -> Unit)? = null,
 )
+
+/** A duplicate or malformed live key must never look like an unused seat. */
+internal fun HiveHostView.dormantSeat(room: String, seat: String, agent: String): Boolean {
+    val target = seatTarget(room, seat) ?: return false
+    return target.node == id && target.agent == agent && sessions.none { it.room == room && it.seat == seat }
+}
 
 /**
  * A mesh snapshot can describe a member without granting a direct route to its chat. Resolve the
@@ -162,7 +169,12 @@ internal fun HiveHostView.memberAction(
             return { callbacks.onPeerChat.invoke(seat.node, session) }
         }
     }
-    return callbacks.onManageMember?.let { manage -> { manage(room, seat.id) } }
+    if (session == null && callbacks.onNewSeatChat != null &&
+        (seat.node == id || !profiles[seat.node].isNullOrBlank()) &&
+        source.dormantSeat(room, seat.id, seat.agent) && source.roomCandidates(emptySet()).any { it.id == seat.agent }) {
+        return { callbacks.onNewSeatChat.invoke(room, seat) }
+    }
+    return null
 }
 
 /** Flutter HiveModel.of names each-mode jobs by seat before passing the room to any widget. */

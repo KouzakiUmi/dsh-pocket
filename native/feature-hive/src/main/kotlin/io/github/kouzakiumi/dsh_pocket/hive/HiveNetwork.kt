@@ -16,6 +16,13 @@ class HiveTransfer internal constructor(
     val profile: String, val node: String, val agent: String, val sessionKey: String?,
     val room: String?, val seat: String?, val fromRoom: String?,
 ) {
+    internal fun canStart(view: HiveHostView, disabled: Set<String> = emptySet()): Boolean {
+        if (view.id != node || sessionKey != null || view.roomCandidates(disabled).none { it.id == agent }) return false
+        if (room == null) return seat == null && fromRoom == null
+        if (fromRoom != null && fromRoom != room) return false
+        return view.dormantSeat(room, seat ?: return false, agent)
+    }
+
     internal fun resolve(view: HiveHostView): HiveHostSession? {
         if (view.id != node || sessionKey == null || !sessionKey.startsWith("$agent/")) return null
         val match = view.sessions.singleOrNull { it.key == sessionKey } ?: return null

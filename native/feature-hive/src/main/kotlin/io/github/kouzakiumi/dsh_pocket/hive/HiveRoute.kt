@@ -317,18 +317,39 @@ internal fun HiveConnected(
         if (managing == null) actionError = strings.sessionModelUnavailable
     }
 
-    fun visitPeer(node: String, agent: String, shown: HiveHostSession?) {
+    fun visitPeer(node: String, shown: HiveHostSession) {
         val bound = network?.direct(node)
         val key = bound?.profile
         if (bound == null || key == null || !bound.current() || switchHost == null) {
             actionError = strings.sessionModelUnavailable
             return
         }
-        val move = HiveTransfer(key, node, agent, shown?.key, shown?.room, shown?.seat, roomId)
-        val snapshot = bound.client.source.value
-        val available = if (shown != null) move.resolve(snapshot) != null
-            else snapshot.roomCandidates(emptySet()).any { it.id == agent }
-        if (!available || !bound.current() || !switchHost(move)) actionError = strings.sessionModelUnavailable
+        val move = HiveTransfer(key, node, shown.agent, shown.key, shown.room, shown.seat, roomId)
+        if (move.resolve(bound.client.source.value) == null || !bound.current() || !switchHost(move)) {
+            actionError = strings.sessionModelUnavailable
+        }
+    }
+
+    fun startMember(node: String, agent: String, room: String?, seat: String?) {
+        val direct = network?.direct(node)
+        val watch = if (node == host.id) client else direct?.client
+        val token = askOwners[node]
+        val move = HiveTransfer(direct?.profile.orEmpty(), node, agent, null, room, seat, roomId)
+        val disabled = if (node == host.id) latestDisabled else emptySet()
+        if (owner == null || owner !== client.connection.value || selectedRoomId != roomId ||
+            watch == null || token == null || watch.connection.value !== token ||
+            !move.canStart(watch.source.value, disabled)) {
+            actionError = strings.sessionModelUnavailable
+            return
+        }
+        if (network != null && watch !== network.primary) {
+            if (move.profile.isBlank() || direct?.current?.invoke() != true || switchHost?.invoke(move) != true) {
+                actionError = strings.sessionModelUnavailable
+            }
+            return
+        }
+        privateLog?.enterFresh(watch.source.value, move)
+        onNewMemberChat?.invoke(agent)
     }
 
     fun openMember(shown: HiveHostSession) {
@@ -338,7 +359,7 @@ internal fun HiveConnected(
             it.room == shown.room && it.seat == shown.seat } ?: return
         if (session.room != null && session.seat?.let { latest.seatTarget(session.room, it)?.key } != session.key) return
         if (network != null && client !== network.primary) {
-            visitPeer(latest.id, session.agent, session)
+            visitPeer(latest.id, session)
             return
         }
         privateLog?.enter(latest, session)
@@ -358,8 +379,13 @@ internal fun HiveConnected(
         val id = pendingVisit.fromRoom
         if (id != null) selectedRoomId = id
         if (pendingVisit.sessionKey == null) {
-            if (host.roomCandidates(latestDisabled).any { it.id == pendingVisit.agent }) {
+            if (pendingVisit.canStart(host, latestDisabled)) {
+                if (id == null) selectedCellId = host.overview(latestDisabled).members.singleOrNull { cell ->
+                    cell.node == host.id && cell.agent == pendingVisit.agent && cell.session == null &&
+                        cell.room == pendingVisit.room && cell.seat == pendingVisit.seat
+                }?.id
                 consumed()
+                privateLog?.enterFresh(host, pendingVisit)
                 onNewMemberChat?.invoke(pendingVisit.agent)
             }
         } else {
@@ -550,7 +576,8 @@ internal fun HiveConnected(
     val memberActions = if (owner != null && roomId == null) HiveMapActions(
         local = isLocalHost,
         newPeerChat = if (switchHost != null) ({ member ->
-            if (member.session == null && selectedRoomId == null) visitPeer(member.node, member.agent, null)
+            if (member.session == null && selectedRoomId == null)
+                startMember(member.node, member.agent, member.room, member.seat)
         }) else null,
         changeMode = { member, mode, risk ->
             check(selectedRoomId == null && selectedCellId == member.id)
@@ -568,12 +595,8 @@ internal fun HiveConnected(
                 if (here) latestDisabled else emptySet(), localWatch(destination.owner))
         },
         newChat = if (onNewMemberChat == null) null else ({ member ->
-            val latest = client.view.value
-            if (selectedRoomId == null && owner === client.connection.value && member.node == latest.id &&
-                member.device == 0 && member.session == null && latest.roomCandidates(latestDisabled).any { it.id == member.agent }
-            ) {
-                privateLog?.leave()
-                onNewMemberChat(member.agent)
+            if (selectedRoomId == null && member.node == host.id && member.device == 0 && member.session == null) {
+                startMember(member.node, member.agent, member.room, member.seat)
             } else actionError = strings.sessionModelUnavailable
         }),
     ) else null
@@ -625,6 +648,11 @@ internal fun HiveConnected(
                     }) else null,
                     onSelectRoom = { id -> openAt(host.roomHolder(id, askOwners) ?: host.id, id) },
                     onOpenMemberChat = if (owner != null && onOpenMemberChat != null) ::openMember else null,
+                    onNewSeatChat = if (owner != null && onNewMemberChat != null) ({ id, seat ->
+                        if (id == roomId && display.rooms[id]?.view()?.seats?.get(seat.id) == seat) {
+                            startMember(seat.node, seat.agent, id, seat.id)
+                        }
+                    }) else null,
                     onPeerChat = if (switchHost != null) ({ node, session ->
                         if (network?.direct(node)?.client === network?.primary) {
                             val root = network?.primary
@@ -635,7 +663,7 @@ internal fun HiveConnected(
                                 privateLog?.enter(live, session)
                                 onOpenMemberChat?.invoke(session)
                             } else actionError = strings.sessionModelUnavailable
-                        } else visitPeer(node, session.agent, session)
+                        } else visitPeer(node, session)
                     }) else null,
                     onSelectTab = { activeTab = it },
                     onSelectCell = { selectedCellId = it },

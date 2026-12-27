@@ -203,6 +203,58 @@ class HiveRoomModelTest {
     }
 
     @Test
+    fun dormantSeatOnlyFollowsAnExplicitlyCreatedSessionOnItsOwnDirectHost() {
+        val room = HiveRoomLog().apply {
+            know(record("""{"id":"o","at":[1],"time":10,"open":{"title":"Work"}}"""))
+            know(record("""{"id":"s","at":[2],"time":11,"seat":{"id":"seat","node":"h","agent":"codex"}}"""))
+        }
+        val host = HiveHostView.fromJson(Json.parseToJsonElement("""
+            {"id":"h","agents":[{"id":"codex","label":"Codex"}],"sessions":[{"key":"codex/history"}]}
+        """).jsonObject, rooms = mapOf("r" to room))
+        val move = HiveTransfer("computer.test", "h", "codex", null, "r", "seat", "r")
+        assertTrue(move.canStart(host))
+        assertFalse(move.canStart(host, setOf("codex")))
+        assertFalse(move.canStart(host.copy(id = "elsewhere")))
+        assertFalse(move.canStart(host.copy(rooms = emptyMap())))
+        val live = host.sessions.single().copy(room = "r", seat = "seat")
+        assertFalse(move.canStart(host.copy(sessions = listOf(live))))
+        assertFalse(move.canStart(host.copy(sessions = listOf(live, live))))
+
+        val log = HivePrivateLog()
+        for (stale in listOf("dsh/new", "codex/history", "codex/")) {
+            log.enterFresh(host, move)
+            assertFalse(log.bindFresh(stale))
+            assertNull(log.pendingAgent)
+            assertFalse(log.bindFresh("codex/new"))
+        }
+        log.enterFresh(host, move)
+        val old = log.visitId
+        assertEquals("codex", log.pendingAgent)
+        log.leave()
+        assertFalse(log.bindFresh("codex/new"))
+        log.enterFresh(host, move)
+        assertTrue(old != log.visitId)
+        val key = "codex/new"
+        val items = listOf(UserChatItem(20, 20L, "text", emptyList(), emptyList(), "local"),
+            AssistantChatItem("a", "answer", "", time = 25L))
+        log.sent(key, "local", "not bound")
+        log.update(key, items, false, false)
+        assertTrue(log.lines(host, "r", room.view()).isEmpty())
+        val visit = log.visitId
+        assertTrue(log.bindFresh(key))
+        assertEquals(visit, log.visitId)
+        assertEquals(key, log.activeKey)
+        assertNull(log.pendingAgent)
+        assertFalse(log.bindFresh("codex/other"))
+        log.sent(key, "local", "prompt")
+        val tail = checkNotNull(log.dismiss(key))
+        assertNull(log.activeKey)
+        assertFalse(tail.take(items, false, false))
+        assertEquals(listOf("prompt", "answer"), log.lines(host, "r", room.view()).map { it.text })
+        assertTrue(log.lines(host, "other", room.view()).isEmpty())
+    }
+
+    @Test
     fun privateRoomEchoRequiresTheDirectMemberAnExactNewLocalPromptAndItsFinishedReply() {
         val room = HiveRoomLog().apply {
             know(record("""{"id":"o","at":[1],"time":10,"open":{"title":"Work"}}"""))

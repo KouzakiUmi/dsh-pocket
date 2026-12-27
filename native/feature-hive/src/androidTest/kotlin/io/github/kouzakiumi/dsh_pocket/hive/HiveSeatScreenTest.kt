@@ -400,10 +400,25 @@ class HiveSeatScreenTest {
     }
 
     @Test
-    fun dormantSeatCanReceiveDirectedWorkWithoutOpeningOrBorrowingAnotherSession() {
+    fun tappingAnIdleMemberOpensTheRightBackendAndLeavesTheRoomIntact() {
         show()
         node("hive-members-key").performClick()
         click("hive-side-seat-d")
+        node("hive-member-sheet").assertDoesNotExist()
+        node("hive-members-panel").assertDoesNotExist()
+        node(HiveRoomTags.Timeline).assertExists()
+        rule.runOnIdle {
+            assertEquals(listOf("dsh"), fresh)
+            assertTrue(opened.isEmpty())
+            assertTrue(host.calls.isEmpty())
+        }
+    }
+
+    @Test
+    fun dormantSeatCanReceiveDirectedWorkWithoutOpeningOrBorrowingAnotherSession() {
+        show()
+        node("hive-members-key").performClick()
+        node("hive-side-seat-d").performScrollTo().performSemanticsAction(SemanticsActions.OnLongClick)
         rule.onNodeWithText(strings.sessionModelDormant).assertExists()
         node("hive-member-chat").assertDoesNotExist()
         sheet("hive-member-mode").performClick()
@@ -416,7 +431,7 @@ class HiveSeatScreenTest {
         node("hive-recipient-clear").assertTextContains("Idle", substring = true).performClick()
         node("hive-recipient-clear").assertDoesNotExist()
         node("hive-members-key").performClick()
-        click("hive-side-seat-d")
+        node("hive-side-seat-d").performScrollTo().performSemanticsAction(SemanticsActions.OnLongClick)
         sheet("hive-member-task").performClick()
         node("hive-seat-d").assertIsSelected()
         node("hive-work-text").performTextInput("own task")
@@ -425,6 +440,7 @@ class HiveSeatScreenTest {
             assertEquals(listOf("room-say", "room-add"), host.calls.map { it.first })
             assertTrue(host.calls.all { it.second["to"] == JsonPrimitive("d") })
             assertTrue(opened.isEmpty())
+            assertTrue(fresh.isEmpty())
         }
     }
 
