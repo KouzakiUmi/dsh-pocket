@@ -152,6 +152,22 @@ class HiveRoomScreenTest {
     }
 
     @Test
+    fun chronicleGroupsBurstsNewestFirstAndKeepsStepsOutOfTheChat() {
+        fun line(id: String, at: Long, kind: String? = null) = HiveLine(id, at, "s1", "Words", event = kind)
+        val history = listOf(
+            line("hello", 1), line("again", 300_001),
+            line("later", 600_002), line("claim", 600_003, "doing"),
+            line("step", 600_005, "step"), line("done", 600_010, "done"),
+            line("private", 600_011).copy(privateChat = true),
+            line("peer", 600_012).copy(memberChat = true),
+        )
+        val groups = history.chronicle()
+        assertEquals(listOf(listOf("claim", "step", "done"), listOf("later"), listOf("hello", "again")),
+            groups.map { group -> group.map { it.id } })
+        assertEquals(listOf("done"), groups.first().listed().map { it.id })
+    }
+
+    @Test
     fun roomTabsCallbacksAsksTasksAndStopsWorkEndToEnd() {
         val host = buildHost()
         val openedMembers = mutableListOf<String>()

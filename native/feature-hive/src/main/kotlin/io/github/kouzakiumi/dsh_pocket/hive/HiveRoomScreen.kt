@@ -172,6 +172,7 @@ data class HiveRoomCallbacks(
     val onAllowInRoom: ((sessionKey: String, ask: HiveHostAsk) -> Unit)? = null,
     val onSelectRecipient: ((roomId: String, seatId: String) -> Unit)? = null,
     val onTaskAction: (suspend (HiveTaskAction) -> Unit)? = null,
+    val onManageSeat: ((String, String, HiveSeatPanel) -> Unit)? = null,
 )
 
 /** Stable test tags for [HiveRoomScreen] Compose UI regressions. */
