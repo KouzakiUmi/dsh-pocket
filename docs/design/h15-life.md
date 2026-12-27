@@ -9,6 +9,12 @@
 | `packages/dsh_client/lib/src/hive/node.dart` 的 `_reroute`、`_takeData`、`_doneWith` | `5c211726f`、`HiveMeshTest` | 临时断线不会生成订阅结束帧。重新直连或改道时分开记录已收到和已确认的位置。只转发成员在线状态、房间、协作对话和定向消息，私人会话流保持隔离。 |
 | `app/lib/ui/hive/hive_panel.dart` 的 `_say`、`_cell` 和 `hive_model_sheet.dart` 的 `hiveModelTarget` | `57b31f903`、`HiveMapActions.kt`、`HiveRoute.kt`、`HiveWatchClientTest` | 首次发言由成员的直连主机建房，不把当前主机路径带到另一台电脑。已有房间使用持有副本的直连主机并指定席位。模式随房间，模型随成员会话。换登录或丢失席位后旧操作失效。 |
 
+## 首次跨设备建房
+
+两个直连各自发布了成员，此时发起建房的主机仍可能没有收到另一端的成员列表。`runtime/agent-host/lib/agents/neighbours.js` 在 `#told` 收到对方的 `here` 后才加入名单，`rooms.js` 的 `open` 会在创建前拒绝未知成员。原 `HiveBridgeTest` 偶发 `pick agents that can be reached`，同一时序也会影响实际新建房间。
+
+`0573ee8f1` 分开校验传输节点与房间主机标识，等发起主机确认收到目标成员的名单后才发送一次建房请求。已经同步的订阅重连时，发布端返回的最新位置与已确认位置一致即可继续，不等待新消息。连接失效时中断等待，不会重试写入。对应测试为 `HiveBridgeTest`、`HiveWatchClientTest` 和 `HiveMeshTest`。
+
 ## 操作复核
 
 1. 当前登录手机，选一台已配对电脑上的成员，从地图直接发送首次消息。检查电脑端只新增一个房间。再从地图向该席位发言，确认没有第二个房间。

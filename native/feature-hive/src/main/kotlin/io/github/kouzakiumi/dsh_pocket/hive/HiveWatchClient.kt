@@ -667,7 +667,7 @@ class HiveWatchClient internal constructor(
                         body.str("room")?.let { found.add(it) }
                     }
                     newRooms = found
-                    here.str("id")?.let { mesh?.identify(liveLink, it) }
+                    mesh?.identify(liveLink, here)
                     _supported.value = true
                 }
                 publishView()
