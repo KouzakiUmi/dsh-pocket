@@ -30,7 +30,6 @@ import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatAgentMark
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Task order follows the room log. Exactly one row is expanded, even as revisions stream in. */
@@ -53,12 +52,7 @@ internal fun HiveTaskBoardContent(
     var adding by remember(host.id, roomId) { mutableStateOf(false) }
     var busy by remember(host.id, roomId) { mutableStateOf(false) }
     var failed by remember(host.id, roomId) { mutableStateOf<HiveWorkTarget?>(null) }
-    val now by produceState(System.currentTimeMillis(), roomId) {
-        while (true) {
-            delay(10_000)
-            value = System.currentTimeMillis()
-        }
-    }
+    val now = LocalHiveRoomTime.current
     fun send(action: HiveTaskAction, success: () -> Unit = {}) {
         if (busy || onAction == null) return
         busy = true
@@ -233,7 +227,7 @@ private fun HiveBoardInput(
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(
             draft, { if (it.length <= limit) draft = it }, Modifier.weight(1f).testTag(tag).focusRequester(request),
-            singleLine = true, enabled = !busy, placeholder = { Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            minLines = 1, maxLines = 5, enabled = !busy, placeholder = { Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
             keyboardActions = KeyboardActions(onSend = { submit() }),
         )
