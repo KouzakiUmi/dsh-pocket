@@ -1,6 +1,16 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -18,6 +28,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -27,6 +40,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatAgentMark
+import io.github.kouzakiumi.dsh_pocket.chat.ChatShimmerText
+import io.github.kouzakiumi.dsh_pocket.chat.systemMotionAllowed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSharedPrefsStore
 import kotlinx.coroutines.Dispatchers
@@ -163,6 +178,7 @@ internal fun HiveRoomDock(
             HiveDockCard(Modifier.weight(1f).then(gesture), stack, live && !stack && !board, maxDetail,
                 tag = "hive-live-toggle", label = s.hiveNowTitle, title = if (live) s.hiveNowTitle else seat.displayName + "  " + detail,
                 extra = if (!live && workers.size > 1) "+" + (workers.size - 1) else null, member = seat, progress = null,
+                alive = !live && !session.waiting && session.still == null,
                 toggle = {
                     if (board) callbacks.onSelectTab(HiveRoomTab.Timeline)
                     live = !live
@@ -190,7 +206,7 @@ private fun StopRoomButton(s: L10n, stop: () -> Unit) {
 private fun HiveDockCard(
     modifier: Modifier, stack: Boolean, open: Boolean, maxDetail: Dp, tag: String, label: String,
     title: String, extra: String?, member: HiveRoomSeat?, progress: Float?, toggle: (() -> Unit)?,
-    content: @Composable () -> Unit,
+    alive: Boolean = false, content: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     Box(modifier) {
@@ -208,9 +224,9 @@ private fun HiveDockCard(
                     .then(if (toggle == null) Modifier else Modifier.clickable(onClick = toggle))
                 Row(Modifier.fillMaxWidth().then(action).heightIn(min = 38.dp).padding(horizontal = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (member != null) ChatAgentMark(member.agent, member.label, 20) else Text("☑")
-                    Text(title, Modifier.weight(1f), overflow = TextOverflow.Ellipsis,
-                        maxLines = 1, style = MaterialTheme.typography.labelLarge)
+                    if (member != null) HiveLiveMark(member.agent, member.label, alive) else Text("☑")
+                    ChatShimmerText(title, alive, MaterialTheme.typography.labelLarge, Modifier.weight(1f),
+                        overflow = TextOverflow.Ellipsis, maxLines = 1)
                     if (extra != null) Text(extra, style = MaterialTheme.typography.labelMedium)
                     if (progress != null) LinearProgressIndicator({ progress }, Modifier.width(34.dp))
                     if (!stack && toggle != null) Text(if (open) "⌄" else "⌃")
@@ -227,15 +243,33 @@ private fun liveWords(session: HiveHostSession, trace: HiveWorkTrace?, now: Long
 }
 
 @Composable
+internal fun HiveLiveMark(agent: String, label: String, alive: Boolean) {
+    val track = MaterialTheme.colorScheme.outlineVariant
+    val light = MaterialTheme.colorScheme.primary
+    val turn = if (alive && systemMotionAllowed()) {
+        rememberInfiniteTransition(label = "work").animateFloat(0f, 360f,
+            infiniteRepeatable(tween(1800, easing = LinearEasing)), label = "work phase")
+    } else null
+    Box(Modifier.size(26.dp).drawBehind {
+        val rim = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round)
+        drawCircle(track, style = rim)
+        if (turn != null) drawArc(light, turn.value, 65f, false, style = rim)
+    }, contentAlignment = Alignment.Center) {
+        ChatAgentMark(agent, label, 16)
+    }
+}
+
+@Composable
 private fun LiveWorker(
     room: String, seat: HiveRoomSeat, session: HiveHostSession, trace: HiveWorkTrace?, host: HiveHostView,
     view: HiveRoomView, s: L10n, now: Long, callbacks: HiveRoomCallbacks,
 ) {
     val direct = host.seatTarget(room, seat.id)?.let { host.directSession(it) }
     val task = view.held(seat.id)
+    val alive = !session.waiting && session.still == null
     Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        ChatAgentMark(seat.agent, seat.label, 24)
+        HiveLiveMark(seat.agent, seat.label, alive)
         Column(Modifier.weight(1f).testTag(HiveRoomTags.member(session.key))
             .clickable(enabled = callbacks.onManageMember != null || direct != null && callbacks.onOpenMemberChat != null) {
                 if (direct != null && callbacks.onOpenMemberChat != null) callbacks.onOpenMemberChat.invoke(direct)
@@ -252,8 +286,13 @@ private fun LiveWorker(
                     Spacer(Modifier.padding(start = 2.dp).size(8.dp, 4.dp).background(tint, MaterialTheme.shapes.small))
                 }
             }
-            Text(liveWords(session, trace, now, s), style = MaterialTheme.typography.bodySmall)
-            trace?.earlier?.asReversed()?.forEach {
+            AnimatedContent(liveWords(session, trace, now, s), label = "live activity", transitionSpec = {
+                (fadeIn() + slideInVertically { it / 2 }) togetherWith (fadeOut() + slideOutVertically { -it / 2 })
+            }) { words ->
+                ChatShimmerText(words, alive, MaterialTheme.typography.bodySmall, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+            }
+            if (alive) trace?.earlier?.asReversed()?.forEach {
                 Text(s.roomLiveBefore(it), style = MaterialTheme.typography.labelSmall, maxLines = 1,
                     overflow = TextOverflow.Ellipsis)
             }
