@@ -136,7 +136,10 @@ class HiveNetwork(
     /** Keep the source's own projection separate so updates never loop between peers. */
     private suspend fun observe(
         client: HiveWatchClient, source: DshCarrier, key: String?, current: () -> Boolean,
-    ) {
+    ) = withContext(Dispatchers.Main) {
+        // A watch may publish a StateFlow while holding its own lock. Always enqueue
+        // cross-watch projections on the main looper, even under an unconfined
+        // Compose clock, so neither publisher can enter its peer's lock inline.
         client.connection.collectLatest { owner ->
             if (owner == null || !current()) return@collectLatest
             val binding = Direct(key, source, client, owner) {

@@ -32,7 +32,6 @@ class WebHomePageTest {
         compose.runOnIdle { assertEquals(1, retries) }
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
     @Test fun actualWebViewExecutesTheBootModuleWithoutPermittingStringCompilation() {
         // A local, inert module only. No login, bridge, storage or network requests.
         val module = deferWebEvaluator("""const Wl=new Function("ctx","expr",`
@@ -46,6 +45,46 @@ class WebHomePageTest {
             document.getElementById("root").appendChild(document.createElement("div"));
             document.title=blocked && blank && $WEB_MOUNTED ? "booted" : "unsafe";
         """)
+        assertIsolatedScript(module)
+    }
+
+    @Test fun uploadUsesTheOriginalPostPathAndNeverFollowsRedirectsOrAChangedBase() {
+        assertIsolatedScript("""
+            const calls = [];
+            globalThis.fetch = async (url, init) => {
+                calls.push({url, init});
+                return {status: 200, text: async () => 'receipt'};
+            };
+            $WEB_UPLOAD_TRANSPORT
+            (async () => {
+                const post = globalThis.__DSH_FILE_UPLOAD__.fetch;
+                const route = 'api/session/uploadFileBinary?sessionId=one&name=a%20file.txt';
+                const controller = new AbortController();
+                const file = new Blob(['fixture']);
+                const init = {method: 'POST', body: file, signal: controller.signal};
+                const response = await post(route, init);
+                const sent = calls[0];
+                let ok = await response.text() === 'receipt' && sent.url === location.origin + '/' + route &&
+                    sent.init.body === file && sent.init.signal === controller.signal &&
+                    sent.init.method === 'POST' && sent.init.headers['content-type'] === 'application/octet-stream' &&
+                    sent.init.credentials === 'same-origin' && sent.init.mode === 'same-origin' &&
+                    sent.init.redirect === 'error';
+                for (const bad of ['https://other.invalid/' + route, '/' + route, '../' + route,
+                    route + '#anything', 'api/session/uploadFileBinary?', 'api/session/other?sessionId=one']) {
+                    try { await post(bad, init); ok = false; } catch (error) {}
+                }
+                try { await post(route, {method:'GET'}); ok = false; } catch (error) {}
+                const base = document.createElement('base');
+                base.href = 'https://other.invalid/';
+                document.head.appendChild(base);
+                try { await post(route, init); ok = false; } catch (error) {}
+                document.title = ok && calls.length === 1 ? 'booted' : 'unsafe';
+            })().catch(() => document.title = 'unsafe');
+        """)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun assertIsolatedScript(module: String) {
         val tag = """<script type="module">$module</script>"""
         val hashes = PluginPage(tag.encodeToByteArray(), "", "dsh-auth-test=unused").bootHashes
         val html = """<!doctype html><meta http-equiv="Content-Security-Policy"

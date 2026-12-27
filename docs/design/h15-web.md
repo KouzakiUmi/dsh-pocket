@@ -19,6 +19,14 @@
 
 官方前端在实例化 `AppWebEntry` 时同步把 `BootPage` 挂进 `#root`。首屏会检查挂载，在空白时复查一次。加载超时、渲染器退出或启动失败均可重试。缺少隔离配置或消息监听支持时提示更新 Android System WebView，不使用系统默认配置代替。
 
+## 动态引导与附件
+
+仅取 `dist/index.html` 能绘制 HARNESS，但缺少 `window.__ModuleLoader__`。真实的 `dsh-client-modules` 在 `webserver/index-inject` 阶段提供注册队列、预载批次、脚本 URL 和 `__DSH_BOOT__`，`dsh-host-webserver` 最后注入启动信号。完整验收须通过临时隔离的 `dsh web` 页面和实际本机登录流程。启动时由 `--patch` 插入仓库内 `runtime/bridge/dsh-go-bridge/lib/index.js`，以便同时检查匿名拒绝和签名守卫。测试使用独立空目录并关闭遥测，令牌不写入仓库。
+
+`dsh-client-ui-conversation` 在附件选择后传入 Blob。`dsh-client-file-upload` 默认创建 Blob Worker，失败后直接报告错误。只有 `Uint8Array` 才走另外的 RPC。原生保留 `worker-src 'none'`，针对核过哈希的 0.3.0 入口预置官方 `__DSH_FILE_UPLOAD__.fetch`。只接受相同来源的 `POST /api/session/uploadFileBinary`，校验会话参数，拒绝重定向，并透传取消信号。该官方传输不回报 Worker 的逐块进度。
+
+使用实际 0.3.0-rc.4 `dsh-client-file-upload/lib/client.js`、临时模拟的网络响应和禁止 Worker 的离线环境，复现原实现失败，并核对修复后的文件与图片回执、来源和路径、请求方法、取消信号及重定向限制。`WebHomePageTest` 增加在禁网 WebView 中执行同一传输脚本的用例。设备上还应检查选择文件和图片、取消、上传成功与失败。
+
 ## SSH 授权域
 
 `dsh-host-authentication-token` 按请求的 Host 选择并验证 Cookie。原生 RPC 通过转发连接时保留远端端口，WebView 的浏览器请求和 WebSocket 使用本机转发端口。两种登录必须分别取得。附加模式仅重读原配置的令牌，托管模式用 `RESUME` 检查已有进程。核对连接、进程和端口后，才允许在转发端口登录。前后都要核对所有权，转发关闭时等正在进行的登录结束才释放端口。中继仍走 `dsh.web.open` 的一次性表单和 `dsh.web.close`，不引入本机 Cookie 或 JavaScript 入口。

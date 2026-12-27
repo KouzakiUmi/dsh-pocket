@@ -108,6 +108,10 @@ class WebHomeTest {
         assertEquals(WebChrome.Desktop, webChrome(1024f, 800f, true, false))
         assertEquals(WebChrome.Drawer, webChrome(1280f, 479f, true, false))
         assertEquals(WebChrome.Compact, webChrome(916f, 299f, true, true))
+        for (chrome in WebChrome.entries) {
+            assertTrue(chrome.layout().contains("#root{position:fixed!important;inset:0!important"))
+            assertTrue(chrome.layout().contains("min-height:0!important"))
+        }
         assertTrue(WebChrome.Drawer.layout().contains("--dsh-app-lead:108px"))
         assertTrue(WebChrome.Seat.layout().contains("--dsh-frame-leading-clearance:84px"))
         assertFalse(WebChrome.Compact.layout().contains("--dsh-app-lead:108px"))
