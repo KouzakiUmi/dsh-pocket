@@ -148,7 +148,7 @@ internal fun HiveHostView.overview(disabledLocally: Set<String>, until: Long? = 
                 members.add(HiveOverviewMember(id, index, agent, name, live, bound?.first, held, status, host.id, bound?.second?.id))
             }
         }
-        HiveCanvasDevice(host.id, host.name.ifBlank { host.id }, cellIds = ids)
+        HiveCanvasDevice(host.id, host.name.ifBlank { host.id }, cellIds = ids, phone = host.isPhone)
     }
     val byId = members.associateBy { it.id }
     val deviceIndex = devices.mapIndexed { i, device -> device.id to i }.toMap()
@@ -194,8 +194,8 @@ internal fun HiveHostView.overview(disabledLocally: Set<String>, until: Long? = 
     val count = shown.size + 1
     val canvas = HiveCanvasState(
         devices = devices,
-        cells = listOf(HiveCanvasCell(HIVE_ROOM_YOU, 0, HIVE_ROOM_YOU)) + shown.map {
-            HiveCanvasCell(it.id, it.device, it.name.take(3), it.status, it.task?.progress ?: 0f, description = it.detail)
+        cells = listOf(HiveCanvasCell(HIVE_ROOM_YOU, 0, HIVE_ROOM_YOU, agent = HIVE_ROOM_YOU)) + shown.map {
+            HiveCanvasCell(it.id, it.device, it.name, it.status, it.task?.progress ?: 0f, description = it.detail, agent = it.agent)
         },
         links = hosts.indices.drop(1).map { i -> HiveCanvasLink(0, i) },
         largestCellRadius = when { count <= 8 -> 40f; count <= 14 -> 35f; else -> 31f },

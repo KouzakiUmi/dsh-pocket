@@ -53,6 +53,7 @@ data class HiveCanvasDevice(
     val name: String,
     val online: Boolean = true,
     val cellIds: List<String> = emptyList(),
+    val phone: Boolean = false,
 )
 
 /** Public room-facing agent cell model for [HiveCanvas]. */
@@ -64,6 +65,8 @@ data class HiveCanvasCell(
     val progress: Float = 0f,
     val badgeText: String? = null,
     val description: String? = null,
+    val agent: String? = null,
+    val devicePlaceholder: Boolean = false,
 )
 
 /** Public link connecting two device indices in [HiveCanvasState.devices]. */
