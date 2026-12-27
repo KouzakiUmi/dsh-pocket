@@ -212,6 +212,44 @@ class ChatScreenTest {
         }
     }
 
+    @Test fun dynamicSendToolbarOnlyOffersTheSuppliedActions() {
+        val choices = mutableListOf<String>()
+        val menu = ChatSendMenu(en, onDismiss = {}, onQueue = { choices += "queue" },
+            onDictate = { choices += "voice" })
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.requiredWidth(300.dp)) {
+                    menu.Present(dynamicToolbar = true)
+                }
+            }
+        }
+        rule.onNodeWithTag("send-mode-toolbar").assertExists()
+        rule.onNodeWithTag("send-mode-interrupt").assertDoesNotExist()
+        rule.onNodeWithTag("send-mode-steer").assertDoesNotExist()
+        rule.onNodeWithTag("send-mode-queue").performClick()
+        rule.onNodeWithTag("send-mode-dictate").performClick()
+        rule.runOnIdle { assertEquals(listOf("queue", "voice"), choices) }
+    }
+
+    @Test fun runningPromptCanContinueDictationWithoutSubmittingTheDraft() {
+        var starts = 0
+        val callbacks = ChatScreenCallbacks(
+            onSend = { error("No submission") },
+            onSendOptions = { _, _ -> error("No mode selected") },
+            voice = ChatComposerVoice(ComposerVoiceState.Idle,
+                onStart = { hold -> check(!hold); starts++ }, onRelease = {}, onStop = {}, onCancel = {}),
+        )
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatScreen(ChatScreenState(sessionKey = "one", initialDraft = "unfinished", running = true), en, callbacks)
+            }
+        }
+        rule.onNodeWithTag(ChatComposerTags.Primary).performSemanticsAction(SemanticsActions.OnLongClick)
+        rule.onNodeWithTag("send-mode-dictate").performClick()
+        rule.runOnIdle { assertEquals(1, starts) }
+        assertEditableText("unfinished")
+    }
+
     @Test
     fun runningPromptOnlyInterruptsOnAnExplicitChoiceFromTheSameEditor() {
         val interrupted = mutableListOf<String>()

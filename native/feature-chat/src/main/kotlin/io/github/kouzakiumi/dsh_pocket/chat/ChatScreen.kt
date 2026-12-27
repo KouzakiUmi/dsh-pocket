@@ -334,25 +334,41 @@ fun ChatScreen(
         var held by remember(options, interrupt, state.draftRevision, state.draftClearToken) {
             mutableStateOf<ChatDraftSubmission?>(null)
         }
-        if (options != null) held?.let { draft ->
-            fun choose(mode: PromptMode?) {
-                if (held !== draft) return
-                held = null
+        val sendMenu = if (options != null) held?.let { draft ->
+            fun dismiss() { if (held === draft) held = null }
+            fun current(): Boolean {
                 val now = currentState
-                if (currentCallbacks.onSendOptions === options && now.sessionKey == state.sessionKey &&
+                return held === draft && currentCallbacks.onSendOptions === options && now.sessionKey == state.sessionKey &&
                     currentCallbacks.onInterruptAndSend === interrupt &&
                     now.running && !now.stopping && appliedRevision == now.draftRevision &&
                     now.draftRevision == state.draftRevision && now.draftClearToken == state.draftClearToken &&
                     currentDraft() == draft
-                ) {
-                    submitted(draft)
-                    if (mode == null) interrupt?.invoke(draft) else options(draft, mode)
+            }
+            fun choose(mode: PromptMode?) {
+                val valid = current()
+                dismiss()
+                if (!valid) return
+                submitted(draft)
+                if (mode == null) interrupt?.invoke(draft) else options(draft, mode)
+            }
+            fun dictate() {
+                val valid = current()
+                dismiss()
+                val voice = currentCallbacks.voice
+                if (valid && voice?.state == ComposerVoiceState.Idle) {
+                    focus.clearFocus()
+                    voice.onStart(false)
                 }
             }
-            ChatSendModeSheet(strings, onDismiss = { held = null },
-                onSelect = { steer -> choose(if (steer) PromptMode.STEER else PromptMode.QUEUE) },
-                onInterrupt = if (interrupt != null) ({ choose(null) }) else null)
-        }
+            if (!current()) {
+                androidx.compose.runtime.SideEffect { dismiss() }
+                null
+            } else ChatSendMenu(strings, ::dismiss,
+                onSteer = { choose(PromptMode.STEER) },
+                onInterrupt = if (interrupt != null) ({ choose(null) }) else null,
+                onQueue = { choose(PromptMode.QUEUE) },
+                onDictate = if (callbacks.voice?.state == ComposerVoiceState.Idle) ::dictate else null)
+        } else null
 
         val colors = MaterialTheme.colorScheme
 
@@ -550,6 +566,7 @@ fun ChatScreen(
                             currentCallbacks.onRemoveQuote?.invoke()
                         },
                         onPlus = callbacks.onAddAttachment,
+                        sendMenu = sendMenu,
                         onSendOptions = if (options == null) null else ({
                             if (attached.get() && currentCallbacks.onSendOptions === options && currentState.running &&
                                 !currentState.stopping && appliedRevision == currentState.draftRevision
