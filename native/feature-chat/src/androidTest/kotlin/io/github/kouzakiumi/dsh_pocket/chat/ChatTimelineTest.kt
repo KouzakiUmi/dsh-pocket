@@ -46,6 +46,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSaveToPhotos
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatQuote
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatWaitingBackToBottom
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.nativeReaderLive
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.plugInputIncrease
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewUiSubmitted
@@ -813,11 +814,18 @@ class ChatTimelineTest {
         rule.onNodeWithTag("chat-unread-dot").assertIsDisplayed()
         rule.runOnIdle { visible = visible + AssistantChatItem("a41", "new", "", seq = 41) }
         rule.onNodeWithTag("chat-unread-count").assertIsDisplayed()
+        rule.runOnIdle { visible = visible.dropLast(1) + AssistantChatItem("a41", "continued", "", seq = 41) }
         rule.runOnIdle {
             assertEquals(1, timeline.unreadRows)
+            visible = visible + (42..141).map { AssistantChatItem("a$it", "burst $it", "", seq = it) }
+        }
+        rule.onNodeWithText("99+").assertIsDisplayed()
+        rule.runOnIdle {
+            assertEquals(101, timeline.unreadRows)
             approvals = 1
         }
         rule.onNodeWithTag("chat-unread-count").assertDoesNotExist()
+        rule.onNodeWithContentDescription(s.chatWaitingBackToBottom(1L)).assertExists()
         rule.onNodeWithTag(ChatScreenTags.JumpToBottom).performClick()
         rule.waitUntil { timeline.pinned }
         rule.runOnIdle {

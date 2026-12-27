@@ -241,6 +241,7 @@ fun ChatComposer(
         }
     }
     fun submit() {
+        sendMenu?.onDismiss?.invoke()
         feedback.emit(DshBeat.Send, sound = false)
         onSend()
     }
@@ -327,6 +328,7 @@ fun ChatComposer(
             return true
         }
         if (!fullscreen && !composing && sendMenu != null && event.key == Key.Escape) {
+            keys.reset()
             if (event.nativeKeyEvent.repeatCount == 0) sendMenu.onDismiss()
             return true
         }
@@ -382,7 +384,8 @@ fun ChatComposer(
         // Let the IME finish any active composition, otherwise own editor shortcuts
         // in both paths (physical keyboard and forwarded/Compose key events).
         .onPreInterceptKeyBeforeSoftKeyboard { event ->
-            (fullscreen || event.isShiftPressed && (event.key == Key.Enter || event.key == Key.NumPadEnter)) &&
+            (fullscreen || sendMenu != null && event.key == Key.Escape ||
+                event.isShiftPressed && (event.key == Key.Enter || event.key == Key.NumPadEnter)) &&
                 draft.composition?.collapsed != false && handleKey(event)
         }
         .hostShortcuts { fullscreen || draft.composition?.collapsed == false }
