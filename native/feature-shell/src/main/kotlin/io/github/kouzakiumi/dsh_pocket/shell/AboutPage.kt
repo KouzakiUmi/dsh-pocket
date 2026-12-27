@@ -129,14 +129,14 @@ internal fun AboutContent(
     }
     DshSettingsSection(title = "DSH Pocket") {
         val version = installed.name + if (installed.code > 0) " (" + installed.code + ")" else ""
-        DshSettingsValueRow(s.commonVersion, version, Modifier.testTag("version"))
+        DshSettingsValueRow(s.commonVersion, version, settingFocus("commonVersion").testTag("version"))
     }
     updates()
     DshSettingsSection(footer = s.shellUsageTermsBody) {
         DshSettingsRow(s.starSettingsTitle, Modifier.testTag("settings-star"), onClick = { open(SOURCE) })
         DshSettingsRow(s.hubSettingsLicenses, Modifier.testTag("licenses"), onClick = { navigate(ShellPage.Licenses) })
         LocalAskGuide.current?.let { guide ->
-            DshSettingsRow(s.askAiHelpTitle, Modifier.testTag("about-ask"), subtitle = s.askAiHelpSubtitle,
+            DshSettingsRow(s.askAiHelpTitle, settingFocus("askAiHelpTitle").testTag("about-ask"), subtitle = s.askAiHelpSubtitle,
                 onClick = { guide.open(GuideTopic.Overview) })
         }
         DshSettingsRow(s.shellOfficialGithubRepo, onClick = { open(SOURCE) })

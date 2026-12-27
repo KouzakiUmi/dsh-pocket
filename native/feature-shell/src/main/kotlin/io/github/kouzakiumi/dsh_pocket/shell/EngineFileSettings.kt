@@ -26,13 +26,13 @@ internal fun EngineFileSettings(
     fun allow(request: EngineRecovery) = enabled && report.allows(request)
     if (report.showSharing) DshSettingsSection(title = s.fileSharingTitle) {
         val share = allow(EngineRecovery.Share)
-        DshSettingsRow(s.fileSharingWorkspaceTitle, Modifier.testTag("saf-workspace-share"),
+        DshSettingsRow(s.fileSharingWorkspaceTitle, settingFocus("fileSharingWorkspaceTitle").testTag("saf-workspace-share"),
             subtitle = if (files.shared) s.fileSharingWorkspaceActive else s.fileSharingWorkspaceHint,
             enabled = share, role = Role.Switch,
             trailing = { Switch(files.shared, onCheckedChange = null, enabled = share) },
             onClick = { run(EngineRecovery.Share) })
         val maintain = allow(EngineRecovery.Maintenance)
-        DshSettingsRow(s.fileSharingRootMaintenanceTitle, Modifier.testTag("saf-root-maintenance"),
+        DshSettingsRow(s.fileSharingRootMaintenanceTitle, settingFocus("fileSharingRootMaintenanceTitle").testTag("saf-root-maintenance"),
             subtitle = if (lock) s.fileSharingRootMaintenanceActive else s.fileSharingRootMaintenanceHint,
             enabled = maintain, role = Role.Switch,
             trailing = { Switch(lock, onCheckedChange = null, enabled = maintain) },
@@ -40,7 +40,7 @@ internal fun EngineFileSettings(
                 if (lock) run(EngineRecovery.Maintenance)
                 else ask(EngineRecovery.Maintenance)
             })
-        DshSettingsRow(s.fileSharingOpenFilesTitle, Modifier.testTag("saf-open-documents-ui"),
+        DshSettingsRow(s.fileSharingOpenFilesTitle, settingFocus("fileSharingOpenFilesTitle").testTag("saf-open-documents-ui"),
             subtitle = s.fileSharingOpenFilesHint, enabled = enabled, onClick = {
                 guide = (!lock && !files.shared) || activity == null ||
                     !runCatching { host.openEngineFiles(activity, report) }.getOrDefault(false)
@@ -59,15 +59,15 @@ internal fun EngineFileSettings(
     if (report.hasRuntime) {
         DshSettingsSection(title = s.workspaceRecoveryTitle) {
             DshSettingsRow(if (files.rescue) s.workspaceRecoveryDisable else s.workspaceRecoveryEnable,
-                Modifier.testTag("workspace-recovery"),
+                settingFocus("workspaceRecoveryEnable").testTag("workspace-recovery"),
                 subtitle = if (files.rescue) s.workspaceRecoveryActive else s.workspaceRecoveryHint,
                 enabled = allow(EngineRecovery.Index), onClick = { ask(EngineRecovery.Index) })
         }
         DshSettingsSection {
-            DshSettingsRow(s.phoneEngineReset, Modifier.testTag("engine-reset"), subtitle = s.phoneEngineResetHint,
+            DshSettingsRow(s.phoneEngineReset, settingFocus("phoneEngineReset").testTag("engine-reset"), subtitle = s.phoneEngineResetHint,
                 danger = true, enabled = allow(EngineRecovery.Reset()), showChevron = false,
                 onClick = { ask(EngineRecovery.Reset()) })
-            DshSettingsRow(s.localEnvUninstall, Modifier.testTag("engine-uninstall"), subtitle = s.localEnvUninstallHint,
+            DshSettingsRow(s.localEnvUninstall, settingFocus("localEnvUninstall").testTag("engine-uninstall"), subtitle = s.localEnvUninstallHint,
                 danger = true, enabled = allow(EngineRecovery.Uninstall), showChevron = false,
                 onClick = { ask(EngineRecovery.Uninstall) })
         }

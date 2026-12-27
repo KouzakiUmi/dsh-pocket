@@ -3,6 +3,7 @@ package io.github.kouzakiumi.dsh_pocket.hive
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
@@ -31,6 +32,8 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.serialization.json.intOrNull
 import io.github.kouzakiumi.dsh_pocket.chat.ChatMarkdownLabels
+import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.ThemeUserBubbleStyle
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -291,12 +294,45 @@ private fun HiveWords(line: HiveLine, to: HiveRoomSeat?, quoted: String?, string
     var expanded by rememberSaveable(line.id) { mutableStateOf(false) }
     val own = line.sender == HIVE_ROOM_YOU
     val colors = MaterialTheme.colorScheme
-    Surface(Modifier.animateContentSize().combinedClickable(
-        onLongClick = { clipboard.setText(AnnotatedString(line.text)) }, onLongClickLabel = strings.commonCopy,
-        onClick = { if (long) expanded = !expanded }),
-        color = if (own) colors.primaryContainer else colors.surfaceContainer,
-        shape = RoundedCornerShape(topStart = if (own) 16.dp else 4.dp, topEnd = if (own) 4.dp else 16.dp,
-            bottomStart = 16.dp, bottomEnd = 16.dp)) {
+    val style = DshThemeTokens.style
+    val surfaces = DshThemeTokens.surfaces
+    val themed = style.pack != null
+    val useReadingFont = !own && style.components.useReadingFontForReply
+    val bubbleColor = when {
+        !themed -> if (own) colors.primaryContainer else colors.surfaceContainer
+        own -> surfaces.userBubble
+        else -> style.assistantBubble ?: surfaces.card.effectiveFill(surfaces.blurEnabled)
+    }
+    val bubbleContentColor = when {
+        !themed -> contentColorFor(bubbleColor)
+        own -> surfaces.onUserBubble
+        else -> style.onAssistantBubble ?: colors.onSurface
+    }
+    val bubbleShape = when {
+        !themed -> RoundedCornerShape(topStart = if (own) 16.dp else 4.dp, topEnd = if (own) 4.dp else 16.dp,
+            bottomStart = 16.dp, bottomEnd = 16.dp)
+        own -> style.bubbleShape()
+        else -> style.cardShape()
+    }
+    val bubbleBorder = when {
+        !themed -> null
+        own && style.components.userBubbleStyle == ThemeUserBubbleStyle.outlined ->
+            BorderStroke(style.borderWidth.coerceIn(0.8.dp, 2.dp), style.userBubbleBorder ?: colors.outlineVariant)
+        own -> null
+        else -> BorderStroke(style.borderWidth, style.assistantBorder ?: surfaces.card.hairline)
+    }
+    val textStyle = if (useReadingFont) style.readingTextStyle(MaterialTheme.typography.bodyMedium)
+        else MaterialTheme.typography.bodyMedium
+    Surface(
+        Modifier.animateContentSize().combinedClickable(
+            onLongClick = { clipboard.setText(AnnotatedString(line.text)) }, onLongClickLabel = strings.commonCopy,
+            onClick = { if (long) expanded = !expanded },
+        ),
+        color = bubbleColor,
+        contentColor = bubbleContentColor,
+        shape = bubbleShape,
+        border = bubbleBorder,
+    ) {
         Column(Modifier.padding(horizontal = 13.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             line.quote?.let { Text(listOfNotNull(quoted, hiveHeadline(it)).joinToString("："),
                 style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
@@ -308,9 +344,14 @@ private fun HiveWords(line: HiveLine, to: HiveRoomSeat?, quoted: String?, string
                     Text(to.displayName, color = colors.primary, style = MaterialTheme.typography.labelMedium)
                 }
             }
-            if (long && !expanded) Text(headline, maxLines = 4, overflow = TextOverflow.Ellipsis)
-            else if (inline) Text("@" + to.displayName + "  " + line.text.trim())
-            else ChatMarkdown(line.text, labels = ChatMarkdownLabels.fromL10n(strings), selectable = false)
+            if (long && !expanded) Text(headline, style = textStyle, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            else if (inline) Text("@" + to.displayName + "  " + line.text.trim(), style = textStyle)
+            else ChatMarkdown(
+                line.text,
+                labels = ChatMarkdownLabels.fromL10n(strings),
+                selectable = false,
+                useReadingFont = useReadingFont,
+            )
             if (long) TextButton({ expanded = !expanded }, Modifier.testTag("hive-expand-" + line.id)) {
                 Text(if (expanded) strings.roomLess else strings.roomWhole(line.text.length.toLong()))
             }

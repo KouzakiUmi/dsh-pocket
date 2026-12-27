@@ -345,7 +345,7 @@ private fun RemoteDirectoryPage(
                                 ) { androidx.compose.material3.Text(s.commonEdit) }
                             })
                     }
-                    DshSettingsRow(s.remoteAddSshHost, Modifier.testTag("remote-ssh"),
+                    DshSettingsRow(s.remoteAddSshHost, settingFocus("remoteAddSshHost").testTag("remote-ssh"),
                         leading = { ChatGlyph(0xe030) }, subtitle = s.remoteSshDirect.takeIf { hosts.isNullOrEmpty() }, enabled = enabled,
                         onClick = { choose(Destination.SSH, null, true) })
                 }
@@ -354,11 +354,11 @@ private fun RemoteDirectoryPage(
                 DshSettingsSection(title = s.remoteConnectionSettings) {
                     if (!hosts.isNullOrEmpty() || account.signedIn || active?.kind == "computer") {
                         DshSettingsSwitchRow(s.remoteAutoConnectOnStartup, auto, { save(AUTO, it) },
-                            Modifier.testTag("remote-auto-connect"), subtitle = s.remoteAutoConnectOnStartupHint,
+                            settingFocus("remoteAutoConnectOnStartup").testTag("remote-auto-connect"), subtitle = s.remoteAutoConnectOnStartupHint,
                             enabled = ready && enabled && !writing)
                     }
                     DshSettingsSwitchRow(s.remoteCompactHistory, compact, { save(COMPACT, it) },
-                        Modifier.testTag("remote-compact-history"), subtitle = s.remoteCompactHistoryHint,
+                        settingFocus("remoteCompactHistory").testTag("remote-compact-history"), subtitle = s.remoteCompactHistoryHint,
                         enabled = ready && enabled && !writing)
                     if (failed) DshSettingsRow(s.commonRetry, subtitle = s.commonFailedTryAgain,
                         enabled = !loading && !writing, onClick = { request++ })
@@ -387,7 +387,7 @@ internal fun RemoteComputerRows(
                         enabled = enabled && !loading) { Text(s.commonEdit) }
                 })
         }
-        DshSettingsRow(s.computerPairEntry, Modifier.testTag("remote-computer"), enabled = enabled,
+        DshSettingsRow(s.computerPairEntry, settingFocus("computerPairEntry").testTag("remote-computer"), enabled = enabled,
             onClick = { select(null, false) })
     }
 }
@@ -405,7 +405,7 @@ internal fun RemoteDirectoryMore(
     s: L10n, enabled: Boolean, devices: Boolean, openBackup: () -> Unit, openDevices: () -> Unit, openConsole: () -> Unit,
 ) {
     DshSettingsSection(title = s.commonMore) {
-        DshSettingsRow(s.backupTitle, Modifier.testTag("remote-session-backup"),
+        DshSettingsRow(s.backupTitle, settingFocus("sessionBackup").testTag("remote-session-backup"),
             enabled = enabled, onClick = openBackup)
         if (devices) DshSettingsRow(s.devicesTitle, Modifier.testTag("remote-devices"),
             subtitle = s.devicesEntryHint, enabled = enabled, onClick = openDevices)

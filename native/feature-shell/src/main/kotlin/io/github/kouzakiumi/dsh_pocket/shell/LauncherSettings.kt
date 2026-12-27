@@ -110,7 +110,7 @@ internal fun LauncherOptions(strings: L10n, host: LauncherIconHost, standalone: 
             }
         }
         if (host is PictureShortcutHost) {
-            DshSettingsRow(strings.iconShortcutRow, subtitle = strings.iconShortcutRowSubtitle,
+            DshSettingsRow(strings.iconShortcutRow, settingFocus("iconShortcutRow"), subtitle = strings.iconShortcutRowSubtitle,
                 enabled = !busy, onClick = { picture = true })
         }
         if (changed || standalone) DshSettingsRow(if (changed) strings.pluginsIconChanged else strings.viewTipLauncher)

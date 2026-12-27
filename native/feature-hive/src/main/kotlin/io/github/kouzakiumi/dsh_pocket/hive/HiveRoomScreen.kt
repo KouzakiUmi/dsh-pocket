@@ -1,5 +1,6 @@
 package io.github.kouzakiumi.dsh_pocket.hive
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -34,11 +35,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.material3.FilledIconButton
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -63,6 +67,7 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
 import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.ThemeSendButtonShape
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonBack
@@ -385,9 +390,29 @@ private fun HiveRoomComposer(
     val label = name ?: s.hiveEverybody
     val spaced = if (s.locale == L10nLocale.Zh && label.all { it in ' '..'~' }) " $label " else label
     val colors = MaterialTheme.colorScheme
-    Surface(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp)
-        .testTag(HiveRoomTags.Composer), shape = MaterialTheme.shapes.extraLarge,
-        color = colors.surfaceContainerHigh) {
+    val style = DshThemeTokens.style
+    val surfaces = DshThemeTokens.surfaces
+    val composerGlass = style.composerGlass(colors, surfaces)
+    val composerShape = if (style.pack != null) {
+        DshShapeTokens.cornerShape(style.composerRadius, style = style.shapes.cornerStyle)
+    } else {
+        MaterialTheme.shapes.extraLarge
+    }
+    val composerBorder = if (composerGlass.hairline.alpha > 0f) {
+        BorderStroke(composerGlass.hairlineWidthDp.dp, composerGlass.hairline)
+    } else null
+    val sendShape = when (style.components.sendButtonShape) {
+        ThemeSendButtonShape.circle -> CircleShape
+        ThemeSendButtonShape.squircle -> RoundedCornerShape(12.dp)
+        ThemeSendButtonShape.square -> RoundedCornerShape(4.dp)
+    }
+    Surface(
+        Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp)
+            .testTag(HiveRoomTags.Composer),
+        shape = composerShape,
+        color = composerGlass.effectiveFill(surfaces.blurEnabled),
+        border = composerBorder,
+    ) {
         Column {
             HiveFileTray(s, enabled = !state.sending)
             Row(Modifier.fillMaxWidth().padding(7.dp), verticalAlignment = Alignment.Bottom,
@@ -418,9 +443,17 @@ private fun HiveRoomComposer(
                         }
                     },
                 )
-                FilledIconButton(::send, enabled = ready,
+                FilledIconButton(
+                    ::send,
+                    enabled = ready,
+                    shape = sendShape,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = style.sendButton ?: colors.primary,
+                        contentColor = style.onSendButton ?: colors.onPrimary,
+                    ),
                     modifier = Modifier.size(40.dp).testTag(HiveRoomTags.ComposerSend)
-                        .semantics { contentDescription = s.hiveSend }) {
+                        .semantics { contentDescription = s.hiveSend },
+                ) {
                     Text("↑", style = MaterialTheme.typography.titleLarge)
                 }
             }
@@ -440,11 +473,13 @@ private fun HiveRoomTopBar(
     onCreateRoom: (() -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
-    val chrome = DshThemeTokens.surfaces.chrome
+    val style = DshThemeTokens.style
+    val surfaces = DshThemeTokens.surfaces
+    val headerGlass = style.headerGlass(colors) ?: surfaces.chrome
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(chrome.fallbackFill)
+            .background(headerGlass.effectiveFill(surfaces.blurEnabled))
             .statusBarsPadding()
             .testTag(HiveRoomTags.TopBar),
     ) {
@@ -476,7 +511,7 @@ private fun HiveRoomTopBar(
             Column(modifier = Modifier.weight(1f).then(panel)) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    style = style.headerTitleTextStyle(MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)),
                     color = colors.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -495,6 +530,6 @@ private fun HiveRoomTopBar(
             }
             members()
         }
-        HorizontalDivider(thickness = 1.dp, color = chrome.hairline)
+        HorizontalDivider(thickness = 1.dp, color = headerGlass.hairline)
     }
 }

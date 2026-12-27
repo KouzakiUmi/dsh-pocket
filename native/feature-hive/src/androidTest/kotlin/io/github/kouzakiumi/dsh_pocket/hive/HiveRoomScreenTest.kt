@@ -549,4 +549,31 @@ class HiveRoomScreenTest {
         rule.onNodeWithTag(HiveRoomTags.Timeline).assertIsDisplayed()
         rule.onNodeWithTag(HiveRoomTags.record("r1")).assertIsDisplayed()
     }
+
+    @Test
+    fun roomRendersWithTerminalNoirAndPaperThemePacks() {
+        var pack by mutableStateOf(io.github.kouzakiumi.dsh_pocket.core.design.ThemePack.TERMINAL_NOIR)
+        var dark by mutableStateOf(true)
+        val state = HiveRoomScreenState(
+            host = buildHost(),
+            selectedRoomId = "room-1",
+            activeTab = HiveRoomTab.Timeline,
+        )
+        rule.setContent {
+            DshTheme(darkTheme = dark, themePack = pack) {
+                HiveRoomScreen(state, en, HiveRoomCallbacks(onSendMessage = { _, _ -> }))
+            }
+        }
+        rule.onNodeWithTag(HiveRoomTags.TopBar).assertIsDisplayed()
+        rule.onNodeWithTag(HiveRoomTags.record("r1")).assertIsDisplayed()
+        rule.onNodeWithTag(HiveRoomTags.Composer).assertIsDisplayed()
+
+        rule.runOnIdle {
+            pack = io.github.kouzakiumi.dsh_pocket.core.design.ThemePack.PAPER
+            dark = false
+        }
+        rule.onNodeWithTag(HiveRoomTags.TopBar).assertIsDisplayed()
+        rule.onNodeWithTag(HiveRoomTags.record("r1")).assertIsDisplayed()
+        rule.onNodeWithTag(HiveRoomTags.Composer).assertIsDisplayed()
+    }
 }

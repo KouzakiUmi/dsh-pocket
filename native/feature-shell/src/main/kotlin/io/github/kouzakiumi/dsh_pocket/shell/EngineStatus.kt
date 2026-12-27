@@ -343,7 +343,7 @@ internal fun EngineStatus(
         item {
             DshSettingsSection {
                 DshSettingsRow(
-                    strings.phoneSafeAutoSettings, modifier = Modifier.testTag("engine-auto-safe"),
+                    strings.phoneSafeAutoSettings, modifier = settingFocus("phoneSafeAutoSettings").testTag("engine-auto-safe"),
                     subtitle = strings.phoneSafeAutoSettingsHint,
                     trailing = { Switch(checked = current.automatic, onCheckedChange = null, enabled = !busy) },
                     enabled = !busy && !failed,

@@ -514,4 +514,25 @@ class SetupPagesTest {
         compose.onNodeWithTag("phone-mode-confirm").performClick()
         compose.runOnIdle { assertEquals(Confirmation.Always, saved) }
     }
+
+    @Test fun launcherSettingsRendersWithIconShortcutFocusAnchor() {
+        val host = object : PictureShortcutHost {
+            override val images = listOf("mist", "night", "frost", "ink").associateWith { android.R.drawable.ic_menu_gallery }
+            override fun install() = Unit
+            override fun entry(): android.content.ComponentName = error("No launcher operation during preview")
+            override fun current() = "mist"
+            override suspend fun select(id: String) = id
+            override suspend fun pinPicture(
+                label: String, bitmap: android.graphics.Bitmap, onPinned: android.content.IntentSender,
+            ): PicturePinResult = PicturePinResult.Asked
+        }
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalSettingFocus provides "iconShortcutRow") {
+                    LauncherSettings(strings, host) {}
+                }
+            }
+        }
+        compose.onNodeWithText(strings.iconShortcutRow).performScrollTo().assertIsDisplayed()
+    }
 }

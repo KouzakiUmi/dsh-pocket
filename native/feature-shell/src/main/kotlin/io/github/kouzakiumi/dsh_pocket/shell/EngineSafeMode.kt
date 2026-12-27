@@ -69,7 +69,7 @@ internal fun EngineSafeMode(
             }
             if (current.phase == "running") {
                 DshSettingsRow(if (current.safe) s.phoneSafeLeave else s.phoneSafeStartSettings,
-                    Modifier.testTag(if (current.safe) "engine-normal" else "engine-safe"),
+                    settingFocus("phoneSafeStartSettings").testTag(if (current.safe) "engine-normal" else "engine-safe"),
                     subtitle = if (current.safe) s.phoneSafeNormalSettingsHint else s.phoneSafeStartSettingsHint,
                     enabled = allow(profile), onClick = { ask(if (profile.safe && move != null) move else profile) })
             }

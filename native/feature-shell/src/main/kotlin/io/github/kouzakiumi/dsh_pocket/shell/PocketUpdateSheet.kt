@@ -84,7 +84,7 @@ internal fun UpdateRows(updates: PocketUpdates, strings: L10n, onPair: (() -> Un
     val badge = state.offer != null && !state.checking && (state.task == UpdateTask.Ready ||
         state.task == UpdateTask.Permission || (!state.busy && !state.isSkipped))
     DshSettingsSection(title = strings.updateCheck) {
-        DshSettingsRow(strings.updateCheck, modifier = Modifier.testTag("update-check"),
+        DshSettingsRow(strings.updateCheck, modifier = settingFocus("updateCheck").testTag("update-check"),
             enabled = state.loaded && !state.checking, showChevron = !state.checking,
             trailing = if (state.checking) {
                 { CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) }
@@ -110,6 +110,7 @@ internal fun UpdateRows(updates: PocketUpdates, strings: L10n, onPair: (() -> Un
             })
         if (updates.canUpdate) DshSettingsSwitchRow(strings.updateAutoCheck, state.auto,
             { updates.auto(it) { context.notice(strings.commonSaveFailed) } },
+            modifier = settingFocus("updateAutoCheck"),
             subtitle = strings.updateAutoCheckDaily, enabled = state.loaded && !state.saving)
     }
     if (show) UpdateDialog(updates, strings, onPair) { show = false }
