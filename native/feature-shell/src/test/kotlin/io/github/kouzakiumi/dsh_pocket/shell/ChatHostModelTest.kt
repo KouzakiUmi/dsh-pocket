@@ -56,9 +56,9 @@ class ChatHostModelTest {
         val save = DraftAutosave()
         save.schedule(this, { true }) { writes.add("stale") }
         save.schedule(this, { true }) { writes.add(draft) }
-        save.schedule(this, { false }) { fail("retired editor") }
+        save.schedule(this, { false }) { error("retired editor") }
         var owner = true
-        DraftAutosave().schedule(this, { owner }) { fail("switched host") }
+        DraftAutosave().schedule(this, { owner }) { error("switched host") }
         owner = false
         draft = "latest"
         coroutineContext[kotlinx.coroutines.Job]!!.children.toList().forEach { it.join() }
