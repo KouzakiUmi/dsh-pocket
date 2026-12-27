@@ -23,6 +23,21 @@ class SessionDetailScreenTest {
     )
     private val end = SessionTraceEvent(Kind.End, 5, start + 2000, 4, reason = "completed")
 
+    @Test fun usageSheetSharesTheContextAndTokenCardsWithoutTheDetailsTurnList() {
+        val usage = SessionUsage(projectedTokens = 24, contextWindow = 100, output = 5)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                SessionUsageContent(usage, sessionTurnsOf(events + end), s, sheetFooter = {
+                    androidx.compose.material3.Text("Wallet")
+                })
+            }
+        }
+        rule.onNodeWithTag("context-fraction").assertTextContains("24%")
+        rule.onNodeWithTag("context-usage").performScrollToNode(hasText("Wallet"))
+        rule.onNodeWithText("Wallet").assertExists()
+        rule.onNodeWithText(s.hubSessionTurnUsage).assertDoesNotExist()
+    }
+
     @Test fun overviewRoutesEachFigureSeparatelyAndOnlyTheTitleRenames() {
         val clicks = mutableListOf<String>()
         val turns = sessionTurnsOf(events + end)

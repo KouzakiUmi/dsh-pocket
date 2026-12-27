@@ -96,11 +96,15 @@ internal class AccountView(
 }
 
 internal class AccountProfile(val id: String?, val name: String?, val contact: String?)
-internal class AccountWallets(val recharge: List<String>, val bonus: List<String>)
+internal class AccountWallets(
+    val recharge: List<String>,
+    val bonus: List<String>,
+    val balance: ChatBalance? = null,
+)
 
 /** Sum each currency before rounding. Positive sub-cent balances and debts
  * have different display rules in Platform Web. Keep decimal strings exact. */
-internal fun walletLines(wallets: JsonElement?): List<String> {
+private fun walletSums(wallets: JsonElement?): Map<String, BigDecimal> {
     val rows = wallets as? JsonArray ?: error("Missing wallet list")
     require(rows.size <= 256)
     val sums = linkedMapOf<String, BigDecimal>()
@@ -112,6 +116,12 @@ internal fun walletLines(wallets: JsonElement?): List<String> {
         require(amount.scale() in -100..100)
         sums[currency] = (sums[currency] ?: BigDecimal.ZERO) + amount
     }
+    return sums
+}
+
+internal fun walletLines(wallets: JsonElement?) = formatWalletLines(walletSums(wallets))
+
+private fun formatWalletLines(sums: Map<String, BigDecimal>): List<String> {
     val format = DecimalFormat("#,##0.00", DecimalFormatSymbols(Locale.US))
     val cent = BigDecimal("0.01")
     return sums.map { (currency, amount) ->
@@ -123,6 +133,18 @@ internal fun walletLines(wallets: JsonElement?): List<String> {
         }
         symbol + text
     }.ifEmpty { listOf("¥0.00") }
+}
+
+internal fun accountWallets(recharge: JsonElement?, bonus: JsonElement?): AccountWallets {
+    val paid = walletSums(recharge)
+    val granted = walletSums(bonus ?: JsonArray(emptyList()))
+    val currencies = paid.keys + granted.keys
+    val balance = (currencies.firstOrNull { it == "CNY" } ?: currencies.firstOrNull())?.let { currency ->
+        val a = paid[currency] ?: BigDecimal.ZERO
+        val b = granted[currency] ?: BigDecimal.ZERO
+        ChatBalance(currency, a + b, a, b)
+    }
+    return AccountWallets(formatWalletLines(paid), formatWalletLines(granted), balance)
 }
 
 private fun Exception.absent(endpoint: String) = when (this) {
@@ -174,7 +196,7 @@ internal class AccountService(
     suspend fun balance(): AccountWallets? = host.optional {
         val reply = rpc("account/getBalance", clientArgs()).presetObject()
         requirePreset(reply.textField("status") == "ready")
-        AccountWallets(walletLines(reply["value"]), walletLines(reply["bonusWallets"] ?: JsonArray(emptyList())))
+        accountWallets(reply["value"], reply["bonusWallets"])
     }
 
     suspend fun running(): Boolean? = host.optional { rpc("account/hasRunningAccountTasks").presetFlag() }

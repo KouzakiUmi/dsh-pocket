@@ -182,6 +182,7 @@ data class ChatScreenCallbacks(
     /** Changes when a retired conversation is replaced, even if the login and session ID match. */
     val editorOwner: Any? = null,
     val onInterruptAndSend: ((ChatDraftSubmission) -> Unit)? = null,
+    val balanceBanner: (@Composable () -> Unit)? = null,
 )
 
 /** Stable test tags for Compose UI regressions. */
@@ -420,6 +421,7 @@ fun ChatScreen(
                     onDismiss = callbacks.onDismissError,
                 )
             }
+            if (state.connection == ChatConnectionState.Connected) callbacks.balanceBanner?.invoke()
 
             Box(
                 modifier = Modifier

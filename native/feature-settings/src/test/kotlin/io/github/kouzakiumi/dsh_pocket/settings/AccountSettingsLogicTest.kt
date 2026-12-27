@@ -1,6 +1,10 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -11,6 +15,139 @@ private class LocalAccountCarrier(source: PresetTestCarrier) : DshCarrier by sou
 }
 
 class AccountSettingsLogicTest {
+    @Test fun balancePrefersCnyAndCombinesOnlyMatchingWalletsBeforeRounding() {
+        val balance = balanceReply(200, """{"is_available":false,"balance_infos":[
+            {"currency":"USD","total_balance":"8"},
+            {"currency":"CNY","total_balance":"0.105","topped_up_balance":"0.1","granted_balance":0.005}
+        ]}""").balance!!
+        assertEquals("¥0.11", balance.money())
+        assertEquals("¥0.10", balance.money(balance.paid!!))
+        assertFalse(balance.available)
+        assertTrue(BalanceState(balance = balance).showBanner)
+        assertFalse(BalanceState(balance = balance, threshold = 0.0).showBanner)
+        val wallet = accountWallets(
+            Json.parseToJsonElement("""[{"currency":"USD","balance":"57"},{"currency":"CNY","balance":"1.004"}]"""),
+            Json.parseToJsonElement("""[{"currency":"CNY","balance":"0.003"}]"""),
+        ).balance!!
+        assertEquals("¥1.01", wallet.money())
+        assertTrue(BalanceState(balance = wallet).showBanner)
+        assertFalse(BalanceState(balance = wallet, threshold = 1.0).showBanner)
+        assertEquals(BalanceStatus.Invalid, balanceReply(403, "").status)
+        assertEquals(BalanceStatus.Unavailable, balanceReply(200, """{"balance_infos":[{"total_balance":"NaN"}]}""").status)
+        assertEquals(BALANCE_TOP_UP, accountLink(BALANCE_TOP_UP, "top_up"))
+    }
+
+    @Test fun balanceKeepsLastGoodKeyResultOfflineAndForgetsItOnInvalidCredentials() {
+        val amounts = mutableListOf<Double>()
+        var now = 0L
+        var checks = 0
+        var key: String? = "first"
+        val balance = BalanceController(CoroutineScope(Dispatchers.Unconfined), { true }, { key },
+            { BalanceReply(BalanceStatus.NoKey) }, { 10.0 }, { amounts += it }, { now }) {
+            when (++checks) {
+                1 -> balanceReply(200, """{"balance_infos":[{"currency":"USD","total_balance":5}]}""")
+                2 -> BalanceReply(BalanceStatus.Unavailable)
+                else -> BalanceReply(BalanceStatus.Invalid)
+            }
+        }
+        balance.refresh()
+        assertTrue(balance.state.showBanner)
+        assertEquals("\$10", balance.state.thresholdText(balance.state.threshold))
+        balance.dismiss()
+        now += 59_999L
+        balance.refresh()
+        assertEquals(1, checks)
+        assertFalse(balance.state.showBanner)
+        balance.setThreshold(5.0)
+        assertFalse(balance.state.showBanner)
+        balance.setThreshold(20.0)
+        now++
+        balance.refresh()
+        assertEquals(2, checks)
+        assertTrue(balance.state.showBanner)
+        balance.setThreshold(0.0)
+        assertFalse(balance.state.showBanner)
+        assertEquals(listOf(5.0, 20.0, 0.0), amounts)
+        key = "second"
+        balance.refresh()
+        assertNull(balance.state.balance)
+        assertEquals(BalanceStatus.Invalid, balance.state.status)
+        key = null
+        balance.refresh()
+        assertEquals(BalanceStatus.NoKey, balance.state.status)
+        assertEquals(3, checks)
+    }
+
+    @Test fun concurrentReadersShareOneRequestAndIgnoreRepliesForReplacedKeysAndHosts() {
+        val replies = listOf(CompletableDeferred<BalanceReply>(), CompletableDeferred<BalanceReply>())
+        var active = true
+        var key = "old"
+        var calls = 0
+        val balance = BalanceController(CoroutineScope(Dispatchers.Unconfined), { active }, { key },
+            { error("unexpected account call") }, { null }, {}, { 0L }) { replies[calls++].await() }
+        balance.refresh()
+        balance.refresh()
+        assertEquals(1, calls)
+        key = "new"
+        val result = balanceReply(200, """{"balance_infos":[{"currency":"CNY","total_balance":1}]}""")
+        replies.first().complete(result)
+        assertEquals(2, calls)
+        assertNull(balance.state.balance)
+        active = false
+        replies.last().complete(result)
+        assertNull(balance.state.balance)
+        balance.retire()
+    }
+
+    @Test fun rootOfficialAndApiKeyRoutesNeverQuerySubscriptionUsage() = runBlocking {
+        var ref = "CUSTOM_KEY"
+        val remote = PresetTestCarrier { endpoint, args ->
+            when (endpoint) {
+                "settings/describe" -> Json.parseToJsonElement("""{"namespaces":[{"ns":"llm-pi-ai",
+                    "value":{"providers":{"anthropic":{"apiKeyEnv":"$ref"}}}}]}""")
+                "appAuth/usage" -> {
+                    assertEquals(JsonPrimitive("anthropic"), args["provider"])
+                    Json.parseToJsonElement("""{"provider":"anthropic","status":"ok","windows":[
+                        {"id":"primary","usedPercent":45,"windowSeconds":18000,"resetAt":"2025-02-01T05:00:00Z"},
+                        {"id":"secondary","usedPercent":0.1,"windowSeconds":604800},
+                        {"id":"seven_day_sonnet","usedPercent":1}]}""")
+                }
+                else -> error(endpoint)
+            }
+        }
+        var active = true
+        val host = PresetHost(remote) { active }
+        assertEquals(QuotaStatus.Balance, readChatQuota(host, "anthropic", true).status)
+        assertEquals(QuotaStatus.Hidden, readChatQuota(host, "openai-siwc", false).status)
+        assertTrue(remote.calls.isEmpty())
+        assertEquals(QuotaStatus.Balance, readChatQuota(host, "anthropic", false).status)
+        assertEquals(listOf("settings/describe"), remote.calls)
+        ref = ""
+        val s = L10n.forTag("en")
+        val ready = readChatQuota(host, "anthropic", false)
+        assertEquals(listOf(s.activityQuotaFiveHour, s.activityQuotaSevenDay, s.activityQuotaSevenDaySonnet),
+            ready.windows.map { it.label(s) })
+        assertNotNull(ready.windows.first().reset)
+        remote.blocked += "appAuth/usage"
+        assertEquals(QuotaStatus.Unsupported, readChatQuota(host, "anthropic", false).status)
+        active = false
+        assertEquals(QuotaStatus.Unavailable, readChatQuota(host, "anthropic", false).status)
+        assertEquals(1, remote.calls.count { it == "appAuth/usage" })
+    }
+
+    @Test fun quotaRejectsWrongProvidersInvalidWindowsAndStaleResults() {
+        fun reply(fields: String) = quotaReply("openai-codex",
+            Json.parseToJsonElement("""{"provider":"openai-codex",$fields}"""))
+        assertEquals(QuotaStatus.Auth, reply(""""status":"unavailable","reason":"auth_required"""").status)
+        assertEquals(QuotaStatus.SignedOut, reply(""""status":"not_signed_in"""").status)
+        assertEquals(QuotaStatus.Unavailable, quotaReply("anthropic",
+            Json.parseToJsonElement("""{"provider":"other","status":"unsupported"}""")).status)
+        for (bad in listOf("101", "-1", "null", "\"23\"")) {
+            val result = reply(""""status":"ok","windows":[{"id":"a","usedPercent":4},{"id":"b","usedPercent":$bad}]""")
+            assertEquals(QuotaStatus.Unavailable, result.status)
+            assertTrue(result.windows.isEmpty())
+        }
+    }
     @Test fun onlyTheCurrentBrowserAttemptCompletesSetupAndAnExpiredGrantClearsIt() {
         fun state(status: String, phase: String? = null) = AccountView.parse(buildJsonObject {
             put("status", status)

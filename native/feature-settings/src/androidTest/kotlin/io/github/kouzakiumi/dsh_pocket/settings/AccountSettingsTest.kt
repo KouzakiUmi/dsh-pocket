@@ -1,6 +1,10 @@
 package io.github.kouzakiumi.dsh_pocket.settings
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
@@ -15,6 +19,81 @@ import org.junit.Test
 
 class AccountSettingsTest {
     @get:Rule val rule = createComposeRule()
+
+    @Test fun lowBalanceDismissalCanDisableWarningsAndTheAccountLineCanRestoreThem() {
+        val s = L10n.forTag("en")
+        val saved = mutableListOf<Double>()
+        var calls = 0
+        rule.setContent {
+            val scope = rememberCoroutineScope()
+            val controller = remember {
+                BalanceController(scope, { true }, { "sample" }, { error("Unexpected account") },
+                    { 5.0 }, { saved += it }, { 0L }) {
+                    calls++
+                    balanceReply(200, """{"balance_infos":[{"currency":"CNY","total_balance":"1.25"}]}""")
+                }
+            }
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalBalance provides controller) {
+                    Column {
+                        LowBalanceBanner(s, false)
+                        BalanceSettingsLine(s)
+                    }
+                }
+            }
+        }
+        rule.onNodeWithTag("balance-warning").assertExists()
+        rule.onNodeWithTag("balance-top-up").assertExists()
+        rule.onNodeWithTag("balance-dismiss").performClick()
+        rule.onNodeWithTag("balance-warning").assertDoesNotExist()
+        rule.onNodeWithTag("balance-turn-off").performClick()
+        rule.onNodeWithTag("account-balance-line").performClick()
+        rule.onNodeWithTag("chat-balance").assertExists()
+        rule.onNodeWithText(s.viewBalanceNoAlert).assertExists()
+        rule.onNodeWithTag("balance-threshold").performClick()
+        rule.onNodeWithTag("balance-threshold-10").performClick()
+        rule.onNodeWithTag("balance-warning").assertExists()
+        rule.runOnIdle {
+            assertEquals(listOf(0.0, 10.0), saved)
+            assertEquals(1, calls)
+        }
+    }
+
+    @Test fun quotaRefreshDisablesTheButtonThenClearsFiguresWhenTheHostFails() {
+        val s = L10n.forTag("en")
+        val retry = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val carrier = object : DshCarrier {
+            override val kind = "relay"
+            var calls = 0
+            override fun allowsEndpoint(endpoint: String) = true
+            override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("Unexpected subscription")
+            override suspend fun call(endpoint: String, args: JsonObject, timeout: Duration?): DshRpcResult {
+                val reply = when (endpoint) {
+                    "settings/describe" -> """{"namespaces":[{"ns":"llm-pi-ai","value":{"providers":{"openai-codex":{}}}}]}"""
+                    "appAuth/usage" -> if (calls++ == 0) {
+                        """{"provider":"openai-codex","status":"ok","windows":[{"id":"primary","usedPercent":31}]}"""
+                    } else {
+                        retry.await()
+                        """{"provider":"openai-codex","status":"unavailable","reason":"network"}"""
+                    }
+                    else -> error(endpoint)
+                }
+                return DshRpcResult.Ok(Json.parseToJsonElement(reply))
+            }
+        }
+        rule.setContent { DshTheme(darkTheme = false) {
+            ChatUsageFooter(carrier, s, "openai-codex", false) { true }
+        } }
+        val figure = s.activityQuotaUsed("31%")
+        rule.onNodeWithText(figure).assertExists()
+        rule.onNodeWithTag("quota-refresh").performClick()
+        rule.onNodeWithTag("quota-refresh").assertIsNotEnabled()
+        rule.onNodeWithText(figure).assertDoesNotExist()
+        rule.runOnIdle { retry.complete(Unit) }
+        rule.onNodeWithText(s.activityQuotaNetworkError).assertExists()
+        rule.onNodeWithTag("quota-refresh").assertIsEnabled()
+        rule.onNodeWithText(figure).assertDoesNotExist()
+    }
 
     @Test fun switchingLanguagesDoesNotStartAnotherAttemptOrLoseTheLocalConfirmation() {
         val events = mutableListOf<Boolean>()

@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
+import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.*
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -28,7 +29,7 @@ internal data class TokenPricing(val currency: String, val input: Double, val hi
 
 private val knownPricing: Map<String, TokenPricing> = emptyMap()
 
-internal fun sessionPercent(fraction: Double) =
+fun sessionPercent(fraction: Double) =
     if (fraction > 0 && fraction < .01) "<1%" else "${(fraction * 100).roundToInt()}%"
 
 @Composable
@@ -67,22 +68,52 @@ internal fun sessionUsage(frame: NativeChatFrame, turns: List<SessionTurn>): Usa
 }
 
 @Composable
-fun SessionContextTab(frame: NativeChatFrame, s: L10n, model: ModelSelection? = null) {
+fun SessionUsageChoice(frame: NativeChatFrame, s: L10n, onOpen: () -> Unit) {
+    val owner = frame.actions ?: return
+    val usage = key(owner) { owner.usage.collectAsState().value.usage }
+    val fraction = usage.fraction ?: return
+    val window = usage.contextWindow ?: return
+    TextButton(onOpen, Modifier.fillMaxWidth().testTag("plus-context")) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(s.activityUsageContext + " · " + sessionPercent(fraction), Modifier.weight(1f))
+                Text(sessionTokenLabel(usage.contextTokens ?: 0L) + " / " + sessionTokenLabel(window))
+            }
+            LinearProgressIndicator(progress = { fraction.toFloat() }, modifier = Modifier.fillMaxWidth(),
+                color = contextTone(fraction))
+        }
+    }
+}
+
+@Composable
+fun SessionUsageSheet(
+    frame: NativeChatFrame, s: L10n, model: ModelSelection?, close: () -> Unit, footer: @Composable () -> Unit,
+) {
+    DshBottomSheet(close, title = s.activityUsage, closeContentDescription = s.commonClose, showDragHandle = false) {
+        SessionContextTab(frame, s, model, footer)
+    }
+}
+
+@Composable
+fun SessionContextTab(frame: NativeChatFrame, s: L10n, model: ModelSelection? = null,
+                      sheetFooter: (@Composable () -> Unit)? = null) {
     val turns = remember(frame.artifactLog) { sessionTurns(frame.artifactLog) }
     val owner = frame.actions
     val live = sessionUsage(frame, turns)
     SessionUsageContent(live.usage, turns, s, model?.let { knownPricing["${it.provider}/${it.model}"] },
-        if (live.failed && owner != null) owner::retryUsage else null)
+        if (live.failed && owner != null) owner::retryUsage else null, sheetFooter)
 }
 
 @Composable
 internal fun SessionUsageContent(usage: SessionUsage, turns: List<SessionTurn>, s: L10n,
-                                 pricing: TokenPricing? = null, retry: (() -> Unit)? = null) {
+                                 pricing: TokenPricing? = null, retry: (() -> Unit)? = null,
+                                 sheetFooter: (@Composable () -> Unit)? = null) {
     val recent = remember(turns) { turns.asReversed().filterNot { it.usage.isEmpty }.take(12) }
     val peak = recent.maxOfOrNull { it.usage.total }?.coerceAtLeast(1L) ?: 1L
     val speed = remember(turns) { sessionSpeedLabel(sessionSpeed(turns)) }
     val muted = DshThemeTokens.colors.textTertiary
-    LazyColumn(Modifier.fillMaxSize().testTag("context-usage"), contentPadding = PaddingValues(16.dp),
+    val size = if (sheetFooter != null) Modifier.fillMaxWidth() else Modifier.fillMaxSize()
+    LazyColumn(size.testTag("context-usage"), contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             Text(s.activityUsageContext, style = MaterialTheme.typography.titleMedium)
@@ -151,6 +182,10 @@ internal fun SessionUsageContent(usage: SessionUsage, turns: List<SessionTurn>, 
                 )
                 Text(notes.joinToString(" · "), color = muted, style = MaterialTheme.typography.bodySmall)
             }
+        }
+        if (sheetFooter != null) {
+            item { sheetFooter() }
+            return@LazyColumn
         }
         if (recent.isNotEmpty()) item { Text(s.hubSessionTurnUsage, style = MaterialTheme.typography.titleMedium) }
         items(recent) { turn ->
