@@ -98,6 +98,11 @@ class AgentTimelineTest {
         assertEquals("first", nodes[1].label)
         assertEquals(1, nodes[2].depth)
         assertEquals("child", nodes[2].parent)
+        assertEquals(nodes[1], nodes.visited(nodes[1].copy(running = false)))
+        assertEquals(null, nodes.visited(nodes[0]))
+        assertEquals(null, nodes.visited(nodes[1].copy(parent = "foreign")))
+        assertEquals(null, nodes.visited(nodes[1].copy(mode = "continuable")))
+        assertEquals(null, (nodes + nodes[1]).visited(nodes[1]))
         assertEquals(emptyList<SubagentNode>(), subagentLineage("child", listOf(root)))
     }
 

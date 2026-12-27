@@ -29,6 +29,9 @@ internal class ChatViewState(
 ) {
     var prefs by mutableStateOf(initial)
         private set
+    // The two choices belong to this login, including when switching chats. Neither is persisted.
+    var overviewPlugins = false
+    var lastDetailTab = DetailTab.Trajectory
     private var resumeAllowed = true
 
     private fun update(edit: (WorkspacePrefs) -> WorkspacePrefs) {
@@ -73,6 +76,8 @@ internal class ChatViewState(
     }
 
     fun signOut() {
+        overviewPlugins = false
+        lastDetailTab = DetailTab.Trajectory
         // An unrelated login with no selection must not clear another host's record.
         if (selected != null) select(null)
     }

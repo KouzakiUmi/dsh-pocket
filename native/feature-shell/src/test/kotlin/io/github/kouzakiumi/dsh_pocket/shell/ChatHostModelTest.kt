@@ -70,6 +70,26 @@ class ChatHostModelTest {
         assertEquals(DetailTab.Subagents, detailTabs(DetailTab.Progress, true, 0, false).last())
     }
 
+    @Test fun rememberedJobsWaitForARealJobAndMovingTabsKeepTheirIdentity() {
+        val visit = DetailVisit(null, DetailTab.Jobs, delegated = false)
+        val loading = visit.tabs(0, plugins = true)
+        assertFalse(DetailTab.Jobs in loading)
+        assertEquals(DetailTab.Trajectory, loading[visit.index(loading)])
+        val arrived = visit.tabs(1, plugins = true)
+        assertEquals(DetailTab.Jobs, arrived[visit.index(arrived)])
+        visit.jobsArrived()
+        assertEquals(arrived, visit.tabs(0, plugins = true))
+
+        val other = DetailVisit(null, DetailTab.Trajectory, delegated = false)
+        other.selected = DetailTab.Plugins
+        assertEquals(DetailTab.Plugins, loading[other.index(loading)])
+        assertEquals(DetailTab.Plugins, arrived[other.index(arrived)])
+        assertEquals(0, other.index(other.tabs(1, plugins = false)))
+        val explicit = DetailVisit(DetailTab.Jobs, DetailTab.Subagents, delegated = false)
+        assertEquals(DetailTab.Jobs, explicit.tabs(0, plugins = false).last())
+        assertFalse(DetailTab.Subagents in explicit.tabs(0, plugins = false))
+    }
+
     @Test fun botRepliesAndApprovalsStayWithTheOriginalRoomMemberAndPart() {
         fun json(text: String) = kotlinx.serialization.json.Json.parseToJsonElement(text) as kotlinx.serialization.json.JsonObject
         val state = json("""{

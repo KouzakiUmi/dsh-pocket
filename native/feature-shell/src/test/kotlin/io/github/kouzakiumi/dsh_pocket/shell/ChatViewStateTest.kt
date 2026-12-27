@@ -16,6 +16,19 @@ class ChatViewStateTest {
     private fun view(saved: WorkspacePrefs = WorkspacePrefs(), sessionId: String? = "main") =
         ChatViewState(saved, sessionId, { writes.add(it) }, { old, next -> selections.add(old to next) })
 
+    @Test fun detailChoicesFollowChatSelectionOnlyInsideThisLogin() {
+        val view = view()
+        view.overviewPlugins = true
+        view.lastDetailTab = DetailTab.Changes
+        view.select("next")
+        assertTrue(view.overviewPlugins)
+        assertEquals(DetailTab.Changes, view.lastDetailTab)
+        assertTrue(writes.isEmpty())
+        view.signOut()
+        assertFalse(view.overviewPlugins)
+        assertEquals(DetailTab.Trajectory, view.lastDetailTab)
+    }
+
     @Test fun waitForBothLiveResultsAndRestoreOnceWithoutRewritingTheSelection() {
         val view = view(WorkspacePrefs(selected = "other"))
         assertNull(view.takeRestore(null, live))
