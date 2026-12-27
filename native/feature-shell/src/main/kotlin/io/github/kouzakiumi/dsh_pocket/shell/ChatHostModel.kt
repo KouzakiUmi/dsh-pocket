@@ -34,6 +34,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.stateChatSyncRequired
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewNewChatModesFailed
 import io.github.kouzakiumi.dsh_pocket.settings.applyNewChatPermission
 import io.github.kouzakiumi.dsh_pocket.settings.MediaGeneration
+import io.github.kouzakiumi.dsh_pocket.ssh.savedExecHosts
 import java.io.Closeable
 import java.util.UUID
 import kotlinx.coroutines.*
@@ -138,6 +139,32 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     val agentCarrier get() = host?.connection?.agentCarrier
     val agentOnly get() = host?.connection?.hasDsh == false
     val managedLocal get() = host?.run?.current() == true
+    var execHostCount by mutableIntStateOf(0)
+        private set
+    var execHostRevision by mutableLongStateOf(0L)
+        private set
+    var execHostPhases by mutableStateOf<Map<String, String>>(emptyMap())
+        private set
+    private var execHostsJob: Job? = null
+
+    private fun watchExecHosts(source: Host?) {
+        execHostsJob?.cancel()
+        execHostsJob = null
+        execHostCount = 0
+        execHostPhases = emptyMap()
+        execHostRevision++
+        if (!visible || source == null) return
+        val local = source.connection.localExecCarrier() ?: return
+        execHostsJob = viewModelScope.launch {
+            savedExecHosts(getApplication<Application>()).collect { update ->
+                if (isActive && visible && host === source && source.connection.localExecCarrier() === local) {
+                    execHostCount = update.count
+                    execHostPhases = update.phases
+                    execHostRevision++
+                }
+            }
+        }
+    }
     val safeMode get() = host?.run?.safeMode == true
     fun pluginWeb(source: DshCarrier) = host?.takeIf { it.carrier === source }?.connection?.pluginWeb()
     fun voiceAccount(source: DshCarrier) = host?.takeIf { it.carrier === source }?.connection?.voiceAccount()
@@ -335,6 +362,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
                 // Publishing the host replaces the login route. The chat list starts both
                 // readers in foreground(true) once the login lifecycle has been disposed.
                 host = connectedHost
+                watchExecHosts(connectedHost)
                 if (engine != null && (owner != null || connection.remote != null)) {
                     viewModelScope.launch(Dispatchers.IO) {
                         if (host === connectedHost && connectedHost.current()) runCatching {
@@ -374,6 +402,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         if (started) schedules(false)
         if (visible == started) return
         visible = started
+        watchExecHosts(host)
         val chat = selection
         val run = host?.run?.takeIf { it.current() }
         chat?.foreground(started, keepSession, run)
@@ -409,6 +438,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
     fun disconnect() = closeHost(signOut = true)
 
     private fun closeHost(signOut: Boolean, switching: Boolean = false) {
+        watchExecHosts(null)
         monitor?.cancel()
         monitor = null
         stopObserving?.invoke()
