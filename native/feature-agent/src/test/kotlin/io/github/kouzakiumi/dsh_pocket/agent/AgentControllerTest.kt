@@ -230,6 +230,33 @@ class AgentControllerTest {
         assertTrue(sent.all { it.first == "auth" && "key" !in it.second })
     }
 
+    @Test fun piMayOnlySignInToListedServicesAndCannotRemoveAHostCredential() = runBlocking {
+        val login = AgentLoginClient(channel, "acp:pi") { true }
+        replies["auth"] = { """{"backend":"acp:pi","method":"providers","providers":[
+            {"id":"local","name":"local","via":"api_key","state":"ready","source":"env"},
+            {"id":"choice","name":"choice","signIn":"browser"},
+            {"id":"saved","name":"saved","state":"ready","source":"stored"}
+        ]}""" }
+        val old = login.status().providers[1]
+        val (env, row, stored) = login.status().providers
+        assertTrue(runCatching { login.disconnect(env) }.isFailure)
+        assertTrue(runCatching { login.start(false, old) }.isFailure)
+        assertTrue(runCatching { login.start(false, row, "api_key") }.isFailure)
+        assertEquals(2, ops("auth"))
+        val current = login.disconnect(stored)
+        assertEquals("logout", sent.last().second["action"]!!.jsonPrimitive.content)
+        replies["auth"] = { """{"backend":"acp:pi","method":"providers","provider":"choice","state":"waiting",
+            "loginId":"j","prompt":{"type":"select","options":[{"id":"personal","label":"Account"}]}}""" }
+        val pending = login.start(false, current.providers[1])
+        assertEquals("oauth", sent.last().second["type"]!!.jsonPrimitive.content)
+        assertTrue(runCatching { login.update(pending, "not-listed") }.isFailure)
+        assertEquals(4, ops("auth"))
+        replies["auth"] = { """{"backend":"acp:pi","provider":"choice","state":"done","loginId":"j"}""" }
+        assertEquals("done", login.update(pending, "personal").state)
+        login.release()
+        assertEquals(5, ops("auth"))
+    }
+
     @Test fun loginIsACapabilityBoundActionAndDoesNotSubmitAPrompt() {
         replies["open"] = { attachment().replace("\"capabilities\":{}", "\"capabilities\":{\"auth\":{\"login\":true}}") }
         controller.startNew("claude")
