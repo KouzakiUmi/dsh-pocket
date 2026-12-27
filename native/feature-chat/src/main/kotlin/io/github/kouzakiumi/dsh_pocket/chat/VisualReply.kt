@@ -66,9 +66,11 @@ internal fun parseVisualReply(
         val json = Json.parseToJsonElement(block.code)
         val original = if (json is JsonArray) buildJsonObject { put("type", "stack"); put("children", json) }
             else json.jsonObject
-        val bound = if (model) prepareLiveReply(original, changes) else null
+        // A chart's top-level data array is shorthand for points/tasks, not a live data object.
+        val arrayChart = original["type"] == JsonPrimitive("chart") && original["data"] is JsonArray
+        val bound = if (model && !arrayChart) prepareLiveReply(original, changes) else null
         val source = bound ?: original
-        val data = if (model) visualData(source) else null
+        val data = if (model && !arrayChart) visualData(source) else null
         val root = if (data == null) source else resolveVisualValues(JsonObject(source - "data" - "calc"), data)
         if ("v" in root) require(root.getValue("v").jsonPrimitive.int in 1..2)
         val title = root["title"]?.label(80)
@@ -134,7 +136,7 @@ internal fun parseVisualReply(
                 }
                 "chart" -> if (model && (obj["kind"] as? JsonPrimitive)?.content in setOf("scatter", "bubble", "points")) {
                     visualScatter(obj)
-                } else chart(obj)
+                } else if (model) chartDetail(obj) ?: chart(obj) else chart(obj)
                 "plot" -> visualPlot(obj, requireNotNull(data))
                 "table" -> {
                     obj.only("columns", "rows")
@@ -218,6 +220,7 @@ internal fun visualTable(headers: List<String>, align: List<String?>, input: Lis
 
 internal fun ReplyPart.expands() = when (this) {
     is ReplyPlot -> true
+    is ReplyGraph -> chart !is DetailChart.Gauge
     is ReplyPart.Table -> columns.size > 3 || rows.size > 6
     is ReplyPart.Chart -> kind != "donut" && kind != "gauge"
     else -> false
