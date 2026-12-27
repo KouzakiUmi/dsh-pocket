@@ -104,6 +104,7 @@ internal fun EngineStatus(
     onRemote: (() -> Unit)? = null, onDiagnostics: (() -> Unit)? = null,
     setup: LaunchPage? = null, refreshSetup: () -> Unit = {}, skipKey: () -> Unit = {},
     sessionOwner: ChatHostModel? = login, onReset: () -> Unit = refreshSetup,
+    onRepairDraft: ((ShellEntry.Repair) -> Unit)? = null,
     back: () -> Unit,
 ) {
     var revision by remember(host) { mutableIntStateOf(0) }
@@ -358,7 +359,12 @@ internal fun EngineStatus(
         val available = repairs
         if (host is EngineRepairHost && available != null) item {
             EngineSafeMode(host, strings, current, available, canRecover,
-                ask = { if (!busy && !dirty) pendingRepair = it }, run = ::recover)
+                ask = { if (!busy && !dirty) pendingRepair = it }, run = ::recover,
+                draft = if (onRepairDraft != null && identity != null && sessionOwner?.managedLocal == true &&
+                    sessionOwner.safeMode) ({
+                    if (!busy && !dirty && identity == sessionOwner.loginIdentity && sessionOwner.managedLocal &&
+                        sessionOwner.safeMode) onRepairDraft(ShellEntry.Repair(identity, available.draft(strings)))
+                }) else null)
         }
         if (host is EngineRecoveryHost) item {
             EngineFileSettings(host, strings, current, canRecover,

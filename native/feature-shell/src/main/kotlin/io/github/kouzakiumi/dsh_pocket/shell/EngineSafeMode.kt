@@ -26,7 +26,7 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun EngineSafeMode(
     host: EngineRepairHost, s: L10n, current: EngineReport, plan: EngineRepairPlan, enabled: Boolean,
-    ask: (SafeRepair) -> Unit, run: (SafeRepair) -> Unit,
+    ask: (SafeRepair) -> Unit, run: (SafeRepair) -> Unit, draft: (() -> Unit)?,
 ) {
     var log by remember(host, current) { mutableStateOf(false) }
     val failure = plan.failure?.takeIf { current.phase == "error" || current.safe }
@@ -46,6 +46,10 @@ internal fun EngineSafeMode(
                     subtitle = if (safeFailed) s.phoneFailureSafeStartupHint else plan.explanation(s, current.safe),
                     danger = current.phase == "error",
                 )
+                if (current.safe && current.phase == "running" && draft != null) {
+                    DshSettingsRow(s.phoneSafeRepair, Modifier.testTag("engine-repair-draft"),
+                        enabled = enabled, onClick = draft)
+                }
                 if (current.safe && move != null) {
                     DshSettingsRow(if (move.hazards.all { it.patch }) s.phoneSafeMovePatch else s.phoneSafeMoveFiles,
                         Modifier.testTag("engine-move-aside"), subtitle = move.hazards.joinToString("\n") { it.path },

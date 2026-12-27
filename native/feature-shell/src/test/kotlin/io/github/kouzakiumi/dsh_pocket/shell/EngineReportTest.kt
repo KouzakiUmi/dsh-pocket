@@ -7,6 +7,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EngineReportTest {
+    @Test fun repairPromptIsAnEditableDraftBoundToTheCurrentSafeLogin() {
+        val s = io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n.forTag("en")
+        val plan = EngineRepairPlan.from(mapOf("mainFailure" to mapOf(
+            "kind" to "crashedEarly", "summary" to "private", "suspects" to listOf("visible-plugin"),
+        )), emptyList(), emptyList(), null)
+        val request = ShellEntry.Repair("owner", plan.draft(s))
+        assertTrue(request.accepts("owner", managed = true, safe = true))
+        assertFalse(request.accepts("other", managed = true, safe = true))
+        assertFalse(request.accepts("owner", managed = false, safe = true))
+        assertFalse(request.accepts("owner", managed = true, safe = false))
+        assertFalse(request.text.contains("private"))
+        assertTrue(request.text.contains("visible-plugin"))
+        assertTrue(mergeGuideText("existing", request.text).startsWith("existing\n\n"))
+        val inbox = ShellInbox()
+        val delivery = checkNotNull(inbox.offer(request))
+        assertTrue(inbox.awaitingSelection)
+        assertTrue(inbox.finish(delivery))
+        assertFalse(inbox.finish(delivery))
+    }
+
     @Test fun repairsAreBoundToTheReviewedPluginListAndBackupAndNeverProjectFailureDetails() {
         val backup = mapOf("at" to 7L, "available" to true, "empty" to false,
             "disable" to listOf("recent"), "enable" to listOf("working"), "patchChanged" to true)

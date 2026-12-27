@@ -158,6 +158,13 @@ internal fun NativeConversations(
     }
     LaunchedEffect(inbox.current) { if (inbox.current == null) model.resumeAfterEntry() }
     val carrier = model.carrier
+    val repair = inbox.current?.takeIf { it.routed && it.entry is ShellEntry.Repair }
+    if (repair != null) LaunchedEffect(repair, model.loginIdentity, options.webHome) {
+        val request = repair.entry as? ShellEntry.Repair ?: return@LaunchedEffect
+        if (options.webHome || !request.accepts(model.loginIdentity, model.managedLocal, model.safeMode)) {
+            model.finishEntry(repair)
+        }
+    }
     val localContext = LocalContext.current
     ObserveHostUi(shell.hostUi, model, strings)
     val context = localContext.applicationContext
@@ -1098,6 +1105,15 @@ private fun ChatListContent(
             } else LaunchedEffect(delivery, entry, workspaceActions, drawerStatus) {
                 if (inbox.current !== delivery || model.drawer !== shell) return@LaunchedEffect
                 when (entry) {
+                    is ShellEntry.Repair -> {
+                        val editor = model.newChat
+                        if (editor != null && !editor.busy && editor.question == null &&
+                            entry.accepts(model.loginIdentity, model.managedLocal, model.safeMode)) {
+                            model.showNewChat(model.selection)
+                            if (model.selection == null && model.newChat === editor) editor.repair = entry
+                        } else model.error = strings.commonFailedTryAgain
+                        model.finishEntry(delivery)
+                    }
                     is ShellEntry.Guide -> {
                         val editor = model.newChat
                         if (editor != null && !editor.busy && !model.agentOnly) {

@@ -49,6 +49,21 @@ internal fun NewChatPage(
         draft.field.setTextAndPlaceCursorAtEnd(text)
         focus.requestFocus()
     }
+    LaunchedEffect(draft, draft.repair, ready, host) {
+        val repair = draft.repair ?: return@LaunchedEffect
+        if (!ready) return@LaunchedEffect
+        androidx.compose.runtime.withFrameNanos { }
+        if (!current() || draft.busy || draft.repair !== repair) return@LaunchedEffect
+        if (!repair.accepts(model.loginIdentity, model.managedLocal, model.safeMode)) {
+            draft.repair = null
+            return@LaunchedEffect
+        }
+        draft.generation = null
+        draft.guideNote = null
+        draft.field.setTextAndPlaceCursorAtEnd(mergeGuideText(draft.field.text.toString(), repair.text))
+        focus.requestFocus()
+        draft.repair = null
+    }
     val assets = androidx.compose.ui.platform.LocalContext.current.assets
     LaunchedEffect(draft, draft.question, images, ready, host, strings) {
         val request = draft.question ?: return@LaunchedEffect
