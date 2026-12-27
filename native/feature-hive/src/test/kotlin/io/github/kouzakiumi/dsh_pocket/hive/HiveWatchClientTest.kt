@@ -8,6 +8,7 @@ import kotlin.time.Duration
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
@@ -429,6 +430,55 @@ class HiveWatchClientTest {
             assertEquals(2, transport.rpcs.size)
         } finally {
             client.close()
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun crossDeviceCreationWaitsForTheCreatingHostsRosterAckAndNeverRetriesAWritingRpc(): Unit = runBlocking {
+        val a = FakeTransport("origin-node") { _, _ -> Json.parseToJsonElement("""{"room":"r"}""") }
+        val b = FakeTransport("other-node")
+        val mesh = HiveMesh()
+        fun watch(transport: FakeTransport) = HiveWatchClient(transport,
+            CoroutineScope(SupervisorJob() + Dispatchers.Unconfined), selfNodeId = mesh.id, mesh = mesh)
+        val first = watch(a)
+        val second = watch(b)
+        try {
+            first.start()
+            second.start()
+            val phone = a.openChannelFor("origin-node/hive")
+            val desk = b.openChannelFor("other-node/hive")
+            a.emitFrame("""["data",$phone,[[1,{"here":{"id":"phone","agents":[{"id":"codex"}]}}]]]""")
+            b.emitFrame("""["data",$desk,[[1,{"here":{"id":"computer","agents":[{"id":"codex"}]}}]]]""")
+            first.peer(second, second.source.value)
+            val creating = async(start = CoroutineStart.UNDISPATCHED) {
+                first.openRoom("Review", listOf("codex", "codex@computer"))
+            }
+            assertTrue(a.rpcs.isEmpty())
+            a.emitFrame("""["open",91,"other-node/hive",{}]""")
+            val relay = b.openChannelFor("other-node/hive")
+            assertTrue(relay != desk)
+            b.emitFrame("""["data",$relay,[[1,{"here":{"id":"computer","agents":[]}}]],{"epoch":"first"}]""")
+            a.emitFrame("""["ack",91,"first",1]""")
+            yield()
+            assertTrue(a.rpcs.isEmpty())
+            b.emitFrame("""["data",$relay,[[2,{"here":{"id":"computer","agents":[{"id":"codex"}]}}]]]""")
+            a.emitFrame("""["ack",91,"expired",2]""")
+            yield()
+            assertTrue(a.rpcs.isEmpty())
+            a.emitFrame("""["ack",91,"first",2]""")
+            assertEquals("r", creating.await())
+            assertEquals("room-open", a.rpcs.single().op)
+            assertTrue(b.rpcs.isEmpty())
+
+            val pending = async(start = CoroutineStart.UNDISPATCHED) {
+                runCatching { first.openRoom("Not sent", listOf("another@computer")) }
+            }
+            second.close()
+            assertTrue(pending.await().exceptionOrNull() is DshClosedException)
+            assertEquals(1, a.rpcs.size)
+        } finally {
+            second.close()
+            first.close()
         }
     }
 

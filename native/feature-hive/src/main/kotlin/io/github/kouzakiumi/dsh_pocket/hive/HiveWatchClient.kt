@@ -481,6 +481,11 @@ class HiveWatchClient internal constructor(
             current(owner)
             activeLink ?: throw DshClosedException()
         }
+        if (mesh != null && agents.any { '@' in it }) {
+            val directHosts = synchronized(lock) { direct.values.map { it.id }.toSet() }
+            mesh.awaitAgents(link, agents, directHosts)
+            current(owner)
+        }
         val reply = transport.request(
             "room-open",
             buildJsonObject {
@@ -662,6 +667,7 @@ class HiveWatchClient internal constructor(
                         body.str("room")?.let { found.add(it) }
                     }
                     newRooms = found
+                    here.str("id")?.let { mesh?.identify(liveLink, it) }
                     _supported.value = true
                 }
                 publishView()
