@@ -37,6 +37,7 @@ dependencies {
     api(project(":core-protocol"))
     implementation(libs.activity)
     implementation(libs.okhttp)
+    implementation("org.bouncycastle:bcprov-jdk15to18:1.81")
     implementation("androidx.webkit:webkit:1.15.0") // Apache-2.0, same as app/android
     implementation(libs.lifecycle.runtime)
     implementation(libs.lifecycle.viewmodel)
