@@ -122,6 +122,8 @@ data class ChatScreenCallbacks(
     val onDraftChanged: (String) -> Unit = {},
     val onStop: () -> Unit = {},
     val onRespond: (PendingHostRequest, HostOutcome) -> Unit = { _, _ -> },
+    val onAllowForChat: ((PendingHostRequest) -> Unit)? = null,
+    val turnAction: ((NoticeChatItem) -> TurnAction?)? = null,
     val onRetry: (() -> Unit)? = null,
     val onReconnect: (() -> Unit)? = null,
     val onSignInAgain: (() -> Unit)? = null,
@@ -169,6 +171,7 @@ data class ChatScreenCallbacks(
     val onPickMention: (() -> Boolean)? = null,
     val turnFootnotes: ChatTurnFootnotes? = null,
     val replyMenu: ChatReplyMenu? = null,
+    val reader: ChatReaderSource? = null,
 )
 
 /** Stable test tags for Compose UI regressions. */
@@ -399,7 +402,7 @@ fun ChatScreen(
 
                     ChatTimeline(
                         items = state.items,
-                        labels = timelineLabels,
+                        labels = timelineLabels.copy(turnAction = callbacks.turnAction),
                         state = timelineState,
                         modifier = Modifier
                             .weight(1f)
@@ -426,6 +429,7 @@ fun ChatScreen(
                         loadImage = callbacks.loadImage,
                         replyActions = callbacks.replyActions,
                         replyMenu = if (signedOut) null else callbacks.replyMenu,
+                        reader = if (signedOut) null else callbacks.reader,
                         turnFootnotes = callbacks.turnFootnotes,
                         visualOwner = visualOwner,
                         onVisualDraft = { answer ->
@@ -477,6 +481,7 @@ fun ChatScreen(
                                     strings = strings,
                                     enabled = state.canRespondRequests,
                                     onQuestionEdit = { currentCallbacks.onQuestionEdit(request) },
+                                    onAllowForChat = callbacks.onAllowForChat?.let { allow -> { allow(request) } },
                                     onRespond = { outcome -> currentCallbacks.onRespond(request, outcome) },
                                     draftStore = draftStore,
                                     onHold = if (holdAction != null) ({ holdAction(request) }) else null,

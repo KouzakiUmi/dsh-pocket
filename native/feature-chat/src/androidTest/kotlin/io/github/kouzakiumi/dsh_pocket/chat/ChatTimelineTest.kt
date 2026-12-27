@@ -24,6 +24,7 @@ import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
+import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -31,6 +32,8 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSaveToPhotos
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatQuote
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.nativeReaderLive
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.FileAttachment
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
@@ -69,6 +72,59 @@ class ChatTimelineTest {
         rule.onNodeWithText("Plan mode off.").assertDoesNotExist()
         rule.runOnIdle { command.value = command.value.copy(success = false, text = "Plugin says done.") }
         rule.onNodeWithText("Plugin says done.").assertExists()
+    }
+
+    @Test fun errorCodeAndRawTextOnlyShowOnExplicitDisclosure() {
+        val failure = io.github.kouzakiumi.dsh_pocket.nativeclient.LlmFailure("403 service detail", "AUTH")
+        val item = NoticeChatItem(1, "error", failure.message, failure)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatTimeline(listOf(item), buildChatTimelineLabels(L10n.forTag("en")))
+            }
+        }
+        rule.onNodeWithText("403 service detail", substring = true).assertDoesNotExist()
+        rule.onNodeWithText("Credentials unavailable or permission denied").performClick()
+        rule.onNodeWithText("AUTH\n403 service detail").assertExists()
+        rule.onNodeWithText("Credentials unavailable or permission denied").performClick()
+        rule.onNodeWithText("403 service detail", substring = true).assertDoesNotExist()
+    }
+
+    @Test fun readerQuotesTheDisplayedRowAndClosesForAnApprovalOrChangedOwner() {
+        val strings = L10n.forTag("en")
+        val reply = AssistantChatItem("a2", "Shown answer", "reasoning", seq = 2)
+        var owner by mutableStateOf("one")
+        var waiting by mutableStateOf<String?>(null)
+        val quotes = mutableListOf<String>()
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatTimeline(listOf(reply), buildChatTimelineLabels(strings), onQuote = { quotes.add(it) },
+                    reader = ChatReaderSource(owner, false, waiting) { true })
+            }
+        }
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun shown() = automation.rootInActiveWindow?.findAccessibilityNodeInfosByText(strings.nativeReaderLive)
+            ?.isNotEmpty() == true
+        fun open() {
+            rule.onNodeWithTag("chat_item-a2-more").performClick()
+            rule.onNodeWithTag("chat_item-a2-reader").performScrollTo().performClick()
+            rule.waitUntil(5_000) { shown() }
+        }
+        open()
+        rule.waitUntil(5_000) {
+            automation.rootInActiveWindow?.findAccessibilityNodeInfosByText(strings.chatQuote)
+                ?.firstOrNull { it.isClickable && it.contentDescription == strings.chatQuote }
+                ?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK) == true
+        }
+        rule.waitUntil(5_000) { !shown() }
+        rule.runOnIdle { assertEquals(listOf(reply.text), quotes) }
+        open()
+        rule.runOnIdle { waiting = "pending" }
+        rule.waitUntil(5_000) { !shown() }
+        rule.runOnIdle { waiting = null }
+        open()
+        rule.runOnIdle { owner = "two" }
+        rule.waitUntil(5_000) { !shown() }
+        rule.runOnIdle { assertEquals(1, quotes.size) }
     }
 
     @Test fun generationShowsTheDescriptionAndLocalizedParametersOnlyForValidRequests() {

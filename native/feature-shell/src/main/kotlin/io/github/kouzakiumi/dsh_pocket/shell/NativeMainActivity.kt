@@ -548,6 +548,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                 if (model.inbox.current !== delivery || delivery.routed || entry == ShellEntry.Loading) return@LaunchedEffect
                 editor = null
                 val page = (entry as? ShellEntry.Page)?.page
+                if (entry is ShellEntry.Page && page == ShellPage.About && entry.checkUpdates) model.updates.checkNow()
                 if (options.simple && (entry is ShellEntry.Forum || page?.communityDestination == true)) {
                     delivery.entry = ShellEntry.Invalid
                     return@LaunchedEffect

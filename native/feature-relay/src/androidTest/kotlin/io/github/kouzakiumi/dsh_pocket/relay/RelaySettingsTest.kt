@@ -55,6 +55,27 @@ class RelaySettingsTest {
 
     @After fun cleanup() { context.deleteSharedPreferences(file) }
 
+    @Test fun onlyTheSelectedRelayServerCanForgetTheSavedRelay() {
+        val relay = """{"kind":"relay","id":"mac","name":"Office"}"""
+        val local = """{"kind":"local","id":"local"}"""
+        assertTrue(prefs.putBoolean("remote_auto_connect_on_startup", false))
+        assertTrue(prefs.putString("active_host", relay))
+        prefs.saveRelayServer(DEFAULT_SERVER)
+        assertEquals(relay, prefs.string("active_host"))
+        prefs.saveRelayServer("https://other.test")
+        assertEquals(local, prefs.string("active_host"))
+        assertTrue(prefs.putString("active_host", relay))
+        assertTrue(prefs.forgetSignedOutRelay(DEFAULT_SERVER))
+        assertEquals(relay, prefs.string("active_host"))
+        assertTrue(prefs.forgetSignedOutRelay("https://other.test"))
+        assertEquals(local, prefs.string("active_host"))
+        val ssh = """{"kind":"ssh","id":"mac"}"""
+        assertTrue(prefs.putString("active_host", ssh))
+        prefs.saveRelayServer(DEFAULT_SERVER)
+        assertEquals(ssh, prefs.string("active_host"))
+        assertFalse(prefs.boolean("remote_auto_connect_on_startup")!!)
+    }
+
     private val local = object : DshCarrier {
         override val kind = "http"
         override suspend fun openLink(options: DshMuxOptions): DshMuxLink = error("Unexpected stream")

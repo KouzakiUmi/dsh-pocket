@@ -176,6 +176,44 @@ class ChatViewPrefsTest {
         assertEquals("replacement", remote.loadSelection())
     }
 
+    @Test fun deletingOnlyTheSavedSshHostFallsBackToLocalWithoutClaimingItsDraft() {
+        val raw = """{"kind":"ssh","id":"desk"}"""
+        val ssh = ChatViewPrefs(store, "ssh", "desk")
+        store.values["active_host"] = raw
+        store.values["last_session_id"] = "work"
+        store.values["chat_drafts_v1"] = """{"work":{"t":"private draft","at":1}}"""
+        assertTrue(ChatViewPrefs.forgetRemote(store, "ssh", "other"))
+        assertTrue(ChatViewPrefs.forgetRemote(store, "relay"))
+        assertEquals(raw, store.values["active_host"])
+        assertFalse(store.contains("last_session_selection"))
+        assertTrue(ChatViewPrefs.forgetRemote(store, "ssh", "desk"))
+        assertEquals("""{"kind":"local","id":"local"}""", store.values["active_host"])
+        assertNull(local.loadSelection())
+        assertTrue(local.loadDrafts().isEmpty())
+        assertEquals("work", ssh.loadSelection())
+        assertEquals(mapOf("work" to "private draft"), ssh.loadDrafts())
+    }
+
+    @Test fun relayLogoutPreservesOtherKindsAndRequiresSuccessfulLegacyBinding() {
+        for (host in listOf("""{"kind":"computer","id":"mac"}""", "broken")) {
+            store.values["active_host"] = host
+            assertTrue(ChatViewPrefs.forgetRemote(store, "relay"))
+            assertEquals(host, store.values["active_host"])
+        }
+        val raw = """{"kind":"relay","id":"mac","name":"Mac"}"""
+        store.values["active_host"] = raw
+        store.values["last_session_id"] = "work"
+        store.refuseWrite = true
+        assertTrue(ChatViewPrefs.forgetRemote(store, "ssh", "mac"))
+        assertFalse(ChatViewPrefs.forgetRemote(store, "relay"))
+        assertEquals(raw, store.values["active_host"])
+        store.refuseWrite = false
+        assertTrue(ChatViewPrefs.forgetRemote(store, "relay"))
+        assertEquals("""{"kind":"local","id":"local"}""", store.values["active_host"])
+        assertNull(local.loadSelection())
+        assertEquals("work", remote.loadSelection())
+    }
+
     private class StringPrefs : PrefsStore {
         val values = mutableMapOf<String, String>()
         var refuseWrite = false

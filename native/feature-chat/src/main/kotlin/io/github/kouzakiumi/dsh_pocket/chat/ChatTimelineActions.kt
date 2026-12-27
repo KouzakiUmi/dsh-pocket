@@ -194,6 +194,7 @@ internal fun MessageMenu(
     onClose: () -> Unit,
 ) {
     val strings = labels.visualStrings
+    val reader = LocalChatReader.current
     val tag = "$TIMELINE_ITEM_TAG-$itemKey"
     var selecting by remember(text) { mutableStateOf(false) }
     val context = LocalContext.current
@@ -241,6 +242,8 @@ internal fun MessageMenu(
                         DshSettingsRow(strings.commonCopy, Modifier.testTag("$tag-menu-copy"), showChevron = false, onClick = copy)
                         if (!needsMessageReader(text)) DshSettingsRow(strings.chatSelectText,
                             Modifier.testTag("$tag-select"), showChevron = false, onClick = { selecting = true })
+                        if (reader != null) DshSettingsRow(strings.nativeReaderTitle,
+                            Modifier.testTag("$tag-reader"), showChevron = false, onClick = { onClose(); reader() })
                     }
                     if (onQuote != null && wholeQuote.isNotBlank()) DshSettingsRow(labels.quote,
                         Modifier.testTag("$tag-quote"), showChevron = false, onClick = { onClose(); onQuote(wholeQuote) })

@@ -132,10 +132,15 @@ internal class OnboardingPrefs(private val store: PrefsStore) {
         return savedRemote(raw)
     }
 
-    fun rememberLogin(remote: RemoteProfile?) {
+    fun rememberLogin(remote: RemoteProfile?, automatic: Boolean = false): Unit = synchronized(ChatViewPrefs) {
         val kind = remote?.kind ?: "local"
         val id = remote?.id ?: "local"
-        val prior = runCatching { JSONObject(store.string("active_host").orEmpty()) }.getOrNull()
+        val raw = store.string("active_host")
+        // A local startup with remote restoration disabled never selected a different host.
+        // Retain the whole Flutter record (including relay display name) for the next opt-in.
+        if (automatic && remote == null && store.boolean("remote_auto_connect_on_startup") == false &&
+            raw != null && savedRemote(raw) != null) return@synchronized
+        val prior = runCatching { JSONObject(raw.orEmpty()) }.getOrNull()
         if (prior == null || prior.optString("kind") != kind || prior.optString("id") != id) {
             // An unfinished migration still needs the original host to establish draft ownership.
             check(ChatViewPrefs.canReplaceActiveHost(store))

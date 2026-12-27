@@ -12,17 +12,19 @@ class ChatTurnLayout internal constructor(
     internal val turns: List<SessionTurn>,
     internal val running: Boolean,
     internal val foldCompletedTurns: Boolean,
-)
+) {
+    /** Resolve recovery against the original messages before inserting presentation-only commands. */
+    fun withCommandNotices(display: List<ChatItem>): ChatTurnLayout =
+        if (items === display) this else ChatTurnLayout(display, turns, running, foldCompletedTurns)
+}
 
 val LocalChatTurnLayout = compositionLocalOf<ChatTurnLayout?> { null }
 
 @Composable
-fun rememberChatTurnLayout(
-    frame: NativeChatFrame, foldCompletedTurns: Boolean = true, items: List<ChatItem> = frame.items,
-): ChatTurnLayout {
+fun rememberChatTurnLayout(frame: NativeChatFrame, foldCompletedTurns: Boolean = true): ChatTurnLayout {
     val turns = remember(frame.session, frame.artifactLog) { sessionTurns(frame.artifactLog) }
-    return remember(items, turns, frame.running, foldCompletedTurns) {
-        ChatTurnLayout(items, turns, frame.running, foldCompletedTurns)
+    return remember(frame.items, turns, frame.running, foldCompletedTurns) {
+        ChatTurnLayout(frame.items, turns, frame.running, foldCompletedTurns)
     }
 }
 
