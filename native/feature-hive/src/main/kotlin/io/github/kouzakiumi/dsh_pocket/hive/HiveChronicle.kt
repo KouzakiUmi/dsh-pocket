@@ -28,8 +28,8 @@ internal fun HiveRoomView.stalledTask(host: HiveHostView, room: String, now: Lon
     for (seat in seats.values) {
         val session = host.observedSession(room, seat)
         if (session != null && (session.busy || session.waiting || session.asks.isNotEmpty())) return null
-        if (host.place(seat.node) == null && held(seat.id)?.state == HiveRoomTaskState.Doing) return null
     }
+    if (away(host).any { held(it.id)?.state == HiveRoomTaskState.Doing }) return null
     return tasks.values.firstOrNull { it.state != HiveRoomTaskState.Done }
 }
 
@@ -45,8 +45,8 @@ internal fun HiveDigest(room: String, view: HiveRoomView, host: HiveHostView, s:
             add(s.roomDigestSilent(seat.displayName, task.title, ((now - since) / 60_000).coerceAtLeast(1)))
         }
         view.stalledTask(host, room, now)?.let { add(s.roomStuck(it.title)) }
-        val away = view.seats.values.filter { host.place(it.node) == null }
-        if (!view.settled && !view.paused && away.isNotEmpty()) add(s.roomAway(away.joinToString("、") { it.displayName }))
+        val away = view.away(host)
+        if (!view.over && away.isNotEmpty()) add(s.roomAway(away.joinToString("、") { it.displayName }))
         addAll(tasks.filter { it.state == HiveRoomTaskState.Open }.mapNotNull { task ->
             task.needs.mapNotNull { view.tasks[it] }.firstOrNull { it.state != HiveRoomTaskState.Done }
                 ?.let { s.roomDigestWaits(task.title, it.title) }
@@ -61,7 +61,8 @@ internal fun HiveDigest(room: String, view: HiveRoomView, host: HiveHostView, s:
             val session = host.observedSession(room, seat) ?: continue
             val asks = host.pendingAsks(seat.node, session, owners)
             asks.forEach { add(seat.displayName + "：" + it.ask.title) }
-            if ((session.waiting || session.asks.isNotEmpty()) && asks.isEmpty()) add(s.roomHeldUp(seat.displayName))
+            if ((session.waiting || session.asks.isNotEmpty()) && asks.isEmpty() &&
+                view.held(seat.id)?.state != HiveRoomTaskState.Need) add(s.roomHeldUp(seat.displayName))
         }
     }
     if (done.isEmpty() && held.isEmpty() && yours.isEmpty()) return

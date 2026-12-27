@@ -74,6 +74,57 @@ class HiveBridgeTest {
         }
     }
 
+    @Test(timeout = 40_000) fun directedMessageSentWhileADesktopIsOfflineWakesOnlyThatMemberOnRejoin() = runBlocking {
+        val phone = Bridge()
+        val desktop = Bridge("desk")
+        val mesh = HiveMesh()
+        val first = HiveWatchClient(phone, mesh)
+        val second = HiveWatchClient(desktop, mesh)
+        val resumed = HiveWatchClient(desktop, mesh)
+        try {
+            withTimeout(24_000) {
+                first.start()
+                second.start()
+                first.connection.first { it != null }
+                second.connection.first { it != null }
+                val peer = second.view.first { it.agents.any { agent -> agent.id == "helper" } }
+                first.peer(second, peer)
+                val room = first.openRoom("Review on desktop", listOf("helper@" + peer.id, "helper"), title = "Rejoin")
+                val initial = first.view.first { view ->
+                    view.rooms[room]?.all?.any { it.say == "Answered by desktop" } == true
+                }.rooms.getValue(room)
+                val seat = initial.view().seats.values.single { it.node == peer.id }
+                first.peer(second, null)
+                second.close()
+                val offline = first.view.first { it.place(peer.id) == null }
+                assertTrue(offline.canReceiveInRoom(seat, emptySet()))
+                assertFalse(offline.canAddress(seat, emptySet()))
+                first.say(room, "After reconnect", seat.id)
+                val sent = first.view.first { it.rooms[room]?.all?.any { row -> row.say == "After reconnect" } == true }
+                    .rooms.getValue(room).all.single { it.say == "After reconnect" }
+                assertEquals(listOf(seat.id), sent.to)
+                resumed.start()
+                resumed.connection.first { it != null }
+                for (watch in listOf(resumed, first)) {
+                    val log = watch.view.first { view ->
+                        view.rooms[room]?.all?.count { it.say == "Answered by desktop" } == 2
+                    }.rooms.getValue(room).all
+                    assertEquals(1, log.count { it.id == sent.id })
+                    assertEquals(listOf(seat.id), log.dropWhile { it.id != sent.id }.drop(1)
+                        .filter { it.say != null }.map { it.by })
+                }
+                assertEquals(1, phone.roomOpens.get())
+                assertEquals(0, desktop.roomOpens.get())
+            }
+        } finally {
+            first.close()
+            second.close()
+            resumed.close()
+            phone.close()
+            desktop.close()
+        }
+    }
+
     private class Bridge(name: String = "host") : DshCarrier {
         override val kind = "fixture"
         val roomOpens = java.util.concurrent.atomic.AtomicInteger()

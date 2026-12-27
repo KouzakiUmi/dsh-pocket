@@ -229,10 +229,17 @@ data class HiveRoomView(
     val seats: Map<String, HiveRoomSeat>,
     val tasks: Map<String, HiveRoomTask>,
 ) {
+    internal val over: Boolean
+        get() = tasks.isNotEmpty() && tasks.values.all { it.state == HiveRoomTaskState.Done }
+
     val allFinished: Boolean
-        get() = tasks.isNotEmpty() &&
-            tasks.values.all { it.state == HiveRoomTaskState.Done } &&
-            finished >= tasks.size
+        get() = over && finished >= tasks.size
+
+    internal fun away(host: HiveHostView): List<HiveRoomSeat> {
+        val first = seats.values.firstOrNull()?.node ?: return emptyList()
+        if (seats.values.all { it.node == first }) return emptyList()
+        return seats.values.filter { host.place(it.node) == null }
+    }
 
     val settled: Boolean by lazy { computeSettled() }
 

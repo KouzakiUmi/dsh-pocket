@@ -181,7 +181,7 @@ private fun HiveMemberRow(
                 if (done + said > 0) Text(s.roomSideTasks + " " + done + " · " + s.roomSideSaid + " " + said,
                     style = MaterialTheme.typography.labelSmall)
             }
-            if (callbacks.onSelectRecipient != null && host.canAddress(seat, state.disabledLocally)) {
+            if (callbacks.onSelectRecipient != null && host.canReceiveInRoom(seat, state.disabledLocally)) {
                 IconButton({
                     callbacks.onSelectRecipient.invoke(room, seat.id)
                     close?.invoke()
@@ -239,7 +239,7 @@ private fun HiveRoomSide(
     val bursts = remember(view) { view.roomHistory().chronicle() }
     val made = view.tasks.values.filter { it.state == HiveRoomTaskState.Done && (it.made.isNotEmpty() || !it.result.isNullOrBlank()) }
     val files = view.records.filter { it.files.isNotEmpty() }
-    val end = if (view.settled || view.paused) view.records.lastOrNull()?.time ?: now else now
+    val end = if (view.over) view.records.lastOrNull()?.time ?: now else now
     val minutes = ((end - first) / 60_000).coerceAtLeast(0)
     val span = if (minutes < 60) s.roomSpanMinutes(minutes) else s.roomSpanHours(minutes / 60, minutes % 60)
     Surface(modifier.fillMaxHeight().testTag("hive-side"), tonalElevation = 4.dp) {

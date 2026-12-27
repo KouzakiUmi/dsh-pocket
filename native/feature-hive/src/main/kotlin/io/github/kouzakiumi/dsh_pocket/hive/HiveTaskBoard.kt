@@ -129,7 +129,7 @@ internal fun HiveTaskBoardContent(
                             }
                         }
                         if (task.state == HiveRoomTaskState.Doing && member != null && onAction != null &&
-                            host.canAddress(member, state.disabledLocally)
+                            host.canReceiveInRoom(member, state.disabledLocally)
                         ) key(member.id) {
                             HiveBoardInput("hive-task-note-${task.id}", strings.roomAddTo(member.displayName),
                                 strings.commonSend, busy, autofocus = false) { value, clear ->
