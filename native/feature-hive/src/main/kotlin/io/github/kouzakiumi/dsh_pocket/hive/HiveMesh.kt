@@ -11,6 +11,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.*
 
+private fun JsonObject.advertisedAgents() = (this["agents"] as? JsonArray).orEmpty().mapNotNull {
+    ((it as? JsonObject)?.get("id") as? JsonPrimitive)?.contentOrNull
+}.toSet()
+
 /**
  * An ephemeral phone node shared only by explicitly joined Agent Hosts. Its links carry
  * presence, room logs, talk and addressed inter-host traffic. A session feed or RPC is
@@ -41,8 +45,18 @@ internal class HiveMesh {
         private var agents = emptySet<String>()
         private var advertised = Long.MAX_VALUE
 
-        fun knows(id: String, required: Set<String>) =
-            host == id && agents.containsAll(required) && done >= advertised
+        private var received = false
+        private var resumedHead: Long? = null
+
+        fun knows(id: String, required: Set<String>): Boolean {
+            if (!received) return false
+            if (host != null) return host == id && agents.containsAll(required) && done >= advertised
+            // A resumed reader can already have the entire roster. No new entry or
+            // ack follows an empty response whose head it has already consumed.
+            val head = resumedHead ?: return false
+            val peer = source ?: return false
+            return done >= head && peer.hostId == id && peer.agents.containsAll(required)
+        }
 
         private fun presence(entries: JsonArray) {
             for (raw in entries) {
@@ -51,9 +65,7 @@ internal class HiveMesh {
                 val body = entry.getOrNull(1) as? JsonObject ?: continue
                 val here = body["here"] as? JsonObject ?: continue
                 val id = (here["id"] as? JsonPrimitive)?.contentOrNull ?: continue
-                val available = (here["agents"] as? JsonArray).orEmpty().mapNotNull {
-                    ((it as? JsonObject)?.get("id") as? JsonPrimitive)?.contentOrNull
-                }.toSet()
+                val available = here.advertisedAgents()
                 // Activity updates on the same roster need not postpone an already safe write.
                 if (host != id || agents != available) advertised = position
                 agents = available
@@ -62,6 +74,8 @@ internal class HiveMesh {
         }
 
         fun open() = buildJsonArray {
+            received = false
+            resumedHead = null
             add("open"); add(upstream); add(feed)
             val original = initial
             initial = null
@@ -78,8 +92,14 @@ internal class HiveMesh {
         fun advance(frame: JsonArray) {
             val entries = frame.getOrNull(2) as? JsonArray ?: return
             val meta = frame.getOrNull(3) as? JsonObject
-            (meta?.get("epoch") as? JsonPrimitive)?.contentOrNull?.let {
-                epoch = it
+            val reset = (meta?.get("epoch") as? JsonPrimitive)?.contentOrNull
+            if (!received && reset == null && epoch != null && after > 0) {
+                resumedHead = (meta?.get("head") as? JsonPrimitive)?.longOrNull?.takeIf { it >= after }
+            }
+            received = true
+            if (reset != null) {
+                resumedHead = null
+                epoch = reset
                 after = (meta?.get("floor") as? JsonPrimitive)?.longOrNull ?: 0L
                 done = 0
                 mark = null
@@ -103,6 +123,7 @@ internal class HiveMesh {
 
     private class Port(val link: AgentFeedLink, val next: () -> Int) {
         var hostId: String? = null
+        var agents = emptySet<String>()
         val queue = Channel<JsonArray>(Channel.UNLIMITED)
         fun send(frame: JsonArray) { queue.trySend(frame) }
     }
@@ -112,9 +133,14 @@ internal class HiveMesh {
     private fun gone(ch: Int) = buildJsonArray { add("data"); add(ch); add(JsonNull) }
 
     @Synchronized
-    fun identify(link: AgentFeedLink, hostId: String) {
+    fun identify(link: AgentFeedLink, here: JsonObject) {
         val port = ports[link.host]?.takeIf { it.link === link } ?: return
+        val hostId = (here["id"] as? JsonPrimitive)?.contentOrNull ?: return
+        val agents = here.advertisedAgents()
+        if (port.hostId == hostId && port.agents == agents) return
         port.hostId = hostId
+        port.agents = agents
+        discovery.value++
     }
 
     /**
@@ -140,15 +166,19 @@ internal class HiveMesh {
                 synchronized(this@HiveMesh) {
                     val reader = ports[link.host]?.takeIf { it.link === link }
                         ?: throw DshClosedException("Hive room owner changed")
-                    targets.all { (peer, host, members) ->
-                        if (ports[peer.link.host] !== peer || peer.hostId != host) {
+                    for ((peer, host) in targets) {
+                        if (ports[peer.link.host] !== peer || peer.hostId != host ||
+                            ports.values.any { it !== peer && it.hostId == host }) {
                             throw DshClosedException("Hive peer changed")
                         }
+                    }
+                    targets.all { (peer, host, members) ->
                         // Adjacent hosts already exchange their feeds on their own link.
-                        adjacent(reader.link.host, peer.link.host) || streams.values.any { stream ->
-                            stream.reader === reader && stream.source === peer && stream.owner == peer.link.host &&
-                                stream.knows(host, members)
-                        }
+                        peer.agents.containsAll(members) && (adjacent(reader.link.host, peer.link.host) ||
+                            streams.values.any { stream ->
+                                stream.reader === reader && stream.source === peer && stream.owner == peer.link.host &&
+                                    stream.knows(host, members)
+                            })
                     }
                 }
             }
@@ -284,6 +314,7 @@ internal class HiveMesh {
                 stream.advance(frame)
                 stream.reader.send(frame.channel(stream.channel))
                 if (frame.getOrNull(2) == JsonNull) forget(stream, close = false)
+                if (stream.feed.endsWith("/hive")) discovery.value++
             }
             "close" -> streams[port to ch]?.let { forget(it) }
             "ack" -> {

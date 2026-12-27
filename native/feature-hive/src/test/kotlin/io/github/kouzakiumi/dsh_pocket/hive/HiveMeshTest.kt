@@ -79,6 +79,27 @@ class HiveMeshTest {
         assertTrue(peer("desk").received("open").isEmpty())
     }
 
+    @Test(timeout = 5_000)
+    fun resumedPresenceNeedsAConfirmedHeadButDoesNotWaitForANewRoster() = runBlocking {
+        val links = TestMesh()
+        try {
+            val reader = links.peer("reading")
+            val owner = links.peer("publisher", 50)
+            links.mesh.identify(owner.link, Json.parseToJsonElement("""
+                {"id":"desk","agents":[{"id":"codex"}]}
+            """).jsonObject)
+            reader.send("""["open",4,"publisher/hive",{"epoch":"first","after":6,"done":6}]""")
+            val requested = async(start = CoroutineStart.UNDISPATCHED) {
+                links.mesh.awaitAgents(reader.link, listOf("codex@desk"), setOf("desk"))
+            }
+            assertFalse(requested.isCompleted)
+            owner.send("""["data",51,[],{"head":6}]""")
+            requested.await()
+        } finally {
+            links.scope.cancel()
+        }
+    }
+
     @Test
     fun privateFeedsRemainDeniedAndCancelledReadsDoNotReviveAfterReconnection() = checkMesh {
         val reader = peer("reader")
