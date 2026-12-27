@@ -57,6 +57,9 @@ class RuntimeLogs(
 
     private val guard = Object()
     private val ring = ArrayDeque<Entry>()
+    // Snapshot of the same redacted strings as the disk writer. Never rebuild a clipboard export
+    // from the token-only ring, whose first row may already be inside a multiline private value.
+    private val diagnosticTail = ArrayDeque<String>()
     private val disk = Pending()
     private val delivery = Pending()
     private var sequence = 0L
@@ -83,12 +86,16 @@ class RuntimeLogs(
         val entry = Entry(++sequence, stamp + line, stream, warning)
         ring.addLast(entry)
         while (ring.size > RING_LINES) ring.removeFirst()
-        disk.add(if (diskLine == line) entry else Entry(entry.seq, stamp + diskLine, stream, warning))
+        val masked = if (diskLine == line) entry else Entry(entry.seq, stamp + diskLine, stream, warning)
+        disk.add(masked)
+        diagnosticTail.addLast(masked.line)
+        if (diagnosticTail.size > 1000) diagnosticTail.removeFirst()
         delivery.add(entry)
     }
 
     fun snapshot(lines: Int): Snapshot = synchronized(guard) { Snapshot(ring.takeLast(lines), sequence) }
     fun recent(lines: Int): List<String> = synchronized(guard) { ring.takeLast(lines).map { it.line } }
+    fun diagnostics(): List<String> = synchronized(guard) { diagnosticTail.toList() }
     fun dropped(): Pair<Long, Long> = synchronized(guard) { disk.totalDropped to delivery.totalDropped }
 
     private fun schedule(delay: Long) {

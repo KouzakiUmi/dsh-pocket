@@ -29,7 +29,7 @@ internal fun EngineSafeMode(
     ask: (SafeRepair) -> Unit, run: (SafeRepair) -> Unit, draft: (() -> Unit)?,
 ) {
     var log by remember(host, current) { mutableStateOf(false) }
-    val failure = plan.failure?.takeIf { current.phase == "error" || current.safe }
+    val failure = plan.failure?.takeIf { plan.showFailure || current.safe }
     fun allow(request: SafeRepair) = enabled && current.allows(request)
     val profile = SafeRepair.Profile(!current.safe)
     val move = plan.hazards.takeIf { it.isNotEmpty() }?.let { SafeRepair.Move(it) }

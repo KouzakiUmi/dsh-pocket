@@ -25,6 +25,19 @@ class SetupPagesTest {
     private val strings = L10n.forTag("en")
     private fun click(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
 
+    @Test fun logSearchFollowsNewRowsAndCloseRestoresTheOriginalView() {
+        val stream = kotlinx.coroutines.flow.MutableStateFlow(listOf("startup", "ready"))
+        compose.setContent { DshTheme(darkTheme = false) { EngineLogCard(stream, strings) } }
+        compose.onNodeWithTag("engine-log-search").performClick()
+        compose.onNodeWithTag("engine-log-filter").performTextInput("START")
+        compose.onNodeWithText("ready").assertDoesNotExist()
+        compose.onNodeWithText("startup").assertExists()
+        stream.value = stream.value + "restart"
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("restart").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("engine-log-close").performClick()
+        compose.onNodeWithText("ready").assertExists()
+    }
+
     @Test fun changingTheChosenAppRequiresConfirmingAgainAndDoesNotSend() {
         val targets = listOf(RouteTarget("First", "test.one"), RouteTarget("Second", "test.two"))
         var selected: String? = null

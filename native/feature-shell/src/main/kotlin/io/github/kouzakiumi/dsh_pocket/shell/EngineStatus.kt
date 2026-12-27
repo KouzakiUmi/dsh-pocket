@@ -366,6 +366,9 @@ internal fun EngineStatus(
                         sessionOwner.safeMode) onRepairDraft(ShellEntry.Repair(identity, available.draft(strings)))
                 }) else null)
         }
+        if (host is EngineRepairHost && current.hasRuntime) item {
+            EngineLogCard(host, strings)
+        }
         if (host is EngineRecoveryHost) item {
             EngineFileSettings(host, strings, current, canRecover,
                 ask = { if (!busy && !dirty) pendingRepair = it }, run = ::recover)

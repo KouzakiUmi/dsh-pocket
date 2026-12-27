@@ -7,6 +7,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EngineReportTest {
+    @Test fun searchableTailPreservesOrderAndOldFailuresHideOnceTheEngineStarts() {
+        val all = listOf("Starting", "port", "STARTED")
+        assertSame(all, filterEngineLog(all, " "))
+        assertEquals(listOf("Starting", "STARTED"), filterEngineLog(all, "  Start "))
+        fun visible(phase: String, message: String? = null, key: String = "failure") =
+            EngineRepairPlan.from(mapOf("phase" to phase, "error" to message,
+                key to mapOf("kind" to "crashedLate")), emptyList(), emptyList(), null).showFailure
+        assertTrue(visible("installed"))
+        assertTrue(visible("error"))
+        assertFalse(visible("running"))
+        assertFalse(visible("error", " start failed: already handled"))
+        assertFalse(visible("installed", key = "mainFailure"))
+    }
+
     @Test fun repairPromptIsAnEditableDraftBoundToTheCurrentSafeLogin() {
         val s = io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n.forTag("en")
         val plan = EngineRepairPlan.from(mapOf("mainFailure" to mapOf(

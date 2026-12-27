@@ -62,6 +62,7 @@ class RuntimeLogsTest {
         assertEquals(live, f.logs.snapshot(10).entries.map { it.line })
         assertEquals(live, f.delivered.map { it.line })
         assertEquals(listOf("Basic •••", "API_KEY=••• password='•••' token=•••", live[2]), f.saved())
+        assertEquals(f.saved(), f.logs.diagnostics())
         assertEquals(listOf(1L, 2L, 3L), f.delivered.map { it.seq })
     }
 
@@ -75,6 +76,7 @@ class RuntimeLogsTest {
         assertEquals(raw, f.logs.recent(10))
         assertEquals(raw, f.delivered.map { it.line })
         assertEquals(listOf(begin, "•••", end, "done"), f.saved())
+        assertEquals(f.saved(), f.logs.diagnostics())
     }
 
     @Test fun concurrentAdmissionHasOneOrderAndSnapshotCutoff() = Fixture().use { f ->
