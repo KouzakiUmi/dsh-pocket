@@ -396,7 +396,7 @@ private data class MemberCarrier(override val kind: String) : DshCarrier {
 
         override fun open(streamId: String, endpoint: String, payload: JsonObject) {
             check(endpoint == "agentBackends/watch")
-            requests += "watch:${payload.getValue("request").jsonObject.text("key")}"
+            requests += "watch:${payload.getValue("args").jsonObject.getValue("request").jsonObject.text("key")}"
             val frame = """{$member,"capabilities":{"tasks":true},
                 "events":[{"type":"task.start","taskId":"t","description":"one"}]}"""
             deliver(buildJsonObject {

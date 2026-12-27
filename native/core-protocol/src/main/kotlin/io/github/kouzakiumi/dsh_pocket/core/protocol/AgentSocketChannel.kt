@@ -507,7 +507,7 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
 
         fun open(
             endpoint: String,
-            payload: JsonObject,
+            args: JsonObject,
             onFrame: (JsonObject) -> Unit,
             onLost: (Throwable) -> Unit,
         ): AgentStream {
@@ -520,7 +520,8 @@ class AgentSocketChannel(private val carrier: DshCarrier) : AgentChannel {
                 streams[stream.id] = stream
             }
             try {
-                mux.open(stream.id, endpoint, payload)
+                // DshLink takes the full payload, unlike DshCarrier.call which wraps the args for us.
+                mux.open(stream.id, endpoint, buildJsonObject { put("args", args) })
                 return stream
             } catch (error: Throwable) {
                 synchronized(this) { streams.remove(stream.id) }

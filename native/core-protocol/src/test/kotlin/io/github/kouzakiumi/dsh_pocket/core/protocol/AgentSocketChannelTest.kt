@@ -300,6 +300,7 @@ class AgentSocketChannelTest {
                 channel.link("node-1", received::add)
             }
             val stream = carrier.link.awaitOpen(WATCH_ENDPOINT)
+            assertEquals(Json.parseToJsonElement("""{"args":{"request":{"node":"node-1"}}}"""), stream.payload)
             carrier.link.emit(stream.id, buildJsonObject { put("node", "host-1") })
             val link = linking.await()!!
             assertEquals("host-1", link.host)
@@ -364,6 +365,11 @@ class AgentSocketChannelTest {
                     val frame = Json.parseToJsonElement(text).jsonObject
                     if (frame.string("type") != "open") return
                     val streamId = frame.string("streamId").orEmpty()
+                    if (frame.string("endpoint") != WATCH_ENDPOINT ||
+                        frame["payload"] != Json.parseToJsonElement("""{"args":{"request":{"key":"k"}}}""")) {
+                        webSocket.close(1008, "expected payload.args.request.key")
+                        return
+                    }
                     webSocket.send(buildJsonObject {
                         put("type", "item")
                         put("streamId", streamId)

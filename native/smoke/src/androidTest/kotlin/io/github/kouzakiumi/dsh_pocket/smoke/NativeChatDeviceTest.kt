@@ -801,6 +801,8 @@ class NativeChatDeviceTest {
         UiDevice.getInstance(InstrumentationRegistry.getInstrumentation()).pressBack()
         compose.waitUntil(10_000) { gone("visit-calendar") }
         node("home-session-main").assertIsSelected()
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.waitUntil(10_000) { gone("home-sidebar") }
         assertTrue(prompts.isEmpty())
     }
 

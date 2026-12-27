@@ -40,7 +40,8 @@ internal class DesktopAgentLink(
     override fun open(streamId: String, endpoint: String, payload: JsonObject) {
         carrier.checkLive()
         require(endpoint == AGENT_WATCH && streamId.isNotEmpty())
-        val request = payload.fields()
+        val args = payload["args"] as? JsonObject ?: throw DshProtocolException("Missing Agent Host watch args")
+        val request = args.fields()
         val key = request.text("key")?.takeIf { it.isNotBlank() && it.length <= 1024 }
         val node = request.text("node")?.takeIf { it.isNotBlank() && it.length <= 64 }
         require(request.size == 1 && (key != null) != (node != null))
