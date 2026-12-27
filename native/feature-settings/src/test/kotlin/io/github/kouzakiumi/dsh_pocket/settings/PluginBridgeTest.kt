@@ -9,6 +9,30 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PluginBridgeTest {
+    @Test fun mermaidPinsTheReleaseAndRendersOnlyEncodedSourceInAnInertImage() {
+        assertEquals(listOf(
+            "https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js",
+            "https://unpkg.com/mermaid@11.4.1/dist/mermaid.min.js",
+        ), mermaidUrls)
+        assertFalse(verifiedMermaid("not the library".toByteArray()))
+        assertFalse(verifiedMermaid(ByteArray(2_571_900)))
+        val page = mermaidPage(0xff123456.toInt())
+        for (policy in listOf("default-src 'none'", "script-src 'none'", "connect-src 'none'",
+            "img-src data:", "form-action 'none'", "frame-src 'none'", "base-uri 'none'")) {
+            assertTrue(policy in page)
+        }
+        assertFalse("https://" in page)
+        val input = "</script><img src='https://example.invalid'>\n图表"
+        val render = mermaidRender(input, true)
+        assertTrue(java.util.Base64.getEncoder().encodeToString(input.toByteArray()) in render)
+        assertTrue("securityLevel:'strict'" in render)
+        assertTrue("theme:'dark'" in render)
+        assertTrue("document.createElement('img')" in render)
+        for (unsafe in listOf("</script>", "https://", "innerHTML", "bindFunctions", "Dsh.")) {
+            assertFalse(unsafe in render)
+        }
+    }
+
     private fun json(raw: String) = Json.parseToJsonElement(raw).jsonObject
 
     @Test fun firstDeclarationProbesThePlatformAndReloadsReadyActionsWithoutAnotherResume(): Unit = runBlocking {

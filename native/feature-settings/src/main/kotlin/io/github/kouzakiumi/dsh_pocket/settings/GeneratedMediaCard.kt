@@ -72,7 +72,9 @@ fun WithGeneratedMedia(
         }
     }
     val visualImages = key(files) { rememberVisualImageActions(strings, current) }
-    CompositionLocalProvider(LocalMediaCard provides render, LocalVisualImageActions provides visualImages, content = content)
+    val mermaid = key(files) { rememberMermaidPreview(strings, current) }
+    CompositionLocalProvider(LocalMediaCard provides render, LocalVisualImageActions provides visualImages,
+        LocalMermaidPreview provides mermaid, content = content)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
