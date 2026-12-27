@@ -24,6 +24,33 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import kotlin.math.abs
 
+/** DS Bot sends an explicitly selected answer as a separate message. Ordinary chats stage a draft. */
+val LocalVisualReplyImmediate = staticCompositionLocalOf { false }
+
+// Based on app/lib/ui/chat/dsh_ui/dsh_ui_reply.dart, © 2026 Fei2411 and DS Bot contributors,
+// Apache-2.0. Recognise replies written by the other client regardless of the current UI locale.
+private val replyLine = Regex("""^(选择|确认|取消|提交|Select|Confirm|Cancel|Submit)\s*(?:[：:]\s*(.*))?$""")
+private val otherLine = Regex("""^(?:其他|Other)\s*[：:]\s*(.*)$""")
+
+fun visualReplyChip(text: String, s: L10n): String? {
+    val input = text.trimStart()
+    if (!input.startsWith("[dsh-ui reply]")) return null
+    val lines = input.lineSequence().drop(1).map { it.trim() }.filter { it.isNotEmpty() }.take(2).toList()
+    val first = lines.firstOrNull() ?: return s.viewUiReplied
+    fun other(line: String?) = line?.let { otherLine.matchEntire(it)?.groupValues?.get(1) }
+        ?.trim()?.takeIf { it.isNotEmpty() }?.let { s.viewUiChosenOther(it) }
+    other(first)?.let { return it }
+    val match = replyLine.matchEntire(first) ?: return first
+    val value = match.groupValues[2].trim().ifEmpty { null }
+    return when (match.groupValues[1]) {
+        "选择", "Select" -> listOfNotNull(value?.let { s.viewUiChosen(it) }, other(lines.getOrNull(1)))
+            .joinToString(" · ").ifEmpty { s.viewUiChosen("") }
+        "确认", "Confirm" -> value?.let { s.viewUiConfirmedValue(it) } ?: s.viewUiConfirmed
+        "取消", "Cancel" -> value?.let { s.viewUiCancelledValue(it) } ?: s.commonCancelled
+        else -> value?.let { s.viewUiSubmittedValue(it) } ?: s.viewUiSubmitted
+    }
+}
+
 @Composable
 internal fun VisualReplyCard(
     card: VisualReply, strings: L10n, draft: ((String) -> Unit)?, source: @Composable () -> Unit,
@@ -106,12 +133,13 @@ private fun VisualPart(part: ReplyPart, s: L10n, draft: ((String) -> Unit)?) {
         is ReplyPart.Confirm -> Column {
             val positive = part.yes ?: s.commonConfirm
             val negative = part.no ?: s.commonCancel
+            val destination = if (LocalVisualReplyImmediate.current) s.commonSend else s.pullRequestDraft
             OutlinedButton(enabled = draft != null, onClick = {
                 draft?.invoke(if (positive == s.commonConfirm) positive else s.viewUiReplyConfirm(positive))
-            }) { Text("$positive → ${s.pullRequestDraft}") }
+            }) { Text("$positive → $destination") }
             TextButton(enabled = draft != null, onClick = {
                 draft?.invoke(if (negative == s.commonCancel) negative else s.viewUiReplyCancel(negative))
-            }) { Text("$negative → ${s.pullRequestDraft}") }
+            }) { Text("$negative → $destination") }
         }
     }
 }
@@ -122,6 +150,8 @@ private fun ReplyChoices(part: ReplyPart.Options, s: L10n, draft: ((String) -> U
     var checked by remember(part) { mutableStateOf(false) }
     val answer = part.answer
     val enabled = !checked && (answer != null || draft != null)
+    val immediate = LocalVisualReplyImmediate.current && answer == null
+    val sendSingle = immediate && !part.multi
     Column(Modifier.fillMaxWidth()) {
         part.question?.let { Text(it, style = MaterialTheme.typography.titleSmall) }
         if (part.multi) Text(s.viewUiMultiple, style = MaterialTheme.typography.labelMedium)
@@ -129,7 +159,8 @@ private fun ReplyChoices(part: ReplyPart.Options, s: L10n, draft: ((String) -> U
             val picked = index in selected
             Row(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .toggleable(picked, enabled = enabled, role = if (part.multi) Role.Checkbox else Role.RadioButton) {
-                    selected = if (!part.multi) setOf(index) else if (it) selected + index else selected - index
+                    if (sendSingle) draft?.invoke(s.viewUiReplyChoice(choice.label))
+                    else selected = if (!part.multi) setOf(index) else if (it) selected + index else selected - index
                 }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (part.multi) Checkbox(picked, null, enabled = enabled)
@@ -138,14 +169,15 @@ private fun ReplyChoices(part: ReplyPart.Options, s: L10n, draft: ((String) -> U
                     Text(choice.label)
                     choice.detail?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 }
+                if (sendSingle) Text(s.commonSend, style = MaterialTheme.typography.labelMedium)
             }
         }
-        if (answer == null) {
+        if (answer == null && !sendSingle) {
             OutlinedButton(enabled = enabled && selected.isNotEmpty(), onClick = {
                 val labels = selected.sorted().joinToString("、") { part.choices[it].label }
                 draft?.invoke(s.viewUiReplyChoice(labels))
-            }) { Text("→ ${s.pullRequestDraft}") }
-        } else {
+            }) { Text(if (immediate) s.commonSend else "→ ${s.pullRequestDraft}") }
+        } else if (answer != null) {
             if (checked) {
                 val correct = selected == answer
                 Text(if (correct) s.viewUiQuizCorrect else s.viewUiQuizWrong,

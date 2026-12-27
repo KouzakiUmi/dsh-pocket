@@ -10,6 +10,23 @@ class BotFeedTest {
     private fun obj(raw: String) = Json.parseToJsonElement(raw).jsonObject
     private val row = obj("""{"kind":"bot","text":"new","time":123}""")
     private val empty = obj("""{"sessionId":"p","items":[]}""")
+
+    @Test fun visualReplyCannotOvertakeNewerMessagesPendingSendsOrPartChanges() {
+        val team = obj("""{"bots":[{"id":"a","sessionId":"p"}]}""")
+        val latest = JsonObject(empty + ("items" to JsonArray(listOf(row))))
+        append()
+        assertTrue(feed.canReply(row, team, latest))
+        val local = feed.queued("sent")
+        assertFalse(feed.canReply(row, team, latest))
+        feed.failed(local)
+        assertFalse(feed.canReply(row, obj("""{"bots":[{"id":"a","sessionId":"new"}]}"""), latest))
+        val changed = JsonObject(latest + ("running" to JsonPrimitive(true)))
+        assertFalse(feed.canReply(row, team, changed))
+        val newer = obj("""{"kind":"user","text":"remote"}""")
+        assertFalse(feed.canReply(row, team, JsonObject(latest + ("items" to JsonArray(listOf(row, newer))))))
+        append(newer)
+        assertFalse(feed.canReply(row, team, latest))
+    }
     private fun append(item: JsonObject = row, part: String = "p") {
         feed.event("message", buildJsonObject { put("botId", "a"); put("sessionId", part); put("item", item) })
     }
