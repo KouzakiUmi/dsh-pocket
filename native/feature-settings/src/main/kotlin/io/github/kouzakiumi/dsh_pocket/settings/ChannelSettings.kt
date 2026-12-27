@@ -156,7 +156,7 @@ internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, initial: String?
                     onClick = { selected = row; error = null; editor = true },
                 )
                 snapshot.targets.forEach { (id, target) ->
-                    if ((backend == null || backend == id) && (id in row.fits || id in row.uses)) {
+                    if ((backend == null || backend == id) && (id in row.fits || target.uses(id, row))) {
                         val active = target.active?.let { selectedId -> snapshot.rows.find { it.id == selectedId } }
                         DshSettingsDivider()
                         DshSettingsRow(
@@ -169,7 +169,7 @@ internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, initial: String?
                                 else -> strings.channelOauthUnknown
                             },
                             enabled = !busy,
-                            trailing = { Switch(checked = id in row.uses, onCheckedChange = null) },
+                            trailing = { Switch(checked = target.uses(id, row), onCheckedChange = null) },
                             onClick = { assignment = row to id },
                         )
                     }
@@ -188,9 +188,10 @@ internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, initial: String?
     }
 
     assignment?.let { (row, id) ->
-        val turnOn = id !in row.uses
+        val target = data?.targets?.get(id) ?: return@let
+        val turnOn = !target.uses(id, row)
         DshConfirmDialog(
-            title = data?.targets?.get(id)?.label.orEmpty() + " · " + row.name,
+            title = target.label + " · " + row.name,
             message = if (turnOn) strings.modelChannelSwitches else strings.modelChannelsAccount,
             confirmLabel = strings.commonConfirm,
             dismissLabel = strings.commonCancel,

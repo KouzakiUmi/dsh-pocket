@@ -105,7 +105,7 @@ internal fun AgentChannelChoices(
             if (snapshot != null && target == null) Text(s.modelChannelsUnsupported)
             if (snapshot != null && target != null) {
                 val choices = snapshot.forBackend(backend)
-                val assigned = choices.singleOrNull { backend in it.uses }
+                val assigned = choices.singleOrNull { target.uses(backend, it) }
                 val official = !target.many && assigned == null && target.active == null
                 DshSettingsSection(title = s.channelOfficialGroup) {
                     val status = when (target.oauth) {
@@ -125,7 +125,7 @@ internal fun AgentChannelChoices(
                 }
                 if (choices.isNotEmpty()) DshSettingsSection(title = s.channelCustomGroup) {
                     choices.forEach { row ->
-                        val used = backend in row.uses
+                        val used = target.uses(backend, row)
                         val transport = if (row.transport == "gateway") s.channelTransportGateway else s.channelTransportDirect
                         DshSettingsRow(row.name, Modifier.testTag("channel-choice-${row.id}").semantics {
                             if (target.many) toggleableState = ToggleableState(used) else selected = used
@@ -146,7 +146,7 @@ internal fun AgentChannelChoices(
     val choice = pending
     if (choice != null && snapshot != null && target != null) {
         val row = choice.row
-        val enable = backend !in row.uses
+        val enable = !target.uses(backend, row)
         val name = if (enable || target.many) row.name else s.channelOfficial
         var working by remember(choice) { mutableStateOf(false) }
         fun apply(restartNow: Boolean) {
