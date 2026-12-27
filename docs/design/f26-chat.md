@@ -58,10 +58,23 @@ Flutter 稳定版以 `147aa2cb0` 为准。Android 原生对照起点为 `afba3f7
 | `dsh_ui/dsh_ui_block.dart:199-213`、`dsh_ui_dialect_genui.dart:34`。损坏卡片的“让它重发” | 仅主聊天最新可回答消息中闭合、未超过卡片数量的 `dsh-ui` 出现修正按钮。点击复用当前回复的投递流程，只发本地化的格式、空值、类型或大小原因。排除识别出的 `genui`，保留查看代码 | `ChatScreenTest.onlyTheLatestBrokenModelCardCanRequestExplicitCorrectionAndTheDraftSurvives`、`VisualReplyTest.invalidCardCorrectionContainsOnlyTheSafeIssueAndExcludesForeignDialects`。未迁完 `genui` 全部组件映射，未把原解析异常和卡片内容写入修正请求 |
 | `dsh_ui/dsh_ui_actions.dart`、`dsh_ui_actions_csv.dart`、`dsh_ui_actions_image.dart`。长按卡片、单个图表或表格 | `VisualActionSheet` 仅在明确选择后执行保存、分享或复制。`VisualReplyCsv` 按源数据处理逗号、双引号、换行及可能被电子表格当作公式的文本。原全屏交互仍可点开 | `ChatMarkdownTest.pressingAChartOffersItsDataAndWholeCardTextWithoutExportingBeforeSelection`、`pressingMetricUsesTheWholeCardActionsWithoutOfferingSpreadsheetData`、`VisualReplyTest.cardCsvQuotesCellsAndNeverPastesAnExecutableFormula`。系统保存和分享结果仍待实测 |
 
+## 生成结果详情与批量图片
+
+本轮依据 `147aa2cb0:packages/dsh_client/lib/src/media_meta.dart`、`app/lib/media/media_format.dart`、`app/lib/ui/chat/media/media_viewer.dart:546-655`、`media_card.dart:84-167,639-718` 和 `media_grid.dart`。旧版行为取自 `app/test/media/media_card_test.dart` 的“详情 lists the model, size, cost, provenance and file”及 `media_grid_test.dart`。复用了 `566692710` 的会话图库和 `43e3e20f1` 的价格格式化逻辑。
+
+| 操作 | 原生接线及保护 | 回归 |
+| --- | --- | --- |
+| 从同一工具的多个输出中打开指定图片 | `chatMediaResult` 在工作区相对路径校验后，按路径保留尺寸和时长。相同路径只取第一份记录，不从海报、网址或提示词增加文件。`GeneratedMediaCard` 和 `ChatMediaViewer` 使用同一批已确认文件，选择某一页时按该页路径找详情 | `ChatTimelineModelTest.generatedFileFactsFollowTheAcceptedNormalizedPathAndNeverARejectedItemOrPoster`、`malformedMediaNumbersAndUntrustedMarksCannotInventDimensionsOrACharge` |
+| 更多或图库 → 详情 → 展开、复制提示词 | 首选改写后的提示词，正文默认六行，可展开，原文不同才附两行原文。保留模型名、宽高、实际时长，复用 `mediaVideoTime` 按秒四舍五入。通过 `GenerationPrice.format` 显示整批估算费用，不乘张数、秒数或实时目录价格。来源按 C2PA、隐式、可见水印排序，只显示主机明确报告的标记，未另做文件签名验证 | `MediaGenerationTest.resultFactsUseTheWholeBatchReceiptAndRoundTheActualVideoClip`、`WorkspaceBrowserTest.generatedGalleryDetailsUseTheSelectedImageAndOnlyItsVerifiedWorkspaceAction` |
+| 详情 → 文件、更多 → 在文件中显示 | `verifiedMedia` 与点击时的 `mediaViewerPaths` 共用工作区资格，`openFile` 经 `ChatFilePreview` 和 `WorkspaceBrowser` 继续检查会话、当前目录及文件类型。主机实例、登记或卡片失效后拒绝旧点击。失败和运行中记录不附带文件动作 | `MediaGenerationTest.generatedFileActionsCannotEscapeTheVerifiedResultOrCarryDetailsFromAnOlderState`、`WorkspaceBrowserTest.generatedVideoDetailsRoundTheClipAndRetireAnOldFileTapWhenTheSameSessionReconnects` |
+| 一至四张结果、等待和部分成功 | `MediaBatchGrid` 按第一份可信尺寸、请求比例、默认比例依次决定布局。两三张宽图竖排，三张普通图一大两小，四张两列。正常尺寸保留 4dp 间距、20dp 外圆角、8dp 内圆角，整组高度不超过 480dp 和窗口高度的 60%。缺失位置无点击操作。非常规超过四张时按每四张一组横向滚动，以限制同帧读取数量 | `MediaGenerationTest.cardGeometryReservesTheFirstKnownAspectAndLeavesTheSameGapsAtTheWindowCap`。图库用例同时核对两张有效图与一个未生成占位 |
+
+仍有差异。生成中沿用原生进度条，未移植 Flutter 的马赛克动画和作业进度文字。视频保持原生播放器，未用元数据里的外部海报自动取图。费用缺失、负值、非有限数字或无效币种文本不显示估价。真实收费、跨设备工作区访问及系统外部打开未做端到端验证。
+
 ## 落点与验证边界
 
 - 起点包含选词、编辑器归属、图文、投递、重答、插件、原生阅读和失败恢复的既有实现。按全分支历史追查 `69efb1f65`、`3430a8465`、`a33accbd3`、`3390748ea`、`9d78841cc`、`0a238a478`、`048ed3a5a`、`07654e3ba` 与对应测试，沿用现有主机登记、主订阅和回合数据。
-- 本次新增或修复的提交为加号与插件入口 `154f7fb22`，复核选择器与主机探测缓存 `a2769787a`、`dec2f4472`，回复投递 `c29ef65bb`，图表操作 `92c0ee021`，子代理 `6b483268b`，硬件键 `72d4f3d08`，插件工具卡 `9d681bcd7`，工具图 `c85cc980b`，团队工具 `3ac429735`，失败恢复 `9c3dfaec6`，时间线和长回复 `eb6f01989`、`42d8d198f`，后台任务 `8ffa33132`，修正视图 `675fbca1d`。本地 `main` 在 `3a4ca8e80` 已包含截至 `8ffa33132` 的源码提交，最后一项由集成负责人一并合入。仅记录本地集成，不代表已发布。
-- 测试入口沿用 `.github/workflows/pocket.yml` 的 JVM 和模拟器作业。`tooling/check_native_results.py` 已列出 `ChatComposerTest`、`ChatRequestCardTest`、`ChatMarkdownTest`、`ChatTimelineTest`、`ChatScreenTest`、`PluginControlsComposeTest`。本轮均扩展现有用例类。
-- 从集成方已有的 Windows 模拟器阶段日志核对，`f26-chat-9.log` 的输入和时间线合计 62 项通过，`f26-settings-9.log` 包含插件控制在内的四组共 30 项通过，`f26-scroll-10.log` 的时间线、聊天页与 Markdown 共 81 项通过。各次范围有重叠，不相加。这些日志早于长文本分段、后台任务及损坏卡片的最终回归，后续合并状态待 CI 验证。
+- 本次新增或修复的提交为加号与插件入口 `154f7fb22`，复核选择器与主机探测缓存 `a2769787a`、`dec2f4472`，回复投递 `c29ef65bb`，图表操作 `92c0ee021`，子代理 `6b483268b`，硬件键 `72d4f3d08`，插件工具卡 `9d681bcd7`，工具图 `c85cc980b`，团队工具 `3ac429735`，失败恢复 `9c3dfaec6`，时间线和长回复 `eb6f01989`、`42d8d198f`，后台任务 `8ffa33132`，修正视图 `675fbca1d`。本地 `main` 的 `a6aaf67ee` 已合入截至 `675fbca1d` 的源码和首轮记录。生成结果详情 `e4c355950` 和网格 `ecea97fe8` 分别合入 `d5c132857`、`75da03c3a`。仅记录本地集成，不代表已发布。
+- 测试入口沿用 `.github/workflows/pocket.yml` 的 JVM 和模拟器作业。`tooling/check_native_results.py` 已列出 `ChatComposerTest`、`ChatRequestCardTest`、`ChatMarkdownTest`、`ChatTimelineTest`、`ChatScreenTest`、`PluginControlsComposeTest`、`WorkspaceBrowserTest`。本轮均扩展现有用例类。
+- 从集成方已有的 Windows 模拟器阶段日志核对，`f26-chat-9.log` 的输入和时间线合计 62 项通过，`f26-settings-9.log` 包含插件控制在内的四组共 30 项通过，`f26-scroll-10.log` 的时间线、聊天页与 Markdown 共 81 项通过。随后 `f26-scroll-12a.log` 覆盖长文本分段、后台任务及损坏卡片在内的 84 项，`f26-menus-12.log` 覆盖 4 项菜单用例，均通过。各轮范围有重叠，不相加。生成结果详情与网格回归晚于上述日志，待 CI 验证。
 - 本次未在手机上运行编译、设备测试或构建。未深测自定义主题、媒体生成参数、外部 Agent 会话全链路、真实登录后网络故障、重启恢复或 Android 多窗口。未用手工操作替代授权和实名主机确认。测试覆盖和代码对照都不能证明与原版全量一致。
