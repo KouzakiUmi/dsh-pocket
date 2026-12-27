@@ -760,6 +760,7 @@ private fun AttachmentKey(labels: ChatComposerLabels, onPlus: (() -> Unit)?, onE
         shape = composerKeyShape(),
         fill = if (armed) colors.primaryContainer else colors.onSurface.copy(alpha = 0.06f),
     ) {
+        SessionContextRing(composerKeyShape(), Modifier.size(KeySize))
         Icon(
             if (armed) ChatComposerIcons.Send else ChatComposerIcons.Add,
             contentDescription = null,

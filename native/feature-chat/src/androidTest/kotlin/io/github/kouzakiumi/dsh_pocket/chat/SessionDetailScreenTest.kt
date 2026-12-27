@@ -23,6 +23,18 @@ class SessionDetailScreenTest {
     )
     private val end = SessionTraceEvent(Kind.End, 5, start + 2000, 4, reason = "completed")
 
+    @Test fun usageShowsNextRequestBreakdownAndHidesWarningWhenOnlyTheLastSampleRemains() {
+        var usage by mutableStateOf(SessionUsage(projectedTokens = 92, pressureTokens = 23, contextWindow = 100,
+            systemTokens = 20, toolsTokens = 12, messageTokens = 60))
+        rule.setContent { DshTheme(darkTheme = false) { SessionUsageContent(usage, emptyList(), s) } }
+        rule.onNodeWithText("92%").assertIsDisplayed()
+        rule.onNodeWithText(s.activityUsageSystemTokens("20"), substring = true).assertIsDisplayed()
+        rule.onNodeWithTag("context-limit").performScrollTo().assertIsDisplayed()
+        rule.runOnIdle { usage = usage.copy(projectedTokens = null) }
+        rule.onNodeWithText("23%").assertExists()
+        rule.onNodeWithTag("context-limit").assertDoesNotExist()
+    }
+
     @Test fun longOutputOpensAndJumpsWithoutShowingColourCodes() {
         val output = "\u001B[31mfirst\n" + "filler\n".repeat(150) + "last\u001B[0m"
         rule.setContent { DshTheme(darkTheme = false) { SessionOutputBlock(s.activityOutput, output, s) } }
