@@ -136,6 +136,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         val key = UUID.randomUUID().toString()
         val binding: Int = connection.binding(bindings)
         val approvalAttempts = ApprovalAttempts()
+        val replyPrompts = ComposerReplyPrompts()
         var detected by mutableStateOf<List<AgentBackendInfo>?>(null)
         var disabled by mutableStateOf<Set<String>?>(null)
         var detectionRevision = 0L
@@ -1464,6 +1465,8 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         if (!current(chat, actions) || chat.busy) return
         val frame = chat.session.state.value
         chat.queuedRecovery = chat.queuedRecovery.filterNot { it.delivered(frame.items, frame.inbox) }
+        if (host?.replyPrompts?.observed(chat.id, frame.items, frame.inbox) == true &&
+            error == strings.chatTimelineReceiptUnknown && chat.retry == null) error = null
         images.reconcileQueued(frame.inbox.mapNotNullTo(mutableSetOf()) { it.requestId }, frame.items)
         val attempt = chat.retry ?: return
         val text = attempt.submittedText ?: return
@@ -1517,26 +1520,38 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun reviewReply(chat: Conversation, actions: SessionActions, reply: AssistantChatItem,
-                    agents: List<SecondLookAgent>, prompt: String, strings: L10n) {
+    fun replyPromptLocked(chat: Conversation, frame: NativeChatFrame): Boolean {
+        val latest = frame.items.lastOrNull { it is AssistantChatItem || it is UserChatItem } as? AssistantChatItem
+        return host?.replyPrompts?.locked(chat.id, latest?.seq) == true
+    }
+
+    fun submitReplyPrompt(chat: Conversation, actions: SessionActions, reply: AssistantChatItem,
+                          prompt: String, strings: L10n, agents: List<SecondLookAgent>? = null) {
+        val ledger = host?.replyPrompts ?: return
+        val seq = reply.seq ?: return
         fun valid(): Boolean {
             if (!current(chat, actions) || chat.stopping || chat.regenerating || actions.pending.value.isNotEmpty() ||
-                agents.isEmpty() || agents != secondLookAgents("dsh", knownAgents)) return false
+                actions.continuedQuestions.value.isNotEmpty() || ledger.locked(chat.id, seq)) return false
             val frame = chat.session.state.value
-            if (frame.phase != NativeChatFrame.Phase.READY || frame.items.none { it === reply }) return false
+            if (!reply.settledReply || frame.phase != NativeChatFrame.Phase.READY || frame.running ||
+                frame.inbox.isNotEmpty() || frame.items.lastOrNull { it is AssistantChatItem || it is UserChatItem } !== reply) return false
+            if (agents == null) return true
+            if (agents.isEmpty() || agents != secondLookAgents("dsh", knownAgents)) return false
             val last = regenerableReply(frame.items, frame.artifactLog?.replyPoints()?.branchable.orEmpty(),
                 frame.running, frame.inbox.isNotEmpty()) ?: return false
             return last.replySeq == reply.seq
         }
-        if (!valid() || chat.busy) return
-        // An explicit review is sent independently of any unsent text, quote, generation mode or files.
+        if (!valid() || chat.busy || prompt.isBlank()) return
+        // This is an explicit button press, independent of unsent text, quote, generation mode and files.
         updateQueue(chat, actions, strings.stateSendFailed) {
             check(valid())
             try {
-                actions.commands.prompt(prompt, timeZone = java.util.TimeZone.getDefault().id)
-                if (current(chat, actions)) chat.acceptedPrompts.tryEmit(Unit)
+                val sent = ledger.submit(chat.id, seq) { request ->
+                    actions.commands.prompt(prompt, requestId = request, timeZone = java.util.TimeZone.getDefault().id)
+                }
+                if (sent && current(chat, actions)) chat.acceptedPrompts.tryEmit(Unit)
             } catch (failure: Exception) {
-                if (!uncertainDelivery(failure, false)) throw failure
+                if (failure !is DshProtocolException && !uncertainDelivery(failure, false)) throw failure
                 if (current(chat, actions)) error = strings.chatTimelineReceiptUnknown
             }
         }

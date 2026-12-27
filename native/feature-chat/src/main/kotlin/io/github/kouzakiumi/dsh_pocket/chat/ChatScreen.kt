@@ -183,6 +183,7 @@ data class ChatScreenCallbacks(
     val editorOwner: Any? = null,
     val onInterruptAndSend: ((ChatDraftSubmission) -> Unit)? = null,
     val balanceBanner: (@Composable () -> Unit)? = null,
+    val onVisualReply: ((AssistantChatItem, String) -> Unit)? = null,
 )
 
 /** Stable test tags for Compose UI regressions. */
@@ -269,7 +270,9 @@ fun ChatScreen(
         val commandDraft by remember(draftState) {
             derivedStateOf { draftState.text.firstOrNull { !it.isWhitespace() } == '/' }
         }
-        val visualOwner = if (!commandDraft && LocalChatPreferences.current.visualReplies) state.answerableReply() else null
+        val sendVisualReply = callbacks.onVisualReply
+        val visualOwner = if ((sendVisualReply != null || !commandDraft) && LocalChatPreferences.current.visualReplies)
+            state.answerableReply() else null
         var localQuote by remember { mutableStateOf(state.quote) }
         val answer = if (callbacks.onDraftAnswer != null && callbacks.showRequests)
             state.composerQuestion(localQuote) else null
@@ -441,6 +444,7 @@ fun ChatScreen(
                         )
                     }
 
+                    androidx.compose.runtime.CompositionLocalProvider(LocalVisualReplyImmediate provides (sendVisualReply != null)) {
                     ChatTimeline(
                         items = state.items,
                         labels = timelineLabels.copy(turnAction = callbacks.turnAction),
@@ -476,15 +480,16 @@ fun ChatScreen(
                         visualOwner = visualOwner,
                         onVisualDraft = { answer ->
                             val now = currentState
-                            if (visualOwner != null && visualOwner === now.answerableReply() &&
-                                state.sessionKey == now.sessionKey && appliedRevision == now.draftRevision
-                            ) {
-                                appendVisualAnswer(draftState.text.toString(), answer)?.let {
+                            if (attached.get() && visualOwner != null && visualOwner === now.answerableReply() &&
+                                state.sessionKey == now.sessionKey) {
+                                if (sendVisualReply != null) sendVisualReply(visualOwner, answer)
+                                else if (appliedRevision == now.draftRevision) appendVisualAnswer(draftState.text.toString(), answer)?.let {
                                     draftState.setTextAndPlaceCursorAtEnd(it)
                                 }
                             }
                         },
                     )
+                    }
                 }
 
                 if (!timelineState.pinned && state.items.isNotEmpty()) {
