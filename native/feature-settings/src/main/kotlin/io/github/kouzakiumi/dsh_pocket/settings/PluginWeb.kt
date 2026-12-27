@@ -42,6 +42,13 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.WebSocketListener
 
+/** Implemented by the existing Android SelectedFileBudget. No file capability without that host policy. */
+interface PluginFileBudget {
+    fun metadata(sizes: List<Long?>)
+    fun chunkSize(handle: String): Int
+    fun accept(handle: String, bytes: Int)
+}
+
 /** Implemented by the host's existing IslandWebViews. A preview without this binding has no web entry. */
 interface PluginWebViews {
     fun setDark(webView: WebView, dark: Boolean)
@@ -50,6 +57,7 @@ interface PluginWebViews {
     fun destroy(webView: WebView)
     fun acceptedTypes(raw: List<String>): List<String> = listOf("*/*")
     fun acceptsDocument(uri: Uri): Boolean = false
+    val pluginFileBudget: ((Int, Int, Int) -> PluginFileBudget)? get() = null
 }
 
 internal class PluginPage(val html: ByteArray, val opener: String, val island: IslandAssets? = null) {
@@ -154,6 +162,13 @@ class PluginWebHost(
                 Json.parseToJsonElement(source.readUtf8()).jsonObject.also { check(current()) }
             }
 
+        fun asset(pkg: String, src: String): ByteArray = read(pluginAssetPath(pkg, src), true).use {
+            check(current() && it.code == 200)
+            val source = checkNotNull(it.body).source()
+            check(!source.request(4L * 1024 * 1024 + 1))
+            source.readByteArray().also { check(current()) }
+        }
+
         init {
             check(port in 1..65535 && if (local) remotePort == null else remotePort != null && remotePort in 1..65535)
             check(cookie.matches(Regex("""dsh-auth-[a-zA-Z0-9_-]+=[^\s;,]+""")))
@@ -208,6 +223,12 @@ class PluginWebHost(
     ): JsonObject = withContext(Dispatchers.IO) {
         val body = call.body()
         Reader(local, current).invoke(body).also { check(current()) }
+    }
+
+    /** The URL is derived from the owning contribution, never from a remote image URL. */
+    internal fun pluginAssets(local: Boolean, pkg: String, current: () -> Boolean): suspend (String) -> ByteArray {
+        val reader by lazy { Reader(local, current) }
+        return { src -> withContext(Dispatchers.IO) { check(current()); reader.asset(pkg, src) } }
     }
 
     internal suspend fun pluginInventory(local: Boolean, current: () -> Boolean): JsonObject? = withContext(Dispatchers.IO) {

@@ -14,6 +14,7 @@ private val controlContainers = setOf("form", "tabs", "collapsible", "accordion"
 internal val pluginComponents = (listOf(
     "stack", "row", "text", "metric", "keyValue", "divider", "progress", "badge", "tag", "spacer", "actions",
     "list", "table", "codeBlock", "emptyState", "chart", "compare", "steps", "callout", "options", "confirm",
+    "image", "avatar", "gallery",
 ) + pluginInputTypes + controlContainers).joinToString(",")
 private val reservedRoles = setOf("system", "approval", "authorization", "permission", "dialog")
 private val fieldSegment = Regex("[A-Za-z_][A-Za-z0-9_-]{0,63}")
@@ -211,7 +212,8 @@ internal fun pluginTree(view: JsonObject, s: L10n): ControlNode {
         val item = ControlNode(path, type, raw)
         fun invalid(why: String) = item.copy(error = why)
         if (!section && type == "#section" || v2 && raw.field("role") in reservedRoles) return invalid(s.plugViewStyleReserved)
-        if (!v2 && (type in pluginInputTypes || type in controlContainers)) return invalid(s.plugInputUnavailable)
+        if (!v2 && (type in pluginInputTypes || type in controlContainers || type == "avatar" || type == "gallery"))
+            return invalid(s.plugInputUnavailable)
         if (type in pluginInputTypes) {
             if (++inputs > 32 || raw.field("label") == null && raw["label"] !is JsonObject) return invalid(s.plugInputInvalidValue)
             if (raw.flag("obscureText") || raw.flag("password") || raw.field("inputType") == "password" ||

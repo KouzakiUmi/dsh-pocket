@@ -15,6 +15,25 @@ class PluginControlsComposeTest {
     @get:Rule val compose = createComposeRule()
     private val strings = L10n.forTag("en")
 
+    @Test fun boundGalleryRowsCanPreviewButCannotInventPluginActions() {
+        val view = Json.parseToJsonElement("""{"v":2,"type":"gallery","items":{"$":"data.rows"}}""").jsonObject
+        val model = Json.parseToJsonElement("""{"rows":[{"src":"asset:a.png","action":"not-declared","alt":"Tiny"}]}""")
+        val tree = pluginTree(view, strings)
+        val sent = mutableListOf<PluginControlAction>()
+        compose.setContent {
+            val jobs = rememberCoroutineScope()
+            val drafts = remember {
+                PluginDrafts(model, strings, jobs, { _ -> java.util.Base64.getDecoder().decode(
+                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+sZJkAAAAASUVORK5CYII="
+                ) }) { action, _ -> sent.add(action) }
+            }
+            DshTheme(darkTheme = false) { PluginControl(tree, drafts) }
+        }
+        compose.onNodeWithTag("plugin-image:view.0").performClick()
+        compose.onNodeWithText(strings.commonClose).assertExists().performClick()
+        compose.runOnIdle { assertTrue(sent.isEmpty()) }
+    }
+
     @Test fun choicesReturnValuesInDeclarationOrderAndNeverUseDataAsTheActionId() {
         val tree = pluginTree(Json.parseToJsonElement("""{"type":"stack","children":[
             {"type":"options","multi":true,"id":"pick","selected":"b","options":[{"label":"A","value":"a"},"b"]},

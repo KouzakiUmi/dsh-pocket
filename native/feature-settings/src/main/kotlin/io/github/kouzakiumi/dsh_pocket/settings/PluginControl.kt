@@ -47,6 +47,7 @@ internal fun PluginControl(node: ControlNode, drafts: PluginDrafts) {
     when (node.type) {
         in pluginInputTypes -> PluginInput(node, drafts)
         "options", "confirm" -> PluginChoices(node, drafts)
+        "image", "avatar", "gallery" -> PluginImages(node, drafts)
         "chart", "compare", "steps", "callout" -> {
             val data = drafts.data
             PluginVisualPart(remember(node, data) { node.displayValues(data) }, s)
