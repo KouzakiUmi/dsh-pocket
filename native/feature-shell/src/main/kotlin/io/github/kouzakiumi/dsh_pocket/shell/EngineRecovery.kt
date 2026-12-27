@@ -49,6 +49,14 @@ fun EngineReport.allows(request: EngineRecovery): Boolean {
         EngineRecovery.Maintenance -> showSharing && phase != "installing" && (maintenance || stable)
         EngineRecovery.Restart -> phase == "running" && !maintenance && rootProgress == null
         EngineRecovery.Index -> stable && !maintenance && hasRuntime && installed != null && installed == bundled
+        is SafeRepair -> stable && !maintenance && hasRuntime && installed != null && installed == bundled &&
+            when (request) {
+                is SafeRepair.Profile -> request.safe || safe
+                is SafeRepair.Move -> request.hazards.isNotEmpty()
+                is SafeRepair.Disable -> request.plugins.isNotEmpty()
+                is SafeRepair.Restore -> request.plan.useful
+                SafeRepair.Tawc -> !safe && phase == "error"
+            }
         is EngineRecovery.Reset, EngineRecovery.Uninstall -> stable && !maintenance && hasRuntime
     }
 }
@@ -71,6 +79,8 @@ internal fun EngineRecovery.errorMessage(s: L10n, cause: Exception): String =
             EngineRecovery.Uninstall -> s.localEnvUninstallFailed
             is EngineRecovery.Reset -> s.phoneEngineResetFailed
             EngineRecovery.Index -> s.workspaceRecoveryFailed
+            is SafeRepair.Disable -> s.phoneSafeDisableThirdPartyFailed
+            is SafeRepair.Restore -> s.phoneSafeRestoreFailed
             EngineRecovery.Share, EngineRecovery.Maintenance -> s.fileSharingErrorFailed
             else -> s.commonFailedTryAgain
         }

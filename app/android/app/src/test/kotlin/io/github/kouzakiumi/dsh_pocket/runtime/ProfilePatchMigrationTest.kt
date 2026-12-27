@@ -228,6 +228,12 @@ class ProfilePatchMigrationTest {
                 listOf("dshmarket", "@deepseek-ai/dsh-subagent-codex", "local-custom-plugin"),
                 LastKnownGood.readThirdPartyBundles(rootfs),
             )
+            val before = pkg.readText()
+            val refused = runCatching {
+                LastKnownGood.disableThirdPartyBundles(rootfs, expected = listOf("dshmarket"), pid = { 12345 })
+            }
+            assertTrue(refused.isFailure)
+            assertEquals(before, pkg.readText())
             val disabled = LastKnownGood.disableThirdPartyBundles(rootfs, pid = { 12345 })
             assertEquals(listOf("dshmarket", "@deepseek-ai/dsh-subagent-codex", "local-custom-plugin"), disabled)
             assertTrue(LastKnownGood.readThirdPartyBundles(rootfs).isEmpty())

@@ -25,6 +25,24 @@ class SetupPagesTest {
     private val strings = L10n.forTag("en")
     private fun click(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
 
+    @Test fun safeModeOffersCancelDirectStartAndAnExplicitChoiceToMovePreflightFiles() {
+        val move = SafeRepair.Move(listOf(EngineHazard("/root/.env", false)))
+        val actions = mutableListOf<EngineRecovery>()
+        var cancelled = false
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                SafeRepairDialog(strings, move, dismiss = { cancelled = true }, confirm = { actions.add(it) })
+            }
+        }
+        compose.onNodeWithText("/root/.env", substring = true).assertExists()
+        compose.onNodeWithText(strings.commonCancel).performClick()
+        compose.runOnIdle { assertTrue(cancelled && actions.isEmpty()) }
+        compose.onNodeWithTag("engine-safe-direct").performClick()
+        compose.runOnIdle { assertEquals(listOf(SafeRepair.Profile(true)), actions) }
+        compose.onNodeWithTag("engine-repair-confirm").performClick()
+        compose.runOnIdle { assertEquals(listOf(SafeRepair.Profile(true), move), actions) }
+    }
+
     @Test fun localRecoveryRequiresExplicitChoicesAndNeverOpensFilesWhenNoScopeIsShared() {
         val report = EngineReport("installed", null, "2", "2", false, true, false,
             files = EngineFiles(available = true))

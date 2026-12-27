@@ -191,6 +191,23 @@ internal fun EngineStatus(
         }
     }
     val snapshot = report
+    var repairs by remember(host, snapshot) { mutableStateOf<EngineRepairPlan?>(null) }
+    var inspectionFailed by remember(host, snapshot) { mutableStateOf(false) }
+    LaunchedEffect(host, snapshot, revision, busy) {
+        if (host is EngineRepairHost && !busy && !failed && snapshot?.hasRuntime == true &&
+            !snapshot.maintenance && snapshot.rootProgress == null &&
+            snapshot.phase in setOf("running", "installed", "error")) {
+            try {
+                repairs = withContext(Dispatchers.IO) { host.inspect(snapshot) }
+                inspectionFailed = false
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                inspectionFailed = true
+                repairs = null
+            }
+        }
+    }
     val question = pendingRepair
     if (question != null && snapshot != null && canRecover && !dirty) {
         EngineRecoveryDialog(strings, snapshot, question, dismiss = { pendingRepair = null }) {
@@ -254,7 +271,8 @@ internal fun EngineStatus(
                     modifier = Modifier.testTag("engine-remote"), onClick = onRemote,
                 )
                 DshSettingsRow(if (failed) strings.commonRetry else strings.webRefresh,
-                    subtitle = repairError ?: if (failed) strings.phoneEngineError else null, enabled = !busy,
+                    subtitle = repairError ?: if (failed || inspectionFailed) strings.phoneEngineError else null,
+                    enabled = !busy,
                     showChevron = false, onClick = ::refresh)
             }
         }
@@ -293,13 +311,17 @@ internal fun EngineStatus(
                         enabled = !busy && !login.connecting, onClick = skipKey)
                 }
                 current.actions().forEach { action ->
+                    val preflight = action == EngineAction.SAFE && host is EngineRepairHost
                     DshSettingsRow(
                         title = action.label(strings, current),
                         modifier = Modifier.testTag("engine-" + action.name.lowercase()),
-                        enabled = !busy && (!failed || action == EngineAction.RECHECK) && login?.connecting != true,
+                        enabled = !busy && (!failed || action == EngineAction.RECHECK) && sessionOwner?.connecting != true &&
+                            (!preflight || repairs != null),
                         onClick = {
                             if (!busy && (!failed || action == EngineAction.RECHECK)) {
-                                if (action == EngineAction.START || action == EngineAction.RECHECK) {
+                                if (preflight && !repairs?.hazards.isNullOrEmpty()) {
+                                    pendingRepair = SafeRepair.Move(checkNotNull(repairs).hazards)
+                                } else if (action == EngineAction.START || action == EngineAction.RECHECK) {
                                     command = action
                                     refresh()
                                 } else confirm = action
@@ -332,6 +354,11 @@ internal fun EngineStatus(
                     },
                 )
             }
+        }
+        val available = repairs
+        if (host is EngineRepairHost && available != null) item {
+            EngineSafeMode(host, strings, current, available, canRecover,
+                ask = { if (!busy && !dirty) pendingRepair = it }, run = ::recover)
         }
         if (host is EngineRecoveryHost) item {
             EngineFileSettings(host, strings, current, canRecover,

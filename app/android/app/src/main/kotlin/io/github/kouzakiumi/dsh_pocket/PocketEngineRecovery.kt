@@ -15,10 +15,41 @@ import kotlinx.coroutines.sync.Mutex
 
 /** Owns the user-confirmed sequence even if its originating page is popped during a stop.
  * No guest RPC, remote login or unscoped service STOP is involved. */
-internal class PocketEngineRecovery(private val app: Context) : EngineRecoveryHost {
+internal class PocketEngineRecovery(private val app: Context) : EngineRepairHost {
     private val runtime get() = RuntimeController.get(app)
     private val prefs by lazy { FlutterSharedPrefsStore(app) }
     private val writing = Mutex()
+
+    override suspend fun inspect(expected: EngineReport): EngineRepairPlan {
+        runtime.awaitInitialProbe()
+        verify(expected)
+        check(expected.hasRuntime && !expected.maintenance && expected.rootProgress == null)
+        val plugins = suspendCoroutine<List<String>> { done -> runtime.thirdPartyPlugins { done.resume(it) } }
+        val hazards = suspendCoroutine<List<EngineHazard>> { done ->
+            runtime.safePreflight { rows ->
+                done.resume(rows.mapNotNull { entry ->
+                    val path = entry["path"] as? String ?: return@mapNotNull null
+                    if (path in SafeMode.MOVABLE) EngineHazard(path, entry["kind"] == "homePatch") else null
+                })
+            }
+        }
+        val restore = suspendCoroutine<EngineRestorePlan?> { done ->
+            runtime.lastKnownGoodStatus { done.resume(EngineRestorePlan.from(it)) }
+        }
+        return synchronized(runtime) {
+            verify(expected)
+            EngineRepairPlan.from(runtime.statusSnapshot(), plugins, hazards, restore)
+        }
+    }
+
+    override fun failureLog(expected: EngineReport): List<String> {
+        verify(expected)
+        val source = runtime.failureLog().ifEmpty { runtime.recentLogs(300) }
+        val guard = LogRedactor()
+        val lines = source.map { LogRedactor.redact(guard.line(it)).take(4096) }
+        verify(expected)
+        return lines
+    }
 
     override fun openEngineFiles(activity: Activity, expected: EngineReport): Boolean {
         if (activity.isFinishing || activity.isDestroyed || !expected.showSharing) return false
@@ -44,6 +75,7 @@ internal class PocketEngineRecovery(private val app: Context) : EngineRecoveryHo
                         check(runtime.stopAttachedRoot())
                     }
                     EngineRecovery.Restart -> restart(expected)
+                    is SafeRepair -> repair(expected, request)
                     EngineRecovery.Share -> write(expected) {
                         runtime.setWorkspaceShare(!expected.files.shared, it)
                     }
@@ -124,6 +156,45 @@ internal class PocketEngineRecovery(private val app: Context) : EngineRecoveryHo
             }
         }
         start(stopAndWait(expected), mode, RecoveryFailure.Restart)
+    }
+
+    private suspend fun repair(expected: EngineReport, request: SafeRepair) {
+        if (request is SafeRepair.Profile) {
+            restart(expected, if (request.safe) "safe" else "normal")
+            return
+        }
+        // A repair can outlive its dialog. A changed set of plugins or a newer backup requires a new choice.
+        check(inspect(expected).matches(request))
+        val inactiveProfile = expected.safe && expected.phase == "running" &&
+            (request is SafeRepair.Restore || request is SafeRepair.Disable)
+        val ready = if (inactiveProfile) expected else stopAndWait(expected)
+        if (ready != expected) check(inspect(ready).matches(request))
+        when (request) {
+            is SafeRepair.Move -> write(ready) { done ->
+                runtime.moveAside(request.hazards.map { it.path }) { _, error -> done(error) }
+            }
+            is SafeRepair.Restore -> write(ready) { done ->
+                runtime.restoreLastKnownGood(approved = { EngineRestorePlan.from(it) == request.plan }) { _, error ->
+                    done(error)
+                }
+            }
+            is SafeRepair.Disable -> write(ready) { done ->
+                runtime.disableThirdPartyPlugins(request.plugins) { _, error -> done(error) }
+            }
+            SafeRepair.Tawc -> synchronized(runtime) {
+                verify(ready)
+                val raw = runtime.statusSnapshot()
+                check(raw["tawcRecoveryAvailable"] == true && EngineLaunchOptions.from(raw).canChange(LaunchMethod.Tawc))
+                runtime.setTawcEngine(true)
+            }
+            is SafeRepair.Profile -> error("Profile changes have no file operation")
+        }
+        val mode = if (request is SafeRepair.Move) "safe" else "normal"
+        try {
+            restart(ready, mode)
+        } catch (_: Exception) {
+            throw EngineRecoveryFailure(RecoveryFailure.Restart)
+        }
     }
 
     private fun start(ready: EngineReport, mode: String?, failure: RecoveryFailure) {

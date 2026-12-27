@@ -7,6 +7,39 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class EngineReportTest {
+    @Test fun repairsAreBoundToTheReviewedPluginListAndBackupAndNeverProjectFailureDetails() {
+        val backup = mapOf("at" to 7L, "available" to true, "empty" to false,
+            "disable" to listOf("recent"), "enable" to listOf("working"), "patchChanged" to true)
+        val restore = checkNotNull(EngineRestorePlan.from(backup))
+        val hazards = listOf(EngineHazard("/root/.env", patch = false))
+        val plan = EngineRepairPlan.from(mapOf(
+            "mainFailure" to mapOf("kind" to "crashedEarly", "summary" to "private",
+                "suspects" to listOf("old"), "recent" to listOf("old", "recent")),
+            "safeReason" to "auto", "token" to "private", "tawcRecoveryAvailable" to true,
+            "personalRootEnabled" to true,
+        ), listOf("third-party"), hazards, restore)
+        assertEquals(EngineFailureKind.Early, plan.failure)
+        assertEquals(listOf("old", "recent"), plan.suspects)
+        assertFalse(plan.toString().contains("private"))
+        assertTrue(plan.matches(SafeRepair.Restore(restore)))
+        assertFalse(plan.matches(SafeRepair.Restore(restore.copy(at = 8L))))
+        assertFalse(plan.matches(SafeRepair.Restore(restore.copy(disable = listOf("another")))))
+        assertTrue(plan.matches(SafeRepair.Move(hazards)))
+        assertFalse(plan.matches(SafeRepair.Move(listOf(EngineHazard("/root/.dsh/.env", false)))))
+        assertFalse(plan.matches(SafeRepair.Tawc))
+        assertTrue(plan.matches(SafeRepair.Disable(listOf("third-party"))))
+        assertFalse(plan.matches(SafeRepair.Disable(listOf("third-party", "additional"))))
+        assertNull(EngineRestorePlan.from(backup + ("available" to false)))
+        val active = EngineReport("running", null, "2", "2", true, true, false)
+        for (request in listOf(SafeRepair.Profile(false), SafeRepair.Restore(restore), SafeRepair.Move(hazards),
+            SafeRepair.Disable(plan.thirdParty))) {
+            assertTrue(active.allows(request))
+            assertFalse(active.copy(maintenance = true).allows(request))
+            assertFalse(active.copy(phase = "stopping").allows(request))
+            assertFalse(active.copy(phase = "error", rootProgress = RootProgress.Review).allows(request))
+        }
+    }
+
     @Test fun fileRecoveryRequiresTheSameInstalledRunAndCannotBypassAReviewOrMaintenanceLock() {
         val active = EngineReport.from(mapOf(
             "phase" to "running", "autoSafe" to true, "installedVersion" to "2", "bundledVersion" to "2",

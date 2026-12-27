@@ -1335,14 +1335,19 @@ class RuntimeController private constructor(private val app: Context) : DshProce
     }
 
     /** Puts the main profile's bundle list and settings layer back to the last good run's. */
-    fun restoreLastKnownGood(onDone: (Map<String, Any?>?, Throwable?) -> Unit) {
+    fun restoreLastKnownGood(
+        approved: (Map<String, Any?>) -> Boolean = { true },
+        onDone: (Map<String, Any?>?, Throwable?) -> Unit,
+    ) {
         worker.execute {
             try {
                 safShare.state.requireRuntimeAvailable()
                 checkRecoveryWrite(mainProfileOnly = true)
                 val lkg = LastKnownGood.load(lkgFile) ?: throw IllegalStateException(AppStrings.get(app, R.string.safe_no_good_config))
                 val plan = LastKnownGood.restore(installer.rootfs, lkg.snapshot, SafeMode.stamp(),
-                    AppStrings.get(app, R.string.safe_config_missing), AppStrings.get(app, R.string.safe_config_busy))
+                    AppStrings.get(app, R.string.safe_config_missing), AppStrings.get(app, R.string.safe_config_busy)) {
+                    approved(it.toMap() + mapOf("available" to true, "at" to lkg.at))
+                }
                 log(
                     "[dsh-app] restored the last good plugin set from ${SafeMode.formatTime(lkg.at)}: " +
                         "disabled ${plan.disable}, enabled ${plan.enable}, settings layer ${if (plan.patchChanged) "restored" else "unchanged"}",
@@ -1381,7 +1386,7 @@ class RuntimeController private constructor(private val app: Context) : DshProce
     }
 
     /** Disables enabled third-party bundles in profile `web` without uninstalling packages. */
-    fun disableThirdPartyPlugins(onDone: (List<String>?, Throwable?) -> Unit) {
+    fun disableThirdPartyPlugins(expected: List<String>? = null, onDone: (List<String>?, Throwable?) -> Unit) {
         worker.execute {
             try {
                 safShare.state.requireRuntimeAvailable()
@@ -1390,7 +1395,9 @@ class RuntimeController private constructor(private val app: Context) : DshProce
                     installer.rootfs,
                     AppStrings.get(app, R.string.safe_config_missing),
                     AppStrings.get(app, R.string.safe_config_busy),
+                    expected = expected,
                 )
+                check(expected == null || disabled == expected) { "The confirmed plugins are no longer enabled" }
                 if (disabled.isNotEmpty()) {
                     log("[dsh-app] disabled third-party plugin(s) for recovery: ${disabled.joinToString(", ")}", "system")
                 }
