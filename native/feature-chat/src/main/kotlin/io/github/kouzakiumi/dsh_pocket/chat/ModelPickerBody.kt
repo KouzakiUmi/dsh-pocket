@@ -110,7 +110,7 @@ internal fun ModelPickerBody(
             }
         }
         LocalChatModelExtras.current?.let { extras ->
-            PersonalModelFooter(extras, sessionId, active, strings, enabled)
+            PersonalModelFooter(extras, sessionId, active, strings, enabled, refreshing = readOnly)
         }
     }
 }
@@ -364,8 +364,9 @@ private fun EffortBar(
         val animate = LocalChatPreferences.current.animations && systemMotionAllowed()
         val position by animateFloatAsState(at, tween(if (animate && drag == null) 240 else 0), label = "Thinking effort")
         val pick by rememberUpdatedState(onPick)
+        val liveModel by rememberUpdatedState(model)
         fun commit(index: Int) {
-            if (enabled && index != target) {
+            if (enabled && liveModel === model && index != target) {
                 feedback.emit(DshBeat.Tick)
                 pick(levels[index].id)
             }
