@@ -56,6 +56,9 @@ internal fun LazyListScope.workspaceFileMedia(page: WorkspacePage.Media, path: S
     }
 }
 
+internal fun BitmapFactory.Options.safeWorkspaceImage() = outWidth in 1..16384 && outHeight in 1..16384 &&
+    outWidth.toLong() * outHeight <= 40_000_000L
+
 @Composable
 private fun WorkspaceImage(bytes: ByteArray, name: String, strings: L10n) {
     val context = LocalContext.current
@@ -64,8 +67,7 @@ private fun WorkspaceImage(bytes: ByteArray, name: String, strings: L10n) {
             try {
                 val info = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, info)
-                info.outWidth in 1..16384 && info.outHeight in 1..16384 &&
-                    info.outWidth.toLong() * info.outHeight <= 40_000_000L
+                info.safeWorkspaceImage()
             } catch (_: IllegalArgumentException) {
                 false
             }
@@ -284,8 +286,11 @@ private fun WorkspacePlayback(bytes: ByteArray, video: Boolean, strings: L10n) {
                 }
             },
         ) { Text(if (playing) strings.viewReplayPause else strings.viewReplayPlay) }
-        if (duration > 0) Text("${mediaTime(position)} / ${mediaTime(duration)}")
+        if (duration > 0) Text("${mediaVideoTime(position.toLong())} / ${mediaVideoTime(duration.toLong())}")
     }
 }
 
-private fun mediaTime(ms: Int): String = "${ms / 60_000}:${(ms / 1000 % 60).toString().padStart(2, '0')}"
+internal fun mediaVideoTime(ms: Long): String {
+    val seconds = ms.coerceAtLeast(0L) / 1000
+    return "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
+}
