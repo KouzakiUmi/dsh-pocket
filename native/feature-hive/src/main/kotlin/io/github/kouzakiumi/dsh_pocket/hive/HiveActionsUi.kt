@@ -16,6 +16,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.chat.ChatAgentMark
+import io.github.kouzakiumi.dsh_pocket.chat.formatAllowAlwaysLabel
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
@@ -179,7 +180,7 @@ private fun HiveAskCard(
                     OutlinedTextField(
                         value = freeText,
                         onValueChange = { if (it.length <= 100_000) freeText = it },
-                        enabled = enabled, singleLine = true,
+                        enabled = enabled, minLines = 1, maxLines = 5,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(onSend = { answer() }),
                         placeholder = { Text(if (permission) strings.hiveAskRejectReasonHint else strings.hiveAskOwnWords,
@@ -197,7 +198,7 @@ private fun HiveAskCard(
             ) {
                 if (always != null) FilledTonalButton({ choose(always) },
                     Modifier.testTag(HiveRoomTags.askOption(ask.id, always.id)), enabled = enabled) {
-                    Text(always.label.ifBlank { strings.hiveAskAlways })
+                    Text(formatAllowAlwaysLabel(strings, always.label), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (onAllowInRoom != null) TextButton(
                     { allowInRoom = true }, Modifier.testTag("hive-allow-room-${ask.id}"), enabled = enabled,

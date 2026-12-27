@@ -360,6 +360,45 @@ class HiveSeatScreenTest {
     }
 
     @Test
+    fun memberShortcutsOpenOnlyTheRequestedPanelAndReturnToTheMemberList() {
+        show()
+        node("hive-members-key").performClick()
+        click("hive-side-mode-s")
+        node("hive-mode-auto").assertIsSelected()
+        node("hive-member-refresh").assertDoesNotExist()
+        click("hive-mode-auto")
+        rule.runOnIdle { assertTrue(host.calls.isEmpty()) }
+        click("hive-side-model-s")
+        node("hive-member-mode").assertDoesNotExist()
+        sheet("hive-model-next").performClick()
+        sheet("hive-model-next").assertIsSelected()
+        rule.runOnIdle {
+            assertEquals(listOf("model"), host.calls.map { it.first }.filterNot { it == "capabilities" })
+        }
+    }
+
+    @Test
+    fun memberPermissionFailureStaysInTheModeSheetForExplicitRetry() {
+        host.noRoomMode = true
+        show()
+        node("hive-members-key").performClick()
+        click("hive-side-mode-s")
+        click("hive-mode-read-only")
+        node("hive-seat-mode-error").assertExists()
+        rule.runOnIdle {
+            assertEquals("room-seat-mode", host.calls.single().first)
+            host.noRoomMode = false
+        }
+        click("hive-mode-read-only")
+        node("hive-seat-mode-sheet").assertDoesNotExist()
+        node("hive-members-panel").assertExists()
+        rule.runOnIdle {
+            assertEquals(listOf("room-seat-mode", "room-seat-mode"), host.calls.map { it.first })
+            assertTrue(host.calls.all { it.second["mode"] == JsonPrimitive("read-only") })
+        }
+    }
+
+    @Test
     fun dormantSeatCanReceiveDirectedWorkWithoutOpeningOrBorrowingAnotherSession() {
         show()
         node("hive-members-key").performClick()

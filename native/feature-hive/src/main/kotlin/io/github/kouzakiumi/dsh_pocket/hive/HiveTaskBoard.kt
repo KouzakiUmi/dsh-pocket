@@ -227,7 +227,7 @@ private fun HiveBoardInput(
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(
             draft, { if (it.length <= limit) draft = it }, Modifier.weight(1f).testTag(tag).focusRequester(request),
-            singleLine = true, enabled = !busy, placeholder = { Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            minLines = 1, maxLines = 5, enabled = !busy, placeholder = { Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
             keyboardActions = KeyboardActions(onSend = { submit() }),
         )
