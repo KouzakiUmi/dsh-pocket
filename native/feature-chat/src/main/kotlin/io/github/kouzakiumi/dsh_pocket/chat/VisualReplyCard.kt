@@ -32,7 +32,7 @@ import androidx.compose.ui.unit.Dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 
-/** DS Bot sends an explicitly selected answer as a separate message. Ordinary chats stage a draft. */
+/** A surface with a live reply callback submits an explicit choice independently of its draft. */
 val LocalVisualReplyImmediate = staticCompositionLocalOf { false }
 
 @Composable

@@ -31,6 +31,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityDiffNoWrap
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activityDiffWrap
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.alpha4NoPatchHunks
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewSuggestWorkspacePrompt
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewUiReplyChoice
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonClose
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatInterruptAndSend
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSteer
@@ -64,6 +65,33 @@ class ChatScreenTest {
     val rule = createComposeRule()
 
     private val en = L10n.of(L10nLocale.En)
+
+    @Test fun explicitCardChoiceSendsOnlyItsAnswerAndRetainsAnUnrelatedCommandQuoteAndAttachment() {
+        val card = """{"type":"options","title":"Pick","options":["Blue","Red"]}"""
+        val owner = AssistantChatItem("a2", "~~~dsh-ui\n$card\n~~~", "", seq = 2)
+        val file = ChatComposerAttachment("keep", "untouched.txt")
+        var blocked by mutableStateOf(false)
+        val answers = mutableListOf<String>()
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatScreen(ChatScreenState(sessionKey = "s", items = listOf(owner), initialDraft = "/model later",
+                    attachments = listOf(file), quote = "my quote", visualReplyBlocked = blocked),
+                    en, ChatScreenCallbacks(onSend = { error("No draft submission") },
+                        onRemoveAttachment = { error("Unrelated attachment removed") },
+                        onRemoveQuote = { error("Unrelated quote removed") },
+                        onVisualReply = { reply, answer ->
+                            assertSame(owner, reply)
+                            answers += answer
+                            blocked = true
+                        }))
+            }
+        }
+        rule.onNodeWithText("Blue").performClick()
+        rule.onNodeWithText("Red").assertIsNotEnabled()
+        assertEditableText("/model later")
+        rule.onNodeWithText("my quote").assertExists()
+        rule.runOnIdle { assertEquals(listOf("[dsh-ui reply] Pick\n" + en.viewUiReplyChoice("Blue")), answers) }
+    }
 
     @Test fun suggestionDetailsDisappearTogetherWhenOneDoesNotFitAndLastCardKeepsItsWidth() {
         var long by mutableStateOf(false)

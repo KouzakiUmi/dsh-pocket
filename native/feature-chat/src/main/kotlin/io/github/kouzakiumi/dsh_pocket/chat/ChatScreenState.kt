@@ -120,6 +120,7 @@ data class ChatScreenState(
     val continuedQuestions: List<ContinuedQuestion> = emptyList(),
     val questionDrafts: QuestionDraftStore? = null,
     val generatingMedia: Boolean = false,
+    val visualReplyBlocked: Boolean = false,
 ) {
     /** Maps screen state to [ChatComposerStatus] using the same readiness rules as the composer. */
     fun composerStatus(): ChatComposerStatus = ChatComposerStatus(

@@ -1860,8 +1860,11 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     val items = remember(frame.items, frame.commands, chat.commandResults, initialPermissions, disconnected) {
         commandTimeline(frame.items, frame.commands, chat.commandResults, initialPermissions, disconnected)
     }
+    val replyLocked = model.replyPromptLocked(chat, frame) || !front || callOpen || frame.inbox.isNotEmpty() ||
+        requests.isNotEmpty() || chat.regenerating
     val state = ChatScreenState(
         sessionKey = chat.key,
+        visualReplyBlocked = replyLocked,
         quote = chat.restoredQuote,
         draftRevision = chat.draftVersion,
         title = chatTitleShown(frame.title ?: row?.title.orEmpty(), strings),
@@ -1972,14 +1975,14 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     var review by remember(chat, actions, reviewers, front, callOpen, frame.running, frame.inbox.isEmpty(), requests.isEmpty()) {
         mutableStateOf<AssistantChatItem?>(null)
     }
-    val secondLook = if (reviewers.isEmpty() || !front || !writable() || requests.isNotEmpty()) null
+    val secondLook = if (reviewers.isEmpty() || replyLocked || !writable()) null
         else ChatSecondLook { reply -> if (writable() && ownsReply(reply)) review = reply }
     val target = review
     if (secondLook != null && target != null && actions != null && ownsReply(target)) {
         SecondLookSheet(reviewers, strings, { review = null }) { prompt ->
             if (review === target && writable() && ownsReply(target)) {
                 review = null
-                model.reviewReply(chat, actions, target, reviewers, prompt, strings)
+                model.submitReplyPrompt(chat, actions, target, prompt, strings, reviewers)
             }
         }
     }
@@ -2143,6 +2146,11 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                 current = { stillCurrent() && chat.owns(actions) && actions.pending.value.isEmpty() },
             ),
             replyMenu = replyMenu,
+            onVisualReply = { reply, text ->
+                if (!replyLocked && actions != null && writable() && ownsReply(reply)) {
+                    model.submitReplyPrompt(chat, actions, reply, text, strings)
+                }
+            },
             replyActions = { reply ->
                 if (reply.text.isNotBlank() && reply.settledReply) IconButton(onClick = {
                     replyMenu.onShare(reply)

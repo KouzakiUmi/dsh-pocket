@@ -404,7 +404,7 @@ val AssistantChatItem.settledReply: Boolean
     get() = seq != null && !streaming && !interrupted && !screenLine
 
 internal fun ChatScreenState.answerableReply(): AssistantChatItem? {
-    if (connection != ChatConnectionState.Connected || !sessionReady || busy || running || stopping ||
+    if (visualReplyBlocked || connection != ChatConnectionState.Connected || !sessionReady || busy || running || stopping ||
         pendingRequests.isNotEmpty() || continuedQuestions.isNotEmpty()) return null
     return (items.lastOrNull { it is AssistantChatItem || it is UserChatItem } as? AssistantChatItem)
         ?.takeIf { it.settledReply }

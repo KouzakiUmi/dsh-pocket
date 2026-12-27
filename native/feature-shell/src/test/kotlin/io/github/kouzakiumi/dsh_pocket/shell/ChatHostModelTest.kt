@@ -51,6 +51,32 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatHostModelTest {
+    @Test fun replyPromptLocksSurviveLostReceiptsAndOnlyARejectionAllowsResubmission(): Unit = runBlocking {
+        val ledger = ComposerReplyPrompts()
+        var request = ""
+        val lost = runCatching {
+            ledger.submit("first", 5) { id ->
+                request = id
+                assertTrue(ledger.locked("first", 5))
+                throw DshTransportException("lost")
+            }
+        }
+        assertTrue(lost.exceptionOrNull() is DshTransportException)
+        assertFalse(ledger.submit("first", 5) { error("lost reply redelivered") })
+        fun item(id: String) = io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem(
+            6, 0, "same text", emptyList(), emptyList(), requestId = id)
+        assertFalse(ledger.observed("first", listOf(item("different")), emptyList()))
+        assertFalse(ledger.observed("other", listOf(item(request)), emptyList()))
+        assertTrue(ledger.observed("first", listOf(item(request)), emptyList()))
+        assertFalse(ledger.submit("first", 5) { error("accepted reply redelivered") })
+        assertTrue(ledger.submit("other", 5) {})
+        runCatching { ledger.submit("first", 7) { throw DshRemoteException("rejected", "test") } }
+        assertFalse(ledger.locked("first", 7))
+        assertTrue(ledger.submit("first", 7) {})
+        assertFalse(ledger.submit("first", 7) { error("accepted reply redelivered") })
+        assertFalse(ComposerReplyPrompts().locked("first", 7))
+    }
+
     @Test fun reviewCacheHonorsHostKindAndStoresLabelsWithoutLongLivedAuthenticationState() {
         assertEquals("agent_known.local.local", knownAgentKey("local:local"))
         assertEquals("agent_known.ssh.box:2022", knownAgentKey("ssh:box:2022"))
