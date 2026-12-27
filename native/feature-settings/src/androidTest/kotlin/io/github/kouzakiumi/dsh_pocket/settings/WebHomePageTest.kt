@@ -205,16 +205,42 @@ class WebHomePageTest {
         assertEquals("visible", result.get())
     }
 
+    @Test fun compactKeyboardRaisesTheRootAndSettingsThenRestoresTheirBounds() {
+        assertIsolatedScript("""
+            const root = document.getElementById("root");
+            const layer = document.createElement("div");
+            layer.setAttribute("role","presentation");
+            layer.style.position="fixed";
+            layer.innerHTML='<div role="dialog" aria-modal="true"></div>';
+            document.body.appendChild(layer);
+            ${WebChrome.Seat.layout()}
+            const bottom=root.getBoundingClientRect().bottom;
+            let ok=bottom>120 && layer.getBoundingClientRect().top===45;
+            ${WebChrome.Compact.layout(96)}
+            ok=ok && document.documentElement.hasAttribute("data-dsh-app-compact")
+                && Math.abs(root.getBoundingClientRect().bottom-bottom+96)<1
+                && Math.abs(layer.getBoundingClientRect().bottom-bottom+96)<1;
+            ${WebChrome.Drawer.layout()}
+            ok=ok && !document.documentElement.hasAttribute("data-dsh-app-compact")
+                && root.getBoundingClientRect().bottom===bottom
+                && layer.getBoundingClientRect().top===56
+                && layer.getBoundingClientRect().bottom===bottom;
+            document.title=ok ? "booted" : "unsafe";
+        """)
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun assertIsolatedScript(module: String) {
         val tag = """<script type="module">$module</script>"""
         val hashes = PluginPage(tag.encodeToByteArray(), "", "dsh-auth-test=unused").bootHashes
         val html = """<!doctype html><meta http-equiv="Content-Security-Policy"
-            content="default-src 'none'; script-src 'self' $hashes"><div id="root"></div>$tag"""
+            content="default-src 'none'; script-src 'self' $hashes; style-src 'unsafe-inline'">
+            <meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div>$tag"""
         val result = java.util.concurrent.atomic.AtomicReference<String>()
         compose.setContent {
-            AndroidView(factory = { context ->
+            AndroidView(modifier = Modifier.fillMaxSize(), factory = { context ->
                 WebView(context).apply {
+                    sizePluginWebView(this)
                     settings.javaScriptEnabled = true
                     settings.allowFileAccess = false
                     settings.allowContentAccess = false
@@ -224,7 +250,7 @@ class WebHomePageTest {
                             if (title == "booted" || title == "unsafe") result.set(title)
                         }
                     }
-                    loadDataWithBaseURL("https://web.invalid/", html, "text/html", "UTF-8", null)
+                    doOnLayout { loadDataWithBaseURL("https://web.invalid/", html, "text/html", "UTF-8", null) }
                 }
             }, onReset = null, onRelease = { it.destroy() })
         }

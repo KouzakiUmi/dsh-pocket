@@ -30,6 +30,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.roundToInt
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -38,31 +39,48 @@ import kotlinx.serialization.json.*
 /** Shared by Web home, standalone DSH pages and the settings preview. */
 val LocalWebPhoneLayout = compositionLocalOf { true }
 
-/** The WebView itself is inset to the safe drawing bounds and IME. Only the original heading
- * and drawer insets are applied to the page. Values match WebChromeMetrics in web_view_page. */
+/** WebView keeps the same safe bounds while typing. Only the document and its layers move. */
 internal enum class WebChrome { Drawer, Desktop, Seat, Bar, Compact }
 
-internal fun webChrome(width: Float, height: Float, adapt: Boolean, typing: Boolean): WebChrome = when {
+internal fun webChrome(
+    width: Float, height: Float, adapt: Boolean, typing: Boolean, visibleHeight: Float = height,
+): WebChrome = when {
     !adapt -> if (width < 768) WebChrome.Seat else WebChrome.Bar
-    typing && height < 300 -> WebChrome.Compact
-    width < 1024 || height < 480 -> WebChrome.Drawer
-    else -> WebChrome.Desktop
+    width >= 1024 && height >= 480 -> WebChrome.Desktop
+    typing && visibleHeight < 300 -> WebChrome.Compact
+    else -> WebChrome.Drawer
 }
 
-internal fun WebChrome.layout(): String {
+internal data class WebViewport(val chrome: WebChrome, val keyboard: Int = 0)
+
+/** Width and height inside the safe bounds. Flutter's desktop breakpoint uses the
+ * whole window height, but the compact header uses the space above the keyboard. */
+internal fun webViewport(
+    width: Float, height: Float, adapt: Boolean, status: Float, bottom: Float, keyboard: Float,
+): WebViewport {
+    val lift = (keyboard - bottom).coerceAtLeast(0f)
+    val chrome = webChrome(width, height + status + bottom, adapt, keyboard > 0, height - lift)
+    return WebViewport(chrome, lift.roundToInt())
+}
+
+internal fun WebChrome.layout(keyboard: Int = 0): String {
     val mode = when (this) {
         WebChrome.Drawer, WebChrome.Compact -> "drawer"
         WebChrome.Desktop -> "desktop"
         else -> ""
     }
     val lead = if (this == WebChrome.Drawer) 108 else 0
-    val top = if (this == WebChrome.Drawer) 56 else 0
+    val top = when (this) {
+        WebChrome.Drawer -> 56
+        WebChrome.Seat -> 45
+        else -> 0
+    }
     val band = if (this == WebChrome.Desktop) 52 else 0
     val seat = if (this != WebChrome.Seat) "" else
         """:root:root [data-slot="root"]>[class*="_frame"][data-sidebar-drawer]{--dsh-frame-leading-clearance:84px!important}
            :root:root [data-slot="root"]>[class*="_frame"][data-sidebar-drawer]>[data-shell-leading]{left:48px!important}
            :root:root [data-sidebar-right-panel="fullscreen"] [data-dockkit-strip]{padding-left:84px!important}"""
-    // The outer Compose surface already removes the system bars and IME. The browser
+    // The outer Compose surface already removes the system bars. The browser
     // still needs a *definite* height for the nested percentage-height DSH flex panels.
     // Mirror WebPageInsets in 2.3.25 without applying those insets a second time.
     val dialog = """:where(body,body>[data-document-portal])>[role="presentation"]:has(>[role="dialog"][aria-modal="true"])"""
@@ -75,13 +93,40 @@ internal fun WebChrome.layout(): String {
         $dialog,$stage{top:var(--dsh-app-inset-top)!important;bottom:0!important;left:0!important;right:0!important;height:auto!important}
         $dialog>[role="dialog"]{max-height:100%}
         $seat"""
+    val typing = if (keyboard <= 0) "" else """
+        :root #root,:root body>[class*="_overlay"],$dialog,$stage{bottom:${keyboard}px!important}
+        :root:root[data-dsh-app-layout="drawer"] [class*="_sidebarCol"] [data-slot="sidebar"]>[class*="_root"]
+            {padding-bottom:${keyboard}px!important}
+        @media (max-width:760px),(max-height:600px){
+            :root:root[data-dsh-app-layout="drawer"]:not(:has([data-sidebar-drawer]))
+            [class*="_panel"]:has(>nav):has([data-slot="settings.section"]){padding-bottom:${keyboard}px!important}
+        }"""
     return """(function(){
         var html=document.documentElement;
-        if('$mode') html.setAttribute('data-dsh-app-layout','$mode'); else html.removeAttribute('data-dsh-app-layout');
+        if (!html || !document.head) return;
+        if (!'$mode') html.removeAttribute('data-dsh-app-layout');
+        else if (html.getAttribute('data-dsh-app-layout') !== '$mode') html.setAttribute('data-dsh-app-layout','$mode');
         html.toggleAttribute('data-dsh-app-compact',${this == WebChrome.Compact});
-        var style=document.getElementById('dsh-app-insets') || document.createElement('style');
-        style.id='dsh-app-insets'; style.textContent=${JsonPrimitive(css)};
-        if (!style.parentNode) document.head.appendChild(style);
+        function sheet(id,css){
+            var style=document.getElementById(id);
+            if (!style) {
+                if (!css) return;
+                style=document.createElement('style'); style.id=id; document.head.appendChild(style);
+            }
+            if (style.textContent !== css) style.textContent=css;
+        }
+        sheet('dsh-app-insets',${JsonPrimitive(css)});
+        sheet('dsh-app-keyboard',${JsonPrimitive(typing)});
+        window.__dshAppKeyboard=$keyboard;
+        if (!window.__dshAppReveal) {
+            window.__dshAppReveal=function(){
+                var k=window.__dshAppKeyboard, a=document.activeElement;
+                if (!(k>0) || !a || !(a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) return;
+                if (a.getBoundingClientRect().bottom>innerHeight-k) a.scrollIntoView({block:'nearest'});
+            };
+            document.addEventListener('focusin',function(){requestAnimationFrame(window.__dshAppReveal)});
+        }
+        if (window.__dshAppKeyboard>0) requestAnimationFrame(window.__dshAppReveal);
     })();"""
 }
 
@@ -141,7 +186,7 @@ internal class WebHomeBridge(
     private val backLock = Mutex()
     private var view by mutableStateOf<WebView?>(null)
     private var live: () -> Boolean = { false }
-    private var chrome = WebChrome.Drawer
+    private var viewport = WebViewport(WebChrome.Drawer)
     private var script = ""
     private var stateScript = ""
     private var target: String? = null
@@ -221,10 +266,10 @@ internal class WebHomeBridge(
         }
     }
 
-    fun layout(value: WebChrome) {
-        if (chrome == value) return
-        chrome = value
-        if (!loading && live()) view?.evaluateJavascript(value.layout(), null)
+    fun layout(value: WebViewport) {
+        if (viewport == value) return
+        viewport = value
+        if (!loading && live()) view?.evaluateJavascript(value.chrome.layout(value.keyboard), null)
     }
 
     fun started() {
@@ -238,7 +283,7 @@ internal class WebHomeBridge(
         if (view !== page || !live()) return
         // The sidebar target calls __dshApp.toggleSidebar. Install the phone and back
         // scripts first, then send the target once, then observe the selected session.
-        page.evaluateJavascript(chrome.layout() + "\n" + script, null)
+        page.evaluateJavascript(viewport.chrome.layout(viewport.keyboard) + "\n" + script, null)
         page.evaluateJavascript(opener, null)
         if (isHome) page.evaluateJavascript(stateScript, null)
         loading = false
@@ -367,6 +412,7 @@ fun WebHome(
 }
 
 /** Home and standalone DSH use the same page. Only the leading action differs. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun WebPage(
     bridge: WebHomeBridge, s: L10n, local: Boolean, onBack: () -> Unit, handle: (() -> Unit)? = null,
@@ -388,15 +434,25 @@ internal fun WebPage(
     val messages = remember(bridge) { SnackbarHostState() }
     val message = bridge.missing?.let { webTargetProblem(it, s) }
     LaunchedEffect(message) { if (message != null) messages.showSnackbar(message) }
-    val typing = WindowInsets.ime.getBottom(LocalDensity.current) != 0
+    // Exclude the IME from the platform view's bounds. Android supplies the final
+    // animated inset directly, avoiding a Chromium resize on every slide frame.
+    val safe = WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets(bottom = 12.dp))
+    val density = LocalDensity.current
+    val status = safe.getTop(density) / density.density
+    val bottom = safe.getBottom(density) / density.density
+    val keyboard = WindowInsets.imeAnimationTarget.getBottom(density) / density.density
+    val padding = if (relay) Modifier.safeDrawingPadding().imePadding() else Modifier.windowInsetsPadding(safe)
     Surface(Modifier.fillMaxSize()) {
-        BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-            val chrome = if (relay) WebChrome.Bar else webChrome(maxWidth.value, maxHeight.value, bridge.adapt, typing)
-            SideEffect { bridge.layout(chrome) }
+        BoxWithConstraints(Modifier.fillMaxSize().then(padding)) {
+            val viewport = if (relay) WebViewport(WebChrome.Bar)
+                else webViewport(maxWidth.value, maxHeight.value, bridge.adapt, status, bottom, keyboard)
+            val chrome = viewport.chrome
+            SideEffect { bridge.layout(viewport) }
             val top = if (!relay && chrome == WebChrome.Bar) 52.dp else 0.dp
             key(bridge) { Box(Modifier.fillMaxSize().padding(top = top), content = content) }
-            if (saveFailed) Snackbar(Modifier.align(Alignment.BottomCenter)) { Text(s.commonSaveFailedRetry) }
-            else SnackbarHost(messages, Modifier.align(Alignment.BottomCenter))
+            val messageBox = Modifier.align(Alignment.BottomCenter).padding(bottom = viewport.keyboard.dp)
+            if (saveFailed) Snackbar(messageBox) { Text(s.commonSaveFailedRetry) }
+            else SnackbarHost(messages, messageBox)
             if (chrome != WebChrome.Compact && !(chrome == WebChrome.Seat && bridge.covered)) {
                 WebControls(chrome, s, handle, back, if (sidebar) bridge else null)
             }

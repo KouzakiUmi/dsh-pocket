@@ -130,6 +130,18 @@ class WebHomeTest {
         for (step in listOf(null, "\"none\"", "true", "\"unsupported\"")) assertFalse(webTookBack(step))
     }
 
+    @Test fun keyboardOnlyMovesTheDocumentAndDoesNotTurnATabletIntoAPhone() {
+        assertEquals(WebViewport(WebChrome.Desktop, 278), webViewport(1100f, 450f, true, 18f, 12f, 290f))
+        assertEquals(WebViewport(WebChrome.Compact, 182), webViewport(1100f, 449f, true, 18f, 12f, 194f))
+        assertEquals(WebViewport(WebChrome.Drawer), webViewport(1100f, 449f, true, 18f, 12f, 0f))
+        assertEquals(WebViewport(WebChrome.Drawer, 240), webViewport(411f, 540f, true, 26f, 24f, 264f))
+        assertEquals(WebViewport(WebChrome.Compact, 241), webViewport(411f, 540f, true, 26f, 24f, 265f))
+        assertEquals(WebViewport(WebChrome.Seat, 241), webViewport(411f, 540f, false, 26f, 24f, 265f))
+        assertEquals(WebViewport(WebChrome.Bar, 241), webViewport(830f, 540f, false, 26f, 24f, 265f))
+        assertTrue(WebChrome.Seat.layout().contains("--dsh-app-inset-top:45px"))
+        assertTrue(WebChrome.Seat.layout().contains("--dsh-app-lead-h:39px"))
+    }
+
     @Test fun backgroundRecoveryReloadsOnlyASuspendedForwardAfterOneMinute() {
         assertFalse(reloadWebOnResume(local = true, hiddenAt = 123, now = 100_000))
         assertFalse(reloadWebOnResume(local = false, hiddenAt = 0, now = 100_000))
