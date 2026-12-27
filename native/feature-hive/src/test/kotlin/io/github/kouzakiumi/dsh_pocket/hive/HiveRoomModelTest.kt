@@ -5,6 +5,15 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveStill
 import io.github.kouzakiumi.dsh_pocket.nativeclient.UserChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.*
+import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentChannel
+import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
+import kotlin.time.Duration
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
@@ -17,6 +26,96 @@ import org.junit.Test
 class HiveRoomModelTest {
     private fun record(json: String, host: String? = "host-a"): HiveRoomRecord =
         HiveRoomRecord.fromJson(Json.parseToJsonElement(json)) { host }!!
+
+    private class Saved(
+        val strings: Map<String, String> = emptyMap(),
+        val lists: Map<String, List<String>> = emptyMap(),
+    ) : PrefsStore {
+        override fun contains(key: String) = key in strings || key in lists
+        override fun keys() = strings.keys + lists.keys
+        override fun string(key: String) = strings[key]
+        override fun stringList(key: String) = lists[key]
+        override fun value(key: String): PrefsValue? = error("unexpected read")
+        override fun snapshot(): Map<String, PrefsValue> = error("unexpected read")
+        override fun boolean(key: String): Boolean? = error("unexpected read")
+        override fun long(key: String): Long? = error("unexpected read")
+        override fun double(key: String): Double? = error("unexpected read")
+        override fun putBoolean(key: String, value: Boolean): Boolean = error("write")
+        override fun putLong(key: String, value: Long): Boolean = error("write")
+        override fun putDouble(key: String, value: Double): Boolean = error("write")
+        override fun putString(key: String, value: String): Boolean = error("write")
+        override fun putStringList(key: String, value: List<String>): Boolean = error("write")
+        override fun remove(key: String): Boolean = error("write")
+        override fun clear(): Boolean = error("write")
+        override fun changes(keys: Set<String>?) = emptyFlow<PrefsChange>()
+    }
+
+    private class SyncChannel(val after: (String) -> Unit = {}) : AgentChannel {
+        val calls = mutableListOf<Pair<String, JsonObject>>()
+        override suspend fun request(op: String, args: JsonObject, timeout: Duration): JsonElement? {
+            calls += op to args
+            after(op)
+            return null
+        }
+    }
+
+    @Test
+    fun preferencesUseOnlyTheDirectHostAndPreserveBackendCompatibilityBeforeLearning(): Unit = runBlocking {
+        val prefs = Saved(mapOf(
+            "agent_defaults.local.local.codex" to """{"mode":"full-access"}""",
+            "agent_defaults.ssh.pc.codex" to """{"model":"model","mode":"auto","effort":"max"}""",
+            "agent_defaults.ssh.pc.claude" to """{"model":"old","mode":"plan","effort":"old"}""",
+            "agent_defaults.ssh.pc.custom" to """{"learned":true,"model":"custom","effort":"high","images":true}""",
+            "agent_defaults.ssh.pc.acp:pi" to """{"model":"dsh-go-plan","effort":"mid"}""",
+            "agent_defaults.ssh.pc.acp:agy" to """{"model":"agy","effort":"low"}""",
+            "agent_defaults.ssh.pc.acp:opencode" to """{"model":"open","effort":"x"}""",
+            "agent_defaults.ssh.pc.broken" to "invalid",
+        ), mapOf("agent_disabled.local.local" to listOf("claude")))
+        val channel = SyncChannel()
+        syncHivePreferences(prefs, "ssh.pc", channel, listOf(
+            "codex", "claude", "custom", "acp:pi", "acp:agy", "acp:opencode", "broken", "dsh",
+            "codex@neighbour", "acp:gemini", "codex",
+        )) { true }
+        assertEquals("peer-defaults", channel.calls.single().first)
+        assertEquals(Json.parseToJsonElement("""
+            {"defaults":{
+                "codex":{"model":"model","mode":"auto"},"claude":{"mode":"plan"},
+                "custom":{"model":"custom","effort":"high"},"acp:pi":{"model":"dsh-go-plan","effort":"mid"},
+                "acp:agy":{"model":"agy","effort":"low"},"acp:opencode":{"model":"open"},"dsh":{}
+            }}
+        """), channel.calls.single().second)
+    }
+
+    @Test
+    fun availabilityMigratesEvenWithoutAgentsOrPeerDefaultsSupportAndOnlyIfSaved(): Unit = runBlocking {
+        val prefs = Saved(lists = mapOf(
+            "agent_disabled.local.local" to listOf("codex", "claude", "codex"),
+            "agent_disabled.computer.pc" to emptyList(),
+        ))
+        val channel = SyncChannel { if (it == "peer-defaults") throw DshRemoteException("agent-backends/unsupported", "") }
+        syncHivePreferences(prefs, "local.local", channel, listOf("codex")) { true }
+        syncHivePreferences(prefs, "computer.pc", channel, emptyList()) { true }
+        syncHivePreferences(prefs, "ssh.pc", channel, emptyList()) { true }
+        assertEquals(listOf("peer-defaults", "hive-availability", "hive-availability"), channel.calls.map { it.first })
+        assertEquals(Json.parseToJsonElement("""{"initial":["claude","codex"]}"""), channel.calls[1].second)
+        assertEquals(Json.parseToJsonElement("""{"initial":[]}"""), channel.calls.last().second)
+    }
+
+    @Test
+    fun staleOrCancelledSyncCannotIssueAnotherRequest(): Unit = runBlocking {
+        val prefs = Saved(lists = mapOf("agent_disabled.local.local" to listOf("codex")))
+        var current = true
+        val stale = SyncChannel { current = false }
+        syncHivePreferences(prefs, "local.local", stale, listOf("dsh")) { current }
+        syncHivePreferences(prefs, "local.local", stale, listOf("dsh")) { current }
+        assertEquals("peer-defaults", stale.calls.single().first)
+        val cancelled = SyncChannel { throw CancellationException() }
+        val result = runCatching {
+            syncHivePreferences(prefs, "local.local", cancelled, listOf("dsh")) { true }
+        }
+        assertTrue(result.exceptionOrNull() is CancellationException)
+        assertEquals("peer-defaults", cancelled.calls.single().first)
+    }
 
     @Test
     fun onlyExplicitOneTimePermissionOptionsCanBeBatched() {
