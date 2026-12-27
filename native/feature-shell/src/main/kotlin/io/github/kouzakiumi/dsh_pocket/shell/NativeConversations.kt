@@ -1836,7 +1836,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         reuse = { mode -> if (writable()) chat.generation = mode }) {
     WithReplyVersions(model, chat, frame, strings, timeline, images, imageLoader) {
         ChatScreen(state, strings, ChatScreenCallbacks(
-            showRequests = !callOpen, onEditor = { editor.field = it },
+            showRequests = !callOpen, editorOwner = chat, onEditor = { editor.field = it },
             placeholder = generation?.hint(strings, images.images.isNotEmpty()),
             onPreviewKey = candidates::key, onExpand = { candidates.expanded = it }, onPickMention = candidates::pick,
             loadImage = imageLoader,
