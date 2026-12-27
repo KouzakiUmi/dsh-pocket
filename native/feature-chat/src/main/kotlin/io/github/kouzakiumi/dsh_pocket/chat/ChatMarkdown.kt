@@ -162,7 +162,10 @@ fun ChatMarkdown(
 
     val repairViews = visualStrings != null && text.length <= ChatMarkdownParser.MAX_INPUT_CHARS
     fun parse() = ChatMarkdownParser.parse(if (repairViews) fenceBareVisualReplies(text) else text)
-    val parsed = if (text.length < ChatMarkdownParser.ASYNC_PARSE_THRESHOLD) {
+    val timeline = LocalTimelineMarkdown.current
+    val parsed = if (timeline != null && text.length <= MaxTimelineMessageChars) {
+        timelineMarkdown(text, repairViews, timeline)
+    } else if (text.length < ChatMarkdownParser.ASYNC_PARSE_THRESHOLD) {
         remember(text, repairViews) { parse() }
     } else {
         val initial = remember(text) {
@@ -944,24 +947,26 @@ private fun MarkdownImageBlock(
         return
     }
 
-    // A streaming replacement must not inherit the previous image or its open preview.
+    // Reserve the same box while decoding. Returning to an evicted row must not
+    // shrink all of its images to a single text line until the loader catches up.
     key(url) {
         val bytes by produceState<ByteArray?>(null) {
             value = withContext(Dispatchers.Default) { decodeDataImageBytes(url) }
         }
         val image = bytes
-        if (image == null) {
-            Text(description, color = colors.textTertiary, modifier = Modifier.padding(DshSpace.md))
-        } else {
-            AsyncImage(
-                model = image,
-                contentDescription = description,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp, max = 360.dp)
-                    .clip(DshShapeTokens.radiusMd)
-                    .testTag("markdown_image")
-                    .combinedClickable(onClick = onImage, onLongClick = onHold),
-            )
+        Box(Modifier.markdownPictureFrame(360.dp), contentAlignment = Alignment.Center) {
+            if (image == null) {
+                Text(description, color = colors.textTertiary, modifier = Modifier.padding(DshSpace.md))
+            } else {
+                AsyncImage(
+                    model = image,
+                    contentDescription = description,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.matchParentSize().clip(DshShapeTokens.radiusMd)
+                        .testTag("markdown_image")
+                        .combinedClickable(onClick = onImage, onLongClick = onHold),
+                )
+            }
         }
     }
 }

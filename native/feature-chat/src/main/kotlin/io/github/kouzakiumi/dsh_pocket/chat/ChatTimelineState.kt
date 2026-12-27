@@ -29,9 +29,16 @@ class ChatTimelineState internal constructor(
         private set
     var hasNewContent by mutableStateOf(false)
         private set
+    internal var showJump by mutableStateOf(false)
+        private set
+    internal var userScrollGeneration: Long = 0
+        private set
+    private var settleUserScroll = false
     private var lastTail: ChatItem? = null
 
     private fun pin() {
+        showJump = false
+        settleUserScroll = false
         unreadRows = 0
         hasNewContent = false
         pinned = true
@@ -66,11 +73,23 @@ class ChatTimelineState internal constructor(
         if (!pinned && !touching && !listState.isScrollInProgress && visibleKeys != next.keys) {
             val first = listState.firstVisibleItemIndex
             val old = visibleKeys.getOrNull(first)
-            if (old != null && old !in next.keys) {
-                val source = visibleSources.getOrNull(first)?.let { sourceKeys.getOrNull(it) }
-                val index = source?.let { keys.indexOf(it) } ?: -1
-                val target = next.sourceToRow.getOrNull(index)
-                if (target != null) listState.requestScrollToItem(target)
+            if (old != null && (visibleSources.getOrNull(first) == -1 || old !in next.keys)) {
+                // A history button is not the reading anchor. Neither is a tool that just
+                // folded away. Keep the nearest surviving message at its measured Y,
+                // including a positive top inset. Never issue a second post-layout jump.
+                val survivor = listState.layoutInfo.visibleItemsInfo.firstOrNull { row ->
+                    visibleSources.getOrNull(row.index) != -1 && visibleKeys.getOrNull(row.index) == row.key &&
+                        row.key.toString() in next.keys
+                }
+                if (survivor != null) {
+                    val target = next.keys.indexOf(survivor.key.toString())
+                    if (survivor.index != target) listState.requestScrollToItem(target, -survivor.offset)
+                } else {
+                    val source = visibleSources.getOrNull(first)?.let { sourceKeys.getOrNull(it) }
+                    val index = source?.let { keys.indexOf(it) } ?: -1
+                    val target = next.sourceToRow.getOrNull(index)
+                    if (target != null) listState.requestScrollToItem(target)
+                }
             }
         }
         sourceToRow = next.sourceToRow
@@ -94,12 +113,15 @@ class ChatTimelineState internal constructor(
 
     /** Called when a user drag moves the list; never for programmatic scrolling. */
     fun onUserScroll() {
+        userScrollGeneration++
+        settleUserScroll = true
         expandingFrom = null
         pinned = false
     }
 
     /** Re-evaluates pinning after a gesture or fling settles. */
     fun refreshPinned() {
+        settleUserScroll = false
         if (!listState.canScrollForward) pin() else pinned = false
     }
 
@@ -115,7 +137,7 @@ class ChatTimelineState internal constructor(
      * or Markdown finishes layout. A new gap below the viewport is not a scroll gesture.
      * A child job isolates MutatorMutex cancellation when a reader takes over mid-follow.
      */
-    internal suspend fun followLayouts() = coroutineScope {
+    internal suspend fun followLayouts(density: Float = 1f) = coroutineScope {
         var previous: TimelinePosition? = null
         snapshotFlow { Triple(listState.layoutInfo, listState.isScrollInProgress, touching) }
             .collect { (layout, scrolling, fingerDown) ->
@@ -126,19 +148,33 @@ class ChatTimelineState internal constructor(
                     previous = null
                     return@collect
                 }
-                if (scrolling || fingerDown || layout.viewportSize.height == 0) return@collect
+                if (layout.viewportSize.height == 0) return@collect
+                val gap = layout.trailingGap()
+                // Flutter uses 160 dp to show and 24 dp to hide. A single threshold
+                // makes the control flash as the last line wraps or an image resolves.
+                showJump = !pinned && gap > (if (showJump) 24f else 160f) * density
+                if (scrolling || fingerDown) return@collect
                 val current = position()
                 if (expandingFrom != null && expandingFrom !== layout) {
                     expandingFrom = null
                     refreshPinned()
-                } else if (!listState.canScrollForward) {
-                    pin()
-                } else if (current.movedUpFrom(previous)) {
+                    showJump = !pinned && gap > 160f * density
+                } else if (settleUserScroll) {
+                    settleUserScroll = false
+                    if (gap <= 24f * density) pin()
+                } else if (listState.canScrollForward && current.movedUpFrom(previous)) {
                     // Includes accessibility and requestScrollToItem, which can skip a drag.
                     onUserScroll()
-                } else if (pinned) {
+                    settleUserScroll = false
+                    showJump = gap > 160f * density
+                }
+                // Only a gesture or an explicit jump can resume following. A transient
+                // shrink (folded reasoning, images, keyboard) can fit the entire tail.
+                if (pinned && listState.canScrollForward) {
+                    val generation = userScrollGeneration
                     launch {
-                        if (pinned && !touching && !listState.isScrollInProgress) scrollToBottom()
+                        if (generation == userScrollGeneration && pinned && !touching && !listState.isScrollInProgress)
+                            scrollToBottom()
                     }.join()
                 }
                 previous = position()
@@ -147,19 +183,27 @@ class ChatTimelineState internal constructor(
 
     /** Only seek when the tail is offscreen. A growing last line needs just the new gap. */
     suspend fun scrollToBottom() {
+        val generation = userScrollGeneration
         expandingFrom = null
         val lastIndex = listState.layoutInfo.totalItemsCount - 1
         if (lastIndex >= 0 && listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index != lastIndex) {
             listState.scrollToItem(lastIndex)
         }
+        if (generation != userScrollGeneration || touching) return
         val layout = listState.layoutInfo
         val last = layout.visibleItemsInfo.lastOrNull()
         if (last != null && last.index == lastIndex) {
             val gap = last.offset + last.size + layout.afterContentPadding - layout.viewportEndOffset
             if (gap > 0) listState.scrollBy(gap.toFloat())
         }
-        pin()
+        if (generation == userScrollGeneration && !touching) pin()
     }
+}
+
+private fun LazyListLayoutInfo.trailingGap(): Int {
+    val last = visibleItemsInfo.lastOrNull() ?: return 0
+    if (last.index < totalItemsCount - 1) return Int.MAX_VALUE
+    return (last.offset + last.size + afterContentPadding - viewportEndOffset).coerceAtLeast(0)
 }
 
 @Composable

@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshShapeTokens
@@ -76,6 +77,15 @@ internal fun markdownWorkspacePictures(
     return MarkdownPictures(collect(blocks), files)
 }
 
+/** The tap target and height are independent of a background decode, retry and failure. */
+internal fun Modifier.markdownPictureFrame(maxHeight: androidx.compose.ui.unit.Dp) =
+    fillMaxWidth().heightIn(min = 64.dp, max = maxHeight).layout { measurable, constraints ->
+        val height = (if (constraints.hasBoundedWidth) constraints.maxWidth * 3 / 4 else constraints.maxHeight)
+            .coerceIn(constraints.minHeight, constraints.maxHeight)
+        val child = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+        layout(child.width, height) { child.placeRelative(0, 0) }
+    }
+
 @Composable
 internal fun MarkdownWorkspaceImage(
     source: ChatPictureSource, alt: String, strings: L10n?, open: () -> Unit, hold: (() -> Unit)?,
@@ -93,10 +103,10 @@ internal fun MarkdownWorkspaceImage(
     }
     val image = result?.getOrNull()
     val description = alt.ifBlank { source.name }
-    Box(Modifier.fillMaxWidth().heightIn(min = 64.dp, max = 480.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.markdownPictureFrame(480.dp), contentAlignment = Alignment.Center) {
         when {
             image != null -> Image(image, description,
-                Modifier.fillMaxWidth().clip(DshShapeTokens.radiusMd).testTag("markdown_workspace_image")
+                Modifier.matchParentSize().clip(DshShapeTokens.radiusMd).testTag("markdown_workspace_image")
                     .combinedClickable(onClick = open, onLongClick = hold), contentScale = ContentScale.Fit)
             result == null -> CircularProgressIndicator(Modifier.size(22.dp))
             else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {

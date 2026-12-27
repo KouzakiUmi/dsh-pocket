@@ -25,6 +25,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
@@ -98,6 +99,7 @@ fun ChatTimeline(
     replyMenu: ChatReplyMenu? = null,
     reader: ChatReaderSource? = null,
     peerSelf: String = "dsh",
+    historyHeader: (@Composable () -> Unit)? = null,
 ) {
     var previousKeys by remember(state) { mutableStateOf(emptyList<String>()) }
     var previousSource by remember(state) { mutableStateOf(emptyList<String>()) }
@@ -125,9 +127,9 @@ fun ChatTimeline(
     val history = remember(items, running) { VisualReplyHistory(items, running) }
     val artifacts = LocalTurnArtifactCards.current
     val ends = artifacts?.ends.orEmpty()
-    val display = remember(source, tools, turns, running, layout?.foldCompletedTurns, expanded, ends, cards) {
+    val display = remember(source, tools, turns, running, layout?.foldCompletedTurns, expanded, ends, cards, historyHeader != null) {
         timelineRows(items, source, turns, running, layout?.foldCompletedTurns == true,
-            expanded.toSet(), batch.value, ends, cards)
+            expanded.toSet(), batch.value, ends, cards, withHistory = historyHeader != null)
     }
     val keys = display.keys
     val arrivals = remember(state, source, display) {
@@ -136,11 +138,13 @@ fun ChatTimeline(
     val footers = remember(display, turnFootnotes) { display.hiddenFooters(items, turnFootnotes) }
     SideEffect {
         previousSource = source
+        previousKeys = keys
         batch.value = display.liveBatch
         state.updateRows(source, display, arrivals.order.size, items.lastOrNull())
     }
 
-    LaunchedEffect(state) { state.followLayouts() }
+    val density = LocalDensity.current.density
+    LaunchedEffect(state, density) { state.followLayouts(density) }
     val keyboard = LocalSoftwareKeyboardController.current
     val gestures = remember(state, keyboard) {
         object : NestedScrollConnection {
@@ -151,23 +155,6 @@ fun ChatTimeline(
                 }
                 return Offset.Zero
             }
-        }
-    }
-
-    LaunchedEffect(keys, state) {
-        val list = state.listState
-        val first = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == list.firstVisibleItemIndex }
-        val anchor = first?.let {
-            ChatTimelineAnchor(it.key.toString(), list.firstVisibleItemScrollOffset)
-        }
-        val decision = chatTimelineScrollDecision(previousKeys, keys, anchor, state.pinned)
-        previousKeys = keys
-        // LazyColumn already preserves stable anchors. Only correct one that has actually moved,
-        // and never queue a stale scroll to run after a drag or fling.
-        val target = decision.anchor ?: return@LaunchedEffect
-        val index = keys.indexOf(target.key)
-        if (index >= 0 && index != list.firstVisibleItemIndex && !state.touching && !list.isScrollInProgress) {
-            list.requestScrollToItem(index, target.scrollOffset)
         }
     }
 
@@ -197,6 +184,7 @@ fun ChatTimeline(
                 items = display.rows,
                 key = { index, _ -> keys[index] },
                 contentType = { _, row -> when {
+                    row.source < 0 -> "history"
                     row.disclosure != null -> "disclosure"
                     row.cardOnly != null -> "tool-card"
                     row.peerTalk != null -> "peer-talk"
@@ -206,9 +194,10 @@ fun ChatTimeline(
                 } },
             ) { position, row ->
                 val index = row.source
-                val item = items[index]
+                val item = items.getOrNull(index)
                 val summary = row.disclosure
-                TimelineEntry(arrivals, row.key, item is UserChatItem, state) {
+                if (item == null) historyHeader?.invoke()
+                else TimelineEntry(arrivals, row.key, item is UserChatItem, state) {
                     if (row.cardOnly != null) {
                         row.cardOnly.content()
                     } else if (row.peerTalk != null) {

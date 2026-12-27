@@ -292,6 +292,7 @@ fun ChatScreen(
             }
         }
         var lastSubmittedDraft by remember { mutableStateOf<String?>(null) }
+        var submittedAt by remember { mutableStateOf<Long?>(null) }
         var lastSubmittedQuote by remember { mutableStateOf<String?>(null) }
         var lastClearToken by remember { mutableIntStateOf(state.draftClearToken) }
 
@@ -314,7 +315,8 @@ fun ChatScreen(
                 }
                 lastSubmittedQuote = null
             }
-            if (returnToBottom) timelineState.scrollToBottom()
+            if (returnToBottom && submittedAt == timelineState.userScrollGeneration && !timelineState.touching &&
+                !timelineState.listState.isScrollInProgress) timelineState.scrollToBottom()
         }
 
         fun currentDraft() = if (attached.get() && appliedRevision == currentState.draftRevision &&
@@ -322,6 +324,7 @@ fun ChatScreen(
             chatDraftSubmission(currentState, draftState.text.toString(), localQuote)
         } else null
         fun submitted(draft: ChatDraftSubmission) {
+            submittedAt = timelineState.userScrollGeneration
             lastSubmittedDraft = draft.text
             lastSubmittedQuote = draft.quote
         }
@@ -432,23 +435,19 @@ fun ChatScreen(
                     .fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
-                    val atStart by remember(timelineState) {
-                        derivedStateOf { timelineState.listState.firstVisibleItemIndex == 0 }
-                    }
-                    if ((state.history.hasMore && atStart) || state.history.loading || state.history.error != null) {
-                        ChatHistoryHeader(
-                            history = state.history,
-                            enabled = state.connection == ChatConnectionState.Connected && !state.history.loading,
-                            strings = strings,
-                            onLoadHistory = callbacks.onLoadHistory,
-                        )
-                    }
-
                     androidx.compose.runtime.CompositionLocalProvider(LocalVisualReplyImmediate provides (sendVisualReply != null)) {
                     ChatTimeline(
                         items = state.items,
                         labels = timelineLabels.copy(turnAction = callbacks.turnAction),
                         state = timelineState,
+                        historyHeader = if (state.history.hasMore || state.history.loading || state.history.error != null) ({
+                            ChatHistoryHeader(
+                                history = state.history,
+                                enabled = state.connection == ChatConnectionState.Connected && !state.history.loading,
+                                strings = strings,
+                                onLoadHistory = callbacks.onLoadHistory,
+                            )
+                        }) else null,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
@@ -492,7 +491,7 @@ fun ChatScreen(
                     }
                 }
 
-                if (!timelineState.pinned && state.items.isNotEmpty()) {
+                if (timelineState.showJump && state.items.isNotEmpty()) {
                     ChatJumpToBottom(timelineState, strings, state.pendingRequests.size, Modifier.align(Alignment.BottomEnd))
                 }
             }
@@ -834,6 +833,7 @@ private fun ChatHistoryHeader(
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 56.dp)
             .padding(horizontal = DshSpace.gutter, vertical = DshSpace.xs)
             .testTag(ChatScreenTags.HistoryHeader),
         contentAlignment = Alignment.Center,

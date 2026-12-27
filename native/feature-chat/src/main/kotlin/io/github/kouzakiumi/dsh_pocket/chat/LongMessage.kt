@@ -13,6 +13,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
 private const val ChunkSize = 1024
+internal const val MaxTimelineMessageChars = 32_768
 
 // Fixed boundaries let the lazy reader jump to the end of multi-megabyte records
 // without copying or walking the whole message to create a list of strings.
@@ -34,7 +35,7 @@ internal class MessageChunks(private val text: String) {
 }
 
 internal fun needsMessageReader(text: String): Boolean {
-    if (text.length > 32_768) return true
+    if (text.length > MaxTimelineMessageChars) return true
     if (text.length <= 256) return false
     var breaks = 0
     for (ch in text) if ((ch == '\n' || ch == '\r') && ++breaks > 256) return true
