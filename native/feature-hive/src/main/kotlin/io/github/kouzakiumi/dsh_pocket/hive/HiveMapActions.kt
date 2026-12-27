@@ -108,10 +108,7 @@ internal fun L10n.hiveNowText(session: HiveHostSession?, now: Long = System.curr
 
 @Composable
 internal fun HiveMemberTalk(id: String, snapshot: HiveOverview, s: L10n, now: Long) {
-    val own = snapshot.activity.asSequence().filter {
-        it.kind == HiveEventKind.Say && (it.cell == id || !it.all && id in it.to)
-    }.take(3)
-    for (event in own) {
+    for (event in snapshot.recent(id)) {
         val name = if (event.name == HIVE_ROOM_YOU) s.hiveYou else event.name
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(name + " · " + hiveHeadline(event.text), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,

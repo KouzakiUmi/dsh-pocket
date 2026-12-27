@@ -75,7 +75,7 @@ internal fun HiveRoomCard(
             for (seat in view.seats.values.take(3)) {
                 val cell = agents[seat.id]
                 val current = when {
-                    cell == null -> s.roomMemberAway
+                    cell == null -> if (snapshot.canvas.devices.any { it.id == seat.node }) s.hiveIdle else s.roomMemberAway
                     cell.status == HiveCellStatus.Waiting -> s.hiveWaitsForYou
                     else -> cell.doing(s, now) ?: cell.task?.title ?: labels.statusLabel(cell.status)
                 }

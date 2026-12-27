@@ -137,7 +137,11 @@ internal fun HiveHome(state: HiveRoomScreenState, s: L10n, actions: HiveRoomCall
             HiveHeading(s.desktopHiveActivity)
             for (event in snapshot.listed) key(event.id) {
                 val name = if (event.name == HIVE_ROOM_YOU) s.hiveYou else event.name
-                val to = if (!event.all) names[event.to.firstOrNull()] else null
+                val to = when {
+                    event.all -> null
+                    event.recipient == HIVE_ROOM_YOU -> s.hiveYou
+                    else -> event.recipient ?: names[event.to.firstOrNull()]
+                }
                 val room = event.room?.let { snapshot.rooms[it]?.title }?.takeIf { snapshot.rooms.size > 1 }
                 val sender = if (to == null) name else "$name → $to"
                 HiveActivityLine(listOfNotNull(sender, room, s.ago(event.time, hour.now)).joinToString(" · "),

@@ -92,6 +92,37 @@ class HiveRouteTest {
     }
 
     @Test
+    fun sameBackendInTwoRoomsNeverReceivesAnotherSeatsDirectedMessage() {
+        fun room(title: String, name: String, word: String, time: Long) = HiveRoomLog().apply {
+            // Seat and record identifiers are only unique within a room.
+            for (json in listOf(
+                """{"id":"open","at":[1],"time":1,"open":{"title":"$title"}}""",
+                """{"id":"seat","at":[2],"time":2,"seat":{"id":"s","agent":"codex","node":"h","name":"$name"}}""",
+                """{"id":"note","at":[3],"time":$time,"by":"you","say":"$word","to":["s"]}""",
+            )) know(checkNotNull(HiveRoomRecord.fromJson(Json.parseToJsonElement(json))))
+        }
+        val rooms = mapOf(
+            "verify" to room("VerifyTogether", "Sirocco", "CheckTwo", 10),
+            "review" to room("LocalReview", "Spinel", "FollowUp", 20),
+        )
+        val host = HiveHostView.fromJson(Json.parseToJsonElement("""
+            {"id":"h","agents":[{"id":"codex"}],"sessions":[{"key":"codex/a","room":"review","seat":"s"}]}
+        """).jsonObject, rooms = rooms)
+        val first = host.overview(emptySet())
+        assertEquals("Spinel", first.members.single().name)
+        assertEquals(listOf("FollowUp"), first.recent("0/codex").map { it.text })
+        assertEquals(listOf("FollowUp", "CheckTwo"), first.recent("you").map { it.text })
+        assertEquals("Sirocco", first.activity.last().recipient)
+        assertEquals(false, "0/codex" in first.activity.last().to)
+        val second = host.sessions.single().copy(key = "codex/b", room = "verify")
+        val both = host.copy(sessions = host.sessions + second).overview(emptySet())
+        assertEquals(listOf("CheckTwo"), both.recent("0/codex/b").map { it.text })
+        assertEquals(listOf("FollowUp"), both.recent("0/codex").map { it.text })
+        assertEquals(2, both.activity.map { it.id }.distinct().size)
+        assertEquals(emptyList<String>(), host.overview(emptySet(), 15).recent("0/codex").map { it.text })
+    }
+
+    @Test
     fun busyWhileWaitingIsCountedAndConcurrentSessionsStayDistinct() {
         val host = HiveHostView.fromJson(Json.parseToJsonElement("""
             {"id":"local","agents":[{"id":"codex"},{"id":"dsh"}],"sessions":[
