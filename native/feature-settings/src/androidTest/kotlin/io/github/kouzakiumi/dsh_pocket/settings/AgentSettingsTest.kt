@@ -50,6 +50,63 @@ class AgentSettingsTest {
     private fun count(tag: String): Int = rule.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().size
 
     @Test
+    fun backendRowOffersLoginAndRequiresExplicitRemovalThenRedetects() {
+        host.managed = true
+        val opened = mutableListOf<String>()
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                AgentSettings(host, L10n.of(L10nLocale.Zh), onBack = {},
+                    authentication = { request ->
+                        androidx.compose.runtime.LaunchedEffect(request.backend.id) {
+                            if (request.current()) opened += request.backend.id
+                            request.back()
+                        }
+                    })
+            }
+        }
+        fun tap(tag: String) {
+            await(tag)
+            rule.onNodeWithTag(tag).performClick()
+        }
+        tap(AgentSettingsTags.backend("claude"))
+        tap("agent-settings-sign-in")
+        rule.waitUntil(5_000) { host.ops("list").size == 2 }
+        rule.runOnIdle { assertEquals(listOf("claude"), opened) }
+        tap("agent-settings-uninstall")
+        rule.onNodeWithTag("agent-uninstall-cancel").performClick()
+        assertTrue(host.ops("uninstall").isEmpty())
+        tap("agent-settings-uninstall")
+        rule.onNodeWithTag("agent-uninstall-confirm").performClick()
+        rule.waitUntil(5_000) { host.ops("list").size == 3 }
+        val args = host.ops("uninstall").single()
+        assertEquals("claude", args["backend"]?.jsonPrimitive?.content)
+        assertEquals("true", args["confirm"]?.jsonPrimitive?.content)
+        assertEquals("true", host.ops("list").last()["refresh"]?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun liveSessionOpensWithoutEndingAndInstallTargetsOnlyTheChosenBackend() {
+        host.installed = false
+        val opened = mutableListOf<String>()
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                AgentSettings(host, L10n.of(L10nLocale.Zh), onBack = {}, onLive = { opened += it.key })
+            }
+        }
+        await("agent-settings-live-claude/1")
+        rule.onNodeWithTag("agent-settings-live-claude/1").performClick()
+        rule.runOnIdle { assertEquals(listOf("claude/1"), opened) }
+        assertTrue(host.ops("close").isEmpty())
+        await(AgentSettingsTags.backend("claude"))
+        rule.onNodeWithTag(AgentSettingsTags.backend("claude")).performClick()
+        await("agent-settings-install")
+        rule.onNodeWithTag("agent-settings-install").performClick()
+        rule.waitUntil(5_000) { host.ops("list").size == 2 }
+        assertEquals("claude", host.ops("install").single()["backend"]?.jsonPrimitive?.content)
+        await("agent-maintenance-result")
+    }
+
+    @Test
     fun endingAWorkingSessionAsksFirst() {
         show()
         await(AgentSettingsTags.end("claude/1"))
@@ -83,6 +140,8 @@ class AgentSettingsTest {
 private class FakeAgentCarrier : DshCarrier {
     override val kind = "fake"
     var allowed = true
+    var managed = false
+    @Volatile var installed = true
     @Volatile var maxLive = 2
     private val requests = CopyOnWriteArrayList<JsonObject>()
 
@@ -102,12 +161,17 @@ private class FakeAgentCarrier : DshCarrier {
                     if (op == "settings") {
                         put("idleMinutes", 10)
                         put("maxLive", maxLive)
+                    } else if (op == "install") {
+                        installed = true
+                        put("ok", true)
                     } else if (op == "list") {
                         putJsonArray("backends") {
                             addJsonObject {
                                 put("id", "claude")
                                 put("label", "Claude")
-                                put("installed", true)
+                                put("installed", installed)
+                                put("canUninstall", managed)
+                                if (!installed) putJsonObject("install") { put("version", "1") }
                             }
                         }
                         putJsonArray("live") {
@@ -115,6 +179,7 @@ private class FakeAgentCarrier : DshCarrier {
                                 addJsonObject {
                                     put("key", "claude/1")
                                     put("backendId", "claude")
+                                    put("sessionId", "1")
                                     put("status", "running")
                                 }
                             }

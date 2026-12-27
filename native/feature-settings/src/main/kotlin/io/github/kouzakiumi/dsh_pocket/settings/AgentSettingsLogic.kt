@@ -9,7 +9,12 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRemoteException
 import kotlin.coroutines.CoroutineContext
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.isActive
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -79,7 +84,27 @@ internal data class AgentSettingsState(
     val toggling: String? = null,
     val notice: AgentNotice? = null,
     val detection: Int = 0,
+    val detail: String? = null,
+    val maintenance: AgentMaintenance? = null,
+    val outcome: AgentMaintenanceResult? = null,
 )
+
+internal enum class AgentMaintenance { Install, Repair, Update, Uninstall }
+internal enum class AgentMaintenanceResult { Installed, Uninstalled, InstallFailed, UninstallFailed, InUse, Unmanaged }
+
+internal val updateableAgents = setOf("claude", "codex", "acp:pi", "acp:agy")
+
+internal fun AgentBackendInfo.supports(action: AgentMaintenance): Boolean = when (action) {
+    AgentMaintenance.Install -> !installed && !unchecked && !detectionTimedOut && !installVersion.isNullOrBlank() &&
+        !(id == "acp:pi" && canUninstall)
+    AgentMaintenance.Repair -> id == "acp:pi" && canUninstall && !stale && !unchecked
+    AgentMaintenance.Update -> installed && !unchecked && stale && id in updateableAgents
+    AgentMaintenance.Uninstall -> canUninstall
+}
+
+internal fun AgentSettingsState.owns(item: AgentBackendInfo, revision: Int): Boolean =
+    phase == AgentSettingsPhase.Ready && !refreshing && loadError == null && revision == detection &&
+        backends.singleOrNull { it.id == item.id } === item
 
 internal val AgentBackendInfo.detectionTimedOut: Boolean
     get() = !installed && hint?.trim() == "detection timed out"
@@ -114,9 +139,61 @@ internal class AgentSettingsController(
 
     /** [refresh] asks the Host to detect its agents again instead of using its cache. */
     fun load(refresh: Boolean = false) {
+        if (state.value.maintenance != null) return
         loadBackends(refresh)
         loadLimits()
         loadDisabled()
+    }
+
+    fun select(id: String?) {
+        mutableState.update { it.copy(detail = id, outcome = null, notice = null) }
+    }
+
+    /** One explicit action against the displayed host snapshot. A lost acknowledgement only triggers a read. */
+    fun maintain(
+        item: AgentBackendInfo, revision: Int, action: AgentMaintenance, confirmed: Boolean, current: () -> Boolean,
+    ) {
+        val removing = action == AgentMaintenance.Uninstall
+        fun owns() = scope.isActive && current() && state.value.let {
+            it.detail == item.id && it.owns(item, revision) && it.toggling == null && it.saving == null
+        }
+        if (!owns() || state.value.maintenance != null || !item.supports(action) || (removing && !confirmed)) return
+        mutableState.update { it.copy(maintenance = action, outcome = null) }
+        scope.launch {
+            if (!owns()) {
+                mutableState.update { it.copy(maintenance = null) }
+                return@launch
+            }
+            val failure = if (removing) AgentMaintenanceResult.UninstallFailed else AgentMaintenanceResult.InstallFailed
+            val result = try {
+                val args = buildJsonObject {
+                    put("backend", item.id)
+                    if (removing) put("confirm", true)
+                }
+                val reply = if (removing) channel.request("uninstall", args)
+                    else channel.request("install", args, 10.minutes)
+                when {
+                    reply !is JsonObject -> failure
+                    removing && ("ok" !in reply || reply["ok"] == JsonPrimitive(true)) -> AgentMaintenanceResult.Uninstalled
+                    !removing && reply["ok"] == JsonPrimitive(true) -> AgentMaintenanceResult.Installed
+                    else -> failure
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: DshRemoteException) {
+                when (error.code) {
+                    "agent-backends/agent-in-use" -> AgentMaintenanceResult.InUse
+                    "agent-backends/unmanaged-installation" -> AgentMaintenanceResult.Unmanaged
+                    else -> failure
+                }
+            } catch (_: Exception) {
+                failure
+            }
+            if (!isActive) return@launch
+            val visible = owns()
+            mutableState.update { it.copy(maintenance = null, outcome = result.takeIf { visible }) }
+            if (visible) loadBackends(refresh = true)
+        }
     }
 
     private fun loadBackends(refresh: Boolean) {

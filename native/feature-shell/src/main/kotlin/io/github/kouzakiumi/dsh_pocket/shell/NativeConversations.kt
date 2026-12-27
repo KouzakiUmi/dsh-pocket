@@ -505,6 +505,7 @@ private fun HostDestinations(
         }
         composable<AgentRoutePage> { entry ->
             fun current() = model.owns(carrier) && model.agentCarrier === agentHost && nav.currentBackStackEntry === entry
+            val visit = remember(entry) { AgentVisit.of(entry) }.takeIf { it.ownedBy(agentHost) }
             val terminal = rememberAgentTerminal(model, carrier, ::current)
             val palette = remember(entry, agentHost, strings) {
                 AgentCommandPalette(model, strings, active = ::current) { chat, name, valid ->
@@ -544,6 +545,15 @@ private fun HostDestinations(
                     },
                     checklist = { rows, running ->
                         io.github.kouzakiumi.dsh_pocket.settings.SessionChecklist(strings, rows, running)
+                    },
+                    initialBackend = visit?.backend, initialLive = visit?.live,
+                    onBackendSettings = { id ->
+                        if (current()) {
+                            nav.navigate(AgentSettingsPage)
+                            nav.currentBackStackEntry?.takeIf { it !== entry }?.let {
+                                AgentVisit.of(it).select(agentHost, id)
+                            }
+                        }
                     },
                     onInitialSessionHandled = {
                         if (model.memberChat(carrier) == member) model.setMemberChat(carrier, null)
@@ -813,12 +823,38 @@ private fun HostDestinations(
         }
         composable<AgentSettingsPage> { entry ->
             fun current() = model.owns(carrier) && model.agentCarrier === agentHost && nav.currentBackStackEntry === entry
-            AgentSettings(agentHost, strings, back, availability = availability,
+            val visit = remember(entry) { AgentVisit.of(entry) }.takeIf { it.ownedBy(agentHost) }
+            val terminal = rememberAgentTerminal(model, carrier, ::current)
+            fun open(id: String, session: io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession? = null) {
+                if (!current() || terminal.showing) return
+                nav.navigate(AgentRoutePage)
+                nav.currentBackStackEntry?.takeIf { it !== entry }?.let {
+                    AgentVisit.of(it).select(agentHost, id, session)
+                }
+            }
+            fun channels(id: String) {
+                if (current() && !terminal.showing) nav.navigate(AgentChannelsPage(id))
+            }
+            if (terminal.showing) terminal.Screen(strings) else AgentSettings(agentHost, strings, back,
+                availability = availability, current = ::current, initialBackend = visit?.backend,
+                onUse = { open(it) }, onLive = { open(it.backendId, it) }, onChannels = ::channels,
+                authentication = { request ->
+                    if (request.keys) {
+                        io.github.kouzakiumi.dsh_pocket.agent.AgentKeyPage(request.channel, request.backend.id,
+                            strings, request.current, request.back)
+                    } else {
+                        io.github.kouzakiumi.dsh_pocket.agent.AgentSignInPage(agentHost, request.backend, strings,
+                            local = model.managedLocal, current = request.current,
+                            onTerminal = { command, valid -> terminal.open("", valid, command) },
+                            onChannels = { if (request.current()) channels(request.backend.id) }, back = request.back)
+                    }
+                },
                 onDetected = { if (current()) model.rememberAgents(carrier, agentHost, it) },
                 customPage = { channel, visible, leave ->
                     io.github.kouzakiumi.dsh_pocket.agent.AgentCustomPage(channel, strings,
                         current = { current() && visible() }, back = { if (current() && visible()) leave() })
                 })
+            terminal.Notice(strings)
         }
         composable<WorkspaceBrowserPage> {
             val selected = model.selection

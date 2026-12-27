@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Card
@@ -168,6 +169,7 @@ data class AgentScreenActions(
     val busySteer: Boolean = false,
     val onAllowForSession: ((AgentChat, AgentPermissionRequest, Boolean) -> Unit)? = null,
     val onCustom: (() -> Unit)? = null,
+    val onBackendSettings: ((AgentBackendInfo) -> Unit)? = null,
 )
 
 object AgentTags {
@@ -348,7 +350,12 @@ private fun BackendCard(backend: AgentBackendInfo, strings: L10n, actions: Agent
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AgentMark(backend.id, backend.label)
-                Text(backend.label, style = MaterialTheme.typography.titleSmall)
+                Text(backend.label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                actions.onBackendSettings?.let { open ->
+                    IconButton({ open(backend) }, Modifier.testTag("agent-settings-" + backend.id)) {
+                        ChatGlyph(0xe8b8, strings.agentSettingsTitle)
+                    }
+                }
             }
             val problem = when {
                 !backend.installed && !backend.unchecked -> strings.agentBackendNotInstalled

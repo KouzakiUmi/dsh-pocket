@@ -31,9 +31,21 @@ Android 基线为 `147aa2cb0` 的 `app/lib/ui/remote/`、`app/lib/ui/terminal/` 
 
 回归用例为 `AgentScreenTest`、`AgentControllerTest` 与 `AgentSettingsLogicTest`。
 
+## Agent 目录、设置与登录
+
+| 原版页面与操作 | 状态 | 原生路径与证据 |
+| --- | --- | --- |
+| `agents_page.dart`、`native_agent_settings_page.dart` 进入单个 Agent | 修复，待验证 | 原生后端行只切换启用或显示文字。现从目录卡片和设置列表进入 `AgentBackendSettings`，保留启用开关、检测、状态、版本、Codex 扩展上下文和自定义后端入口。 |
+| 选择已验证 Agent 和正在运行的会话 | 修复，待验证 | `AgentVisit` 绑定当前主机和目标页面。点击正在运行的会话时再读一次列表，核对主机、键、会话编号和实例。新聊天只从用户明确选中的可用后端打开，不自动发送输入，退出后不重放。原 Flutter 还会保存默认 Agent 并返回首页，原生现有独立目录的持久默认项未恢复。 |
+| 登录、渠道和密钥 | 已有操作，补回详情入口，待验证 | 复用 `AgentSignInPage`、`AgentKeyPage` 和 `ChannelSettings`。从 `ModelRoutes` 读取主机的渠道目标，按目标决定显示渠道还是密钥。手动登录复用 `AgentTerminalVisit` 的固定命令与终端，离开后重查。浏览器授权、登录码和真实密钥变更未实测。 |
+| 安装、升级、修复和卸载 | 修复，待验证 | `AgentSettingsController.maintain` 使用主机 `commands.js` 的 `install` 和 `uninstall`，分别采用主机宣告的安装版本、已安装过期名单、Pi 管理状态、可卸载标志。超时不自动安装。卸载要二次确认，写入失败只读回一次。手动安装仅显示和复制 `agent_setup.dart` 的固定样例。安装进度文本未恢复。 |
+| 历史会话 | 已有，待验证 | `AgentScreen` → `AgentController.openHistory` 与 `resume` 读取已有会话、按所选工作目录继续。宿主真实历史、首次登录后返回行为仍需验证。 |
+
+新增交互回归在 `AgentSettingsTest`，控制器回归在 `AgentInitialSessionTest`、`AgentSettingsLogicTest`。未实连主机，未安装或卸载任何 Agent。
+
 ## 其他页面
 
 | 路径 | 状态 |
 | --- | --- |
-| Agent 设置、登录、凭据、运行中和历史会话 | 未查完，需继续核对各入口及动作执行条件 |
+| Agent 新会话默认参数、仓库级指令、MCP 与技能列表 | 未查完，需核对会话内外的实际支持范围 |
 | 远程主机、配对、SSH、DSH Remote 登录与中继 | 未查完，需继续核对选择、保存、登录、切换和错误恢复 |

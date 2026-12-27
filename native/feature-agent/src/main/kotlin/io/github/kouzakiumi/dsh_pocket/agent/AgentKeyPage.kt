@@ -17,7 +17,7 @@ import kotlinx.coroutines.*
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun AgentKeyPage(
+fun AgentKeyPage(
     channel: AgentChannel, backend: String, s: L10n, current: () -> Boolean, back: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()

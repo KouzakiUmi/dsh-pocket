@@ -284,7 +284,7 @@ class AgentController(
         }
     }
 
-    internal fun loadList(initialSessionKey: String?, refresh: Boolean = false) {
+    internal fun loadList(initialSessionKey: String?, refresh: Boolean = false, target: AgentEntryTarget? = null) {
         val read = ++listRead
         val owner = generation
         val history = historyRead
@@ -297,7 +297,27 @@ class AgentController(
                 val live = snapshot.live.groupBy { it.key }.values.mapNotNull { it.singleOrNull() }
                     .filter { it.key.isNotBlank() && it.status != "disposed" }
                 mutable.update { it.copy(loading = false, backends = snapshot.backends, live = live, detection = read) }
-                if (initialSessionKey == null || owner != generation || history != historyRead) return@launch
+                if (owner != generation || history != historyRead) return@launch
+                if (target != null) {
+                    if (!target.current()) return@launch
+                    val prior = target.live
+                    if (prior == null) {
+                        val backend = snapshot.backends.singleOrNull { it.id == target.backend }
+                        if (backend == null || !backend.installed || backend.unchecked || backend.signInMissing) {
+                            notice(AgentNotice.SessionChanged)
+                        } else startNew(backend.id)
+                    } else {
+                        val session = live.singleOrNull {
+                            it.backendId == target.backend && it.backendId == prior.backendId &&
+                                it.sessionId.isNotBlank() && it.sessionId == prior.sessionId &&
+                                it.key == prior.key && it.key == it.backendId + "/" + it.sessionId &&
+                                it.instanceId == prior.instanceId
+                        }
+                        if (session == null) notice(AgentNotice.SessionChanged) else attach(session)
+                    }
+                    return@launch
+                }
+                if (initialSessionKey == null) return@launch
                 val session = live.singleOrNull {
                     it.key == initialSessionKey && it.backendId.isNotBlank() && it.sessionId.isNotBlank() &&
                         it.key == "${it.backendId}/${it.sessionId}"
