@@ -45,6 +45,7 @@ internal fun HiveHome(state: HiveRoomScreenState, s: L10n, actions: HiveRoomCall
     val members = snapshot.members.size.toLong()
     val devices = snapshot.canvas.devices.size.toLong()
     val map = LocalHiveMapActions.current
+    val profiles = LocalHiveProfiles.current
     val feedback = LocalHapticFeedback.current
     val focus = LocalFocusManager.current
     var pickedDevice by rememberSaveable { mutableStateOf<String?>(null) }
@@ -74,7 +75,7 @@ internal fun HiveHome(state: HiveRoomScreenState, s: L10n, actions: HiveRoomCall
         focus.clearFocus()
         pickedDevice = null
         if (id != null && (picked?.id == id || you && id == HIVE_ROOM_YOU)) {
-            val open = if (hour.head == null) picked?.chatAction(state, actions, map) else null
+            val open = if (hour.head == null) picked?.chatAction(state, actions, map, profiles) else null
             if (open != null) {
                 open()
             } else {
