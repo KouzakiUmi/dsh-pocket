@@ -8,7 +8,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -23,6 +22,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.entry.NativeShareIntake
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.FlutterSecureSecretStore
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatSession
 import io.github.kouzakiumi.dsh_pocket.settings.PersonalizationHost
 import io.github.kouzakiumi.dsh_pocket.settings.ReplyEditor
 import java.time.Instant
@@ -33,6 +33,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private class Confirmation(val label: String, val body: String, val action: () -> Unit)
+private enum class SharePane { Home, Select, Link, File }
+private enum class ShareScope { Whole, Picked, Reply }
 
 /** Session-owned snapshot. No resolver read, fetch, upload, clipboard access or editing on entry. */
 @Composable
@@ -46,6 +48,9 @@ fun L10n.ShareScreen(
     onContinue: ((String, IncomingShareFile) -> Unit)? = null,
     hostedOnly: Boolean = false,
     personalization: PersonalizationHost? = null,
+    session: NativeChatSession? = null,
+    replyKey: String? = null,
+    publish: (suspend (java.io.File, String) -> String)? = null,
 ) {
     val strings = this
     val context = LocalContext.current
@@ -54,12 +59,21 @@ fun L10n.ShareScreen(
     val owner = remember { current }
     val live = { scope.isActive && owner() && current() }
     val snapshot = remember { items.toList() }
+    val attached = session != null || snapshot.isNotEmpty()
+    val registration = remember(session) { session?.state?.value?.actions }
+    val attachments = remember(session) { ShareAttachments() }
     var source by remember { mutableStateOf<Replay?>(null) }
-    var selected by remember { mutableStateOf(emptySet<Int>()) }
+    var selection by remember { mutableStateOf(if (replyKey == null) ShareScope.Whole else ShareScope.Reply) }
+    var picked by remember { mutableStateOf<Set<String>?>(null) }
+    var editing by remember { mutableStateOf(emptySet<String>()) }
+    var pane by remember { mutableStateOf(SharePane.Home) }
+    var privacy by remember { mutableStateOf(SharePrivacy()) }
+    var format by remember { mutableStateOf(Output.File) }
     var preview by remember { mutableStateOf<Replay?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
+    var afterPermission by remember { mutableStateOf<(() -> Unit)?>(null) }
     var input by remember { mutableStateOf("") }
     var ttl by remember { mutableStateOf("30d") }
     var decision by remember { mutableStateOf<Confirmation?>(null) }
@@ -70,12 +84,22 @@ fun L10n.ShareScreen(
     val canAct = live() && !busy && !picking
 
     LaunchedEffect(Unit) {
-        if (initial != null || file != null || hostedOnly || !live()) return@LaunchedEffect
-        val ready = withContext(Dispatchers.Default) { conversation(snapshot, title, strings) }
+        if (!attached || initial != null || file != null || hostedOnly || !live()) return@LaunchedEffect
+        val frame = if (registration != null && session?.state?.value?.actions === registration)
+            session?.shareHistory(live) else null
+        val ready = withContext(Dispatchers.Default) {
+            shareSource(frame?.items ?: snapshot, frame?.title ?: title, strings, frame?.artifactLog?.trajectory().orEmpty())
+        }
         if (live()) {
             source = ready
-            if (ready.entries.isNotEmpty()) selected = setOf(ready.entries.lastIndex)
+            if (frame?.hasMore == true) notice = stateChatEarlierHistoryFailed
         }
+    }
+
+    suspend fun prepare(data: Replay): Replay {
+        val owner = registration ?: return data
+        val active = { live() && session?.state?.value?.actions === owner }
+        return attachments.prepare(data, active, owner.commands::image)
     }
 
     fun perform(failure: String, action: suspend () -> Unit) {
@@ -88,7 +112,9 @@ fun L10n.ShareScreen(
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: TooLarge) {
-                notice = pluginsTooLargeShareFile
+                notice = if (attached) viewShareTooLarge(4L) else pluginsTooLargeShareFile
+            } catch (_: SecurityException) {
+                notice = if (failure == commonSaveFailed) viewShareNoPermission else failure
             } catch (e: ShareHttpError) {
                 notice = when (e.status) {
                     404 -> remoteHostedErrGone
@@ -130,6 +156,28 @@ fun L10n.ShareScreen(
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (picking && live() && uri != null) read(null, uri)
         picking = false
+    }
+    val storage = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val resume = afterPermission
+        afterPermission = null
+        picking = false
+        if (resume != null && live()) {
+            if (granted) resume() else notice = viewShareNoPermission
+        }
+    }
+    fun withStorage(save: Boolean, block: () -> Unit) {
+        val permission = android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+        if (!save || android.os.Build.VERSION.SDK_INT >= 29 ||
+            context.checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED) block()
+        else {
+            afterPermission = block
+            picking = true
+            try { storage.launch(permission) } catch (_: Exception) {
+                afterPermission = null
+                picking = false
+                notice = viewShareNoPermission
+            }
+        }
     }
 
     if (!live()) {
@@ -226,19 +274,63 @@ fun L10n.ShareScreen(
 
     LaunchedEffect(hostedOnly) { if (hostedOnly && links == null && !busy) manage() }
     val activeLinks = links
-    val back: () -> Unit = { if (!hostedOnly && links != null) { links = null; notice = null } else onBack() }
-    BackHandler(enabled = activeLinks != null, onBack = back)
-    val data = source
-    val share = remember(data, selected) {
-        data?.let {
-            Replay(it.title, it.start, it.entries.filterIndexed { i, _ -> i in selected })
+    val back: () -> Unit = {
+        when {
+            !hostedOnly && links != null -> { links = null; notice = null }
+            pane != SharePane.Home -> { pane = SharePane.Home; notice = null }
+            else -> onBack()
         }
     }
-    val count = viewShareMessageCount(selected.size.toLong())
+    BackHandler(enabled = activeLinks != null || pane != SharePane.Home, onBack = back)
+    val data = source
+    val rows = remember(data) { data?.entries.orEmpty().filter { it.messageKey != null } }
+    val defaults = remember(data, replyKey) { data?.initialMessages(replyKey).orEmpty() }
+    val keys = when (selection) {
+        ShareScope.Whole -> null
+        ShareScope.Picked -> picked ?: defaults
+        ShareScope.Reply -> defaults
+    }
+    val share = remember(data, keys, privacy) { data?.selectMessages(keys, privacy) }
+    val count = remember(share, strings) {
+        val entries = share?.entries.orEmpty()
+        val tools = entries.count { it.type == "tool" }
+        val images = entries.sumOf { it.imageCount }
+        buildList {
+            add(viewShareMessageCount(entries.count { it.messageKey != null }.toLong()))
+            if (tools > 0) add(viewShareToolCount(tools.toLong()))
+            if (images > 0) add(viewImageCount(images.toLong()))
+            add(viewShareRedacted)
+        }.joinToString(" · ")
+    }
+    fun pick() {
+        editing = picked ?: defaults
+        pane = SharePane.Select
+    }
+    fun send(out: Output, name: String, save: Boolean = false) {
+        val content = share ?: return
+        val excerpt = content.entries.firstOrNull()?.let { it.text.ifBlank { it.files.joinToString() }.limit(140) }.orEmpty()
+        decision = Confirmation(if (save) commonSave else commonShare, "$name · $count\n${content.title}\n\n$excerpt") {
+            withStorage(save) { perform(if (save) commonSaveFailed else viewShareOpenFailed) {
+                val prepared = if (out == Output.Html || out == Output.File) prepare(content) else content
+                if (save) {
+                    val path = saveExport(context, prepared, out, strings, live, requireNotNull(publish))
+                    if (live()) notice = featuresExportSavedTo(path)
+                } else if (out == Output.Text && selection == ShareScope.Reply) {
+                    val reply = prepared.entries.last { it.type == "reply" }
+                    if (live()) shareText(context, strings, reply.plain ?: reply.text)
+                } else export(context, prepared, out, strings, live)
+            } }
+        }
+    }
     val ttlOptions = mapOf("7d" to remoteHostedTtlWeek, "30d" to remoteHostedTtlMonth, "forever" to remoteHostedTtlForever)
-    val outgoing = canAct && share != null && selected.isNotEmpty()
+    val outgoing = canAct && share?.entries?.any { it.messageKey != null } == true
     val excerpt = share?.entries?.firstOrNull()?.let { it.text.ifBlank { it.files.joinToString() }.limit(140) }.orEmpty()
-    val label = if (hostedOnly || activeLinks != null) remoteHostedMyLinks else commonShare
+    val label = if (hostedOnly || activeLinks != null) remoteHostedMyLinks else when (pane) {
+        SharePane.Home -> commonShare
+        SharePane.Select -> viewSharePickMessages
+        SharePane.Link -> viewShareLink
+        SharePane.File -> viewShareAsFile
+    }
     DshSettingsScaffold(title = label, onNavigateBack = back, backContentDescription = commonBack,
         bottomBar = {
             undo?.let { pending ->
@@ -299,7 +391,7 @@ fun L10n.ShareScreen(
             }
             return@DshSettingsScaffold
         }
-        item {
+        if (!attached) item {
             DshSettingsSection(title = stateShareCode) {
                 if (initial != null || file != null) {
                     val link = initial?.let(::parseLink)
@@ -332,63 +424,131 @@ fun L10n.ShareScreen(
                 DshSettingsRow(remoteHostedMyLinks, onClick = ::manage, enabled = canAct)
             }
         }
-        if (data == null || share == null) return@DshSettingsScaffold
-        if (data.entries.isEmpty()) {
+        if (!attached) return@DshSettingsScaffold
+        if (data == null || share == null) {
+            item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            return@DshSettingsScaffold
+        }
+        if (rows.isEmpty()) {
             item { DshSettingsRow(viewShareEmpty) }
+            return@DshSettingsScaffold
+        }
+        if (pane == SharePane.Select) {
+            item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(onClick = { editing = emptySet() }) { Text(commonClear) }
+                    Button(enabled = editing.isNotEmpty(), onClick = {
+                        picked = editing
+                        selection = ShareScope.Picked
+                        pane = SharePane.Home
+                    }) { Text(viewShareDoneCount(editing.size.toLong())) }
+                }
+            }
+            items(rows, key = { requireNotNull(it.messageKey) }) { row ->
+                val id = requireNotNull(row.messageKey)
+                DshSettingsRow(
+                    title = if (row.type == "user") viewShareYou else "DSH",
+                    subtitle = row.text.ifBlank { row.files.joinToString().ifEmpty { viewShareImageMarker } }.limit(260),
+                    trailing = { Checkbox(checked = id in editing, onCheckedChange = null) },
+                    onClick = { editing = if (id in editing) editing - id else editing + id },
+                )
+            }
             return@DshSettingsScaffold
         }
         item {
             DshSettingsSection(title = share.title) {
-                DshSettingsRow(viewSharePreview, subtitle = count, enabled = outgoing, onClick = { preview = share })
-                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp)) {
-                    for ((format, name) in listOf(
-                        Output.Text to viewShareAsText, Output.Code to stateShareCode, Output.File to ".dshgo",
-                        Output.Markdown to "Markdown", Output.Html to "HTML",
-                    )) {
-                        TextButton(enabled = outgoing, onClick = {
-                            decision = Confirmation(commonShare, "$name · $count\n${share.title}\n\n$excerpt") {
-                                perform(viewShareOpenFailed) { export(context, share, format, strings, live) }
-                            }
-                        }) { Text(name) }
+                if (pane == SharePane.Home) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (replyKey != null) FilterChip(selection == ShareScope.Reply, { selection = ShareScope.Reply },
+                            { Text(viewShareScopeReply) }, enabled = canAct && defaults.isNotEmpty())
+                        FilterChip(selection == ShareScope.Picked, ::pick, { Text(viewShareScopePicked) }, enabled = canAct)
+                        FilterChip(selection == ShareScope.Whole, { selection = ShareScope.Whole },
+                            { Text(viewShareWhole) }, enabled = canAct)
+                    }
+                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(privacy.thinking, { privacy = privacy.copy(thinking = !privacy.thinking) },
+                            { Text(viewShareThinking) }, enabled = canAct)
+                        FilterChip(privacy.tools, { privacy = privacy.copy(tools = !privacy.tools) },
+                            { Text(viewShareIncludeTools) }, enabled = canAct)
+                        FilterChip(privacy.images, { privacy = privacy.copy(images = !privacy.images) },
+                            { Text(viewShareImages) }, enabled = canAct)
                     }
                 }
-                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ttlOptions.forEach { (id, text) ->
-                        FilterChip(id == ttl, { ttl = id }, { Text(text) }, enabled = canAct)
-                    }
-                }
-                DshSettingsRow(viewShareCreateLink, subtitle = viewShareLinkHint, enabled = outgoing && created?.saved != false, onClick = {
-                    val expiry = ttl
-                    decision = Confirmation(viewShareCreateLink, "$count · ${ttlOptions[expiry]}\n$ORIGIN\n$viewShareLinkHint\n\n$excerpt") {
-                        perform(viewShareLinkFailed) {
-                            val link = withContext(Dispatchers.IO) {
-                                service.upload(share.file().toByteArray(), share.title, expiry, live)
-                            }
-                            if (live()) {
-                                created = link
-                                links = listOf(link)
-                                if (!link.saved) notice = remoteHostedCreatedUnsaved
-                            }
-                        }
+                DshSettingsRow(viewSharePreview, subtitle = count, enabled = outgoing, onClick = {
+                    perform(viewShareOpenFailed) {
+                        val result = prepare(share)
+                        if (live()) preview = result
                     }
                 })
             }
         }
-        item {
-            Row(Modifier.horizontalScroll(rememberScrollState())) {
-                TextButton(onClick = { selected = data.entries.indices.toSet() }) { Text(viewShareWhole) }
-                TextButton(onClick = { selected = setOf(data.entries.lastIndex) }) { Text(viewShareScopeReply) }
-                TextButton(onClick = { selected = emptySet() }) { Text(commonClear) }
+        when (pane) {
+            SharePane.Home -> item {
+                DshSettingsSection {
+                    DshSettingsRow(viewShareLink, subtitle = viewShareLinkHint, enabled = outgoing,
+                        onClick = { pane = SharePane.Link })
+                    DshSettingsRow(viewShareAsFile, enabled = outgoing, onClick = { pane = SharePane.File })
+                    DshSettingsRow(viewShareAsText, enabled = outgoing, onClick = { send(Output.Text, viewShareAsText) })
+                    DshSettingsRow(remoteHostedMyLinks, enabled = canAct, onClick = ::manage)
+                }
             }
-        }
-        itemsIndexed(data.entries) { index, row ->
-            DshSettingsRow(
-                title = if (row.type == "user") viewShareYou else "DSH",
-                subtitle = row.text.ifBlank { row.files.joinToString() }.limit(260),
-                trailing = { Checkbox(checked = index in selected, onCheckedChange = null) },
-                onClick = { selected = if (index in selected) selected - index else selected + index },
-            )
+            SharePane.File -> item {
+                DshSettingsSection {
+                    val formats = mapOf(Output.File to viewShareChatFile, Output.Html to viewShareWebPage, Output.Markdown to "Markdown")
+                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        formats.forEach { (out, name) ->
+                            FilterChip(format == out, { format = out }, { Text(name) }, enabled = canAct)
+                        }
+                    }
+                    val name = conversationStem(share.title, strings) + "." + format.suffix
+                    DshSettingsRow(name, subtitle = when (format) {
+                        Output.File -> viewShareFileHint
+                        Output.Html -> viewShareWebHint
+                        else -> viewShareMarkdownHint
+                    })
+                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (publish != null) OutlinedButton(enabled = outgoing, onClick = { send(format, name, true) }) {
+                            Text(commonSave)
+                        }
+                        Button(enabled = outgoing, onClick = { send(format, name) }) { Text(commonShare) }
+                    }
+                    DshSettingsRow(stateShareCode, enabled = outgoing, onClick = { send(Output.Code, stateShareCode) })
+                }
+            }
+            SharePane.Link -> item {
+                DshSettingsSection {
+                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ttlOptions.forEach { (id, text) ->
+                            FilterChip(id == ttl, { ttl = id }, { Text(text) }, enabled = canAct)
+                        }
+                    }
+                    DshSettingsRow(viewShareCreateLink, subtitle = viewShareLinkHint, enabled = outgoing && created?.saved != false, onClick = {
+                        val expiry = ttl
+                        decision = Confirmation(viewShareCreateLink, "$count · ${ttlOptions[expiry]}\n$ORIGIN\n$viewShareLinkHint\n\n$excerpt") {
+                            perform(viewShareLinkFailed) {
+                                val prepared = prepare(share)
+                                val link = withContext(Dispatchers.IO) {
+                                    val bytes = prepared.file().toByteArray()
+                                    if (bytes.size > FILE_LIMIT) throw TooLarge()
+                                    service.upload(bytes, prepared.title, expiry, live)
+                                }
+                                if (live()) {
+                                    created = link
+                                    links = listOf(link)
+                                    if (!link.saved) notice = remoteHostedCreatedUnsaved
+                                }
+                            }
+                        }
+                    })
+                    DshSettingsRow(remoteHostedMyLinks, enabled = canAct, onClick = ::manage)
+                }
+            }
+            SharePane.Select -> Unit
         }
     }
 }

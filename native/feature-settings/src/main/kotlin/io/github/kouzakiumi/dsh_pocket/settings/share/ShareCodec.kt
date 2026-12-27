@@ -78,22 +78,33 @@ private val localData = Regex("""/data/(?:user/\d+|data)/[A-Za-z0-9._]+""")
 private val userInfo = Regex("""(?i)([a-z][\w+.-]{0,15}://)[^/@\s]+@""")
 
 private val sensitiveHeader = Regex("""(?i)\b(?:cookie|authorization|passphrase|credentials?)["']?\s*[:=]""")
+private val privateHeaderValue = Regex("""(?i)(\b(?:cookie|set-cookie|passphrase|credentials?)["']?\s*[:=]\s*["']?)[^"'\r\n]+""")
 internal fun sensitivePreferences(text: String) =
     secret.containsMatchIn(text) || credential.containsMatchIn(text) ||
         userInfo.containsMatchIn(text) || sensitiveHeader.containsMatchIn(text)
 
 internal fun redactShare(value: String): String = value.replace(notes, "")
     .replace(images) { it.groupValues[1] }
-    .replace(credential) { it.groupValues[1] + "••••••" }
+    .replace(privateHeaderValue) { it.groupValues[1] + "••••••" }
+    .replace(credential) {
+        val value = it.value.removePrefix(it.groupValues[1])
+        if (value.startsWith('$') || value.startsWith('<') || value.all { c -> c == '*' || c == '•' }) it.value
+        else it.groupValues[1] + "••••••"
+    }
     .replace(secret, "••••••").replace(userInfo) { it.groupValues[1] + "••••••@" }
     .replace(homes, "~").replace(localData, "…")
 
-internal class ReplayEntry(
+internal data class ReplayEntry(
     val type: String, val time: Long, val text: String, val files: List<String> = emptyList(),
     val duration: Long? = null, val interrupted: Boolean = false, val pictures: List<ByteArray> = emptyList(),
     val plain: String? = null, val thinking: String? = null, val name: String? = null,
     val summary: String? = null, val status: String? = null, val verb: String? = null,
     val noticeKind: String? = null, val line: String? = null, val imageCount: Int = pictures.size,
+    val result: String? = null, val omitted: Int = 0, val model: String? = null,
+    // Selection and attachment ownership are local. Never put these identifiers in an export.
+    val messageKey: String? = null, val round: Int = 0, val turn: Int = 0,
+    val references: List<ImageAttachment> = emptyList(),
+    val arguments: JsonObject? = null,
 )
 
 internal data class ReplayRange(val first: Long, val last: Long, val total: Long)
@@ -101,6 +112,7 @@ internal data class ReplayRange(val first: Long, val last: Long, val total: Long
 internal class Replay(
     val title: String, val start: Instant, val entries: List<ReplayEntry>, val conversation: Boolean = true,
     val preferences: String? = null, val model: String? = null, val range: ReplayRange? = null,
+    val include: SharePrivacy = SharePrivacy(false, false, false),
 ) {
     fun markdown(strings: L10n) = continuationMarkdown(strings)
 
@@ -112,13 +124,37 @@ internal class Replay(
             put("schema", 1)
             put("title", title)
             put("start", start.toString())
-            putJsonObject("include") { put("thinking", false); put("tools", false) }
+            model?.let { put("model", it) }
+            range?.let { selection ->
+                putJsonObject("range") {
+                    put("from", selection.first)
+                    put("to", selection.last)
+                    put("of", selection.total)
+                }
+            }
+            putJsonObject("include") { put("thinking", include.thinking); put("tools", include.tools) }
             putJsonArray("entries") {
                 entries.forEach { item ->
                     addJsonObject {
                         put("type", item.type)
                         put("t", item.time)
-                        put("text", item.text)
+                        item.duration?.let { put("d", it) }
+                        if (item.type == "tool") {
+                            put("name", item.name.orEmpty())
+                            item.arguments?.let { put("args", it) }
+                            put("summary", item.summary.orEmpty())
+                            put("status", item.status ?: "cancelled")
+                            item.verb?.let { put("verb", it) }
+                            item.result?.let { put("result", it) }
+                            if (item.omitted > 0) put("more", item.omitted)
+                        } else put("text", item.text)
+                        item.plain?.let { put("plain", it) }
+                        item.model?.let { put("model", it) }
+                        item.noticeKind?.let { put("kind", it) }
+                        if (include.thinking) item.thinking?.let { put("think", it) }
+                        if (include.images && item.pictures.isNotEmpty()) putJsonArray("images") {
+                            item.pictures.forEach { bytes -> addJsonObject { put("id", pictureId(bytes)) } }
+                        }
                         if (item.interrupted) put("cut", true)
                         if (item.files.isNotEmpty()) putJsonArray("files") {
                             item.files.forEach { file -> addJsonObject { put("name", file) } }
@@ -136,6 +172,16 @@ internal class Replay(
         put("kind", "conversation")
         put("name", title)
         put("code", code())
+        if (include.images && entries.any { it.pictures.isNotEmpty() }) putJsonObject("assets") {
+            val seen = hashSetOf<String>()
+            for (entry in entries) for (bytes in entry.pictures) {
+                val id = pictureId(bytes)
+                if (seen.add(id)) putJsonObject(id) {
+                    put("type", pictureMime(bytes))
+                    put("data", Base64.getEncoder().encodeToString(bytes))
+                }
+            }
+        }
     }.toString() + "\n"
 }
 
@@ -190,34 +236,8 @@ internal fun marketShareCode(entry: MarketEntry): String {
 }
 
 /** Snapshot only finalized, visible messages. No extra history, tool args, reasoning or attachment reads. */
-internal fun conversation(items: List<ChatItem>, title: String, strings: L10n): Replay {
-    var start: Long? = null
-    var elapsed = 0L
-    fun time(at: Long?): Long {
-        if (at != null && at > 0) {
-            if (start == null) start = at
-            elapsed = maxOf(elapsed, at - checkNotNull(start))
-        }
-        return elapsed
-    }
-    val rows = items.mapNotNull { item ->
-        when (item) {
-            is UserChatItem -> {
-                val files = (item.files.map { it.name ?: strings.pluginsFile } +
-                    item.images.map { it.name ?: strings.viewShareImageMarker }).take(20).map {
-                    redactShare(it.substringAfterLast('/').substringAfterLast('\\')).limit(200)
-                }
-                val text = redactShare(item.text).limit(400_000)
-                if (text.isBlank() && files.isEmpty()) null else ReplayEntry("user", time(item.time), text, files)
-            }
-            is AssistantChatItem -> if (item.streaming || item.seq == null || item.text.isBlank()) null
-                else ReplayEntry("reply", time(item.time), redactShare(item.text).limit(400_000), interrupted = item.interrupted)
-            else -> null
-        }
-    }
-    return Replay(redactShare(title).lineSequence().first().limit(120).ifBlank { strings.pluginsChat },
-        start?.let(Instant::ofEpochMilli) ?: Instant.now(), rows)
-}
+internal fun conversation(items: List<ChatItem>, title: String, strings: L10n): Replay =
+    shareSource(items, title, strings).selectMessages(null, SharePrivacy(false, false, false))
 
 internal fun b64(value: ByteArray): String = Base64.getUrlEncoder().withoutPadding().encodeToString(value)
 internal fun sha256(value: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(value)
@@ -298,6 +318,8 @@ internal fun decodeShare(raw: String, strings: L10n, expected: ShareLink? = null
             name = row.str("name")?.limit(200), summary = row.str("summary")?.limit(2_000),
             status = row.str("status"), verb = row.str("verb")?.limit(120),
             noticeKind = row.str("kind"), line = row.str("line")?.limit(2_000),
+            result = row.str("result")?.limit(64000), model = row.str("model")?.limit(80),
+            arguments = row["args"] as? JsonObject,
             imageCount = (row["images"] as? JsonArray)?.size?.coerceAtMost(20) ?: 0)
     }
     val range = (body["range"] as? JsonObject)?.let {
@@ -307,8 +329,11 @@ internal fun decodeShare(raw: String, strings: L10n, expected: ShareLink? = null
         if (first != null && last != null && total != null && first <= last && last <= total)
             ReplayRange(first, last, total) else null
     }
+    val privacy = body["include"] as? JsonObject
     return Replay(body.str("title")?.limit(120) ?: strings.pluginsChat, start, rows,
-        model = body.str("model")?.limit(80), range = range)
+        model = body.str("model")?.limit(80), range = range,
+        include = SharePrivacy(privacy?.get("thinking") != JsonPrimitive(false),
+            privacy?.get("tools") != JsonPrimitive(false), pictures.isNotEmpty()))
 }
 
 // Imports describe a bundle; never materialize its settings, executable specs, skills or credentials.

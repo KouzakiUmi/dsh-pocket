@@ -114,6 +114,7 @@ internal sealed interface ShellEntry {
     class Share(
         val link: String? = null, val file: Uri? = null, val conversation: Conversation? = null,
         val hostedOnly: Boolean = false,
+        val replyKey: String? = null,
     ) : ShellEntry
     class Compose(
         val share: IncomingShare? = null, val voice: Boolean = false,

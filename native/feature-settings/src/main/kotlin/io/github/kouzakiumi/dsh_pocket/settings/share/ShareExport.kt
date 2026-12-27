@@ -51,17 +51,42 @@ internal fun shareText(context: Context, strings: L10n, text: String) {
 internal suspend fun export(
     context: Context, replay: Replay, format: Output, strings: L10n, current: () -> Boolean,
 ) {
-    val content = withContext(Dispatchers.Default) {
+    val content = exportContent(context, replay, format, strings)
+    shareContent(context, strings, replay.title, format, content, current)
+}
+
+private suspend fun exportContent(context: Context, replay: Replay, format: Output, strings: L10n) =
+    withContext(Dispatchers.Default) {
+        fun document() = replay.file().also { if (it.toByteArray().size > FILE_LIMIT) throw TooLarge() }
         when (format) {
             Output.Text, Output.Markdown -> replay.markdown(strings)
             Output.Code -> replay.code().let {
                 if (it.length + 34 <= 1800) "$ORIGIN/share/#p=$it" else it
             }
-            Output.Html -> context.html(replay.title, replay.file())
-            Output.File -> replay.file()
+            Output.Html -> context.html(replay.title, document())
+            Output.File -> document()
         }
     }
-    shareContent(context, strings, replay.title, format, content, current)
+
+internal suspend fun saveExport(
+    context: Context, replay: Replay, format: Output, strings: L10n, current: () -> Boolean,
+    publish: suspend (File, String) -> String,
+): String {
+    val suffix = requireNotNull(format.suffix)
+    val content = exportContent(context, replay, format, strings)
+    return withContext(Dispatchers.IO) {
+        check(current())
+        val directory = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "chat-export-").toFile()
+        val file = File(directory, conversationStem(replay.title, strings) + "." + suffix)
+        try {
+            file.writeText(content)
+            check(current())
+            publish(file, format.mime)
+        } finally {
+            file.delete()
+            directory.delete()
+        }
+    }
 }
 
 internal suspend fun sharePreferences(
@@ -88,7 +113,7 @@ private suspend fun shareContent(
     check(current())
     if (format.suffix == null) return shareText(context, strings, content)
     shareArtifact(context, strings, title, format.suffix, format.mime, null, current) {
-        content.toByteArray().also { if (it.size > FILE_LIMIT && format != Output.Markdown) throw TooLarge() }
+        content.toByteArray().also { if (it.size > FILE_LIMIT && format == Output.File) throw TooLarge() }
     }
 }
 
