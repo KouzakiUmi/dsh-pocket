@@ -60,6 +60,9 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellArchive
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellArchiveFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellArchiveStopsTurn
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellArchived
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellDeletePermanently
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellDeleteChatConfirmation
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellDeleteWarning
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellChatsLoadFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellContentSearchFailed
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellContentSearchLimit
@@ -73,6 +76,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellSearchChats
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellSearchContentHint
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.shellSearchingMessages
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.HttpWsCarrier
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
 
 /** Stable test tags for [SessionLibrary] Compose UI regressions. */
@@ -102,7 +106,7 @@ object SessionLibraryTags {
  *
  * - Reads via [SessionDirectory.from] and subscribes to [workspaceFeed] only while mounted
  *   (the host shell pauses its own subscription before entering this screen).
- * - Never permanently deletes sessions: only archives (with confirmation when running) and restores.
+ * - Archived deletion requires a fresh capability check and a separate destructive confirmation.
  * - Excludes subagent rows and prevents opening archived sessions before restore completes.
  */
 @Composable
@@ -113,6 +117,7 @@ fun SessionLibrary(
     onOpenSession: (String) -> Unit,
     modifier: Modifier = Modifier,
     archivedOnly: Boolean = false,
+    onDeleteArchived: (suspend (String) -> String?)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val controller = remember(carrier, scope, archivedOnly) {
@@ -120,6 +125,7 @@ fun SessionLibrary(
             initialFilter = if (archivedOnly) SessionLibraryFilter.Archived else SessionLibraryFilter.All)
     }
     val state by controller.state.collectAsState()
+    val epoch = state.epoch
     val currentOnOpenSession by rememberUpdatedState(onOpenSession)
 
     LaunchedEffect(controller) {
@@ -136,15 +142,20 @@ fun SessionLibrary(
         onQueryChange = controller::updateQuery,
         onFilterChange = controller::setFilter,
         onRetry = controller::reload,
-        onOpenActiveSession = { sessionId -> currentOnOpenSession(sessionId) },
-        onArchive = { sessionId, stopActivity -> controller.archive(sessionId, stopActivity) },
+        onOpenActiveSession = { sessionId ->
+            if (controller.canOpen(sessionId, epoch)) currentOnOpenSession(sessionId)
+        },
+        onArchive = { sessionId, stopActivity -> controller.archive(sessionId, stopActivity, epoch) },
         onRestore = { sessionId, openAfter ->
             controller.restore(
                 sessionId = sessionId,
+                epoch = epoch,
                 onRestored = if (openAfter) ({ currentOnOpenSession(sessionId) }) else null,
             )
         },
         onDismissActionError = controller::dismissActionError,
+        checkDeletion = { onDeleteArchived != null && carrier is HttpWsCarrier && carrier.supportsSessionDeletion() },
+        onDelete = { row, epoch -> onDeleteArchived?.let { controller.deleteArchived(row, epoch, it) } },
         modifier = modifier,
     )
 }
@@ -162,6 +173,8 @@ internal fun SessionLibraryContent(
     onRestore: (sessionId: String, openAfter: Boolean) -> Unit,
     onDismissActionError: () -> Unit,
     modifier: Modifier = Modifier,
+    checkDeletion: suspend () -> Boolean = { false },
+    onDelete: (SessionSummary, Long) -> Unit = { _, _ -> },
 ) {
     val colors = MaterialTheme.colorScheme
     val dshColors = DshThemeTokens.colors
@@ -169,8 +182,10 @@ internal fun SessionLibraryContent(
     val archive = state.filter == SessionLibraryFilter.Archived
     val terms = remember(state.query) { libraryTerms(state.query) }
     var autoFocus by remember { mutableStateOf(!archive) }
-    var confirmArchive by remember { mutableStateOf<SessionSummary?>(null) }
-    var confirmRestoreOpen by remember { mutableStateOf<SessionSummary?>(null) }
+    val epoch = state.epoch
+    var confirmArchive by remember(epoch, state.archivedIds, state.sessions) { mutableStateOf<SessionSummary?>(null) }
+    var confirmRestoreOpen by remember(epoch, state.archivedIds, state.sessions) { mutableStateOf<SessionSummary?>(null) }
+    var confirmDelete by remember(epoch, state.archivedIds, state.sessions) { mutableStateOf<SessionSummary?>(null) }
     val rows = remember(state.sessions, state.archivedIds, state.query, state.contentHits, state.filter) {
         state.rows
     }
@@ -318,7 +333,7 @@ internal fun SessionLibraryContent(
                         .testTag("session-library-prompt"),
                     style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
             }
-            state.loading && state.sessions.isEmpty() -> item(key = "loading") {
+            !state.workspaceFailed && (!state.workspaceReady || state.loading && state.sessions.isEmpty()) -> item(key = "loading") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -337,7 +352,7 @@ internal fun SessionLibraryContent(
                 }
             }
 
-            state.error != null && state.sessions.isEmpty() -> item(key = "error") {
+            state.workspaceFailed || state.error != null && state.sessions.isEmpty() -> item(key = "error") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -347,7 +362,7 @@ internal fun SessionLibraryContent(
                     verticalArrangement = Arrangement.spacedBy(DshSpace.sm),
                 ) {
                     Text(
-                        text = state.error.ifBlank { strings.shellChatsLoadFailed },
+                        text = strings.shellChatsLoadFailed,
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.error,
                     )
@@ -435,6 +450,7 @@ internal fun SessionLibraryContent(
             confirmButton = {
                 TextButton(
                     onClick = {
+                        if (confirmArchive !== session) return@TextButton
                         confirmArchive = null
                         onArchive(session.sessionId, true)
                     },
@@ -452,14 +468,35 @@ internal fun SessionLibraryContent(
     }
 
     confirmRestoreOpen?.let { session ->
+        var supported by remember(session, epoch) { mutableStateOf(false) }
+        LaunchedEffect(session, epoch) {
+            if (!session.running) {
+                supported = try { checkDeletion() }
+                catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                catch (_: Exception) { false }
+            }
+        }
         AlertDialog(
             onDismissRequest = { confirmRestoreOpen = null },
             modifier = Modifier.testTag(SessionLibraryTags.RestoreOpenDialog),
             title = { Text(session.title?.takeIf { it.isNotBlank() } ?: strings.commonUntitledChat) },
-            text = { Text(strings.shellRestoreBeforeOpening) },
+            text = {
+                Column {
+                    Text(strings.shellRestoreBeforeOpening)
+                    if (supported) TextButton({
+                        if (confirmRestoreOpen === session) {
+                            confirmRestoreOpen = null
+                            confirmDelete = session
+                        }
+                    }, Modifier.testTag("session-library-delete")) {
+                        Text(strings.shellDeletePermanently, color = dshColors.danger)
+                    }
+                }
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
+                        if (confirmRestoreOpen !== session) return@TextButton
                         confirmRestoreOpen = null
                         onRestore(session.sessionId, true)
                     },
@@ -473,6 +510,25 @@ internal fun SessionLibraryContent(
                     Text(strings.commonCancel)
                 }
             },
+        )
+    }
+    confirmDelete?.let { session ->
+        val title = session.title?.takeIf { it.isNotBlank() } ?: strings.commonUntitledChat
+        AlertDialog(
+            onDismissRequest = { confirmDelete = null },
+            title = { Text(strings.shellDeleteChatConfirmation(title)) },
+            text = { Text(strings.shellDeleteWarning) },
+            confirmButton = {
+                TextButton({
+                    if (confirmDelete === session) {
+                        confirmDelete = null
+                        onDelete(session, epoch)
+                    }
+                }, Modifier.testTag("session-library-delete-confirm")) {
+                    Text(strings.shellDeletePermanently, color = dshColors.danger)
+                }
+            },
+            dismissButton = { TextButton({ confirmDelete = null }) { Text(strings.commonCancel) } },
         )
     }
 }
