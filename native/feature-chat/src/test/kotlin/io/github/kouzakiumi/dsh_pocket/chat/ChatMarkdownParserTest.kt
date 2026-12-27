@@ -6,6 +6,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatMarkdownParserTest {
+    @Test fun codeFencesPreserveLeadingBlankLinesAndDiffHeadersUseTheRightInk() {
+        val code = ChatMarkdownParser.parse("~~~patch\n\n+++ file\n+added\n\n~~~").blocks.single() as MarkdownBlock.CodeBlock
+        assertEquals("\n+++ file\n+added\n", code.code)
+        assertEquals(CodeDiffLine.Meta, codeDiffLine("+++ file"))
+        assertEquals(CodeDiffLine.Meta, codeDiffLine("--- file"))
+        assertEquals(CodeDiffLine.Meta, codeDiffLine("diff a b"))
+        assertEquals(CodeDiffLine.Hunk, codeDiffLine("@@ -3 +2 @@"))
+        assertEquals(CodeDiffLine.Add, codeDiffLine("+added"))
+        assertEquals(CodeDiffLine.Delete, codeDiffLine("-deleted"))
+        assertEquals(CodeDiffLine.Context, codeDiffLine(""))
+        assertEquals(MarkdownBlock.ThematicBreak, ChatMarkdownParser.parse("- ".repeat(9000)).blocks.single())
+        assertFalse(ChatMarkdownParser.parse("* - *").blocks.first() is MarkdownBlock.ThematicBreak)
+    }
+
     @Test fun galleryUsesOnlyInlineRasterBlocksInOrderAndNeverIncludesWebOrWorkspaceTargets() {
         val first = MarkdownBlock.Image("First", "data:image/png;base64,dGVzdA==", true)
         val second = first.copy(alt = "Same data, another position")

@@ -110,7 +110,17 @@ object ChatMarkdownParser {
     private val ORDERED_ITEM = Regex("""^ {0,3}(\d{1,9})[.)]\s+(.*)$""")
     private val TASK_PREFIX = Regex("""^\[([ xX])]\s+(.*)$""")
     private val ALERT_TAG = Regex("""^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)]\s*$""", RegexOption.IGNORE_CASE)
-    private val THEMATIC_BREAK = Regex("""^ {0,3}(?:(\*\s*){3,}|(-\s*){3,}|(_\s*){3,})$""")
+    // Repeating a captured group in java.util.regex recurses once per separator character.
+    private fun thematicBreak(line: String): Boolean {
+        val start = line.indexOfFirst { it != ' ' }
+        if (start !in 0..3 || line[start] !in "*-_") return false
+        val marker = line[start]
+        var count = 0
+        for (i in start until line.length) {
+            if (line[i] == marker) count++ else if (!line[i].isWhitespace()) return false
+        }
+        return count >= 3
+    }
     private val TABLE_DELIM_CELL = Regex("""^:?-{1,}:?$""")
     private val SCHEME_PREFIX = Regex("""^([A-Za-z][A-Za-z0-9+.-]*):""")
 
@@ -226,6 +236,7 @@ object ChatMarkdownParser {
                 val body = StringBuilder()
                 var closed = false
                 index++
+                val firstLine = index
                 while (index < lines.size) {
                     val candidate = lines[index]
                     if (isClosingFence(candidate, markerChar, markerLen)) {
@@ -233,7 +244,7 @@ object ChatMarkdownParser {
                         index++
                         break
                     }
-                    if (body.isNotEmpty()) body.append('\n')
+                    if (index > firstLine) body.append('\n')
                     body.append(candidate)
                     index++
                 }
@@ -250,7 +261,7 @@ object ChatMarkdownParser {
             }
 
             // 3. Thematic breaks
-            if (THEMATIC_BREAK.matches(line)) {
+            if (thematicBreak(line)) {
                 addBlock(MarkdownBlock.ThematicBreak)
                 index++
                 continue
@@ -392,7 +403,7 @@ object ChatMarkdownParser {
         val trimmed = line.trim()
         if (FENCE_OPEN.containsMatchIn(line)) return true
         if (trimmed.startsWith("$$") || trimmed.startsWith("\\[")) return true
-        if (THEMATIC_BREAK.matches(line)) return true
+        if (thematicBreak(line)) return true
         if (HEADING.containsMatchIn(line)) return true
         if (trimmed.startsWith(">")) return true
         if (UNORDERED_ITEM.containsMatchIn(line) || ORDERED_ITEM.containsMatchIn(line)) return true

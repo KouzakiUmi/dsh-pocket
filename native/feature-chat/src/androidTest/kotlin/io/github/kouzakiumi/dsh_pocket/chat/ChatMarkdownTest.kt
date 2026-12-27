@@ -33,6 +33,19 @@ class ChatMarkdownTest {
     @get:Rule
     val rule = createComposeRule()
 
+    @Test fun patchFencesKeepOneSelectableBlockWhenTogglingWrap() {
+        val patch = "--- a\n+++ b\n@@ -1 +1 @@\n-old\n+new"
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                ChatMarkdown("~~~patch\n$patch\n~~~", labels = ChatMarkdownLabels(wrap = "Wrap", unwrap = "Unwrap"))
+            }
+        }
+        rule.onNodeWithTag("markdown_code_diff").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Wrap").performClick()
+        rule.onNodeWithContentDescription("Unwrap").assertIsDisplayed()
+        rule.onNodeWithText(patch).assertIsDisplayed()
+    }
+
     @Test fun chartOpensFullScreenWithTapReadoutAndExplicitExportActions() {
         val strings = L10n.forTag("en")
         val json = """{"type":"chart","kind":"bar","categories":["A","B"],"series":[{"values":[1,2]}]}"""
