@@ -62,7 +62,8 @@ private enum class ForumPrompt { Image, Send }
 
 @Composable
 internal fun ForumComposer(
-    api: ForumApi, s: L10n, site: JsonObject, draft: ForumDraft, onBack: () -> Unit, posted: (Long?) -> Unit,
+    api: ForumApi, s: L10n, site: JsonObject, draft: ForumDraft, onBack: () -> Unit,
+    onPublishedReply: (JsonObject) -> Unit = {}, posted: (Long?) -> Unit,
 ) = key(api, draft) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -187,10 +188,11 @@ internal fun ForumComposer(
                                     attach(api.upload(bytes, "image/jpeg", "jpg"))
                                 } else {
                                     val sent = forumDrafts.saved(api, topic?.id)
-                                    val topicId = api.publish(title.trim(), body.trim(), category, topic?.id, reply?.id("post_number"))
+                                    val post = api.publish(title.trim(), body.trim(), category, topic?.id, reply?.id("post_number"))
                                     ensureActive()
                                     forumDrafts.clearSent(api, topic?.id, sent)
-                                    posted(topicId)
+                                    if (topic != null && post != null) onPublishedReply(post)
+                                    posted(post?.id("topic_id"))
                                 }
                             } catch (failure: Exception) {
                                 if (failure is CancellationException) throw failure

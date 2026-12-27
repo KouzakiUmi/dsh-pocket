@@ -100,6 +100,7 @@ internal fun ForumFeedPage(
     val notifications = route.notifications
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var pagingError by remember { mutableStateOf<String?>(null) }
     var markAll by remember { mutableStateOf(false) }
     val categories = remember(site) { site.categories() }
 
@@ -115,13 +116,20 @@ internal fun ForumFeedPage(
         }
     }
     fun load(filter: ForumFeed = route, page: Int = 0) = perform {
+        pagingError = null
         if (state.filter != filter) {
             state.results = null
             state.next = null
             state.filter = filter
             state.canPost = null
         }
-        val result = api.feed(filter, page)
+        val result = try {
+            api.feed(filter, page)
+        } catch (e: Exception) {
+            if (e is CancellationException || page == 0) throw e
+            pagingError = e.forumMessage(s)
+            return@perform
+        }
         val previous = if (page == 0) emptyList() else state.results.orEmpty()
         val merged = (previous + result.rows).filter { it.id() != null }.distinctBy { it.id() to it.id("post_number") }
         state.next = if (result.more && merged.size > previous.size) page + if (notifications) result.rows.size else 1 else null
@@ -197,6 +205,13 @@ internal fun ForumFeedPage(
             }, Modifier.padding(16.dp))
         }
         items(entries.size) { i ->
+            // Only the home and notification feeds page on approach. Search retains its manual pagination.
+            if (route.search == null && i == (entries.size - 3).coerceAtLeast(0)) {
+                val next = state.next
+                LaunchedEffect(route, next, loading, pagingError) {
+                    if (next != null && !loading && pagingError == null && error == null) load(page = next)
+                }
+            }
             val row = entries[i]
             val id = if (notifications) row.id("topic_id") else row.id()
             val unread = notifications && !row.flag("read")
@@ -232,9 +247,9 @@ internal fun ForumFeedPage(
             }
         }
         state.next?.let { next -> item {
-            TextButton(onClick = { load(page = next) }, enabled = !loading, modifier = Modifier.fillMaxWidth()) {
-                Text(s.commonMore)
-            }
+            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            else DshSettingsRow(if (pagingError != null) s.commonRetry else s.commonMore,
+                subtitle = pagingError, onClick = { load(page = next) })
         } }
     }
     if (markAll) DshConfirmDialog(s.remoteForumMarkAllRead, api.base, s.commonConfirm, s.commonCancel,

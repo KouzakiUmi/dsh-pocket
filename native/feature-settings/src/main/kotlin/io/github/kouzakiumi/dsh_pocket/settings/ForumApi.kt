@@ -206,7 +206,7 @@ internal class ForumApi(val base: String, val grant: ForumGrant?, private val cl
         return null
     }
 
-    suspend fun publish(title: String, body: String, category: Long?, topic: Long?, reply: Long?): Long? {
+    suspend fun publish(title: String, body: String, category: Long?, topic: Long?, reply: Long?): JsonObject? {
         require(body.isNotBlank())
         val result = request("posts.json", method = "POST", form = buildMap {
             put("raw", body)
@@ -224,7 +224,7 @@ internal class ForumApi(val base: String, val grant: ForumGrant?, private val cl
         val post = if ("post" in result) result.nested("post") else result
         val id = post.id("topic_id") ?: throw ForumError(502)
         require(topic == null || topic == id)
-        return id
+        return post
     }
 
     suspend fun upload(bytes: ByteArray, mime: String, extension: String): String {
@@ -254,6 +254,15 @@ internal data class ForumTopic(val info: JsonObject, val posts: List<JsonObject>
     val closed = info.flag("closed") || info.flag("archived")
     val canReply = !closed && info.nested("details").flag("can_create_post")
     fun replace(post: JsonObject) = copy(posts = posts.map { if (it.id() == post.id()) post else it })
+    fun withReply(post: JsonObject): ForumTopic {
+        val postId = post.id() ?: return this
+        if (post.id("topic_id") != id || posts.any { it.id() == postId }) return this
+        val count = info.id("posts_count") ?: (posts.size + missing.size).toLong()
+        return copy(
+            info = JsonObject(info + ("posts_count" to JsonPrimitive(count + 1))),
+            posts = posts + post, missing = missing - postId,
+        )
+    }
     fun bookmark(post: JsonObject): Long? = if ("bookmark_id" in post) post.id("bookmark_id") else
         info.rows("bookmarks").firstOrNull {
             it.field("bookmarkable_type") == "Post" && it.id("bookmarkable_id") == post.id()

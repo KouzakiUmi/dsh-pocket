@@ -7,6 +7,8 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import okhttp3.*
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
@@ -15,6 +17,39 @@ import org.junit.Test
 
 class ForumSettingsTest {
     @get:Rule val rule = createComposeRule()
+
+    @Test fun returningFromAReplyRetainsTheLoadedPostsAndTheirActions() {
+        val reads = AtomicInteger()
+        val mock = OkHttpClient.Builder().addInterceptor { chain ->
+            reads.incrementAndGet()
+            Response.Builder().protocol(Protocol.HTTP_1_1).request(chain.request()).code(500).message("Fixture")
+                .body("{}".toResponseBody()).build()
+        }.build()
+        val api = ForumApi("https://forum.example.test", ForumGrant("test", "fixture"), mock)
+        val strings = L10n.forTag("en")
+        val route = ForumVisit(ForumLink(38L))
+        val info = Json.parseToJsonElement("""{"id":38,"title":"Test","details":{"can_create_post":true}}""").jsonObject
+        val first = Json.parseToJsonElement("""{"id":20,"topic_id":38,"post_number":1,"cooked":"First"}""").jsonObject
+        val reply = Json.parseToJsonElement("""{"id":21,"topic_id":38,"post_number":2,"cooked":"Reply"}""").jsonObject
+        route.detail.value = ForumTopic(info, listOf(first), emptyList())
+        val visible = mutableStateOf(true)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                if (visible.value) ForumTopicPage(api, strings, route, null, {}, {}, {}, {}, { visible.value = false }, {})
+            }
+        }
+        rule.onNodeWithTag("forum-post-20").assertExists()
+        rule.onNodeWithTag("forum-reply").performClick()
+        rule.onNodeWithTag("forum-topic").assertDoesNotExist()
+        rule.runOnIdle {
+            route.detail.value = checkNotNull(route.detail.value).withReply(reply)
+            visible.value = true
+        }
+        rule.onNodeWithTag("forum-post-20").assertExists()
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("forum-post-21"))
+        rule.onNodeWithTag("forum-post-21").assertExists()
+        assertEquals(0, reads.get())
+    }
 
     @Test fun returningToTheForumComposerRestoresTheUnsentTitleAndMessage() {
         val api = ForumApi("https://forum.example.test", ForumGrant("draft-login", "owner"))

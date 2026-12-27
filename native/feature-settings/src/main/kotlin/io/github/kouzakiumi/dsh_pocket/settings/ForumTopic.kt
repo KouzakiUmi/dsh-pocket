@@ -103,21 +103,25 @@ private fun ForumBodyView(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ForumTopicPage(
-    api: ForumApi, s: L10n, target: ForumLink, notice: String?, onBack: () -> Unit, visit: (ForumLink) -> Unit,
+    api: ForumApi, s: L10n, route: ForumVisit, notice: String?, onBack: () -> Unit, visit: (ForumLink) -> Unit,
     share: (String) -> Unit, onLogin: () -> Unit, reply: (ForumDraft) -> Unit, refreshUser: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val target = route.target
     val id = checkNotNull(target.topic)
-    var state by remember { mutableStateOf<ForumTopic?>(null) }
+    var state by route.detail
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var pagingError by remember { mutableStateOf<String?>(null) }
+    var more by remember { mutableStateOf<Long?>(null) }
     var browser by remember { mutableStateOf<String?>(null) }
     var image by remember { mutableStateOf<WorkspacePage.Media?>(null) }
     var message by remember { mutableStateOf(notice) }
-    var showEarlier by remember { mutableStateOf(false) }
+    var showEarlier by route.earlier
 
     fun perform(block: suspend () -> Unit) {
         if (busy) return
@@ -132,19 +136,35 @@ internal fun ForumTopicPage(
             } finally { busy = false }
         }
     }
-    fun reload() = perform { state = api.topic(id, target.post) }
+    fun reload() = perform {
+        pagingError = null
+        state = api.topic(id, target.post)
+    }
+    fun next(topic: ForumTopic) = perform {
+        pagingError = null
+        try {
+            state = api.more(topic)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            pagingError = e.forumMessage(s)
+            if (e is ForumError && e.status in setOf(401, 403)) refreshUser()
+        }
+    }
     fun showImage(url: String) = perform {
         val bytes = api.image(url)
         image = WorkspacePage.Media(WorkspaceFileKind.Image,
             WorkspaceFilePayload(bytes, WorkspaceFileStat(null, null, bytes.size.toLong())))
     }
-    fun link(number: Long? = null) = "${api.base}/t/topic/$id" + if (number != null && number > 1) "/$number" else ""
+    fun link(number: Long? = null): String {
+        val slug = state?.info?.field("slug")?.takeIf { it.matches(Regex("[a-zA-Z0-9_-]+")) } ?: "topic"
+        return api.base + "/t/$slug/$id" + if (number != null && number > 1) "/$number" else ""
+    }
     fun copy(number: Long?) {
         context.copyForumLink(link(number))
         message = s.remoteLinkCopied
     }
 
-    LaunchedEffect(api, target) { reload() }
+    LaunchedEffect(api, route) { if (state == null) reload() }
     val topic = state
     DshSettingsScaffold(
         s.remoteForumTopic, onNavigateBack = onBack, backContentDescription = s.commonBack,
@@ -194,6 +214,11 @@ internal fun ForumTopicPage(
         }
         val ordered = topic.posts.drop(start)
         items(ordered.size, key = { index -> checkNotNull(ordered[index].id()) }) { index ->
+            if (index == (ordered.size - 2).coerceAtLeast(0)) {
+                LaunchedEffect(topic.missing.firstOrNull(), busy, pagingError) {
+                    if (topic.missing.isNotEmpty() && !busy && pagingError == null && error == null) next(topic)
+                }
+            }
             val post = ordered[index]
             val postId = checkNotNull(post.id())
             val number = post.id("post_number")
@@ -221,29 +246,46 @@ internal fun ForumTopicPage(
                     val permitted = "liked" in post || summary?.get(if (liked) "can_undo" else "can_act").presetFlag() != false
                     TextButton(enabled = !busy && permitted && !post.flag("yours"), onClick = {
                         if (!api.signedIn) onLogin() else perform {
-                            api.like(postId, liked)
                             state = topic.replace(JsonObject(post + mapOf("liked" to JsonPrimitive(!liked),
                                 "like_count" to JsonPrimitive((count + if (liked) -1L else 1L).coerceAtLeast(0L)))))
+                            try { api.like(postId, liked) } catch (e: Exception) {
+                                state = topic
+                                throw e
+                            }
                         }
                     }) { Text((if (liked) s.remoteForumUnlike else s.remoteForumLike) + " · $count") }
-                    if (topic.canReply && number != null) TextButton(enabled = !busy, onClick = {
+                    if ((topic.canReply || !api.signedIn && !topic.closed) && number != null) TextButton(enabled = !busy, onClick = {
                         if (!api.signedIn) onLogin() else reply(ForumDraft(topic, post))
                     }) { Text(s.commonReply) }
                     TextButton(enabled = !busy && (bookmark != null || !post.flag("bookmarked")), onClick = {
                         if (!api.signedIn) onLogin() else perform {
-                            val changed = api.bookmark(postId, bookmark)
+                            state = topic.replace(JsonObject(post + ("bookmarked" to JsonPrimitive(bookmark == null))))
+                            val changed = try { api.bookmark(postId, bookmark) } catch (e: Exception) {
+                                state = topic
+                                throw e
+                            }
                             state = topic.replace(JsonObject(post + mapOf("bookmark_id" to JsonPrimitive(changed),
                                 "bookmarked" to JsonPrimitive(changed != null))))
+                            message = if (changed != null) s.remoteForumBookmarkAdded else s.remoteForumBookmarkRemoved
                         }
-                    }) { Text(if (bookmark == null) s.remoteForumBookmark else s.remoteForumRemoveBookmark) }
-                    TextButton(onClick = { copy(number) }) { Text(s.commonCopyLink) }
+                    }) {
+                        val active = post["bookmarked"].presetFlag() ?: (bookmark != null)
+                        Text(if (active) s.remoteForumRemoveBookmark else s.remoteForumBookmark)
+                    }
+                    if (number != null) TextButton(onClick = { more = number }) { Text(s.commonMore) }
                 }
             }
         }
         if (topic.missing.isNotEmpty()) item {
-            TextButton(enabled = !busy, onClick = { perform { state = api.more(topic) } }, modifier = Modifier.fillMaxWidth()) {
-                Text(s.commonMore)
-            }
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            else DshSettingsRow(if (pagingError != null) s.commonRetry else s.commonMore,
+                subtitle = pagingError, onClick = { next(topic) })
+        }
+    }
+    more?.let { number ->
+        DshBottomSheet({ more = null }, title = "#$number") {
+            DshSettingsRow(s.commonCopyLink, onClick = { more = null; copy(number) })
+            DshSettingsRow(s.commonOpenInWeb, onClick = { more = null; browser = link(number) })
         }
     }
     browser?.let { address ->

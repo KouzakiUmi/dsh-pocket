@@ -7,6 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -30,6 +31,13 @@ internal fun JsonObject.writableCategories() = categories().filter { "permission
     it["permission"] == JsonNull || it.id("permission") == 1L }
 
 internal class ForumDraft(val topic: ForumTopic? = null, val reply: JsonObject? = null, val category: Long? = null)
+
+/** Keep the reading position while a sheet, another topic or a reply editor is open. */
+internal class ForumVisit(val target: ForumLink) {
+    val key = java.util.UUID.randomUUID().toString()
+    val detail = mutableStateOf<ForumTopic?>(null)
+    val earlier = mutableStateOf(false)
+}
 
 private enum class ForumConfirm { Login, Accept, Logout, Address }
 
@@ -63,7 +71,8 @@ fun ForumSettings(
     var site by remember(host) { mutableStateOf(JsonObject(emptyMap())) }
     var user by remember(host) { mutableStateOf<JsonObject?>(null) }
     var draft by remember(host) { mutableStateOf<ForumDraft?>(null) }
-    val topics = remember(host) { mutableStateListOf<ForumLink>() }
+    val topics = remember(host) { mutableStateListOf<ForumVisit>() }
+    val reading = key(host) { rememberSaveableStateHolder() }
     val home = remember(host) { ForumFeedState(false) }
     val alerts = remember(host) { ForumFeedState(true) }
     var notifications by remember(host) { mutableStateOf(false) }
@@ -72,7 +81,7 @@ fun ForumSettings(
         val destination = returnAfterLogin
         if (host?.signedIn == true && destination != null) {
             returnAfterLogin = null
-            if (destination.first == host.base && topics.isEmpty()) topics.add(destination.second)
+            if (destination.first == host.base && topics.isEmpty()) topics.add(ForumVisit(destination.second))
         }
     }
 
@@ -118,8 +127,9 @@ fun ForumSettings(
             account = false
             returnAfterLogin = null
             notifications = false
+            topics.forEach { reading.removeState(it.key) }
             topics.clear()
-            if (destination.topic != null) topics.add(destination)
+            if (destination.topic != null) topics.add(ForumVisit(destination))
             incoming = null
         }
     }
@@ -171,7 +181,7 @@ fun ForumSettings(
     fun back() {
         when {
             account -> { account = false; address = host.base; if (!waiting) returnAfterLogin = null }
-            topics.isNotEmpty() -> topics.removeAt(topics.lastIndex)
+            topics.isNotEmpty() -> reading.removeState(topics.removeAt(topics.lastIndex).key)
             notifications -> notifications = false
             else -> onBack()
         }
@@ -179,8 +189,8 @@ fun ForumSettings(
 
     fun visit(target: ForumLink) {
         if (target.topic == null) return
-        if (topics.size >= 16) topics.removeAt(0)
-        topics.add(target)
+        if (topics.size >= 16) reading.removeState(topics.removeAt(0).key)
+        topics.add(ForumVisit(target))
     }
 
     BackHandler(enabled = draft == null) { back() }
@@ -188,13 +198,18 @@ fun ForumSettings(
         val composing = draft
         val topic = topics.lastOrNull()
         when {
-            composing != null -> ForumComposer(host, s, site, composing, onBack = { draft = null }) { published ->
+            composing != null -> ForumComposer(host, s, site, composing, onBack = { draft = null },
+                onPublishedReply = { post ->
+                    if (topic != null && topic.target.topic == post.id("topic_id")) {
+                        val before = topic.detail.value
+                        topic.detail.value = if (post.id() == null) null else before?.withReply(post)
+                    }
+                }) { published ->
                 draft = null
                 home.results = null
                 welcome = null
                 if (published != null) {
-                    if (topic?.topic == published) topics.removeAt(topics.lastIndex)
-                    visit(ForumLink(published))
+                    if (topic?.target?.topic != published) visit(ForumLink(published))
                 } else welcome = s.remoteForumPendingApproval
                 refresh++
             }
@@ -209,12 +224,12 @@ fun ForumSettings(
                         else -> confirm = ForumConfirm.Address
                     }
                 }, reload = { welcome = null; refresh++ })
-            topic != null -> key(topic) {
+            topic != null -> reading.SaveableStateProvider(topic.key) {
                 ForumTopicPage(host, s, topic, welcome, ::back, ::visit, onShare,
-                    onLogin = { returnAfterLogin = host.base to topic; account = true },
+                    onLogin = { returnAfterLogin = host.base to topic.target; account = true },
                     reply = { draft = it }, refreshUser = { refresh++ })
             }
-            else -> key(notifications) {
+            else -> reading.SaveableStateProvider(if (notifications) "notifications" else "feed") {
                 ForumFeedPage(host, s, site, user, if (notifications) alerts else home, welcome, ::back, ::visit,
                     onAccount = { account = true }, onAlerts = { notifications = true },
                     onPost = { draft = ForumDraft(category = it) }, refreshUser = { welcome = null; refresh++ })
