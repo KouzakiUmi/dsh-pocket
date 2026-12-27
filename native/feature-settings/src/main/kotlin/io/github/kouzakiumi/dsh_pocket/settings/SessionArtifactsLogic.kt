@@ -32,6 +32,9 @@ internal data class SessionArtifact(
     fun scoped(cwd: String?): Boolean = if (phone == null) sessionArtifactPath(path, cwd) == path
         else phone.valid && path == phone.path
     fun absolute(cwd: String?): String = phone?.path ?: artifactCopyPath(path, cwd)
+    // A chat image is the first successful read of this turn, even for a path in public Downloads.
+    fun alreadyDownloaded(cwd: String?): Boolean =
+        kind != ArtifactKind.Image && absolute(cwd).startsWith("/sdcard/Download/")
     val name = path.substringAfterLast('/')
     private val extension = name.substringAfterLast('.', "").takeIf { name.lastIndexOf('.') > 0 }.orEmpty().lowercase()
     val kind = when (extension) {

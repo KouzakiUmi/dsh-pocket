@@ -60,9 +60,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 
 /** Only the standalone application owns writes. The Flutter application's debug preview does not. */
-interface StandaloneChatHost {
-    fun saveLegacyDownload(input: java.io.InputStream, directory: java.io.File, name: String): java.io.File =
-        throw UnsupportedOperationException("Legacy downloads unavailable")
+interface StandaloneChatHost : io.github.kouzakiumi.dsh_pocket.settings.LegacyDownloadHost {
     val managedEngine: ManagedEngineHost? get() = null
     fun visualTimer(id: String, at: Long?, channel: String, title: String, text: String,
                     publicText: String, sessionId: String, host: String?) {}

@@ -189,6 +189,39 @@ internal fun SessionArtifactsContentBody(
         return ArtifactCopy(files, artifactHost, owner.sessionId, cwd, row.group.turn, row.file, local, snapshots, valid)
     }
     var preview by remember { mutableStateOf<ArtifactRow?>(null) }
+    var selected by remember { mutableStateOf<ArtifactRow?>(null) }
+    var menu by remember { mutableStateOf(false) }
+    var open by remember { mutableStateOf(false) }
+    // A slow launcher or Downloads provider must not block a different tile. Keep the work
+    // outside lazy rows, keyed to the exact turn, so scrolling or opening a preview cannot retarget it.
+    val activeRows = remember { mutableStateListOf<ArtifactRow>() }
+    val operations = mutableMapOf<ArtifactRow, ArtifactActions>()
+    for (item in activeRows) key(item) {
+        fun active() = valid() && item in activeRows
+        val operation = artifactActions(owner, files, item.file, remember { source(item, ::active) }, strings, ::active,
+            focused = { active() && selected == item && preview == null })
+        operations[item] = operation
+        val retain = selected == item || operation.workspace.busy
+        LaunchedEffect(retain, operation.workspace.notice) {
+            if (!retain) {
+                if (operation.workspace.notice != null) kotlinx.coroutines.delay(5_000)
+                if (selected != item && !operation.workspace.busy) activeRows.remove(item)
+            }
+        }
+    }
+    fun enabled(item: ArtifactRow): Boolean = operations[item]?.workspace?.busy != true &&
+        item.file.scoped(cwd) && (item.file.phone == null || local != null)
+    fun pick(item: ArtifactRow, options: Boolean) {
+        if (!valid() || !enabled(item)) return
+        if (!options && item.file.previewable(owner, files)) {
+            preview = item
+            return
+        }
+        if (item !in activeRows) activeRows.add(item)
+        selected = item
+        open = !options && (item.file.phone != null || files.canDownload)
+        menu = !open
+    }
     val opened = preview
     if (opened != null) {
         fun active() = valid() && preview === opened
@@ -210,15 +243,8 @@ internal fun SessionArtifactsContentBody(
         return
     }
 
-    var selected by remember { mutableStateOf<ArtifactRow?>(null) }
-    var menu by remember { mutableStateOf(false) }
-    var open by remember { mutableStateOf(false) }
     val row = selected
-    val actions = if (row == null) null else key(row) {
-        fun active() = valid() && selected == row && preview == null
-        artifactActions(owner, files, row.file, remember { source(row, ::active) }, strings, ::active)
-    }
-    val enabled = actions?.workspace?.busy != true
+    val actions = row?.let { operations[it] }
     if (open && actions != null) LaunchedEffect(row) {
         open = false
         if (valid()) actions.launch(ArtifactTarget.Open)
@@ -226,18 +252,10 @@ internal fun SessionArtifactsContentBody(
     val total = remember { groups?.uniqueCount() ?: 0 }
     if (inlineGroup != null) {
         InlineArtifactCard(inlineGroup, strings,
-            enabled = { enabled && it.scoped(cwd) && (it.phone == null || local != null) },
-            onPick = { item, options ->
-                if (valid() && enabled) {
-                    if (!options && item.file.previewable(owner, files)) preview = item
-                    else {
-                        selected = item
-                        if (!options && (item.file.phone != null || files.canDownload)) open = true else menu = true
-                    }
-                }
-            },
+            enabled = ::enabled,
+            onPick = ::pick,
             progress = { item ->
-                if (actions != null && row == item) WorkspaceFileProgress(actions.workspace, strings)
+                operations[item]?.let { WorkspaceFileProgress(it.workspace, strings) }
             })
     } else list.SaveableStateProvider("artifacts") {
         DshSettingsScaffold(
@@ -277,7 +295,7 @@ internal fun SessionArtifactsContentBody(
                         if (index > 0) DshSettingsDivider(indented = true)
                         val item = ArtifactRow(group, index)
                         val detail = file.detail(strings)
-                        val ready = enabled && file.scoped(cwd) && (file.phone == null || local != null)
+                        val ready = enabled(item)
                         DshSettingsRow(
                             file.name,
                             modifier = Modifier.testTag(item.id).semantics {
@@ -286,14 +304,7 @@ internal fun SessionArtifactsContentBody(
                             subtitle = detail,
                             leading = { ArtifactGlyph(file.kind.glyph, file.kind) },
                             enabled = ready,
-                            onClick = {
-                                if (ready && valid()) {
-                                    if (file.previewable(owner, files)) preview = item else {
-                                        selected = item
-                                        if (file.phone != null || files.canDownload) open = true else menu = true
-                                    }
-                                }
-                            },
+                            onClick = { pick(item, false) },
                         )
                         DshSettingsDivider(indented = true)
                         DshSettingsRow(
@@ -304,14 +315,9 @@ internal fun SessionArtifactsContentBody(
                             subtitle = file.name,
                             leading = { ArtifactGlyph(0xe004) },
                             enabled = ready,
-                            onClick = {
-                                if (ready && valid()) {
-                                    selected = item
-                                    menu = true
-                                }
-                            },
+                            onClick = { pick(item, true) },
                         )
-                        if (actions != null && row == item) WorkspaceFileProgress(actions.workspace, strings)
+                        operations[item]?.let { WorkspaceFileProgress(it.workspace, strings) }
                     }
                 }
             }
@@ -320,7 +326,7 @@ internal fun SessionArtifactsContentBody(
     if (row != null && menu && actions != null) {
         val file = row.file
         fun choose(action: () -> Unit) {
-            if (menu && selected == row && valid() && enabled) {
+            if (menu && selected == row && valid() && enabled(row)) {
                 menu = false
                 action()
             }
@@ -328,7 +334,12 @@ internal fun SessionArtifactsContentBody(
         val path = file.absolute(cwd)
         val canPreview = file.previewable(owner, files)
         val canOpen = file.phone != null || files.canDownload
-        val hint = if (!canPreview && !canOpen) strings.chatArtifactCopyPathOnly else null
+        val alreadyDownloaded = file.alreadyDownloaded(cwd)
+        val hint = when {
+            !canPreview && !canOpen -> strings.chatArtifactCopyPathOnly
+            alreadyDownloaded -> strings.chatAlreadyInDownloads
+            else -> null
+        }
         DshBottomSheet(onDismissRequest = { menu = false }, title = file.name,
             subtitle = listOfNotNull(file.description, path, hint).joinToString("\n")) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -341,7 +352,11 @@ internal fun SessionArtifactsContentBody(
                         choose { actions.launch(ArtifactTarget.OpenWith) }
                     }
                     ArtifactMenuRow("share", strings.commonShare, 0xe020) { choose { actions.launch(ArtifactTarget.Share) } }
-                    if (file.phone == null) ArtifactMenuRow("save", strings.pluginsSaveAsFile, 0xe02d) {
+                    if (!alreadyDownloaded) ArtifactMenuRow("save", strings.chatSaveToDownloads, 0xe02d,
+                        strings.chatDownloadsFolderHint) {
+                        choose { actions.workspace.download(file.path, null) }
+                    }
+                    if (file.phone == null) ArtifactMenuRow("save-as", strings.pluginsSaveAsFile, 0xe02d) {
                         choose { actions.workspace.save(file.path, null) }
                     }
                 }
@@ -375,7 +390,7 @@ private fun ArtifactGlyph(code: Int, kind: ArtifactKind? = null) {
 
 @Composable
 private fun InlineArtifactCard(
-    group: ArtifactTurn, strings: L10n, enabled: (SessionArtifact) -> Boolean,
+    group: ArtifactTurn, strings: L10n, enabled: (ArtifactRow) -> Boolean,
     onPick: (ArtifactRow, Boolean) -> Unit, progress: @Composable (ArtifactRow) -> Unit,
 ) {
     var expanded by rememberSaveable(group.endSeq) { mutableStateOf(false) }
@@ -392,7 +407,7 @@ private fun InlineArtifactCard(
             for (index in 0 until if (expanded) group.files.size else minOf(4, group.files.size)) {
                 val row = ArtifactRow(group, index)
                 val file = row.file
-                val ready = enabled(file)
+                val ready = enabled(row)
                 DshSettingsRow(file.name, subtitle = file.detail(strings), enabled = ready,
                     modifier = Modifier.testTag(row.id).combinedClickable(enabled = ready,
                         onLongClickLabel = strings.chatMoreActions, onLongClick = { onPick(row, true) },

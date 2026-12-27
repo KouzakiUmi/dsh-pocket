@@ -62,6 +62,9 @@ internal fun SessionArtifactPreview(
     BackHandler(onBack = onBack)
     DshSettingsScaffold(title = file.name, onNavigateBack = onBack, backContentDescription = strings.commonBack,
         actions = {
+            if (!file.alreadyDownloaded(null)) DownloadFileButton(strings, page != null && !actions.busy) {
+                if (current()) actions.download(file.path, null)
+            }
             if (file.phone == null) TextButton(
                 enabled = page != null && !actions.busy, modifier = Modifier.testTag("workspace-save"),
                 onClick = { if (current()) actions.save(file.path, null) },

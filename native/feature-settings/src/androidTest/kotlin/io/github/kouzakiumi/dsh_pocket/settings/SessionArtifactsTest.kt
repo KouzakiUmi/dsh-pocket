@@ -49,6 +49,34 @@ class SessionArtifactsTest {
         compose.waitUntil(5_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
     }
 
+    @Test fun twoDownloadsAreIndependentAndCancellingOneDoesNotPublishOrCancelTheOther() {
+        // Both fake streams wait forever before producing bytes. Never touch the device's public storage.
+        val host = Host()
+        val group = ArtifactTurn(2, 19, true, listOf(SessionArtifact("first.pdf"), SessionArtifact("second.pdf")))
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                SessionArtifactsContentBody(WorkspaceFileOwner(host, "s"), "/work", listOf(group),
+                    strings, { true }, {}, null, "local:", null, group)
+            }
+        }
+        for (index in 0..1) {
+            compose.onNodeWithTag("artifact-19-$index-actions").assertIsEnabled().performClick()
+            waitFor(hasTestTag("artifact-save"))
+            compose.onNodeWithTag("artifact-save").assert(hasText(strings.chatSaveToDownloads))
+                .performScrollTo().performClick()
+            compose.waitUntil(5_000) { host.calls.count { it.first == "workspaceFiles/readBytes" } == index + 1 }
+            compose.onNodeWithTag("artifact-19-$index-actions").assertIsNotEnabled()
+        }
+        compose.onAllNodesWithText(strings.chatSavingToDownloads).assertCountEquals(2)
+        compose.onAllNodesWithText(strings.commonCancel)[0].performClick()
+        waitFor(hasText(strings.commonCancelled))
+        compose.onNodeWithText(strings.chatSavingToDownloads).assertExists()
+        compose.onNodeWithText(strings.commonCancel).performClick()
+        compose.waitUntil(5_000) { compose.onAllNodesWithText(strings.commonCancelled).fetchSemanticsNodes().size == 2 }
+        assertEquals(listOf("first.pdf", "second.pdf"),
+            host.calls.filter { it.first == "workspaceFiles/readBytes" }.map { it.third })
+    }
+
     @Test fun deliveredCardExpandsAfterFourAndLongPressReusesTheScopedActionsWithoutReading() {
         val host = Host()
         val group = ArtifactTurn(2, 19, true, (1..5).map { SessionArtifact("out/art-$it.txt") })
@@ -118,6 +146,7 @@ class SessionArtifactsTest {
         waitFor(hasTestTag("artifact-preview"))
         compose.onNodeWithTag("artifact-share").assertExists()
         compose.onNodeWithTag("artifact-save").assertExists()
+        compose.onNodeWithTag("artifact-save-as").assertExists()
         compose.onNodeWithTag("artifact-copy").assertExists()
         compose.runOnIdle { owner.value = WorkspaceFileOwner(next, "s") }
         compose.onNodeWithTag("artifact-preview").assertDoesNotExist()
@@ -162,6 +191,7 @@ class SessionArtifactsTest {
         compose.onNodeWithTag("artifact-preview").assertDoesNotExist()
         compose.onNodeWithTag("artifact-open").assertDoesNotExist()
         compose.onNodeWithTag("artifact-save").assertDoesNotExist()
+        compose.onNodeWithTag("artifact-save-as").assertDoesNotExist()
         compose.onNodeWithTag("artifact-share").assertDoesNotExist()
         assertTrue(host.calls.isEmpty())
     }

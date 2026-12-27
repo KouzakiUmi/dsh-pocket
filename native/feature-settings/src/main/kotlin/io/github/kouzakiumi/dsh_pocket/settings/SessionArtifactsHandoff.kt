@@ -29,6 +29,7 @@ internal fun artifactActions(
     source: ArtifactCopy?,
     strings: L10n,
     current: () -> Boolean,
+    focused: () -> Boolean = current,
 ): ArtifactActions {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -42,13 +43,20 @@ internal fun artifactActions(
         notice = note ?: base.notice,
         copy = { path -> note = null; base.copy(path) },
         save = { path, stat -> note = null; base.save(path, stat) },
+        download = { path, stat ->
+            if (path == file.path && job == null && current()) {
+                note = null
+                base.download(path, stat)
+            }
+        },
+        fraction = base.fraction,
         pickUpload = null,
         cancel = if (active != null) ({ active.cancel() }) else base.cancel,
         open = if (note == null) base.open else null,
         share = if (note == null) base.share else null,
     )
     return ArtifactActions(progress) { target ->
-        if (!current() || (file.phone == null && !files.canDownload) || base.busy || job != null) return@ArtifactActions
+        if (!focused() || (file.phone == null && !files.canDownload) || base.busy || job != null) return@ArtifactActions
         if (file.phone != null && source == null) return@ArtifactActions
         val operation = scope.launch(start = CoroutineStart.LAZY) {
             var staged: File? = null
@@ -61,7 +69,7 @@ internal fun artifactActions(
                     output.outputStream().use { stream ->
                         fun progress(done: Long, total: Long?) {
                             ensureActive()
-                            if (!current()) throw CancellationException()
+                            if (!focused()) throw CancellationException()
                             if (total != null && total > 0) note = strings.chatDownloadingPercent(done * 100L / total)
                         }
                         if (source != null) source.copyTo(file.path, stream, ::progress)
@@ -70,7 +78,7 @@ internal fun artifactActions(
                     FileProvider.getUriForFile(context, "${context.packageName}.files", output)
                 }
                 ensureActive()
-                if (!current()) return@launch
+                if (!focused()) return@launch
                 val mime = MimeTypeMap.getSingleton()
                     .getMimeTypeFromExtension(file.name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
                 val intent = when (target) {

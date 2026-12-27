@@ -10,6 +10,45 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WorkspaceReaderTest {
+    @Test fun publicNamesUseOnlyTheSafeLeafAndReportTheNameRetainedByDownloads() {
+        assertEquals("report__.pdf", downloadName("out/ report?*.pdf "))
+        assertEquals("one_two.txt", downloadName("dir/one\\two.txt"))
+        assertEquals("file", downloadName("../../.."))
+        assertEquals("file", downloadName("path/  "))
+        assertEquals("DSH-Go/report (1).pdf", PublicDownload("report (1).pdf").relativePath)
+    }
+
+    @Test fun onlyCompleteCurrentDownloadsArePublishedAndFailedRowsAreDiscarded(): Unit = runBlocking {
+        var live = true
+        var discarded = 0
+        var commits = 0
+        suspend fun publish(bytes: ByteArray, accepted: Boolean, retire: Boolean = false): ByteArray {
+            val result = object : java.io.ByteArrayOutputStream() {
+                override fun close() {
+                    super.close()
+                    if (retire) live = false
+                }
+            }
+            publishPendingDownload(bytes.inputStream(), { live }, { result },
+                { commits++; accepted }, { discarded++ })
+            return result.toByteArray()
+        }
+        assertArrayEquals(byteArrayOf(), publish(byteArrayOf(), true))
+        val payload = ByteArray(100_000) { it.toByte() }
+        assertArrayEquals(payload, publish(payload, true))
+        assertTrue(runCatching { publish(payload, false) }.exceptionOrNull() is java.io.IOException)
+        assertTrue(runCatching { publish(payload, true, retire = true) }.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+        assertEquals(3, commits)
+        assertEquals(2, discarded)
+        live = true
+        val denied = runCatching {
+            publishPendingDownload(payload.inputStream(), { live }, { throw SecurityException() },
+                { error("permission denial cannot publish") }, { discarded++ })
+        }.exceptionOrNull()
+        assertTrue(denied is SecurityException)
+        assertEquals(3, discarded)
+    }
+
     @Test fun generatedGalleryRequiresTheSelectedResultAndNeverStartsAHiddenVideo() {
         val foreign = listOf("/a.png", "../a.png", "ftp:other.png", "https://site/b.png",
             "~/a.png", "C:/a.png", "image.pdf", "data:video/mp4,a.mp4")
@@ -214,6 +253,15 @@ class WorkspaceReaderTest {
             save()
             assertEquals(listOf("workspaceFiles/stat", "workspaceFiles/readBytes", "workspaceFiles/stat", "publish"), calls)
             assertArrayEquals(byteArrayOf(0, 1, -1), destination.toByteArray())
+            assertTrue(directory.listFiles()!!.isEmpty())
+            var live = true
+            val retired = runCatching {
+                withVerifiedWorkspaceFile(directory, files, "doc", null,
+                    { received, _ -> if (received > 0) live = false }, null, { live }) { _, _ ->
+                    error("A changed owner cannot create a public file")
+                }
+            }.exceptionOrNull()
+            assertTrue(retired is kotlinx.coroutines.CancellationException)
             assertTrue(directory.listFiles()!!.isEmpty())
         } finally {
             directory.delete()

@@ -74,7 +74,8 @@ internal fun WorkspaceArtifactPreview(
         LaunchedEffect(owner, file) { onBack() }
         return
     }
-    BrowserForLogin(owner, strings, onBack, renderMarkdown, null, file.path, current)
+    BrowserForLogin(owner, strings, onBack, renderMarkdown, null, file.path, current,
+        alreadyDownloaded = file.alreadyDownloaded(cwd))
 }
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -87,6 +88,7 @@ private fun BrowserForLogin(
     sessionFiles: (() -> List<String>)?,
     initialFile: String?,
     ownerCurrent: () -> Boolean = { true },
+    alreadyDownloaded: Boolean = false,
 ) {
     key(owner, initialFile) {
         val carrier = owner.carrier
@@ -176,6 +178,11 @@ private fun BrowserForLogin(
                 backContentDescription = strings.commonBack,
                 actions = {
                     if (!target.folder && canDownload) {
+                        if (!alreadyDownloaded && stat?.absolutePath?.startsWith("/sdcard/Download/") != true) {
+                            DownloadFileButton(strings, !actions.busy && page != null && page != WorkspacePage.Changed) {
+                                actions.download(target.path, stat)
+                            }
+                        }
                         TextButton(
                             modifier = Modifier.testTag("workspace-save"),
                             enabled = !actions.busy && page != null && page != WorkspacePage.Changed,
@@ -373,6 +380,11 @@ private fun BrowserForLogin(
                     actions.copy(entry.path)
                 })
                 if (!entry.directory && canDownload) {
+                    DshSettingsRow(strings.chatSaveToDownloads, modifier = Modifier.testTag("workspace-download"),
+                        subtitle = strings.chatDownloadsFolderHint, leading = { DshGlyph(0xe02d) }, onClick = {
+                            menu = null
+                            actions.download(entry.path, null)
+                        })
                     DshSettingsRow(strings.pluginsSaveAsFile, onClick = {
                         menu = null
                         actions.save(entry.path, null)

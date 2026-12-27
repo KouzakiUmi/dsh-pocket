@@ -21,6 +21,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.DshConfirmDialog
+import io.github.kouzakiumi.dsh_pocket.core.design.DshBeat
+import io.github.kouzakiumi.dsh_pocket.core.design.LocalDshFeedback
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import java.io.File
@@ -37,6 +39,8 @@ internal class WorkspaceFileActions(
     val cancel: (() -> Unit)?,
     val open: (() -> Unit)?,
     val share: (() -> Unit)?,
+    val download: (String, WorkspaceFileStat?) -> Unit,
+    val fraction: Float? = null,
 )
 
 private data class Export(val path: String, val expected: WorkspaceFileStat?) {
@@ -113,10 +117,11 @@ private suspend fun Context.export(
     uri: Uri,
     files: WorkspaceFileClient,
     image: ArtifactCopy?,
+    current: () -> Boolean,
     progress: (Long, Long?) -> Unit,
 ) {
     require(uri.scheme == ContentResolver.SCHEME_CONTENT)
-    publishWorkspaceFile(cacheDir, files, file.path, file.expected, progress, image) {
+    publishWorkspaceFile(cacheDir, files, file.path, file.expected, progress, image, current) {
         checkNotNull(contentResolver.openOutputStream(uri, "wt"))
     }
 }
@@ -129,17 +134,53 @@ internal suspend fun publishWorkspaceFile(
     expected: WorkspaceFileStat?,
     progress: (Long, Long?) -> Unit = { _, _ -> },
     image: ArtifactCopy? = null,
+    current: () -> Boolean = { true },
     destination: () -> OutputStream,
 ) {
-    directory.staging { sink, source ->
-        val size = if (image == null) files.copyTo(path, sink, expected, progress = progress).bytes
-            else image.copyTo(path, sink, progress)
-        sink.flush()
-        currentCoroutineContext().ensureActive()
+    withVerifiedWorkspaceFile(directory, files, path, expected, progress, image, current) { source, size ->
         destination().use {
             check(copyWorkspaceStream(source, it, WORKSPACE_FILE_TRANSFER_LIMIT) == size)
         }
     }
+}
+
+/** Both Downloads and the system document picker consume the same bounded, verified private copy. */
+internal suspend fun <T> withVerifiedWorkspaceFile(
+    directory: File, files: WorkspaceFileClient, path: String, expected: WorkspaceFileStat?,
+    progress: (Long, Long?) -> Unit, image: ArtifactCopy?, current: () -> Boolean,
+    publish: suspend (InputStream, Long) -> T,
+): T {
+    val task = currentCoroutineContext()
+    fun verify() {
+        task.ensureActive()
+        if (!current()) throw CancellationException()
+        if (image == null && !files.canDownload) throw DshRemoteException("workspace-file/unsupported", "Unavailable")
+    }
+    fun report(done: Long, total: Long?) {
+        verify()
+        progress(done, total)
+    }
+    verify()
+    return directory.staging { sink, source ->
+        val size = if (image == null) checkNotNull(files.copyTo(path, sink, expected, progress = ::report).bytes)
+            else image.copyTo(path, sink, ::report)
+        sink.flush()
+        verify()
+        publish(source, size)
+    }
+}
+
+internal fun L10n.downloadFailure(error: Exception): String = when (error) {
+    is SecurityException -> stateStoragePermission
+    is DshClosedException, is DshTransportException -> commonEngineUnreachable
+    is DshRemoteException -> when (error.code) {
+        "workspace-file/changed" -> viewArtifactChanged
+        "workspace-file/too-large" -> stateFileConnectionLimit
+        "workspace-file/not-found" -> stateFileMissing
+        "workspace-file/unsupported", "workspace-file/not-allowed" -> stateFileReadUnsupported
+        else -> commonSaveFailedRetry
+    }
+    else -> commonSaveFailedRetry
 }
 
 private suspend fun Context.sendFile(batch: Batch, pick: Pick): String {
@@ -185,13 +226,30 @@ internal fun workspaceFileActions(
 ): WorkspaceFileActions {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val feedback = LocalDshFeedback.current
+    var fraction by remember { mutableStateOf<Float?>(null) }
+    var confirmationNotice by remember { mutableStateOf<PublicDownload?>(null, referentialEqualityPolicy()) }
+    var permission by remember { mutableStateOf<CompletableDeferred<Boolean>?>(null) }
+    val askWrite = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val waiting = permission
+        permission = null
+        waiting?.complete(granted && current())
+    }
     var pendingExport by remember { mutableStateOf<Export?>(null) }
     var pendingUpload by remember { mutableStateOf<WorkspaceFileUpload?>(null) }
     var confirmation by remember { mutableStateOf<Batch?>(null) }
     var job by remember { mutableStateOf<Job?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     var saved by remember { mutableStateOf<SavedDocument?>(null) }
-    fun idle() = current() && job == null && pendingExport == null && pendingUpload == null && confirmation == null
+    fun idle() = current() && job == null && permission == null && pendingExport == null && pendingUpload == null && confirmation == null
+    LaunchedEffect(confirmationNotice) {
+        val recent = confirmationNotice ?: return@LaunchedEffect
+        delay(5_000)
+        if (confirmationNotice === recent) {
+            if (notice == strings.chatSavedToDownloadsPath(recent.relativePath)) notice = null
+            confirmationNotice = null
+        }
+    }
     fun transfer(block: suspend CoroutineScope.() -> Unit) {
         if (!idle()) return
         val operation = scope.launch(start = CoroutineStart.LAZY, block = block)
@@ -207,7 +265,7 @@ internal fun workspaceFileActions(
             transfer {
                 try {
                     withContext(Dispatchers.IO) {
-                        context.export(target, uri, files, image) { done, total ->
+                        context.export(target, uri, files, image, current) { done, total ->
                             if (current() && job?.isActive == true) notice = if (total == null) "$done B" else "$done / $total B"
                         }
                     }
@@ -299,6 +357,53 @@ internal fun workspaceFileActions(
     return WorkspaceFileActions(
         busy = !idle(),
         notice = notice,
+        fraction = fraction,
+        download = { path, expected ->
+            val eligible = image?.canDownload(path) ?: (files.canDownload && validWorkspaceFilePath(path))
+            if (idle() && eligible) transfer {
+                saved = null
+                confirmationNotice = null
+                notice = strings.chatSavingToDownloads
+                try {
+                    val target = Export(path, expected)
+                    val result = withContext(Dispatchers.IO) {
+                        withVerifiedWorkspaceFile(context.cacheDir, files, path, expected, { done, total ->
+                            fraction = if (total != null && total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else null
+                        }, image, current) { source, _ ->
+                            context.publishPublicDownload(source, path, target.mime,
+                                current = { current() && (image?.stillReadable() ?: files.canDownload) },
+                                requestWrite = {
+                                    withContext(Dispatchers.Main.immediate) {
+                                        if (!current() || permission != null) throw CancellationException()
+                                        val pending = CompletableDeferred<Boolean>()
+                                        permission = pending
+                                        try {
+                                            askWrite.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                                        } catch (_: Exception) {
+                                            permission = null
+                                            throw SecurityException("Storage request unavailable")
+                                        }
+                                        pending.await()
+                                    }
+                                })
+                        }
+                    }
+                    ensureActive()
+                    if (current()) {
+                        confirmationNotice = result
+                        notice = strings.chatSavedToDownloadsPath(result.relativePath)
+                        feedback.emit(DshBeat.Success)
+                    }
+                } catch (e: CancellationException) {
+                    notice = strings.commonCancelled
+                    throw e
+                } catch (e: Exception) {
+                    if (current()) notice = strings.downloadFailure(e)
+                } finally {
+                    fraction = null
+                }
+            }
+        },
         copy = { path ->
             if (idle()) {
                 try {
@@ -354,8 +459,17 @@ internal fun workspaceFileActions(
 }
 
 @Composable
+internal fun DownloadFileButton(strings: L10n, enabled: Boolean, download: () -> Unit) {
+    IconButton(download, enabled = enabled, modifier = Modifier.testTag("workspace-download")) {
+        io.github.kouzakiumi.dsh_pocket.core.design.DshGlyph(0xe02d, strings.chatSaveToDownloads, color = LocalContentColor.current)
+    }
+}
+
+@Composable
 internal fun WorkspaceFileProgress(actions: WorkspaceFileActions, strings: L10n) {
-    if (actions.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    val fraction = actions.fraction
+    if (actions.busy && fraction != null) LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+    else if (actions.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     actions.notice?.let { Text(it, Modifier.padding(horizontal = 16.dp).testTag("workspace-notice")) }
     if (actions.cancel != null || actions.open != null) {
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
