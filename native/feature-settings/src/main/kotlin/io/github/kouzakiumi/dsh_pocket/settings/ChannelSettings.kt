@@ -225,7 +225,10 @@ internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, initial: String?
             onConfirm = {
                 assignment = null
                 val before = data ?: return@DshConfirmDialog
-                execute(strings.commonSaveFailed) { routes.assign(row, id, turnOn, before).directory }
+                execute(strings.commonSaveFailed) {
+                    val change = routes.assign(row, id, turnOn, before)
+                    change.directory.copy(restartRequired = change.restartRequired)
+                }
             },
         )
     }

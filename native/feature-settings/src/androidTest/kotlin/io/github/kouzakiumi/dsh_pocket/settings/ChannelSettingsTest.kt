@@ -8,6 +8,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelInUse
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelRestartNow
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelRestartLater
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelSavedRestartHint
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.agentLiveEnd
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.channelNeedsAddressAndKey
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
@@ -183,6 +184,34 @@ class ChannelSettingsTest {
         assertEquals("c1", use.text("channelId"))
         assertEquals("claude", use.text("backend"))
         assertEquals("true", use.getValue("on").jsonPrimitive.content)
+    }
+
+    @Test fun directSwitchKeepsTheHostsRestartHintAfterReadbackAndClearsItOnTheNextSwitch() {
+        val channel = FakeAgentChannel()
+        show(object : AgentChannel {
+            override suspend fun request(op: String, args: JsonObject, timeout: Duration): JsonElement {
+                val reply = channel.request(op, args, timeout)
+                if (op != "channel-use") return reply
+                // Only the write reports whether running sessions need to restart.
+                return buildJsonObject { put("restartRequired", args.getValue("on")) }
+            }
+        })
+
+        fun switchChannel() {
+            awaitText("Claude")
+            compose.onNodeWithText("Claude").performClick()
+            compose.onNodeWithText(strings.commonConfirm).performClick()
+        }
+
+        switchChannel()
+        awaitText(strings.channelSavedRestartHint)
+        compose.onNodeWithText(strings.channelSavedRestartHint).assertIsDisplayed()
+        switchChannel()
+        await("channel-add")
+        compose.onNodeWithText(strings.channelSavedRestartHint).assertDoesNotExist()
+        val changes = channel.requests.filter { it.op == "channel-use" }
+        assertEquals(listOf(JsonPrimitive(true), JsonPrimitive(false)), changes.map { it.args["on"] })
+        assertTrue(changes.all { it.args["restartLive"] == JsonPrimitive(false) })
     }
 
     @Test fun singleRouteCanBeReturnedToItsAccount() {
