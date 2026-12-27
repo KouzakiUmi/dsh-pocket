@@ -146,6 +146,42 @@ class AgentControllerTest {
         assertEquals(1, ops("instruction-file-save"))
     }
 
+    @Test fun keyRowsMaskDetailsAndCannotBeReusedAfterRefreshOrSignOut() = runBlocking {
+        var signedIn = true
+        val store = AgentKeyStore(channel, "codex") { signedIn }
+        val json = """{"backend":"codex","active":"one","keys":[{"name":"OpenAI","id":"one","keyTail":"masked1234","model":"m[1m]"}]}"""
+        replies["api-keys"] = { json }
+        replies["api-key-use"] = { json }
+        val first = store.load()
+        assertEquals("API Key …1234 · m", first.rows.single().detail)
+        val current = store.load()
+        assertTrue(runCatching { store.remove(first, first.rows.single()) }.isFailure)
+        assertTrue(runCatching { store.remove(current, first.rows.single()) }.isFailure)
+        val selected = store.use(current, null)
+        assertEquals("null", sent.last().second["keyId"].toString())
+        signedIn = false
+        assertTrue(runCatching { store.remove(selected, selected.rows.single()) }.isFailure)
+        assertEquals(0, ops("api-key-remove"))
+    }
+
+    @Test fun apiKeyTargetRulesAndPiModelRequirementsAreEnforcedBeforeSaving() = runBlocking {
+        val pi = AgentKeyStore(channel, "acp:pi") { true }
+        replies["api-keys"] = { """{"backend":"acp:pi","keys":[]}""" }
+        replies["api-key-save"] = { """{"backend":"acp:pi","keys":[]}""" }
+        val endpoints = pi.load()
+        suspend fun save(url: String, model: String) = pi.save(endpoints, "", url, "demo value", model, "openai-responses")
+        assertTrue(runCatching { save("https://example.org/v1", "") }.isFailure)
+        assertTrue(runCatching { save("https://somebody@example.org", "m") }.isFailure)
+        assertTrue(runCatching { pi.use(endpoints, null) }.isFailure)
+        assertEquals(0, ops("api-key-save"))
+        save("https://example.org/v1", "a,b")
+        val request = sent.last().second
+        assertEquals("example.org", request["name"]!!.jsonPrimitive.content)
+        assertEquals("demovalue", request["key"]!!.jsonPrimitive.content)
+        assertEquals("a,b", request["model"]!!.jsonPrimitive.content)
+        assertEquals("openai-responses", request["api"]!!.jsonPrimitive.content)
+    }
+
     @Test fun signInOnlyOpensTheExpectedBackendChallenge() {
         fun page(backend: String, url: String, method: String, extra: String): String? {
             val job = AgentLogin(Json.parseToJsonElement("""{"backend":"$backend","state":"waiting","loginId":"j1",

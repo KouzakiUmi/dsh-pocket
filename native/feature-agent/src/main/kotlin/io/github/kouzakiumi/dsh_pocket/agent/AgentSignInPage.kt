@@ -55,6 +55,7 @@ internal fun AgentSignInPage(
     var code by remember { mutableStateOf("") }
     var opened by remember { mutableStateOf<String?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
+    var keys by remember { mutableStateOf(false) }
     val command = loginCommand(backend.id, local)
 
     fun apply(result: AgentLogin) {
@@ -176,6 +177,15 @@ internal fun AgentSignInPage(
     val authenticated = signedIn || (view?.account ?: backend.oauth ?: backend.auth) == "ok"
     val available = !checking && !busy && waiting == null
     BackHandler(onBack = back)
+    if (keys) {
+        AgentKeyPage(channel, backend.id, s, current = { keys && client.active() }) {
+            keys = false
+            status = null
+            signedIn = false
+            refresh++
+        }
+        return
+    }
     if (switch && view != null) AlertDialog(
         onDismissRequest = { switch = false }, title = { Text(s.agentSignInSwitchTitle) },
         text = { Text(s.agentSignInSwitchBody(backend.label)) },
@@ -217,9 +227,22 @@ internal fun AgentSignInPage(
                         if (available && client.active()) switch = true
                     })
                 }
-                if (onChannels != null && backend.id != "acp:dsh" && (backend.activeChannel != null || backend.oauth != null)) {
+                if (onChannels != null && backend.id !in setOf("acp:dsh", "acp:pi") &&
+                    (backend.activeChannel != null || backend.oauth != null)) {
                     DshSettingsRow(s.agentSettingsChannels, subtitle = backend.activeChannel?.text("name") ?: s.channelOfficial,
                         enabled = available, onClick = { if (available && client.active()) onChannels() })
+                } else if (backend.id in agentKeyBackends) {
+                    val title = when (backend.id) {
+                        "acp:agy" -> s.agentApiKeyUseGemini
+                        "acp:pi" -> s.agentEndpointsTitle
+                        else -> s.agentApiKeyUse
+                    }
+                    DshSettingsRow(title, Modifier.testTag("agent-login-keys"), subtitle = when (backend.id) {
+                        "acp:agy" -> s.agentApiKeyGeminiHint
+                        "acp:pi" -> s.agentEndpointsHint
+                        "claude" -> s.agentApiKeyClaudeHint
+                        else -> s.agentApiKeyCodexHint
+                    }, enabled = available, onClick = { if (available && client.active()) keys = true })
                 }
             }
         }
