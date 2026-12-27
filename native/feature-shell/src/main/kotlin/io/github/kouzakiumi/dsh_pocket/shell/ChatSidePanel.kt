@@ -169,7 +169,7 @@ internal fun ConversationQuickPanel(
     rename: (() -> Unit)?, onAddSsh: (() -> Unit)? = null,
     sharedJobs: SessionJobs? = null, manageSchedule: ((String) -> Unit)? = null,
 ) {
-    val view = model.chatView
+    val view = model.chatView?.state
     var plugins by remember(view) { mutableStateOf(view?.overviewPlugins == true) }
     val feedback = androidx.compose.ui.platform.LocalHapticFeedback.current
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {

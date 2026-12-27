@@ -105,7 +105,7 @@ internal fun ConversationDetails(
     val calls = remember(frame.items) {
         frame.items.filterIsInstance<ToolChatItem>().filter { it.name in agentTools }.asReversed()
     }
-    val view = model.chatView
+    val view = model.chatView?.state
     val visit = remember(chat, view, initial, initialTurn, resume) {
         DetailVisit(initial.takeUnless { resume },
             view?.lastDetailTab?.takeUnless { presentation == DetailPresentation.Page } ?: DetailTab.Trajectory,
