@@ -91,8 +91,13 @@ internal class LocalPluginArchive private constructor(
                     throw error
                 }
             }
-            return GzipSource(input).buffer().use { gzip ->
+            val compressed = input.buffer()
+            return GzipSource(compressed).buffer().use { gzip ->
                 try {
+                    // The gzip framing reader checks the signature and trailer. Also require DEFLATE
+                    // and no reserved flags before trusting a stream that an installer must accept.
+                    compressed.require(4)
+                    require(compressed.buffer[2].toInt() == 8 && (compressed.buffer[3].toInt() and 0xe0) == 0)
                     PluginTar(gzip).read()
                 } catch (error: IOException) {
                     throw diskError ?: IllegalArgumentException("Invalid plugin archive", error)
