@@ -42,13 +42,35 @@ fun ProviderSettings(
 @Composable
 fun ProviderSettings(
     carrier: DshCarrier, strings: L10n, localSecrets: SecretStore?, workOnly: Boolean, entry: ProviderEntry, onBack: () -> Unit,
+) = ProviderSettings(carrier, strings, localSecrets, workOnly, entry, null, {}, onBack)
+
+@NonSkippableComposable
+@Composable
+fun ProviderSettings(
+    carrier: DshCarrier, strings: L10n, localSecrets: SecretStore?, workOnly: Boolean, entry: ProviderEntry,
+    onAccount: (() -> Unit)?, onConfigurationChanged: () -> Unit, onBack: () -> Unit,
+    localOrigin: String? = null, current: () -> Boolean = { false },
 ) {
     key(ProviderOwner(carrier, localSecrets), workOnly, entry) {
         val scope = rememberCoroutineScope()
+        val changed by rememberUpdatedState(onConfigurationChanged)
         val controller = remember {
-            ProviderController(ProviderApi(carrier, localSecrets?.let(::DeviceProviderKeys), workOnly), scope)
+            ProviderController(ProviderApi(carrier, localSecrets?.let(::DeviceProviderKeys), workOnly), scope) { changed() }
         }
         val state by controller.state.collectAsState()
+        val owns by rememberUpdatedState(current)
+        val account by produceState<String?>(null, state.snapshot, localOrigin, strings) {
+            value = null
+            if (localSecrets != null && localOrigin != null && onAccount != null && owns() && state.snapshot != null) {
+                val api = AccountService(PresetHost(carrier) { owns() }, localOrigin, "", strings.locale.tag)
+                val view = if (api.supported) runCatching { api.state() }.getOrNull() else null
+                if (owns()) value = when {
+                    view?.signedIn == true -> strings.engineProvidersAccount(strings.commonSignedIn)
+                    view?.active == true -> strings.engineProvidersSigningIn
+                    else -> null
+                }
+            }
+        }
         var pending by remember { mutableStateOf(entry) }
         LaunchedEffect(controller) { controller.load() }
         DisposableEffect(controller) { onDispose { controller.close() } }
@@ -67,7 +89,7 @@ fun ProviderSettings(
         key(state.page, state.route) {
             when (state.page) {
                 ProviderPage.List -> ProviderDirectory(state, controller, strings, localSecrets != null,
-                    pending, { pending = ProviderEntry.List }, ::back)
+                    pending, { pending = ProviderEntry.List }, onAccount, account, ::back)
                 ProviderPage.Detail -> ProviderDetails(state, controller, strings, ::back)
                 ProviderPage.Editor -> ProviderEditor(state, controller, strings, ::back)
                 ProviderPage.Candidates -> ProviderCandidates(state, controller, strings, ::back)
@@ -200,6 +222,8 @@ private fun ProviderDirectory(
     local: Boolean,
     pending: ProviderEntry,
     consume: () -> Unit,
+    onAccount: (() -> Unit)?,
+    accountLabel: String?,
     back: () -> Unit,
 ) {
     val snapshot = state.snapshot
@@ -264,17 +288,22 @@ private fun ProviderDirectory(
                 )
             }
         }
-        if (deepSeek != null) item("provider-deepseek") {
+        item("provider-deepseek") {
             DshSettingsSection(title = s.engineProvidersOfficial) {
-                DshSettingsRow(
-                    "DeepSeek", subtitle = when {
-                        !deepSeek.writable -> s.stateCredentialFromEnvironment
-                        deepSeek.configured -> s.engineAccountReplaceKey
-                        else -> s.engineProviderEnterKey
-                    }, value = destination, modifier = Modifier.testTag("provider-deepseek"),
-                    enabled = !state.busy && deepSeek.writable, onClick = { enterKey = true },
-                )
-                if (deepSeek.configured && deepSeek.writable) DshSettingsRow(
+                val available = snapshot.catalog.orEmpty().any { it.provider.startsWith("deepseek") }
+                DshSettingsRow("DeepSeek", subtitle = when {
+                    !local -> if (available) s.engineFieldConfigured else s.engineProvidersNotConfiguredHere
+                    accountLabel != null -> accountLabel
+                    deepSeek?.configured == true -> s.engineFieldConfigured
+                    else -> s.engineProvidersSignInOrKey
+                }, value = destination, modifier = Modifier.testTag("provider-deepseek"),
+                    enabled = !state.busy, onClick = if (local) onAccount else null)
+                if (local && deepSeek != null) DshSettingsRow(
+                    if (deepSeek.configured) s.engineAccountReplaceKey else s.engineProviderEnterKey,
+                    subtitle = if (deepSeek.writable) null else s.stateCredentialFromEnvironment,
+                    modifier = Modifier.testTag("provider-deepseek-key"),
+                    enabled = !state.busy && deepSeek.writable, onClick = { enterKey = true })
+                if (local && deepSeek?.configured == true && deepSeek.writable) DshSettingsRow(
                     s.engineAccountClearKeyTitle, danger = true, enabled = !state.busy,
                     modifier = Modifier.testTag("provider-deepseek-clear"), onClick = { clearKey = true },
                 )
@@ -370,6 +399,22 @@ private fun ProviderDetails(
                 )
             }
         }
+        if (row.health == ProviderHealth.Invalid) item("provider-issues") {
+            DshSettingsSection(title = s.engineProviderIssues) {
+                DshSettingsRow(s.engineProviderRejectedConfig, danger = true)
+            }
+        }
+        if (row.models.isEmpty()) item("provider-empty") {
+            DshSettingsSection {
+                DshSettingsRow(s.engineProviderNoModels, onClick = if (editable) controller::editor else null)
+            }
+        }
+        items(row.models, key = { "model-${it.id}" }, contentType = { "model" }) { model ->
+            DshSettingsSection {
+                DshSettingsRow(model.label, modifier = Modifier.testTag("provider-detail-model-${model.id}"),
+                    subtitle = model.summary(s, row), onClick = if (editable) ({ editingModel = model }) else null)
+            }
+        }
         item("provider-remove") {
             DshSettingsSection(footer = if (!row.removable) s.engineProviderConfigFile else null) {
                 DshSettingsRow(
@@ -377,12 +422,6 @@ private fun ProviderDetails(
                     enabled = row.removable && state.snapshot?.writable == true && !state.busy,
                     onClick = { remove = true },
                 )
-            }
-        }
-        items(row.models, key = { "model-${it.id}" }, contentType = { "model" }) { model ->
-            DshSettingsSection {
-                DshSettingsRow(model.label, modifier = Modifier.testTag("provider-detail-model-${model.id}"),
-                    subtitle = model.summary(s, row), onClick = if (editable) ({ editingModel = model }) else null)
             }
         }
     }

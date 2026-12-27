@@ -107,7 +107,9 @@ internal data class ProviderState(
  * All UI events are delivered on the owning composition's main scope. A host change disposes
  * this controller even when the replacement happens to have the same logical host id.
  */
-internal class ProviderController(private val api: ProviderApi, private val scope: CoroutineScope) {
+internal class ProviderController(
+    private val api: ProviderApi, private val scope: CoroutineScope, private val changed: () -> Unit = {},
+) {
     private val mutable = MutableStateFlow(ProviderState())
     val state = mutable.asStateFlow()
     val subscriptions get() = api.subscriptions
@@ -145,7 +147,11 @@ internal class ProviderController(private val api: ProviderApi, private val scop
                 } else start.copy(issue = problem)
             }
             currentCoroutineContext().ensureActive()
-            if (!closed) mutable.value = result.copy(task = null)
+            if (!closed) {
+                mutable.value = result.copy(task = null)
+                if (result.saved && task != ProviderTask.Load && task != ProviderTask.Test &&
+                    task != ProviderTask.Discover) changed()
+            }
         }
     }
 
@@ -262,7 +268,7 @@ internal class ProviderController(private val api: ProviderApi, private val scop
 
     fun remove() = run(ProviderTask.Delete) {
         api.remove(it.snapshot!!, it.route ?: return@run it)
-        reload()
+        reload().confirmed()
     }
 
     fun deepSeek(key: String?) = run(ProviderTask.Key) {

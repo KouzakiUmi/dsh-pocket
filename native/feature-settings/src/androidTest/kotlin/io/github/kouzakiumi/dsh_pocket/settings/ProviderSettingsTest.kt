@@ -7,6 +7,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
+import io.github.kouzakiumi.dsh_pocket.core.platform.storage.SecretStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration
@@ -139,6 +140,38 @@ class ProviderSettingsTest {
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password)).performTextInput("fixture-key")
         compose.onNodeWithText(strings.commonConfirm).performClick()
         compose.onNodeWithText("fixture-key").assertDoesNotExist()
+    }
+
+    @Test fun accountAndKeyAreSeparateLocalChoicesAndRemoteDirectoryNeverUsesThePhoneLogin() {
+        val host = Host()
+        val local = mutableStateOf(true)
+        var opens = 0
+        val secrets = object : SecretStore {
+            override suspend fun read(key: String): String? = error("no read from account row")
+            override suspend fun write(key: String, value: String): Unit = error("no write")
+            override suspend fun delete(key: String): Unit = error("no delete")
+            override suspend fun readAll(): Map<String, String> = error("no enumeration")
+            override suspend fun deleteAll(): Unit = error("no deleteAll")
+            override suspend fun contains(key: String): Boolean = error("no query")
+        }
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                ProviderSettings(host, strings, secrets.takeIf { local.value }, false, ProviderEntry.List,
+                    onAccount = { opens++ }, onConfigurationChanged = { fail("cancel must not save") }, onBack = {})
+            }
+        }
+        await("provider-default")
+        row("provider-deepseek").performClick()
+        row("provider-deepseek-key").performClick()
+        compose.onNodeWithTag("provider-secret-input").performTextInput("fixture-key")
+        compose.onNodeWithText(strings.commonCancel).performClick()
+        compose.runOnIdle { local.value = false }
+        await("provider-default")
+        row("provider-deepseek").assertHasNoClickAction()
+        compose.onNodeWithTag("provider-deepseek-key").assertDoesNotExist()
+        assertEquals(1, opens)
+        assertTrue(host.requests("credentials/set").isEmpty())
+        assertTrue(host.requests("credentials/unset").isEmpty())
     }
 
     @Test fun createFromDiscoveredModelsReadBackThenCancelAndConfirmRemoval() {
