@@ -5,7 +5,6 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.DshHttpException
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshRpcResult
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionDirectory
 import io.github.kouzakiumi.dsh_pocket.core.protocol.SessionSummary
-import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatTranscript
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionSnapshotEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.TextPart
@@ -194,18 +193,18 @@ internal suspend fun readTeamInbox(carrier: DshCarrier, board: TeamBoard): TeamI
     return TeamInbox(results.filterNotNull().flatten().sortedByDescending { it.time }, results.any { it == null })
 }
 
-internal suspend fun readTeamMember(carrier: DshCarrier, board: TeamBoard, member: TeamMember): List<ChatItem>? {
+internal suspend fun readTeamMember(carrier: DshCarrier, board: TeamBoard, member: TeamMember): ChatTranscript? {
     if (member.id == board.lead || member.phase != "active" || board.members.none { it === member }) return null
     return childTranscript(carrier, board.lead, member)
 }
 
-internal suspend fun childTranscript(carrier: DshCarrier, parent: String, member: TeamMember): List<ChatItem>? {
+internal suspend fun childTranscript(carrier: DshCarrier, parent: String, member: TeamMember): ChatTranscript? {
     if (parent.isBlank() || member.lead || member.id == parent || member.id.isBlank() ||
         member.mode !in setOf("one-shot", "continuable", "unknown")) return null
     return teamSnapshots(carrier, parent, listOf(member)) { snapshot ->
         val transcript = ChatTranscript()
         transcript.apply(snapshot)
-        transcript.items
+        transcript
     }.singleOrNull()
 }
 

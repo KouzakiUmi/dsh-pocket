@@ -2,7 +2,9 @@ package io.github.kouzakiumi.dsh_pocket.agent
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.HistoryPage
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionFollow
+import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionLogEvent
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionWire
 import java.time.ZoneId
 import java.util.UUID
@@ -57,7 +59,15 @@ internal data class ChildInput(
     val requestId: String = UUID.randomUUID().toString(),
 )
 
-internal data class ChildScreenState(val items: List<ChatItem>, val running: Boolean, val eligible: Boolean)
+internal data class ChildScreenState(
+    val items: List<ChatItem>, val running: Boolean, val eligible: Boolean,
+    val window: ChildWindow?, val received: Set<String>,
+)
+
+private sealed interface ChildChange {
+    class Frame(val value: JsonObject) : ChildChange
+    class Prefix(val window: ChildWindow, val page: HistoryPage) : ChildChange
+}
 
 /** One passive, explicitly addressed follow. This visit never activates a session, listens to Host
  * events or joins the parent's command path. Each fresh link starts without a grant. */
@@ -67,13 +77,15 @@ internal class ChildVisit(
 ) {
     private val disposed = AtomicBoolean()
     private val sending = AtomicBoolean()
+    private val incoming = Channel<ChildChange>(128)
     @Volatile private var synchronized = false
     @Volatile private var grant: Any? = null
     private val legacyStop = "subagents/interruptByParent"
     private val userStop = "subagents/interruptByUser"
     private val stopEndpoint get() = if (carrier.allowsEndpoint(legacyStop)) legacyStop else userStop
-    val canStop get() = carrier.allowsEndpoint(stopEndpoint)
-    fun retire() { disposed.set(true); grant = null }
+    @Volatile private var running = false
+    val canStop get() = running && carrier.allowsEndpoint(stopEndpoint)
+    fun retire() { disposed.set(true); grant = null; incoming.close() }
     fun live() = !disposed.get() && synchronized && current() && carrier.allowsEndpoint("session/follow") &&
         carrier.allowsEndpoint("session/list") && carrier.allowsEndpoint(CHILD_PROMPT)
 
@@ -83,45 +95,75 @@ internal class ChildVisit(
         return grant
     }
 
+    suspend fun loadOlder(window: ChildWindow) {
+        val page = childPage(carrier, parent, child, "continuable", window) { !disposed.get() && current() }
+        if (!disposed.get() && current()) incoming.send(ChildChange.Prefix(window, page))
+    }
+
     fun watch() = flow {
         require(parent.isNotBlank() && child.isNotBlank() && parent != child)
         check(!disposed.get() && carrier.allowsEndpoint("session/follow"))
         val id = UUID.randomUUID().toString()
-        val address = JSONObject().put("kind", "subagent").put("parentSessionId", parent)
-            .put("childSessionId", child).put("mode", "continuable")
+        val address = childAddress(parent, child, "continuable")
         val payload = SessionWire.follow(id, address).getJSONObject("payload")
-        val incoming = Channel<JsonObject>(128)
         val follow = SessionFollow(child)
         val epoch = follow.begin()
         val link = carrier.openLink()
-        fun fail() { retire(); incoming.close() }
         try {
             link.start(onFrame = { frame ->
                 if (frame.text("streamId") == id) {
                     val value = frame["value"] as? JsonObject
-                    if (frame.text("type") != "item" || value == null || !incoming.trySend(value).isSuccess) fail()
+                    if (frame.text("type") != "item" || value == null ||
+                        !incoming.trySend(ChildChange.Frame(value)).isSuccess) retire()
                 }
-            }, onLost = { _, _ -> fail() })
+            }, onLost = { _, _ -> retire() })
             link.open(id, "session/follow", Json.parseToJsonElement(payload.toString()).jsonObject)
-            val first = withTimeoutOrNull(20_000) { incoming.receive() } ?: error("Missing child snapshot")
-            val snapshot = teamSnapshot(parent, child, first)
+            val first = withTimeoutOrNull(20_000) { incoming.receive() } as? ChildChange.Frame
+                ?: error("Missing child snapshot")
+            val snapshot = teamSnapshot(parent, child, first.value)
             val identity = snapshot.projections.values
             synchronized = !identity.has("subagent") ||
                 identity.optJSONObject("subagent")?.opt("mode") == "continuable"
-            var frame = first
+            val transcript = follow.transcript
+            var received = snapshot.events.childReceipts() + transcriptReceipts(snapshot.projections.inboxMessages().values.flatten())
+            var next: ChildChange = first
             while (!disposed.get()) {
-                val event = frame["event"] as? JsonObject
-                if (event?.text("type") == "subagent/descriptor") {
-                    synchronized = false
-                    grant = null
+                // Only this collector mutates the transcript. Network reads for a prefix may
+                // overlap live frames, but a late page can never replace a newer prefix.
+                val applied = when (val change = next) {
+                    is ChildChange.Prefix -> {
+                        if (transcript.oldestSeq == change.window.before) {
+                            transcript.prependHistory(change.page)
+                            received = received + change.page.events.childReceipts()
+                            true
+                        } else false
+                    }
+                    is ChildChange.Frame -> {
+                        val event = change.value["event"] as? JsonObject
+                        if (event?.text("type") == "subagent/descriptor") {
+                            synchronized = false
+                            grant = null
+                        }
+                        when (epoch.accept(JSONObject(change.value.toString()))) {
+                            SessionFollow.Result.APPLIED -> {
+                                when (event?.text("type")) {
+                                    "user/message" -> received = received +
+                                        listOf(SessionLogEvent.fromJson(JSONObject(event.toString()))).childReceipts()
+                                    "agent/inbox/spliced" -> received = received +
+                                        transcriptReceipts(transcript.inbox.map { it.message })
+                                }
+                                true
+                            }
+                            SessionFollow.Result.DUPLICATE -> false
+                            else -> error("Child session lost synchronization")
+                        }
+                    }
                 }
-                when (epoch.accept(JSONObject(frame.toString()))) {
-                    SessionFollow.Result.APPLIED -> emit(ChildScreenState(follow.transcript.items,
-                        follow.transcript.running, synchronized))
-                    SessionFollow.Result.DUPLICATE -> Unit
-                    else -> error("Child session lost synchronization")
+                if (applied) {
+                    running = transcript.running
+                    emit(ChildScreenState(transcript.items, running, synchronized, transcript.olderWindow(), received))
                 }
-                frame = incoming.receive()
+                next = incoming.receive()
             }
             error("Child session closed")
         } finally {
@@ -133,8 +175,11 @@ internal class ChildVisit(
         }
     }.flowOn(Dispatchers.Default)
 
-    suspend fun submit(token: Any, input: ChildInput?, unchanged: () -> Boolean): Boolean {
-        fun authorized() = token === grant && live() && unchanged()
+    suspend fun submit(
+        token: Any?, input: ChildInput?, dispatching: () -> Unit = {}, unchanged: () -> Boolean,
+    ): Boolean {
+        // An explicit stop of a running turn, unlike steering or queueing, does not send a message.
+        fun authorized() = token === grant && (if (input == null) canStop else token != null) && live() && unchanged()
         if (!authorized() || !sending.compareAndSet(false, true)) return false
         try {
             val version = if (input != null && carrier is HttpWsCarrier) carrier.sessionRelease() else carrier.hostVersion
@@ -172,10 +217,25 @@ internal class ChildVisit(
             }
             currentCoroutineContext().ensureActive()
             if (!authorized() || !carrier.allowsEndpoint(endpoint)) return false
-            when (val reply = carrier.call(endpoint, args)) {
-                is DshRpcResult.Error -> throw reply.error
-                is DshRpcResult.Ok -> return token === grant && live()
+            dispatching()
+            suspend fun call(name: String, payload: JsonObject) {
+                val reply = carrier.call(name, payload)
+                if (reply is DshRpcResult.Error) throw reply.error
             }
+            try {
+                call(endpoint, args)
+            } catch (error: DshException) {
+                // agents_api.dart interruptSubagent. Only an absent legacy method permits a
+                // second endpoint. Never retry a refusal, an ambiguous failure, or a prompt.
+                val absent = (error is DshHttpException && error.statusCode == 404) ||
+                    (error is DshRemoteException && error.code == "gateway/invocation-unavailable" &&
+                        error.details?.text("endpoint") == legacyStop)
+                if (endpoint != legacyStop || !absent || !carrier.allowsEndpoint(userStop)) throw error
+                currentCoroutineContext().ensureActive()
+                if (!authorized()) return false
+                call(userStop, buildJsonObject { put("childSessionId", child) })
+            }
+            return token === grant && live()
         } finally {
             sending.set(false)
         }

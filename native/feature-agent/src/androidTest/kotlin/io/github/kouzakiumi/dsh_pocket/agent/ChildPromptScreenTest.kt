@@ -20,6 +20,10 @@ class ChildPromptScreenTest {
     private val s = L10n.forTag("zh")
     private val prompts = CopyOnWriteArrayList<JsonObject>()
     private val opened = AtomicInteger()
+    private val drafts = ChildDrafts()
+    @Volatile private var disconnect: (() -> Unit)? = null
+    @Volatile private var loseReply = false
+    @Volatile private var echo: String? = null
     private val carrier = object : DshCarrier {
         override val kind = "fixture"
         override val hostVersion = "0.3.0"
@@ -29,18 +33,26 @@ class ChildPromptScreenTest {
                     "parentSessionId":"root","projections":{"values":{"subagent":{"mode":"continuable"}}}}]}"""))
             check(endpoint == "subagents/prompt")
             prompts += args.getValue("request").jsonObject
+            if (loseReply) throw DshCarrierLostException("test")
             return DshRpcResult.Ok(JsonObject(emptyMap()))
         }
         override suspend fun openLink(options: DshMuxOptions) = object : DshMuxLink {
             lateinit var emit: DshMuxFrameHandler
-            override fun start(onFrame: DshMuxFrameHandler, onLost: DshMuxLossHandler) { emit = onFrame }
+            override fun start(onFrame: DshMuxFrameHandler, onLost: DshMuxLossHandler) {
+                emit = onFrame
+                disconnect = { onLost(DshCarrierLostException("test"), null) }
+            }
             override fun open(streamId: String, endpoint: String, payload: JsonObject) {
                 check(endpoint == "session/follow")
                 opened.incrementAndGet()
+                val row = echo?.let {
+                    """{"event":{"type":"user/message","seq":0,"data":{"role":"user",
+                      "source":{"kind":"user","rpcId":"$it"},"content":[{"type":"text","text":"echo"}]}}}"""
+                }.orEmpty()
                 emit(buildJsonObject {
                     put("type", "item")
                     put("streamId", streamId)
-                    put("value", Json.parseToJsonElement("""{"type":"snapshot","cursor":0,"records":[],
+                    put("value", Json.parseToJsonElement("""{"type":"snapshot","cursor":0,"records":[$row],
                         "header":{"id":"child","origin":"subagent","parentSession":"root"}}"""))
                 })
             }
@@ -57,13 +69,56 @@ class ChildPromptScreenTest {
             DshTheme(darkTheme = false) {
                 key(visit) {
                     val member = TeamMember("child", "Review", false, "active", null, false, null, null, mode)
-                    ChildPreview(carrier, "root", member, s, load = { emptyList() }, onBack = {}, current = { true })
+                    ChildPreview(carrier, "root", member, s, load = { null }, onBack = {},
+                        current = { true }, drafts = drafts)
                 }
             }
         }
     }
     private fun waitForGrant() {
         rule.waitUntil(5_000) { rule.onAllNodesWithTag("child-grant").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun interruptedFollowKeepsTextButRequestsAnotherGrant() {
+        show()
+        waitForGrant()
+        rule.onNodeWithTag("child-grant").performClick()
+        rule.onNodeWithTag(ChatComposerTags.Field).performTextInput("still here")
+        rule.runOnIdle { checkNotNull(disconnect).invoke() }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText(s.commonRetry).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText(s.commonRetry).performClick()
+        waitForGrant()
+        rule.onNodeWithTag("child-grant").assertIsNotSelected()
+        rule.onNodeWithTag(ChatComposerTags.Field).assertTextContains("still here")
+        assertTrue(prompts.isEmpty())
+    }
+
+    @Test fun lostReceiptSurvivesVisitsAndAnEchoSettlesTheOriginalRequest() {
+        loseReply = true
+        show()
+        for (index in 0..1) {
+            waitForGrant()
+            rule.onNodeWithTag("child-grant").assertIsNotSelected().performClick()
+            val input = rule.onNodeWithTag(ChatComposerTags.Field)
+            if (index == 0) input.performTextInput("only once") else input.assertTextContains("only once")
+            rule.onNodeWithTag(ChatComposerTags.Primary).performClick()
+            rule.waitUntil(5_000) {
+                prompts.size == index + 1 &&
+                    rule.onAllNodesWithText(s.chatTimelineReceiptUnknown).fetchSemanticsNodes().isNotEmpty()
+            }
+            rule.runOnIdle {
+                if (index == 1) echo = prompts.first().text("requestId")
+                visit++
+            }
+            rule.waitUntil(5_000) { opened.get() == index + 2 }
+        }
+        waitForGrant()
+        assertEquals(prompts.first().text("requestId"), prompts.last().text("requestId"))
+        rule.onNodeWithText("echo").assertExists()
+        rule.onNodeWithText("only once").assertDoesNotExist()
+        rule.onNodeWithText(s.chatTimelineReceiptUnknown).assertDoesNotExist()
+        rule.onNodeWithTag("child-grant").assertIsNotSelected()
+        assertEquals(2, prompts.size)
     }
 
     @Test fun grantIsOffOnArrivalAndCannotCarryToTheNextVisit() {

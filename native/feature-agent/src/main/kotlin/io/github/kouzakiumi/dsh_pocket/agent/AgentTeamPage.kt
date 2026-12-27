@@ -40,16 +40,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.github.kouzakiumi.dsh_pocket.chat.ChatJumpToBottom
-import io.github.kouzakiumi.dsh_pocket.chat.ChatTimeline
-import io.github.kouzakiumi.dsh_pocket.chat.buildChatTimelineLabels
-import io.github.kouzakiumi.dsh_pocket.chat.rememberChatTimelineState
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
-import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatTranscript
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.CancellationException
@@ -72,9 +68,10 @@ fun AgentTeamPage(
     onBack: () -> Unit,
     current: () -> Boolean,
     workOnly: Boolean = true,
+    drafts: ChildDrafts? = null,
 ) {
     key(TeamConnection(carrier), sessionId, workOnly) {
-        AgentTeamPageBody(carrier, sessionId, strings, onBack, current, workOnly)
+        AgentTeamPageBody(carrier, sessionId, strings, onBack, current, workOnly, drafts)
     }
 }
 
@@ -86,6 +83,7 @@ private fun AgentTeamPageBody(
     onBack: () -> Unit,
     current: () -> Boolean,
     workOnly: Boolean,
+    drafts: ChildDrafts?,
 ) {
     val scope = rememberCoroutineScope()
     val isCurrent by rememberUpdatedState(current)
@@ -149,7 +147,7 @@ private fun AgentTeamPageBody(
     val child = member
     if (child != null && owner != null) {
         ChildPreview(carrier, owner.lead, child, strings, load = { readTeamMember(carrier, owner, child) },
-            onBack = { member = null },
+            onBack = { member = null }, drafts = drafts,
             current = { active() && board === owner && member === child })
         return
     }
@@ -219,13 +217,13 @@ private fun AgentTeamPageBody(
 
 @Composable
 internal fun ChildConversation(
-    title: String,
+    carrier: DshCarrier, parent: String, member: TeamMember,
     strings: L10n,
-    load: suspend () -> List<ChatItem>?,
+    load: suspend () -> ChatTranscript?,
     onBack: () -> Unit,
     current: () -> Boolean,
 ) {
-    var rows by remember { mutableStateOf<List<ChatItem>?>(null) }
+    var rows by remember { mutableStateOf<ChatTranscript?>(null) }
     var failed by remember { mutableStateOf(false) }
     var request by remember { mutableIntStateOf(0) }
     LaunchedEffect(request) {
@@ -245,18 +243,24 @@ internal fun ChildConversation(
     }
     BackHandler { if (current()) onBack() }
     Column(Modifier.fillMaxSize().safeDrawingPadding().testTag("agent-team-conversation")) {
-        AgentPanelBack(title, strings, { if (current()) onBack() }) {
+        AgentPanelBack(member.name, strings, { if (current()) onBack() }) {
             TextButton({ if (current()) request++ }, enabled = rows != null) { Text(strings.pluginsRefresh) }
         }
-        val items = rows
+        val transcript = rows
         when {
             failed -> AgentReadError(strings.stateChatHistoryFailed, strings) { if (current()) request++ }
-            items == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
-            items.isEmpty() -> Text(strings.chatTimelineChronicleEmpty, Modifier.padding(16.dp))
-            else -> Box(Modifier.fillMaxSize()) {
-                val timeline = rememberChatTimelineState()
-                ChatTimeline(items, remember(strings) { buildChatTimelineLabels(strings) }, state = timeline)
-                if (!timeline.pinned) ChatJumpToBottom(timeline, strings, 0, Modifier.align(Alignment.BottomEnd))
+            transcript == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+            else -> key(transcript) {
+                var window by remember { mutableStateOf(transcript.olderWindow()) }
+                val ticket = request
+                ChildTimeline(strings, transcript.items, window) { target ->
+                    fun valid() = current() && request == ticket && rows === transcript && window == target
+                    val page = childPage(carrier, parent, member.id, member.mode, target, current = ::valid)
+                    if (valid()) {
+                        transcript.prependHistory(page)
+                        window = transcript.olderWindow()
+                    }
+                }
             }
         }
     }
