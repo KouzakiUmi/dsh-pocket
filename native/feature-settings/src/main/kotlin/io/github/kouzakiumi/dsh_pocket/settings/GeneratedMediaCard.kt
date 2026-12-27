@@ -21,20 +21,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import io.github.kouzakiumi.dsh_pocket.chat.*
 import io.github.kouzakiumi.dsh_pocket.core.design.DshBottomSheet
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSheetGroup
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.roundToLong
 import kotlinx.coroutines.*
 
 /** One catalog for the chat. Ordinary text histories do not fetch plugin settings. */
+@NonSkippableComposable
 @Composable
 fun WithGeneratedMedia(
     carrier: DshCarrier, sessionId: String, strings: L10n, input: ChatImageInput,
@@ -46,8 +52,12 @@ fun WithGeneratedMedia(
     val scope = rememberCoroutineScope()
     var models by remember(files) { mutableStateOf<List<GenerationModel>?>(null) }
     var loading by remember(files) { mutableStateOf(false) }
-    val live by rememberUpdatedState(current)
-    val editable by rememberUpdatedState(canCompose)
+    val owner = remember(files) { AtomicBoolean(true) }
+    DisposableEffect(owner) { onDispose { owner.set(false) } }
+    val connected by rememberUpdatedState(current)
+    val writable by rememberUpdatedState(canCompose)
+    fun live() = owner.get() && connected()
+    fun editable() = live() && writable()
     fun refresh() {
         if (loading || !live() || !carrier.allowsEndpoint("settings/describe")) return
         loading = true
@@ -67,7 +77,8 @@ fun WithGeneratedMedia(
     }
     val render: @Composable (ChatMediaResult) -> Unit = { card ->
         key(files, card) {
-            GeneratedMediaCard(card, strings, carrier, sessionId, files, input, { live() }, { editable() },
+            val verified = remember(card) { card.verifiedMedia() }
+            GeneratedMediaCard(verified, strings, carrier, sessionId, files, input, { live() }, { editable() },
                 models, ::refresh, openFile, revise, regenerate, reuse)
         }
     }
@@ -97,7 +108,8 @@ private fun GeneratedMediaCard(
     val description = card.description(s)
     val prompt = card.prompt
     val copy = card.revised ?: prompt
-    val live by rememberUpdatedState(current)
+    val stillCurrent by rememberUpdatedState(current)
+    fun live() = scope.isActive && stillCurrent()
     val editable by rememberUpdatedState(canCompose)
     fun work(error: String, action: suspend () -> Unit) {
         if (busy || !live()) return
@@ -182,18 +194,34 @@ private fun GeneratedMediaCard(
     }
     val editableImage = models.orEmpty().any { !it.video && it.supportsInput }
     val animate = models.orEmpty().any { it.video && it.supportsInput }
+    fun showFile(path: String) {
+        if (!live() || busy || (!menu && details != path) || mediaViewerPaths(card, path).isEmpty()) return
+        menu = false
+        details = null
+        viewer = null
+        openFile(path)
+    }
+    fun copyPrompt() {
+        if (!live() || copy == null) return
+        menu = false
+        clipboard.setText(AnnotatedString(copy))
+        note = s.commonCopied
+    }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(description, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (card.status != ToolStatus.SUCCEEDED) {
+            Text(description, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         if (card.status == ToolStatus.RUNNING) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (card.files.isNotEmpty()) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(card.files, key = { it }) { path ->
-                    MediaPreview(path, files, s, { live() }, { revisions[path] = it }) {
+                    MediaPreview(path, card.fileInfo[path], files, s, { live() }, { revisions[path] = it }) {
                         if (live()) { viewer = path; refresh() }
                     }
                 }
             }
         }
+        MediaResultLine(card, s)
         if (card.status != ToolStatus.RUNNING) Row(verticalAlignment = Alignment.CenterVertically) {
             if (card.files.isNotEmpty()) {
                 IconButton(onClick = ::save, enabled = !busy) { ChatGlyph(0xe02d, s.chatSaveToPhotos) }
@@ -202,10 +230,15 @@ private fun GeneratedMediaCard(
             if (prompt != null) IconButton(onClick = ::retry, enabled = !busy && canCompose()) {
                 ChatGlyph(0xe024, s.mediaRegenerate)
             }
-            IconButton(onClick = { menu = true; refresh() }, enabled = !busy) { ChatGlyph(0xe004, s.commonMore) }
+            IconButton(onClick = { if (live()) { menu = true; refresh() } }, enabled = !busy,
+                modifier = Modifier.testTag("generated-media-more")) { ChatGlyph(0xe004, s.commonMore) }
             if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
         }
         note?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    }
+    if ((menu || details != null || viewer != null) && !live()) {
+        SideEffect { menu = false; details = null; viewer = null }
+        return
     }
     if (menu) DshBottomSheet({ menu = false }, title = s.mediaAiGenerated, closeContentDescription = s.commonClose) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
@@ -214,50 +247,159 @@ private fun GeneratedMediaCard(
                 if (editableImage && canCompose()) DshSettingsRow(s.mediaEdit, onClick = { menu = false; modify(path, false) })
                 if (animate && canCompose()) DshSettingsRow(s.mediaMakeVideo, onClick = { menu = false; modify(path, true) })
             }
-            if (copy != null) DshSettingsRow(s.mediaCopyPrompt, onClick = {
-                menu = false
-                clipboard.setText(AnnotatedString(copy))
-                note = s.commonCopied
-            })
+            if (copy != null) DshSettingsRow(s.mediaCopyPrompt, onClick = ::copyPrompt)
             card.files.firstOrNull()?.let { path ->
-                DshSettingsRow(s.mediaShowInFiles, onClick = { menu = false; if (live()) openFile(path) })
+                DshSettingsRow(s.mediaShowInFiles, onClick = { showFile(path) })
             }
             card.firstVideo?.let { path ->
                 DshSettingsRow(s.mediaOpenElsewhere, onClick = { menu = false; deliver(MediaDestination.Open, listOf(path)) })
             }
-            DshSettingsRow(s.commonDetails, onClick = { menu = false; details = card.files.firstOrNull().orEmpty() })
+            DshSettingsRow(s.commonDetails, onClick = {
+                if (live()) { menu = false; details = card.files.firstOrNull().orEmpty() }
+            })
         }
     }
     viewer?.let { path ->
         ChatMediaViewer(carrier, sessionId, card, path, s, { live() }, onDismiss = { viewer = null },
             onEdit = if (editableImage && canCompose()) ({ image -> viewer = null; modify(image, false) }) else null,
-            onDetails = { file -> details = file }, revisions = revisions)
+            onDetails = { file -> if (live() && file in card.files) details = file }, revisions = revisions)
     }
     details?.let { selected ->
         DshBottomSheet({ details = null }, title = s.commonDetails, closeContentDescription = s.commonClose) {
-            SelectionContainer {
-                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(description)
-                    with(card.request) {
-                        (label ?: model)?.let { Text(s.mediaDetailModel + "\n" + it) }
-                        val values = listOfNotNull(ratio, detail, amount?.let {
-                            if (card.video) s.mediaSeconds(it.toLong()) else s.mediaCount(it.toLong())
-                        })
-                        if (values.isNotEmpty()) Text(values.joinToString(" · "))
-                    }
-                    prompt?.let { Text(s.mediaOriginalPrompt(it)) }
-                    card.revised?.takeIf { it != prompt }?.let { Text(it) }
-                    if (selected.isNotBlank()) Text(s.mediaDetailFile + "\n" + selected)
+            MediaResultDetails(card, selected, s, ::copyPrompt, ::showFile)
+        }
+    }
+}
+
+/** Files originate in ChatTimelineModel. Apply the same final gate as the full-screen viewer
+ * before presenting any thumbnail, export or workspace action, even on restored cards. */
+internal fun ChatMediaResult.verifiedMedia(): ChatMediaResult {
+    val paths = files.distinct().filter { mediaViewerPaths(this, it).isNotEmpty() }
+    return if (paths == files && fileInfo.keys.all { it in paths }) this
+    else copy(files = paths, fileInfo = fileInfo.filterKeys { it in paths })
+}
+
+private fun ChatMediaResult.estimatedCost(s: L10n) = cost?.let {
+    // The request receipt is a batch total, not the current catalogue's per-unit price.
+    s.mediaCostEstimate(GenerationPrice(it.estimate, it.currency, perSecond = false).format())
+}
+
+internal fun ChatMediaFile.clip() = duration?.let { mediaVideoTime(it.roundToLong() * 1000L) }
+
+internal fun ChatMediaResult.metaTail(s: L10n): List<String> = buildList {
+    val done = status == ToolStatus.SUCCEEDED
+    val amount = request.amount
+    if (video) {
+        if (!done && amount != null) add(s.mediaSeconds(amount.toLong()))
+        request.detail?.let { add(it) }
+    } else {
+        if (!done && amount != null) add(s.mediaCount(amount.toLong())) else request.ratio?.let { add(it) }
+        if (done && amount != null && files.size < amount) add(s.mediaPartial(files.size.toLong(), amount.toLong()))
+    }
+    if (done) estimatedCost(s)?.let { add(it) }
+}
+
+@Composable
+private fun MediaResultLine(card: ChatMediaResult, s: L10n) {
+    val lead = s.mediaAiGenerated.takeIf { card.status == ToolStatus.SUCCEEDED }
+    val model = card.request.label ?: card.request.model
+    val tail = card.metaTail(s)
+    if (lead == null && model == null && tail.isEmpty()) return
+    val style = MaterialTheme.typography.bodySmall
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val width = constraints.maxWidth
+        val text = remember(width, lead, model, tail, style, measurer) {
+            fun line(label: String?) = (listOfNotNull(lead, label) + tail).joinToString(" · ")
+            fun fits(value: String) = measurer.measure(value, style, softWrap = false, maxLines = 1).size.width <= width
+            var result = line(model)
+            if (model != null && !fits(result)) {
+                // Keep the AI label and receipt when a long model would otherwise displace them.
+                result = line(null)
+                var low = 1
+                var high = model.codePointCount(0, model.length) - 1
+                while (low <= high) {
+                    val mid = (low + high) / 2
+                    val short = line(model.take(model.offsetByCodePoints(0, mid)).trimEnd() + "…")
+                    if (fits(short)) {
+                        result = short
+                        low = mid + 1
+                    } else high = mid - 1
                 }
             }
+            result
+        }
+        Text(text, style = style, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+            softWrap = false, overflow = TextOverflow.Clip)
+    }
+}
+
+@Composable
+private fun MediaResultDetails(
+    card: ChatMediaResult, selected: String, s: L10n, copy: () -> Unit, openFile: (String) -> Unit,
+) {
+    val path = selected.takeIf { it in card.files }
+    val item = path?.let { card.fileInfo[it] }
+    val shown = (card.revised ?: card.prompt)?.trim()?.takeIf { it.isNotEmpty() }
+    val original = card.prompt?.trim()?.takeIf { it.isNotEmpty() && it != shown }
+    val marks = with(card.provenance) {
+        listOfNotNull(s.mediaProvenanceC2pa.takeIf { c2pa }, s.mediaProvenanceImplicit.takeIf { implicitLabel },
+            s.mediaProvenanceVisible.takeIf { visibleMark })
+    }
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (shown != null) DshSheetGroup {
+            var whole by remember(selected, shown) { mutableStateOf(false) }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                Text(shown, Modifier.fillMaxWidth().testTag("generated-media-description").clickable {
+                    whole = !whole
+                }, maxLines = if (whole) Int.MAX_VALUE else 6, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyMedium)
+                if (original != null) Text(s.mediaOriginalPrompt(original), Modifier.padding(top = 4.dp),
+                    maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = copy, modifier = Modifier.align(Alignment.End).testTag("generated-media-copy")) {
+                    Text(s.mediaCopyPrompt)
+                }
+            }
+        }
+        val model = card.request.label ?: card.request.model
+        val cost = card.estimatedCost(s)
+        if (card.status != ToolStatus.SUCCEEDED) {
+            Text((listOf(card.description(s)) + card.metaTail(s)).joinToString(" · "), Modifier.padding(horizontal = 16.dp))
+        }
+        if (model != null || path != null || cost != null || marks.isNotEmpty()) DshSheetGroup {
+            SelectionContainer {
+                Column {
+                    if (model != null) MediaDetailRow(s.mediaDetailModel, model)
+                    val width = item?.width
+                    val height = item?.height
+                    if (width != null && height != null) MediaDetailRow(s.mediaDetailSize, "$width × $height")
+                    item?.clip()?.let { MediaDetailRow(s.mediaParamDuration, it) }
+                    if (cost != null) MediaDetailRow(s.mediaDetailCost, cost)
+                    if (marks.isNotEmpty()) MediaDetailRow(s.mediaDetailProvenance, marks.joinToString(" · "))
+                }
+            }
+            if (path != null) MediaDetailRow(s.mediaDetailFile, path.substringAfterLast('/'),
+                Modifier.testTag("generated-media-file")) { openFile(path) }
         }
     }
 }
 
 @Composable
+private fun MediaDetailRow(title: String, value: String, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val stack = measurer.measure(value, MaterialTheme.typography.bodyMedium, softWrap = false).size.width >
+            constraints.maxWidth * .55f
+        DshSettingsRow(title, modifier, value = if (stack) null else value, subtitle = if (stack) value else null,
+            onClick = onClick)
+    }
+}
+
+@Composable
 private fun MediaPreview(
-    path: String, files: WorkspaceFileClient, s: L10n, current: () -> Boolean,
+    path: String, info: ChatMediaFile?, files: WorkspaceFileClient, s: L10n, current: () -> Boolean,
     revision: (WorkspaceFileStat) -> Unit, open: () -> Unit,
 ) {
     val video = generatedVideo(path)
@@ -281,7 +423,8 @@ private fun MediaPreview(
         .background(MaterialTheme.colorScheme.surfaceVariant).clickable(onClick = open),
         contentAlignment = Alignment.Center) {
         when {
-            video -> Text(s.mediaVideoPlay + "\n" + path.substringAfterLast('/'), Modifier.padding(12.dp))
+            video -> Text(listOfNotNull(s.mediaVideoPlay, info?.clip()).joinToString(" · ") +
+                "\n" + path.substringAfterLast('/'), Modifier.padding(12.dp))
             failed -> TextButton(onClick = { attempt++ }) { Text(s.mediaImageReload) }
             bytes == null -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
             else -> AsyncImage(bytes, path.substringAfterLast('/'), Modifier.fillMaxSize(), onError = { failed = true })

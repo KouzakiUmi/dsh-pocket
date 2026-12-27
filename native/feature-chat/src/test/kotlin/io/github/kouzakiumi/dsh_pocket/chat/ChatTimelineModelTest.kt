@@ -676,6 +676,49 @@ class ChatTimelineModelTest {
         assertEquals(listOf("result.pdf", "chart.png"), files)
     }
 
+    @Test fun generatedFileFactsFollowTheAcceptedNormalizedPathAndNeverARejectedItemOrPoster() {
+        val raw = JSONObject("""{"kind":"image","status":"done","request":{"label":"Seedream 5.0","n":2},
+            "items":[{"path":"/other/cat-1.png","width":99,"height":100},
+                {"path":"./cat-1.png","width":1536,"height":2048.0,"poster":"private.png"},
+                {"path":"/work/cat-1.png","width":10,"height":11},
+                {"path":"sub/cat-2.png","width":1024,"height":768},
+                {"path":"../cat.png"},{"path":"data:fake.png"},{"path":"https://example.test/secret.png"}],
+            "cost":{"estimate":0.6},"provenance":{"c2pa":true,"implicitLabel":true,"visibleMark":false}}""")
+        val item = tool("get_media_result", "{}", JSONObject().put("dsh-go/media", raw))
+        val card = requireNotNull(chatMediaResult(item, "/work"))
+        assertEquals(listOf("cat-1.png", "sub/cat-2.png"), card.files)
+        assertEquals(card.files, card.fileInfo.keys.toList())
+        assertEquals(ChatMediaFile(1536, 2048), card.fileInfo["cat-1.png"])
+        assertEquals(ChatMediaFile(1024, 768), card.fileInfo["sub/cat-2.png"])
+        assertEquals(ChatMediaCost(0.6, "CNY"), card.cost)
+        assertEquals(ChatMediaProvenance(c2pa = true, implicitLabel = true), card.provenance)
+        raw.put("status", "running")
+        assertTrue(requireNotNull(chatMediaResult(item, "/work")).fileInfo.isEmpty())
+        raw.put("status", "failed")
+        assertTrue(requireNotNull(chatMediaResult(item, "/work")).files.isEmpty())
+    }
+
+    @Test fun malformedMediaNumbersAndUntrustedMarksCannotInventDimensionsOrACharge() {
+        fun result(cost: Map<String, Any>) = requireNotNull(chatMediaResult(tool("media", "{}", mapOf(
+            "dsh-go/media" to mapOf(
+                "items" to listOf(
+                    mapOf("path" to "v.mp4", "width" to 2.5, "height" to -1, "duration" to 79.9),
+                    mapOf("path" to "bad.mp4", "width" to "100", "height" to Long.MAX_VALUE, "duration" to Double.NaN),
+                ),
+                "cost" to cost, "provenance" to mapOf("visibleMark" to true, "c2pa" to "true", "implicitLabel" to 1),
+            ),
+        )), "/work"))
+        val card = result(mapOf("estimate" to 0, "currency" to "USD"))
+        assertEquals(ChatMediaCost(0.0, "USD"), card.cost)
+        assertEquals(ChatMediaProvenance(visibleMark = true), card.provenance)
+        assertEquals(ChatMediaFile(duration = 79.9), card.fileInfo["v.mp4"])
+        assertEquals(ChatMediaFile(), card.fileInfo["bad.mp4"])
+        for (amount in listOf(Double.POSITIVE_INFINITY, -0.1, "2", false)) {
+            assertNull(result(mapOf("estimate" to amount)).cost)
+        }
+        assertNull(result(mapOf("estimate" to 5, "currency" to "USD\nText")).cost)
+    }
+
     @Test fun mediaResultsOnlyExposeCompletedWorkspaceImagesAndVideos() {
         val media = JSONObject("""{"v":1,"kind":"video","items":[
             {"path":"/work/movie.mp4","poster":"cover.png"},{"path":"./pictures/still.webp"},

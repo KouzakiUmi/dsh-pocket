@@ -13,6 +13,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.ui.test.*
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.core.app.ActivityOptionsCompat
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
@@ -24,9 +25,18 @@ import kotlinx.coroutines.withContext
 import org.junit.Assert.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import io.github.kouzakiumi.dsh_pocket.chat.ChatMediaResult
+import io.github.kouzakiumi.dsh_pocket.chat.ChatMediaCost
+import io.github.kouzakiumi.dsh_pocket.chat.ChatMediaFile
+import io.github.kouzakiumi.dsh_pocket.chat.ChatMediaProvenance
+import io.github.kouzakiumi.dsh_pocket.chat.ChatMediaRequest
+import io.github.kouzakiumi.dsh_pocket.chat.LocalMediaCard
+import io.github.kouzakiumi.dsh_pocket.chat.rememberChatImageInput
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonRetry
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonDetails
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mediaOriginalPrompt
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mediaCostEstimate
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mediaEdit
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.viewArtifactChanged
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
@@ -79,6 +89,90 @@ class WorkspaceBrowserTest {
 
     private fun awaitNode(matcher: SemanticsMatcher) {
         compose.waitUntil(5_000) { compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun generatedGalleryDetailsUseTheSelectedImageAndOnlyItsVerifiedWorkspaceAction() {
+        val png = ByteArrayOutputStream().also {
+            Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it)
+        }.toByteArray()
+        val source = Base64.getEncoder().encodeToString(png)
+        val first = "batch/cat-1.png"
+        val second = "batch/cat-2.png"
+        val result = ChatMediaResult(false, ToolStatus.SUCCEEDED, listOf(first, second),
+            prompt = "draw a cat", revised = "a kitten on the windowsill",
+            request = ChatMediaRequest(label = "Seedream 5.0", amount = 2, ratio = "3:4"),
+            fileInfo = mapOf(first to ChatMediaFile(1024, 1024), second to ChatMediaFile(1536, 2048)),
+            cost = ChatMediaCost(0.6, "CNY"), provenance = ChatMediaProvenance(c2pa = true, implicitLabel = true))
+        val host = Host { endpoint, args ->
+            if (endpoint == "settings/describe") "{}" else {
+                assertTrue(args.getValue("path").jsonPrimitive.content in result.files)
+                assertEquals("s", args.getValue("workspaceFileScopeId").jsonPrimitive.content)
+                when (endpoint) {
+                    "workspaceFiles/stat" -> """{"version":"v1","bytes":${png.size}}"""
+                    "workspaceFiles/readBytes" -> """{"version":"v1","data":"$source","eof":true}"""
+                    else -> error(endpoint)
+                }
+            }
+        }
+        val opened = mutableListOf<String>()
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                WithGeneratedMedia(host, "s", strings, rememberChatImageInput("s") { error("unexpected attachment") },
+                    current = { true }, canCompose = { false }, openFile = { opened += it },
+                    revise = { _, _ -> error("revise") }, regenerate = { error("send") }, reuse = { error("reuse") }) {
+                    val render = checkNotNull(LocalMediaCard.current)
+                    render(result)
+                }
+            }
+        }
+        awaitNode(hasContentDescription("cat-2.png"))
+        compose.onNodeWithContentDescription("cat-2.png").performScrollTo().performClick()
+        awaitNode(hasTestTag("chat-media-viewer"))
+        compose.onNodeWithText(strings.commonDetails).performClick()
+        awaitNode(hasTestTag("generated-media-file"))
+        compose.onNodeWithText("Seedream 5.0").assertExists()
+        compose.onNodeWithText("1536 × 2048").assertExists()
+        compose.onNodeWithText("1024 × 1024").assertDoesNotExist()
+        compose.onNodeWithText(strings.mediaCostEstimate("¥0.60")).assertExists()
+        compose.onNodeWithText("C2PA · Embedded").assertExists()
+        compose.onNodeWithText(strings.mediaOriginalPrompt("draw a cat")).assertExists()
+        compose.onNodeWithTag("generated-media-description").assertTextEquals("a kitten on the windowsill")
+        compose.onNodeWithTag("generated-media-file").performScrollTo().performClick()
+        compose.onNodeWithTag("chat-media-viewer").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(listOf(second), opened) }
+    }
+
+    @Test fun generatedVideoDetailsRoundTheClipAndRetireAnOldFileTapWhenTheSameSessionReconnects() {
+        val selected = mutableStateOf<DshCarrier>(Host { _, _ -> "{}" }, referentialEqualityPolicy())
+        val path = "out/clip.mp4"
+        val result = ChatMediaResult(true, ToolStatus.SUCCEEDED, listOf("../bad.mp4", path),
+            fileInfo = mapOf(path to ChatMediaFile(1920, 1080, 79.9)))
+        val opened = mutableListOf<String>()
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                WithGeneratedMedia(selected.value, "s", strings, rememberChatImageInput("s") { error("attachment") },
+                    current = { true }, canCompose = { false }, openFile = { opened += it },
+                    revise = { _, _ -> error("revise") }, regenerate = { error("send") }, reuse = { error("reuse") }) {
+                    val render = checkNotNull(LocalMediaCard.current)
+                    render(result)
+                }
+            }
+        }
+        compose.onNodeWithTag("generated-media-more").performClick()
+        compose.onNodeWithText(strings.commonDetails).performScrollTo().performClick()
+        awaitNode(hasTestTag("generated-media-file"))
+        compose.onNodeWithText("1:20").assertExists()
+        compose.onNodeWithText("1920 × 1080").assertExists()
+        compose.onNodeWithText("clip.mp4").assertExists()
+        compose.onNodeWithText("bad.mp4", substring = true).assertDoesNotExist()
+        val tap = checkNotNull(compose.onNodeWithTag("generated-media-file").fetchSemanticsNode()
+            .config[SemanticsActions.OnClick].action)
+        compose.runOnIdle { selected.value = Host { _, _ -> error("no stale file read") } }
+        compose.onNodeWithTag("generated-media-file").assertDoesNotExist()
+        compose.runOnIdle {
+            tap()
+            assertTrue(opened.isEmpty())
+        }
     }
 
     @Test fun viewerChecksThumbnailRevisionBeforeReadingAndEditingTheSelectedImage() {

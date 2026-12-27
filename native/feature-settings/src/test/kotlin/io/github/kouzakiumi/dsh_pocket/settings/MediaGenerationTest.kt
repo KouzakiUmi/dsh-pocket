@@ -2,6 +2,9 @@ package io.github.kouzakiumi.dsh_pocket.settings
 
 import io.github.kouzakiumi.dsh_pocket.chat.ChatMediaRequest
 import io.github.kouzakiumi.dsh_pocket.chat.ChatMediaResult
+import io.github.kouzakiumi.dsh_pocket.chat.ChatMediaCost
+import io.github.kouzakiumi.dsh_pocket.chat.ChatMediaFile
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -10,6 +13,34 @@ import io.github.kouzakiumi.dsh_pocket.chat.GenerateHeader
 import org.junit.Test
 
 class MediaGenerationTest {
+    @Test fun resultFactsUseTheWholeBatchReceiptAndRoundTheActualVideoClip() {
+        val s = L10n.forTag("en")
+        val batch = ChatMediaResult(false, ToolStatus.SUCCEEDED, listOf("cat-1.png", "cat-2.png"),
+            request = ChatMediaRequest(ratio = "3:4", amount = 3), cost = ChatMediaCost(0.6, "CNY"))
+        assertEquals(listOf("3:4", s.mediaPartial(2, 3), s.mediaCostEstimate("¥0.60")), batch.metaTail(s))
+        assertEquals(listOf("3:4", s.mediaPartial(2, 3)), batch.copy(cost = null).metaTail(s))
+        assertEquals(listOf(s.mediaCount(3)), batch.copy(status = ToolStatus.FAILED).metaTail(s))
+        val video = batch.copy(video = true, files = listOf("clip.mp4"),
+            request = ChatMediaRequest(amount = 5, detail = "720p"), cost = ChatMediaCost(4.0, "usd"))
+        assertEquals(listOf("720p", s.mediaCostEstimate("$4")), video.metaTail(s))
+        assertEquals(listOf(s.mediaSeconds(5), "720p"), video.copy(status = ToolStatus.RUNNING).metaTail(s))
+        assertEquals("1:20", ChatMediaFile(duration = 79.6).clip())
+        assertEquals("0:05", ChatMediaFile(duration = 4.5).clip())
+        assertNull(ChatMediaFile().clip())
+    }
+
+    @Test fun generatedFileActionsCannotEscapeTheVerifiedResultOrCarryDetailsFromAnOlderState() {
+        val valid = listOf("images/still.webp", "movie.mp4")
+        val untrusted = listOf("a.txt", "../bad.jpg", "/etc/passwd", "file:x.png", "~/photo.jpg",
+            "content://phone/evil.png", "https://example.test/evil.png")
+        val batch = ChatMediaResult(false, ToolStatus.SUCCEEDED, untrusted + valid + valid,
+            fileInfo = (untrusted + valid + "poster.png").associateWith { ChatMediaFile(64, 64) })
+        assertEquals(valid, batch.verifiedMedia().files)
+        assertEquals(valid, batch.verifiedMedia().fileInfo.keys.toList())
+        assertTrue(batch.copy(status = ToolStatus.RUNNING).verifiedMedia().files.isEmpty())
+        assertTrue(batch.copy(status = ToolStatus.FAILED).verifiedMedia().fileInfo.isEmpty())
+    }
+
     @Test fun pricesAndChoicesRespectTheHostCatalogue() {
         assertEquals("¥0.60", GenerationPrice(0.3, "CNY", false).estimate(2))
         assertEquals("$1", GenerationPrice(0.25, "usd", true).estimate(4))
