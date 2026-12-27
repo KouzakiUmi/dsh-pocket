@@ -14,6 +14,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** A carrier may compare equal to another connection to the same address. */
@@ -110,8 +111,18 @@ internal fun HiveConnected(
 
     val roomId = selectedRoomId
     val display = remember(host) { host.withNeighbourRooms() }
-    val writable = roomId == null || roomId in host.rooms
+    val writable = roomId == null || (host.rooms[roomId]?.size ?: 0) > 0
     val roomOwner = owner?.takeIf { writable }
+    val waiting = supported != false && watchError == null &&
+        (host.id.isBlank() || roomId != null && (display.rooms[roomId]?.size ?: 0) == 0)
+    var retry by remember(client) { mutableIntStateOf(0) }
+    var timedOut by remember(client, roomId, waiting, retry) { mutableStateOf(false) }
+    LaunchedEffect(client, roomId, waiting, retry) {
+        if (waiting) {
+            delay(12_000)
+            timedOut = true
+        }
+    }
     fun goBack() {
         if (selectedRoomId == null || initialRoom != null) onBack() else {
             selectedRoomId = null
@@ -280,9 +291,13 @@ internal fun HiveConnected(
                     selectedCellId = selectedCellId,
                     selectedDeviceIndex = selectedDeviceIndex,
                     showCanvas = false,
-                    loading = supported != false && watchError == null &&
-                        (host.id.isBlank() || roomId != null && display.rooms[roomId]?.size.let { it == null || it == 0 }),
-                    error = actionError ?: watchError ?: strings.remoteWorkspaceErrUnsupported.takeIf { supported == false },
+                    loading = waiting && !timedOut,
+                    error = actionError ?: when {
+                        supported == false -> strings.remoteWorkspaceErrUnsupported
+                        watchError != null || !connected && host.id.isNotBlank() -> strings.chatDisconnected
+                        timedOut -> strings.agentOpenTimeout
+                        else -> null
+                    },
                     messageDraft = roomId?.let { drafts[it] }.orEmpty(),
                     sending = owner == null || roomId == null || room == null || room.records.isEmpty() ||
                         listOf("say", roomId) in pending ||
@@ -345,7 +360,7 @@ internal fun HiveConnected(
                             }
                         }
                     }) else null,
-                    onStopRoom = if (owner != null && room != null) ({ id ->
+                    onStopRoom = if (roomOwner != null && room != null) ({ id ->
                         stopping = StopTarget(id, room.title.ifBlank { id })
                     }) else null,
                     onAnswerTask = if (roomOwner != null) ({ id, task, response ->
@@ -392,6 +407,7 @@ internal fun HiveConnected(
                     }) else null,
                     onRetry = {
                         actionError = null
+                        retry++
                         client.refresh()
                     },
                     onBack = ::goBack,

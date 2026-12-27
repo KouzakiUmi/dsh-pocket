@@ -4,7 +4,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -255,19 +256,19 @@ fun HiveCanvas(
             .fillMaxSize()
             .testTag(HiveCanvasTags.Viewport)
         if (state.gesturesEnabled) {
+            val transform = rememberTransformableState { zoom, pan, _ ->
+                val next = HiveCanvasViewport(
+                    scale = currentViewport.scale * zoom,
+                    offset = HivePoint(
+                        x = currentViewport.offset.x + pan.x / density.density,
+                        y = currentViewport.offset.y + pan.y / density.density,
+                    ),
+                )
+                updateViewport(next)
+            }
             gestureModifier = gestureModifier
-                .pointerInput(logicalSize, state.minScale, state.maxScale, density.density) {
-                    detectTransformGestures { _, pan, zoom, _ ->
-                        val next = HiveCanvasViewport(
-                            scale = currentViewport.scale * zoom,
-                            offset = HivePoint(
-                                x = currentViewport.offset.x + pan.x / density.density,
-                                y = currentViewport.offset.y + pan.y / density.density,
-                            ),
-                        )
-                        updateViewport(next)
-                    }
-                }
+                // Leave normal one-finger page scrolling to the overview while the map fits.
+                .transformable(transform, canPan = { currentViewport.scale > 1f })
                 .pointerInput(layout, density.density) {
                     detectTapGestures(
                         onDoubleTap = { updateViewport(HiveCanvasViewport()) },

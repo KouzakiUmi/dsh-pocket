@@ -356,6 +356,11 @@ class HiveWatchClientTest {
             assertEquals(Json.parseToJsonElement("""{"room":"r","task":"t","path":"folder/note"}"""),
                 transport.rpcs[2].args)
             assertTrue(runCatching { file.decode(Json.parseToJsonElement("""{"size":2,"data":"YQ=="}""")) }.isFailure)
+            transport.emitFrame("""["data",$channel,null]""")
+            assertFalse("r" in client.current(owner).rooms)
+            assertTrue(runCatching { client.download(owner, "r", item) }.isFailure)
+            assertTrue(runCatching { client.sendAttachments(owner, "r", "Hi", null, valid) }.isFailure)
+            assertEquals(3, transport.rpcs.size)
         } finally {
             client.close()
         }
