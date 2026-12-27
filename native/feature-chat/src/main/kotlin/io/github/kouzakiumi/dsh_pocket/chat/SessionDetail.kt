@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -39,18 +40,19 @@ internal fun sessionElapsed(start: Long, end: Long?): Long {
 @Composable
 fun SessionHero(
     frame: NativeChatFrame, strings: L10n, title: String? = null, jobs: Int = 0, modifier: Modifier = Modifier,
+    gutter: Dp = 24.dp,
 ) {
     val turns = remember(frame.artifactLog) { sessionTurns(frame.artifactLog) }
     val tools = remember(frame.session, frame.artifactLog) { frame.items.filterIsInstance<ToolChatItem>() }
     val files = remember(tools) { sessionChangedPaths(tools).size }
     SessionStats(turns, strings, title, files, tools.count { it.name == "subagent" || it.name == "subagent_fork" },
-        jobs, modifier)
+        jobs, modifier, gutter)
 }
 
 @Composable
 internal fun SessionStats(
     turns: List<SessionTurn>, s: L10n, title: String?, files: Int, agents: Int, jobs: Int,
-    modifier: Modifier = Modifier,
+    modifier: Modifier = Modifier, gutter: Dp = 24.dp,
 ) {
     val running = turns.lastOrNull { it.end == null }
     val completed = remember(turns) { turns.sumOf { it.durationMs?.coerceAtLeast(0) ?: 0L } }
@@ -69,7 +71,7 @@ internal fun SessionStats(
         if (jobs > 0) add(jobs.toString() to s.hubSessionJobs)
     }
     val muted = DshThemeTokens.colors.textTertiary
-    Column(modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 20.dp)) {
+    Column(modifier.fillMaxWidth().padding(start = gutter, end = gutter, bottom = 20.dp)) {
         if (title != null) Text(title, Modifier.padding(vertical = 4.dp), style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(label, style = MaterialTheme.typography.bodyMedium, color = muted,
@@ -78,9 +80,10 @@ internal fun SessionStats(
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             stats.forEach { (value, caption) ->
                 Column(Modifier.weight(1f)) {
-                    Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                    Text(value, style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"),
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(caption, style = MaterialTheme.typography.labelSmall, color = muted, maxLines = 2,
+                    Spacer(Modifier.height(2.dp))
+                    Text(caption, style = MaterialTheme.typography.bodySmall, color = muted, maxLines = 1,
                         overflow = TextOverflow.Ellipsis)
                 }
             }
