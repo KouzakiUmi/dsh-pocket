@@ -7,7 +7,7 @@
 | 主页与搜索 | `ui/settings/native_settings_hub.dart`、索引 | 已有页面路由和按开关聚焦 | 未查逐项命中、可用条件和深层定位 |
 | 系统权限 | `ui/settings/system_access_page.dart`、`state/access_state.dart`、`ui/access/access_walk.dart` | 修复文件、手机操控、后台、语音四组和厂商条目。沿用首次设置的读数、系统跳转、授权说明、访问记录。无障碍按实际限制及安装来源分步提示。返回重新探测，已开启项不可误触。厂商开关只有确认后才记为已去设置，允许重进 | 待 CI 和各厂商系统页验证。未获得通知、麦克风或存储授权时不应写成已开启。系统权限页不代开手机操控或存储挂载 |
 | 通知 | `ui/settings/notification_settings.dart`、`ui/settings/index/spots.dart` | 修复总开关对子项的限制以及逐渠道警告和跳转。设置首页区分全部/部分阻止，搜索「声音、横幅与锁屏」定位到系统行。测试通知用固定示例，复用通知权限检查和渠道，并给出发送结果。恢复实时活动诊断和 HyperOS 焦点通知引导 | 待 CI 测试，实际通知呈现由 Android 及厂商策略决定。未实发通知 |
-| 后台 | `ui/settings/native_background_guide.dart` | 已有保活偏好 | 未查厂商引导和受限条件 |
+| 后台 | `ui/settings/native_background_guide.dart`、`background_guide_page.dart`、Android `RuntimePlugin.setBackgroundProtection` | 修复厂商设置及其它品牌路径、系统电池优化、通知状态、常驻指导、本机保活实读状态及粗略位置请求。保留已有远程保活和授权检查。与旧版差别为本机仍由 `PocketDeviceSettings` 校验后台位置和系统定位，打开设置不会直接启用位置保活，设置返回后再点开关 | `NativeShellBackgroundTest` 与 `NotificationSettingsTest` 分别覆盖厂商及状态、写入无效和未授权跳转。真实 ROM 的位置弹窗及厂商路径待验证 |
 | 外观、界面、主题、壁纸 | `ui/settings/appearance/` | 未查 | 待对照保存、预览、重进 |
 | 语音 | `ui/settings/` 语音偏好 | 未查 | 待对照语音模型及系统能力 |
 | 隐私与诊断 | `ui/settings/native_privacy_page.dart`、`native_diagnostics_page.dart` | 未查 | 待对照本机条件、授权、记录和故障提示 |
