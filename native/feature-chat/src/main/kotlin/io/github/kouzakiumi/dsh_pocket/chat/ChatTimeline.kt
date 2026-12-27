@@ -170,12 +170,18 @@ fun ChatTimeline(
             itemsIndexed(
                 items = display.rows,
                 key = { index, _ -> keys[index] },
-                contentType = { _, row -> if (row.disclosure != null) "disclosure" else items[row.source].contentType() },
+                contentType = { _, row -> when {
+                    row.disclosure != null -> "disclosure"
+                    row.changes != null -> "files"
+                    else -> items[row.source].contentType()
+                } },
             ) { position, row ->
                 val index = row.source
                 val item = items[index]
                 val summary = row.disclosure
-                if (summary != null) {
+                if (row.changes != null) {
+                    TimelineChanges(row.key, row.changes, labels, onFileChange)
+                } else if (summary != null) {
                     val open = row.key in expanded
                     TimelineDisclosureRow(summary, row.key, open, labels, footers[position]) {
                         if (!open) state.holdExpansion()
@@ -185,6 +191,7 @@ fun ChatTimeline(
                     item = item,
                     itemKey = row.key,
                     hideReasoning = row.hideReasoning,
+                    groupedEdit = row.groupedEdit,
                     timeline = state,
                     showActions = item is AssistantChatItem && items.endsReply(index),
                     labels = labels,

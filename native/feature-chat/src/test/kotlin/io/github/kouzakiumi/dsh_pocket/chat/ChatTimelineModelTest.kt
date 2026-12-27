@@ -6,6 +6,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.activitySummaryReadFil
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionTraceEvent as Event
 import io.github.kouzakiumi.dsh_pocket.nativeclient.SessionTraceEvent.Kind
 import io.github.kouzakiumi.dsh_pocket.nativeclient.TokenUsage
+import io.github.kouzakiumi.dsh_pocket.nativeclient.TextPart
 import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
@@ -19,6 +20,43 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatTimelineModelTest {
+    @Test fun durableQuestionReceiptsRejectUnknownDuplicateOrIncompleteAnswers() {
+        val arguments = """{"questions":[{"id":"a","question":"Which?","header":"Pick"},{"id":"b","question":"Why?"}]}"""
+        fun receipt(json: String, status: ToolStatus = ToolStatus.SUCCEEDED) = questionReplies(
+            ToolChatItem("q", "ask_user_question", arguments, status,
+                resultParts = listOf(TextPart("""{"answers":[$json]}"""))))
+        val selected = """{"id":"a","selected":["one","two"],"custom":"more"}"""
+        val custom = """{"id":"b","selected":[],"custom":"because"}"""
+        val full = receipt("$custom,$selected")
+        assertEquals(listOf("Why?", "Pick"), full.map { it.question })
+        assertEquals(listOf("because", "one\ntwo\nmore"), full.map { it.answer })
+        assertTrue(receipt(selected, ToolStatus.RUNNING).isEmpty())
+        assertTrue(receipt(selected, ToolStatus.FAILED).isEmpty())
+        assertTrue(receipt("$selected,$selected").isEmpty())
+        assertTrue(receipt("""{"id":"c","selected":["bad"]}""").isEmpty())
+        assertTrue(receipt("""{"id":"a","selected":[false]}""").isEmpty())
+        assertTrue(receipt("""{"id":"a","selected":[],"custom":" "}""").isEmpty())
+    }
+
+    @Test fun theTurnFileCardSurvivesFoldingAndCollectsEditsAcrossAnInterjection() {
+        fun edit(seq: Int) = ToolChatItem("x" + seq, "edit",
+            """{"path":"a.kt","old_string":"a","new_string":"b"}""", ToolStatus.SUCCEEDED, seq = seq)
+        val items = listOf(edit(2), UserChatItem(3, 1, "wait", emptyList(), emptyList()), edit(4),
+            AssistantChatItem("a", "done", "", seq = 5))
+        val turns = sessionTurnsOf(listOf(Event(Kind.Start, 1, 1, 1),
+            Event(Kind.End, 6, 100, 1, reason = "completed")))
+        val keys = chatTimelineKeys(items)
+        val folded = timelineRows(items, keys, turns, false, true, emptySet())
+        assertEquals(listOf("fold:turn:1:tx2", "u3", "fold:turn:1:tx4", "a", "fold:files:tx2"), folded.keys)
+        assertEquals(2, sessionChanges(folded.rows.last().changes!!, turns).single().edits)
+        val unfolded = timelineRows(items, keys, turns, false, false, emptySet())
+        assertEquals(1, unfolded.rows.count { it.changes != null })
+        assertEquals(2, unfolded.rows.count { it.groupedEdit })
+        val outside = timelineRows(items, keys, emptyList(), false, false, emptySet())
+        assertEquals(keys, outside.keys)
+        assertFalse(outside.rows.any { it.groupedEdit })
+    }
+
     @Test fun foldedTurnsNeverConsumeAnInterjectionOrAnExplicitFinalAnswer() {
         val turns = sessionTurnsOf(listOf(Event(Kind.Start, 1, 0, 3),
             Event(Kind.End, 12, 1000, 3, reason = "completed"),
