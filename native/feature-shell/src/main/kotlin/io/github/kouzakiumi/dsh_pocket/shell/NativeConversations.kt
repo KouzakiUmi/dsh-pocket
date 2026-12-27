@@ -432,7 +432,7 @@ private fun HostDestinations(
                     wallpaper = wallpaper || packBackground, visualReplies = options.visualReplies, animations = options.animations,
                 )) {
                     ChatListContent(
-                        botAlerts = botAlerts,
+                        updates = shell.updates, botAlerts = botAlerts,
                         model = model, strings = strings, inbox = inbox, quick = quick, simple = options.simple,
                         reducedMotion = !options.animations || options.lightweight,
                         onSetupPage = onSetupPage,
@@ -870,7 +870,7 @@ private fun BackgroundNoticeRow(
 
 @Composable
 private fun ChatListContent(
-    botAlerts: BotAlerts?,
+    updates: PocketUpdates, botAlerts: BotAlerts?,
     model: ChatHostModel, strings: L10n, inbox: ShellInbox, onSettings: () -> Unit, navigate: (Any) -> Unit,
     onEngine: () -> Unit, onSettingsSearch: () -> Unit, quick: QuickPanelState,
     simple: Boolean, reducedMotion: Boolean, onSetupPage: (ShellPage) -> Unit,
@@ -1050,6 +1050,11 @@ private fun ChatListContent(
             val frame by chat.session.state.collectAsStateWithLifecycle()
             frame.actions?.pending?.collectAsStateWithLifecycle()?.value?.isNotEmpty() == true
         }
+        PocketUpdateLaunch(updates, strings, mayOffer = drawerStatus == ChatHomeStatus.Ready &&
+            inbox.current == null && !call && !pending && !shell.overlayVisible && !chooseWorkspace &&
+            !managing && editing == null && managingWorkspace == null && !expanded && !shortcuts &&
+            !features && details == null && !resumeDetails && chat?.busy != true && model.error == null,
+            onPair = { onSetupPage(ShellPage.AndroidShell) })
         if (chooseWorkspace && workspace != null && workspaceActions != null) {
             ChatHomeWorkspaceSheet(workspace.workspaces, labels, view.state.prefs, shell.workspaceId,
                 onDismiss = { chooseWorkspace = false },
