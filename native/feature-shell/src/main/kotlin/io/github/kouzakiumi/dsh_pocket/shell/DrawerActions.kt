@@ -2,10 +2,19 @@ package io.github.kouzakiumi.dsh_pocket.shell
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kouzakiumi.dsh_pocket.chat.ChatDrawerActions
 import io.github.kouzakiumi.dsh_pocket.chat.ChatHomeStatus
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import io.github.kouzakiumi.dsh_pocket.nativeclient.DrawerAttention
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 import java.time.Instant
@@ -17,9 +26,32 @@ internal fun rememberDrawerActions(
 ): ChatDrawerActions? {
     val carrier = model.carrier ?: return null
     if (actions == null) return null
-    return remember(view, carrier, actions, strings, onArchived) {
-        LoginDrawerActions(model, view, carrier, actions, strings, onArchived)
+    val archived = rememberUpdatedState(onArchived)
+    val owner = remember(view, carrier, actions, strings, onArchived != null) {
+        LoginDrawerActions(model, view, carrier, actions, strings, if (onArchived == null) null else ({ archived.value?.invoke() }))
     }
+    val chat = model.selection
+    val live = if (chat == null) null else key(chat) { chat.session.hostWork.collectAsStateWithLifecycle().value }
+    val registration = if (chat == null) null else key(chat) { chat.session.state.collectAsStateWithLifecycle().value.actions }
+    val pending = registration?.pending?.collectAsStateWithLifecycle()?.value
+    val rows = model.hostSessions
+    LaunchedEffect(owner, chat, live, rows, registration, pending) {
+        owner.attention = emptyMap()
+        if (live == null || registration == null || chat == null) return@LaunchedEffect
+        val current = pending?.mapTo(hashSetOf()) { it.eventId }
+        while (model.selection === chat && model.workspaceActions === actions && model.owns(carrier)) {
+            val now = System.nanoTime() / 1_000_000L
+            owner.attention = live.attention(rows, now, chat.id, current).mapValues { (_, kind) ->
+                when (kind) {
+                    DrawerAttention.Approval -> strings.stateCordisPending
+                    DrawerAttention.Plan -> strings.statePlanPending
+                    DrawerAttention.Question -> strings.stateQuestionPending
+                }
+            }
+            delay(live.nextAttentionDelay(now) ?: break)
+        }
+    }
+    return owner
 }
 
 private class LoginDrawerActions(
@@ -27,6 +59,8 @@ private class LoginDrawerActions(
     val actions: WorkspaceActions, override val strings: L10n, override val onArchived: (() -> Unit)?,
 ) : ChatDrawerActions {
     override val folders get() = view.folders
+    override val seen get() = view.seen
+    override var attention by mutableStateOf(emptyMap<String, String>())
     override fun group(id: String) = view.versions.index.group(id)
     override fun current() = model.workspaceActions === actions && model.chatView === view &&
         model.status == ChatHomeStatus.Ready && model.owns(carrier)

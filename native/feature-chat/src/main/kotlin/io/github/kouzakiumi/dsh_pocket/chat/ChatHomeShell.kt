@@ -237,8 +237,9 @@ fun ChatHomeShell(
     // Track changes even when the compact panel isn't mounted. The shell state belongs
     // to this login; neither the baseline nor session IDs go through saved instance state.
     var localUnread by remember(state) { mutableStateOf(emptySet<String>()) }
-    LaunchedEffect(state, sessions, currentSessionId, status) {
-        if (status == ChatHomeStatus.Ready) localUnread = state.seen.update(sessions, currentSessionId)
+    val seen = drawerActions?.seen ?: state.seen
+    LaunchedEffect(seen, sessions, currentSessionId, status) {
+        if (status == ChatHomeStatus.Ready) localUnread = seen.update(sessions, currentSessionId)
     }
     // A new search or scope starts at the top; restoring keeps the old position.
     LaunchedEffect(state, list) {
@@ -272,10 +273,12 @@ fun ChatHomeShell(
             if (layout.created && status == ChatHomeStatus.Ready) selection?.ensureCreated(scoped)
         }
         val unread = unreadIds ?: localUnread
+        val attention = drawerActions?.attention.orEmpty()
+        val waiting = remember(pendingIds, attention) { pendingIds + attention.keys }
         val query = if (onOpenLibrary == null) state.search.text.toString() else ""
         val groups = remember(scoped, labels, now.atZone(zone).toLocalDate(), zone, query, index, layout,
-            state.filter, pendingIds, unread, created, ui.drawerGroups, state.workspaceId) {
-            scoped.sections(labels.untitled, now, zone, query, pinnedIds, state.filter, pendingIds, unread,
+            state.filter, waiting, unread, created, ui.drawerGroups, state.workspaceId) {
+            scoped.sections(labels.untitled, now, zone, query, pinnedIds, state.filter, waiting, unread,
                 layout, index, collapseVersions, state.workspaceId != null, created, ui.drawerGroups)
         }
         Sidebar(
@@ -291,7 +294,7 @@ fun ChatHomeShell(
             prefs = prefs,
             onWorkspaceSelected = onWorkspaceSelected,
             currentSessionId = currentSessionId,
-            pendingIds = pendingIds,
+            pendingIds = waiting,
             unreadIds = unread,
             status = status,
             onRetry = onRetry,
@@ -539,7 +542,8 @@ private fun Sidebar(
                             indented = folder != null,
                             pinned = folder != null && index.group(session.sessionId) in index.pinned,
                             checked = selection?.selected?.contains(session.sessionId),
-                            pending = session.sessionId in pendingIds,
+                            pending = if (session.sessionId in pendingIds)
+                                selection?.actions?.attention?.get(session.sessionId) ?: labels.pending else null,
                             unread = session.sessionId in unreadIds,
                             onClick = {
                                 if (selecting) selection?.choose(session.sessionId) else onOpenSession(session.sessionId)
@@ -901,7 +905,7 @@ private fun SessionRow(
     indented: Boolean,
     pinned: Boolean,
     checked: Boolean?,
-    pending: Boolean,
+    pending: String?,
     unread: Boolean,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)?,
@@ -938,8 +942,8 @@ private fun SessionRow(
             overflow = TextOverflow.Ellipsis,
         )
         // One mark: something to confirm outranks a running turn, which outranks unread.
-        if (pending) {
-            Text(labels.pending, modifier = Modifier.padding(start = 10.dp), style = MaterialTheme.typography.labelMedium,
+        if (pending != null) {
+            Text(pending, modifier = Modifier.padding(start = 10.dp), style = MaterialTheme.typography.labelMedium,
                 color = DshThemeTokens.colors.warning, maxLines = 1, overflow = TextOverflow.Ellipsis)
         } else if (session.running || unread) {
             Box(Modifier.padding(start = 10.dp).size(7.dp)

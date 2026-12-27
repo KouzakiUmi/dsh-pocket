@@ -211,6 +211,20 @@ class ChatHomeShellModelTest {
         assertTrue(ChatHomeSeen().update(next, null).isEmpty())
     }
 
+    @Test fun seenActivitySurvivesReopeningTheSameProfileButNeverLeaksAcrossProfiles() {
+        val initial = listOf(session("a"), session("b"))
+        var json: String? = null
+        val board = ChatHomeSeen { json = it }
+        board.update(initial, "a")
+        val recent = initial.map { it.copy(updatedAt = now) }
+        assertEquals(setOf("b"), ChatHomeSeen(json).update(recent, "a"))
+        board.update(recent, "b")
+        assertTrue(ChatHomeSeen(json).update(recent, null).isEmpty())
+        assertTrue(ChatHomeSeen("damaged").update(recent, null).isEmpty())
+        val restored = ChatHomeSeen("""{"baseline":1,"seen":{"b":${now.toEpochMilli()}}}""")
+        assertEquals(setOf("a"), restored.update(recent, null))
+    }
+
     @Test fun workspaceSearchKeepsSectionOrderAndMatchesSavedGroupsOfPinnedRows() {
         val rows = listOf(
             Workspace("a", "/src/first", "Alpha", emptyList()),

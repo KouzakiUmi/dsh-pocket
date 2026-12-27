@@ -8,26 +8,66 @@ import java.io.Closeable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+/** Presentation only. These records cannot be used to answer another session's request. */
+enum class DrawerAttention { Approval, Plan, Question }
+internal class DrawerRequest(val id: String, val kind: DrawerAttention, val visibleAt: Long)
+
 /** A single mux generation owns these edges. Its live updates win over a late session/list. */
 class HostWork internal constructor(
     private val connected: Boolean = true,
     val userHome: String? = null,
     private val updates: Map<String, Boolean> = emptyMap(),
+    private val requests: Map<String, DrawerRequest> = emptyMap(),
 ) {
-    internal fun accept(event: HostEvent?): HostWork {
+    internal fun accept(event: HostEvent?, now: Long = System.nanoTime() / 1_000_000): HostWork {
+        fun add(eventId: String, id: String, kind: DrawerAttention): HostWork {
+            if (!connected || id.isBlank() || eventId.isBlank() || eventId in requests) return this
+            return HostWork(true, userHome, updates, requests + (eventId to DrawerRequest(id, kind, now + 800)))
+        }
         val (id, running) = when (event) {
             null -> return HostWork(false)
             is HostReadyEvent -> return HostWork(userHome = event.home.takeIf { it.isNotBlank() })
+            is ApprovalRequestedEvent -> return add(event.request.eventId, event.request.sessionId, DrawerAttention.Approval)
+            is UserQuestionRequestedEvent -> return add(event.request.eventId, event.request.sessionId,
+                if (event.request.questions.any { it.intent?.opt("kind") == "plan-review" }) DrawerAttention.Plan
+                else DrawerAttention.Question)
+            is HostRequestCancelledEvent -> return if (event.eventId in requests)
+                HostWork(connected, userHome, updates, requests - event.eventId) else this
             is SessionStatusEvent -> event.sessionId to event.running
             is UnknownHostEvent -> {
                 if (event.event != "api-session/removed") return this
                 val args = jsonObject(event.raw)?.optJSONArray("args")
                 (args?.opt(0) as? String ?: return this) to false
             }
-            else -> return this
         }
-        if (!connected || id.isEmpty() || updates[id] == running) return this
-        return HostWork(true, userHome, updates + (id to running))
+        if (!connected || id.isEmpty()) return this
+        val remaining = if (event is UnknownHostEvent) requests.filterValues { it.id != id } else requests
+        if (updates[id] == running && remaining.size == requests.size) return this
+        return HostWork(true, userHome, updates + (id to running), remaining)
+    }
+
+    fun nextAttentionDelay(now: Long) = requests.values.asSequence().map { it.visibleAt - now }
+        .filter { it > 0L }.minOrNull()
+
+    /** Resolve subagent lineage against the latest list. Short-lived approvals never flash. */
+    fun attention(rows: List<SessionSummary>, now: Long, selected: String? = null,
+                  currentRequests: Set<String>? = null): Map<String, DrawerAttention> {
+        if (!connected || requests.isEmpty()) return emptyMap()
+        val byId = rows.associateBy { it.sessionId }
+        val result = mutableMapOf<String, DrawerAttention>()
+        for ((eventId, marker) in requests) {
+            if (marker.visibleAt > now) continue
+            if (selected == marker.id && currentRequests != null && eventId !in currentRequests) continue
+            var id = marker.id
+            for (depth in 0 until 8) {
+                val info = byId[id] ?: break
+                if (!info.isSubagent) break
+                id = info.parentSessionId?.takeIf { it.isNotEmpty() } ?: break
+            }
+            val previous = result[id]
+            if (previous == null || marker.kind < previous) result[id] = marker.kind
+        }
+        return result
     }
 
     fun hasWork(snapshot: List<SessionSummary>, selected: String): Boolean = connected && (
