@@ -64,9 +64,10 @@ class PersonalModelFooterTest {
     private var session by mutableStateOf<String?>("root")
     private var active by mutableStateOf(model)
     private var enabled by mutableStateOf(true)
+    private var refreshing by mutableStateOf(false)
     private fun open() {
         rule.setContent {
-            DshTheme(darkTheme = false) { PersonalModelFooter(host, session, active, en, enabled) }
+            DshTheme(darkTheme = false) { PersonalModelFooter(host, session, active, en, enabled && !refreshing, refreshing) }
         }
     }
     private fun chip(id: String) = rule.onNodeWithTag(ChatModelSheetTags.window(id))
@@ -135,6 +136,30 @@ class PersonalModelFooterTest {
         team().assertDoesNotExist()
         assertEquals(emptyList<String>(), host.teamReads)
         assertEquals(emptyList<String>(), host.windowWrites)
+    }
+
+    @Test fun traeWebChangesReloadAnIdleWindowWithoutCancellingOrReplayingAPendingSave() {
+        active = model.copy(provider = "trae")
+        host.window = PersonalWindow(1_000_000, choices = listOf(WindowChoice("regular", 256_000),
+            WindowChoice("max", 1_000_000)), current = "max", revision = "r1", scope = "max-mode")
+        open()
+        chip("max").assertIsSelected()
+        rule.onNodeWithText(en.pickerMaxModeScope).assertExists()
+        refreshing = true
+        chip("regular").assertIsNotEnabled()
+        host.window = host.window.copy(tokens = 256_000, current = "regular", revision = "r2")
+        refreshing = false
+        chip("regular").assertIsSelected()
+        val hold = CompletableDeferred<Unit>()
+        host.holdWrite = hold
+        chip("max").performClick().assertIsNotEnabled()
+        active = active.copy(name = "Updated")
+        chip("regular").assertIsSelected().assertIsNotEnabled()
+        rule.runOnIdle { hold.complete(Unit) }
+        chip("max").assertIsSelected().assertIsEnabled()
+        assertEquals(listOf("m", "m"), host.windowReads)
+        assertEquals(listOf("max"), host.windowWrites)
+        assertEquals(listOf("root"), host.teamReads)
     }
 
     @Test fun oneDistinctSizeIsInformationOnlyAndUnverifiedHistoryDisablesTheSwitch() {

@@ -49,6 +49,7 @@ private class FooterRequest<T>(private val scope: CoroutineScope) {
 @Composable
 internal fun PersonalModelFooter(
     extras: ChatModelExtras, sessionId: String?, model: ModelInfo?, strings: L10n, enabled: Boolean,
+    refreshing: Boolean = false,
 ) {
     var previousHeight by remember { mutableIntStateOf(0) }
     // A new login, conversation or model retires even an in-flight preflight or dialog.
@@ -68,10 +69,12 @@ internal fun PersonalModelFooter(
         fun readTeam() {
             if (sessionId != null) team.submit { extras.readTeam(sessionId) }
         }
-        LaunchedEffect(Unit) {
-            readWindow()
-            readTeam()
-        }
+        // A Web edit can change TRAE Max without changing the provider or model ID. Refresh
+        // only a settled catalog, never retire a pending save or replay an unconfirmed write.
+        if (model?.provider == "trae") {
+            LaunchedEffect(model, refreshing) { if (!refreshing && !window.failed) readWindow() }
+        } else LaunchedEffect(Unit) { readWindow() }
+        LaunchedEffect(Unit) { readTeam() }
         val shown = window.value
         val mode = team.value
         val waiting = model != null && shown == null && !window.failed
