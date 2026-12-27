@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import io.github.kouzakiumi.dsh_pocket.core.design.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatProgress
+import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeProgressTodo
 import kotlin.math.roundToLong
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
@@ -173,6 +174,20 @@ private fun GoalPill(s: L10n, goal: ProgressGoal, stacked: Boolean, busy: Boolea
         Spacer(Modifier.width(10.dp))
         if (busy) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.6.dp)
         else ProgressGlyph(Glyph.More, muted)
+    }
+}
+
+@Composable
+fun SessionChecklist(strings: L10n, rows: List<NativeProgressTodo>, running: Boolean) {
+    if (rows.isEmpty()) return
+    var open by remember { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
+    Surface(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp), shape = pill,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        Column { TodoPill(strings, DockTodos(rows, running, strings), stacked = false, open = open) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            open = !open
+        } }
     }
 }
 

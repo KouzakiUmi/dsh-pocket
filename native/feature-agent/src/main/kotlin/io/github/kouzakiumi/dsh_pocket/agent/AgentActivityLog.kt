@@ -2,6 +2,7 @@ package io.github.kouzakiumi.dsh_pocket.agent
 
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentSessionCost
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeProgressTodo
 import io.github.kouzakiumi.dsh_pocket.nativeclient.TokenUsage
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -10,6 +11,13 @@ import kotlinx.serialization.json.doubleOrNull
 
 /** Identity only. The same wire id can be reused on the very next frame. */
 class AgentWorkId
+
+data class AgentGoal(
+    val objective: String, val phase: String, val used: Long? = null, val budget: Long? = null,
+    val seconds: Long? = null, val blocked: String? = null, val ticket: AgentWorkId = AgentWorkId(),
+)
+
+enum class AgentGoalAction { Set, Pause, Resume, Clear }
 
 data class AgentTask(
     val id: String,
@@ -126,6 +134,10 @@ internal class AgentActivityLog {
         private set
     var queue: List<AgentQueued> = emptyList()
         private set
+    var goal: AgentGoal? = null
+        private set
+    var todos: List<NativeProgressTodo> = emptyList()
+        private set
 
     val tasks: List<AgentTask> get() = taskView ?: jobs.values.filter { it.background }.also { taskView = it }
     val lanes: List<AgentLane> get() = laneView ?: children.values.map { it.snapshot() }.also { laneView = it }
@@ -164,6 +176,24 @@ internal class AgentActivityLog {
             "subagent.start", "subagent.progress", "subagent.end" -> lane(type, event)
             "tool.result" -> finishCall(event)
             "pending.changed" -> pending(event)
+            "todo.write" -> todos = (event["items"] as? JsonArray).orEmpty().mapNotNull {
+                val row = it as? JsonObject ?: return@mapNotNull null
+                NativeProgressTodo(row.text("content").orEmpty(), row.text("status") ?: "pending")
+            }
+            "goal.change" -> {
+                if (event.text("operation") == "clear") {
+                    goal = null
+                    return
+                }
+                val next = event["goal"] as? JsonObject ?: return
+                val budget = next["budget"] as? JsonObject
+                val objective = next.text("objective").orEmpty()
+                val phase = next.text("phase") ?: "active"
+                val same = goal?.takeIf { it.objective == objective && it.phase == phase }
+                goal = AgentGoal(objective, phase, budget?.count("tokensUsed"), budget?.count("tokenBudget"),
+                    budget?.count("timeUsedSeconds"), (next["blockedReason"] as? JsonObject)?.text("message"),
+                    same?.ticket ?: AgentWorkId())
+            }
             "user.message" -> {
                 if (queue.isNotEmpty()) {
                     val id = event.text("id")

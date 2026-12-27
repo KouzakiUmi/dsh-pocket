@@ -6,6 +6,7 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ImagePart
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NoticeChatItem
+import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeProgressTodo
 import io.github.kouzakiumi.dsh_pocket.nativeclient.TextPart
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
@@ -62,6 +63,8 @@ data class AgentTimelineSnapshot(
     val lanes: List<AgentLane> = emptyList(),
     val usage: AgentUsage = AgentUsage(),
     val queue: List<AgentQueued> = emptyList(),
+    val goal: AgentGoal? = null,
+    val todos: List<NativeProgressTodo> = emptyList(),
 ) {
     val composerQuestion: AgentQuestionRequest?
         get() = questions.singleOrNull()?.takeIf {
@@ -125,6 +128,8 @@ class AgentTimeline(private val lane: Boolean = false) {
         lanes = activity?.lanes.orEmpty(),
         usage = activity?.usage ?: AgentUsage(),
         queue = activity?.queue.orEmpty(),
+        goal = activity?.goal,
+        todos = activity?.todos.orEmpty(),
     )
 
     internal fun applyOne(event: JsonObject) {

@@ -478,6 +478,9 @@ private fun HostDestinations(
                 val member = model.memberChat(carrier)
                 AgentRoute(agentHost, strings, back, hidden, initialSessionKey = member, drafts = model.agentDrafts,
                     palette = palette,
+                    checklist = { rows, running ->
+                        io.github.kouzakiumi.dsh_pocket.settings.SessionChecklist(strings, rows, running)
+                    },
                     onInitialSessionHandled = {
                         if (model.memberChat(carrier) == member) model.setMemberChat(carrier, null)
                     })
