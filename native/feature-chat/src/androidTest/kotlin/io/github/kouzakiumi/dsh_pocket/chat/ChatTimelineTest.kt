@@ -29,6 +29,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeRight
@@ -46,6 +47,7 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10nLocale
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatSaveToPhotos
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatQuote
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.hiveLookAskFocus
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatWaitingBackToBottom
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.nativeReaderLive
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.plugInputIncrease
@@ -587,6 +589,34 @@ class ChatTimelineTest {
         rule.onNodeWithTag("chat_item-a2-selection").performSemanticsAction(SemanticsActions.SetSelection) { it(1, 4, false) }
         rule.onNodeWithTag("message-action-translate").performClick()
         rule.runOnIdle { assertEquals(listOf("host-user" to "first", "host-answer" to "nsw"), events) }
+    }
+
+    @Test fun eligibleReplyOpensSecondLookAndOnlyConfirmComposesAnInstructionForSelectedPeers() {
+        val s = L10n.forTag("en")
+        val question = UserChatItem(1, 0, "question", emptyList(), emptyList())
+        val reply = AssistantChatItem("a2", "answer", "", seq = 2)
+        val people = listOf(SecondLookAgent("codex", "Codex"), SecondLookAgent("claude", "Claude"))
+        val actions = ChatReplyActions(setOf(2), 2, false, {}, emptyMap(), emptyMap())
+        val prompts = mutableListOf<String>()
+        var open by mutableStateOf(false)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                CompositionLocalProvider(LocalChatReplyActions provides actions,
+                    LocalChatSecondLook provides ChatSecondLook { open = it === reply }) {
+                    ChatTimeline(listOf(question, reply), buildChatTimelineLabels(s))
+                }
+                if (open) SecondLookSheet(people, s, { open = false }) { prompts += it; open = false }
+            }
+        }
+        rule.onNodeWithTag("chat_item-a2-more").performClick()
+        rule.onNodeWithTag("chat_item-a2-menu-second-look").performScrollTo().performClick()
+        rule.onNodeWithTag("second-look-codex").performClick()
+        rule.onNodeWithTag("second-look-confirm").assertIsNotEnabled()
+        rule.onNodeWithTag("second-look-claude").performClick()
+        rule.onNodeWithTag("second-look-focus").performTextInput("  checks  ")
+        rule.runOnIdle { assertTrue(prompts.isEmpty()) }
+        rule.onNodeWithTag("second-look-confirm").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(listOf(s.hiveLookAskFocus("Claude", "checks")), prompts) }
     }
 
     @Test fun regenerateIsAvailableOnTheReplyAndItsMenuAndVersionArrowsChooseTheTarget() {
