@@ -205,6 +205,34 @@ class WebHomePageTest {
         assertEquals("visible", result.get())
     }
 
+    @Test fun compactKeyboardShowsTheNewChatSendRowWithoutScrollingAnActiveConversation() {
+        assertIsolatedScript("""
+            (async function() {
+                const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+                const root=document.getElementById('root');
+                root.innerHTML='<div data-conversation-content data-content-phase="hero"><div data-conversation-scroll>'+
+                  '<div></div><div data-composer-card><textarea>draft</textarea><button>Send</button></div></div></div>';
+                const body=root.firstElementChild, port=body.firstElementChild, card=port.lastElementChild;
+                const editor=card.firstElementChild;
+                port.style.cssText='display:flex;flex-direction:column;justify-content:center;overflow-y:auto;height:120px';
+                port.firstElementChild.style.flex='0 0 90px';
+                card.style.flex='0 0 100px';
+                editor.style.cssText='display:block;height:50px';
+                card.lastElementChild.style.height='40px';
+                editor.focus({preventScroll:true});
+                ${WebChrome.Compact.layout(96)}
+                await frame();
+                const revealed=card.lastElementChild.getBoundingClientRect().bottom<=port.getBoundingClientRect().bottom+1 &&
+                    editor.getBoundingClientRect().top>=port.getBoundingClientRect().top-1 && port.scrollTop>0;
+                body.dataset.contentPhase='active';
+                port.scrollTop=0;
+                const before=port.scrollTop;
+                window.__dshAppReveal();
+                document.title=revealed && port.scrollTop===before && editor.value==='draft' ? 'booted' : 'unsafe';
+            })().catch(e=>document.title='unsafe '+e.name);
+        """, afterLoad = true)
+    }
+
     @Test fun compactKeyboardRaisesTheRootAndSettingsThenRestoresTheirBounds() {
         // Like the real bridge, inject from Android after the CSP-protected document
         // has finished loading. Measure each independent layout on its own frame.

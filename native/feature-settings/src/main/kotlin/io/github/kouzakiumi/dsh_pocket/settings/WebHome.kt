@@ -102,6 +102,9 @@ internal fun WebChrome.layout(keyboard: Int = 0): String {
         $seat"""
     val typing = if (keyboard <= 0) "" else """
         :root #root,:root body>[class*="_overlay"]{bottom:${keyboard}px!important}
+        :root[data-dsh-app-compact] [data-conversation-content][data-content-phase="hero"] [data-conversation-scroll]{
+            justify-content:flex-start!important;justify-content:safe center!important
+        }
         $dialog{bottom:${keyboard}px!important}
         [data-dsh-app-modal],$stage{bottom:${keyboard}px!important}
         :root:root[data-dsh-app-layout="drawer"] [class*="_sidebarCol"] [data-slot="sidebar"]>[class*="_root"]
@@ -171,6 +174,18 @@ internal fun WebChrome.layout(keyboard: Int = 0): String {
             window.__dshAppReveal=function(){
                 var k=window.__dshAppKeyboard, a=document.activeElement;
                 if (!(k>0) || !a || !(a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) return;
+                // In the new-chat hero the input can be visible while the controls below
+                // it are behind the IME. Scroll only that card's own container, never a transcript.
+                if (document.documentElement.hasAttribute('data-dsh-app-compact')) {
+                    var card=a.closest('[data-composer-card]');
+                    var scroller=card && card.closest('[data-conversation-scroll]');
+                    if (scroller && scroller.closest('[data-conversation-content][data-content-phase="hero"]')) {
+                        var bounds=scroller.getBoundingClientRect(), box=card.getBoundingClientRect();
+                        var hidden=box.bottom-Math.min(bounds.bottom,innerHeight-k);
+                        var space=a.getBoundingClientRect().top-Math.max(0,bounds.top);
+                        if (hidden>0 && space>0) scroller.scrollTop+=Math.ceil(Math.min(space,hidden));
+                    }
+                }
                 if (a.getBoundingClientRect().bottom>innerHeight-k) a.scrollIntoView({block:'nearest'});
             };
             document.addEventListener('focusin',function(){requestAnimationFrame(window.__dshAppReveal)});
