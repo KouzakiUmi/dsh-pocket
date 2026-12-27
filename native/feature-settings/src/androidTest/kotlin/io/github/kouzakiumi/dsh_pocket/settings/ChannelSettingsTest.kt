@@ -44,13 +44,13 @@ class ChannelSettingsTest {
                 AgentChannelChoices(routes, strings, "claude", { true }, { managed++ }, { switched++ }, {})
             }
         }
-        await("channel-choice-c1")
-        compose.onNodeWithTag("channel-sheet-manage").performScrollTo().performClick()
+        scrollToItem("channel-choice-c1").assertIsNotSelected()
+        scrollToItem("channel-sheet-manage").assertIsDisplayed().assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(1, managed) }
-        compose.onNodeWithTag("channel-choice-c1").performScrollTo().performClick()
+        tapChoice()
         compose.onNodeWithText(strings.commonCancel).performClick()
         assertTrue(channel.requests.none { it.op == "channel-use" })
-        compose.onNodeWithTag("channel-choice-c1").performScrollTo().performClick()
+        tapChoice()
         compose.onNodeWithText(strings.commonConfirm).performClick()
         compose.waitUntil(5_000) { switched == 1 }
         val change = channel.requests.single { it.op == "channel-use" }.args
@@ -83,13 +83,12 @@ class ChannelSettingsTest {
                     onRestart = { _, _ -> error("not authorized") })
             }
         }
-        await("channel-choice-c1")
-        compose.onNodeWithTag("channel-choice-c1").performScrollTo().performClick()
+        tapChoice()
         compose.onNodeWithText(strings.channelRestartNow).performClick()
         compose.onNodeWithText(strings.agentLiveEnd).assertExists()
         compose.onNodeWithText(strings.commonCancel).performClick()
         compose.runOnIdle { assertTrue(!used) }
-        compose.onNodeWithTag("channel-choice-c1").performScrollTo().performClick()
+        tapChoice()
         compose.onNodeWithText(strings.channelRestartLater).performClick()
         compose.runOnIdle { assertTrue(used && switched) }
     }
@@ -249,7 +248,7 @@ class ChannelSettingsTest {
                 compose.onNodeWithTag("channel-models").assertTextContains("fetched-a", substring = true)
             }.isSuccess
         }
-        prepareEditorTag("channel-models")
+        scrollToItem("channel-models")
         compose.onNodeWithTag("channel-models")
             .assertTextContains("fetched-a", substring = true)
             .assertTextContains("fetched-b", substring = true)
@@ -260,9 +259,9 @@ class ChannelSettingsTest {
         show(channel)
 
         tap("channel-edit-c1")
-        prepareEditorTag("channel-endpoint-openai")
+        scrollToItem("channel-endpoint-openai")
         saveButton().assertIsEnabled()
-        prepareEditorTag("channel-endpoint-openai")
+        scrollToItem("channel-endpoint-openai")
         compose.onNodeWithTag("channel-endpoint-openai")
             .performTextReplacement("https://new.example/v1")
         saveButton().assertIsNotEnabled()
@@ -311,11 +310,11 @@ class ChannelSettingsTest {
         enter("channel-models", "manual-model")
         releaseFetch.complete(Unit)
 
-        prepareEditorTag("channel-fetch")
+        scrollToItem("channel-fetch")
         compose.waitUntil(5_000) {
             runCatching { compose.onNodeWithTag("channel-fetch").assertIsEnabled() }.isSuccess
         }
-        prepareEditorTag("channel-models")
+        scrollToItem("channel-models")
         compose.onNodeWithTag("channel-models")
             .assertTextContains("manual-model", substring = true)
         assertTrue(
@@ -375,11 +374,17 @@ class ChannelSettingsTest {
         }
     }
 
-    private fun prepareEditorTag(tag: String) {
+    // The editor and the quick sheet compose every item in a verticalScroll Column.
+    // Only the management page's lazy list needs performScrollToNode on its parent.
+    private fun scrollToItem(tag: String): SemanticsNodeInteraction {
         compose.waitUntil(5_000) {
             compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithTag(tag).performScrollTo()
+        return compose.onNodeWithTag(tag).performScrollTo()
+    }
+
+    private fun tapChoice() {
+        scrollToItem("channel-choice-c1").assertIsDisplayed().assertIsEnabled().assertIsNotSelected().performClick()
     }
 
     private fun tap(tag: String) {
@@ -388,14 +393,12 @@ class ChannelSettingsTest {
     }
 
     private fun tapEditor(tag: String) {
-        prepareEditorTag(tag)
         // The IME can move the scrolling dialog between locating a chip and injecting a touch.
-        compose.onNodeWithTag(tag).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        scrollToItem(tag).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
     }
 
     private fun enter(tag: String, text: String) {
-        prepareEditorTag(tag)
-        compose.onNodeWithTag(tag).performTextInput(text)
+        scrollToItem(tag).performTextInput(text)
     }
 
     private fun saveButton() = compose.onNodeWithText(strings.commonSave)
