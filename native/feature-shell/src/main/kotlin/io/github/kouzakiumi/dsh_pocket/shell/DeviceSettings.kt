@@ -162,6 +162,7 @@ internal fun DeviceSettingsLinks(strings: L10n, device: DeviceSettingsHost?, sim
 internal fun DeviceSettingsPage(
     page: ShellPage, strings: L10n, model: ShellModel, options: ShellOptions, hasEngine: Boolean,
     navigate: (ShellPage) -> Unit, back: () -> Unit,
+    diagnosticsChat: ChatHostModel? = null,
 ) {
     val saving by model.saving.collectAsState()
     val failed by model.saveFailed.collectAsState()
@@ -185,7 +186,7 @@ internal fun DeviceSettingsPage(
         return
     }
     if (page == ShellPage.Diagnostics && device != null) {
-        DiagnosticsPage(device, strings, back)
+        DiagnosticsPage(device, strings, back, diagnosticsChat)
         return
     }
     fun launch(intent: Intent) {

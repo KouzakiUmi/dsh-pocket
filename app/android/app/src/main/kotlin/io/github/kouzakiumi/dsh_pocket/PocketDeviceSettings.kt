@@ -15,6 +15,10 @@ import io.github.kouzakiumi.dsh_pocket.runtime.LogRedactor
 import io.github.kouzakiumi.dsh_pocket.runtime.RuntimeController
 import io.github.kouzakiumi.dsh_pocket.shell.DeviceReport
 import io.github.kouzakiumi.dsh_pocket.shell.DeviceSettingsHost
+import io.github.kouzakiumi.dsh_pocket.shell.PhoneTraceHost
+import io.github.kouzakiumi.dsh_pocket.shell.PhoneTraceEntry
+import io.github.kouzakiumi.dsh_pocket.shell.PhoneTraceReport
+import io.github.kouzakiumi.dsh_pocket.phone.PhoneControl
 import io.github.kouzakiumi.dsh_pocket.shell.RemoteProtectionHost
 import io.github.kouzakiumi.dsh_pocket.shell.RemoteLocation
 import io.github.kouzakiumi.dsh_pocket.remote.RemoteBackgroundService
@@ -22,7 +26,7 @@ import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONObject
 
-internal class PocketDeviceSettings(private val app: Context) : DeviceSettingsHost {
+internal class PocketDeviceSettings(private val app: Context) : DeviceSettingsHost, PhoneTraceHost {
     init {
         RuntimeController.withReady(app) { it.attachDiagnosticsRefresh(::publishDiagnostics) }
     }
@@ -95,6 +99,21 @@ internal class PocketDeviceSettings(private val app: Context) : DeviceSettingsHo
             LogRedactor.redact(guard.line(it)).take(4096)
         }
         return DeviceReport(source.info(), logs)
+    }
+
+    private suspend fun <T> traceRead(project: (List<Map<String, Any?>>) -> T): T =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val phone = PhoneControl.get(app)
+            suspendCancellableCoroutine { pending ->
+                phone.traceIo.execute {
+                    if (pending.isActive) pending.resumeWith(runCatching { project(phone.traceRecords()) })
+                }
+            }
+        }
+
+    override suspend fun phoneTraces() = traceRead { rows -> rows.map { PhoneTraceEntry.from(it) } }
+    override suspend fun phoneTrace(id: String) = traceRead { rows ->
+        rows.singleOrNull { it["trace_id"] == id }?.let { PhoneTraceReport.from(it) }
     }
 
     /** The AI receives only app-owned facts, never log text, user messages or manual IME captures. */
