@@ -1,5 +1,7 @@
 package io.github.kouzakiumi.dsh_pocket.shell
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import io.github.kouzakiumi.dsh_pocket.chat.QuestionDraft
 import io.github.kouzakiumi.dsh_pocket.chat.ChatFileDraft
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
@@ -68,6 +70,19 @@ class ChatHostModelTest {
         assertEquals(DetailTab.entries, detailTabs(DetailTab.Subagents, false, 2, true))
         assertEquals(DetailTab.Jobs, detailTabs(DetailTab.Jobs, false, 0, false).last())
         assertEquals(DetailTab.Subagents, detailTabs(DetailTab.Progress, true, 0, false).last())
+    }
+
+    @Test fun detailScrollLeavesHorizontalSwipesAloneAndUnfoldsOnlyAtTheTop() {
+        val scroll = DetailHeaderScroll()
+        val user = NestedScrollSource.UserInput
+        scroll.measure(100)
+        assertEquals(Offset(0f, -70f), scroll.onPreScroll(Offset(30f, -70f), user))
+        assertEquals(Offset(0f, -30f), scroll.onPreScroll(Offset(0f, -70f), user))
+        assertEquals(Offset.Zero, scroll.onPreScroll(Offset(0f, 20f), user))
+        assertEquals(Offset.Zero, scroll.onPostScroll(Offset(0f, 20f), Offset.Zero, user))
+        assertEquals(Offset(0f, 30f), scroll.onPostScroll(Offset(0f, 20f), Offset(7f, 30f), user))
+        scroll.measure(50)
+        assertEquals(Offset(0f, 50f), scroll.onPostScroll(Offset.Zero, Offset(5f, 100f), user))
     }
 
     @Test fun rememberedJobsWaitForARealJobAndMovingTabsKeepTheirIdentity() {

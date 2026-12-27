@@ -2,19 +2,17 @@ package io.github.kouzakiumi.dsh_pocket.shell
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -24,6 +22,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kouzakiumi.dsh_pocket.chat.*
 import io.github.kouzakiumi.dsh_pocket.agent.subagentLineage
 import io.github.kouzakiumi.dsh_pocket.agent.SubagentsTab
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSpace
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
@@ -130,43 +129,39 @@ internal fun ConversationDetails(
             feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         }
     }
-    val scroll = rememberLazyListState()
+    val page = presentation == DetailPresentation.Page
+    val sheet = presentation == DetailPresentation.Sheet
+    val scroll = remember(chat) { DetailHeaderScroll() }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(pager.currentPage, tabs) {
-        val index = pager.currentPage.coerceIn(tabs.indices)
-        if (scroll.layoutInfo.visibleItemsInfo.none { it.index == index }) scroll.scrollToItem(index)
-    }
     val details = @Composable {
         Surface(Modifier.fillMaxSize().testTag("session-detail")) {
-            Column(Modifier.safeDrawingPadding()) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(back, Modifier.testTag("detail-back")) {
-                        ChatGlyph(if (presentation == DetailPresentation.Panel) 0xe002 else 0xe000, strings.commonBack)
-                    }
-                    Text(strings.hubSessionDetails, Modifier.weight(1f), maxLines = 1,
-                        overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                    IconButton(terminal, Modifier.testTag("detail-terminal")) { ChatGlyph(0xe04d, strings.hubTerminal) }
-                    IconButton(more, Modifier.testTag("chat-more")) { ChatGlyph(0xe004, strings.commonMore) }
-                }
-                BoxWithConstraints(Modifier.fillMaxSize()) {
-                    Column {
-                        if (this@BoxWithConstraints.maxHeight >= 420.dp) SessionHero(frame, strings, title, jobs.count)
-                        LazyRow(Modifier.fillMaxWidth().testTag("detail-tabs"), state = scroll,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            items(tabs, key = { it.name }) { tab ->
-                                val i = tabs.indexOf(tab)
-                                val selected = pager.currentPage == i
-                                Surface(selected = selected, onClick = { scope.launch { pager.animateScrollToPage(i) } },
-                                    modifier = Modifier.testTag("detail-" + tab.name), shape = CircleShape,
-                                    color = if (selected) MaterialTheme.colorScheme.secondaryContainer
-                                        else MaterialTheme.colorScheme.surfaceContainerLow) {
-                                    Text(tab.label(strings), Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                                        style = MaterialTheme.typography.labelLarge)
-                                }
-                            }
+            BoxWithConstraints(Modifier.safeDrawingPadding()) {
+                val hero = maxHeight >= 320.dp
+                Column(Modifier.fillMaxSize().then(if (hero) Modifier.nestedScroll(scroll) else Modifier)) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = if (page) 56.dp else 48.dp)
+                        .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (presentation != DetailPresentation.Panel) IconButton(back, Modifier.testTag("detail-back")) {
+                            ChatGlyph(0xe000, strings.commonBack)
                         }
-                        HorizontalPager(pager, Modifier.weight(1f), key = { tabs[it].name }) { index ->
+                        Text(if (page) title else strings.hubSessionDetails,
+                            Modifier.weight(1f).then(if (page && hero) Modifier.collapsedTitle(scroll) else Modifier),
+                            textAlign = if (page) TextAlign.Center else TextAlign.Start, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                        IconButton(terminal, Modifier.testTag("detail-terminal")) { ChatGlyph(0xe04d, strings.hubTerminal) }
+                        IconButton(more, Modifier.testTag("chat-more")) { ChatGlyph(0xe004, strings.commonMore) }
+                        if (presentation == DetailPresentation.Panel) IconButton(back, Modifier.testTag("detail-back")) {
+                            ChatGlyph(0xe002, strings.commonBack)
+                        }
+                    }
+                    Column(Modifier.weight(1f).align(Alignment.CenterHorizontally)
+                        .then(if (page) Modifier.widthIn(max = DshSpace.readingWidth) else Modifier)) {
+                        if (hero) SessionHero(frame, strings, title.takeIf { page }, jobs.liveCount,
+                            Modifier.collapsingFigures(scroll), gutter = if (sheet) 20.dp else 24.dp)
+                        DetailSegments(tabs, pager, strings, if (sheet) 20.dp else 16.dp) {
+                            scope.launch { pager.animateScrollToPage(it) }
+                        }
+                        HorizontalPager(pager, Modifier.weight(1f).padding(horizontal = if (sheet) 4.dp else 0.dp),
+                            key = { tabs[it].name }) { index ->
                             val tab = tabs[index]
                             // A dragged preview must not start a writer, browser or plugin request.
                             if (pager.settledPage == index) key(tab) {
