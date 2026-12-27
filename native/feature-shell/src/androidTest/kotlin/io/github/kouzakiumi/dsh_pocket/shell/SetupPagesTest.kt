@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.kouzakiumi.dsh_pocket.chat.ChatTableTint
 import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.phoneModeAutoUnlockNote
@@ -24,6 +25,23 @@ class SetupPagesTest {
     @get:Rule val compose = createComposeRule()
     private val strings = L10n.forTag("en")
     private fun click(tag: String) = compose.onNodeWithTag(tag).performScrollTo().performClick()
+
+    @Test fun tableTintPreviewFollowsTheSelectedRadioRow() {
+        compose.setContent {
+            var choice by remember { mutableStateOf(ChatTableTint.Follow) }
+            DshTheme(darkTheme = false) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    TableTintSection(strings, choice, true) { choice = it }
+                }
+            }
+        }
+        compose.onNodeWithTag("table-tint-follow").assertIsSelected()
+        click("table-tint-fill")
+        compose.onNodeWithTag("table-tint-follow").assertIsNotSelected()
+        compose.onNodeWithTag("table-tint-fill").assertIsSelected()
+        click("table-tint-none")
+        compose.onNodeWithTag("table-tint-none").assertIsSelected()
+    }
 
     @Test fun changingTheChosenAppRequiresConfirmingAgainAndDoesNotSend() {
         val targets = listOf(RouteTarget("First", "test.one"), RouteTarget("Second", "test.two"))

@@ -8,6 +8,9 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectableGroup
@@ -16,7 +19,11 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -25,6 +32,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import io.github.kouzakiumi.dsh_pocket.core.design.*
+import io.github.kouzakiumi.dsh_pocket.chat.ChatTableTint
+import io.github.kouzakiumi.dsh_pocket.chat.systemMotionAllowed
+import io.github.kouzakiumi.dsh_pocket.chat.tableFills
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.phoneui.title as phoneTitle
 import io.github.kouzakiumi.dsh_pocket.settings.ForumSettings
@@ -239,6 +249,7 @@ internal fun DeviceSettingsPage(
                     if (hasEngine) Toggle(strings.hubSettingsVisualReplies, SwitchKey.VisualReplies, options.visualReplies,
                         model, "${strings.hubSettingsVisualRepliesHint} · ${strings.hubSettingsRestartRequired}")
                 }
+                TableTintSection(strings, options.chat.tableTint, !saving) { model.change { tableTint(it) } }
                 DshSettingsSection(title = strings.hubStartPage) {
                     Toggle(strings.hubChatSuggestions, SwitchKey.Suggestions, options.chat.suggestions, model,
                         strings.hubChatSuggestionsHint)
@@ -286,15 +297,44 @@ internal fun DeviceSettingsPage(
                     }) { model.change { refresh(it) } }
                 }
                 DshSettingsSection(title = strings.performanceEffects) {
-                    fun reset(key: SwitchKey) = model.change { set(key, null) }
-                    for ((key, label, checked) in listOf(
-                        Triple(SwitchKey.Blur, strings.performanceBlur, options.blur),
-                        Triple(SwitchKey.Animations, strings.performanceAnimations, options.animations),
-                        Triple(SwitchKey.AutoStart, strings.phoneEngineAutoStart, options.autoStart),
-                    )) {
-                        if (key == SwitchKey.AutoStart && device == null) continue
-                        Toggle(label, key, checked, model)
-                        if (key in options.overrides) TextButton(onClick = { reset(key) }, enabled = !saving) {
+                    val allow = options.animations && systemMotionAllowed()
+                    val focus = LocalSettingFocus.current
+                    val detailTarget = motionDetails.any { it.name == focus }
+                    var expanded by rememberSaveable(focus) { mutableStateOf(detailTarget) }
+                    Toggle(strings.performanceBlur, SwitchKey.Blur, options.blur, model)
+                    val fallback = !allow && (detailTarget || focus == SwitchKey.Fluid.name)
+                    CompositionLocalProvider(LocalSettingFocus provides if (fallback) SwitchKey.Animations.name else focus) {
+                        Toggle(strings.performanceAnimations, SwitchKey.Animations, options.animations, model,
+                            strings.performanceSystemMotion)
+                    }
+                    if (allow) {
+                        val motion = options.chat.motion
+                        Toggle(strings.performanceFluid, SwitchKey.Fluid, motion.fluid, model, strings.performanceFluidHint)
+                        val count = listOf(motion.progressiveBlur, motion.textShimmer, motion.textScramble, motion.dynamicToolbar)
+                            .count { it }
+                        DshSettingsRow(strings.performanceMotionDetails, Modifier.testTag("performance-motion-details"),
+                            subtitle = strings.performanceMotionDetailsHint, value = "$count/4", onClick = { expanded = !expanded },
+                            trailing = { Text(if (expanded) "⌃" else "⌄") })
+                        if (expanded) {
+                            Toggle(strings.performanceProgressiveBlur, SwitchKey.ProgressiveBlur, motion.progressiveBlur, model,
+                                strings.performanceProgressiveBlurHint, enabled = options.blur)
+                            Toggle(strings.performanceTextShimmer, SwitchKey.TextShimmer, motion.textShimmer, model,
+                                strings.performanceTextShimmerHint)
+                            Toggle(strings.performanceTextScramble, SwitchKey.TextScramble, motion.textScramble, model,
+                                strings.performanceTextScrambleHint)
+                            Toggle(strings.performanceDynamicToolbar, SwitchKey.DynamicToolbar, motion.dynamicToolbar, model,
+                                strings.performanceDynamicToolbarHint)
+                        }
+                    }
+                    if (options.overrides.any { it in effectKeys }) {
+                        DshSettingsRow(strings.performanceFollowMode, Modifier.testTag("performance-reset-effects"),
+                            showChevron = false, enabled = !saving, onClick = { model.change { resetEffects() } })
+                    }
+                    if (device != null) {
+                        Toggle(strings.phoneEngineAutoStart, SwitchKey.AutoStart, options.autoStart, model)
+                        if (SwitchKey.AutoStart in options.overrides) TextButton(
+                            onClick = { model.change { set(SwitchKey.AutoStart, null) } }, enabled = !saving,
+                        ) {
                             Text(strings.performanceFollowMode)
                         }
                     }
@@ -345,6 +385,42 @@ internal fun DeviceSettingsPage(
 internal val LocalSettingFocus = staticCompositionLocalOf<String?> { null }
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+/** Retain the former NativeTableTintPanel's 58 × 38 dp thumbnail and radio semantics.
+ * The preview and the Markdown renderer resolve the same header and stripe colors. */
+@Composable
+internal fun TableTintSection(s: L10n, selectedTint: ChatTableTint, enabled: Boolean, select: (ChatTableTint) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    DshSettingsSection(Modifier.selectableGroup(), title = s.hubTableTint) {
+        for (tint in ChatTableTint.entries) {
+            val (title, description) = when (tint) {
+                ChatTableTint.Follow -> s.hubTableTintFollow to s.hubTableTintFollowHint
+                ChatTableTint.Fill -> s.hubTableTintFill to s.hubTableTintFillHint
+                ChatTableTint.None -> s.hubTableTintNone to s.hubTableTintNoneHint
+            }
+            val active = selectedTint == tint
+            DshSettingsRow(title, Modifier.testTag("table-tint-" + tint.pref).semantics { selected = active },
+                subtitle = description, enabled = enabled, role = Role.RadioButton, onClick = { select(tint) },
+                trailing = {
+                    val fills = tint.tableFills()
+                    val shape = RoundedCornerShape(5.dp)
+                    val line = colors.outlineVariant
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Canvas(Modifier.size(58.dp, 38.dp).clip(shape)
+                            .border(if (active) 1.4.dp else .8.dp, if (active) colors.primary else line, shape)) {
+                            val h = size.height / 3
+                            drawRect(fills.header, size = Size(size.width, h))
+                            drawRect(fills.stripe, Offset(0f, h * 2), Size(size.width, h))
+                            drawLine(line, Offset(center.x, 0f), Offset(center.x, size.height), .7.dp.toPx())
+                            for (y in listOf(h, 2 * h)) drawLine(line, Offset(0f, y), Offset(size.width, y), .7.dp.toPx())
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        RadioButton(active, onClick = null, enabled = enabled)
+                    }
+                })
+        }
+    }
+}
+
 @Composable
 internal fun Toggle(
     title: String, key: SwitchKey, value: Boolean, model: ShellModel, hint: String? = null, enabled: Boolean = true,

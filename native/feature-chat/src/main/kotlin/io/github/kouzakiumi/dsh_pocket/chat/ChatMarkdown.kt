@@ -814,7 +814,7 @@ private fun MarkdownTableBlock(
     bodyStyle: TextStyle,
     onLink: (String) -> Unit,
 ) {
-    val colors = DshThemeTokens.colors
+    val fills = LocalChatPreferences.current.tableTint.tableFills()
     val scheme = MaterialTheme.colorScheme
     val style = DshThemeTokens.style
     val colCount = table.alignments.size
@@ -837,7 +837,7 @@ private fun MarkdownTableBlock(
         ) {
             if (table.showHeader) {
                 Row(
-                    modifier = Modifier.background(colors.codeWellHeader.copy(alpha = 0.72f)),
+                    modifier = Modifier.background(fills.header),
                 ) {
                     for (col in 0 until colCount) {
                         val align = table.alignments[col].toTextAlign()
@@ -859,7 +859,7 @@ private fun MarkdownTableBlock(
             }
             for ((rowIndex, row) in table.rows.withIndex()) {
                 val fill = if (rowIndex % 2 == 1) {
-                    scheme.surfaceContainerLow.copy(alpha = 0.45f)
+                    fills.stripe
                 } else {
                     Color.Transparent
                 }

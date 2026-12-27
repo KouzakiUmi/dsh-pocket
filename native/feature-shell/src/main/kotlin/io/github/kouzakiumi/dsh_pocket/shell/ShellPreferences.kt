@@ -2,6 +2,8 @@ package io.github.kouzakiumi.dsh_pocket.shell
 
 import android.content.Intent
 import io.github.kouzakiumi.dsh_pocket.chat.ChatPreferences
+import io.github.kouzakiumi.dsh_pocket.chat.ChatMotion
+import io.github.kouzakiumi.dsh_pocket.chat.ChatTableTint
 import io.github.kouzakiumi.dsh_pocket.core.design.DshAccent
 import io.github.kouzakiumi.dsh_pocket.core.design.ThemePack
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.L10n
@@ -44,7 +46,15 @@ internal enum class SwitchKey(val pref: String) {
     AutoStart("auto_start_local"),
     Blur("performance.blur"),
     Animations("performance.animations"),
+    Fluid("performance.fluid"),
+    ProgressiveBlur("performance.progressive_blur"),
+    TextShimmer("performance.text_shimmer"),
+    TextScramble("performance.text_scramble"),
+    DynamicToolbar("performance.dynamic_toolbar"),
 }
+
+internal val motionDetails = setOf(SwitchKey.ProgressiveBlur, SwitchKey.TextShimmer, SwitchKey.TextScramble, SwitchKey.DynamicToolbar)
+internal val effectKeys = motionDetails + setOf(SwitchKey.Blur, SwitchKey.Animations, SwitchKey.Fluid)
 
 internal enum class PerformanceMode(val pref: String) { Auto("auto"), Full("full"), Light("light") }
 internal enum class RefreshMode(val pref: String) { Auto("auto"), Max("max"), System("system") }
@@ -95,6 +105,19 @@ internal class ShellPreferences(private val store: PrefsStore, private val devic
             return value
         }
         val ratio = optional { store.double(SCALE) }?.takeIf { it in 0.5..2.0 }?.toFloat() ?: 1f
+        val tint = optional { store.string(TABLE_TINT) }
+        val blur = flag(SwitchKey.Blur, !light)
+        val animations = flag(SwitchKey.Animations, !light)
+        // Read every override even when a parent switch suppresses it. Reset must clear
+        // dormant overrides too, and toggling animation back on must remember them.
+        val extra = mode == PerformanceMode.Full && !light
+        val motion = ChatMotion(
+            fluid = flag(SwitchKey.Fluid, extra) && animations,
+            progressiveBlur = flag(SwitchKey.ProgressiveBlur, extra) && animations && blur,
+            textShimmer = flag(SwitchKey.TextShimmer, extra) && animations,
+            textScramble = flag(SwitchKey.TextScramble, false) && animations,
+            dynamicToolbar = flag(SwitchKey.DynamicToolbar, extra) && animations,
+        )
         return ShellOptions(
             ShellNotificationPrefs(
                 enabled = flag(SwitchKey.Alerts), done = flag(SwitchKey.Completed),
@@ -102,12 +125,13 @@ internal class ShellPreferences(private val store: PrefsStore, private val devic
                 question = flag(SwitchKey.Question), live = flag(SwitchKey.Live),
             ),
             ChatPreferences(hardwareEnterSends = flag(SwitchKey.HardwareEnter, false), textScale = ratio,
+                tableTint = ChatTableTint.entries.firstOrNull { it.pref == tint } ?: ChatTableTint.Follow,
+                animations = animations, motion = motion,
                 suggestions = flag(SwitchKey.Suggestions), foldCompletedTurns = flag(SwitchKey.FoldTurns)),
             visualReplies = flag(SwitchKey.VisualReplies),
             performance = mode, refresh = rate,
             autoStart = flag(SwitchKey.AutoStart, !light),
-            blur = flag(SwitchKey.Blur, !light),
-            animations = flag(SwitchKey.Animations, !light),
+            blur = blur, animations = animations,
             lightweight = light,
             simple = optional { "community" in store.stringList(SIMPLE).orEmpty() } == true,
             recentSearches = optional { searches() }.orEmpty(),
@@ -120,7 +144,7 @@ internal class ShellPreferences(private val store: PrefsStore, private val devic
 
     fun set(key: SwitchKey, value: Boolean?): Boolean {
         if (value == null) {
-            require(key in setOf(SwitchKey.AutoStart, SwitchKey.Blur, SwitchKey.Animations))
+            require(key == SwitchKey.AutoStart || key in effectKeys)
             return store.remove(key.pref) && !store.contains(key.pref)
         }
         return store.putBoolean(key.pref, value) && store.boolean(key.pref) == value
@@ -149,6 +173,8 @@ internal class ShellPreferences(private val store: PrefsStore, private val devic
     }
 
     fun performance(mode: PerformanceMode) = store.putString(MODE, mode.pref) && store.string(MODE) == mode.pref
+    fun resetEffects() = effectKeys.all { !store.contains(it.pref) || set(it, null) }
+    fun tableTint(value: ChatTableTint) = store.putString(TABLE_TINT, value.pref) && store.string(TABLE_TINT) == value.pref
     fun interfaceMode(web: Boolean): Boolean {
         val mode = if (web) "web" else "native"
         return store.putString(INTERFACE, mode) && store.string(INTERFACE) == mode
@@ -160,6 +186,7 @@ internal class ShellPreferences(private val store: PrefsStore, private val devic
 
     private companion object {
         const val SCALE = "chat_text_scale"
+        const val TABLE_TINT = "chat.table_tint"
         const val MODE = "performance.mode"
         const val INTERFACE = "ui.mode"
         const val WEB_PHONE = "web_phone_layout"
