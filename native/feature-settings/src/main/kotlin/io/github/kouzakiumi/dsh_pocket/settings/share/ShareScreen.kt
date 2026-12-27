@@ -79,6 +79,7 @@ fun L10n.ShareScreen(
     var privacy by remember { mutableStateOf(SharePrivacy()) }
     var format by remember { mutableStateOf(Output.File) }
     var preview by remember { mutableStateOf<Replay?>(null) }
+    var image by remember { mutableStateOf<Replay?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
@@ -251,6 +252,25 @@ fun L10n.ShareScreen(
         }
     }
 
+    val imagePage = image
+    if (imagePage != null) {
+        ShareImagePage(imagePage, strings, canAct, publish != null, notice,
+            back = { image = null; notice = null },
+            export = { card, save ->
+                val action = if (save) viewShareSaveImage else commonShare
+                decision = Confirmation(action, imagePage.title + "\n" + viewShareImagePreview) {
+                    withStorage(save) {
+                        perform(if (save) commonSaveFailed else viewShareImageFailed) {
+                            if (live() && image === imagePage) {
+                                val location = exportCard(context, strings, card, live, if (save) requireNotNull(publish) else null)
+                                if (live() && location != null) notice = featuresExportSavedTo(location)
+                            }
+                        }
+                    }
+                }
+            })
+        return
+    }
     val page = preview
     if (page != null) {
         var editPreferences by remember(page, personalization) { mutableStateOf(false) }
@@ -507,6 +527,12 @@ fun L10n.ShareScreen(
                 DshSettingsSection {
                     DshSettingsRow(viewShareLink, subtitle = viewShareLinkHint, enabled = outgoing,
                         onClick = { pane = SharePane.Link })
+                    DshSettingsRow(viewShareAsImage, enabled = outgoing, onClick = {
+                        perform(viewShareImageFailed) {
+                            val result = prepare(share)
+                            if (live()) image = result
+                        }
+                    })
                     DshSettingsRow(viewShareAsFile, enabled = outgoing, onClick = { pane = SharePane.File })
                     DshSettingsRow(viewShareAsText, enabled = outgoing, onClick = { send(Output.Text, viewShareAsText) })
                     DshSettingsRow(remoteHostedMyLinks, enabled = canAct, onClick = ::manage)

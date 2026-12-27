@@ -104,7 +104,7 @@ internal data class ReplayEntry(
     // Selection and attachment ownership are local. Never put these identifiers in an export.
     val messageKey: String? = null, val round: Int = 0, val turn: Int = 0,
     val references: List<ImageAttachment> = emptyList(),
-    val arguments: JsonObject? = null,
+    val arguments: JsonObject? = null, val step: Int? = null,
 )
 
 internal data class ReplayRange(val first: Long, val last: Long, val total: Long)

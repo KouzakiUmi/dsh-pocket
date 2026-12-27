@@ -11,6 +11,16 @@ class ShareSelectionTest {
     private val strings = L10n.forTag("en")
     private val token = "shareOnlyCredential1234567890"
 
+    @Test fun flutterGalleryAndCaptureThresholds() {
+        assertEquals(1200, decodeBound(0))
+        assertEquals(1200, decodeBound(8))
+        assertEquals(1131, decodeBound(9))
+        assertEquals(600, decodeBound(32))
+        assertEquals(300, decodeBound(128))
+        assertEquals(3, pixelRatio(2000))
+        assertEquals(2, pixelRatio(2001))
+    }
+
     private fun source(scheme: String = "Bearer"): Replay {
         val command = "curl -H \"Authorization: $scheme $token\" https://example.invalid/api"
         val refs = listOf(ImageAttachment("local-attachment-id", "image/png"))

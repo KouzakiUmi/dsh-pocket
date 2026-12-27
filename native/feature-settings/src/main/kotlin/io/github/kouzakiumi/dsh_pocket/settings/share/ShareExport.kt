@@ -139,10 +139,41 @@ internal suspend fun sharePluginImage(
 private suspend fun shareArtifact(
     context: Context, strings: L10n, title: String, suffix: String, mime: String, caption: String?,
     current: () -> Boolean, encode: () -> ByteArray,
+) = deliverArtifact(context, strings, title, suffix, mime, caption, current) { it.writeBytes(encode()) }
+
+internal suspend fun exportCard(
+    context: Context, strings: L10n, card: ShareCard, current: () -> Boolean,
+    publish: (suspend (File, String) -> String)?,
+): String? {
+    val name = "dsh-go-" + java.time.LocalDateTime.now().format(
+        java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", java.util.Locale.ROOT))
+    if (publish == null) {
+        deliverArtifact(context, strings, name, "png", "image/png", null, current) { file ->
+            file.outputStream().buffered().use { card.png(it, current) }
+        }
+        return null
+    }
+    return withContext(Dispatchers.IO) {
+        check(current())
+        val directory = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "share-png-").toFile()
+        val file = File(directory, "$name.png")
+        try {
+            file.outputStream().buffered().use { card.png(it, current) }
+            check(current())
+            publish(file, "image/png")
+        } finally {
+            file.delete()
+            directory.delete()
+        }
+    }
+}
+
+private suspend fun deliverArtifact(
+    context: Context, strings: L10n, title: String, suffix: String, mime: String, caption: String?,
+    current: () -> Boolean, write: suspend (File) -> Unit,
 ) {
     check(current())
     val uri = withContext(Dispatchers.IO) {
-        val bytes = encode()
         val folder = File(context.cacheDir, "artifacts/dsh-share-export")
         val name = title.replace(Regex("""[\p{Cc}\p{Cf}/\\:*?"<>|]"""), " ").trim(' ', '.')
             .limit(40).ifEmpty { "DSH" }
@@ -156,8 +187,15 @@ private suspend fun shareArtifact(
             }
         }
         val file = File(destination, "$name.$suffix")
-        file.writeBytes(bytes)
-        FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+        try {
+            write(file)
+            check(current())
+            FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+        } catch (failure: Throwable) {
+            file.delete()
+            destination.delete()
+            throw failure
+        }
     }
     check(current())
     val intent = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
