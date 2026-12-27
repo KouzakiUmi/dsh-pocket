@@ -240,10 +240,11 @@ class SessionCommands internal constructor(
     }
 
     /** Only after the Host names the failed ending as its conversationContinuation. */
-    suspend fun continueConversation() {
+    suspend fun continueConversation(requestId: String = UUID.randomUUID().toString()) {
+        require(requestId.isNotBlank()) { "requestId must not be blank" }
         rpc.call(ENDPOINT_PROMPT, buildJsonObject {
             putJsonObject("request") {
-                put("requestId", UUID.randomUUID().toString())
+                put("requestId", requestId)
                 put("sessionId", sessionId)
                 put("mode", PromptMode.QUEUE.wire)
                 put("content", buildJsonArray {})

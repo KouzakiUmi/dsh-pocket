@@ -67,6 +67,24 @@ class ChatTimelineModelTest {
         assertFalse(tailAdvanced(tail, AssistantChatItem("a5", "another", "")))
     }
 
+    @Test fun teamToolDetailsUseTheOriginalRevisionAndDoNotInventAResultForInvalidTasks() {
+        val zh = L10n.forTag("zh")
+        fun receipt(name: String, json: String, status: ToolStatus = ToolStatus.SUCCEEDED) =
+            checkNotNull(teamToolText(ToolChatItem("id", name, """{"action":"claim","expected_revision":1}""",
+                status, resultParts = listOf(TextPart(json))), zh))
+        val body = """{"tasks":[{"id":"t1","subject":"Work","status":"pending","ownerName":"A",
+            "revision":7,"blockedBy":["t0"],"writeScopes":["src"],"writeScopeWarnings":["overlap"]}],"nextCursor":8}"""
+        val board = receipt("team_task_list", body)
+        assertEquals("1 项任务", board.summary)
+        assertTrue("修订版本 · 1" in board.arguments)
+        for (expected in listOf("t1", "Work", "A", "修订版本 · 7", "t0", "src", "overlap", "下一页位置 8"))
+            assertTrue(expected, expected in board.result)
+        assertTrue(receipt("team_task_list", body, ToolStatus.FAILED).result.isEmpty())
+        assertTrue(receipt("team_task_list", body.replace("subject", "unknown")).result.isEmpty())
+        assertEquals("等待超时", receipt("wait_agent", """{"timedOut":true}""").result)
+        assertEquals("运行中 2 / 5", receipt("list_agents", "Subagent capacity: running=2, limit=5\nA [running] — ok").summary)
+    }
+
     @Test fun taskReceiptsDescribeAppliedWorkBeforePrioritiesAndIgnoreUntrustedProgress() {
         val strings = L10n.forTag("en")
         val receipt = JSONObject("""{"version":1,"tree":"t","title":"Applied","before":0.5,"after":1,"total":1,

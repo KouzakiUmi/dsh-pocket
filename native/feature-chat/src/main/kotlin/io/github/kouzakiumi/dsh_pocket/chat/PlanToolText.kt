@@ -9,11 +9,11 @@ import org.json.JSONObject
 
 /** Mirrors 2.3.25 timeline_tool.dart. Applied work comes from meta.timeline only.
  * Keep the original wire text available even if a newer host adds unknown fields. */
-internal data class PlanToolText(
+internal data class LocalizedToolText(
     val title: String, val arguments: String, val result: String, val receipt: String?,
-) {
-    val summary = result.ifBlank { arguments }.lineSequence().take(2).joinToString(" · ").take(512)
-}
+    val summary: String = result.ifBlank { arguments }.lineSequence().take(2).joinToString(" · ").take(512),
+    val omitEmptyArguments: Boolean = false,
+)
 
 private fun JSONObject.text(key: String) = (opt(key) as? String)?.trim().orEmpty()
 private fun JSONObject.number(key: String) = opt(key) as? Number
@@ -29,7 +29,7 @@ private fun JSONObject.change(): String? {
     return "$before → $after"
 }
 
-internal fun planToolText(item: ToolChatItem, s: L10n): PlanToolText? {
+internal fun planToolText(item: ToolChatItem, s: L10n): LocalizedToolText? {
     val title = when (item.name) {
         "timeline_tree" -> s.timelineChooseTree
         "timeline_tasks" -> s.timelineUpdateTasks
@@ -53,7 +53,7 @@ internal fun planToolText(item: ToolChatItem, s: L10n): PlanToolText? {
     val reader = PlanToolReader(s)
     val args = reader.describe(item.name, decode(item.arguments), true, null)
     val result = if (success) reader.describe(item.name, decode(item.resultText), false, wire) else ""
-    return PlanToolText(title, args, result, wire?.toString(2))
+    return LocalizedToolText(title, args, result, wire?.toString(2))
 }
 
 private class PlanToolReader(private val s: L10n) {

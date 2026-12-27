@@ -141,6 +141,7 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         val binding: Int = connection.binding(bindings)
         val approvalAttempts = ApprovalAttempts()
         val replyPrompts = ComposerReplyPrompts()
+        val recoveries = ComposerPromptLedger<RecoveryTarget>()
         var detected by mutableStateOf<List<AgentBackendInfo>?>(null)
         var disabled by mutableStateOf<Set<String>?>(null)
         var detectionRevision = 0L
@@ -1473,6 +1474,8 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         chat.queuedRecovery = chat.queuedRecovery.filterNot { it.delivered(frame.items, frame.inbox) }
         if (host?.replyPrompts?.observed(chat.id, frame.items, frame.inbox) == true &&
             error == strings.chatTimelineReceiptUnknown && chat.retry == null) error = null
+        if (host?.recoveries?.observed(chat.id, frame.items, frame.inbox) == true &&
+            error == strings.chatTimelineReceiptUnknown && chat.retry == null) error = null
         images.reconcileQueued(frame.inbox.mapNotNullTo(mutableSetOf()) { it.requestId }, frame.items)
         val attempt = chat.retry ?: return
         val text = attempt.submittedText ?: return
@@ -1504,12 +1507,25 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         // The existing grant collector answers all current tickets once. Redeliveries stay manual.
     }
 
+    fun recoveryState(chat: Conversation, target: RecoveryTarget, action: TurnRecovery) =
+        host?.takeIf { it.key == chat.hostKey }?.recoveries?.state(chat.id, target, action)
+
+    fun markTurnRunning(chat: Conversation, actions: SessionActions) {
+        // A fresh run can fail again on the same turn number and even the same ending sequence.
+        if (current(chat, actions) && chat.session.state.value.running) host?.recoveries?.advanced(chat.id)
+    }
+
     fun recoverTurn(chat: Conversation, frame: NativeChatFrame, action: RecoverableTurn, strings: L10n) {
         val actions = frame.actions ?: return
+        val ledger = host?.recoveries ?: return
+        if (action.action !in setOf(TurnRecovery.Rerun, TurnRecovery.RepeatText, TurnRecovery.Continue)) return
+        val target = action.target(frame)
         fun valid(): Boolean {
             if (!current(chat, actions) || chat.session.state.value !== frame || frame.running ||
                 frame.phase != NativeChatFrame.Phase.READY || frame.inbox.isNotEmpty() ||
-                actions.pending.value.isNotEmpty() || chat.stopping) return false
+                actions.pending.value.isNotEmpty() || actions.continuedQuestions.value.isNotEmpty() ||
+                chat.stopping || chat.regenerating || chat.queuedRecovery.isNotEmpty() ||
+                ledger.state(chat.id, target, action.action) in setOf(ComposerReceipt.Sending, ComposerReceipt.Accepted)) return false
             val continuation = sessions.firstOrNull { it.sessionId == chat.id }?.projections?.conversationContinuation
             val turn = sessionTurns(frame.artifactLog).lastOrNull()
             if (action.action != TurnRecovery.Rerun && turn?.endSeq != action.notice.seq) return false
@@ -1517,11 +1533,22 @@ internal class ChatHostModel(app: Application) : AndroidViewModel(app) {
         }
         if (chat.busy || !valid()) return
         updateQueue(chat, actions, strings.stateSendFailed) {
-            if (valid()) when (action.action) {
-                TurnRecovery.Rerun -> actions.commands.continueConversation()
-                TurnRecovery.RepeatText -> actions.commands.prompt(checkNotNull(action.prompt))
-                TurnRecovery.Continue -> actions.commands.prompt(strings.commonContinue)
-                else -> Unit
+            if (!valid()) return@updateQueue
+            try {
+                ledger.submit(chat.id, target, action.action) { request ->
+                    when (action.action) {
+                        TurnRecovery.Rerun -> actions.commands.continueConversation(request)
+                        TurnRecovery.RepeatText, TurnRecovery.Continue -> {
+                            val text = if (action.action == TurnRecovery.Continue) strings.commonContinue else checkNotNull(action.prompt)
+                            actions.commands.prompt(text, requestId = request, timeZone = java.util.TimeZone.getDefault().id)
+                        }
+                        else -> Unit
+                    }
+                }
+            } catch (failure: Exception) {
+                if (failure is CancellationException || ledger.state(chat.id, target, action.action) != ComposerReceipt.Unknown)
+                    throw failure
+                if (current(chat, actions)) error = strings.chatTimelineReceiptUnknown
             }
         }
     }

@@ -53,6 +53,10 @@ class SessionCommandsTest {
         assertEquals(JsonPrimitive("queue"), request["mode"])
         assertEquals(buildJsonArray {}, request["content"])
         assertTrue((request["requestId"] as JsonPrimitive).content.isNotBlank())
+        assertTrue(runCatching { commands.continueConversation(" ") }.isFailure)
+        val replay = (request["requestId"] as JsonPrimitive).content
+        commands.continueConversation(replay)
+        assertEquals(listOf(call, call), rpc.calls)
     }
 
     @Test fun imageReadsSendOnlyTheReferenceAndRetryOldGatewaysById(): Unit = runBlocking {

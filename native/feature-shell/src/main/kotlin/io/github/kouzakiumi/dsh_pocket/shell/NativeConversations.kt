@@ -2019,8 +2019,16 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
     val workspaceCwd = frame.cwd
     val sourceTurns = rememberChatTurnLayout(frame, LocalChatPreferences.current.foldCompletedTurns)
     val turns = remember(sourceTurns, items) { sourceTurns.withCommandNotices(items) }
-    val recovery = sourceTurns.recovery(requests.isNotEmpty() || frame.inbox.isNotEmpty(),
+    val recovery = sourceTurns.recovery(requests.isNotEmpty() || continued.isNotEmpty() || frame.inbox.isNotEmpty() ||
+        chat.queuedRecovery.isNotEmpty(),
         row?.projections?.conversationContinuation, model.managedLocal)
+    val recoveryTarget = remember(frame, recovery) {
+        recovery?.takeIf { it.action in setOf(TurnRecovery.Rerun, TurnRecovery.Continue, TurnRecovery.RepeatText) }?.target(frame)
+    }
+    val receipt = if (recovery != null && recoveryTarget != null) model.recoveryState(chat, recoveryTarget, recovery.action) else null
+    LaunchedEffect(chat, actions, frame.running) {
+        if (frame.running && actions != null) model.markTurnRunning(chat, actions)
+    }
     val openTranslation by rememberUpdatedState(translationSettings)
     val translator = remember(chat, actions, strings.locale.tag) {
         if (actions == null) null else ReasoningTranslator(host, chat.id, strings.locale.tag,
@@ -2278,7 +2286,7 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                 if (stillCurrent()) model.allowForChat(chat, actions, ticket)
             }) else null,
             turnAction = { notice ->
-                recovery?.takeIf { it.notice === notice && actions != null }?.let { result ->
+                recovery?.takeIf { it.notice === notice && actions != null && receipt != ComposerReceipt.Accepted }?.let { result ->
                     val label = when (result.action) {
                         TurnRecovery.Settings -> strings.chatGoToSettings
                         TurnRecovery.Update -> strings.updateCheck
@@ -2287,8 +2295,11 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
                         TurnRecovery.Continue -> strings.commonContinue
                         TurnRecovery.Rerun -> if (notice.kind == "error") strings.commonRetry else strings.commonContinue
                     }
-                    TurnAction(label, !chat.busy && !chat.stopping && !callOpen) {
-                        if (stillCurrent() && chat.session.state.value === frame && !chat.busy && !callOpen) {
+                    val sending = receipt == ComposerReceipt.Sending
+                    val title = if (!sending) label else if (label == strings.commonRetry) strings.chatRetrying else strings.chatContinuing
+                    TurnAction(title, !sending && !chat.busy && !chat.stopping && !callOpen && front) {
+                        if (front && stillCurrent() && chat.session.state.value === frame && !sending &&
+                            !chat.busy && !chat.stopping && !callOpen) {
                             when (result.action) {
                                 TurnRecovery.Settings -> inbox.offer(ShellEntry.Page(ShellPage.Providers))
                                 TurnRecovery.Update -> inbox.offer(ShellEntry.Page(ShellPage.About, checkUpdates = true))
