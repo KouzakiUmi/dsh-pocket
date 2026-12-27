@@ -117,6 +117,11 @@ class PocketPhoneSettingsHost(context: Context) : PhoneSettingsHost {
         return decodePhone(snapshot)
     }
 
+    override suspend fun enabledConfirmation(): Confirmation? = withContext(Dispatchers.IO) {
+        if (!status().enabled) return@withContext null
+        withContext(shortControl) { decodePhone<Policies>(controller.policiesMap()).confirmation }
+    }
+
     override suspend fun read() = withContext(Dispatchers.IO) {
         val phone = controller
         val state = engine(runtime.status())

@@ -36,14 +36,15 @@ fun SessionModeRows(
         val selected = confirmed ?: logged
         var open by remember { mutableStateOf(false) }
         val writable = live && !readOnly && host.live()
-        if (selected != null) {
-            val label = PermissionChoice(selected, null, null).label(strings)
+        val canChoose = writable && host.allows("permissionPresets/catalog")
+        if (selected != null || canChoose) {
+            val label = selected?.let { PermissionChoice(it, null, null).label(strings) }
             DshSettingsRow(strings.featuresPermissions, Modifier.testTag("overview-permission"),
                 subtitle = label.takeIf { under }, value = label.takeUnless { under }, leading = { ChatGlyph(0xe083) },
-                onClick = if (writable && host.allows("permissionPresets/catalog")) {
+                onClick = if (canChoose) {
                     { if (host.live()) open = true }
                 } else null)
-            if (open && writable) SessionPermissionSheet(host, frame.session, local, strings,
+            if (open && canChoose) SessionPermissionSheet(host, frame.session, local, strings,
                 onSelected = { confirmed = it }, close = { open = false })
         }
         if (!readOnly && actions != null) {

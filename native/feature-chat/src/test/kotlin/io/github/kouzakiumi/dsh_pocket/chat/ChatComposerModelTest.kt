@@ -7,6 +7,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatComposerModelTest {
+    @Test fun attachmentGridUsesTheOriginalWidthAndScaledLabelThresholds() {
+        assertEquals(4, plusGridColumns(288f, 14f))
+        assertEquals(3, plusGridColumns(288f, 17.5f))
+        assertEquals(4, plusGridColumns(340f, 17.5f))
+        assertEquals(2, plusGridColumns(640f, 24f))
+        assertEquals(2, plusGridColumns(152f, 14f))
+        assertEquals(1, plusGridColumns(55f, 14f))
+    }
+
     private val ready = ChatComposerStatus()
     private val running = ready.copy(running = true)
     private val noVoice = ComposerVoiceState.Unavailable

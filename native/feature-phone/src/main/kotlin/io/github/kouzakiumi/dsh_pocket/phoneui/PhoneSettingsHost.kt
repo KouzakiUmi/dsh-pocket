@@ -203,6 +203,8 @@ interface PhoneSettingsHost {
     suspend fun operatorChoices(): List<PhoneOperatorChoice> = emptyList()
     suspend fun attach(activity: Activity)
     fun events(): Flow<PhoneEvent>
+    /** Read-only hint for the composer. Never applies pending onboarding settings. */
+    suspend fun enabledConfirmation(): Confirmation? = null
     suspend fun read(): PhoneSnapshot
     suspend fun history(): List<PhoneLog>
     suspend fun shell(): AndroidShell

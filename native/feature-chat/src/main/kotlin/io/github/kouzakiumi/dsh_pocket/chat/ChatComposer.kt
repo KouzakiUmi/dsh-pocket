@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -40,6 +41,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,6 +50,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -134,7 +137,8 @@ import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatGallery
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatImage
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.chatTakePhoto
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.commonCancel
-import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mediaInstallTitle
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.mediaGenerateTile
+import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.speechCallTile
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -540,43 +544,92 @@ fun ChatAttachmentSheet(
     onDismiss: () -> Unit,
     onGenerate: (() -> Unit)? = null,
     tools: (@Composable () -> Unit)? = null,
+    onCall: (() -> Unit)? = null,
+    pluginTools: List<ChatAttachmentTool> = emptyList(),
     current: () -> Boolean,
 ) {
-    fun pick(action: () -> Unit) {
-        if (!current() || images.busy) return
+    var picked by remember(images) { mutableStateOf(false) }
+    val mounted = remember(images) { java.util.concurrent.atomic.AtomicBoolean(false) }
+    DisposableEffect(mounted) {
+        mounted.set(true)
+        onDispose { mounted.set(false) }
+    }
+    fun pick(action: () -> Unit, available: () -> Boolean = { true }) {
+        if (!mounted.get() || picked || !current() || images.busy || !available()) return
+        picked = true
         onDismiss()
         action()
     }
-    DshBottomSheet(onDismissRequest = onDismiss, title = if (includeFiles) strings.chatAddAttachment else strings.chatImage,
+    val hasTools = includeFiles || onGenerate != null || onCall != null || pluginTools.isNotEmpty()
+    DshBottomSheet(onDismissRequest = onDismiss, title = if (hasTools) strings.chatAddAttachment else strings.chatImage,
         modifier = Modifier.testTag("chat-add-attachment")) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            AttachmentChoice(strings.chatGallery, ChatComposerIcons.Gallery,
-                Modifier.weight(1f).testTag("chat-pick-images")) { pick(images::pick) }
-            AttachmentChoice(strings.chatTakePhoto, ChatComposerIcons.Camera,
-                Modifier.weight(1f).testTag("chat-take-photo")) { pick(images::takePhoto) }
-            if (includeFiles) AttachmentChoice(strings.chatFile, ChatComposerIcons.File,
-                Modifier.weight(1f).testTag("chat-pick-files")) { pick(images::pickFiles) }
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+            val builtins = buildList {
+                add(ChatAttachmentTool("chat-pick-images", strings.chatGallery, 0xe01b, 0, invoke = images::pick))
+                add(ChatAttachmentTool("chat-take-photo", strings.chatTakePhoto, 0xe01a, 2, invoke = images::takePhoto))
+                if (includeFiles) add(ChatAttachmentTool("chat-pick-files", strings.chatFile, 0xe01c, 4, invoke = images::pickFiles))
+                if (onGenerate != null) add(ChatAttachmentTool("chat-generate", strings.mediaGenerateTile, 0xe0d4, 6, invoke = onGenerate))
+                if (onCall != null) add(ChatAttachmentTool("chat-call-tile", strings.speechCallTile, 0xe0e9, 1, invoke = onCall))
+            }
+            AttachmentGrid(builtins, pluginTools) { pick(it.invoke, it.available) }
+            tools?.invoke()
         }
-        if (onGenerate != null) TextButton(onClick = { pick(onGenerate) }, modifier = Modifier.fillMaxWidth()) {
-            Text(strings.mediaInstallTitle)
-        }
-        tools?.invoke()
         TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().testTag("chat-picker-close")) {
             Text(strings.commonCancel)
         }
     }
 }
 
+class ChatAttachmentTool(
+    val key: String, val label: String, val glyph: Int, val tint: Int = 1,
+    val enabled: Boolean = true, val available: () -> Boolean = { true }, val invoke: () -> Unit,
+)
+
+// Matches the 2.3.25 native plus grid, including the independent start of the plugin rows.
+internal fun plusGridColumns(availableWidthDp: Float, labelSize: Float): Int {
+    val maximum = when {
+        labelSize >= 24f -> 2
+        labelSize >= 17.5f && availableWidthDp < 340f -> 3
+        else -> 4
+    }
+    return ((availableWidthDp + 8f) / 64f).toInt().coerceIn(1, maximum)
+}
+
 @Composable
-private fun AttachmentChoice(label: String, icon: ImageVector, modifier: Modifier, onClick: () -> Unit) {
-    Column(
-        modifier.clip(DshShapeTokens.radiusMd).background(MaterialTheme.colorScheme.surfaceVariant)
-            .clickable(role = Role.Button, onClick = onClick).padding(12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-        Text(label, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
+private fun AttachmentGrid(
+    builtins: List<ChatAttachmentTool>, plugins: List<ChatAttachmentTool>, onPick: (ChatAttachmentTool) -> Unit,
+) {
+    val colors = DshThemeTokens.colors
+    val label = MaterialTheme.typography.labelLarge
+    val labelSize = with(LocalDensity.current) { label.fontSize.toDp().value }
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        val columns = plusGridColumns(maxWidth.value, labelSize)
+        val side = minOf(60.dp, ((maxWidth - 8.dp * (columns - 1)) / columns).coerceAtLeast(1.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (group in listOf(builtins, plugins)) {
+                for ((index, row) in group.chunked(columns).withIndex()) {
+                    val gap = if (group === plugins && index == 0) 8.dp else 0.dp
+                    Row(Modifier.fillMaxWidth().padding(top = gap), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (tile in row) key(tile.key) {
+                            val tint = tile.tint.mod(colors.identity.size)
+                            Column(Modifier.weight(1f).testTag(tile.key).clip(DshShapeTokens.radiusMd)
+                                .clickable(enabled = tile.enabled, role = Role.Button) { onPick(tile) }
+                                .padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Box(Modifier.size(side).background(colors.identity[tint], DshShapeTokens.radiusLg),
+                                    contentAlignment = Alignment.Center) {
+                                    ChatGlyph(tile.glyph, size = (side.value * 26 / 60).roundToInt().coerceAtLeast(1),
+                                        color = colors.onIdentity[tint])
+                                }
+                                Text(tile.label, style = label, textAlign = TextAlign.Center,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
     }
 }
 
