@@ -183,6 +183,12 @@ data class ChatMediaRequest(
     val ratio: String? = null, val amount: Int? = null, val detail: String? = null,
 )
 
+data class ChatMediaFile(val width: Int? = null, val height: Int? = null, val duration: Double? = null)
+data class ChatMediaCost(val estimate: Double, val currency: String)
+data class ChatMediaProvenance(
+    val c2pa: Boolean = false, val implicitLabel: Boolean = false, val visibleMark: Boolean = false,
+)
+
 data class ChatMediaResult(
     val video: Boolean,
     val status: ToolStatus,
@@ -191,6 +197,10 @@ data class ChatMediaResult(
     val prompt: String? = null,
     val revised: String? = null,
     val request: ChatMediaRequest = ChatMediaRequest(),
+    /** Only the accepted, normalized result paths have details. These values never name another file. */
+    val fileInfo: Map<String, ChatMediaFile> = emptyMap(),
+    val cost: ChatMediaCost? = null,
+    val provenance: ChatMediaProvenance = ChatMediaProvenance(),
 ) {
     val firstImage: String? get() = files.firstOrNull { it.mediaKind() == "image" }
     val firstVideo: String? get() = files.firstOrNull { it.mediaKind() == "video" }
@@ -207,15 +217,29 @@ internal fun chatMediaResult(tool: ToolChatItem, cwd: String?): ChatMediaResult?
     if (version != null && (version as? Number)?.toDouble() != 1.0) return null
     val kind = media.field("kind")
     fun string(value: Any?, max: Int = 160) = (value as? String)?.takeIf { it.isNotBlank() && it.length <= max }
-    fun result(video: Boolean, files: List<String>, status: ToolStatus, code: String? = null): ChatMediaResult {
+    fun dimension(value: Any?) = (value as? Number)?.toDouble()
+        ?.takeIf { it in 1.0..Int.MAX_VALUE.toDouble() && it % 1.0 == 0.0 }?.toInt()
+    fun result(video: Boolean, status: ToolStatus, code: String? = null,
+               info: Map<String, ChatMediaFile> = emptyMap()): ChatMediaResult {
         val request = media.field("request")
         val amount = (request.field(if (video) "seconds" else "n") as? Number)?.toDouble()
-            ?.takeIf { it.isFinite() && it in 1.0..10000.0 }?.let { kotlin.math.floor(it + 0.5).toInt() }
-        return ChatMediaResult(video, status, files, code,
+            ?.takeIf { it in 1.0..10000.0 && (video || it % 1.0 == 0.0) }?.let { kotlin.math.floor(it + 0.5).toInt() }
+        val cost = media.field("cost")
+        val estimate = (cost.field("estimate") as? Number)?.toDouble()?.takeIf { it.isFinite() && it >= 0 }
+        val currency = when (val value = cost.field("currency")) {
+            null, JSONObject.NULL -> "CNY"
+            else -> string(value, 16)?.takeIf { it.all { ch -> ch in 'A'..'Z' || ch in 'a'..'z' } }
+        }
+        val origin = media.field("provenance")
+        return ChatMediaResult(video, status, info.keys.toList(), code,
             string(media.field("prompt"), 32768), string(media.field("revisedPrompt"), 32768),
             ChatMediaRequest(string(request.field("model")), string(request.field("label")),
                 string(request.field("provider")), string(request.field("aspect")), amount,
-                string(if (video) request.field("resolution") ?: request.field("res") else request.field("quality"))))
+                string(if (video) request.field("resolution") ?: request.field("res") else request.field("quality"))),
+            fileInfo = info,
+            cost = if (estimate != null && currency != null) ChatMediaCost(estimate, currency) else null,
+            provenance = ChatMediaProvenance(origin.field("c2pa") == true, origin.field("implicitLabel") == true,
+                origin.field("visibleMark") == true))
     }
     val status = when (media.field("status")) {
         "running" -> ToolStatus.RUNNING
@@ -228,7 +252,7 @@ internal fun chatMediaResult(tool: ToolChatItem, cwd: String?): ChatMediaResult?
         if (kind != "image" && kind != "video") return null
         val error = media.field("error")
         val code = error.field("code") as? String
-        return result(kind == "video", emptyList(), status,
+        return result(kind == "video", status,
             if (code == "policy" && error.field("text") == "output") "policy-output" else code)
     }
     val items = when (val raw = media.field("items")) {
@@ -237,12 +261,16 @@ internal fun chatMediaResult(tool: ToolChatItem, cwd: String?): ChatMediaResult?
         else -> return null
     }
     val root = workspaceRoot(cwd)
-    val files = items.mapNotNull { item ->
-        val path = item.field("path") as? String ?: return@mapNotNull null
-        relativeWorkspaceFile(path, root)?.takeIf { it.mediaKind() != null }
-    }.distinct()
-    val first = files.firstOrNull() ?: return null
-    return result(first.mediaKind() == "video", files, status)
+    val info = buildMap<String, ChatMediaFile> {
+        for (item in items) {
+            val path = relativeWorkspaceFile(item.field("path") as? String ?: continue, root) ?: continue
+            if (path.mediaKind() == null || containsKey(path)) continue
+            val duration = (item.field("duration") as? Number)?.toDouble()?.takeIf { it in 0.0..Int.MAX_VALUE.toDouble() }
+            put(path, ChatMediaFile(dimension(item.field("width")), dimension(item.field("height")), duration))
+        }
+    }
+    val first = info.keys.firstOrNull() ?: return null
+    return result(first.mediaKind() == "video", status, info = info)
 }
 
 private fun String.mediaKind() = when (substringAfterLast('.', "").lowercase()) {
