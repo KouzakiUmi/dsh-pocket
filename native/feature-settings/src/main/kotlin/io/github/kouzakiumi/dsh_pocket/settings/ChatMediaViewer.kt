@@ -52,6 +52,8 @@ internal fun mediaViewerPaths(media: ChatMediaResult, initial: String): List<Str
     return if (initial in paths) paths else emptyList()
 }
 
+// Credential changes must reach WorkspaceFileOwner even for structurally equal carriers.
+@NonSkippableComposable
 @Composable
 fun ChatMediaViewer(
     carrier: DshCarrier, sessionId: String, media: ChatMediaResult, initial: String,
@@ -64,7 +66,10 @@ fun ChatMediaViewer(
     val live by rememberUpdatedState(current)
     val paths = remember(media, initial) { mediaViewerPaths(media, initial) }
     if (opened != owner || sessionId.isBlank() || paths.isEmpty() || !live()) {
-        LaunchedEffect(Unit) { onDismiss() }
+        // Close as soon as the old dialog leaves composition. A short-lived replacement
+        // must not cancel a queued dismissal and bring the old viewer back.
+        val closed = remember { java.util.concurrent.atomic.AtomicBoolean() }
+        SideEffect { if (closed.compareAndSet(false, true)) onDismiss() }
         return
     }
     val files = remember(opened) { WorkspaceFileClient(opened.carrier, opened.sessionId) }

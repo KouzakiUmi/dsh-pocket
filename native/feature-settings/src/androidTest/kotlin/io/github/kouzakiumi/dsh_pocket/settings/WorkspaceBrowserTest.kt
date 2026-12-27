@@ -133,8 +133,13 @@ class WorkspaceBrowserTest {
         }
         awaitNode(hasText(strings.viewArtifactChanged))
         compose.runOnIdle { selected.value = other }
-        compose.waitUntil(5_000) { dismissed.get() == 1 }
         compose.onNodeWithTag("chat-media-viewer").assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(1, dismissed.get())
+            selected.value = Host { _, _ -> error("must stay closed") }
+        }
+        compose.onNodeWithTag("chat-media-viewer").assertDoesNotExist()
+        assertEquals(1, dismissed.get())
         assertTrue(other.calls.isEmpty())
     }
 
