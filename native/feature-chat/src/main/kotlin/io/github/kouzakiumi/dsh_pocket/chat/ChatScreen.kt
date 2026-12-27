@@ -438,6 +438,7 @@ fun ChatScreen(
                     androidx.compose.runtime.CompositionLocalProvider(LocalVisualReplyImmediate provides (sendVisualReply != null)) {
                     ChatTimeline(
                         items = state.items,
+                        backgroundTasks = state.backgroundTasks,
                         labels = timelineLabels.copy(turnAction = callbacks.turnAction),
                         state = timelineState,
                         historyHeader = if (state.history.hasMore || state.history.loading || state.history.error != null) ({
@@ -491,7 +492,7 @@ fun ChatScreen(
                     }
                 }
 
-                if (timelineState.showJump && state.items.isNotEmpty()) {
+                if (timelineState.showJump && (state.items.isNotEmpty() || state.backgroundTasks.isNotEmpty())) {
                     ChatJumpToBottom(timelineState, strings, state.pendingRequests.size, Modifier.align(Alignment.BottomEnd))
                 }
             }

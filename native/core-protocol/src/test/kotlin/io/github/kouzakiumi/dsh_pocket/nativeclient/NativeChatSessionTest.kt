@@ -109,6 +109,10 @@ class NativeChatSessionTest {
                 val inbox = JSONObject().put("next-step", JSONArray().put(queued("steer")))
                     .put("next-turn", JSONArray().put(file)
                         .put(queued("auto").put("source", JSONObject().put("kind", "goal")))
+                        .put(queued("job").put("source", JSONObject().put("kind", "tool-jobs")
+                            .put("rpcId", "job-rpc").put("form", "notice")))
+                        .put(queued("done").put("source", JSONObject().put("kind", "tool-jobs")))
+                        .put(queued("invalid").put("role", "system").put("source", JSONObject().put("kind", "tool-jobs")))
                         .put(queued("system").put("role", "system")))
                 val delivery = JSONObject().put("event", JSONObject().put("type", "deliverables/presented")
                     .put("seq", 3).put("time", 6L).put("data", JSONObject().put("turn", 1).put("callId", "present")
@@ -120,6 +124,9 @@ class NativeChatSessionTest {
                 val first = withTimeout(5_000) { chat.state.first { it.phase == NativeChatFrame.Phase.READY } }
                 assertEquals(text, (first.items.single() as UserChatItem).text)
                 assertEquals(listOf("steer" to true, "file" to false), first.inbox.map { it.id to it.canEditText })
+                assertEquals(listOf(NativeBackgroundTask("job", "job-rpc", "notice", "job"),
+                    NativeBackgroundTask("done", null, null, "done")), first.backgroundTasks)
+                assertTrue(first.unavailable(NativeChatFrame.Phase.RECONNECTING).backgroundTasks.isEmpty())
                 val actions = checkNotNull(first.actions)
                 assertEquals("/api/remote.mux", server.takeRequest(5, TimeUnit.SECONDS)?.path)
                 val page = async(start = CoroutineStart.UNDISPATCHED) { chat.loadEarlier(actions, 2) }
@@ -136,6 +143,7 @@ class NativeChatSessionTest {
                 chat.foreground(false)
                 assertNull(chat.state.value.actions)
                 assertTrue(chat.state.value.inbox.isEmpty())
+                assertTrue(chat.state.value.backgroundTasks.isEmpty())
                 assertEquals("/work", chat.state.value.cwd)
                 assertEquals(listOf("/work/result.pdf"), chat.state.value.presentedFiles)
                 val paused = chat.state.value

@@ -33,6 +33,7 @@ import io.github.kouzakiumi.dsh_pocket.nativeclient.AssistantChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.FileAttachment
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ImageAttachment
+import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeBackgroundTask
 import io.github.kouzakiumi.dsh_pocket.nativeclient.NoticeChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolChatItem
 import io.github.kouzakiumi.dsh_pocket.nativeclient.ToolStatus
@@ -100,6 +101,7 @@ fun ChatTimeline(
     reader: ChatReaderSource? = null,
     peerSelf: String = "dsh",
     historyHeader: (@Composable () -> Unit)? = null,
+    backgroundTasks: List<NativeBackgroundTask> = emptyList(),
 ) {
     var previousKeys by remember(state) { mutableStateOf(emptyList<String>()) }
     var previousSource by remember(state) { mutableStateOf(emptyList<String>()) }
@@ -265,6 +267,10 @@ fun ChatTimeline(
                         )
                     }
                 }
+            }
+            itemsIndexed(backgroundTasks, key = { index, _ -> "job-notice-$index" },
+                contentType = { _, _ -> "job-notice" }) { _, task ->
+                ChatBackgroundTask(task, labels) { state.holdExpansion() }
             }
         }
     }
