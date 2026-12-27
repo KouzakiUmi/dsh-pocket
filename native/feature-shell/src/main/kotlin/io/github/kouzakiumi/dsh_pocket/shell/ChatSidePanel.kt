@@ -13,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -21,20 +22,32 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kouzakiumi.dsh_pocket.chat.ChatGlyph
 import io.github.kouzakiumi.dsh_pocket.core.design.DshHoldToConfirmDialog
 import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsRow
+import io.github.kouzakiumi.dsh_pocket.core.design.DshSettingsSection
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AutoAllowGrant
 import kotlin.math.abs
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.text.style.TextOverflow
-import io.github.kouzakiumi.dsh_pocket.chat.SessionHero
+import io.github.kouzakiumi.dsh_pocket.chat.ChatModelSheet
+import io.github.kouzakiumi.dsh_pocket.chat.LocalSessionClockSkew
+import io.github.kouzakiumi.dsh_pocket.chat.SessionOverviewFigures
+import io.github.kouzakiumi.dsh_pocket.chat.resolveEffortLabel
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshCarrier
+import io.github.kouzakiumi.dsh_pocket.core.protocol.ReasoningEffort
+import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatFrame
 import io.github.kouzakiumi.dsh_pocket.settings.ConversationPluginsPane
 import io.github.kouzakiumi.dsh_pocket.settings.ExecHostRow
 import io.github.kouzakiumi.dsh_pocket.settings.HeaderSchedule
+import io.github.kouzakiumi.dsh_pocket.settings.LocalConversationExtensions
 import io.github.kouzakiumi.dsh_pocket.settings.PullRequestRow
 import io.github.kouzakiumi.dsh_pocket.settings.QuickPanelDestination
 import io.github.kouzakiumi.dsh_pocket.settings.SessionJobs
 import io.github.kouzakiumi.dsh_pocket.settings.SessionJobsOverview
+import io.github.kouzakiumi.dsh_pocket.settings.SessionModeRows
+import io.github.kouzakiumi.dsh_pocket.settings.SessionOverviewPreset
+import io.github.kouzakiumi.dsh_pocket.settings.SessionOverviewSetting
+import io.github.kouzakiumi.dsh_pocket.settings.SessionOverviewVersion
+import io.github.kouzakiumi.dsh_pocket.settings.SessionProgressOverview
 import io.github.kouzakiumi.dsh_pocket.settings.rememberSessionJobs
 import io.github.kouzakiumi.dsh_pocket.settings.selectedExecHostLabel
 
@@ -191,7 +204,7 @@ internal fun ConversationQuickPanel(
                             }
                         }
                         IconButton(terminal, Modifier.testTag("panel-terminal")) { ChatGlyph(0xe04d, s.hubTerminal) }
-                        IconButton({ details(DetailTab.Trajectory) }, Modifier.testTag("panel-full")) {
+                        IconButton({ details(if (plugins) DetailTab.Plugins else DetailTab.Trajectory) }, Modifier.testTag("panel-full")) {
                             ChatGlyph(0xe00a, s.shellPanelOpenFull)
                         }
                     }
@@ -207,18 +220,30 @@ internal fun ConversationQuickPanel(
                             val selectedModel = chat.chosenModel ?: row?.projections?.nextModel
                             val registration = frame.actions
                             val workspace = frame.cwd ?: row?.cwd
+                            val readOnly = registration == null || row?.isSubagent == true
                             val under = width - 32.dp < 250.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale
                             fun mounted() = current() && !plugins && chat.session.state.value.actions === registration
                             val jobs = sharedJobs?.takeIf { it.belongsTo(carrier, chat.id) }
                                 ?: rememberSessionJobs(carrier, chat.id, s, current)
+                            var pick by remember(registration, model.modelRevision) { mutableStateOf(false) }
+                            val choose: (() -> Unit)? = if (readOnly) null else ({
+                                if (mounted() && !chat.busy) pick = true
+                            })
+                            if (pick && registration != null && !readOnly) ChatModelSheet(registration, s,
+                                onDismiss = { pick = false }, onSelected = {
+                                    if (mounted() && chat.owns(registration)) chat.chosenModel = it
+                                    pick = false
+                                })
                             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Box(if (rename == null) Modifier else Modifier.clickable(onClick = rename,
-                                    onClickLabel = s.shellRenameChat)) {
-                                    SessionHero(frame, s, title = frame.title ?: row?.title)
+                                verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                                val skew = if (model.managedLocal) 0L else frame.progress.clockSkewMs
+                                CompositionLocalProvider(LocalSessionClockSkew provides skew) {
+                                    SessionOverviewFigures(frame, s, frame.title?.takeIf(String::isNotBlank) ?: row?.title,
+                                        rename, trajectory = { details(DetailTab.Trajectory) },
+                                        changes = { details(DetailTab.Changes) }, context = { details(DetailTab.Context) })
                                 }
-                                Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                DshSettingsSection {
+                                    key(registration) {
                                         if (!workspace.isNullOrBlank()) {
                                             val folder = workspace.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\')
                                                 .ifEmpty { workspace }
@@ -233,40 +258,45 @@ internal fun ConversationQuickPanel(
                                                 }
                                             }
                                         }
-                                        for ((name, value) in listOf(s.shellPanelModel to selectedModel?.model,
-                                            s.engineFieldReasoningEffort to selectedModel?.reasoningEffort,
-                                            s.shellPanelHost to host)) {
-                                            if (!value.isNullOrBlank()) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                                Text(name, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                                                Text(value, style = MaterialTheme.typography.bodyMedium,
-                                                    modifier = Modifier.weight(2f), maxLines = 3, overflow = TextOverflow.Ellipsis)
-                                            }
+                                        SessionOverviewSetting(s.shellPanelModel, selectedModel?.model ?: s.activityModel, under,
+                                            0xe077, "overview-model", enabled = !chat.busy, open = choose)
+                                        selectedModel?.reasoningEffort?.let {
+                                            SessionOverviewSetting(s.engineFieldReasoningEffort,
+                                                resolveEffortLabel(ReasoningEffort(it, it), s), under,
+                                                0xe0b5, "overview-effort", enabled = !chat.busy, open = choose)
                                         }
-                                        key(registration) {
+                                        val app = LocalContext.current.applicationContext as? StandaloneChatHost
+                                        SessionModeRows(carrier, frame, s, row?.projections?.permissionPreset, under, readOnly,
+                                            local = if (model.managedLocal && !model.safeMode) app?.localPermissions else null,
+                                            current = ::mounted)
+                                        SessionOverviewPreset(s, frame.progress.agentPreset ?: row?.projections?.agentPreset, under)
+                                        SessionOverviewSetting(s.shellPanelHost, host.ifBlank { s.commonThisPhone }, under,
+                                            0xe07b, "overview-host")
+                                        if (mounted()) {
                                             val revision = model.execHostRevision
                                             ExecHostRow(carrier, chat.id, s, model.managedLocal, revision,
                                                 { mounted() && revision == model.execHostRevision },
-                                                readOnly = registration == null || row?.isSubagent == true,
-                                                under = under, onAddSsh = onAddSsh)
+                                                readOnly = readOnly, under = under, onAddSsh = onAddSsh)
+                                            SessionOverviewVersion(carrier, s, under, ::mounted)
                                             if (registration != null && manageSchedule != null) {
                                                 HeaderSchedule(carrier, chat.id, frame.scheduleRevision,
-                                                    frame.phase == io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatFrame.Phase.READY,
+                                                    frame.phase == NativeChatFrame.Phase.READY,
                                                     s, ::mounted, queue = { id, text, zone ->
                                                         check(mounted() && id == chat.id && chat.owns(registration))
                                                         registration.commands.prompt(text, timeZone = zone)
                                                     }, manage = manageSchedule, overviewUnder = under)
                                             }
+                                            LocalConversationExtensions.current?.sessionActions?.forEach { action ->
+                                                SessionOverviewSetting(action.label, action.source, under, 0xe0a0,
+                                                    "overview-action|" + action.key.removePrefix("session.actions|"),
+                                                    enabled = !action.busy) { if (mounted()) action.invoke() }
+                                            }
                                         }
                                     }
                                 }
+                                SessionProgressOverview(frame.progress, frame.running, s) { details(DetailTab.Progress) }
                                 SessionJobsOverview(jobs, s) { details(DetailTab.Jobs) }
-                                for (tab in listOf(DetailTab.Progress, DetailTab.Subagents,
-                                        DetailTab.Changes, DetailTab.Files, DetailTab.Context)) {
-                                    Surface(onClick = { details(tab) }, shape = RoundedCornerShape(18.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                                        Text(tab.label(s), Modifier.fillMaxWidth().padding(14.dp))
-                                    }
-                                }
+                                DshSettingsRow(s.hubTabSubagents, onClick = { details(DetailTab.Subagents) })
                             }
                         }
                     }

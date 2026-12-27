@@ -154,7 +154,7 @@ internal fun defaultEffortForModel(
     return model.efforts.first().id
 }
 
-internal fun resolveEffortLabel(effort: ReasoningEffort, strings: L10n): String = when (effort.id.lowercase()) {
+fun resolveEffortLabel(effort: ReasoningEffort, strings: L10n): String = when (effort.id.lowercase()) {
     "off", "none" -> strings.viewModelThinkingOff
     "minimal" -> strings.viewModelThinkingMinimal
     "low" -> strings.viewModelThinkingLow

@@ -8,6 +8,8 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshTheme
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import io.github.kouzakiumi.dsh_pocket.core.platform.storage.SecretStore
 import io.github.kouzakiumi.dsh_pocket.core.protocol.*
+import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeChatProgress
+import io.github.kouzakiumi.dsh_pocket.nativeclient.NativeProgressTodo
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration
 import kotlinx.serialization.json.*
@@ -18,6 +20,27 @@ import org.junit.Test
 class PullRequestPanelTest {
     @get:Rule val compose = createComposeRule()
     private val strings = L10n.forTag("en")
+
+    @Test fun onlyTheFirstThreeOutstandingTodosAreListedAndTheFooterOpensProgress() {
+        var opened = 0
+        val progress = mutableStateOf(NativeChatProgress())
+        compose.setContent {
+            DshTheme(darkTheme = false) {
+                SessionProgressOverview(progress.value, false, strings) { opened++ }
+            }
+        }
+        compose.onNodeWithTag("overview-progress").assertDoesNotExist()
+        compose.runOnIdle {
+            progress.value = NativeChatProgress(todos = listOf(NativeProgressTodo("finished", "completed")) +
+                (1..4).map { NativeProgressTodo("task-$it", "pending") })
+        }
+        compose.onNodeWithText("1/5").assertExists()
+        compose.onNodeWithText("finished").assertDoesNotExist()
+        compose.onNodeWithText("task-3").assertExists()
+        compose.onNodeWithText("task-4").assertDoesNotExist()
+        compose.onNodeWithText(strings.shellPanelTodosLeft(1)).performClick()
+        compose.runOnIdle { assertEquals(1, opened) }
+    }
 
     @Test fun failuresStayVisibleOtherChecksExpandAndRefreshDoesNotAuthorize() {
         val secrets = object : SecretStore {
