@@ -2006,7 +2006,9 @@ private fun ActiveChat(model: ChatHostModel, chat: Conversation, strings: L10n,
         ChatMarkdown(text, onLink = chatLinkHandler(model, chat, inbox, strings),
             labels = ChatMarkdownLabels.fromL10n(strings))
     }
+    val childOpener = rememberComposerChildren(model, chat, frame, strings, front && !callOpen)
     CompositionLocalProvider(LocalTurnArtifactCards provides artifactCards, LocalChatSecondLook provides secondLook,
+        LocalChatChildren provides childOpener,
         LocalChatTurnLayout provides turns, LocalReasoningTranslator provides translator,
         LocalVisualTimerAlarm provides timer, LocalChatWorkspacePictures provides pictures) {
     WithGeneratedMedia(host, chat.id, strings, images, ::stillCurrent, ::writable,

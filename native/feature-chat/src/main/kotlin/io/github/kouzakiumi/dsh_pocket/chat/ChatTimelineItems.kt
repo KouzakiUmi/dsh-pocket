@@ -471,6 +471,8 @@ private fun ToolMessage(
         language?.let { toolHeading(item.name, it, item.arguments) }
     }
     val output = remember(item) { ToolOutput(item) }
+    val children = LocalChatChildren.current
+    val child = remember(item, children) { if (children == null) null else item.childId()?.takeIf { it in children.ids } }
     val icon = if (output.blocked) 0xe073 else heading?.icon ?: 0xe0b4
     val tone = heading?.tone?.takeUnless { output.blocked } ?: io.github.kouzakiumi.dsh_pocket.core.design.ToolTone.neutral
     val (fill, ink) = DshThemeTokens.colors.tool(tone)
@@ -493,11 +495,16 @@ private fun ToolMessage(
             Row(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 32.dp)
                     .clickable {
+                        if (child != null && children?.open?.invoke(child) == true) return@clickable
                         if (!expanded) timeline.holdExpansion()
                         expanded = !expanded
                         onTool?.invoke(item)
                     }
-                    .semantics { stateDescription = if (expanded) labels.collapse else labels.expand }
+                    .semantics { stateDescription = when {
+                        child != null && language != null -> language.chatSubagent
+                        expanded -> labels.collapse
+                        else -> labels.expand
+                    } }
                     .testTag("$TIMELINE_ITEM_TAG-$itemKey-tool"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -525,6 +532,7 @@ private fun ToolMessage(
                     Text("-" + changes.sumOf { it.removed!!.toLong() }, style = MaterialTheme.typography.labelSmall,
                         color = DshThemeTokens.colors.danger)
                 }
+                if (child != null) Icon(DshIcons.ChevronRight, null, Modifier.size(16.dp), tint = muted)
             }
             media?.files?.forEach { path ->
                 TextButton(onClick = { onWorkspaceFile?.invoke(path) }, enabled = onWorkspaceFile != null) {
@@ -642,7 +650,11 @@ private fun NoticeMessage(
     val details = item.failure?.let { (it.code + "\n" + it.message).trim() } ?: item.details
         ?: item.text.takeIf { isError && it != summary }
     var expanded by remember(item) { mutableStateOf(false) }
-    val action = labels.turnAction?.invoke(item)
+    val children = LocalChatChildren.current
+    val child = item.senderSessionId
+    val action = if (item.kind == "subagent-settled" && child != null && children != null && child in children.ids &&
+        labels.visualStrings != null) TurnAction(labels.visualStrings.chatSubagent, true) { children.open(child) }
+        else labels.turnAction?.invoke(item)
     val ink = if (isError) colors.danger else colors.textTertiary
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().clickable(enabled = details != null || onNotice != null) {

@@ -20,6 +20,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChatTimelineModelTest {
+    @Test fun onlyChildToolsCanProposeAnIdAndTheRecordedIdWinsOverPrintedOutput() {
+        fun child(name: String, meta: Any? = null, args: String = "{}", result: String = "started subagent alt-1") =
+            ToolChatItem("id", name, args, ToolStatus.SUCCEEDED, resultParts = listOf(TextPart(result)), meta = meta).childId()
+        assertEquals("child", child("subagent", mapOf("subagentId" to "child")))
+        assertEquals("worker", child("subagent_fork", JSONObject("""{"kind":"activation","name":"worker"}""")))
+        assertEquals("alt-1", child("subagent"))
+        assertEquals("left", child("send_message", args = """{"agent":"left"}"""))
+        assertEquals("right", child("interrupt_agent", args = """{"agent_id":"right"}"""))
+        assertNull(child("bash", mapOf("subagentId" to "child")))
+        assertNull(child("subagent", result = "no started subagent child"))
+        assertNull(child("send_message", args = """{"agent":123}"""))
+    }
+
     @Test fun processRowsLabelKnownActionsAndOnlyRemoveTheHostIncompleteSearchNote() {
         val en = L10n.forTag("en")
         assertEquals("Run", toolHeading("bash", en, "{}").label)

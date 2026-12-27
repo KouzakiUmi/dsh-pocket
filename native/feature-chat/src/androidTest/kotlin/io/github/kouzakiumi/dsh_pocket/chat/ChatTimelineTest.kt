@@ -591,6 +591,29 @@ class ChatTimelineTest {
         rule.runOnIdle { assertEquals(listOf("host-user" to "first", "host-answer" to "nsw"), events) }
     }
 
+    @Test fun verifiedToolAndSettlementOpenTheKnownChildAndAnUnknownIdOnlyExpands() {
+        val call = ToolChatItem("launch", "subagent", "{}", ToolStatus.SUCCEEDED,
+            resultParts = listOf(TextPart("started subagent worker")))
+        val notice = NoticeChatItem(9, "subagent-settled", "Finished", senderSessionId = "worker")
+        val visits = mutableListOf<String>()
+        var known by mutableStateOf(true)
+        rule.setContent {
+            DshTheme(darkTheme = false) {
+                val children = ChatChildOpener(if (known) setOf("worker") else emptySet()) { visits += it; true }
+                CompositionLocalProvider(LocalChatChildren provides children) {
+                    ChatTimeline(listOf(call, notice), buildChatTimelineLabels(L10n.forTag("en")))
+                }
+            }
+        }
+        rule.onNodeWithTag("chat_item-tlaunch-tool").performClick()
+        rule.onNodeWithTag("chat_item-n9-recover").performClick()
+        rule.runOnIdle { known = false }
+        rule.onNodeWithTag("chat_item-n9-recover").assertDoesNotExist()
+        rule.onNodeWithTag("chat_item-tlaunch-tool").performClick()
+        rule.onNodeWithText("started subagent worker").assertExists()
+        rule.runOnIdle { assertEquals(listOf("worker", "worker"), visits) }
+    }
+
     @Test fun eligibleReplyOpensSecondLookAndOnlyConfirmComposesAnInstructionForSelectedPeers() {
         val s = L10n.forTag("en")
         val question = UserChatItem(1, 0, "question", emptyList(), emptyList())

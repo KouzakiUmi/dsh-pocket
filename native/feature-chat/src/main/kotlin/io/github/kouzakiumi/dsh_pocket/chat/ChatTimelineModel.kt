@@ -98,6 +98,22 @@ fun chatTimelineScrollDecision(
 
 data class ChatToolSummary(val title: String, val detail: String?)
 
+class ChatChildOpener(val ids: Set<String>, val open: (String) -> Boolean)
+
+val LocalChatChildren = androidx.compose.runtime.compositionLocalOf<ChatChildOpener?> { null }
+
+private val startedChild = Regex("""^started subagent ([\w:./-]+)(?:$|\s)""")
+
+internal fun ToolChatItem.childId(): String? = when (name) {
+    "subagent", "subagent_fork" -> (meta.field("subagentId") as? String)?.takeIf { it.isNotBlank() }
+        ?: (meta.field("name") as? String)?.takeIf { meta.field("kind") == "activation" && it.isNotBlank() }
+        ?: startedChild.find(resultText.trim())?.groupValues?.get(1)
+    "send_message", "interrupt_agent" -> arguments.toJsonObjectOrNull()?.let {
+        it.nonBlankString("agent") ?: it.nonBlankString("agent_id")
+    }
+    else -> null
+}
+
 /** Best-effort one-line tool summary without interpreting tool output. */
 fun chatToolSummary(tool: ToolChatItem): ChatToolSummary {
     val args = tool.arguments.toJsonObjectOrNull()
