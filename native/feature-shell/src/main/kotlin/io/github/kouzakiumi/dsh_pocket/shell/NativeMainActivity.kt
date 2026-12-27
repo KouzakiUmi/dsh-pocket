@@ -329,7 +329,11 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                     nav.navigate(ConnectedPreferences(page, focus))
                 }
                 else -> {
-                    model.inbox.offer(ShellEntry.Page(page))
+                    // A cold remote picker still goes through the first-run notices and
+                    // uses the real login owner. Cancel it back to the original search.
+                    val fromSettings = page == ShellPage.Remote &&
+                        nav.currentDestination?.hasRoute<PreferencesPage>() == true
+                    model.inbox.offer(ShellEntry.Page(page, fromSettings = fromSettings, focus = focus))
                     showChat()
                 }
             }
