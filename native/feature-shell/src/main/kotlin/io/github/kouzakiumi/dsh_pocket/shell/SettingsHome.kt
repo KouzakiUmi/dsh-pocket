@@ -235,12 +235,11 @@ internal fun SettingsAppearance(
                 AppearanceChoices(model, config.appearance, config.pack, strings, showLanguage = false)
             }
         }
+        if (model.launcherIcons != null) item { LauncherOptions(strings, model.launcherIcons) }
         item {
             DshSettingsSection {
                 DshSettingsRow(strings.wallpaperTitle, onClick = { navigate(ShellPage.Wallpaper) })
                 DshSettingsRow(strings.launchScreenTitle, onClick = { navigate(ShellPage.LaunchScreen) })
-                if (model.launcherIcons != null) DshSettingsRow(strings.pluginsAppIcon,
-                    onClick = { navigate(ShellPage.Launcher) })
             }
         }
     }

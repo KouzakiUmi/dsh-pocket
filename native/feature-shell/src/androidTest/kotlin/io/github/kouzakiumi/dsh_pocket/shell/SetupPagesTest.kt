@@ -47,6 +47,39 @@ class SetupPagesTest {
         compose.onNodeWithTag("table-tint-none").assertIsSelected()
     }
 
+    @Test fun desktopIconGridKeepsTheSelectedAliasAndRequiresAnImageBeforePinning() {
+        var pins = 0
+        val host = object : PictureShortcutHost {
+            override val images = listOf("mist", "night", "frost", "ink").associateWith { android.R.drawable.ic_menu_gallery }
+            override fun install() = Unit
+            override fun entry(): android.content.ComponentName = error("No launcher operation during preview")
+            override fun current() = "mist"
+            override suspend fun select(id: String) = id
+            override suspend fun pinPicture(
+                label: String, bitmap: android.graphics.Bitmap, onPinned: android.content.IntentSender,
+            ): PicturePinResult {
+                pins++
+                return PicturePinResult.Asked
+            }
+        }
+        compose.setContent { DshTheme(darkTheme = false) { LauncherSettings(strings, host) {} } }
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasTestTag("app-icon-mist") and isSelected()).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("app-icon-night").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasTestTag("app-icon-night") and isSelected()).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText(strings.iconShortcutRow).performScrollTo().performClick()
+        compose.onNodeWithTag("shortcut-pick").assertExists()
+        compose.onNodeWithTag("shortcut-name").performTextReplacement("My app")
+        compose.onNodeWithTag("shortcut-add").assertIsNotEnabled()
+        compose.onNodeWithTag("shortcut-settings").assertDoesNotExist()
+        compose.onNodeWithContentDescription(strings.commonClose).performClick()
+        compose.onNodeWithTag("app-icon-night").assertIsSelected()
+        compose.runOnIdle { assertEquals(0, pins) }
+    }
+
     @Test fun pickerUsesTheSameThreeSetsAsTheFeatureCardsAndCanSwitchWhileDark() {
         compose.setContent {
             var choice by remember { mutableStateOf(TileStyle.duotone) }

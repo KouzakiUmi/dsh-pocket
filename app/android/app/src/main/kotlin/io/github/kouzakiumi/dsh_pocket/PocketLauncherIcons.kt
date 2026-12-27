@@ -10,7 +10,7 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.PowerManager
 import io.github.kouzakiumi.dsh_pocket.icons.LauncherIcons
-import io.github.kouzakiumi.dsh_pocket.shell.LauncherIconHost
+import io.github.kouzakiumi.dsh_pocket.shell.PictureShortcutHost
 import io.github.kouzakiumi.dsh_pocket.shell.withLauncherChange
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -18,7 +18,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /** Production and side installs use the same alias class names but distinct package names. */
-internal class PocketLauncherIcons(private val app: Application) : LauncherIconHost, Application.ActivityLifecycleCallbacks {
+internal class PocketLauncherIcons(private val app: Application) : PictureShortcutHost, Application.ActivityLifecycleCallbacks {
     private val worker = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val preferences by lazy { app.getSharedPreferences("launcher_icon", Context.MODE_PRIVATE) }
     private val started = mutableSetOf<Activity>()
@@ -42,6 +42,10 @@ internal class PocketLauncherIcons(private val app: Application) : LauncherIconH
     private fun state(name: String) = app.packageManager.getComponentEnabledSetting(component(name))
     private fun chosen() = preferences.all["chosen"] as? String
     override fun current() = LauncherIcons.current(::state, chosen())
+
+    override suspend fun pinPicture(
+        label: String, bitmap: android.graphics.Bitmap, onPinned: android.content.IntentSender,
+    ) = pinPictureShortcut(app, this, label, bitmap, onPinned)
 
     override fun entry(): ComponentName {
         val alias = LauncherIcons.aliasFor(current(), ::state)
