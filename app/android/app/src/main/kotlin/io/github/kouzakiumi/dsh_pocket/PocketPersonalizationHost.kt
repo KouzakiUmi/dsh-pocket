@@ -8,17 +8,21 @@ import io.github.kouzakiumi.dsh_pocket.files.saf.SafNodeKind
 import io.github.kouzakiumi.dsh_pocket.files.saf.SafOpenMode
 import io.github.kouzakiumi.dsh_pocket.files.saf.SafStat
 import io.github.kouzakiumi.dsh_pocket.runtime.RuntimeController
+import io.github.kouzakiumi.dsh_pocket.runtime.LastKnownGood
 import io.github.kouzakiumi.dsh_pocket.settings.PersonalizationHost
 import io.github.kouzakiumi.dsh_pocket.settings.ReplyPreferences
+import io.github.kouzakiumi.dsh_pocket.settings.share.ProfileSkill
+import io.github.kouzakiumi.dsh_pocket.settings.share.ProfileSkillStore
 import io.github.kouzakiumi.dsh_pocket.settings.requireReplyText
 import java.io.File
 import java.util.UUID
 
 /** One instance per managed login. The UI and imported files cannot supply a path or engine token. */
-internal class PocketPersonalizationHost(context: Context) : PersonalizationHost {
+internal class PocketPersonalizationHost(context: Context) : PersonalizationHost, ProfileSkillStore {
     private val app = context.applicationContext
     private val root = GuestFiles.rootfs(app)
     private val fs = OsSafPosix(root)
+    private val skillFiles = PocketProfileSkills(root)
     private val home = File(root, "root")
     private val shared = File(home, ".agents")
     private val prefs = File(shared, "AGENTS.md")
@@ -48,6 +52,17 @@ internal class PocketPersonalizationHost(context: Context) : PersonalizationHost
         val text = bytes.decodeToString(throwOnInvalidSequence = true)
         requireReplyText(text)
         return ReplyPreferences(text, "${stat.device}:${stat.inode}:${stat.modifiedAtMs}")
+    }
+
+    override fun skills(current: () -> Boolean) = skillFiles.list { guard(current) }
+    override fun review(skill: ProfileSkill, current: () -> Boolean) =
+        skillFiles.review(skill, controller, ::guard, current)
+
+    override fun checkpoint(current: () -> Boolean) = synchronized(controller) {
+        guard(current)
+        val snapshot = checkNotNull(LastKnownGood.read(root))
+        guard(current)
+        LastKnownGood.save(File(app.filesDir, "runtime/lkg/lkg.json"), snapshot, System.currentTimeMillis())
     }
 
     override fun read(current: () -> Boolean): ReplyPreferences {

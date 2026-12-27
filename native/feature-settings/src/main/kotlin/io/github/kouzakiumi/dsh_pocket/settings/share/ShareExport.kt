@@ -94,6 +94,12 @@ internal suspend fun sharePreferences(
 ) {
     val title = strings.pluginsPersonalPreferences
     val code = withContext(Dispatchers.Default) { preferencesCode(value, title) }
+    shareProfile(context, strings, title, code, file, current)
+}
+
+internal suspend fun shareProfile(
+    context: Context, strings: L10n, title: String, code: String, file: Boolean, current: () -> Boolean,
+) {
     val payload = when {
         file -> buildJsonObject {
             put("dshgo", 1)
@@ -102,6 +108,7 @@ internal suspend fun sharePreferences(
             put("code", code)
         }.toString() + "\n"
         code.length + 34 <= 1800 -> "$ORIGIN/share/#p=$code"
+        code.length > 200_000 -> throw TooLarge()
         else -> code
     }
     shareContent(context, strings, title, if (file) Output.File else Output.Code, payload, current)

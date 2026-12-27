@@ -113,6 +113,7 @@ internal class Replay(
     val title: String, val start: Instant, val entries: List<ReplayEntry>, val conversation: Boolean = true,
     val preferences: String? = null, val model: String? = null, val range: ReplayRange? = null,
     val include: SharePrivacy = SharePrivacy(false, false, false),
+    val profile: ProfileBundle? = null,
 ) {
     fun markdown(strings: L10n) = continuationMarkdown(strings)
 
@@ -196,6 +197,13 @@ private fun encodeBody(body: ByteArray): String {
     val code = b64(bytes.toByteArray()) + "." + b64(sha256(body).copyOf(6))
     require(code.length <= 6 * 1024 * 1024)
     return code
+}
+
+internal fun profileCode(body: JsonObject): String {
+    require(body.number("v") == 1L && body.str("kind") == "profile")
+    val bytes = body.toString().encodeToByteArray()
+    if (bytes.size > 1024 * 1024) throw TooLarge()
+    return encodeBody(bytes).also { if (it.length > 1024 * 1024) throw TooLarge() }
 }
 
 internal fun preferencesCode(value: String, name: String): String {
@@ -337,7 +345,7 @@ internal fun decodeShare(raw: String, strings: L10n, expected: ShareLink? = null
             privacy?.get("tools") != JsonPrimitive(false), pictures.isNotEmpty()))
 }
 
-// Imports describe a bundle; never materialize its settings, executable specs, skills or credentials.
+// Preview is passive. The separate review page re-checks the active host and authorizes each action.
 private fun profilePreview(body: JsonObject, strings: L10n): Replay {
     val lines = mutableListOf<String>()
     fun plugin(value: JsonElement) {
@@ -369,5 +377,6 @@ private fun profilePreview(body: JsonObject, strings: L10n): Replay {
             else -> value.also { lines += strings.pluginsPersonalPreferences + "\n" + value }
         }
     } else null
-    return Replay(title, Instant.EPOCH, lines.map { ReplayEntry("summary", 0, it) }, false, preferences)
+    return Replay(title, Instant.EPOCH, lines.map { ReplayEntry("summary", 0, it) }, false, preferences,
+        profile = ProfileBundle.decode(body, preferences))
 }

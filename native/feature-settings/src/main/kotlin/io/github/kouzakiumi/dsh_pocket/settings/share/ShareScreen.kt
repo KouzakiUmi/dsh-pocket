@@ -54,6 +54,7 @@ fun L10n.ShareScreen(
     sourceSession: String? = null,
     replyKey: String? = null,
     publish: (suspend (java.io.File, String) -> String)? = null,
+    profileCarrier: DshCarrier? = null,
 ) {
     val strings = this
     val context = LocalContext.current
@@ -79,6 +80,7 @@ fun L10n.ShareScreen(
     var privacy by remember { mutableStateOf(SharePrivacy()) }
     var format by remember { mutableStateOf(Output.File) }
     var preview by remember { mutableStateOf<Replay?>(null) }
+    var profileOpen by remember(profileCarrier) { mutableStateOf(false) }
     var image by remember { mutableStateOf<Replay?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -272,6 +274,10 @@ fun L10n.ShareScreen(
         return
     }
     val page = preview
+    if (profileOpen && profileCarrier != null) {
+        ProfilePanel(strings, profileCarrier, personalization, live, page?.profile) { profileOpen = false }
+        return
+    }
     if (page != null) {
         var editPreferences by remember(page, personalization) { mutableStateOf(false) }
         val canImport = page.preferences != null && personalization != null && canAct
@@ -280,6 +286,8 @@ fun L10n.ShareScreen(
             return
         }
         ReplayPage(page, strings, onBack = { preview = null },
+            onImport = if (canAct && profileCarrier != null && page.profile?.empty == false)
+                ({ profileOpen = true }) else null,
             onPreferences = if (canImport) { { editPreferences = true } } else null,
             onEdit = if (onContinue == null || !canAct) null else {
                 {
@@ -430,6 +438,9 @@ fun L10n.ShareScreen(
         }
         if (!attached) item {
             DshSettingsSection(title = stateShareCode) {
+                if (profileCarrier != null && initial == null && file == null) {
+                    DshSettingsRow(pluginsShareProfile, enabled = canAct, onClick = { profileOpen = true })
+                }
                 if (initial != null || file != null) {
                     val link = initial?.let(::parseLink)
                     val target = when {

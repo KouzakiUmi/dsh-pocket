@@ -402,8 +402,14 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                         val chat = share.conversation
                         val carrier = remember(route) { host?.carrier }
                         val selected = remember(route) { host?.selection }
+                        val profileCarrier = remember(route) {
+                            carrier?.takeIf { host != null && host.owns(it) && !host.agentOnly &&
+                                !host.safeMode && host.status != ChatHomeStatus.SignInRequired }
+                        }
                         fun current() = model.inbox.current === request && (carrier == null ||
                             (host?.owns(carrier) == true && host.selection === selected)) &&
+                            (profileCarrier == null || host != null && !host.safeMode && !host.agentOnly &&
+                                host.status != ChatHomeStatus.SignInRequired) &&
                             (chat == null || (carrier != null && chat === selected &&
                                 host?.status != ChatHomeStatus.SignInRequired)) &&
                             (share.sessionId == null || (share.source != null && share.source === carrier &&
@@ -411,7 +417,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                                 (chat == null || chat.id == share.sessionId)))
                         val frame = remember(route) { chat?.session?.state?.value }
                         val profile = remember(route) {
-                            if (host?.managedLocal == true && !host.safeMode)
+                            if (profileCarrier != null && host?.managedLocal == true && !host.safeMode)
                                 (model.getApplication<Application>() as? StandaloneChatHost)?.personalization() else null
                         }
                         if (!current()) EntryProblem(strings.stateLinkOpenFailed, strings, ::close)
@@ -424,6 +430,7 @@ private fun NativeShell(engine: EngineSettingsHost?, model: ShellModel) {
                                 model.getApplication<Application>().publishDownload(document, mime, ::current)
                             },
                             personalization = profile,
+                            profileCarrier = profileCarrier,
                             hostedOnly = share.hostedOnly, current = ::current, onContinue = { text, attachment ->
                                 if (current() && nav.currentBackStackEntry === route) {
                                     // A replay always becomes a new editable draft. The existing chat
