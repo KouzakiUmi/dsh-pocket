@@ -5,6 +5,7 @@ import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentLiveSession
 import io.github.kouzakiumi.dsh_pocket.core.protocol.AgentOperations
 import io.github.kouzakiumi.dsh_pocket.core.protocol.DshProtocolException
 import java.net.URI
+import kotlin.math.roundToLong
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.serialization.json.*
@@ -23,9 +24,13 @@ internal data class ChannelSummary(
     val hasPrivateOptions: Boolean = false,
     val linkedToDsh: Boolean = false,
     val mapping: ChannelMapping = ChannelMapping(),
+    val headerNames: Set<String> = emptySet(),
+    val envNames: Set<String> = emptySet(),
 )
 
 internal data class ChannelGateway(val running: Boolean, val host: String, val port: Int)
+
+internal data class ChannelProbe(val ok: Boolean, val method: String?, val latencyMs: Long?, val modelCount: Long?)
 
 internal data class ChannelTarget(val label: String, val oauth: String?, val active: String?, val many: Boolean,
     val live: Int = 0) {
@@ -90,6 +95,8 @@ internal class ModelRoutes(private val channel: AgentChannel) {
                 value != null && value !is JsonNull && (value !is JsonObject || value.isNotEmpty())
             },
             linkedToDsh = !row.textField("dsh").isNullOrBlank(),
+            headerNames = (row["headers"] as? JsonObject)?.keys.orEmpty().toSet(),
+            envNames = (row["extraEnv"] as? JsonObject)?.keys.orEmpty().toSet(),
             mapping = ChannelMapping(
                 slots = (row["modelSlots"] as? JsonObject).orEmpty().mapValues { (_, value) ->
                     (value as? JsonPrimitive)?.takeIf { it.isString }?.content ?: invalid()
@@ -101,8 +108,9 @@ internal class ModelRoutes(private val channel: AgentChannel) {
         )
     }
 
-    suspend fun load(): ChannelDirectory {
-        val data = snapshot()
+    suspend fun load(): ChannelDirectory = directory(snapshot())
+
+    private fun directory(data: JsonObject): ChannelDirectory {
         val rows = (data["channels"] as? JsonArray ?: invalid()).map { summary(it as? JsonObject ?: invalid()) }
         if (rows.distinctBy { it.id }.size != rows.size) invalid()
         val targets = buildMap {
@@ -183,11 +191,22 @@ internal class ModelRoutes(private val channel: AgentChannel) {
         }
     }
 
-    suspend fun models(old: ChannelSummary?, endpoints: Map<String, String>, key: String, authHeader: String): List<String> {
+    private suspend fun requestHeaders(
+        saved: ChannelSummary?, headers: List<ChannelOption>?, key: String,
+    ): JsonObject? {
+        val edited = headers != null && headers != ChannelOptions(saved).headers
+        val row = if (saved != null && (edited || key.isNotBlank())) currentRow(saved) else null
+        return if (edited) headers?.resolve(row?.get("headers"), header = true) else null
+    }
+
+    suspend fun models(
+        old: ChannelSummary?, endpoints: Map<String, String>, key: String, authHeader: String,
+        headers: List<ChannelOption>? = null,
+    ): List<String> {
         val source = endpoints.ifEmpty { old?.endpoints.orEmpty() }
         checkSource(old, source, key, authHeader)
         val saved = old?.takeIf { it.endpoints == source }
-        if (saved != null && key.isNotBlank()) currentRow(saved)
+        val supplied = requestHeaders(saved, headers, key)
         val data = channel.request("channel-models", buildJsonObject {
             // A channelId also inherits custom headers. Never combine it with a new destination.
             if (saved != null) put("channelId", saved.id)
@@ -196,9 +215,39 @@ internal class ModelRoutes(private val channel: AgentChannel) {
             }
             if (key.isNotBlank()) put("key", key)
             put("authHeader", authHeader)
+            supplied?.let { put("headers", it) }
         }, 40.seconds) as? JsonObject ?: invalid()
         val models = data.names("models").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         return models.ifEmpty { invalid() }
+    }
+
+    suspend fun probe(
+        old: ChannelSummary?, endpoints: Map<String, String>, key: String, authHeader: String, model: String?,
+        headers: List<ChannelOption>? = null,
+    ): ChannelProbe {
+        checkSource(old, endpoints, key, authHeader)
+        val saved = old?.takeIf { it.endpoints == endpoints }
+        val (protocol, address) = endpoints.entries.first()
+        val supplied = requestHeaders(saved, headers, key)
+        val reply = channel.request("channel-test", buildJsonObject {
+            // A saved channel is resolved on its Host. Never override its URL using a stale draft.
+            if (saved == null) put("baseUrl", address) else put("channelId", saved.id)
+            put("protocol", protocol)
+            if (key.isNotBlank()) put("key", key)
+            model?.takeIf { it.isNotBlank() }?.let { put("model", it.trim()) }
+            put("authHeader", authHeader)
+            supplied?.let { put("headers", it) }
+            put("probe", "auto")
+        }, 40.seconds) as? JsonObject ?: invalid()
+        // A provider may include the URL, credentials or a raw body in its error and hint.
+        return ChannelProbe(
+            ok = (reply["ok"] as? JsonPrimitive)?.booleanOrNull ?: false,
+            method = reply.textField("method")?.takeIf { it == "chat" || it == "models" },
+            latencyMs = (reply["latencyMs"] as? JsonPrimitive)?.doubleOrNull
+                ?.takeIf { it.isFinite() && it >= 0 }?.roundToLong(),
+            modelCount = (reply["modelCount"] as? JsonPrimitive)?.longOrNull?.takeIf { it >= 0 }
+                ?: (reply["models"] as? JsonArray)?.size?.toLong(),
+        )
     }
 
     private suspend fun currentRow(old: ChannelSummary): JsonObject {
@@ -213,6 +262,7 @@ internal class ModelRoutes(private val channel: AgentChannel) {
         note: String = old?.note.orEmpty(), transport: String = old?.transport ?: "direct",
         authHeader: String = old?.authHeader ?: "auto",
         mapping: ChannelMapping = old?.mapping ?: ChannelMapping(),
+        options: ChannelOptions = ChannelOptions(old),
     ): ChannelDirectory {
         val ids = models.map { it.trim() }.distinct()
         require(name.isNotBlank() && (ids.isNotEmpty() || channelPreset(endpoints) != null) && ids.none { it.isBlank() })
@@ -221,7 +271,12 @@ internal class ModelRoutes(private val channel: AgentChannel) {
         require(old == null || !old.hasPrivateOptions || old.endpoints == endpoints)
         val mapped = mapping.forSave(old, endpoints, ids)
         // The Host replaces the whole record. Preserve advanced fields only in this request.
-        val retained = old?.let { currentRow(it).filterKeys { field -> field in advancedFields } }.orEmpty()
+        val prior = old?.let { currentRow(it) }
+        if (advancedFields.any { field -> prior?.get(field)?.let { it !is JsonObject && it !is JsonNull } == true }) invalid()
+        val retained = mapOf(
+            "headers" to options.headers.resolve(prior?.get("headers"), header = true),
+            "extraEnv" to options.environment.resolve(prior?.get("extraEnv"), header = false),
+        )
         val data = channel.request("channel-save", buildJsonObject {
             if (old != null) put("channelId", old.id)
             put("name", name.trim())
@@ -241,12 +296,17 @@ internal class ModelRoutes(private val channel: AgentChannel) {
             if (mapped.fallbacks.isNotEmpty() || old?.mapping?.fallbacks?.isNotEmpty() == true) {
                 putJsonArray("fallbackIds") { mapped.fallbacks.forEach { add(it) } }
             }
-            retained.forEach { (field, value) -> put(field, value) }
+            retained.forEach { (field, value) ->
+                if (value.isNotEmpty() || prior?.containsKey(field) == true) put(field, value)
+            }
         }, 2.minutes) as? JsonObject ?: invalid()
         val id = (data["channel"] as? JsonObject)?.textField("id") ?: invalid()
         if (old != null && id != old.id) invalid()
-        val result = load()
+        val refreshed = snapshot()
+        val result = directory(refreshed)
         val stored = result.rows.singleOrNull { it.id == id } ?: invalid()
+        val actual = refreshed.getValue("channels").jsonArray.single { it.jsonObject.textField("id") == id }.jsonObject
+        if (retained.any { (field, entries) -> (actual[field] as? JsonObject).orEmpty() != entries }) invalid()
         // The Host removes a trailing slash from each endpoint.
         val normalized = endpoints.mapValues { it.value.removeSuffix("/") }
         if (stored.name != name.trim() || stored.models != ids || stored.mapping != mapped ||

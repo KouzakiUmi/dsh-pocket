@@ -36,6 +36,16 @@ private val CHANNEL_PROTOCOLS = listOf("anthropic", "openai", "responses", "gemi
 private val CHANNEL_TRANSPORTS = listOf("gateway", "direct")
 private val CHANNEL_AUTH_HEADERS = listOf("auto", "bearer", "x-api-key", "x-goog-api-key")
 
+private fun ChannelProbe.description(s: L10n): String {
+    if (!ok) return s.channelProbeFailed
+    val action = when (method) {
+        "chat" -> s.channelProbeChat
+        "models" -> modelCount?.let { s.channelProbeModels(it) } ?: "/models"
+        else -> s.channelProbeOk
+    }
+    return listOfNotNull(latencyMs?.let { "$it ms" }, action).joinToString(" · ")
+}
+
 private fun parseChannelModels(raw: String): List<String> =
     raw.split(Regex("[,，\\s]+")).filter { it.isNotEmpty() }.distinct()
 
@@ -58,6 +68,7 @@ internal fun ChannelSettingsForm(
         transport: String,
         authHeader: String,
         mapping: ChannelMapping,
+        options: ChannelOptions,
     ) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -66,9 +77,10 @@ internal fun ChannelSettingsForm(
     var endpoints by remember { mutableStateOf(old?.endpoints ?: initial.endpoints) }
     var models by remember { mutableStateOf((old?.models ?: initial.models).joinToString("\n")) }
     var mapping by remember { mutableStateOf(old?.mapping ?: ChannelMapping()) }
+    var options by remember { mutableStateOf(ChannelOptions(old)) }
     var advanced by remember { mutableStateOf(old?.mapping?.let {
         it.slots.isNotEmpty() || it.reasoning.isNotEmpty() || it.fallbacks.isNotEmpty()
-    } == true) }
+    } == true || old?.hasPrivateOptions == true) }
     var listed by remember { mutableStateOf<List<String>?>(null) }
     var picking by remember { mutableStateOf(false) }
     var revision by remember { mutableStateOf(0) }
@@ -82,8 +94,14 @@ internal fun ChannelSettingsForm(
     }
     var fetchingModels by remember { mutableStateOf(false) }
     var modelsError by remember { mutableStateOf<String?>(null) }
-    fun sourceChanged() {
+    var probing by remember { mutableStateOf(false) }
+    var probe by remember { mutableStateOf<String?>(null) }
+    fun modelChanged() {
         revision++
+        probe = null
+    }
+    fun sourceChanged() {
+        modelChanged()
         picking = false
         listed = null
         modelsError = null
@@ -93,7 +111,7 @@ internal fun ChannelSettingsForm(
     val needsKey = old == null || !old.hasKey || endpoints != old.endpoints
     val parsedModels = parseChannelModels(models)
     val preset = channelPreset(endpoints)
-    val canSave = !busy && !fetchingModels &&
+    val canSave = !busy && !fetchingModels && !probing &&
         name.isNotBlank() &&
         (parsedModels.isNotEmpty() || preset != null) &&
         endpoints.isNotEmpty() &&
@@ -177,7 +195,7 @@ internal fun ChannelSettingsForm(
                     value = models,
                     onValueChange = {
                         models = it
-                        revision++
+                        modelChanged()
                         modelsError = null
                     },
                     modifier = Modifier.fillMaxWidth().testTag("channel-models"),
@@ -199,7 +217,7 @@ internal fun ChannelSettingsForm(
                                 modifier = Modifier.testTag("channel-default-$index"),
                                 onClick = {
                                     models = (listOf(id) + (parsedModels - id)).joinToString("\n")
-                                    revision++
+                                    modelChanged()
                                 },
                                 label = { Text(id) },
                             )
@@ -213,13 +231,13 @@ internal fun ChannelSettingsForm(
                     if (parsedModels.isNotEmpty() || listed != null) {
                         TextButton(
                             onClick = { picking = true },
-                            enabled = !fetchingModels && !busy,
+                            enabled = !fetchingModels && !busy && !probing,
                             modifier = Modifier.testTag("channel-choose"),
                         ) { Text(strings.modelChannelModelsChoose) }
                     }
                     TextButton(
                         modifier = Modifier.testTag("channel-fetch"),
-                        enabled = !busy && !fetchingModels,
+                        enabled = !busy && !fetchingModels && !probing,
                         onClick = {
                             if (endpoints.isEmpty() || (needsKey && secret.isBlank())) {
                                 modelsError = strings.channelNeedsAddressAndKey
@@ -231,6 +249,7 @@ internal fun ChannelSettingsForm(
                             val requestEndpoints = endpoints
                             val requestKey = secret
                             val requestAuth = authHeader
+                            val requestHeaders = options.headers
                             val requestRevision = revision
                             scope.launch {
                                 try {
@@ -239,6 +258,7 @@ internal fun ChannelSettingsForm(
                                         endpoints = requestEndpoints,
                                         key = requestKey,
                                         authHeader = requestAuth,
+                                        headers = requestHeaders,
                                     )
                                     ensureActive()
                                     if (revision == requestRevision) {
@@ -262,6 +282,42 @@ internal fun ChannelSettingsForm(
                     }
                 }
                 modelsError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                TextButton(
+                    enabled = !busy && !fetchingModels && !probing,
+                    modifier = Modifier.testTag("channel-probe"),
+                    onClick = {
+                        if (probing || fetchingModels || busy) return@TextButton
+                        if (endpoints.isEmpty() || (needsKey && secret.isBlank())) {
+                            probe = strings.channelNeedsAddressAndKey
+                            return@TextButton
+                        }
+                        val requestRevision = revision
+                        val requestEndpoints = endpoints
+                        val requestKey = secret
+                        val requestAuth = authHeader
+                        val requestHeaders = options.headers
+                        val model = parsedModels.firstOrNull() ?: mapping.slots["default"]
+                        probing = true
+                        scope.launch {
+                            try {
+                                val result = routes.probe(old, requestEndpoints, requestKey, requestAuth, model, requestHeaders)
+                                ensureActive()
+                                if (revision == requestRevision) probe = result.description(strings)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                if (revision == requestRevision) probe = strings.channelProbeFailed
+                            } finally {
+                                probing = false
+                            }
+                        }
+                    },
+                ) { Text(strings.channelProbeTitle) }
+                Text(
+                    if (probing) strings.channelProbing else probe ?: strings.channelProbeIdle,
+                    modifier = Modifier.testTag("channel-probe-result"),
+                    style = MaterialTheme.typography.bodySmall,
+                )
                 OutlinedTextField(
                     value = secret,
                     onValueChange = {
@@ -352,7 +408,15 @@ internal fun ChannelSettingsForm(
                 if (advanced) {
                     Text(strings.channelAdvancedHint, style = MaterialTheme.typography.bodySmall)
                     ChannelAdvancedMapping(strings, parsedModels, mapping, others, transport == "gateway", !busy) {
+                        if (mapping.slots["default"] != it.slots["default"]) modelChanged()
                         mapping = it
+                    }
+                    ChannelOptionEditor(strings, true, options.headers, !busy) {
+                        options = options.copy(headers = it)
+                        sourceChanged()
+                    }
+                    ChannelOptionEditor(strings, false, options.environment, !busy) {
+                        options = options.copy(environment = it)
                     }
                 }
                 if (busy || fetchingModels) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -377,7 +441,7 @@ internal fun ChannelSettingsForm(
                     val key = secret
                     secret = ""
                     sourceChanged()
-                    onSave(name, endpoints, parsedModels, key, note.trim(), transport, authHeader, mapping)
+                    onSave(name, endpoints, parsedModels, key, note.trim(), transport, authHeader, mapping, options)
                 },
             ) {
                 Text(strings.commonSave)
@@ -390,6 +454,7 @@ internal fun ChannelSettingsForm(
             reasoning = false, dismiss = { picking = false },
         ) {
             models = it.joinToString("\n")
+            modelChanged()
             modelsError = null
             picking = false
         }

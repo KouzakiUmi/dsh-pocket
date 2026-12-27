@@ -135,8 +135,9 @@ internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, initial: String?
                 strings.channelTransportDirect
             }
             val editSubtitle = buildString {
-                if (row.models.isNotEmpty()) {
-                    append(row.models.joinToString())
+                val aliases = (listOfNotNull(row.mapping.slots["default"]) + row.models + row.mapping.slots.values).distinct()
+                if (aliases.isNotEmpty()) {
+                    append(aliases.joinToString())
                     append(" · ")
                 }
                 append(transportLabel)
@@ -230,7 +231,7 @@ internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, initial: String?
                 busy = busy,
                 error = error,
                 onDismiss = { if (!busy) editor = false },
-                onSave = { name, endpoints, models, key, note, transport, authHeader, mapping ->
+                onSave = { name, endpoints, models, key, note, transport, authHeader, mapping, options ->
                     execute(strings.commonSaveFailed, closeEditor = true) {
                         routes.save(
                             old = old,
@@ -242,6 +243,7 @@ internal fun ModelRouteList(routes: ModelRoutes, strings: L10n, initial: String?
                             transport = transport,
                             authHeader = authHeader,
                             mapping = mapping,
+                            options = options,
                         )
                     }
                 },

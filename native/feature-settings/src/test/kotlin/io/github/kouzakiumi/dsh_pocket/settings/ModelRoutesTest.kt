@@ -16,6 +16,8 @@ class ModelRoutesTest {
             return Json.parseToJsonElement(when (op) {
                 "channels" -> directory
                 "channel-models" -> """{"models":["one","two","one",""]}"""
+                "channel-test" -> """{"ok":true,"method":"models","latencyMs":39.8,"models":["a","b"],
+                    "error":"private-body","hint":"private-url"}"""
                 "channel-save" -> """{"channel":{"id":"a"}}"""
                 "channel-remove", "channel-use" -> "{}"
                 else -> error(op)
@@ -203,6 +205,56 @@ class ModelRoutesTest {
             }.isFailure)
         }
         assertEquals(listOf("channels"), calls.map { it.first })
+    }
+
+    @Test fun probeBindsStoredKeyToStoredAddressAndRejectsLeakingHeaders(): Unit = runBlocking {
+        directory = """{"channels":[{"id":"a","name":"Test","endpoints":{"openai":"https://example.org"},
+            "models":["one"],"hasKey":true,"headers":{"X-Account":"stored-private"}}],"targets":[]}"""
+        val old = routes.load().rows.single()
+        val options = ChannelOptions(old)
+        assertFalse(options.toString().contains("stored-private"))
+        assertEquals(setOf("X-Account"), old.headerNames)
+        val result = routes.probe(old, old.endpoints, "", "auto", "one", options.headers)
+        assertEquals(ChannelProbe(true, "models", 40L, 2L), result)
+        val first = calls.last().second
+        assertEquals(setOf("protocol", "channelId", "authHeader", "probe", "model"), first.keys)
+        assertEquals(JsonPrimitive("a"), first["channelId"])
+        val elsewhere = mapOf("openai" to "https://another.example")
+        assertTrue(runCatching { routes.probe(old, elsewhere, "", "auto", null) }.isFailure)
+        assertTrue(runCatching { routes.probe(old, elsewhere, "draft", "auto", null, options.headers) }.isFailure)
+        val headers = listOf(ChannelOption("X-Test", "new-value"))
+        assertFalse(headers.toString().contains("new-value"))
+        routes.probe(old, elsewhere, "draft", "auto", null, headers)
+        val second = calls.last().second
+        assertEquals(JsonPrimitive("https://another.example"), second["baseUrl"])
+        assertEquals(JsonPrimitive("draft"), second["key"])
+        assertFalse("channelId" in second || "stored-private" in second.toString())
+        assertEquals(JsonPrimitive("new-value"), second.getValue("headers").jsonObject["X-Test"])
+        assertEquals(2, calls.count { it.first == "channel-test" })
+    }
+
+    @Test fun maskedOptionEditsVerifyReadbackAndRejectInvalidValuesBeforeSending(): Unit = runBlocking {
+        directory = """{"channels":[{"id":"a","name":"Test","endpoints":{"openai":"https://example.org"},
+            "models":["one"],"hasKey":true,"headers":{"X-A":"stored-private"},"extraEnv":{"ENV_NAME":"env-private"}}]}"""
+        val old = routes.load().rows.single()
+        assertFalse(old.toString().contains("private"))
+        val options = ChannelOptions(old)
+        val bad = listOf(
+            options.copy(headers = listOf(ChannelOption("X-A", "line\nbreak"))),
+            options.copy(headers = options.headers + ChannelOption("x-a", "duplicate")),
+            options.copy(environment = listOf(ChannelOption("BAD KEY", "bad"))),
+        )
+        for (change in bad) assertTrue(runCatching {
+            routes.save(old, old.name, old.endpoints, old.models, "", options = change)
+        }.isFailure)
+        assertTrue(calls.none { it.first == "channel-save" })
+        val changed = options.copy(headers = options.headers + ChannelOption("X-B", "edited"), environment = emptyList())
+        assertTrue(runCatching {
+            routes.save(old, old.name, old.endpoints, old.models, "", options = changed)
+        }.exceptionOrNull() is DshProtocolException)
+        val request = calls.single { it.first == "channel-save" }.second
+        assertEquals(Json.parseToJsonElement("""{"X-A":"stored-private","X-B":"edited"}"""), request["headers"])
+        assertEquals(JsonObject(emptyMap()), request["extraEnv"])
     }
 
     @Test fun ignoredSettingsAreNotReportedAsSaved(): Unit = runBlocking {
