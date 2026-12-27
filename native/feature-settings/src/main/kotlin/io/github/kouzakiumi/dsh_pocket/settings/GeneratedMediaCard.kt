@@ -71,7 +71,8 @@ fun WithGeneratedMedia(
                 models, ::refresh, openFile, revise, regenerate, reuse)
         }
     }
-    CompositionLocalProvider(LocalMediaCard provides render, content = content)
+    val visualImages = key(files) { rememberVisualImageActions(strings, current) }
+    CompositionLocalProvider(LocalMediaCard provides render, LocalVisualImageActions provides visualImages, content = content)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

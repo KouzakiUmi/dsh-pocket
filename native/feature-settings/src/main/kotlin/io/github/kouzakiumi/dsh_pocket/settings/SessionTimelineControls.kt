@@ -77,21 +77,25 @@ internal fun TimelinePlanButton(s: L10n, tree: TimelineTree) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun TimelineTaskButtons(s: L10n, target: TimelineTarget) {
-    val controls = LocalTimelineControls.current ?: return
-    if (target.status == "retired") return
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (target.canControl) {
-            AssistChip(onClick = { controls.submit(s, target, TimelineChoice.Control) }, enabled = !controls.busy,
-                label = { Text(if (target.paused) s.chatTimelineResume else s.chatTimelinePause) })
-        }
-        AssistChip(onClick = { controls.dialog = TimelineDialog(target, true) },
-            enabled = !controls.busy, label = { Text(s.chatTimelineDiscuss) })
-        if (target.task != null) {
-            AssistChip(onClick = { controls.dialog = TimelineDialog(target, false) },
-                enabled = !controls.busy, label = { Text(s.chatTimelinePriority) })
+internal fun TimelineTaskButtons(s: L10n, target: TimelineTarget, details: (() -> Unit)? = null) {
+    val controls = LocalTimelineControls.current
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (details != null) AssistChip(onClick = details, label = { Text(s.chatTimelineOpenDetails) })
+        if (controls != null && target.status != "retired" && (details == null || target.status != "done")) {
+            if (target.canControl) {
+                AssistChip(onClick = { controls.submit(s, target, TimelineChoice.Control) }, enabled = !controls.busy,
+                    label = { Text(if (target.paused) s.chatTimelineResume else s.chatTimelinePause) })
+            }
+            AssistChip(onClick = { controls.dialog = TimelineDialog(target, true) },
+                enabled = !controls.busy, label = { Text(s.chatTimelineDiscuss) })
+            if (target.task != null) {
+                AssistChip(onClick = { controls.dialog = TimelineDialog(target, false) },
+                    modifier = Modifier.testTag("timeline-priority-" + target.task.id),
+                    enabled = !controls.busy, label = { Text(s.chatTimelinePriority) })
+            }
         }
     }
 }
@@ -167,16 +171,24 @@ internal fun TimelineActionOverlay(s: L10n, view: SessionTimeline) {
             }
             val task = target.task
             if (task != null) {
-                Row(Modifier.padding(horizontal = DshSheetGutter, vertical = 10.dp)
-                    .horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(s.chatTimelinePriority)
-                    for (priority in listOf(null, "P0", "P1", "P2", "P3")) {
-                        FilterChip(selected = task.priority == priority,
-                            enabled = !controls.busy, label = { Text(priority ?: s.chatTimelinePriorityNone) },
-                            onClick = {
-                                if (task.priority != priority) controls.submit(s, target, TimelineChoice.Priority(priority))
-                            })
+                Row(Modifier.fillMaxWidth().padding(horizontal = DshSheetGutter, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(s.chatTimelinePriority, Modifier.widthIn(max = 92.dp))
+                    Row(Modifier.weight(1f).background(MaterialTheme.colorScheme.surfaceVariant,
+                        androidx.compose.foundation.shape.CircleShape).padding(3.dp)) {
+                        for (priority in listOf(null, "P0", "P1", "P2", "P3")) {
+                            val selected = task.priority == priority
+                            Surface(onClick = {
+                                if (!selected) controls.submit(s, target, TimelineChoice.Priority(priority))
+                            }, modifier = Modifier.weight(if (priority == null) 1.4f else 1f),
+                                enabled = !controls.busy, shape = androidx.compose.foundation.shape.CircleShape,
+                                color = if (selected) MaterialTheme.colorScheme.surface else androidx.compose.ui.graphics.Color.Transparent
+                            ) {
+                                Box(Modifier.heightIn(min = 36.dp), contentAlignment = Alignment.Center) {
+                                    Text(priority ?: s.chatTimelinePriorityNone, style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
                     }
                 }
             }

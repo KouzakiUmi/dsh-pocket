@@ -200,6 +200,12 @@ class NativeChatDeviceTest {
                 if (endpoint == "workspace/follow") workspaceStreams.add(webSocket to frame.getString("streamId"))
             }
 
+            // Explicit SessionOwner retirement cancels the transport. OkHttp reports EOF on
+            // the server, whereas an idle link flushes stream cancels and a close frame.
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                closedSockets.add(webSocket)
+            }
+
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                 closedSockets.add(webSocket)
                 webSocket.close(code, reason)
@@ -815,7 +821,9 @@ class NativeChatDeviceTest {
         }
         assertEquals(1, follows.get())
         selectMain()
-        assertSame(take(eventStreams).first, take(followStreams).first)
+        val reopened = take(followStreams)
+        assertSame(take(eventStreams).first, reopened.first)
+        org.junit.Assert.assertNotSame(previous.first, reopened.first)
         node("composer-field").assert(hasText("keep old text"))
         assertTrue(draftCreates.isEmpty())
         assertTrue(prompts.isEmpty())

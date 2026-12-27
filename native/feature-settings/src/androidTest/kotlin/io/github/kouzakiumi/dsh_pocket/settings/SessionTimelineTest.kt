@@ -104,8 +104,9 @@ class SessionTimelineTest {
     @Test fun taskPriorityTargetsTheLeafAndDoesNotSendAChatPrompt() {
         val requests = showEditable()
         rule.onNodeWithTag("timeline-task-build").performScrollTo().performClick()
-        rule.onNodeWithText(s.chatTimelinePriority).performScrollTo().performClick()
-        rule.onNodeWithText("P0").performScrollTo().performClick()
+        rule.onNodeWithTag("timeline-priority-build").performScrollTo().assertIsDisplayed().performClick()
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("P0").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("P0").performScrollTo().assertIsDisplayed().performClick()
         rule.runOnIdle {
             assertEquals("priority", requests.single()["action"].presetString())
             assertEquals("build", requests.single()["task"].presetString())

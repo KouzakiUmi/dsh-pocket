@@ -377,8 +377,7 @@ private fun TimelineTaskRow(
             Text(s.timelineStatus(status) + label + updated, Modifier.padding(top = 5.dp),
                 style = MaterialTheme.typography.bodySmall)
             for (note in notes) TimelineNoteCard(s, note)
-            TextButton(onClick = detail) { Text(s.chatTimelineOpenDetails) }
-            if (status != "done") TimelineTaskButtons(s, TimelineTarget(tree, task))
+            TimelineTaskButtons(s, TimelineTarget(tree, task), detail)
         }
     }
 }
