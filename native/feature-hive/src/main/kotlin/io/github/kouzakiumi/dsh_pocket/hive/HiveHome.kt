@@ -67,7 +67,8 @@ internal fun HiveHome(state: HiveRoomScreenState, s: L10n, actions: HiveRoomCall
     val you = state.selectedCellId == HIVE_ROOM_YOU
     val selected = if (you || picked != null || index != null) HiveMapSelection(picked, index, you) else null
     val owners = LocalHiveAskOwners.current
-    val pending = remember(live, owners) { live.members.flatMap { member ->
+    // A peer's own room feed may arrive after its seat already appears in the merged map.
+    val pending = remember(state.host, live, owners) { live.members.flatMap { member ->
         state.host.pendingAsks(member.node, member.session, owners)
     } }
     // Local function references compare by declaration even if their captured selection changed.
