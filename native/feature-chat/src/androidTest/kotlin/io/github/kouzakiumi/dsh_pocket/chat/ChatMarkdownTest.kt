@@ -44,7 +44,10 @@ class ChatMarkdownTest {
             }
         }
         rule.onNodeWithText("Small test").assertExists()
-        rule.waitUntil(15000) {
+        rule.waitUntil(5_000) {
+            rule.onAllNodesWithTag("chat-app-viewport").fetchSemanticsNodes().size == 1
+        }
+        rule.waitUntil(15_000) {
             rule.onAllNodesWithText(strings.viewAppErrors(1)).fetchSemanticsNodes().isNotEmpty()
         }
         rule.onNodeWithText(strings.viewAppFullscreen).performClick()

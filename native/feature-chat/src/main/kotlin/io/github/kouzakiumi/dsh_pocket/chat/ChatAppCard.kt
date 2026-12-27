@@ -29,7 +29,9 @@ import io.github.kouzakiumi.dsh_pocket.core.design.DshIcons
 import io.github.kouzakiumi.dsh_pocket.core.design.DshThemeTokens
 import io.github.kouzakiumi.dsh_pocket.core.platform.l10n.*
 import java.net.URI
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 internal val LocalAppStreaming = compositionLocalOf { false }
 
@@ -98,7 +100,11 @@ internal fun ChatAppCard(
         app.quiet(!visible)
         if (visible && reason == null && app.web == null && !app.stopped && !html) {
             delay(160)
-            app.start(context, false, css, zoom)
+            withContext(Dispatchers.Main.immediate) {
+                if (app.visible && !app.stopped && app.web == null && active && !showCode) {
+                    app.start(context, false, css, zoom)
+                }
+            }
         }
     }
     LaunchedEffect(app, css, zoom) { app.restyle(css, zoom) }
